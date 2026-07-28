@@ -46,6 +46,13 @@ export const SITES = {
       composer: 'div[contenteditable="true"].ProseMirror, div[contenteditable="true"]',
       send: 'button[aria-label*="Send" i]', // aria-label="Send message"
       stop: 'button[aria-label*="Stop" i]', // observed mid-generation
+      // KNOWN ISSUE: with extended thinking enabled, Claude renders the
+      // thinking summary in a block that also carries .font-claude-response
+      // and sits in an identical message-row wrapper — so pagePoll's
+      // 'last match' can capture the summary instead of the answer. Observed
+      // live: a turn relayed as 'Acknowledged repetition and opted for
+      // straightforward response' (duplicated) rather than the reply.
+      // The settle rule (stop gone + text stable) is not sufficient here.
       // `.font-claude-response` is the reply text itself. Do NOT fall back to
       // `[data-is-streaming]`: it is an ancestor, so it matches too, and its
       // innerText carries a "Claude responded:" screen-reader label plus a

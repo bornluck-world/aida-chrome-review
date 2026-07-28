@@ -56,7 +56,24 @@ function waitForComplete(tabId, timeoutMs = 20_000) {
 }
 
 async function run(tabId, func, args) {
-  const [result] = await chrome.scripting.executeScript({ target: { tabId }, func, args });
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func,
+    args,
+    // MUST be the main world.
+    //
+    // executeScript defaults to an isolated world, which shares the DOM but
+    // not the page's JS context. Typing there mutates the DOM without React
+    // ever seeing it, so the app's state never updates, the send control is
+    // never rendered, and pageSubmit falls through to the Enter fallback —
+    // which rich-text editors ignore. Net effect: text appears in the
+    // composer and nothing is ever sent.
+    //
+    // The same page functions work over CDP because Runtime.evaluate runs in
+    // the main world by default. That asymmetry is what made this look like a
+    // transport bug rather than a world bug.
+    world: 'MAIN',
+  });
   return result?.result;
 }
 
