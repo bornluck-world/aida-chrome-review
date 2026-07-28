@@ -174,6 +174,9 @@ export function createCdpTransport(config) {
 
   return {
     kind: 'cdp',
+    // The shared adapter list, so the router can enumerate sites without
+    // reaching into extension internals itself.
+    siteIds: () => Object.keys(SITES),
     get connected() {
       return true; // per-call; a dead instance surfaces as browser_not_connected
     },

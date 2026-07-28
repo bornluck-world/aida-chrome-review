@@ -51,10 +51,18 @@ The relay speaks one interface; which transport backs it is config:
              "sites": { "chatgpt": { "port": 9222 }, "claude": { "port": 9223 } } } }
 ```
 
-| | Reaches | Notes |
+| `via` | Reaches | Notes |
 | --- | --- | --- |
 | `extension` (default) | tabs in the one browser the extension runs in | needs pairing + a granted host permission per site |
-| `cdp` | any instance, addressed per site by port | no extension, no permission prompt |
+| `cdp` | any instance, addressed by port | no extension, no permission prompt |
+
+Routing is **per site**, because how a peer is reached is a property of where
+that peer lives. The intended topology is a home browser that keeps the
+extension, with remote peers reached over CDP:
+
+```
+9222 (extension) ── AIDA agent ── CDP ──▶ 9223
+```
 
 **Only `cdp` can relay between two browsers.** `chrome.tabs` is scoped to the
 browser the extension lives in, so an extension in Chrome A can never see tabs
