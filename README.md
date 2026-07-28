@@ -39,7 +39,29 @@ npm run chrome:debug                 # launch Chrome with a debug port + load th
 npm run chrome:debug -- -Profile Isolated   # clean profile instead of a copy of yours
 npm run chrome:targets               # list targets (pages, extension service workers)
 npm run chrome:load-ext              # (re)load the extension into a running Chrome
+npm run chrome:verify -- chatgpt     # check a site adapter's selectors against the live DOM
 ```
+
+### Parallel instances
+
+Every CDP tool honours `CHROME_PORT` (default 9222), so instances on different
+ports are addressed independently:
+
+```sh
+npm run chrome:claude                            # second instance, port 9223, own profile slot
+CHROME_PORT=9223 npm run chrome:verify -- claude # verify against that instance
+CHROME_PORT=9223 npm run chrome:targets
+```
+
+Two things make parallel instances work: `-Slot <name>` gives each its own
+copy of the profile (Chrome refuses to start two instances sharing one
+`--user-data-dir`), and `-NoKill` stops the launcher from killing the instance
+you already have running.
+
+**Copied profiles arrive signed out.** Chrome's App-Bound Encryption ties
+cookies to the profile path, so a copy cannot decrypt the original's sessions
+— no amount of copying carries a login across. Sign in once inside the
+instance that needs it; that profile slot keeps the session for later runs.
 
 The launcher copies a chosen Chrome profile (default: `ZteBornluck`, resolved by
 display name) into `cdp/profiles/`, starts Chrome with `--remote-debugging-port=9222`,

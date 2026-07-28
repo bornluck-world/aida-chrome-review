@@ -17,6 +17,7 @@
     "chrome:debug": "node cdp/start-chrome-cdp.js",
     "chrome:load-ext": "node cdp/load-extension.mjs",
     "chrome:targets": "node cdp/cdp.mjs targets",
-    "chrome:verify": "node cdp/verify-selectors.mjs"
+    "chrome:verify": "node cdp/verify-selectors.mjs",
+    "chrome:claude": "powershell -ExecutionPolicy Bypass -File cdp/start-chrome-cdp.ps1 -Profile ZteBornluck -Port 9223 -Slot claude -NoKill -Url https://claude.ai/new"
   }
 }

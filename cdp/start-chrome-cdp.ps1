@@ -23,7 +23,13 @@ param (
     [string]$ProfileName = "ZteBornluck",
     [int]$Port = 9222,
     [string]$Url = "chrome://extensions",
-    [switch]$NoExtension
+    [switch]$NoExtension,
+    # Leave existing Chrome instances alone. Required when running a second
+    # instance on another port — otherwise launching it kills the first.
+    [switch]$NoKill,
+    # Suffix for the profile copy, so parallel instances don't share a
+    # user-data-dir. Chrome refuses to start two instances on the same one.
+    [string]$Slot = ""
 )
 
 $ChromeUserData = "$env:LOCALAPPDATA\Google\Chrome\User Data"
@@ -125,14 +131,19 @@ if ($ProfileName -eq "Isolated") {
     $SubFolder = Get-SubFolderName $ProfileName
 }
 
+if ($Slot) { $SubFolder = "$SubFolder-$Slot" }
 $TargetProfileDir = Join-Path -Path $BaseProfileDir -ChildPath $SubFolder
 if (-not (Test-Path $TargetProfileDir)) {
     New-Item -ItemType Directory -Path $TargetProfileDir -Force | Out-Null
 }
 
 Write-Host "`n[1/4] Stopping any running Chrome processes..." -ForegroundColor Yellow
-Stop-Process -Name chrome -Force -ErrorAction SilentlyContinue
-Start-Sleep -Seconds 1
+if ($NoKill) {
+    Write-Host "      (-NoKill) leaving existing Chrome instances running" -ForegroundColor DarkGray
+} else {
+    Stop-Process -Name chrome -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 1
+}
 
 # Copy profile if a system profile was selected
 if ($ProfileName -ne "Isolated") {
