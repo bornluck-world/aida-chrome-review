@@ -764,6 +764,9 @@ Rationale and consequences: [D3](SUMMARIZE.md#d3). Two build notes that follow f
 - [ ] **D1** marker protocol + tolerant parser — blocked on the `claude` CLI
 - [x] **D4** both peers — own baton in `agent/src/relay/relay.js` (Phase 6 not required)
 - [x] Four site adapters: ChatGPT, Claude, Gemini, DeepSeek — any two can be relay peers
+- [x] **Claude adapter verified live** — all four selectors, driven end to end with the shipped page functions against a signed-in conversation
+- [~] ChatGPT: composer + send + injection verified; stop/message need a signed-in conversation
+- [ ] Gemini, DeepSeek: unverified
 - [x] `GET /relay/sites` probes each adapter against the live page, so selector rot is checkable on demand rather than surfacing as a stalled run
 - [x] Tab lifecycle: stateless submit/poll so an MV3 worker death costs one poll, not the turn
 - [x] Pacing (`turnGapMs`) + turn, wall-clock, and repetition caps

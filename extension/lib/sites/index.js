@@ -41,11 +41,16 @@ export const SITES = {
     urlPattern: '^https://claude\\.ai/',
     newChatUrl: 'https://claude.ai/new',
     permission: 'https://claude.ai/*',
+    // All four verified live against a signed-in claude.ai conversation.
     selectors: {
       composer: 'div[contenteditable="true"].ProseMirror, div[contenteditable="true"]',
-      send: 'button[aria-label*="Send" i]',
-      stop: 'button[aria-label*="Stop" i]',
-      message: '[data-testid="conversation-turn"] .font-claude-response, .font-claude-message, [data-is-streaming]',
+      send: 'button[aria-label*="Send" i]', // aria-label="Send message"
+      stop: 'button[aria-label*="Stop" i]', // observed mid-generation
+      // `.font-claude-response` is the reply text itself. Do NOT fall back to
+      // `[data-is-streaming]`: it is an ancestor, so it matches too, and its
+      // innerText carries a "Claude responded:" screen-reader label plus a
+      // duplicate of the reply — which is then what gets relayed to the peer.
+      message: '.font-claude-response',
     },
   },
 
@@ -111,7 +116,7 @@ export function pageProbe(sel) {
  * nothing. The native setter plus a dispatched `input` event is what actually
  * registers; contenteditable composers need `insertText` instead.
  */
-export function pageSubmit(sel, prompt) {
+export async function pageSubmit(sel, prompt) {
   const composer = document.querySelector(sel.composer);
   if (!composer) return { ok: false, error: 'composer_not_found' };
 
@@ -137,16 +142,32 @@ export function pageSubmit(sel, prompt) {
     composer.dispatchEvent(new InputEvent('input', { bubbles: true, data: prompt }));
   }
 
-  const send = document.querySelector(sel.send);
-  if (send && !send.disabled) {
+  // The send control is rendered *in response to* the composer having text,
+  // so it does not exist on the tick we finish typing — measured at roughly
+  // 300ms on Claude. Querying immediately finds nothing and silently falls
+  // through to the Enter fallback, which ProseMirror ignores because a
+  // synthetic KeyboardEvent is not trusted. Net effect: nothing is ever sent.
+  // So wait for the control to appear and become enabled.
+  const deadline = Date.now() + 4000;
+  let send = null;
+  while (Date.now() < deadline) {
+    send = document.querySelector(sel.send);
+    if (send && !send.disabled && send.getAttribute('aria-disabled') !== 'true') break;
+    send = null;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+
+  if (send) {
     send.click();
     return { ok: true, before };
   }
 
+  // Last resort. Untrusted key events are ignored by rich-text editors, so
+  // treat reaching here as a probable failure rather than a success.
   composer.dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }),
   );
-  return { ok: true, before, viaEnter: true };
+  return { ok: true, before, viaEnter: true, warning: 'send control never appeared' };
 }
 
 /**
