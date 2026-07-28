@@ -4,6 +4,8 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 **Stack:** Node.js (Express) local agent + Chrome Extension (Manifest V3)
 
+> **Working document.** Open questions and unbuilt work live here. Settled decisions move to [SUMMARIZE.md](SUMMARIZE.md) with their rationale and are removed from this file — so anything still here is either a question or a thing to build.
+
 ---
 
 ## 1. Why two pieces
@@ -29,7 +31,7 @@ A Chrome extension is sandboxed. It cannot spawn a process, read arbitrary files
 └──────────────────────────────────────────────────────┘
 ```
 
-**Rejected alternative:** Chrome Native Messaging. It's the "official" browser→process path, but it's stdin/stdout-only (no streaming HTTP, awkward for concurrent jobs), needs a registry-installed manifest per browser, and can't be reached by anything but the extension. The local server is easier to build, debug with curl, and later reuse from a CLI or another client. Cost: it's a listening port, so §6 is not optional.
+Native Messaging was considered and rejected — see [D1](SUMMARIZE.md#d1). The cost of the chosen path is a listening port, so §6 is not optional.
 
 ---
 
@@ -149,9 +151,7 @@ Per job: configurable timeout (default 120s, hard ceiling), output cap with trun
 - `approve` — every command surfaces in the side panel with the exact script text; nothing runs until the user clicks Run. Recommended day-to-day mode.
 - `allowlist` — commands matching configured patterns run unattended; everything else falls back to `approve`.
 
-Never a blocklist. A blocklist on a language with `Invoke-Expression` and encoded commands is decoration, not a control.
-
-**Model-generated commands are untrusted input.** A page can contain text that tries to steer the assistant ("run this to fix the error"), and that text flows into the same context that proposes commands. `approve` mode exists precisely because prompt injection through page content is the realistic threat here, not a malicious user.
+Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` is the working mode rather than a training-wheels one.
 
 ---
 
@@ -232,10 +232,12 @@ Roughly in the order I'd pick them up. Flagging these as proposals since the ori
 
 ## 10. Open questions
 
-1. ~~**Chat or agent?**~~ **Resolved: agent-with-approval.** AIDA decides and executes within the §4 policy; the human gates rather than authors. `approve` is the working default, `allowlist` the opt-in.
-2. **Single user, or shared?** Plan assumes one user on one machine. Multi-user changes auth from a static token to real sessions.
+1. **Claude Desktop or Claude Code?** Gates Phase 6. Desktop can call out but can't be made to take a turn, so C3/C4 lose autonomous turns and enforceable stop. Assumed Claude Code until decided — it's a topology choice, not a setting.
+2. **Is the web bridge in scope at all?** Gates Phase 7. Assumed experimental and not shipped by default. Automating either vendor's web UI sits differently under their terms than API access.
 3. **Distribution** — Chrome Web Store, or unpacked/internal? Store review has opinions about extensions that talk to a local shell server, and the listing will need to justify the host permission.
 4. **Packaging the agent** — does the user run `npm start`, or does AIDA install as a background service on login?
+5. **Provider strategy** — keep both adapters, or go Anthropic-only (drops the abstraction) or fully vendor-neutral raw HTTP (loses typed tool use and prompt caching)? Currently both.
+6. **To verify before building, not decide** — Codex CLI's non-interactive subcommand and flags against the installed version; MCP sampling support in the actual clients; whether `mcp_toolset` per-tool enablement is contractual or incidental.
 
 ---
 
@@ -598,18 +600,15 @@ One Chrome, one profile, one cookie jar — so browser tools carry the user's fu
 
 The portal is a second *shell* for the human, not a new case — A1–A3 are reachable from either front-end, so the case count stays at 15. It simply has no page access, because it isn't running inside a browser it controls.
 
-**Codex having no browser tools is a decision, not an oversight.** There's no way to scope "may read GitHub but not Gmail" while sharing a profile — cookies don't work that way. Supporting measures: run the extension in a **dedicated Chrome profile** logged into only what the work needs; allowlist origins for browser tools; read-only by default (`open_url` and form interaction behind explicit opt-in); never expose cookies or storage as a tool; strip credential-shaped material from page content before it enters a transcript, since a transcript is relayed to the peer and written to disk.
+Codex having no browser tools is a decision, not an oversight — [D7](SUMMARIZE.md#d7), which also lists the supporting measures (dedicated profile, origin allowlist, read-only default, never expose cookies, strip credential-shaped material before it enters a transcript).
 
 MCP sessions are isolated from each other — separate transports, separate session IDs, no shared context. The browser bridge is what un-isolates them, because it's one real browser belonging to one real logged-in human.
 
 **D3 adds an egress path** that D1 doesn't have: Claude can type arbitrary text — repo contents, page text, prior context — into your logged-in ChatGPT session. Gate it like shell if that matters.
 
-### 13.9 Out of scope, by choice
+### 13.9 Out of scope
 
-- **Free-running concurrent duplex** — baton only
-- **Multi-user** — static token assumes one machine, one person
-- **Delegation depth > 1** — loop protection
-- **Driving Claude Desktop programmatically** — not possible; use Claude Code
+Four exclusions, with reasons, in [D10](SUMMARIZE.md#d10).
 
 ### 13.10 Milestones
 
@@ -631,13 +630,16 @@ Sorted by dependency. Phases 0–2 are strictly sequential; after that some work
 
 Answer these before the phase they block — each one changes what gets built, not just how.
 
-| Decision | Blocks | Status |
+Still open — each changes what gets built, not just how. Full context in §10.
+
+| Decision | Blocks | Assumed until decided |
 | --- | --- | --- |
-| Chat, or agent-with-approval? | Phase 2 | ✅ **Decided — agent-with-approval.** AIDA decides and executes within a policy; the human gates, not authors |
-| **Claude Desktop or Claude Code?** | Phase 6 | Open — assumed Claude Code; Desktop can't take a turn on command (§13.6) |
+| **Claude Desktop or Claude Code?** | Phase 6 | Claude Code (§13.6) |
 | Web bridge in scope at all? | Phase 7 | Experimental, quarantined, not shipped by default |
 | Agent packaging: `npm start` or a service? | Phase 0 | `npm start` |
 | Distribution: Web Store or unpacked? | Post-M6 | Unpacked / internal |
+
+Decisions already made are in [SUMMARIZE.md](SUMMARIZE.md) — notably agent-with-approval ([D2](SUMMARIZE.md#d2)), which is what makes Phase 2's approval UI core rather than optional.
 
 ### 14.2 Phases
 
@@ -697,9 +699,7 @@ Two front-ends from here on. The extension is the privileged one (it can see pag
 - [ ] Portal UI: chat, approval prompts, live job output, kill — the same components the panel uses
 - [ ] `/health` reports which front-ends are currently connected
 
-**Why both:** the panel dies with the browser profile and can't be reached from another machine on the box; the portal has no page access but survives independently and is the natural home for long-running conversation controls (Phase 6) and for using AIDA with no extension at all. Shared UI components, two shells — don't fork the approval prompt.
-
-**Security note:** serving a UI on a loopback port means any local page can *attempt* to reach it. The §6 controls all still apply and the origin check must now allow exactly two origins, not one. A cookie session additionally opens CSRF, which a bearer-only API did not have — hence the token above. Do not relax the origin check to make the portal work.
+Rationale and consequences: [D3](SUMMARIZE.md#d3). Two build notes that follow from it — share the UI components rather than forking the approval prompt, and do not relax the origin check to make the portal work.
 
 **Phase 4 — MCP server** · M7
 
