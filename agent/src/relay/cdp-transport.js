@@ -24,10 +24,34 @@ import { log } from '../logger.js';
 
 const DEFAULT_PORT = 9222;
 
-export function createCdpTransport(config) {
+export function createCdpTransport(config, { connect: connectFn = connect } = {}) {
   const siteConfig = config.relay?.sites ?? {};
 
   const portFor = (siteId) => siteConfig[siteId]?.port ?? config.relay?.port ?? DEFAULT_PORT;
+
+  /** Find the site's tab and attach to it, yielding a fresh evaluation context. */
+  async function attach(session, site, { create = false, port } = {}) {
+    const { targetInfos } = await session.send('Target.getTargets');
+    let target = targetInfos.find(
+      (t) => t.type === 'page' && new RegExp(site.urlPattern).test(t.url),
+    );
+
+    if (!target) {
+      if (!create) throw fail('no_tab', `No ${site.label} tab open on port ${port}.`);
+      const { targetId } = await session.send('Target.createTarget', { url: site.newChatUrl });
+      // These are heavy SPAs; the composer mounts well after load.
+      await sleep(9000);
+      const refreshed = await session.send('Target.getTargets');
+      target = refreshed.targetInfos.find((t) => t.targetId === targetId);
+      if (!target) throw fail('no_tab', `Could not open a ${site.label} tab.`);
+    }
+
+    const { sessionId } = await session.send('Target.attachToTarget', {
+      targetId: target.targetId,
+      flatten: true,
+    });
+    return { session, sessionId, site };
+  }
 
   async function withPage(siteId, fn, { create = false } = {}) {
     const site = SITES[siteId];
@@ -36,33 +60,14 @@ export function createCdpTransport(config) {
     const port = portFor(siteId);
     let session;
     try {
-      session = await connect(port);
+      session = await connectFn(port);
     } catch {
       throw fail('browser_not_connected', `No Chrome with a debug port on ${port} (site: ${siteId}).`);
     }
 
     try {
-      const { targetInfos } = await session.send('Target.getTargets');
-      let target = targetInfos.find(
-        (t) => t.type === 'page' && new RegExp(site.urlPattern).test(t.url),
-      );
-
-      if (!target) {
-        if (!create) throw fail('no_tab', `No ${site.label} tab open on port ${port}.`);
-        const { targetId } = await session.send('Target.createTarget', { url: site.newChatUrl });
-        // These are heavy SPAs; the composer mounts well after load.
-        await sleep(9000);
-        const refreshed = await session.send('Target.getTargets');
-        target = refreshed.targetInfos.find((t) => t.targetId === targetId);
-        if (!target) throw fail('no_tab', `Could not open a ${site.label} tab.`);
-      }
-
-      const { sessionId } = await session.send('Target.attachToTarget', {
-        targetId: target.targetId,
-        flatten: true,
-      });
-
-      return await fn({ session, sessionId, site });
+      const ctx = await attach(session, site, { create, port });
+      return await fn({ ...ctx, reattach: () => attach(session, site, { port }) });
     } finally {
       session.close();
     }
@@ -71,12 +76,17 @@ export function createCdpTransport(config) {
   /**
    * Run one of the shipped page functions in the target page.
    *
-   * Retries once when the execution context is destroyed mid-call. That is
-   * not an error condition: sending the first message in a chat navigates the
-   * SPA, which discards the context the pending promise belonged to, and
-   * Chrome reports it as the distinctly unhelpful "Promise was collected".
+   * Retries once when the execution context is destroyed mid-call. That is not
+   * an error condition: sending the first message in a chat navigates the SPA,
+   * which discards the context the pending promise belonged to, and Chrome
+   * reports it as the distinctly unhelpful "Promise was collected".
+   *
+   * **Only safe for idempotent calls.** Losing the context means we lost the
+   * *answer*, not that the action didn't happen — so callers that mutate the
+   * page (`pageSubmit`) must pass `retryOnContextLoss: false` and verify
+   * instead. See `webchat.submit`.
    */
-  async function run(ctx, fn, args, { attempt = 0 } = {}) {
+  async function run(ctx, fn, args, { attempt = 0, retryOnContextLoss = true } = {}) {
     const expression = `(${fn.toString()})(${args.map((a) => JSON.stringify(a)).join(', ')})`;
     try {
       const r = await ctx.session.send(
@@ -97,10 +107,15 @@ export function createCdpTransport(config) {
       const contextLost = /Promise was collected|Execution context was destroyed|Cannot find context/i.test(
         err.message ?? '',
       );
-      if (contextLost && attempt === 0) {
-        log.info('webchat_context_lost', { site: ctx.site.id, fn: fn.name, action: 'retrying' });
-        await sleep(1500);
-        return run(ctx, fn, args, { attempt: 1 });
+      if (contextLost) {
+        if (!retryOnContextLoss) {
+          throw fail('context_lost', `${ctx.site.label}/${fn.name}: ${err.message}`);
+        }
+        if (attempt === 0) {
+          log.info('webchat_context_lost', { site: ctx.site.id, fn: fn.name, action: 'retrying' });
+          await sleep(1500);
+          return run(ctx, fn, args, { attempt: 1, retryOnContextLoss });
+        }
       }
       // Always say which site and which step. A bare CDP message is
       // unattributable once two browsers are in play.
@@ -116,7 +131,7 @@ export function createCdpTransport(config) {
         let tabOpen = false;
         let reachable = false;
         try {
-          const session = await connect(port);
+          const session = await connectFn(port);
           reachable = true;
           const { targetInfos } = await session.send('Target.getTargets');
           tabOpen = targetInfos.some(
@@ -152,7 +167,35 @@ export function createCdpTransport(config) {
           }
           if (probe.generating) throw fail('busy', `${ctx.site.label} is still generating.`);
 
-          const result = await run(ctx, pageSubmit, [ctx.site.selectors, prompt]);
+          let result;
+          try {
+            result = await run(ctx, pageSubmit, [ctx.site.selectors, prompt], {
+              retryOnContextLoss: false,
+            });
+          } catch (err) {
+            if (err.code !== 'context_lost') throw err;
+
+            // Sending the first message navigates the SPA from /new to
+            // /chat/<id>, which destroys the context the pending promise
+            // belonged to. The navigation is *caused by* the send, so the
+            // message almost certainly landed — resending is what produces the
+            // duplicate. Observed live: the peer received the same prompt
+            // twice and said so.
+            //
+            // So verify rather than resend. Re-attach (the old context is
+            // gone) and ask the page whether a turn is now under way.
+            await sleep(2500);
+            const fresh = await ctx.reattach();
+            const after = await run(fresh, pageProbe, [ctx.site.selectors]);
+
+            if (after?.generating || after?.messages > 0) {
+              log.info('webchat_submit_survived_navigation', { site, messages: after.messages });
+              // A fresh conversation, so every reply present is this turn's.
+              return { site, before: 0 };
+            }
+            throw fail('submit_failed', `${ctx.site.label}: page navigated and no turn started.`);
+          }
+
           if (!result?.ok) throw fail(result?.error ?? 'submit_failed', 'submit failed');
           if (result.warning) {
             log.warn('webchat_submit_fallback', { site, warning: result.warning });

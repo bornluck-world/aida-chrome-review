@@ -68,3 +68,104 @@ test('sites without explicit config fall back to the default port', async () => 
   assert.equal(byId.claude.port, 9223);
   assert.equal(byId.gemini.port, 9333);
 });
+
+/**
+ * Context loss during submit.
+ *
+ * Sending the first message navigates claude.ai from /new to /chat/<id>, which
+ * destroys the execution context the pending promise belonged to. Chrome
+ * reports "Promise was collected" — which says we lost the *answer*, not that
+ * the send didn't happen. Retrying a non-idempotent action on that signal sent
+ * the same prompt twice; the peer noticed and said so.
+ */
+function fakeSession({ submitBehaviour }) {
+  const evaluated = [];
+  return {
+    evaluated,
+    async send(method, params) {
+      if (method === 'Target.getTargets') {
+        return { targetInfos: [{ type: 'page', url: 'https://claude.ai/new', targetId: 't1' }] };
+      }
+      if (method === 'Target.attachToTarget') return { sessionId: 's1' };
+      if (method !== 'Runtime.evaluate') return {};
+
+      const which = /function pageSubmit|pageSubmit\(/.test(params.expression)
+        ? 'submit'
+        : 'probe';
+      evaluated.push(which);
+
+      if (which === 'submit') return submitBehaviour(evaluated);
+      // Probe: after a submit has been attempted, report a turn under way.
+      const submitted = evaluated.includes('submit');
+      return {
+        result: {
+          value: { ok: true, composer: true, send: true, generating: submitted, messages: submitted ? 1 : 0 },
+        },
+      };
+    },
+    close() {},
+  };
+}
+
+const claudeOnly = { relay: { sites: { claude: { port: 9223 } } } };
+
+test('a submit whose context is destroyed is verified, not resent', async () => {
+  const session = fakeSession({
+    submitBehaviour: () => {
+      throw new Error('Promise was collected (-32000)');
+    },
+  });
+  const t = createCdpTransport(claudeOnly, { connect: async () => session });
+
+  const result = await t.call('webchat.submit', { site: 'claude', prompt: 'hello' });
+
+  const submits = session.evaluated.filter((e) => e === 'submit').length;
+  assert.equal(submits, 1, 'the prompt must be sent exactly once — a retry duplicates it');
+  assert.equal(result.site, 'claude');
+  assert.equal(result.before, 0, 'a fresh conversation, so every reply present belongs to this turn');
+});
+
+test('context loss with no turn under way is a failure, not a silent success', async () => {
+  // Distinguishes "the send landed and we lost the reply" from "nothing
+  // happened". Treating both as success would hand the relay an empty turn.
+  const session = {
+    async send(method, params) {
+      if (method === 'Target.getTargets') {
+        return { targetInfos: [{ type: 'page', url: 'https://claude.ai/new', targetId: 't1' }] };
+      }
+      if (method === 'Target.attachToTarget') return { sessionId: 's1' };
+      if (method !== 'Runtime.evaluate') return {};
+      if (/pageSubmit/.test(params.expression)) throw new Error('Promise was collected (-32000)');
+      return { result: { value: { ok: true, composer: true, send: true, generating: false, messages: 0 } } };
+    },
+    close() {},
+  };
+  const t = createCdpTransport(claudeOnly, { connect: async () => session });
+
+  await assert.rejects(
+    () => t.call('webchat.submit', { site: 'claude', prompt: 'hello' }),
+    (err) => err.code === 'submit_failed',
+  );
+});
+
+test('idempotent calls still retry on context loss', async () => {
+  // The retry is correct for reads — only the mutating call had to give it up.
+  let attempts = 0;
+  const session = {
+    async send(method) {
+      if (method === 'Target.getTargets') {
+        return { targetInfos: [{ type: 'page', url: 'https://claude.ai/new', targetId: 't1' }] };
+      }
+      if (method === 'Target.attachToTarget') return { sessionId: 's1' };
+      if (method !== 'Runtime.evaluate') return {};
+      if (++attempts === 1) throw new Error('Execution context was destroyed');
+      return { result: { value: { ok: true, composer: true, messages: 0 } } };
+    },
+    close() {},
+  };
+  const t = createCdpTransport(claudeOnly, { connect: async () => session });
+
+  const probe = await t.call('webchat.probe', { site: 'claude' });
+  assert.equal(probe.ready, true);
+  assert.equal(attempts, 2, 'a read should be retried rather than failing the turn');
+});

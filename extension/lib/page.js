@@ -39,6 +39,21 @@ export async function getPageContext(tabId) {
   };
 }
 
+export async function getMultiPageContext(tabIds = []) {
+  const results = [];
+  for (const tabId of tabIds) {
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      assertScriptable(tab);
+      const ctx = await getPageContext(tabId);
+      results.push(ctx);
+    } catch {
+      // Skipped if tab cannot be scripted
+    }
+  }
+  return results;
+}
+
 export async function activeTab() {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   if (!tab) throw Object.assign(new Error('no_active_tab'), { code: 'no_active_tab' });
