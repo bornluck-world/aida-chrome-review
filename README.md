@@ -42,6 +42,25 @@ npm run chrome:load-ext              # (re)load the extension into a running Chr
 npm run chrome:verify -- chatgpt     # check a site adapter's selectors against the live DOM
 ```
 
+### Relay transports
+
+The relay speaks one interface; which transport backs it is config:
+
+```json
+{ "relay": { "enabled": true, "transport": "cdp",
+             "sites": { "chatgpt": { "port": 9222 }, "claude": { "port": 9223 } } } }
+```
+
+| | Reaches | Notes |
+| --- | --- | --- |
+| `extension` (default) | tabs in the one browser the extension runs in | needs pairing + a granted host permission per site |
+| `cdp` | any instance, addressed per site by port | no extension, no permission prompt |
+
+**Only `cdp` can relay between two browsers.** `chrome.tabs` is scoped to the
+browser the extension lives in, so an extension in Chrome A can never see tabs
+in Chrome B — which is what you need when each peer is signed into a different
+account. CDP also has no MV3 worker to die mid-turn.
+
 ### Parallel instances
 
 Every CDP tool honours `CHROME_PORT` (default 9222), so instances on different

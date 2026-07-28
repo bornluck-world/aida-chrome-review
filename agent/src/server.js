@@ -19,6 +19,7 @@ import { createBridge } from './mcp/bridge.js';
 import { mcpHttpRoutes } from './mcp/http.js';
 import { relayRoutes } from './routes/relay.js';
 import { createRelay } from './relay/relay.js';
+import { createCdpTransport } from './relay/cdp-transport.js';
 
 export const VERSION = '0.0.1';
 
@@ -60,7 +61,13 @@ export function createContext(config, { pairing, powershell } = {}) {
     },
   };
 
-  ctx.relay = createRelay({ bridge: ctx.bridge, config });
+  // The relay speaks one interface; which transport backs it is config.
+  // 'cdp' can address peers in *different* Chrome instances by port --
+  // the extension bridge cannot, since chrome.tabs is per-browser.
+  const relayTransport =
+    config.relay?.transport === 'cdp' ? createCdpTransport(config) : ctx.bridge;
+  ctx.relayTransport = relayTransport;
+  ctx.relay = createRelay({ bridge: relayTransport, config });
   ctx.portal = createPortal(ctx);
   return ctx;
 }

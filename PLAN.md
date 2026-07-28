@@ -763,6 +763,7 @@ Rationale and consequences: [D3](SUMMARIZE.md#d3). Two build notes that follow f
 - [x] Conversation continuity flag (`newChat`)
 - [ ] **D1** marker protocol + tolerant parser — blocked on the `claude` CLI
 - [x] **D4** both peers — own baton in `agent/src/relay/relay.js` (Phase 6 not required)
+- [x] **CDP transport** — peers can live in *different* Chrome instances (one port each). The extension bridge cannot do this: `chrome.tabs` is scoped to one browser. Verified live: ChatGPT on 9222 relayed to Claude on 9223, two profiles, two logins.
 - [x] Four site adapters: ChatGPT, Claude, Gemini, DeepSeek — any two can be relay peers
 - [x] **Claude adapter verified live** — all four selectors, driven end to end with the shipped page functions against a signed-in conversation
 - [~] ChatGPT: composer + send + injection verified; stop/message need a signed-in conversation

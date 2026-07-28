@@ -49,17 +49,21 @@ export function relayRoutes(ctx) {
 
     let sites;
     try {
-      sites = await ctx.bridge.call('webchat.sites', {}, { timeoutMs: 10_000 });
+      sites = await ctx.relayTransport.call('webchat.sites', {}, { timeoutMs: 10_000 });
     } catch (err) {
       return res.status(503).json({ error: err.code ?? 'browser_unavailable', detail: err.message });
     }
 
     const results = await Promise.all(
       sites.map(async (site) => {
-        if (!site.granted) return { ...site, ready: false, reason: 'permission_not_granted' };
+        // Over CDP 'granted' means the instance is reachable; there is no
+        // permission to grant, so the reason differs by transport.
+        if (!site.granted) {
+          return { ...site, ready: false, reason: ctx.relayTransport.kind === 'cdp' ? 'browser_not_connected' : 'permission_not_granted' };
+        }
         if (!site.tabOpen) return { ...site, ready: false, reason: 'no_tab' };
         try {
-          const probe = await ctx.bridge.call('webchat.probe', { site: site.id }, { timeoutMs: 15_000 });
+          const probe = await ctx.relayTransport.call('webchat.probe', { site: site.id }, { timeoutMs: 15_000 });
           return {
             ...site,
             ready: Boolean(probe.ready),
