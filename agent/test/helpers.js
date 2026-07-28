@@ -1,0 +1,39 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadConfig } from '../src/config.js';
+import { createApp, createContext } from '../src/server.js';
+
+/**
+ * Spin up the real app against a throwaway AIDA_HOME on an ephemeral port.
+ * Tests exercise the actual middleware chain rather than a mock of it.
+ */
+export async function startTestAgent(overrides = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'aida-test-'));
+  const config = { ...loadConfig({ home }), home, ...overrides };
+  const ctx = createContext(config);
+  const app = createApp(ctx);
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  return {
+    ctx,
+    base,
+    token: ctx.token,
+    code: ctx.pairing.code,
+    async fetch(path, init = {}) {
+      return fetch(`${base}${path}`, init);
+    },
+    async close() {
+      await new Promise((resolve) => server.close(resolve));
+      rmSync(home, { recursive: true, force: true });
+    },
+  };
+}
+
+export const EXT_ORIGIN = `chrome-extension://${'a'.repeat(32)}`;
+export const OTHER_EXT_ORIGIN = `chrome-extension://${'b'.repeat(32)}`;

@@ -1,0 +1,19 @@
+{
+  "name": "@aida/agent",
+  "version": "0.0.1",
+  "private": true,
+  "description": "AIDA local agent — holds provider keys, runs PowerShell, serves the extension",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}

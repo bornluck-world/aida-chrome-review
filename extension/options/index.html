@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>AIDA — Setup</title>
+    <link rel="stylesheet" href="../ui.css" />
+    <style>
+      body { max-width: 520px; margin: 0 auto; padding: 28px 20px; }
+    </style>
+  </head>
+  <body>
+    <h1>AIDA</h1>
+    <p class="sub">Connect this extension to the local agent.</p>
+
+    <div class="card">
+      <div class="status">
+        <span class="dot" id="dot"></span>
+        <div>
+          <div id="state">Checking…</div>
+          <div class="detail" id="detail"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <div style="flex:1">
+          <label for="port">Agent port</label>
+          <input id="port" type="number" min="1" max="65535" value="8787" />
+        </div>
+        <div style="align-self:end">
+          <button class="secondary" id="check">Check</button>
+        </div>
+      </div>
+
+      <div class="row" id="pair-row">
+        <div style="flex:1">
+          <label for="code">Pairing code — printed in the agent's terminal</label>
+          <input id="code" class="code" maxlength="8" placeholder="XXXXXXXX" autocomplete="off" spellcheck="false" />
+        </div>
+        <div style="align-self:end">
+          <button id="pair">Pair</button>
+        </div>
+      </div>
+
+      <div class="row" id="unpair-row" hidden>
+        <button class="secondary" id="unpair">Forget token</button>
+      </div>
+
+      <div class="msg" id="msg"></div>
+    </div>
+
+    <p class="detail">
+      Start the agent with <code>npm start</code>. It prints a code valid for a few
+      minutes; restart it for a new one. The extension stores only that token —
+      provider keys stay on the agent.
+    </p>
+
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

@@ -1,0 +1,81 @@
+import { readFileSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+const DEFAULTS = {
+  port: 8787,
+  // §6.1 — loopback only. Binding 0.0.0.0 exposes the shell endpoint to the
+  // local network, which the entire threat model assumes is impossible.
+  host: '127.0.0.1',
+  // §4 / D4 — execution is off until the user opts in.
+  shellMode: 'off',
+  // Minutes after startup during which /pair will accept a code.
+  pairingWindowMinutes: 10,
+  defaultProvider: null,
+  providers: {},
+};
+
+const SHELL_MODES = new Set(['off', 'approve', 'allowlist']);
+
+export function aidaHome() {
+  return process.env.AIDA_HOME || join(homedir(), '.aida');
+}
+
+function readJson(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    if (err instanceof SyntaxError) {
+      throw new Error(`${path} is not valid JSON: ${err.message}`);
+    }
+    throw err;
+  }
+}
+
+/**
+ * Validate the merged config. Fail at startup rather than at first use — a
+ * bad shellMode should not surface as a surprise the first time a command runs.
+ */
+function validate(config) {
+  const problems = [];
+
+  if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) {
+    problems.push(`port must be an integer 1-65535, got ${JSON.stringify(config.port)}`);
+  }
+  if (!SHELL_MODES.has(config.shellMode)) {
+    problems.push(`shellMode must be one of ${[...SHELL_MODES].join(' | ')}, got ${JSON.stringify(config.shellMode)}`);
+  }
+  if (config.host !== '127.0.0.1' && config.host !== 'localhost') {
+    problems.push(`host must be loopback (127.0.0.1), got ${JSON.stringify(config.host)} — see PLAN.md §6.1`);
+  }
+  if (typeof config.providers !== 'object' || config.providers === null) {
+    problems.push('providers must be an object');
+  }
+
+  if (problems.length) {
+    throw new Error(`Invalid AIDA config:\n  - ${problems.join('\n  - ')}`);
+  }
+  return config;
+}
+
+export function loadConfig({ home = aidaHome() } = {}) {
+  mkdirSync(home, { recursive: true });
+
+  const fromFile = readJson(join(home, 'config.json')) ?? {};
+  const fromEnv = {};
+  if (process.env.AIDA_PORT) fromEnv.port = Number.parseInt(process.env.AIDA_PORT, 10);
+  if (process.env.AIDA_SHELL_MODE) fromEnv.shellMode = process.env.AIDA_SHELL_MODE;
+
+  const config = validate({ ...DEFAULTS, ...fromFile, ...fromEnv, home });
+
+  // Provider API keys come from the environment, never the config file — so
+  // config.json stays safe to read, diff, and paste into a bug report.
+  config.secrets = {
+    anthropic: process.env.ANTHROPIC_API_KEY || null,
+  };
+
+  return config;
+}
+
+export { DEFAULTS, SHELL_MODES };

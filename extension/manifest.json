@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "AIDA",
+  "version": "0.0.1",
+  "description": "AI assistant with access to the current page and the local machine.",
+  "permissions": ["sidePanel", "storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "sidepanel/index.html"
+  },
+  "options_page": "options/index.html",
+  "action": {
+    "default_title": "Open AIDA"
+  }
+}

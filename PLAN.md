@@ -179,7 +179,8 @@ Everything except `/health` and `/pair` requires `Authorization: Bearer <token>`
 A localhost port that runs PowerShell is a real attack surface. Any page in any browser can issue requests to `127.0.0.1`. These are requirements, not hardening niceties:
 
 1. **Bind to `127.0.0.1` explicitly.** Never `0.0.0.0` — that exposes the shell endpoint to the local network.
-2. **Bearer token on every meaningful route.** Generated at first launch, stored in `~/.aida/token`, printed to the console for pairing. Compare with `crypto.timingSafeEqual`.
+2. **Bearer token on every meaningful route.** Generated at first launch, stored in `~/.aida/token`, exchanged via a short pairing code. Compare with `crypto.timingSafeEqual` over hashes, so neither value nor length leaks.
+   - ⚠️ **Known gap:** the file is written `0600`, but Windows does not honour POSIX modes — verified as `644` on NTFS. The practical boundary today is that it lives under the user profile. Proper ACL restriction (`icacls`) is unimplemented; any local process running as the user can currently read the token.
 3. **Pairing flow.** The agent accepts `POST /pair` only within a short window after startup and only from a `chrome-extension://` origin. The user pastes or confirms the printed code. After pairing, the token lives in `chrome.storage.local`.
 4. **CORS locked to two known origins** — `chrome-extension://<id>` and the portal's own loopback origin. Explicit allowlist; no wildcard, no reflected `Origin`. The portal is same-origin with the API, so it needs no CORS grant of its own; the entry exists only to make the allowlist explicit.
    - The portal's session cookie introduces **CSRF**, which a bearer-only API did not have. Require a CSRF token on state-changing routes, `SameSite=Strict` on the cookie, and keep the `Origin` check (§6.5) in front of both.
@@ -643,17 +644,21 @@ Decisions already made are in [SUMMARIZE.md](SUMMARIZE.md) — notably agent-wit
 
 ### 14.2 Phases
 
-**Phase 0 — Foundation** · M0–M1 · *everything depends on this*
+**Phase 0 — Foundation** · M0–M1 · ✅ **complete** (`npm test` — 15 passing)
 
-- [ ] Repo scaffold, workspaces, lint/test wiring
-- [ ] Express app; **bind `127.0.0.1` explicitly**; `GET /health`
-- [ ] Config loader — `~/.aida/config.json` + env, schema-validated
-- [ ] Token generation → `~/.aida/token` (0600), printed at startup
-- [ ] `middleware/auth.js` — bearer, `timingSafeEqual`
-- [ ] `middleware/origin.js` — CORS allowlist + `Sec-Fetch-Site` check
-- [ ] MV3 manifest, service worker, side-panel shell, options page
-- [ ] Pairing flow end to end
-- [ ] Tests: unauthenticated → 401; cross-site request rejected
+- [x] Repo scaffold, npm workspaces, `node --test` wiring
+- [x] Express app; **binds `127.0.0.1` explicitly** (verified via `netstat`); `GET /health`
+- [x] Config loader — `~/.aida/config.json` + env, validated at startup; loopback host enforced
+- [x] Token generation → `~/.aida/token`, exchanged via an 8-char single-use pairing code
+- [x] `middleware/auth.js` — bearer, hash-then-`timingSafeEqual`
+- [x] `middleware/origin.js` — allowlist; origin pinned on first successful pair
+- [x] MV3 manifest, service worker, side-panel shell, options page with pairing UI
+- [x] Pairing flow end to end
+- [x] Tests: no token → 401; wrong token → 401; web origin → 403; unpaired extension → 403; code is single-use; expired window → 410
+- [ ] Lint config (deferred — not blocking)
+- [ ] Windows ACL on the token file (see §6.2 gap)
+
+*Deviation from plan:* the origin check does **not** use `Sec-Fetch-Site`. A browser always sends `Origin` cross-origin, so the allowlist is the real control; extension workers and non-browser clients populate `Sec-Fetch-Site` inconsistently, and building on it yields false rejections plus false confidence. Requests with no `Origin` are allowed through the origin guard and still gated by the token — rationale in `middleware/origin.js`.
 
 **Phase 1 — Chat** · M2–M3
 

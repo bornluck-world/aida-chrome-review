@@ -1,0 +1,63 @@
+import { loadConfig } from './config.js';
+import { createApp, createContext, VERSION } from './server.js';
+import { log } from './logger.js';
+
+function banner(ctx) {
+  const { host, port, home, shellMode } = ctx.config;
+  const mins = Math.round((ctx.pairing.expiresAt - Date.now()) / 60_000);
+
+  log.print('');
+  log.print(`  AIDA agent ${VERSION}`);
+  log.print(`  http://${host}:${port}   state: ${home}`);
+  log.print(`  shell: ${shellMode}${shellMode === 'off' ? '  (set AIDA_SHELL_MODE=approve to enable)' : ''}`);
+  log.print('');
+  if (ctx.allowedOrigins().length) {
+    log.print(`  paired with ${ctx.allowedOrigins().length} front-end(s)`);
+  } else {
+    log.print('  Not paired yet. Open the AIDA extension options and enter:');
+    log.print('');
+    log.print(`      ${ctx.pairing.code}`);
+    log.print('');
+    log.print(`  Code expires in ${mins} minutes. Restart the agent for a new one.`);
+  }
+  log.print('');
+}
+
+function main() {
+  let config;
+  try {
+    config = loadConfig();
+  } catch (err) {
+    log.error('config_invalid', { message: err.message });
+    process.exitCode = 1;
+    return;
+  }
+
+  const ctx = createContext(config);
+  const app = createApp(ctx);
+
+  const server = app.listen(config.port, config.host, () => {
+    banner(ctx);
+    log.info('listening', { host: config.host, port: config.port });
+  });
+
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      log.error('port_in_use', { port: config.port, hint: 'set AIDA_PORT to another port' });
+    } else {
+      log.error('listen_failed', { message: err.message });
+    }
+    process.exitCode = 1;
+  });
+
+  const shutdown = (signal) => {
+    log.info('shutting_down', { signal });
+    server.close(() => process.exit(0));
+    // Don't hang forever on a wedged connection.
+    setTimeout(() => process.exit(0), 3000).unref();
+  };
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+}
+
+main();

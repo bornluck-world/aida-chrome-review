@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { startTestAgent } from './helpers.js';
+import { loadConfig } from '../src/config.js';
+import { createContext } from '../src/server.js';
+import { safeEqual } from '../src/token.js';
+
+test('health is public and leaks nothing sensitive', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const res = await agent.fetch('/health');
+  assert.equal(res.status, 200);
+
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.shellMode, 'off', 'execution must default to off (D4)');
+
+  const serialized = JSON.stringify(body);
+  assert.ok(!serialized.includes(agent.token), 'health must never echo the token');
+  assert.ok(!serialized.includes(agent.code), 'health must never echo the pairing code');
+});
+
+test('protected route rejects a request with no token', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const res = await agent.fetch('/whoami');
+  assert.equal(res.status, 401);
+  assert.equal((await res.json()).error, 'missing_bearer_token');
+  assert.match(res.headers.get('www-authenticate') ?? '', /Bearer/);
+});
+
+test('protected route rejects a wrong token', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const res = await agent.fetch('/whoami', {
+    headers: { authorization: 'Bearer not-the-real-token' },
+  });
+  assert.equal(res.status, 401);
+  assert.equal((await res.json()).error, 'invalid_token');
+});
+
+test('protected route accepts the real token', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const res = await agent.fetch('/whoami', {
+    headers: { authorization: `Bearer ${agent.token}` },
+  });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).ok, true);
+});
+
+test('token survives a restart against the same home', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'aida-restart-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  const first = createContext({ ...loadConfig({ home }), home });
+  const second = createContext({ ...loadConfig({ home }), home });
+
+  assert.equal(second.token, first.token, 'the bearer token must be stable across restarts');
+  assert.notEqual(second.pairing.code, first.pairing.code, 'each start issues a fresh pairing code');
+});
+
+test('safeEqual is correct for equal, unequal, and differing-length inputs', () => {
+  assert.equal(safeEqual('abc', 'abc'), true);
+  assert.equal(safeEqual('abc', 'abd'), false);
+  assert.equal(safeEqual('abc', 'abcdef'), false);
+  assert.equal(safeEqual('abc', undefined), false);
+});
