@@ -56,7 +56,16 @@ For anything else, `~/.aida/config.json`:
 }
 ```
 
-`openai-compat` speaks the common `/v1/chat/completions` SSE shape, so one adapter covers self-hosted gateways, local runtimes, and internal proxies. Keys are read from the environment only — `ANTHROPIC_API_KEY`, or `AIDA_PROVIDER_<NAME>_KEY` for a named provider. A misconfigured provider is reported by `GET /providers` rather than stopping the agent from starting.
+`openai-compat` speaks the common `/v1/chat/completions` SSE shape, so one adapter covers self-hosted gateways, local runtimes, internal proxies, and any vendor shipping a compatible endpoint — **DeepSeek and Gemini both work through it with no new code**:
+
+```json
+{
+  "deepseek": { "type": "openai-compat", "baseUrl": "https://api.deepseek.com/v1", "model": "deepseek-chat" },
+  "gemini": { "type": "openai-compat", "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "gemini-2.0-flash" }
+}
+```
+
+Keys go in `AIDA_PROVIDER_DEEPSEEK_KEY` / `AIDA_PROVIDER_GEMINI_KEY`. Tool use is not mapped for this adapter yet, so these are chat-only. Keys are read from the environment only — `ANTHROPIC_API_KEY`, or `AIDA_PROVIDER_<NAME>_KEY` for a named provider. A misconfigured provider is reported by `GET /providers` rather than stopping the agent from starting.
 
 ## Configuration
 

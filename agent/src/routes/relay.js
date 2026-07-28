@@ -36,6 +36,45 @@ export function relayRoutes(ctx) {
 
   router.get('/relay', (req, res) => res.json({ runs: ctx.relay.list() }));
 
+  /**
+   * Probe each site adapter against the live page.
+   *
+   * Selectors are the most fragile thing in the relay and the one part that
+   * cannot be covered by tests — third-party markup changes on someone else's
+   * schedule. This makes that risk checkable on demand instead of surfacing
+   * as a stalled run.
+   */
+  router.get('/relay/sites', async (req, res) => {
+    if (!guard(req, res)) return;
+
+    let sites;
+    try {
+      sites = await ctx.bridge.call('webchat.sites', {}, { timeoutMs: 10_000 });
+    } catch (err) {
+      return res.status(503).json({ error: err.code ?? 'browser_unavailable', detail: err.message });
+    }
+
+    const results = await Promise.all(
+      sites.map(async (site) => {
+        if (!site.granted) return { ...site, ready: false, reason: 'permission_not_granted' };
+        if (!site.tabOpen) return { ...site, ready: false, reason: 'no_tab' };
+        try {
+          const probe = await ctx.bridge.call('webchat.probe', { site: site.id }, { timeoutMs: 15_000 });
+          return {
+            ...site,
+            ready: Boolean(probe.ready),
+            reason: probe.ready ? null : 'site_layout_changed',
+            found: { composer: probe.composer, send: probe.send },
+          };
+        } catch (err) {
+          return { ...site, ready: false, reason: err.code ?? 'probe_failed' };
+        }
+      }),
+    );
+
+    res.json({ sites: results });
+  });
+
   router.get('/relay/:id', (req, res) => {
     const run = ctx.relay.get(req.params.id);
     if (!run) return res.status(404).json({ error: 'unknown_run' });

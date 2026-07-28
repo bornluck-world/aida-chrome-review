@@ -41,6 +41,38 @@ export const SITES = {
       message: '[data-testid="conversation-turn"] .font-claude-response, .font-claude-message, [data-is-streaming]',
     },
   },
+
+  gemini: {
+    id: 'gemini',
+    label: 'Gemini',
+    origin: 'https://gemini.google.com',
+    urlPattern: '^https://gemini\\.google\\.com/',
+    newChatUrl: 'https://gemini.google.com/app',
+    permission: 'https://gemini.google.com/*',
+    selectors: {
+      composer: 'rich-textarea div[contenteditable="true"], .ql-editor[contenteditable="true"], div[contenteditable="true"]',
+      send: 'button[aria-label*="Send" i], button.send-button',
+      stop: 'button[aria-label*="Stop" i], button.stop-icon',
+      message: 'model-response, .model-response-text, message-content',
+    },
+  },
+
+  deepseek: {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    origin: 'https://chat.deepseek.com',
+    urlPattern: '^https://chat\\.deepseek\\.com/',
+    newChatUrl: 'https://chat.deepseek.com/',
+    permission: 'https://chat.deepseek.com/*',
+    selectors: {
+      composer: 'textarea#chat-input, textarea',
+      // DeepSeek renders its controls as divs rather than buttons, so the
+      // usual `button[...]` shapes find nothing here.
+      send: 'div[role="button"][aria-disabled="false"], button[type="submit"]',
+      stop: 'div[role="button"][aria-label*="Stop" i], button[aria-label*="Stop" i]',
+      message: '.ds-markdown, [class*="ds-markdown"], [class*="markdown"]',
+    },
+  },
 };
 
 export const siteIds = () => Object.keys(SITES);

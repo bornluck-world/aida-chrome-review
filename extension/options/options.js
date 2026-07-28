@@ -100,6 +100,8 @@ function explain(code) {
 const RELAY_SITES = [
   { id: 'chatgpt', label: 'ChatGPT', origin: 'https://chatgpt.com/*' },
   { id: 'claude', label: 'Claude', origin: 'https://claude.ai/*' },
+  { id: 'gemini', label: 'Gemini', origin: 'https://gemini.google.com/*' },
+  { id: 'deepseek', label: 'DeepSeek', origin: 'https://chat.deepseek.com/*' },
 ];
 
 async function renderSites() {

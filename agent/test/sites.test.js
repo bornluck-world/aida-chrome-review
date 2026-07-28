@@ -1,0 +1,102 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { createRelay } from '../src/relay/relay.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, '..', '..');
+
+/**
+ * The site adapters can't be tested against live markup — that's the whole
+ * known risk (PLAN.md §13.5). What *can* be enforced is the structural
+ * contract every adapter has to satisfy, and that the extension's declared
+ * permissions stay in step with them.
+ */
+const sitesSource = readFileSync(join(root, 'extension', 'lib', 'sites', 'index.js'), 'utf8');
+const manifest = JSON.parse(readFileSync(join(root, 'extension', 'manifest.json'), 'utf8'));
+const optionsSource = readFileSync(join(root, 'extension', 'options', 'options.js'), 'utf8');
+
+const EXPECTED = ['chatgpt', 'claude', 'gemini', 'deepseek'];
+
+test('every expected site has an adapter', () => {
+  for (const id of EXPECTED) {
+    assert.match(sitesSource, new RegExp(`\\b${id}:\\s*\\{`), `missing adapter for ${id}`);
+  }
+});
+
+test('every adapter declares the four selectors the page functions use', () => {
+  // pageProbe/pageSubmit/pagePoll/pageStop read exactly these keys. A missing
+  // one is a silent undefined selector, which matches nothing and stalls.
+  const blocks = sitesSource.split(/\n  (?=\w+: \{)/).filter((b) => /selectors:/.test(b));
+  assert.equal(blocks.length, EXPECTED.length);
+
+  for (const block of blocks) {
+    for (const key of ['composer', 'send', 'stop', 'message']) {
+      assert.match(block, new RegExp(`${key}:`), `an adapter is missing the "${key}" selector`);
+    }
+  }
+});
+
+test('each adapter has a matching optional host permission', () => {
+  // Without the permission the adapter cannot run, and the failure surfaces
+  // as permission_not_granted at relay time rather than at load.
+  const hosts = manifest.optional_host_permissions ?? [];
+  const expectedHosts = {
+    chatgpt: 'https://chatgpt.com/*',
+    claude: 'https://claude.ai/*',
+    gemini: 'https://gemini.google.com/*',
+    deepseek: 'https://chat.deepseek.com/*',
+  };
+  for (const [id, host] of Object.entries(expectedHosts)) {
+    assert.ok(hosts.includes(host), `manifest is missing the host permission for ${id}`);
+  }
+  assert.equal(hosts.length, EXPECTED.length, 'no stray host permissions beyond the adapters');
+});
+
+test('the options page offers a grant toggle for every adapter', () => {
+  for (const id of EXPECTED) {
+    assert.match(optionsSource, new RegExp(`id: '${id}'`), `options page cannot grant access for ${id}`);
+  }
+});
+
+test('site permissions are optional, never granted at install', () => {
+  const required = manifest.host_permissions ?? [];
+  assert.deepEqual(required, ['http://127.0.0.1/*'],
+    'driving a logged-in chat session must be opt-in, not implied by installing the extension');
+});
+
+test('any two distinct adapters can be relay peers', async () => {
+  // Adding a site should not require touching the relay — it only passes
+  // site ids through to the bridge.
+  const seen = [];
+  const bridge = {
+    call(method, params) {
+      if (method === 'webchat.submit') {
+        seen.push(params.site);
+        return Promise.resolve({ before: 0 });
+      }
+      return Promise.resolve({ generating: false, started: true, text: `reply from ${params.site}` });
+    },
+  };
+
+  const relay = createRelay({ bridge, config: {} });
+  const run = relay.start({
+    peers: ['gemini', 'deepseek'],
+    goal: 'compare',
+    limits: { pollIntervalMs: 5, quietMs: 5, turnGapMs: 5, maxTurns: 2, turnTimeoutMs: 3000 },
+  });
+
+  await new Promise((resolve, reject) => {
+    const deadline = Date.now() + 5000;
+    const tick = () => {
+      if (relay.get(run.id)?.endedAt) return resolve();
+      if (Date.now() > deadline) return reject(new Error('relay did not finish'));
+      setTimeout(tick, 10);
+    };
+    tick();
+  });
+
+  assert.deepEqual(seen, ['gemini', 'deepseek']);
+});
