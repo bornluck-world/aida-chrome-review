@@ -32,6 +32,40 @@ Then load the extension: **chrome://extensions** → enable Developer mode → *
 
 The code is single-use and expires in 10 minutes; restart the agent for a new one.
 
+## CDP testing
+
+```sh
+npm run chrome:debug                 # launch Chrome with a debug port + load the extension
+npm run chrome:debug -- -Profile Isolated   # clean profile instead of a copy of yours
+npm run chrome:targets               # list targets (pages, extension service workers)
+npm run chrome:load-ext              # (re)load the extension into a running Chrome
+```
+
+The launcher copies a chosen Chrome profile (default: `ZteBornluck`, resolved by
+display name) into `cdp/profiles/`, starts Chrome with `--remote-debugging-port=9222`,
+then loads the unpacked extension.
+
+Two Chrome behaviours worth knowing, both verified on Chrome 150:
+
+- **`--load-extension` no longer works.** It is silently ignored — the extension
+  simply never appears, and there is no error to notice.
+  `--disable-features=DisableLoadExtensionCommandLineSwitch` does not restore it.
+  The replacement is the CDP `Extensions.loadUnpacked` command. Its `path`
+  argument must use forward slashes; a backslash path is rejected with
+  "File path cannot be resolved".
+- **Do not add `--remote-allow-origins=*`.** Chrome added that origin check
+  specifically to stop web pages connecting to a local debug port and driving
+  the browser. Node CDP clients send no `Origin` header, so they never need it.
+
+> The profile sync copies real cookies and logins into `cdp/profiles/`. That is
+> gitignored, but it is still a credential snapshot inside the project
+> directory — and it gives that browser every site you are signed into, which
+> is the ambient-authority problem [D7](SUMMARIZE.md#d7) exists to avoid.
+> Prefer `-Profile Isolated` unless a test genuinely needs your live sessions.
+
+The launcher also kills every running Chrome process before starting, so close
+anything you care about first.
+
 ## Tests
 
 ```sh

@@ -73,3 +73,17 @@ test('safeEqual is correct for equal, unequal, and differing-length inputs', () 
   assert.equal(safeEqual('abc', 'abcdef'), false);
   assert.equal(safeEqual('abc', undefined), false);
 });
+
+test('a fresh install reports itself unpaired', async (t) => {
+  // Regression: allowedOrigins() always contains the portal's loopback
+  // aliases, so using it for the "am I paired?" check made a fresh install
+  // look paired and withheld the pairing code entirely.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  assert.equal(agent.ctx.pairedOrigins().length, 0, 'nothing is paired yet');
+  assert.ok(agent.ctx.allowedOrigins().length > 0, 'but portal origins are always allowed');
+
+  const health = await (await agent.fetch('/health')).json();
+  assert.equal(health.frontends, 0);
+});

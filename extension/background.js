@@ -10,13 +10,34 @@ import { getPageContext, activeTab, assertScriptable } from './lib/page.js';
  * MV3 kills this worker when idle, so it keeps no state in module scope.
  */
 
-// Hold the agent bridge open so MCP browser tools can reach this browser.
-// MV3 will still kill the worker; the bridge reconnects on each wake.
-startBridge();
-chrome.runtime.onStartup?.addListener(() => startBridge());
+/**
+ * Hold the agent bridge open so browser tools can reach this browser.
+ *
+ * The reconnect loop inside `startBridge` only survives as long as the worker
+ * does — and MV3 kills idle workers, taking the loop with it. Nothing inside
+ * the worker can then wake it, so if the agent restarts while the worker is
+ * dead the bridge stays down permanently. Verified: that is exactly what
+ * happens without the alarm below.
+ *
+ * An alarm is the only thing that reliably revives a dead MV3 worker. Every
+ * wake re-runs this top-level code, which re-establishes the bridge.
+ */
+const KEEPALIVE_ALARM = 'aida-bridge-keepalive';
+
+function ensureBridge() {
+  startBridge();
+  // Chrome enforces a 30s floor on alarm periods.
+  chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
+}
+
+ensureBridge();
+chrome.runtime.onStartup?.addListener(ensureBridge);
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === KEEPALIVE_ALARM) startBridge();
+});
 
 chrome.runtime.onInstalled.addListener(() => {
-  startBridge();
+  ensureBridge();
   chrome.sidePanel
     .setPanelBehavior({ openPanelOnActionClick: true })
     .catch((err) => console.error('[aida] sidePanel behavior', err));

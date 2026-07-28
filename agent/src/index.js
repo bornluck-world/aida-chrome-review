@@ -11,8 +11,13 @@ function banner(ctx) {
   log.print(`  http://${host}:${port}   state: ${home}`);
   log.print(`  shell: ${shellMode}${shellMode === 'off' ? '  (set AIDA_SHELL_MODE=approve to enable)' : ''}`);
   log.print('');
-  if (ctx.allowedOrigins().length) {
-    log.print(`  paired with ${ctx.allowedOrigins().length} front-end(s)`);
+  // Must be pairedOrigins, not allowedOrigins — the latter always contains
+  // the portal's own loopback aliases, so using it makes a fresh install look
+  // paired and silently withholds the pairing code.
+  const paired = ctx.pairedOrigins();
+  if (paired.length) {
+    log.print(`  paired with ${paired.length} front-end(s)`);
+    log.print(`  Pairing code (if you need to re-pair): ${ctx.pairing.code}`);
   } else {
     log.print('  Not paired yet. Open the AIDA extension options and enter:');
     log.print('');

@@ -14,6 +14,8 @@
     "start": "npm start --workspace agent",
     "dev": "npm run dev --workspace agent",
     "test": "npm test --workspace agent",
-    "chrome:debug": "node cdp/start-chrome-cdp.js"
+    "chrome:debug": "node cdp/start-chrome-cdp.js",
+    "chrome:load-ext": "node cdp/load-extension.mjs",
+    "chrome:targets": "node cdp/cdp.mjs targets"
   }
 }

@@ -17,7 +17,10 @@
 #>
 
 param (
-    [string]$Profile = "",
+    # Accepts either a folder name ('Profile 3') or the display name shown in
+    # Chrome ('ZteBornluck'). Display names are what people actually recognise,
+    # and folder numbering differs on every machine.
+    [string]$ProfileName = "ZteBornluck",
     [int]$Port = 9222,
     [string]$Url = "chrome://extensions",
     [switch]$NoExtension
@@ -72,7 +75,7 @@ function Get-SubFolderName([string]$pFolder) {
 }
 
 # If no profile specified, prompt user or default
-if (-not $Profile) {
+if (-not $ProfileName) {
     if ([Environment]::UserInteractive) {
         Write-Host "`n=== Select Chrome Profile ===" -ForegroundColor Cyan
         for ($i = 0; $i -lt $DiscoveredProfiles.Count; $i++) {
@@ -87,24 +90,39 @@ if (-not $Profile) {
         $selection = Read-Host "`nEnter profile number (1-$isolatedIdx) [Default: 1]"
         $idx = $selection -as [int]
         if (-not $selection -or $idx -eq 1) {
-            $Profile = $DiscoveredProfiles[0]
+            $ProfileName = $DiscoveredProfiles[0]
         } elseif ($idx -ge 1 -and $idx -le $DiscoveredProfiles.Count) {
-            $Profile = $DiscoveredProfiles[$idx - 1]
+            $ProfileName = $DiscoveredProfiles[$idx - 1]
         } elseif ($idx -eq $isolatedIdx) {
-            $Profile = "Isolated"
+            $ProfileName = "Isolated"
         } else {
-            $Profile = $DiscoveredProfiles[0]
+            $ProfileName = $DiscoveredProfiles[0]
         }
     } else {
-        $Profile = "Default"
+        $ProfileName = "Default"
+    }
+}
+
+# Resolve a display name ('ZteBornluck') to its folder ('Profile 3').
+# Folder numbering is assigned in creation order and differs per machine, so
+# the display name is the only stable way to name a profile in a script.
+if ($ProfileName -ne "Isolated" -and $DiscoveredProfiles -notcontains $ProfileName) {
+    $match = $ProfileNames.GetEnumerator() | Where-Object { $_.Value -eq $ProfileName } | Select-Object -First 1
+    if ($match) {
+        Write-Host "Resolved profile '$ProfileName' -> folder '$($match.Key)'" -ForegroundColor Cyan
+        $ProfileName = $match.Key
+    } else {
+        $known = ($ProfileNames.Values | Sort-Object) -join ', '
+        Write-Error "No Chrome profile named '$ProfileName'. Available: $known"
+        exit 1
     }
 }
 
 # Determine subfolder name
-if ($Profile -eq "Isolated") {
+if ($ProfileName -eq "Isolated") {
     $SubFolder = "isolated"
 } else {
-    $SubFolder = Get-SubFolderName $Profile
+    $SubFolder = Get-SubFolderName $ProfileName
 }
 
 $TargetProfileDir = Join-Path -Path $BaseProfileDir -ChildPath $SubFolder
@@ -117,12 +135,12 @@ Stop-Process -Name chrome -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 1
 
 # Copy profile if a system profile was selected
-if ($Profile -ne "Isolated") {
-    $SourceProfilePath = Join-Path -Path $ChromeUserData -ChildPath $Profile
+if ($ProfileName -ne "Isolated") {
+    $SourceProfilePath = Join-Path -Path $ChromeUserData -ChildPath $ProfileName
     $DestProfileFolder = Join-Path -Path $TargetProfileDir -ChildPath "Default"
     
     if (Test-Path $SourceProfilePath) {
-        Write-Host "[2/4] Syncing profile '$Profile' to '$TargetProfileDir'..." -ForegroundColor Yellow
+        Write-Host "[2/4] Syncing profile '$ProfileName' to '$TargetProfileDir'..." -ForegroundColor Yellow
         
         # Copy Local State config
         robocopy "$ChromeUserData" "$TargetProfileDir" "Local State" /R:1 /W:1 /NJH /NJS /NDL /NC /NS | Out-Null
@@ -151,7 +169,10 @@ if (-not $ChromePath) {
 # Build arguments
 $ArgList = @(
     "--remote-debugging-port=$Port",
-    "--remote-allow-origins=*",
+    # NOTE: --remote-allow-origins=* was removed deliberately. Chrome added
+    # that origin check to stop web pages connecting to a local debug port and
+    # driving the browser; '*' turns it back off, and this profile holds real
+    # cookies. Node CDP clients send no Origin header, so they don't need it.
     "--remote-debugging-address=127.0.0.1",
     "--disable-infobars",
     "--no-first-run",
@@ -160,19 +181,18 @@ $ArgList = @(
     "--profile-directory=`"Default`""
 )
 
-# Add extension loading if present and not disabled
-$ExtPath = Join-Path -Path $PSScriptRoot -ChildPath "..\extension" | Resolve-Path -ErrorAction SilentlyContinue
-if (-not $NoExtension -and $ExtPath -and (Test-Path (Join-Path $ExtPath "manifest.json"))) {
-    $ArgList += "--load-extension=`"$ExtPath`""
-    Write-Host "Auto-loading extension from: $ExtPath" -ForegroundColor Cyan
-}
+# --load-extension no longer works. Chrome removed it (verified silently
+# ignored on Chrome 150 — the extension simply never appears, with no error),
+# and --disable-features=DisableLoadExtensionCommandLineSwitch does not bring
+# it back. The replacement is the CDP `Extensions.loadUnpacked` command, which
+# cdp/load-extension.mjs calls after launch.
 
 if ($Url) {
     $ArgList += $Url
 }
 
 Write-Host "[3/4] Launching Chrome from: $ChromePath" -ForegroundColor Yellow
-Write-Host "      Profile: $Profile -> $TargetProfileDir" -ForegroundColor Cyan
+Write-Host "      Profile: $ProfileName -> $TargetProfileDir" -ForegroundColor Cyan
 Write-Host "      Flags: $($ArgList -join ' ')" -ForegroundColor Gray
 Start-Process $ChromePath -ArgumentList $ArgList
 
