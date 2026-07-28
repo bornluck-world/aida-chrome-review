@@ -71,6 +71,75 @@ export async function whoami() {
   return request('/whoami');
 }
 
+export async function providers() {
+  return request('/providers');
+}
+
+export async function testProvider(name) {
+  return request(`/providers/${encodeURIComponent(name)}/test`, { method: 'POST' });
+}
+
+/**
+ * Stream a chat turn. Yields normalized StreamEvents from the agent.
+ *
+ * `signal` matters: aborting it closes the socket, which the agent treats as
+ * "client went away" and uses to abort the provider stream. Without it, a
+ * closed panel keeps a model generating — and billing.
+ */
+export async function* chat({ messages, system, provider, signal }) {
+  const settings = await getSettings();
+  if (!settings.token) throw new AgentError('not_paired', 0);
+
+  const base = agentBase({ port: settings.port });
+  let res;
+  try {
+    res = await fetch(`${base}/chat`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${settings.token}`,
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+      },
+      body: JSON.stringify({ messages, system, provider }),
+      signal,
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+    throw new AgentError('agent_unreachable', 0);
+  }
+
+  if (!res.ok) {
+    const data = safeParse(await res.text());
+    throw new AgentError(data?.error ?? `http_${res.status}`, res.status);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      // Frames are separated by a blank line; a frame can span chunks.
+      let idx;
+      while ((idx = buffer.indexOf('\n\n')) !== -1) {
+        const frame = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        for (const line of frame.split('\n')) {
+          if (!line.startsWith('data:')) continue; // ': keepalive' and friends
+          const payload = line.slice(5).trim();
+          if (payload) yield JSON.parse(payload);
+        }
+      }
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+}
+
 /** Connection state for the UI, without throwing. */
 export async function status() {
   const settings = await getSettings();

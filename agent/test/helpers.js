@@ -29,6 +29,10 @@ export async function startTestAgent(overrides = {}) {
       return fetch(`${base}${path}`, init);
     },
     async close() {
+      // server.close() only resolves once every socket is gone, and both
+      // keep-alive connections and in-flight SSE streams hold sockets open —
+      // without this the suite hangs instead of finishing.
+      server.closeAllConnections?.();
       await new Promise((resolve) => server.close(resolve));
       rmSync(home, { recursive: true, force: true });
     },

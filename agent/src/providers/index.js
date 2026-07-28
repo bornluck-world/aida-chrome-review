@@ -1,0 +1,82 @@
+import { createAnthropicProvider } from './anthropic.js';
+import { createOpenAICompatProvider } from './openai-compat.js';
+import { ProviderError, keyEnvVar } from './base.js';
+
+const FACTORIES = {
+  anthropic: createAnthropicProvider,
+  'openai-compat': createOpenAICompatProvider,
+};
+
+/**
+ * Build the provider registry from config.
+ *
+ * A provider that fails to construct (missing key, no baseUrl) is recorded
+ * rather than thrown — one misconfigured entry must not stop the agent from
+ * starting, and the reason needs to reach the UI.
+ */
+export function createRegistry(config) {
+  const providers = new Map();
+  const broken = new Map();
+
+  for (const [name, entry] of Object.entries(config.providers ?? {})) {
+    const factory = FACTORIES[entry.type];
+    if (!factory) {
+      broken.set(name, { code: 'unknown_type', detail: `Unknown provider type "${entry.type}"` });
+      continue;
+    }
+    try {
+      const apiKey = process.env[keyEnvVar(name, entry.type)] ?? null;
+      providers.set(name, factory({ name, config: entry, apiKey }));
+    } catch (err) {
+      broken.set(name, { code: err.code ?? 'invalid_config', detail: err.message });
+    }
+  }
+
+  const defaultName =
+    config.defaultProvider && providers.has(config.defaultProvider)
+      ? config.defaultProvider
+      : (providers.keys().next().value ?? null);
+
+  return {
+    get default() {
+      return defaultName ? providers.get(defaultName) : null;
+    },
+    resolve(name) {
+      const key = name ?? defaultName;
+      if (!key) throw new ProviderError('no_provider_configured', 'No provider is configured.');
+      const provider = providers.get(key);
+      if (!provider) {
+        const why = broken.get(key);
+        throw new ProviderError(
+          why?.code ?? 'unknown_provider',
+          why?.detail ?? `No provider named "${key}".`,
+        );
+      }
+      return provider;
+    },
+    /** Safe to send to a client: names, types, models — never key material. */
+    list() {
+      return [
+        ...[...providers.values()].map((p) => ({
+          name: p.name,
+          type: p.type,
+          model: p.model,
+          ok: true,
+          isDefault: p.name === defaultName,
+        })),
+        ...[...broken.entries()].map(([name, why]) => ({
+          name,
+          ok: false,
+          error: why.code,
+          detail: why.detail,
+          isDefault: false,
+        })),
+      ];
+    },
+    get size() {
+      return providers.size;
+    },
+  };
+}
+
+export { ProviderError };

@@ -69,11 +69,14 @@ export function loadConfig({ home = aidaHome() } = {}) {
 
   const config = validate({ ...DEFAULTS, ...fromFile, ...fromEnv, home });
 
-  // Provider API keys come from the environment, never the config file — so
-  // config.json stays safe to read, diff, and paste into a bug report.
-  config.secrets = {
-    anthropic: process.env.ANTHROPIC_API_KEY || null,
-  };
+  // Zero-config path: a key in the environment and no config file is the
+  // common first run, and it should just work rather than require JSON.
+  // Provider keys are only ever read from the environment — config.json stays
+  // safe to read, diff, and paste into a bug report.
+  if (Object.keys(config.providers).length === 0 && process.env.ANTHROPIC_API_KEY) {
+    config.providers = { anthropic: { type: 'anthropic' } };
+    config.defaultProvider ??= 'anthropic';
+  }
 
   return config;
 }

@@ -1,0 +1,105 @@
+import Anthropic from '@anthropic-ai/sdk';
+import { ProviderError, textEvent, thinkingEvent, doneEvent, retryableStatus } from './base.js';
+
+const DEFAULT_MODEL = 'claude-opus-5';
+// Streaming, so HTTP timeouts aren't the constraint — give the model room.
+const DEFAULT_MAX_TOKENS = 64_000;
+const DEFAULT_EFFORT = 'high';
+
+/**
+ * Anthropic adapter — the reference implementation of the provider contract,
+ * built on the official SDK rather than raw HTTP so tool use, prompt caching,
+ * and typed events stay available as later phases need them.
+ */
+export function createAnthropicProvider({ name, config, apiKey }) {
+  if (!apiKey) {
+    throw new ProviderError('missing_api_key', `${name}: set ANTHROPIC_API_KEY`);
+  }
+
+  const model = config.model ?? DEFAULT_MODEL;
+  const client = new Anthropic({ apiKey });
+
+  async function* stream({ messages, system, maxTokens, effort, signal }) {
+    let handle;
+    try {
+      handle = client.messages.stream(
+        {
+          model,
+          max_tokens: maxTokens ?? config.maxTokens ?? DEFAULT_MAX_TOKENS,
+          // Adaptive thinking is the current mode; a fixed token budget is
+          // rejected on this model family. `summarized` because the panel
+          // renders reasoning — the default returns empty thinking blocks,
+          // which looks like a long stall before any output appears.
+          thinking: { type: 'adaptive', display: 'summarized' },
+          output_config: { effort: effort ?? config.effort ?? DEFAULT_EFFORT },
+          ...(system ? { system } : {}),
+          messages,
+        },
+        { signal },
+      );
+
+      for await (const event of handle) {
+        if (event.type !== 'content_block_delta') continue;
+        if (event.delta.type === 'text_delta') yield textEvent(event.delta.text);
+        else if (event.delta.type === 'thinking_delta') yield thinkingEvent(event.delta.thinking);
+      }
+
+      const final = await handle.finalMessage();
+
+      // Safety classifiers can decline with HTTP 200 and an empty or partial
+      // content array. Check stop_reason before trusting content — code that
+      // reads content[0] unconditionally breaks here.
+      if (final.stop_reason === 'refusal') {
+        throw new ProviderError(
+          'refusal',
+          final.stop_details?.category
+            ? `Declined by safety classifier (${final.stop_details.category}).`
+            : 'Declined by safety classifier.',
+        );
+      }
+
+      yield doneEvent(final.stop_reason, final.usage ?? null);
+    } catch (err) {
+      handle?.abort?.();
+      throw normalize(err);
+    }
+  }
+
+  async function test() {
+    try {
+      // Cheapest possible round trip that still proves auth and model access.
+      await client.messages.create({
+        model,
+        max_tokens: 1,
+        messages: [{ role: 'user', content: 'ok' }],
+      });
+      return { ok: true };
+    } catch (err) {
+      const e = normalize(err);
+      return { ok: false, detail: e.message, code: e.code };
+    }
+  }
+
+  return { name, type: 'anthropic', model, stream, test };
+}
+
+function normalize(err) {
+  if (err instanceof ProviderError) return err;
+  if (err?.name === 'AbortError') return new ProviderError('aborted', 'Stream aborted.');
+
+  const status = err?.status;
+  if (status === 401) return new ProviderError('unauthorized', 'API key rejected.');
+  if (status === 403) return new ProviderError('forbidden', 'API key lacks access to this model.');
+  if (status === 404) return new ProviderError('unknown_model', 'Model not found for this key.');
+  if (status === 429) return new ProviderError('rate_limited', 'Rate limited.', { retryable: true });
+  if (typeof status === 'number') {
+    return new ProviderError(`http_${status}`, err.message ?? 'Provider error', {
+      retryable: retryableStatus(status),
+    });
+  }
+  return new ProviderError('connection_failed', err?.message ?? 'Could not reach the provider.', {
+    retryable: true,
+  });
+}
+
+export { DEFAULT_MODEL };

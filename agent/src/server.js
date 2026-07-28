@@ -1,10 +1,13 @@
 import express from 'express';
 import { healthRoutes } from './routes/health.js';
 import { pairRoutes } from './routes/pair.js';
+import { chatRoutes } from './routes/chat.js';
+import { providerRoutes } from './routes/providers.js';
 import { requireAuth } from './middleware/auth.js';
 import { originGuard } from './middleware/origin.js';
 import { notFound, errorHandler } from './middleware/errors.js';
 import { readPairedOrigins, ensureToken, PairingWindow } from './token.js';
+import { createRegistry } from './providers/index.js';
 
 export const VERSION = '0.0.1';
 
@@ -20,6 +23,7 @@ export function createContext(config, { pairing } = {}) {
     config,
     token: ensureToken(config.home),
     pairing: pairing ?? new PairingWindow({ windowMinutes: config.pairingWindowMinutes }),
+    providers: createRegistry(config),
     powershell: null, // Phase 2
     allowedOrigins: () => origins,
     refreshOrigins: () => {
@@ -48,6 +52,8 @@ export function createApp(ctx) {
   app.get('/whoami', (req, res) => {
     res.json({ ok: true, origin: req.aidaOrigin, shellMode: ctx.config.shellMode });
   });
+  app.use(providerRoutes(ctx));
+  app.use(chatRoutes(ctx));
 
   app.use(notFound);
   app.use(errorHandler());

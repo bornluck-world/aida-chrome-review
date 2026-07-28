@@ -1,4 +1,4 @@
-import { MSG } from './lib/messages.js';
+import { MSG, PORT_CHAT } from './lib/messages.js';
 import * as agent from './lib/agent-client.js';
 
 /**
@@ -20,6 +20,8 @@ const handlers = {
   [MSG.UNPAIR]: () => agent.unpair().then(() => ({ unpaired: true })),
   [MSG.STATUS]: () => agent.status(),
   [MSG.WHOAMI]: () => agent.whoami(),
+  [MSG.PROVIDERS]: () => agent.providers(),
+  [MSG.TEST_PROVIDER]: ({ name }) => agent.testProvider(name),
 };
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -33,6 +35,48 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     .then((data) => sendResponse({ ok: true, data }))
     .catch((err) => sendResponse({ ok: false, error: err?.code ?? err?.message ?? 'failed' }));
 
-  // Keep the message channel open for the async reply.
-  return true;
+  return true; // keep the channel open for the async reply
+});
+
+/**
+ * Chat streaming over a long-lived port. The port disconnecting — panel
+ * closed, user hit stop — aborts the fetch, which closes the socket, which
+ * the agent uses to abort the provider stream. That chain is the reason this
+ * isn't sendMessage.
+ */
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== PORT_CHAT) return;
+
+  const controller = new AbortController();
+  let active = false;
+
+  port.onDisconnect.addListener(() => controller.abort());
+
+  port.onMessage.addListener(async (msg) => {
+    if (msg?.type === 'abort') return controller.abort();
+    if (msg?.type !== 'start' || active) return;
+    active = true;
+
+    try {
+      for await (const event of agent.chat({ ...msg.payload, signal: controller.signal })) {
+        if (controller.signal.aborted) break;
+        port.postMessage(event);
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        port.postMessage({
+          type: 'error',
+          code: err?.code ?? 'failed',
+          message: err?.message ?? String(err),
+        });
+      }
+    } finally {
+      // The panel may already be gone; posting into a dead port throws.
+      try {
+        port.postMessage({ type: 'closed' });
+      } catch {
+        /* port already disconnected */
+      }
+    }
+  });
 });

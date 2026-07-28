@@ -7,7 +7,7 @@ A local Node/Express **agent** holds the provider keys and (later) runs PowerShe
 - [PLAN.md](PLAN.md) — architecture, the 15 supported cases, build order. Open questions and unbuilt work.
 - [SUMMARIZE.md](SUMMARIZE.md) — decisions already made, with rationale.
 
-**Status:** Phase 0 complete — agent, auth, pairing. No chat or shell execution yet.
+**Status:** Phases 0–1 complete — agent, auth, pairing, and streaming chat through a pluggable provider layer. No shell execution yet (Phase 2).
 
 ## Run it
 
@@ -40,6 +40,24 @@ npm test
 
 Covers the security boundary specifically: unauthenticated requests, wrong tokens, web-page origins, unpaired extensions, code reuse, and expired pairing windows.
 
+## Providers
+
+Set `ANTHROPIC_API_KEY` and restart — the agent auto-registers an `anthropic` provider on `claude-opus-5`. Nothing else to configure.
+
+For anything else, `~/.aida/config.json`:
+
+```json
+{
+  "defaultProvider": "anthropic",
+  "providers": {
+    "anthropic": { "type": "anthropic", "model": "claude-opus-5" },
+    "local": { "type": "openai-compat", "baseUrl": "http://127.0.0.1:11434/v1", "model": "llama3" }
+  }
+}
+```
+
+`openai-compat` speaks the common `/v1/chat/completions` SSE shape, so one adapter covers self-hosted gateways, local runtimes, and internal proxies. Keys are read from the environment only — `ANTHROPIC_API_KEY`, or `AIDA_PROVIDER_<NAME>_KEY` for a named provider. A misconfigured provider is reported by `GET /providers` rather than stopping the agent from starting.
+
 ## Configuration
 
 `~/.aida/config.json` — safe to read and diff; **no secrets belong here.**
@@ -52,7 +70,7 @@ Covers the security boundary specifically: unauthenticated requests, wrong token
 }
 ```
 
-Environment overrides: `AIDA_PORT`, `AIDA_SHELL_MODE`, `AIDA_HOME`. Provider keys come from the environment only (`ANTHROPIC_API_KEY`), never the config file.
+Environment overrides: `AIDA_PORT`, `AIDA_SHELL_MODE`, `AIDA_HOME`.
 
 Runtime state in `~/.aida/`: `token` (bearer token), `paired.json` (pinned origins), later `audit.log` and the conversation store.
 

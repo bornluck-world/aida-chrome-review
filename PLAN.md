@@ -237,7 +237,8 @@ Roughly in the order I'd pick them up. Flagging these as proposals since the ori
 2. **Is the web bridge in scope at all?** Gates Phase 7. Assumed experimental and not shipped by default. Automating either vendor's web UI sits differently under their terms than API access.
 3. **Distribution** — Chrome Web Store, or unpacked/internal? Store review has opinions about extensions that talk to a local shell server, and the listing will need to justify the host permission.
 4. **Packaging the agent** — does the user run `npm start`, or does AIDA install as a background service on login?
-5. **Provider strategy** — keep both adapters, or go Anthropic-only (drops the abstraction) or fully vendor-neutral raw HTTP (loses typed tool use and prompt caching)? Currently both.
+5. **Provider strategy** — keep both adapters, or go Anthropic-only (drops the abstraction) or fully vendor-neutral raw HTTP (loses typed tool use and prompt caching)? **Built as both** in Phase 1 under this assumption; still worth an explicit decision before tool use lands in Phase 5, since that's where the two adapters stop being interchangeable.
+7. **Refusal fallbacks** — `claude-opus-5` can decline with `stop_reason: "refusal"`; the adapter surfaces this as an error event. Server-side `fallbacks: "default"` would auto-retry on another model inside the same call. Not wired up — decide whether that belongs in the adapter or is the caller's business.
 6. **To verify before building, not decide** — Codex CLI's non-interactive subcommand and flags against the installed version; MCP sampling support in the actual clients; whether `mcp_toolset` per-tool enablement is contractual or incidental.
 
 ---
@@ -660,18 +661,20 @@ Decisions already made are in [SUMMARIZE.md](SUMMARIZE.md) — notably agent-wit
 
 *Deviation from plan:* the origin check does **not** use `Sec-Fetch-Site`. A browser always sends `Origin` cross-origin, so the allowlist is the real control; extension workers and non-browser clients populate `Sec-Fetch-Site` inconsistently, and building on it yields false rejections plus false confidence. Requests with no `Origin` are allowed through the origin guard and still gated by the token — rationale in `middleware/origin.js`.
 
-**Phase 1 — Chat** · M2–M3
+**Phase 1 — Chat** · M2–M3 · ✅ **complete** (`npm test` — 26 passing)
 
-- [ ] `sse.js` — shared writer: heartbeat, flush, client cleanup *(reused by Phase 2)*
-- [ ] `providers/base.js` contract + registry
-- [ ] `providers/anthropic.js` — streaming, adaptive thinking, `claude-opus-5`
-- [ ] `POST /chat` (SSE)
-- [ ] Panel: conversation UI, streaming render, error states
-- [ ] `providers/openai-compat.js`
-- [ ] `GET /providers`, `POST /providers/:name/test` — never returns key material
-- [ ] Options: provider selection
+- [x] `sse.js` — shared writer: heartbeat, disconnect abort *(reused by Phase 2)*
+- [x] `providers/base.js` contract + `providers/index.js` registry
+- [x] `providers/anthropic.js` — SDK streaming, adaptive thinking, `claude-opus-5`, refusal handling
+- [x] `POST /chat` (SSE) with request validation and abort propagation
+- [x] Panel: conversation UI, streaming render, collapsed thinking, Stop, error states
+- [x] `providers/openai-compat.js` — chunk-boundary-safe SSE parsing
+- [x] `GET /providers`, `POST /providers/:name/test` — asserted never to return key material
+- [ ] Options: provider selection *(deferred — zero-config auto-registers `anthropic` from `ANTHROPIC_API_KEY`; a picker only earns its place with more than one provider configured)*
 
-*Checkpoint: A1 works. This is the thin end-to-end slice that proves pairing, auth, and streaming.*
+**Bug found, worth remembering:** the first `sse.js` listened on `req.on('close')`, which fires as soon as the request *body* is consumed — immediately, for a JSON POST. Every stream aborted before it produced anything, and `close()` early-returned without calling `res.end()`, so responses hung. The disconnect-abort test passed anyway, for the wrong reason. Listen on `res.on('close')`, and track "client left" separately from "we finished."
+
+*Checkpoint: A1 works end to end — pairing, auth, streaming, and abort.*
 
 **Phase 2 — Local execution** · M4–M5
 

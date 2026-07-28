@@ -1,0 +1,99 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRegistry } from '../src/providers/index.js';
+import { keyEnvVar } from '../src/providers/base.js';
+import { createOpenAICompatProvider } from '../src/providers/openai-compat.js';
+import { startTestAgent } from './helpers.js';
+
+test('key env var naming is stable and per-provider', () => {
+  assert.equal(keyEnvVar('anthropic', 'anthropic'), 'ANTHROPIC_API_KEY');
+  assert.equal(keyEnvVar('work-gateway', 'openai-compat'), 'AIDA_PROVIDER_WORK_GATEWAY_KEY');
+});
+
+test('a broken provider is reported, not thrown — one bad entry cannot stop startup', () => {
+  const registry = createRegistry({
+    providers: {
+      broken: { type: 'openai-compat' }, // no baseUrl
+      alsoBroken: { type: 'nonsense' },
+    },
+  });
+
+  assert.equal(registry.size, 0);
+  const listed = registry.list();
+  assert.equal(listed.length, 2);
+  assert.equal(listed.find((p) => p.name === 'broken').error, 'missing_base_url');
+  assert.equal(listed.find((p) => p.name === 'alsoBroken').error, 'unknown_type');
+});
+
+test('registry falls back to the first working provider when the default is broken', () => {
+  process.env.AIDA_PROVIDER_GOOD_KEY = 'k';
+  const registry = createRegistry({
+    defaultProvider: 'missing',
+    providers: { good: { type: 'openai-compat', baseUrl: 'http://127.0.0.1:1/v1' } },
+  });
+  assert.equal(registry.default.name, 'good');
+  delete process.env.AIDA_PROVIDER_GOOD_KEY;
+});
+
+test('GET /providers never returns key material', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  process.env.AIDA_PROVIDER_SECRETY_KEY = 'super-secret-value';
+  agent.ctx.providers = createRegistry({
+    providers: { secrety: { type: 'openai-compat', baseUrl: 'http://127.0.0.1:1/v1', model: 'm' } },
+  });
+
+  const res = await agent.fetch('/providers', {
+    headers: { authorization: `Bearer ${agent.token}` },
+  });
+  const text = await res.text();
+
+  assert.equal(res.status, 200);
+  assert.ok(text.includes('secrety'), 'the provider name should be listed');
+  assert.ok(!text.includes('super-secret-value'), 'the key must never be serialized to a client');
+  delete process.env.AIDA_PROVIDER_SECRETY_KEY;
+});
+
+test('openai-compat parses SSE frames split across chunk boundaries', async () => {
+  // A frame arriving in pieces is the normal case on a real socket, and
+  // splitting mid-frame is the classic way to silently lose tokens.
+  const frames = [
+    'data: {"choices":[{"delta":{"content":"Hel',
+    'lo"}}]}\n\ndata: {"choices":[{"delta":{"content":" there"},"finish_reason":"stop"}]}\n\n',
+    'data: [DONE]\n\n',
+  ];
+
+  const server = await import('node:http').then(({ createServer }) =>
+    new Promise((resolve) => {
+      const s = createServer((req, res) => {
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        (async () => {
+          for (const f of frames) {
+            res.write(f);
+            await new Promise((r) => setTimeout(r, 5));
+          }
+          res.end();
+        })();
+      });
+      s.listen(0, '127.0.0.1', () => resolve(s));
+    }),
+  );
+
+  const { port } = server.address();
+  const provider = createOpenAICompatProvider({
+    name: 'local',
+    config: { baseUrl: `http://127.0.0.1:${port}/v1`, model: 'm' },
+    apiKey: 'k',
+  });
+
+  const out = [];
+  for await (const event of provider.stream({ messages: [{ role: 'user', content: 'hi' }] })) {
+    out.push(event);
+  }
+  server.close();
+
+  assert.equal(out.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'Hello there');
+  assert.equal(out.at(-1).type, 'done');
+  assert.equal(out.at(-1).stopReason, 'stop');
+});

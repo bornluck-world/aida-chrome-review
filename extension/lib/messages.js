@@ -10,7 +10,16 @@ export const MSG = {
   UNPAIR: 'aida/unpair',
   STATUS: 'aida/status',
   WHOAMI: 'aida/whoami',
+  PROVIDERS: 'aida/providers',
+  TEST_PROVIDER: 'aida/testProvider',
 };
+
+/**
+ * Streaming uses a long-lived port rather than sendMessage — one request
+ * yields many events, and disconnecting the port is what aborts the upstream
+ * provider stream (the agent watches for the socket closing).
+ */
+export const PORT_CHAT = 'aida/chat';
 
 /** Send to the service worker and normalise the reply to {ok, data|error}. */
 export async function send(type, payload = {}) {

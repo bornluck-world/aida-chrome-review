@@ -15,7 +15,8 @@ export function healthRoutes(ctx) {
       version: ctx.version,
       // Phase 2 fills this in; declared now so clients can branch on it early.
       powershell: ctx.powershell ?? null,
-      providers: Object.keys(ctx.config.providers).length,
+      providers: ctx.providers.size,
+      defaultProvider: ctx.providers.default?.name ?? null,
       shellMode: ctx.config.shellMode,
       pairing: ctx.pairing.status(),
       frontends: ctx.allowedOrigins().length,
