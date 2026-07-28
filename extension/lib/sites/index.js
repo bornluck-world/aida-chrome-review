@@ -176,7 +176,15 @@ export async function pageSubmit(sel, prompt) {
   const composer = document.querySelector(sel.composer);
   if (!composer) return { ok: false, error: 'composer_not_found' };
 
-  const before = document.querySelectorAll(sel.message).length;
+  const messages = document.querySelectorAll(sel.message);
+  // Count alone is not a stable baseline on virtualized chat UIs. ChatGPT can
+  // reuse its final assistant node while replacing its text, leaving the
+  // count unchanged even though a new response was generated. Preserve the
+  // last reply's text as a second completion signal.
+  const before = {
+    count: messages.length,
+    text: messages[messages.length - 1]?.innerText?.trim() ?? '',
+  };
   composer.focus();
 
   if (composer.tagName === 'TEXTAREA' || composer.tagName === 'INPUT') {
@@ -285,11 +293,16 @@ export async function pageSubmit(sel, prompt) {
  */
 export function pagePoll(sel, before) {
   const messages = document.querySelectorAll(sel.message);
-  const latest = messages.length > before ? messages[messages.length - 1] : null;
+  const baseline = typeof before === 'number'
+    ? { count: before, text: '' }
+    : { count: before?.count ?? 0, text: before?.text ?? '' };
+  const latest = messages[messages.length - 1] ?? null;
+  const text = latest ? (latest.innerText ?? '').trim() : '';
+  const started = messages.length > baseline.count || (Boolean(text) && text !== baseline.text);
   return {
     generating: Boolean(document.querySelector(sel.stop)),
-    started: messages.length > before,
-    text: latest ? (latest.innerText ?? '').trim() : '',
+    started,
+    text: started ? text : '',
   };
 }
 

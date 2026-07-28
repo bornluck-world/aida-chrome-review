@@ -10,29 +10,39 @@
     <header class="bar">
       <div class="bar-left">
         <span class="dot" id="dot"></span>
-        <strong>AIDA</strong>
-        <span class="model" id="model"></span>
+        <div class="product-mark">
+          <strong>AIDA</strong>
+          <span class="model" id="model">Connecting</span>
+        </div>
       </div>
+      <nav class="workspace-tabs" aria-label="AIDA workspace">
+        <button class="workspace-tab active" id="relayBtn" type="button" aria-selected="true">Relay</button>
+        <button class="workspace-tab" id="chatBtn" type="button" aria-selected="false">Chat</button>
+        <button class="workspace-tab" id="providerBtn" type="button" aria-selected="false">Providers</button>
+      </nav>
       <div class="bar-right">
-        <button class="linky" id="openSidePanelBtn" title="Dock to Side Panel">Side Panel</button>
-        <button class="linky" id="providerBtn" title="Select Multi-Provider Mode">Providers</button>
-        <button class="linky" id="relayBtn" title="Web relay">Relay</button>
-        <button class="linky" id="setup" title="Setup">Setup</button>
+        <button class="toolbar-button" id="openSidePanelBtn" title="Dock to Side Panel">Dock</button>
+        <button class="toolbar-button" id="setup" title="Open setup">Setup</button>
       </div>
     </header>
 
-    <div class="modal-popover" id="providerModal" hidden>
+    <section class="provider-panel" id="providerModal" hidden>
       <div class="popover-head">
-        <strong>Multi-Provider Selection</strong>
-        <button type="button" class="linky" id="closeProviderModal">✕</button>
+        <div>
+          <strong>Active provider</strong>
+          <span class="popover-caption">Applies to new chat turns.</span>
+        </div>
       </div>
       <div class="popover-body" id="providerList"></div>
-    </div>
+    </section>
 
     <div class="modal-popover" id="tabPickerModal" hidden>
       <div class="popover-head">
-        <strong>Select Multiple Open Tabs</strong>
-        <button type="button" class="linky" id="closeTabModal">✕</button>
+        <div>
+          <strong>Attach open tabs</strong>
+          <span class="popover-caption">Selected page text is added to the draft.</span>
+        </div>
+        <button type="button" class="icon-button" id="closeTabModal" title="Close tab picker">Close</button>
       </div>
       <div class="popover-body" id="tabList"></div>
       <div class="popover-foot">
@@ -44,15 +54,41 @@
       Relay panel. The controls have to live outside the peer sites: you cannot
       click Stop inside a chat UI that is mid-generation on AIDA's behalf.
     -->
-    <section class="relay" id="relayPanel" hidden>
+    <section class="relay" id="relayPanel">
       <div class="relay-head">
-        <strong>Web relay</strong>
+        <div>
+          <strong>Relay console</strong>
+          <span class="relay-caption">Turn <span id="relayTurnCount">0</span></span>
+        </div>
         <span class="relay-state" id="relayState">idle</span>
-        <button type="button" class="linky" id="relayRefresh" title="Re-probe adapters">Refresh</button>
-        <button type="button" class="linky" id="closeRelay">✕</button>
+        <button type="button" class="icon-button" id="relayRefresh" title="Re-probe adapters">Refresh</button>
       </div>
 
       <div class="relay-sites" id="relaySites"></div>
+
+      <form class="relay-launcher" id="relayLauncher">
+        <div class="relay-launcher-head">
+          <strong>Send between browsers</strong>
+          <span id="relaySource">Choose source and destination</span>
+        </div>
+        <textarea id="relayInput" rows="2" placeholder="Opening message for the selected browser"></textarea>
+        <div class="relay-launcher-actions">
+          <label>
+            From browser
+            <select id="relaySourceSelect" aria-label="Source browser"></select>
+          </label>
+          <label>
+            To browser
+            <select id="relayPartner" aria-label="Relay partner"></select>
+          </label>
+          <label>
+            Turns
+            <input id="relayTurns" type="number" min="0" max="12" value="6" inputmode="numeric" />
+          </label>
+          <button id="relayStart" type="submit">Start relay</button>
+        </div>
+        <div class="relay-launcher-note">Sends through the signed-in browser tabs. No provider API key is used. Use 0 for unlimited turns.</div>
+      </form>
 
       <div class="relay-controls">
         <button type="button" class="secondary" id="relayPause" disabled>Pause</button>
@@ -69,32 +105,44 @@
       <div class="relay-history" id="relayHistory"></div>
     </section>
 
-    <main id="log" class="log" aria-live="polite">
-      <div class="placeholder" id="empty">
-        Ask something to get started.
+    <section class="chat-panel" id="chatPanel" hidden>
+      <main id="log" class="log" aria-live="polite">
+        <div class="placeholder" id="empty">
+          <strong>Ready for a task.</strong>
+          <span>Attach the active page when context matters, then send a focused request.</span>
+        </div>
+      </main>
+
+      <div class="notice" id="notice" hidden></div>
+
+      <div class="attachment-bar" id="attachmentBar" hidden>
+        <span class="attach-label" id="attachLabel">Attached:</span>
+        <span class="attach-tags" id="attachTags"></span>
+        <button type="button" class="linky" id="clearAttachments">Clear</button>
       </div>
-    </main>
 
-    <div class="notice" id="notice" hidden></div>
-
-    <div class="attachment-bar" id="attachmentBar" hidden>
-      <span class="attach-label" id="attachLabel">Attached:</span>
-      <span class="attach-tags" id="attachTags"></span>
-      <button type="button" class="linky" id="clearAttachments">Clear</button>
-    </div>
-
-    <form class="composer" id="composer">
-      <textarea
-        id="input"
-        rows="1"
-        placeholder="Message AIDA…   (Enter to send, Shift+Enter for newline)"
-        autocomplete="off"
-      ></textarea>
-      <button id="page" type="button" class="secondary" title="Attach active page context">Page</button>
-      <button id="multiTabBtn" type="button" class="secondary" title="Select multiple open tabs">Multi-Tab</button>
-      <button id="send" type="submit">Send</button>
-      <button id="stop" type="button" class="secondary" hidden>Stop</button>
-    </form>
+      <form class="composer" id="composer">
+        <div class="composer-shell">
+          <textarea
+            id="input"
+            rows="1"
+            placeholder="Message AIDA"
+            autocomplete="off"
+          ></textarea>
+          <div class="composer-actions">
+            <div class="composer-context-actions">
+              <button id="page" type="button" class="secondary" title="Attach active page context">Page</button>
+              <button id="multiTabBtn" type="button" class="secondary" title="Attach multiple open tabs">Tabs</button>
+              <span class="composer-hint">Enter sends · Shift+Enter adds a line</span>
+            </div>
+            <div class="composer-send-actions">
+              <button id="stop" type="button" class="secondary" hidden>Stop</button>
+              <button id="send" type="submit">Send</button>
+            </div>
+          </div>
+        </div>
+      </form>
+    </section>
 
     <script type="module" src="panel.js"></script>
   </body>

@@ -209,7 +209,10 @@ export function createRelay({ bridge, config }) {
         }
         if (run.state !== RUN.RUNNING) return;
 
-        if (run.turn >= run.limits.maxTurns) {
+        // A zero cap means the operator chose an unbounded relay. Other
+        // circuit breakers (wall clock, per-turn timeout, repetition) still
+        // apply, so "unlimited" never means unattended forever.
+        if (run.limits.maxTurns > 0 && run.turn >= run.limits.maxTurns) {
           return finish(run, RUN.DONE, 'max_turns');
         }
         if (Date.now() - run.startedAt - run.pausedMs > run.limits.maxWallMs) {

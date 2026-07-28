@@ -1,4 +1,5 @@
 import { MSG, PORT_CHAT, send } from '../lib/messages.js';
+import { getSettings, setSettings } from '../lib/storage.js';
 
 const el = (id) => document.getElementById(id);
 const log = el('log');
@@ -264,7 +265,10 @@ function ask(text) {
   });
 
   port.onDisconnect.addListener(finish);
-  port.postMessage({ type: 'start', payload: { messages: [...messages] } });
+  port.postMessage({
+    type: 'start',
+    payload: { messages: [...messages], provider: selectedProvider ?? undefined },
+  });
 }
 
 function explain(event) {
@@ -372,7 +376,13 @@ el('openSidePanelBtn')?.addEventListener('click', async () => {
 /* ---------- Multi-Tab & Multi-Provider Selection Handlers ---------- */
 
 let attachedTabsContext = [];
-let selectedProviderList = [];
+let selectedProvider = null;
+let defaultProvider = null;
+let localInstance = null;
+
+function renderProviderLabel() {
+  el('model').textContent = selectedProvider ?? defaultProvider ?? 'No provider';
+}
 
 function updateAttachmentUI() {
   const bar = el('attachmentBar');
@@ -455,12 +465,10 @@ el('confirmTabSelection')?.addEventListener('click', async () => {
   }
 });
 
-// Multi-Provider Modal
-el('providerBtn')?.addEventListener('click', async () => {
-  const modal = el('providerModal');
+// Provider picker
+async function loadProviders() {
   const listEl = el('providerList');
   listEl.innerHTML = 'Loading providers…';
-  modal.hidden = false;
 
   const res = await send(MSG.PROVIDERS);
   if (!res.ok || !res.data?.providers) {
@@ -471,6 +479,7 @@ el('providerBtn')?.addEventListener('click', async () => {
   listEl.innerHTML = '';
   const configured = res.data.providers;
   const pKeys = Object.keys(configured);
+  defaultProvider = res.data.defaultProvider ?? defaultProvider;
 
   if (pKeys.length === 0) {
     listEl.textContent = 'No providers configured.';
@@ -482,25 +491,26 @@ el('providerBtn')?.addEventListener('click', async () => {
     const label = document.createElement('label');
     label.className = 'popover-item';
     const chk = document.createElement('input');
-    chk.type = 'checkbox';
+    chk.type = 'radio';
+    chk.name = 'activeProvider';
     chk.value = name;
-    chk.checked = selectedProviderList.includes(name) || name === res.data.defaultProvider;
+    chk.checked = name === (selectedProvider ?? defaultProvider);
 
     const span = document.createElement('span');
     span.textContent = `${name} (${item.model ?? item.type})`;
 
-    chk.addEventListener('change', () => {
-      selectedProviderList = Array.from(listEl.querySelectorAll('input[type="checkbox"]:checked')).map((c) => c.value);
+    chk.addEventListener('change', async () => {
+      if (!chk.checked) return;
+      selectedProvider = name;
+      await setSettings({ selectedProvider });
+      renderProviderLabel();
+      setView('chat');
     });
 
     label.append(chk, span);
     listEl.append(label);
   }
-});
-
-el('closeProviderModal')?.addEventListener('click', () => {
-  el('providerModal').hidden = true;
-});
+}
 
 /* ---------- connection state ---------- */
 
@@ -518,7 +528,8 @@ async function refresh() {
 
   if (state === 'ready') {
     dot.className = 'dot ok';
-    el('model').textContent = agent.defaultProvider ?? '';
+    defaultProvider = agent.defaultProvider ?? null;
+    renderProviderLabel();
     if (!agent.providers) {
       notice('No AI provider configured. Set ANTHROPIC_API_KEY and restart the agent.');
     }
@@ -537,7 +548,13 @@ async function refresh() {
   });
 }
 
-refresh();
+getSettings().then((settings) => {
+  selectedProvider = settings.selectedProvider;
+  localInstance = settings.instance;
+  renderProviderLabel();
+  refresh();
+  setView(activeView);
+});
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) refresh();
 });
@@ -558,6 +575,10 @@ document.addEventListener('visibilitychange', () => {
 
 let relayRunId = null;
 let relayTimer = null;
+let relaySites = [];
+let activeView = 'relay';
+let currentRelayRun = null;
+let selectedRelaySource = null;
 
 const relayApi = async (path = '', method = 'GET', body) => {
   const res = await send(MSG.RELAY, { path, method, body });
@@ -566,6 +587,7 @@ const relayApi = async (path = '', method = 'GET', body) => {
 };
 
 function renderRelaySites(sites) {
+  relaySites = sites;
   const host = el('relaySites');
   host.replaceChildren();
 
@@ -586,7 +608,7 @@ function renderRelaySites(sites) {
     const who = document.createElement('span');
     who.className = 'who';
     who.textContent = site.ready
-      ? `${site.via}${site.instance ? `:${site.instance}` : ''}`
+      ? `${site.active ? 'current · ' : ''}${site.via}${site.instance ? `:${site.instance}` : ''}`
       : (site.reason ?? 'not ready');
     row.append(who);
 
@@ -599,9 +621,65 @@ function renderRelaySites(sites) {
     empty.textContent = 'No adapters reported.';
     host.append(empty);
   }
+
+  renderRelayLauncher();
 }
 
+function currentRelaySite() {
+  return relaySites.find((site) => site.ready && site.id === selectedRelaySource) ?? null;
+}
+
+function renderRelayLauncher() {
+  const source = el('relaySource');
+  const sourceSelect = el('relaySourceSelect');
+  const partner = el('relayPartner');
+  const start = el('relayStart');
+  const readySites = relaySites.filter((site) => site.ready);
+
+  if (!readySites.some((site) => site.id === selectedRelaySource)) {
+    selectedRelaySource = readySites.find((site) => site.instance === localInstance)?.id ?? readySites[0]?.id ?? null;
+  }
+
+  const previousPartner = partner.value;
+  sourceSelect.replaceChildren();
+  for (const site of readySites) {
+    const option = document.createElement('option');
+    option.value = site.id;
+    option.textContent = `${site.instance ?? site.via} - ${site.label ?? site.id}`;
+    option.selected = site.id === selectedRelaySource;
+    sourceSelect.append(option);
+  }
+
+  const opener = currentRelaySite();
+  const peers = readySites.filter((site) => site.id !== opener?.id);
+
+  partner.replaceChildren();
+  for (const site of peers) {
+    const option = document.createElement('option');
+    option.value = site.id;
+    option.textContent = `${site.instance ?? site.via} - ${site.label ?? site.id}`;
+    option.selected = site.id === previousPartner;
+    partner.append(option);
+  }
+
+  source.textContent = opener
+    ? `${opener.label ?? opener.id} on ${opener.instance ?? opener.via}`
+    : 'Open granted chat tabs before starting a relay';
+  const runActive = Boolean(relayRunId && currentRelayRun?.endedAt === null);
+  sourceSelect.disabled = runActive || !opener;
+  partner.disabled = runActive || !opener || peers.length === 0;
+  el('relayInput').disabled = runActive;
+  el('relayTurns').disabled = runActive;
+  start.disabled = runActive || !opener || peers.length === 0;
+}
+
+el('relaySourceSelect')?.addEventListener('change', (event) => {
+  selectedRelaySource = event.target.value;
+  renderRelayLauncher();
+});
+
 function renderRelayRun(run) {
+  currentRelayRun = run;
   const state = el('relayState');
   state.textContent = run ? run.state : 'idle';
   state.className = `relay-state ${run?.state ?? ''}`;
@@ -611,6 +689,8 @@ function renderRelayRun(run) {
   el('relayResume').disabled = !live || run.state !== 'paused';
   el('relayStop').disabled = !live;
   el('relayEnd').disabled = !live;
+  el('relayTurnCount').textContent = String(run?.turn ?? 0);
+  renderRelayLauncher();
 
   const host = el('relayHistory');
   host.replaceChildren();
@@ -643,9 +723,12 @@ async function refreshRelay() {
     const { runs = [] } = await relayApi('');
     // Track the newest run so reopening the panel picks the conversation back
     // up rather than showing nothing.
-    const newest = runs[runs.length - 1] ?? null;
-    relayRunId = newest?.id ?? null;
-    renderRelayRun(newest);
+    // A live run always wins over a newer completed record. That keeps both
+    // panels locked while the shared relay is running or paused.
+    const active = runs.find((run) => !run.endedAt) ?? null;
+    const selected = active ?? runs[runs.length - 1] ?? null;
+    relayRunId = selected?.id ?? null;
+    renderRelayRun(selected);
   } catch (err) {
     el('relayState').textContent = err.code === 'relay_disabled' ? 'disabled' : 'error';
     el('relayState').className = 'relay-state failed';
@@ -673,20 +756,79 @@ function stopRelayPolling() {
   relayTimer = null;
 }
 
-el('relayBtn')?.addEventListener('click', async () => {
-  const panel = el('relayPanel');
-  panel.hidden = !panel.hidden;
-  if (panel.hidden) return stopRelayPolling();
-  await Promise.all([refreshRelay(), refreshRelaySites()]);
-  startRelayPolling();
-});
+async function setView(view) {
+  activeView = view;
+  el('relayPanel').hidden = view !== 'relay';
+  el('chatPanel').hidden = view !== 'chat';
+  el('providerModal').hidden = view !== 'providers';
 
-el('closeRelay')?.addEventListener('click', () => {
-  el('relayPanel').hidden = true;
-  stopRelayPolling();
-});
+  for (const [id, name] of [
+    ['relayBtn', 'relay'],
+    ['chatBtn', 'chat'],
+    ['providerBtn', 'providers'],
+  ]) {
+    const selected = name === view;
+    el(id).classList.toggle('active', selected);
+    el(id).setAttribute('aria-selected', String(selected));
+  }
+
+  if (view === 'relay') {
+    await Promise.all([refreshRelay(), refreshRelaySites()]);
+    startRelayPolling();
+  } else {
+    stopRelayPolling();
+  }
+
+  if (view === 'providers') await loadProviders();
+}
+
+el('relayBtn')?.addEventListener('click', () => setView('relay'));
+el('chatBtn')?.addEventListener('click', () => setView('chat'));
 
 el('relayRefresh')?.addEventListener('click', refreshRelaySites);
+
+el('relayLauncher')?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const opener = currentRelaySite();
+  const partner = el('relayPartner').value;
+  const goal = el('relayInput').value.trim();
+  const maxTurns = Number(el('relayTurns').value);
+
+  if (!opener || !partner) {
+    el('relayHint').textContent = 'Open a granted web-chat tab, then refresh relay status.';
+    return;
+  }
+  if (!goal) {
+    el('relayHint').textContent = 'Write an opening message before starting the relay.';
+    el('relayInput').focus();
+    return;
+  }
+  if (!Number.isInteger(maxTurns) || maxTurns < 0 || maxTurns > 12) {
+    el('relayHint').textContent = 'Turn limit must be 0 (unlimited) or between 1 and 12.';
+    return;
+  }
+
+  const start = el('relayStart');
+  start.disabled = true;
+  try {
+    const run = await relayApi('', 'POST', {
+      peers: [opener.id, partner],
+      opener: opener.id,
+      goal,
+      limits: { maxTurns },
+    });
+    relayRunId = run.id;
+    currentRelayRun = run;
+    el('relayInput').value = '';
+    el('relayTurnCount').textContent = '0';
+    el('relayHint').textContent = `Sent to ${opener.label ?? opener.id}; relaying with ${partner}.`;
+    renderRelayRun(run);
+  } catch (err) {
+    el('relayHint').textContent = `Could not start relay: ${err.code ?? err.message}`;
+  } finally {
+    start.disabled = false;
+  }
+});
 
 for (const [id, path] of [
   ['relayPause', 'pause'],

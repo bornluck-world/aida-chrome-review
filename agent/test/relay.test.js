@@ -98,6 +98,17 @@ test('the turn cap terminates a loop neither peer would end', async () => {
   assert.equal(final.state, RUN.DONE);
 });
 
+test('a zero turn cap leaves turn count unbounded', async () => {
+  const relay = createRelay({ bridge: fakeBridge(), config: {} });
+  const run = relay.start({ peers: ['a', 'b'], goal: 'x', limits: { ...FAST, maxTurns: 0 } });
+
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const snapshot = relay.snapshot(relay.get(run.id));
+  assert.ok(snapshot.turn > 0, 'zero must not terminate before the first turn');
+  assert.notEqual(snapshot.stopReason, 'max_turns');
+  relay.end(run.id);
+});
+
 test('repetition ends the run before the turn cap', async () => {
   const bridge = fakeBridge({
     replies: {

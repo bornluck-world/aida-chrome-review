@@ -8,6 +8,7 @@
 const DEFAULTS = {
   port: 8787,
   token: null,
+  selectedProvider: null,
   /**
    * Which browser this copy of the extension is running in.
    *

@@ -32,7 +32,7 @@ async function ensurePermission(site) {
 
 async function findTab(site) {
   const tabs = await chrome.tabs.query({ url: site.permission });
-  return tabs[0] ?? null;
+  return tabs.find((tab) => tab.active) ?? tabs[0] ?? null;
 }
 
 async function ensureTab(site, { create = true } = {}) {
@@ -209,7 +209,7 @@ export async function sites() {
   for (const site of Object.values(SITES)) {
     const granted = await chrome.permissions.contains({ origins: [site.permission] });
     const tab = granted ? await findTab(site) : null;
-    out.push({ id: site.id, label: site.label, granted, tabOpen: Boolean(tab) });
+    out.push({ id: site.id, label: site.label, granted, tabOpen: Boolean(tab), active: Boolean(tab?.active) });
   }
   return out;
 }
