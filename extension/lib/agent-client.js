@@ -79,6 +79,18 @@ export async function testProvider(name) {
   return request(`/providers/${encodeURIComponent(name)}/test`, { method: 'POST' });
 }
 
+/** Answer a pending approval. Sent while the chat stream is still open. */
+export async function execDecision({ jobId, approved }) {
+  return request(`/exec/${encodeURIComponent(jobId)}/decision`, {
+    method: 'POST',
+    body: { approved },
+  });
+}
+
+export async function execKill({ jobId }) {
+  return request(`/exec/${encodeURIComponent(jobId)}/kill`, { method: 'POST' });
+}
+
 /**
  * Stream a chat turn. Yields normalized StreamEvents from the agent.
  *

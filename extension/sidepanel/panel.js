@@ -40,6 +40,81 @@ function thinkingBlock(wrap) {
   return { details, summary, body };
 }
 
+/**
+ * The approval gate. The command is shown **verbatim** in a monospace block —
+ * never summarized, never paraphrased. What the user reads is exactly what
+ * will run, because this prompt is the only thing standing between page
+ * content and the machine.
+ */
+function approvalCard({ jobId, command, purpose, mode }) {
+  el('empty')?.remove();
+  const card = document.createElement('div');
+  card.className = 'tool';
+  card.dataset.jobId = jobId;
+
+  const head = document.createElement('div');
+  head.className = 'tool-head';
+  head.textContent = mode === 'allowlist' ? 'Run command (not on allowlist)' : 'Run command?';
+
+  const pre = document.createElement('pre');
+  pre.className = 'tool-cmd';
+  pre.textContent = command;
+
+  card.append(head, pre);
+
+  if (purpose) {
+    const why = document.createElement('div');
+    why.className = 'tool-why';
+    why.textContent = purpose;
+    card.append(why);
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'tool-actions';
+  const run = document.createElement('button');
+  run.textContent = 'Run';
+  const deny = document.createElement('button');
+  deny.className = 'secondary';
+  deny.textContent = 'Deny';
+  actions.append(run, deny);
+  card.append(actions);
+
+  const decide = async (approved) => {
+    run.disabled = true;
+    deny.disabled = true;
+    actions.remove();
+    const res = await send(MSG.EXEC_DECISION, { jobId, approved });
+    if (!res.ok) setToolStatus(card, `Could not send decision: ${res.error}`);
+  };
+  run.addEventListener('click', () => decide(true));
+  deny.addEventListener('click', () => decide(false));
+
+  log.append(card);
+  scroll();
+  return card;
+}
+
+function toolOutputEl(card) {
+  let pre = card.querySelector('.tool-out');
+  if (!pre) {
+    pre = document.createElement('pre');
+    pre.className = 'tool-out';
+    card.append(pre);
+  }
+  return pre;
+}
+
+function setToolStatus(card, text, kind = '') {
+  let node = card.querySelector('.tool-status');
+  if (!node) {
+    node = document.createElement('div');
+    node.className = 'tool-status';
+    card.append(node);
+  }
+  node.textContent = text;
+  node.dataset.kind = kind;
+}
+
 function scroll() {
   // Only auto-scroll when already near the bottom; yanking the view away
   // while someone is reading earlier output is worse than not following.
@@ -82,44 +157,105 @@ function ask(text) {
 
   let answer = '';
   let think = null;
+  let live = null; // the turn currently being written into
+  const cards = new Map(); // jobId → approval/output card
   setBusy(true);
 
   port = chrome.runtime.connect({ name: PORT_CHAT });
 
   const finish = () => {
     bubble.classList.remove('cursor');
+    live?.bubble.classList.remove('cursor');
     if (think) think.summary.textContent = 'Thinking';
     setBusy(false);
     port = null;
   };
 
+  /** After a tool runs the model keeps talking, so start a fresh bubble. */
+  const continueTurn = () => {
+    live = turn('assistant');
+    live.bubble.classList.add('cursor');
+    answer = '';
+    return live;
+  };
+
+  const target = () => live ?? { wrap, bubble };
+
   port.onMessage.addListener((event) => {
     switch (event.type) {
-      case 'text':
+      case 'text': {
+        const t = target();
         answer += event.text;
-        bubble.textContent = answer;
+        t.bubble.textContent = answer;
         scroll();
         break;
+      }
 
       case 'thinking':
-        think ??= thinkingBlock(wrap);
+        think ??= thinkingBlock(target().wrap);
         think.body.textContent += event.text;
         scroll();
         break;
 
-      case 'done':
-        if (answer) messages.push({ role: 'assistant', content: answer });
-        if (!answer) bubble.textContent = '(no content returned)';
-        finish();
+      case 'approval_required':
+        target().bubble.classList.remove('cursor');
+        cards.set(event.jobId, approvalCard(event));
         break;
 
-      case 'error':
+      case 'tool_denied': {
+        const card = cards.get(event.jobId) ?? approvalCard({ ...event, mode: 'approve' });
+        card.querySelector('.tool-actions')?.remove();
+        setToolStatus(card, event.reason === 'execution_disabled'
+          ? 'Not run — execution is disabled.'
+          : 'Denied.', 'bad');
+        continueTurn();
+        break;
+      }
+
+      case 'tool_started':
+        setToolStatus(cards.get(event.jobId) ?? approvalCard(event), 'Running…');
+        break;
+
+      case 'tool_output': {
+        const card = cards.get(event.jobId);
+        if (card) {
+          toolOutputEl(card).textContent += event.text;
+          scroll();
+        }
+        break;
+      }
+
+      case 'tool_finished': {
+        const card = cards.get(event.jobId);
+        if (card) {
+          setToolStatus(
+            card,
+            `Exit ${event.exitCode ?? 'none'}${event.truncated ? ' · output truncated' : ''}`,
+            event.exitCode === 0 ? 'ok' : 'bad',
+          );
+        }
+        continueTurn();
+        break;
+      }
+
+      case 'done': {
+        const t = target();
+        if (answer) messages.push({ role: 'assistant', content: answer });
+        else if (cards.size === 0) t.bubble.textContent = '(no content returned)';
+        else t.wrap.remove();
+        finish();
+        break;
+      }
+
+      case 'error': {
         // Drop the empty assistant turn and show why, so the transcript
         // doesn't keep a blank bubble that looks like a successful reply.
-        if (!answer) wrap.remove();
+        const t = target();
+        if (!answer) t.wrap.remove();
         turn('error', explain(event));
         finish();
         break;
+      }
 
       case 'closed':
         finish();

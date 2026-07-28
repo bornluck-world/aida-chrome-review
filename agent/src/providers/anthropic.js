@@ -19,7 +19,7 @@ export function createAnthropicProvider({ name, config, apiKey }) {
   const model = config.model ?? DEFAULT_MODEL;
   const client = new Anthropic({ apiKey });
 
-  async function* stream({ messages, system, maxTokens, effort, signal }) {
+  async function* stream({ messages, system, tools, maxTokens, effort, signal }) {
     let handle;
     try {
       handle = client.messages.stream(
@@ -33,6 +33,7 @@ export function createAnthropicProvider({ name, config, apiKey }) {
           thinking: { type: 'adaptive', display: 'summarized' },
           output_config: { effort: effort ?? config.effort ?? DEFAULT_EFFORT },
           ...(system ? { system } : {}),
+          ...(tools?.length ? { tools } : {}),
           messages,
         },
         { signal },
@@ -58,7 +59,16 @@ export function createAnthropicProvider({ name, config, apiKey }) {
         );
       }
 
-      yield doneEvent(final.stop_reason, final.usage ?? null);
+      for (const block of final.content ?? []) {
+        if (block.type === 'tool_use') {
+          yield { type: 'tool_use', id: block.id, name: block.name, input: block.input };
+        }
+      }
+
+      // `content` rides along so the caller can replay this turn verbatim when
+      // continuing a tool loop — thinking blocks included, which the API
+      // requires be echoed back unchanged.
+      yield { ...doneEvent(final.stop_reason, final.usage ?? null), content: final.content ?? [] };
     } catch (err) {
       handle?.abort?.();
       throw normalize(err);
@@ -80,7 +90,7 @@ export function createAnthropicProvider({ name, config, apiKey }) {
     }
   }
 
-  return { name, type: 'anthropic', model, stream, test };
+  return { name, type: 'anthropic', model, supportsTools: true, stream, test };
 }
 
 function normalize(err) {

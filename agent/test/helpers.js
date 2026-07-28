@@ -8,10 +8,10 @@ import { createApp, createContext } from '../src/server.js';
  * Spin up the real app against a throwaway AIDA_HOME on an ephemeral port.
  * Tests exercise the actual middleware chain rather than a mock of it.
  */
-export async function startTestAgent(overrides = {}) {
+export async function startTestAgent(overrides = {}, ctxOptions = {}) {
   const home = mkdtempSync(join(tmpdir(), 'aida-test-'));
   const config = { ...loadConfig({ home }), home, ...overrides };
-  const ctx = createContext(config);
+  const ctx = createContext(config, ctxOptions);
   const app = createApp(ctx);
 
   const server = await new Promise((resolve) => {

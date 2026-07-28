@@ -9,6 +9,13 @@ const DEFAULTS = {
   host: '127.0.0.1',
   // §4 / D4 — execution is off until the user opts in.
   shellMode: 'off',
+  // §12.4 — external callers get their own mode, clamped so it can never be
+  // more permissive than the local one.
+  mcpShellMode: 'off',
+  allowlist: [],
+  workingDir: null,
+  commandTimeoutMs: 120_000,
+  maxOutputBytes: 262_144,
   // Minutes after startup during which /pair will accept a code.
   pairingWindowMinutes: 10,
   defaultProvider: null,
@@ -45,6 +52,12 @@ function validate(config) {
   }
   if (!SHELL_MODES.has(config.shellMode)) {
     problems.push(`shellMode must be one of ${[...SHELL_MODES].join(' | ')}, got ${JSON.stringify(config.shellMode)}`);
+  }
+  if (!SHELL_MODES.has(config.mcpShellMode)) {
+    problems.push(`mcpShellMode must be one of ${[...SHELL_MODES].join(' | ')}, got ${JSON.stringify(config.mcpShellMode)}`);
+  }
+  if (!Array.isArray(config.allowlist)) {
+    problems.push('allowlist must be an array');
   }
   if (config.host !== '127.0.0.1' && config.host !== 'localhost') {
     problems.push(`host must be loopback (127.0.0.1), got ${JSON.stringify(config.host)} — see PLAN.md §6.1`);

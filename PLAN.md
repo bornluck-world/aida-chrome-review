@@ -676,17 +676,21 @@ Decisions already made are in [SUMMARIZE.md](SUMMARIZE.md) — notably agent-wit
 
 *Checkpoint: A1 works end to end — pairing, auth, streaming, and abort.*
 
-**Phase 2 — Local execution** · M4–M5
+**Phase 2 — Local execution** · M4–M5 · ✅ **complete** (`npm test` — 44 passing)
 
-- [ ] Resolve `pwsh` → fall back `powershell.exe`; report in `/health`
-- [ ] `runner.js` — spawn (never `exec`), `-NoProfile -NonInteractive`, timeout, kill process tree
-- [ ] `jobs.js` — registry, output cap + truncation marker, TTL cleanup
-- [ ] `POST /exec`, `GET /exec/:id/stream`, `POST /exec/:id/kill`, `GET /exec/:id`
-- [ ] `policy.js` — `off` | `approve` | `allowlist`; **default `off`**
-- [ ] Panel: approval prompt showing the script **verbatim**
-- [ ] Panel: live stdout/stderr, exit code, kill button
-- [ ] `audit.js` — append-only, origin-tagged
-- [ ] Tests: each policy mode gates; timeout kills; output truncates
+- [x] Resolve `pwsh` → fall back `powershell.exe`; reported in `/health`
+- [x] `runner.js` — `spawn` with an argv array (never `exec`), `-NoProfile -NonInteractive`, timeout, `taskkill /T` process-tree kill
+- [x] `jobs.js` — registry, output cap that also stops the process, TTL sweep, approval state
+- [x] `POST /exec`, `GET /exec/:id`, `GET /exec/:id/stream`, `POST /exec/:id/decision`, `POST /exec/:id/kill`
+- [x] `policy.js` — `off` | `approve` | `allowlist`, default `off`; `mcpShellMode` clamped so it can never exceed the local mode
+- [x] `tools/shell-tool.js` + agentic loop in `/chat` — the model requests, the human gates
+- [x] Panel: approval card showing the command **verbatim** in monospace, live output, exit code
+- [x] `audit.js` — append-only, origin-tagged (`local` today; `mcp`/`web` fields already in place)
+- [x] Tests: every policy mode, denial, approval replay, truncation, kill, timeout, audit completeness
+
+**Two fail-closed properties worth not regressing:** an unanswered approval denies after 5 minutes rather than queuing, and a client disconnect mid-approval denies rather than leaving a job that could run with nobody watching.
+
+**Bugs found:** a malformed regex in `allowlist` threw out of policy construction — that crashes agent *startup*, so a typo in config would have taken the whole agent down; now fails closed to never-match. Separately, client errors were being reported to the caller as `internal_error` because body-parser rejections carry a status but no `code`.
 
 *Checkpoint: A3 works. Ship-worthy as a standalone product from here.*
 

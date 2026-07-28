@@ -22,6 +22,8 @@ const handlers = {
   [MSG.WHOAMI]: () => agent.whoami(),
   [MSG.PROVIDERS]: () => agent.providers(),
   [MSG.TEST_PROVIDER]: ({ name }) => agent.testProvider(name),
+  [MSG.EXEC_DECISION]: ({ jobId, approved }) => agent.execDecision({ jobId, approved }),
+  [MSG.EXEC_KILL]: ({ jobId }) => agent.execKill({ jobId }),
 };
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {

@@ -1,0 +1,113 @@
+import { STATE } from '../shell/jobs.js';
+
+/**
+ * The `run_powershell` tool, and the approval round trip that gates it.
+ *
+ * The tool definition is deliberately plain. It is read by a model, so it
+ * describes what the tool does and when to reach for it — and says nothing
+ * that could be mistaken for an instruction to the caller.
+ */
+export const shellToolDefinition = {
+  name: 'run_powershell',
+  description:
+    'Run a PowerShell command on the user\'s machine and return its output. ' +
+    'Use this when the task needs local system state or local files — for example ' +
+    'listing a directory, checking a version, or inspecting a config file. ' +
+    'The user reviews and approves each command before it runs, so prefer one ' +
+    'clear command over several speculative ones. Output is truncated if very large.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      command: {
+        type: 'string',
+        description: 'The PowerShell command to run.',
+      },
+      purpose: {
+        type: 'string',
+        description: 'One short sentence explaining why this command is needed, shown to the user with the approval prompt.',
+      },
+    },
+    required: ['command'],
+  },
+};
+
+const MAX_RESULT_CHARS = 24_000;
+
+/**
+ * Execute one tool call end to end: policy, approval, run, collect.
+ *
+ * `emit` publishes progress onto the caller's stream so the panel can render
+ * the approval prompt and live output. The returned value is the tool_result
+ * content the model sees.
+ */
+export async function runShellTool({ ctx, input, emit, signal }) {
+  const command = typeof input?.command === 'string' ? input.command : '';
+  if (!command.trim()) {
+    return { content: 'Error: no command supplied.', isError: true };
+  }
+
+  const job = ctx.jobs.create({ command, origin: 'local' });
+
+  if (job.state === STATE.DENIED) {
+    emit({ type: 'tool_denied', jobId: job.id, command, reason: job.reason });
+    return {
+      content:
+        job.reason === 'execution_disabled'
+          ? 'Command not run: local execution is disabled. The user must enable it before shell commands can run.'
+          : `Command not run: ${job.reason}.`,
+      isError: true,
+    };
+  }
+
+  if (job.state === STATE.AWAITING_APPROVAL) {
+    emit({
+      type: 'approval_required',
+      jobId: job.id,
+      command,
+      purpose: typeof input.purpose === 'string' ? input.purpose : null,
+      mode: job.mode,
+    });
+
+    // If the client goes away mid-approval, deny — never leave a job that
+    // could still run once nobody is watching.
+    const onAbort = () => ctx.jobs.decide(job.id, { approved: false, by: 'disconnect' });
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    const approved = await ctx.jobs.awaitDecision(job);
+    signal?.removeEventListener('abort', onAbort);
+
+    if (!approved) {
+      emit({ type: 'tool_denied', jobId: job.id, command, reason: 'user_denied' });
+      return { content: 'The user declined to run this command.', isError: true };
+    }
+  }
+
+  emit({ type: 'tool_started', jobId: job.id, command });
+
+  const onEvent = (event) => {
+    if (event.type === 'stdout' || event.type === 'stderr') {
+      emit({ type: 'tool_output', jobId: job.id, stream: event.type, text: event.text });
+    }
+  };
+  job.events.on('event', onEvent);
+
+  const result = await ctx.jobs.awaitExit(job);
+  job.events.off('event', onEvent);
+
+  emit({ type: 'tool_finished', jobId: job.id, exitCode: result.exitCode, truncated: result.truncated });
+
+  return { content: formatResult(ctx, job, result), isError: result.exitCode !== 0 };
+}
+
+function formatResult(ctx, job, result) {
+  let output = ctx.jobs.output(job).trim();
+  if (output.length > MAX_RESULT_CHARS) {
+    output = `${output.slice(0, MAX_RESULT_CHARS)}\n…[output truncated]`;
+  }
+
+  const lines = [`exit code: ${result.exitCode ?? 'none'}`];
+  if (result.killed) lines.push('the command was stopped before finishing');
+  if (result.truncated) lines.push('output exceeded the limit and was truncated');
+  lines.push('', output || '(no output)');
+  return lines.join('\n');
+}

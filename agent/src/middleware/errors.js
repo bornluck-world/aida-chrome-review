@@ -17,6 +17,11 @@ export function errorHandler() {
     } else {
       log.warn('request_rejected', { path: req.path, status, message: err.message });
     }
-    res.status(status).json({ error: err.code ?? 'internal_error' });
+
+    // Don't label a client error `internal_error` — body-parser rejections in
+    // particular arrive with a 400 status but no `code`, and reporting them as
+    // server faults sends people debugging the wrong side.
+    const code = err.code ?? err.type ?? (status >= 500 ? 'internal_error' : 'bad_request');
+    res.status(status).json({ error: code });
   };
 }

@@ -13,8 +13,7 @@ export function healthRoutes(ctx) {
       ok: true,
       name: 'aida-agent',
       version: ctx.version,
-      // Phase 2 fills this in; declared now so clients can branch on it early.
-      powershell: ctx.powershell ?? null,
+      powershell: ctx.powershell ? { bin: ctx.powershell.bin, major: ctx.powershell.major } : null,
       providers: ctx.providers.size,
       defaultProvider: ctx.providers.default?.name ?? null,
       shellMode: ctx.config.shellMode,

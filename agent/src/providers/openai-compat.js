@@ -86,7 +86,11 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     }
   }
 
-  return { name, type: 'openai-compat', model, baseUrl, stream, test };
+  // Tool use is not mapped onto this API's function-calling shape yet, so the
+  // chat route must not offer tools to it — a model handed tools by an adapter
+  // that drops them describes commands in prose instead of calling anything.
+  // See PLAN.md open question 5.
+  return { name, type: 'openai-compat', model, baseUrl, supportsTools: false, stream, test };
 }
 
 /**

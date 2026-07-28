@@ -12,6 +12,8 @@ export const MSG = {
   WHOAMI: 'aida/whoami',
   PROVIDERS: 'aida/providers',
   TEST_PROVIDER: 'aida/testProvider',
+  EXEC_DECISION: 'aida/execDecision',
+  EXEC_KILL: 'aida/execKill',
 };
 
 /**
