@@ -16,6 +16,7 @@
     "test": "npm test --workspace agent",
     "chrome:debug": "node cdp/start-chrome-cdp.js",
     "chrome:load-ext": "node cdp/load-extension.mjs",
-    "chrome:targets": "node cdp/cdp.mjs targets"
+    "chrome:targets": "node cdp/cdp.mjs targets",
+    "chrome:verify": "node cdp/verify-selectors.mjs"
   }
 }

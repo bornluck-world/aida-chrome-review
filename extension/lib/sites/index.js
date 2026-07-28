@@ -18,9 +18,16 @@ export const SITES = {
     urlPattern: '^https://chatgpt\\.com/',
     newChatUrl: 'https://chatgpt.com/',
     permission: 'https://chatgpt.com/*',
+    // composer + send verified live on chatgpt.com (contenteditable div;
+    // `data-testid="send-button"` / `aria-label="Send prompt"`), including
+    // that execCommand('insertText') reaches it. stop/message unverified —
+    // they require a signed-in conversation.
     selectors: {
       // ChatGPT has shipped both a textarea and a contenteditable composer.
       composer: '#prompt-textarea, div[contenteditable="true"]',
+      // NOTE: the send control does not exist until the composer has text.
+      // Probing an empty composer reports a false failure — pageSubmit types
+      // first, which is why it finds it.
       send: 'button[data-testid="send-button"], button[aria-label*="Send" i]',
       stop: 'button[data-testid="stop-button"], button[aria-label*="Stop" i]',
       message: '[data-message-author-role="assistant"]',
