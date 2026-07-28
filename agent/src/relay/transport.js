@@ -68,11 +68,20 @@ export function createRelayTransport(config, { bridge }) {
             log.warn('webchat_sites_partial', { backend: backend.kind ?? 'extension', code: err.code });
           }
         }
-        // A backend that failed leaves its sites unreported; surface them as
-        // unreachable rather than silently dropping them from the list.
-        for (const [id, via] of [...owners.keys()].map((id) => [id, viaFor(id)])) {
+        // A backend that failed leaves its sites unreported. Say so explicitly
+        // rather than reporting granted:false — "the backend never answered"
+        // and "the permission is denied" are different problems, and
+        // conflating them sends you debugging the wrong one.
+        for (const id of owners.keys()) {
           if (!results.has(id)) {
-            results.set(id, { id, label: id, via, granted: false, tabOpen: false });
+            results.set(id, {
+              id,
+              label: id,
+              via: viaFor(id),
+              granted: false,
+              tabOpen: false,
+              backendUnavailable: true,
+            });
           }
         }
         return [...results.values()];

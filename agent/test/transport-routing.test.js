@@ -110,3 +110,32 @@ test('one dead backend does not blank out the sites the other serves', async () 
   assert.equal(byId.chatgpt.granted, true);
   assert.equal(byId.claude.granted, false, 'unreachable, but still listed rather than dropped');
 });
+
+test('a failed backend is reported distinctly from a denied permission', async () => {
+  // These are different problems. Reporting both as granted:false sends you
+  // debugging the wrong one — which is exactly what happened in testing.
+  const deadBridge = {
+    kind: 'extension',
+    connected: false,
+    call: () => Promise.reject(Object.assign(new Error('no clients'), { code: 'browser_not_connected' })),
+  };
+  const t = createRelayTransport(
+    { relay: { sites: { chatgpt: { via: 'extension' } } } },
+    { bridge: deadBridge },
+  );
+
+  const chatgpt = (await t.call('webchat.sites')).find((s) => s.id === 'chatgpt');
+  assert.equal(chatgpt.backendUnavailable, true, 'the backend never answered — not a permission problem');
+});
+
+test('a live backend reporting an ungranted site is not flagged as unavailable', async () => {
+  const bridge = fakeBridge([{ id: 'chatgpt', label: 'ChatGPT', granted: false, tabOpen: false }]);
+  const t = createRelayTransport(
+    { relay: { sites: { chatgpt: { via: 'extension' } } } },
+    { bridge },
+  );
+
+  const chatgpt = (await t.call('webchat.sites')).find((s) => s.id === 'chatgpt');
+  assert.equal(chatgpt.granted, false);
+  assert.notEqual(chatgpt.backendUnavailable, true, 'the backend answered; the permission is simply not granted');
+});

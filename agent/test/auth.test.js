@@ -87,3 +87,15 @@ test('a fresh install reports itself unpaired', async (t) => {
   const health = await (await agent.fetch('/health')).json();
   assert.equal(health.frontends, 0);
 });
+
+test('logger redacts secrets but not error codes', async () => {
+  const { redact } = await import('../src/logger.js');
+
+  // Error codes are the field you need when something fails; redacting them
+  // turns every failure into "code":"[redacted]".
+  assert.equal(redact({ code: 'browser_not_connected' }).code, 'browser_not_connected');
+  assert.equal(redact({ pairingCode: 'ABCD1234' }).pairingCode, '[redacted]');
+  assert.equal(redact({ token: 'sk-secret' }).token, '[redacted]');
+  assert.equal(redact({ api_key: 'x' }).api_key, '[redacted]');
+  assert.match(redact({ note: 'bearer sk-abcdefghij is the key' }).note, /\[redacted\]/);
+});

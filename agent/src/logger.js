@@ -4,7 +4,11 @@
  * log the user might paste into an issue.
  */
 
-const SECRET_KEYS = /^(token|apikey|api_key|authorization|secret|password|code|secret_value|access_token|refresh_token)$/i;
+// NOTE: `code` is deliberately absent. It was here for the pairing code, but
+// it also matches every error code — which made failures log as
+// "code":"[redacted]" and hid the one field needed to diagnose them. Secrets
+// that happen to be called a "code" must use an explicit name below.
+const SECRET_KEYS = /^(token|apikey|api_key|authorization|secret|password|pairing_code|pairingCode|secret_value|access_token|refresh_token)$/i;
 const SECRET_SHAPED = /\b(sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|Bearer\s+[A-Za-z0-9._~+/-]{8,})/g;
 
 export function redact(value, depth = 0) {

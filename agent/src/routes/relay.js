@@ -56,10 +56,19 @@ export function relayRoutes(ctx) {
 
     const results = await Promise.all(
       sites.map(async (site) => {
-        // Over CDP 'granted' means the instance is reachable; there is no
-        // permission to grant, so the reason differs by transport.
+        // Three distinct failures, three distinct reasons. Collapsing them
+        // into one costs a debugging cycle every time.
+        if (site.backendUnavailable) {
+          return { ...site, ready: false, reason: `${site.via}_backend_unavailable` };
+        }
         if (!site.granted) {
-          return { ...site, ready: false, reason: ctx.relayTransport.kind === 'cdp' ? 'browser_not_connected' : 'permission_not_granted' };
+          // Over CDP 'granted' means the instance was reachable — there is no
+          // permission to grant there.
+          return {
+            ...site,
+            ready: false,
+            reason: site.via === 'cdp' ? 'browser_not_connected' : 'permission_not_granted',
+          };
         }
         if (!site.tabOpen) return { ...site, ready: false, reason: 'no_tab' };
         try {
