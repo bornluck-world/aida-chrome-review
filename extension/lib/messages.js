@@ -14,6 +14,7 @@ export const MSG = {
   TEST_PROVIDER: 'aida/testProvider',
   EXEC_DECISION: 'aida/execDecision',
   EXEC_KILL: 'aida/execKill',
+  PAGE_CONTEXT: 'aida/pageContext',
 };
 
 /**

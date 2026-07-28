@@ -13,6 +13,9 @@ const DEFAULTS = {
   // more permissive than the local one.
   mcpShellMode: 'off',
   allowlist: [],
+  // §12.4.1 — MCP is off by default and enabling the agent must not
+  // silently enable an MCP shell.
+  mcp: { enabled: false, browserTools: false, shell: true, peers: {} },
   workingDir: null,
   commandTimeoutMs: 120_000,
   maxOutputBytes: 262_144,

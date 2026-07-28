@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AIDA</title>
+    <link rel="stylesheet" href="/portal/assets/app.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <div class="left">
+        <span class="dot" id="dot"></span>
+        <strong>AIDA</strong>
+        <span class="muted" id="meta"></span>
+      </div>
+      <button class="linky" id="logout" hidden>Sign out</button>
+    </header>
+
+    <section class="gate" id="gate">
+      <h2>Sign in</h2>
+      <p class="muted">
+        Paste the agent token from <code id="tokenpath">~/.aida/token</code>.
+        The portal has no page access — that is the extension's job.
+      </p>
+      <div class="row">
+        <input id="token" type="password" placeholder="Agent token" autocomplete="off" spellcheck="false" />
+        <button id="login">Sign in</button>
+      </div>
+      <div class="msg" id="gate-msg"></div>
+    </section>
+
+    <main id="app" hidden>
+      <div class="log" id="log">
+        <div class="placeholder" id="empty">Ask something to get started.</div>
+      </div>
+      <form class="composer" id="composer">
+        <textarea id="input" rows="1" placeholder="Message AIDA…   (Enter to send)"></textarea>
+        <button id="send" type="submit">Send</button>
+        <button id="stop" type="button" class="secondary" hidden>Stop</button>
+      </form>
+    </main>
+
+    <script type="module" src="/portal/assets/app.js"></script>
+  </body>
+</html>

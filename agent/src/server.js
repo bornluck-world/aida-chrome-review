@@ -13,6 +13,10 @@ import { resolvePowerShell } from './shell/resolve.js';
 import { createPolicy } from './shell/policy.js';
 import { createAudit } from './shell/audit.js';
 import { createJobs } from './shell/jobs.js';
+import { createPortal } from './portal/routes.js';
+import { bridgeRoutes } from './routes/bridge.js';
+import { createBridge } from './mcp/bridge.js';
+import { mcpHttpRoutes } from './mcp/http.js';
 
 export const VERSION = '0.0.1';
 
@@ -21,7 +25,11 @@ export const VERSION = '0.0.1';
  * the app in-process without binding a port.
  */
 export function createContext(config, { pairing, powershell } = {}) {
-  let origins = readPairedOrigins(config.home);
+  let paired = readPairedOrigins(config.home);
+  // The portal is served from the agent's own origin, so it is same-origin by
+  // construction. Listing it keeps the allowlist explicit rather than relying
+  // on browsers omitting `Origin` for same-origin requests.
+  const portalOrigins = [`http://127.0.0.1:${config.port}`, `http://localhost:${config.port}`];
 
   // Probing for a shell costs a process spawn, so skip it when execution is
   // disabled everywhere — which is the default, and the common case in tests.
@@ -41,13 +49,16 @@ export function createContext(config, { pairing, powershell } = {}) {
     policy,
     audit,
     jobs: createJobs({ config, policy, audit, powershell: ps }),
-    allowedOrigins: () => origins,
+    bridge: createBridge(),
+    allowedOrigins: () => [...paired, ...portalOrigins],
+    pairedOrigins: () => paired,
     refreshOrigins: () => {
-      origins = readPairedOrigins(config.home);
-      return origins;
+      paired = readPairedOrigins(config.home);
+      return paired;
     },
   };
 
+  ctx.portal = createPortal(ctx);
   return ctx;
 }
 
@@ -57,6 +68,7 @@ export function createApp(ctx) {
   app.use(express.json({ limit: '1mb' }));
 
   // Public: no token yet by definition.
+  app.use(ctx.portal.router);
   app.use(healthRoutes(ctx));
   app.use(pairRoutes(ctx));
 
@@ -71,6 +83,8 @@ export function createApp(ctx) {
   app.use(providerRoutes(ctx));
   app.use(chatRoutes(ctx));
   app.use(execRoutes(ctx));
+  app.use(bridgeRoutes(ctx));
+  app.use(mcpHttpRoutes(ctx));
 
   app.use(notFound);
   app.use(errorHandler());

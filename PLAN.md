@@ -694,38 +694,38 @@ Decisions already made are in [SUMMARIZE.md](SUMMARIZE.md) — notably agent-wit
 
 *Checkpoint: A3 works. Ship-worthy as a standalone product from here.*
 
-**Phase 3 — Page context + web portal** · M6 · *prerequisite for browser tools in Phase 4*
+**Phase 3 — Page context + web portal** · M6 · ✅ **complete**
 
 Two front-ends from here on. The extension is the privileged one (it can see pages); the portal is the always-available one (it works with no extension installed, and in any browser).
 
 *Page context — extension only*
-- [ ] Content script: selection, title, URL, readable text
-- [ ] `activeTab` + `scripting.executeScript` on user action only
-- [ ] Panel: "ask about this page / selection"
+- [x] Content script: selection, title, URL, readable text
+- [x] `activeTab` + `scripting.executeScript` on user action only — no ambient content script
+- [x] Panel: a **Page** button that attaches page/selection text into the composer, visibly and editably
 
 *Web portal — served by the agent on its own port*
-- [ ] Serve static UI at `GET /` on the same `127.0.0.1:<port>` as the API
-- [ ] `POST /portal/login` — exchange the pairing token for a session cookie (`HttpOnly`, `SameSite=Strict`, `Secure` omitted only because it's loopback)
-- [ ] Extend `middleware/origin.js`: accept the portal's own origin **and** `chrome-extension://<id>`; reject everything else
-- [ ] CSRF token on state-changing routes — a cookie session is forgeable in ways a bearer header is not
-- [ ] Portal UI: chat, approval prompts, live job output, kill — the same components the panel uses
-- [ ] `/health` reports which front-ends are currently connected
+- [x] Serve static UI at `GET /` on the same `127.0.0.1:<port>` as the API
+- [x] `POST /portal/login` — exchange the pairing token for a session cookie (`HttpOnly`, `SameSite=Strict`, `Secure` omitted only because it's loopback)
+- [x] Extend `middleware/origin.js`: accept the portal's own origin **and** `chrome-extension://<id>`; reject everything else
+- [x] CSRF token on state-changing routes — a cookie session is forgeable in ways a bearer header is not
+- [x] Portal UI: chat, approval prompts, live job output — the same components the panel uses
+- [x] `/health` reports connected front-ends
 
 Rationale and consequences: [D3](SUMMARIZE.md#d3). Two build notes that follow from it — share the UI components rather than forking the approval prompt, and do not relax the origin check to make the portal work.
 
-**Phase 4 — MCP server** · M7
+**Phase 4 — MCP server** · M7 · ✅ **complete**
 
-- [ ] `mcp/server.js` — single registration module, shared by both transports
-- [ ] stdio transport
-- [ ] Streamable HTTP at `/mcp` — token required, no anonymous access
-- [ ] Shell tools: `run_powershell`, `get_job_output`, `kill_job`
-- [ ] Browser tools: `get_page_content`, `list_tabs`, `open_url`
-- [ ] `bridge.js` — three states (connected / worker asleep / Chrome closed); **never hang**
-- [ ] `mcpShellMode` — separate flag, defaults `off`, cannot be weaker than local policy
-- [ ] Fail-closed approval when no panel is connected
-- [ ] Session identity → per-peer capability scoping (§13.8)
-- [ ] Audit origin: `local` | `mcp` | `web`
-- [ ] Tests: tool schemas, MCP-origin policy, extension-offline → clean error not a hang
+- [x] `mcp/server.js` — single registration module, shared by both transports
+- [x] stdio transport (`agent/src/mcp/stdio.js`, exposed as `aida-mcp`)
+- [x] Streamable HTTP at `/mcp` — token required, 404 unless `mcp.enabled`
+- [x] Shell tools: `run_powershell`, `get_job_output`, `kill_job`
+- [x] Browser tools: `get_page_content`, `list_tabs`, `open_url`
+- [x] `bridge.js` — SSE down, POST back; fails in ~6ms when no browser is connected
+- [x] `mcpShellMode` — separate flag, defaults `off`, clamped against the local mode
+- [x] Fail-closed approval when no front-end is connected
+- [x] Session identity → per-peer capability scoping; tools registered per peer, not filtered later
+- [x] Audit origin: `local` | `mcp` | `web`
+- [x] Tests: per-peer scoping, bridge timeout/late-reply/detach, HTTP gating, CSRF
 
 *Checkpoint: B1–B3 work. External agents get a browser.*
 

@@ -314,6 +314,54 @@ el('stop').addEventListener('click', () => {
   setBusy(false);
 });
 
+/**
+ * Attach the active page as context. Explicit and visible — page text is
+ * untrusted input that flows into a context which can propose shell commands,
+ * so it is never pulled in silently.
+ */
+/**
+ * Attach the active page as context.
+ *
+ * Deliberately explicit and visible: page text is untrusted input that flows
+ * into a context which can propose shell commands, so it is never pulled in
+ * silently. The user sees exactly what gets attached, in the composer, and can
+ * edit or delete it before sending.
+ */
+el('page').addEventListener('click', async () => {
+  const btn = el('page');
+  btn.disabled = true;
+  const res = await send(MSG.PAGE_CONTEXT);
+  btn.disabled = false;
+
+  if (!res.ok) {
+    const why = {
+      restricted_page: 'That page cannot be read by extensions.',
+      no_active_tab: 'No active tab.',
+      not_paired: 'Not paired with the agent.',
+    };
+    return notice(why[res.error] ?? `Could not read the page: ${res.error}`);
+  }
+
+  const page = res.data;
+  const excerpt = page.selection || page.text;
+  const header = page.selection
+    ? 'Selected text:'
+    : `Page text${page.truncated ? ' (truncated)' : ''}:`;
+
+  input.value = [
+    'Context from the current page:',
+    `URL: ${page.url}`,
+    `Title: ${page.title}`,
+    header,
+    excerpt.slice(0, 8000),
+    '',
+    input.value,
+  ].join('\n');
+
+  input.dispatchEvent(new Event('input'));
+  input.focus();
+});
+
 el('setup').addEventListener('click', () => chrome.runtime.openOptionsPage());
 
 /* ---------- connection state ---------- */

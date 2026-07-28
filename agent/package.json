@@ -11,10 +11,15 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
-    "test": "node --test --test-timeout=15000 \"test/**/*.test.js\""
+    "test": "node --test --test-timeout=15000 \"test/**/*.test.js\"",
+    "mcp": "node src/mcp/stdio.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.115.0",
+    "@modelcontextprotocol/sdk": "^1.30.0",
     "express": "^5.1.0"
+  },
+  "bin": {
+    "aida-mcp": "src/mcp/stdio.js"
   }
 }

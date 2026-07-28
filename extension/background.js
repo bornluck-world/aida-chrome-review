@@ -1,5 +1,7 @@
 import { MSG, PORT_CHAT } from './lib/messages.js';
 import * as agent from './lib/agent-client.js';
+import { startBridge } from './lib/bridge.js';
+import { getPageContext, activeTab, assertScriptable } from './lib/page.js';
 
 /**
  * Service worker — the only part of the extension that talks to the agent
@@ -8,7 +10,13 @@ import * as agent from './lib/agent-client.js';
  * MV3 kills this worker when idle, so it keeps no state in module scope.
  */
 
+// Hold the agent bridge open so MCP browser tools can reach this browser.
+// MV3 will still kill the worker; the bridge reconnects on each wake.
+startBridge();
+chrome.runtime.onStartup?.addListener(() => startBridge());
+
 chrome.runtime.onInstalled.addListener(() => {
+  startBridge();
   chrome.sidePanel
     .setPanelBehavior({ openPanelOnActionClick: true })
     .catch((err) => console.error('[aida] sidePanel behavior', err));
@@ -24,6 +32,11 @@ const handlers = {
   [MSG.TEST_PROVIDER]: ({ name }) => agent.testProvider(name),
   [MSG.EXEC_DECISION]: ({ jobId, approved }) => agent.execDecision({ jobId, approved }),
   [MSG.EXEC_KILL]: ({ jobId }) => agent.execKill({ jobId }),
+  [MSG.PAGE_CONTEXT]: async () => {
+    const tab = await activeTab();
+    assertScriptable(tab);
+    return getPageContext(tab.id);
+  },
 };
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {

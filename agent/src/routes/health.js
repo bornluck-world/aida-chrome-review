@@ -18,7 +18,7 @@ export function healthRoutes(ctx) {
       defaultProvider: ctx.providers.default?.name ?? null,
       shellMode: ctx.config.shellMode,
       pairing: ctx.pairing.status(),
-      frontends: ctx.allowedOrigins().length,
+      frontends: ctx.pairedOrigins().length,
     });
   });
 
