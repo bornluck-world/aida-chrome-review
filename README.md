@@ -7,7 +7,16 @@ A local Node/Express **agent** holds the provider keys and (later) runs PowerShe
 - [PLAN.md](PLAN.md) — architecture, the 15 supported cases, build order. Open questions and unbuilt work.
 - [SUMMARIZE.md](SUMMARIZE.md) — decisions already made, with rationale.
 
-**Status:** Phases 0–1 complete — agent, auth, pairing, and streaming chat through a pluggable provider layer. No shell execution yet (Phase 2).
+**Status:** Phases 0–4 complete, plus the D4 web relay from Phase 7. 102 tests passing.
+
+| | |
+| --- | --- |
+| ✅ **Agent** | auth, pairing, streaming chat through a pluggable provider layer |
+| ✅ **PowerShell** | job model, three policy modes, approval gate, audit log — **off by default** |
+| ✅ **Two front-ends** | extension side panel (page context) + local web portal |
+| ✅ **MCP server** | stdio + Streamable HTTP, per-peer tool scoping, fail-closed approval |
+| ✅ **Web relay (D4)** | `chatgpt web ⇄ aida ⇄ claude web`, across two Chrome instances |
+| ⏳ **Delegation, orchestration** | Phases 5–6, blocked on the `codex` / `claude` CLIs |
 
 ## Run it
 
@@ -69,6 +78,14 @@ browser the extension lives in, so an extension in Chrome A can never see tabs
 in Chrome B — which is what you need when each peer is signed into a different
 account. CDP also has no MV3 worker to die mid-turn.
 
+> **The two legs are not equivalent, and the difference is easy to lose.**
+> `chrome.scripting.executeScript` defaults to an **isolated world**: it shares
+> the DOM but not the page's JS context, so injected input never reaches React,
+> the send control is never rendered, and nothing is sent — while the call still
+> returns `ok: true`. CDP's `Runtime.evaluate` runs in the main world by default,
+> so the *same* page functions work there. `extension/lib/webchat.js` passes
+> `world: 'MAIN'` explicitly; don't remove it.
+
 ### Parallel instances
 
 Every CDP tool honours `CHROME_PORT` (default 9222), so instances on different
@@ -115,13 +132,67 @@ Two Chrome behaviours worth knowing, both verified on Chrome 150:
 The launcher also kills every running Chrome process before starting, so close
 anything you care about first.
 
+## Web relay (D4)
+
+Two chat UIs talking to each other, with AIDA holding the baton in between.
+Off by default — set `relay.enabled` in `~/.aida/config.json`.
+
+```sh
+curl -X POST http://127.0.0.1:8787/relay \
+  -H 'Authorization: Bearer <token>' -H 'content-type: application/json' \
+  -d '{"peers":["chatgpt","claude"],"goal":"Argue for and against unit tests."}'
+```
+
+Check the adapters first — `GET /relay/sites` probes each one against its live page,
+so selector rot is something you check rather than a stalled run you diagnose:
+
+```
+chatgpt  extension  9222  READY
+claude   cdp        9223  READY
+```
+
+### Controls
+
+Three of them, and **pause is not an interrupt**:
+
+| | Acts on | The turn generating right now |
+| --- | --- | --- |
+| `POST /relay/:id/pause` | the loop | **finishes**, then the loop stops |
+| `POST /relay/:id/stop` | that turn | killed — clicks the peer site's own stop button |
+| `POST /relay/:id/end` | the conversation | terminal |
+
+A turn cut mid-generation leaves a partial reply about to be relayed to the other
+peer as if it were complete, so the turn boundary is the only coherent checkpoint.
+To halt a runaway generation, use `stop`. After a stop the run sits in `paused`,
+so `resume` — optionally with a `steer` string injected into the next prompt —
+still works. Full rationale in [D13](SUMMARIZE.md#d13).
+
+### Termination is the point
+
+Neither peer can see the loop. Each sees only its own turns and a partner that
+keeps replying agreeably, so **two models being polite at each other for forty
+turns is the default failure mode**, not an edge case — and both will report
+progress throughout. AIDA is the only party holding both sides, so the caps live
+here: turn cap (12), wall clock (20 min, not accruing while paused), per-turn
+timeout, and near-identical-reply detection. The Stop button is a convenience on
+top of those, not the safety net.
+
+Turns are also spaced out (`turnGapMs`, 2.5s). Machine-cadence traffic against two
+consumer chat UIs is exactly what abuse detection looks for.
+
 ## Tests
 
 ```sh
-npm test
+npm test          # 102 passing
 ```
 
-Covers the security boundary specifically: unauthenticated requests, wrong tokens, web-page origins, unpaired extensions, code reuse, and expired pairing windows.
+Covers the security boundary specifically: unauthenticated requests, wrong tokens, web-page origins, unpaired extensions, code reuse, expired pairing windows, every shell policy mode, MCP per-peer scoping, and relay transport routing.
+
+**Site adapters are deliberately not covered.** A mocked DOM fixture only asserts
+that the code matches the fixture — and the fixture gets written from the same
+misunderstanding as the code. Every real bug in that layer was invisible to it.
+Adapters are verified by injecting the *shipped* page functions into a real
+signed-in page over CDP instead ([D14](SUMMARIZE.md#d14)).
 
 ## Providers
 
@@ -171,11 +242,14 @@ Runtime state in `~/.aida/`: `token` (bearer token), `paired.json` (pinned origi
 This is a localhost port that will eventually run shell commands, so a few things are load-bearing rather than incidental:
 
 - Binds **`127.0.0.1`**, never `0.0.0.0`. Config rejects a non-loopback host at startup.
-- Every route except `/health` and `/pair` needs a bearer token.
+- Every route except `/health` and `/pair` needs a bearer token (or a portal session plus its CSRF header).
 - Requests carrying an `Origin` must match a paired origin. Pairing **pins** one extension rather than opening the door to all.
-- Shell execution defaults to `off` and is not implemented yet.
+- **Shell execution defaults to `off`.** `approve` shows the exact command and runs nothing until you click Run; `allowlist` runs matching patterns unattended. There is no blocklist — on a language with `Invoke-Expression`, a blocklist is decoration ([D4](SUMMARIZE.md#d4)).
+- **MCP execution is a separate flag** (`mcpShellMode`, default `off`) and is clamped so it can never be weaker than your local mode. Being comfortable with `allowlist` in your own side panel is not consent for an external model to run commands unattended.
+- An unanswered approval **denies** after 5 minutes, and a client disconnect mid-approval denies too. Failing closed is the only safe default when nobody is watching.
+- Keys are read from the environment only. `GET /providers` is asserted never to return key material, and the extension holds the pairing token and nothing else.
 
-Known gap: the token file is written `0600`, which Windows does not enforce. See PLAN.md §6.2.
+Known gap: the token file is written `0600`, which Windows does not enforce (verified as `644` on NTFS). Any local process running as you can read it. See PLAN.md §6.2.
 
 ## Layout
 

@@ -14,8 +14,12 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D6](#d6) | Stateless workers — spawn per turn | 2026-07-28 |
 | [D7](#d7) | Browser tools scoped per peer; Codex gets none | 2026-07-28 |
 | [D8](#d8) | Scope fixed at 15 cases, 4 families | 2026-07-28 |
-| [D9](#d9) | Web bridge build order: D3 → D1 → D4 | 2026-07-28 |
+| [D9](#d9) | ~~Web bridge build order: D3 → D1 → D4~~ — superseded by [D11](#d11) | 2026-07-28 |
 | [D10](#d10) | Explicitly out of scope | 2026-07-28 |
+| [D11](#d11) | D4 built first; web bridge is in scope, experimental | 2026-07-29 |
+| [D12](#d12) | Transport is per site, not global — extension **and** CDP | 2026-07-29 |
+| [D13](#d13) | Pause is a turn boundary; stop is the mid-stream control | 2026-07-29 |
+| [D14](#d14) | Adapters are verified against live Chrome, not mocks | 2026-07-29 |
 
 ---
 
@@ -94,7 +98,11 @@ A standalone, B MCP server, C orchestration, D web bridge. Catalogued in `PLAN.m
 **Why fixed:** they're ~5 mechanisms wearing different hats — side-panel chat, MCP server, process spawn, broker state machine, DOM bridge. Naming the set prevents the case count from drifting every time a new topology comes up; new topologies should map onto an existing mechanism or justify a new one.
 
 ## D9
-### Web bridge build order: D3 → D1 → D4
+### ~~Web bridge build order: D3 → D1 → D4~~
+
+> **Superseded by [D11](#d11).** D4 was built first. The reasoning below still
+> holds for D1 vs D3 — it just mispredicted which case was cheapest, because it
+> assumed D4 needed the Phase 6 broker. It did not.
 
 **Why this order:**
 
@@ -111,3 +119,69 @@ A standalone, B MCP server, C orchestration, D web bridge. Catalogued in `PLAN.m
 | Multi-user | Static token assumes one machine, one person. Multi-user means real sessions. |
 | Delegation depth > 1 | Loop protection — workers cannot delegate onward |
 | Driving Claude Desktop programmatically | Not possible. It can call out; it cannot be made to take a turn. Use Claude Code. |
+
+## D11
+### D4 built first; the web bridge is in scope, experimental
+
+**Chosen:** build **D4** (`chatgpt web ⇄ aida ⇄ claude web`) ahead of D1 and D3, and treat family D as in scope but experimental — quarantined selectors, off by default (`relay.enabled`), not part of the shipped default surface.
+
+**Rejected:** the [D9](#d9) order, and leaving family D as an open question.
+
+**Why:** D9 assumed D4 needed the Phase 6 broker — a conversation store, session binding, `await_turn`, the baton state machine. It doesn't. **Both peers hold their own conversation state server-side**, so the relay needs only a transcript and a baton in memory. That collapses D4 from "the last and hardest case" to a few hundred lines, and it makes D4 *cheaper* than D3, which is still blocked on the `claude` CLI.
+
+D1 and D3 remain unbuilt for a reason unrelated to difficulty: both need a local `claude` binary that isn't installed.
+
+**Consequences:** the relay's control model ([D13](#d13)) had to be real from day one, since the Phase 6 checkpoint store it would otherwise have inherited doesn't exist. Termination caps carry the weight — see `PLAN.md` §13.7.
+
+## D12
+### Transport is per site, not global — extension **and** CDP
+
+**Chosen:** each peer declares how AIDA reaches it (`via: "extension" | "cdp"`), defaulting to CDP when a `port` is present. Both backends are live at once and `webchat.sites` fans out to each, asking it only about the sites it owns.
+
+**Rejected:** one global transport setting; and extension-only, which was the original design.
+
+**Why:** `chrome.tabs` is scoped to the browser the extension lives in. An extension in Chrome A **can never see tabs in Chrome B** — so an extension-only relay structurally cannot connect two peers signed into different accounts, which is the entire point of D4. CDP has no such limit, and no MV3 worker to die mid-turn.
+
+But CDP isn't a strict upgrade: the extension browser is the user's *interactive* one, with the side panel, page context, and the approval UI. Keeping both, routed per site, is what makes the intended topology work:
+
+```
+9222 (extension) ── AIDA agent ── CDP ──▶ 9223
+```
+
+**Consequences:** a failed backend must be reported as `backendUnavailable`, distinctly from a denied permission. Collapsing them into `granted: false` sends you debugging the wrong problem — it did exactly that during testing, which is why there's a test pinning the distinction.
+
+## D13
+### Pause is a turn boundary; stop is the mid-stream control
+
+**Chosen:** three separate controls, and `pause` is explicitly **not** an interrupt.
+
+| | Acts on | In-flight turn | Resumable |
+| --- | --- | --- | --- |
+| `pause` | the loop | **finishes** | yes — clean checkpoint |
+| `stop` | the turn generating right now | killed mid-generation | yes — replays that turn |
+| `end` | the conversation | — | no |
+
+**Rejected:** a single "halt" control, and making `pause` interrupt generation.
+
+**Why:** a turn cut mid-generation leaves a *partial* reply that is about to be relayed to the other peer as if it were complete. The turn boundary is the only point where the transcript is coherent, so it's the only safe checkpoint — pausing there means resume needs no reconstruction at all.
+
+That leaves a real need to halt a runaway generation, which is what `stop` is for: it clicks **the peer site's own stop control**, a genuine hard stop the vendor already implements. After a stop the run sits in `paused`, not dead, so retry / retry-with-steer / accept-partial stay available.
+
+**Consequence, worth stating plainly:** *AIDA cannot freeze a turn mid-sentence and hold it there.* Pause the loop, or stop the generation. There is no third thing.
+
+## D14
+### Adapters are verified against live Chrome, not mocks
+
+**Chosen:** verify site adapters by injecting the **shipped page functions** — the exact exports from `extension/lib/sites/index.js` — into a real signed-in page over CDP. Tests cover routing, policy, and control flow; they do not attempt to cover DOM coupling.
+
+**Rejected:** mocked DOM fixtures for the site adapters.
+
+**Why:** a fixture asserts that the code matches the fixture, and the fixture is written from the same misunderstanding as the code. Every real bug here was invisible to that approach:
+
+- `executeScript` defaults to an **isolated world** — React never saw injected input, so nothing was ever sent, while the call returned `ok: true`
+- the send control doesn't exist until the composer has text, so probing it too early reports a false failure — and querying it too early silently falls through to an untrusted Enter that rich-text editors ignore
+- MV3 workers die, taking the bridge's reconnect loop with them
+- SPA navigation destroys the execution context mid-call
+- an ancestor selector matched and relayed a screen-reader label plus a duplicate reply
+
+**Consequence:** third-party markup changes on someone else's schedule, so `GET /relay/sites` probes every adapter against the live page on demand. Selector rot is then a thing you check, rather than a stalled run you diagnose.

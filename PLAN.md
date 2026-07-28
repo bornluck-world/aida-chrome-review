@@ -168,9 +168,18 @@ Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` i
 | `POST` | `/chat` | SSE stream of `StreamEvent` |
 | `POST` | `/exec` | create a shell job |
 | `GET` | `/exec/:id/stream` | SSE stream of job output |
+| `POST` | `/exec/:id/decision` | approve or deny a pending command |
 | `POST` | `/exec/:id/kill` | stop a job |
+| `GET` | `/bridge` | extension ⇄ agent channel — SSE down, `POST /bridge/reply` back |
+| `ALL` | `/mcp` | Streamable HTTP MCP transport — 404 unless `mcp.enabled` (§12.1) |
+| `POST` | `/relay` | start a two-peer relay run (§13.5) |
+| `GET` | `/relay/sites` | probe every site adapter against its live page |
+| `GET` | `/relay/:id/stream` | SSE: turns, progress, state changes; replays the transcript |
+| `POST` | `/relay/:id/{pause,resume,stop,end}` | the §13.7 controls — 404 unless `relay.enabled` |
 
-Everything except `/health` and `/pair` requires `Authorization: Bearer <token>`.
+Everything except `/health` and `/pair` requires `Authorization: Bearer <token>` (or a portal session cookie plus its CSRF header).
+
+The relay controls are deliberately **out-of-band from the peers themselves**: you cannot click Stop inside a chat UI that is mid-generation on AIDA's behalf, so the controls live here and in the panel/portal instead.
 
 ---
 
@@ -234,47 +243,50 @@ Roughly in the order I'd pick them up. Flagging these as proposals since the ori
 ## 10. Open questions
 
 1. **Claude Desktop or Claude Code?** Gates Phase 6. Desktop can call out but can't be made to take a turn, so C3/C4 lose autonomous turns and enforceable stop. Assumed Claude Code until decided — it's a topology choice, not a setting.
-2. **Is the web bridge in scope at all?** Gates Phase 7. Assumed experimental and not shipped by default. Automating either vendor's web UI sits differently under their terms than API access.
-3. **Distribution** — Chrome Web Store, or unpacked/internal? Store review has opinions about extensions that talk to a local shell server, and the listing will need to justify the host permission.
-4. **Packaging the agent** — does the user run `npm start`, or does AIDA install as a background service on login?
-5. **Provider strategy** — keep both adapters, or go Anthropic-only (drops the abstraction) or fully vendor-neutral raw HTTP (loses typed tool use and prompt caching)? **Built as both** in Phase 1 under this assumption; still worth an explicit decision before tool use lands in Phase 5, since that's where the two adapters stop being interchangeable.
-7. **Refusal fallbacks** — `claude-opus-5` can decline with `stop_reason: "refusal"`; the adapter surfaces this as an error event. Server-side `fallbacks: "default"` would auto-retry on another model inside the same call. Not wired up — decide whether that belongs in the adapter or is the caller's business.
-6. **To verify before building, not decide** — Codex CLI's non-interactive subcommand and flags against the installed version; MCP sampling support in the actual clients; whether `mcp_toolset` per-tool enablement is contractual or incidental.
+2. **Distribution** — Chrome Web Store, or unpacked/internal? Store review has opinions about extensions that talk to a local shell server, and the listing will need to justify the host permission.
+3. **Packaging the agent** — does the user run `npm start`, or does AIDA install as a background service on login?
+4. **Provider strategy** — keep both adapters, or go Anthropic-only (drops the abstraction) or fully vendor-neutral raw HTTP (loses typed tool use and prompt caching)? **Built as both** in Phase 1 under this assumption; still worth an explicit decision before tool use lands in Phase 5, since that's where the two adapters stop being interchangeable.
+5. **Refusal fallbacks** — `claude-opus-5` can decline with `stop_reason: "refusal"`; the adapter surfaces this as an error event. Server-side `fallbacks: "default"` would auto-retry on another model inside the same call. Not wired up — decide whether that belongs in the adapter or is the caller's business.
+6. **Thinking summaries are indistinguishable from answers.** A peer with visible reasoning renders its summary in a block carrying the same class and the same `message-row` ancestry as the real reply, so "last match wins" can relay the summary instead of the answer — observed live on Claude. The settle rule (stop control gone + text stable) doesn't help: a thinking block settles on its own. This likely needs a different **completion signal**, not a different selector. Affects any peer with visible reasoning, so it's a family-D question rather than a Claude one. Recorded in `extension/lib/sites/index.js` next to the selector.
+7. **To verify before building, not decide** — Codex CLI's non-interactive subcommand and flags against the installed version; MCP sampling support in the actual clients; whether `mcp_toolset` per-tool enablement is contractual or incidental.
 
 ---
 
 ## 11. Full folder structure
 
-Expands §2 to every file. `†` marks files that are generated or written at runtime — not committed.
+Expands §2 to every file. `†` marks files generated at runtime — not committed. `○` marks planned but unbuilt.
 
 ```
 aida-chrome/
-├── PLAN.md
+├── PLAN.md                         # this file — open questions, unbuilt work
+├── SUMMARIZE.md                    # decisions already made, with rationale
 ├── README.md                       # setup: npm install, load unpacked, pair
-├── .gitignore                      # node_modules, .env, *.log, dist/
-├── .editorconfig
-├── package.json                    # workspace root; scripts: dev, lint, test
+├── .gitignore                      # node_modules, .env, *.log, cdp/profiles/
+├── package.json                    # workspace root; scripts: start, test, chrome:*
 │
 ├── agent/                          # ── Node + Express (privileged half)
 │   ├── package.json
-│   ├── .env.example                # ANTHROPIC_API_KEY=, AIDA_PORT=, AIDA_SHELL_MODE=
 │   ├── src/
-│   │   ├── index.js                # entrypoint: load config, resolve pwsh, listen
-│   │   ├── server.js               # express app wiring, middleware order, SSE setup
-│   │   ├── config.js               # ~/.aida/config.json + env merge, schema validation
-│   │   ├── logger.js               # structured logs; redacts anything key-shaped
+│   │   ├── index.js                # entrypoint: load config, resolve pwsh, banner, listen
+│   │   ├── server.js               # createContext + createApp; middleware order
+│   │   ├── config.js               # ~/.aida/config.json + env merge, loopback enforced
+│   │   ├── token.js                # token generation, safeEqual, pairing window
+│   │   ├── logger.js               # structured logs; redacts key-shaped values only
+│   │   ├── sse.js                  # shared SSE writer: heartbeat, flush, client cleanup
 │   │   │
 │   │   ├── middleware/
-│   │   │   ├── auth.js             # bearer token, timingSafeEqual
-│   │   │   ├── origin.js           # CORS allowlist + Origin/Sec-Fetch-Site check (§6.4–6.5)
+│   │   │   ├── auth.js             # bearer token OR portal session + CSRF
+│   │   │   ├── origin.js           # paired-origin allowlist (§6.4–6.5)
 │   │   │   └── errors.js           # error → JSON, never leaks stack or key material
 │   │   │
 │   │   ├── routes/
 │   │   │   ├── health.js           # GET  /health
 │   │   │   ├── pair.js             # POST /pair — startup-window handshake
 │   │   │   ├── providers.js        # GET  /providers, POST /providers/:name/test
-│   │   │   ├── chat.js             # POST /chat (SSE)
-│   │   │   └── exec.js             # POST /exec, GET /exec/:id[/stream], POST /:id/kill
+│   │   │   ├── chat.js             # POST /chat (SSE) + the agentic tool loop
+│   │   │   ├── exec.js             # POST /exec, GET /exec/:id[/stream], /decision, /kill
+│   │   │   ├── bridge.js           # extension ⇄ agent channel (SSE down, POST back)
+│   │   │   └── relay.js            # POST /relay, /relay/:id/{pause,resume,stop,end}
 │   │   │
 │   │   ├── providers/              # ── the adapter layer (§3)
 │   │   │   ├── index.js            # registry, resolve(name) → Provider
@@ -283,71 +295,74 @@ aida-chrome/
 │   │   │   └── openai-compat.js    # any baseUrl speaking /v1/chat/completions SSE
 │   │   │
 │   │   ├── mcp/                    # ── AIDA as an MCP server (§12)
-│   │   │   ├── server.js           # tool + resource registration, shared by both transports
-│   │   │   ├── stdio.js            # entrypoint clients spawn (Claude Desktop, Claude Code)
+│   │   │   ├── server.js           # tool registration, scoped per peer identity
+│   │   │   ├── stdio.js            # entrypoint clients spawn (exposed as `aida-mcp`)
 │   │   │   ├── http.js             # Streamable HTTP transport mounted at /mcp
-│   │   │   ├── tools/
-│   │   │   │   ├── shell.js        # run_powershell — same policy gate as /exec
-│   │   │   │   ├── browser.js      # page context; needs a live extension
-│   │   │   │   └── tabs.js         # list_tabs, open_url
 │   │   │   └── bridge.js           # worker⇄MCP request bridge + not-connected handling
 │   │   │
 │   │   ├── shell/                  # ── PowerShell execution (§4)
 │   │   │   ├── resolve.js          # find pwsh, fall back to powershell.exe
-│   │   │   ├── runner.js           # spawn, stream, timeout, kill process tree
-│   │   │   ├── jobs.js             # in-memory job registry, output cap, TTL cleanup
-│   │   │   ├── policy.js           # off | approve | allowlist
-│   │   │   └── audit.js            # append-only ~/.aida/audit.log
+│   │   │   ├── runner.js           # spawn, stream, timeout, taskkill /T process tree
+│   │   │   ├── jobs.js             # job registry, output cap, TTL, approval state
+│   │   │   ├── policy.js           # off | approve | allowlist; mcpShellMode clamp
+│   │   │   └── audit.js            # append-only ~/.aida/audit.log, origin-tagged
 │   │   │
-│   │   ├── portal/                 # ── local web UI (§14 Phase 3)
-│   │   │   ├── routes.js           # static serve, session login, CSRF
-│   │   │   └── public/             # index.html, app.js, app.css
+│   │   ├── tools/
+│   │   │   └── shell-tool.js       # run_powershell as a model tool + approval round-trip
 │   │   │
-│   │   └── sse.js                  # shared SSE writer: heartbeat, flush, client cleanup
+│   │   ├── relay/                  # ── D4 web relay (§13.5, Phase 7)
+│   │   │   ├── relay.js            # baton loop, run states, caps, pause/stop/resume
+│   │   │   ├── transport.js        # per-site routing: extension vs CDP (D12)
+│   │   │   └── cdp-transport.js    # CDP backend; injects the extension's page functions
+│   │   │
+│   │   └── portal/                 # ── local web UI (Phase 3)
+│   │       ├── routes.js           # static serve, session login, CSRF
+│   │       └── public/             # index.html, app.js, app.css
 │   │
-│   └── test/
+│   └── test/                       # node:test — 102 passing
+│       ├── helpers.js              # app fixture; closes keep-alive sockets
 │       ├── auth.test.js            # 401 without token; timing-safe compare
 │       ├── origin.test.js          # cross-site request is rejected
-│       ├── policy.test.js          # each mode gates correctly; off blocks everything
-│       ├── runner.test.js          # timeout kills; exit code surfaces; output truncates
-│       ├── providers/
-│       │   ├── anthropic.test.js   # stream mapping → StreamEvent (mocked SDK)
-│       │   └── openai-compat.test.js
-│       └── mcp/
-│           ├── tools.test.js       # schema validity, error shapes
-│           ├── policy.test.js      # MCP-origin commands hit the same gate
-│           └── bridge.test.js      # extension offline → clean error, not a hang
+│       ├── policy.test.js          # each mode gates; off blocks everything; clamp holds
+│       ├── exec.test.js            # timeout, kill, truncation, approval, audit
+│       ├── chat.test.js            # stream mapping, abort, tool loop
+│       ├── providers.test.js       # registry; asserted never to return key material
+│       ├── portal.test.js          # session cookie + CSRF
+│       ├── mcp.test.js             # per-peer scoping, bridge timeout, HTTP gating
+│       ├── relay.test.js           # baton, caps, pause/stop/resume semantics
+│       ├── sites.test.js           # adapter shape; selectors are NOT mocked (D14)
+│       ├── transport-routing.test.js  # per-site routing; backendUnavailable ≠ ungranted
+│       └── cdp-transport.test.js
 │
 ├── extension/                      # ── Chrome MV3 (unprivileged half)
-│   ├── manifest.json               # MV3, sidePanel + storage + activeTab + scripting
-│   │
-│   ├── background.js               # service worker — the ONLY thing that calls the agent
+│   ├── manifest.json               # MV3; optional_host_permissions per chat site
+│   ├── background.js               # service worker + chrome.alarms keepalive
+│   ├── ui.css                      # shared with the portal — one approval card, two shells
 │   ├── lib/
 │   │   ├── agent-client.js         # fetch + SSE against 127.0.0.1, attaches bearer token
+│   │   ├── bridge.js               # long-lived channel to the agent; reconnects
 │   │   ├── messages.js             # typed message contract: panel/content ↔ worker
-│   │   └── storage.js              # chrome.storage.local wrapper (token, settings)
-│   │
-│   ├── sidepanel/                  # ── main UI
-│   │   ├── index.html
-│   │   ├── panel.js                # conversation state, stream rendering
-│   │   ├── approval.js             # §4 approve-mode prompt: shows exact script text
-│   │   ├── job-view.js             # live stdout/stderr, exit code, kill button
-│   │   └── panel.css
-│   │
-│   ├── content/
-│   │   └── content-script.js       # page extraction: selection, title, readable text
-│   │
-│   ├── options/                    # ── setup + config UI
-│   │   ├── index.html
-│   │   ├── options.js              # pairing flow, provider picker, shell policy mode
-│   │   └── options.css
-│   │
-│   └── assets/
-│       └── icon-16/48/128.png
+│   │   ├── storage.js              # chrome.storage.local wrapper (token, settings)
+│   │   ├── page.js                 # page extraction: selection, title, readable text
+│   │   ├── webchat.js              # submit/poll/stop — injects into the MAIN world
+│   │   └── sites/
+│   │       └── index.js            # ⚠ ALL third-party DOM coupling lives here
+│   ├── sidepanel/                  # index.html, panel.js, panel.css
+│   └── options/                    # index.html, options.js — pairing, site grants
 │
-└── docs/
-    ├── security.md                 # threat model, why approve-mode exists
-    └── providers.md                # how to add an adapter
+├── cdp/                            # ── live verification harness (D14)
+│   ├── start-chrome-cdp.ps1        # launch Chrome with a debug port; -Slot, -NoKill
+│   ├── cdp.mjs                     # dependency-free CDP client on global WebSocket
+│   ├── load-extension.mjs          # Extensions.loadUnpacked (--load-extension is ignored)
+│   ├── verify-selectors.mjs        # probe an adapter against the live DOM
+│   ├── verify-turn.mjs             # drive one full turn end to end
+│   ├── test-transport.mjs          # exercise the 9222 → aida → 9223 topology
+│   ├── grant-site.mjs / inspect-page.mjs
+│   └── profiles/†                  # copied Chrome profiles — gitignored, credential-bearing
+│
+└── docs/○
+    ├── security.md○                # threat model, why approve-mode exists
+    └── providers.md○               # how to add an adapter
 ```
 
 **Runtime state** — outside the repo, on the user's machine:
@@ -448,21 +463,21 @@ Slots after M4, since it reuses the shell runner and its policy gate:
 
 | # | Case | AIDA's role | Status |
 | --- | --- | --- | --- |
-| **A1** | Side-panel chat via any configured provider | AI client | M2–M3 |
-| **A2** | Chat + page context | AI client + extension | M6 |
-| **A3** | Chat + PowerShell, approve-gated | AI client + shell | M4–M5 |
-| **B1** | Claude Desktop → AIDA (stdio) | MCP server | M7 |
-| **B2** | Claude Code → AIDA (stdio) | MCP server | M7 |
-| **B3** | Any MCP client → AIDA (Streamable HTTP) | MCP server | M7 |
-| **C1** | Claude → AIDA → `codex exec` (one-shot delegation) | Server + process owner | M8 |
+| **A1** | Side-panel chat via any configured provider | AI client | ✅ M2–M3 |
+| **A2** | Chat + page context | AI client + extension | ✅ M6 |
+| **A3** | Chat + PowerShell, approve-gated | AI client + shell | ✅ M4–M5 |
+| **B1** | Claude Desktop → AIDA (stdio) | MCP server | ✅ M7 |
+| **B2** | Claude Code → AIDA (stdio) | MCP server | ✅ M7 |
+| **B3** | Any MCP client → AIDA (Streamable HTTP) | MCP server | ✅ M7 |
+| **C1** | Claude → AIDA → `codex exec` (one-shot delegation) | Server + process owner | M8 — blocked, no `codex` CLI |
 | **C2** | Two MCP clients into one hub | Broker | M9 |
 | **C3** | Duplex loop, baton-passed | Broker + referee | M9 |
 | **C4** | Auto loop with pause / stop / resume | Broker + checkpoint store | M9 |
 | **C5** | AIDA consumes third-party MCP servers | MCP **client** | later |
-| **D1** | ChatGPT web → extension → `claude -p` | DOM bridge (inbound) | M10 |
-| **D2** | Same flow via OpenAI API | `openai-compat` adapter | M3 + M8 |
-| **D3** | Claude → AIDA → ChatGPT web | DOM bridge (outbound) | M10 |
-| **D4** | Claude web ⇄ AIDA ⇄ ChatGPT web | DOM bridge (both peers) | M10 |
+| **D1** | ChatGPT web → extension → `claude -p` | DOM bridge (inbound) | M10 — blocked, no `claude` CLI |
+| **D2** | Same flow via OpenAI API | `openai-compat` adapter | ✅ M3 (chat-only; tools unmapped) |
+| **D3** | Claude → AIDA → ChatGPT web | DOM bridge (outbound) | M10 — blocked, no `claude` CLI |
+| **D4** | Claude web ⇄ AIDA ⇄ ChatGPT web | DOM bridge (both peers) | ✅ M10 — verified live |
 
 ### 13.2 Family A — AIDA standalone
 
@@ -509,7 +524,7 @@ No MCP. The transport is the DOM: a content script reads a chat UI's responses a
 | **D3** | Claude (MCP client) | None of the above — AIDA drives, so it knows what it sent and only reads the reply |
 | **D4** | Either, alternating | Two DOM surfaces to maintain instead of one |
 
-**D3 is the least fragile** and the one to build first: no marker convention, no tolerant parser, and Claude Desktop works because it's the *caller*.
+**D3 is the least fragile**: no marker convention, no tolerant parser, and Claude Desktop works because it's the *caller*. It was nevertheless **not** built first — D4 was, because D4 needs no local CLI and D3 does ([D11](SUMMARIZE.md#d11)).
 
 **D4 inverts the usual trade-off** — cleanest control model of anything here (both peers hold their own state server-side, so pause is "don't send" and stop is "click their stop button"), worst durability (two independently-changing DOMs, plus tab discard, worker idle-out, and session expiry). Good for a supervised session; poor as unattended infrastructure.
 
@@ -518,6 +533,9 @@ Shared DOM hazards, all of which must surface as loop-stopping errors rather tha
 - Selectors change on someone else's release schedule — quarantine them in one module with a loud version check
 - Never parse mid-stream; wait for the stop-generating affordance to disappear *plus* a quiet period
 - Composers are React-controlled — `element.value = x` does nothing. Use the native setter with a dispatched `input` event, or `execCommand('insertText')`
+- **Inject into the MAIN world.** An isolated world shares the DOM but not the page's JS context, so none of the above reaches React at all — see Phase 7
+- **Controls that don't exist yet.** A send button is rendered *in response to* the composer having text, so it isn't there on the tick you finish typing. Poll for it; querying immediately silently falls through to a fallback that doesn't work
+- **A settled block is not necessarily the answer.** Reasoning summaries settle on their own and can share the reply's markup — §10.6
 - Chrome discards background tabs; MV3 workers idle out. Transcript state belongs in the agent, not the worker
 
 **D2 is the robust alternative** to D1/D3 — real function calling through the existing `openai-compat` adapter, nothing to break on a UI update. The reasons to use the DOM path anyway are (a) an existing subscription versus API billing, and (b) web-only capabilities the API doesn't expose — deep research modes, connected apps, uploaded files. (b) is a real functional argument, not just a cost dodge.
@@ -538,13 +556,15 @@ It can call out. It cannot be made to take a turn. This lands in three places:
 
 ### 13.7 Control model (families C and D)
 
-Three distinct controls. Conflating stop and pause is the easy mistake:
+Three distinct controls. Conflating stop and pause is the easy mistake — see [D13](SUMMARIZE.md#d13); built for family D in `agent/src/relay/relay.js`:
 
-| | Acts on | Mechanism | Resumable |
-| --- | --- | --- | --- |
-| **Pause** | The loop | Flag, checked at turn boundary | Yes — clean checkpoint |
-| **Stop** | The turn generating right now | Kill / cancel mid-stream | Yes — replays that turn |
-| **End** | The conversation | Stop + close | No |
+| | Acts on | Mechanism | In-flight turn | Resumable |
+| --- | --- | --- | --- | --- |
+| **Pause** | The loop | Flag, checked at turn boundary | **Finishes** | Yes — clean checkpoint |
+| **Stop** | The turn generating right now | Kill / cancel mid-stream | Killed | Yes — replays that turn |
+| **End** | The conversation | Stop + close | — | No |
+
+**Pause does not interrupt a generating turn.** It is a flag the loop reads *between* turns; the turn in flight runs to completion and the loop stops before dispatching the next. Cutting mid-generation would leave a partial reply about to be relayed to the other peer as though it were complete, so the turn boundary is the only coherent checkpoint. To halt a runaway generation, use **stop** — it clicks the peer site's own stop control.
 
 ```
                     ┌─ Stop clicked ─┐
@@ -618,9 +638,9 @@ Four exclusions, with reasons, in [D10](SUMMARIZE.md#d10).
 | --- | --- | --- |
 | **M8** | Delegation | C1, D2 — spawn a worker, job + poll, policy gate applies |
 | **M9** | Broker + duplex + control | C2–C4 — conversation store, baton, pause/stop/resume, safety caps |
-| **M10** | Web bridge | D3 first, then D1, then D4 — DOM logic quarantined per site |
+| **M10** | Web bridge | D4 built; D1/D3 blocked on the `claude` CLI — DOM logic quarantined per site |
 
-Build order within M10 matters: **D3 → D1 → D4**, easiest and most useful first.
+Build order within M10 was **D4 first**, reversing the original D3 → D1 → D4 plan: D4 turned out not to need the Phase 6 broker, and D1/D3 both need a local `claude` binary that isn't installed. Rationale in [D11](SUMMARIZE.md#d11).
 
 ---
 
@@ -637,9 +657,10 @@ Still open — each changes what gets built, not just how. Full context in §10.
 | Decision | Blocks | Assumed until decided |
 | --- | --- | --- |
 | **Claude Desktop or Claude Code?** | Phase 6 | Claude Code (§13.6) |
-| Web bridge in scope at all? | Phase 7 | Experimental, quarantined, not shipped by default |
 | Agent packaging: `npm start` or a service? | Phase 0 | `npm start` |
 | Distribution: Web Store or unpacked? | Post-M6 | Unpacked / internal |
+
+The web bridge's scope question is settled — in scope, experimental, off by default ([D11](SUMMARIZE.md#d11)).
 
 Decisions already made are in [SUMMARIZE.md](SUMMARIZE.md) — notably agent-with-approval ([D2](SUMMARIZE.md#d2)), which is what makes Phase 2's approval UI core rather than optional.
 
@@ -752,25 +773,38 @@ Rationale and consequences: [D3](SUMMARIZE.md#d3). Two build notes that follow f
 - [ ] Safety caps: turn, wall-clock (paused ≠ accruing), cost, progress, deadlock, repetition, depth ≤ 1
 - [ ] Panel: conversation view, turn counter, budget, Stop/Go
 
-**Phase 7 — Web bridge** · M10 · 🟡 **D4 built** (D1/D3 still blocked on the `claude` CLI)
+**Phase 7 — Web bridge** · M10 · 🟡 **D4 works end to end** (`npm test` — 102 passing) · D1/D3 blocked on the `claude` CLI
 
+**D4 was built ahead of D1/D3** ([D11](SUMMARIZE.md#d11)). It turned out not to need Phase 6: both peers hold their own conversation state server-side, so the relay needs only a transcript and a baton — pause is "don't send", stop is "click their stop button". The safety envelope (§13.7) carries the weight instead, since neither peer can see the loop.
+
+*Built*
 - [x] Site-adapter interface — all selectors in `extension/lib/sites/index.js`, shared page functions, loud `site_layout_changed` on a failed probe
-
-**D4 is built ahead of D1/D3** at your request (`chatgpt web ⇄ aida ⇄ claude web`). It turned out not to need Phase 6: both peers hold their own conversation state server-side, so the relay needs only a transcript and a baton — pause is "don't send", stop is "click their stop button". The safety envelope (§13.7) carries the weight instead, since neither peer can see the loop.
 - [x] Composer injection: native setter + dispatched `input` event; `insertText` for contenteditable
 - [x] Response-complete detector — stop control gone **plus** a settle window
-- [ ] **D3** `ask_chatgpt` MCP tool — superseded in priority by D4 at your request; the adapters it needs now exist
 - [x] Conversation continuity flag (`newChat`)
-- [ ] **D1** marker protocol + tolerant parser — blocked on the `claude` CLI
 - [x] **D4** both peers — own baton in `agent/src/relay/relay.js` (Phase 6 not required)
-- [x] **CDP transport** — peers can live in *different* Chrome instances (one port each). The extension bridge cannot do this: `chrome.tabs` is scoped to one browser. Verified live: ChatGPT on 9222 relayed to Claude on 9223, two profiles, two logins.
+- [x] Pause / resume / resume-with-steer / stop / end, out-of-band on `/relay/:id/*` — you cannot click Stop inside a chat UI that is mid-generation on AIDA's behalf ([D13](SUMMARIZE.md#d13))
+- [x] **CDP transport** — peers can live in *different* Chrome instances, one port each ([D12](SUMMARIZE.md#d12))
+- [x] **Per-site transport routing** — `via: extension | cdp`, both backends live at once; a dead backend reports `backendUnavailable` rather than masquerading as a denied permission
 - [x] Four site adapters: ChatGPT, Claude, Gemini, DeepSeek — any two can be relay peers
-- [x] **Claude adapter verified live** — all four selectors, driven end to end with the shipped page functions against a signed-in conversation
-- [~] ChatGPT: composer + send + injection verified; stop/message need a signed-in conversation
-- [ ] Gemini, DeepSeek: unverified
 - [x] `GET /relay/sites` probes each adapter against the live page, so selector rot is checkable on demand rather than surfacing as a stalled run
 - [x] Tab lifecycle: stateless submit/poll so an MV3 worker death costs one poll, not the turn
 - [x] Pacing (`turnGapMs`) + turn, wall-clock, and repetition caps
+
+*Verified live* — against real signed-in pages, with the shipped page functions ([D14](SUMMARIZE.md#d14))
+- [x] Full topology: `9222 (extension) → aida → 9223 (CDP)`, two profiles, two logins, baton passed both ways
+- [x] Claude — all four selectors, driven end to end
+- [~] ChatGPT — composer, send, and injection verified; `stop`/`message` need a signed-in conversation
+- [ ] Gemini, DeepSeek — unverified
+
+*Not built*
+- [ ] **D3** `ask_chatgpt` MCP tool — the adapters it needs now exist; blocked on the `claude` CLI
+- [ ] **D1** marker protocol + tolerant parser — blocked on the `claude` CLI
+- [ ] Thinking summaries can be relayed in place of answers — §10.6
+
+**The bug worth remembering: `chrome.scripting.executeScript` defaults to an *isolated world*.** It shares the DOM but not the page's JS context, so injected input mutated the DOM without React ever seeing it. The app's state never updated, the send control was never rendered, and `pageSubmit` fell through to its Enter fallback — which rich-text editors ignore, because a synthetic `KeyboardEvent` isn't trusted. Text appeared in the composer and **nothing was ever sent, while the call returned `ok: true`**. It surfaced a turn later as `turn_timeout`.
+
+What made it hard to place: the *same page functions worked over CDP the whole time*, because `Runtime.evaluate` runs in the main world by default. That asymmetry made it look like a transport bug. Fix is one line — `world: 'MAIN'` — and the reasoning is pinned in `extension/lib/webchat.js` so it doesn't get "cleaned up".
 
 ### 14.3 Cut lines
 
