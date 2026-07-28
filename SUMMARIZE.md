@@ -20,6 +20,9 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D12](#d12) | Transport is per site, not global — extension **and** CDP | 2026-07-29 |
 | [D13](#d13) | Pause is a turn boundary; stop is the mid-stream control | 2026-07-29 |
 | [D14](#d14) | Adapters are verified against live Chrome, not mocks | 2026-07-29 |
+| [D15](#d15) | Bridge requests are addressed to a named browser, never broadcast | 2026-07-29 |
+| [D16](#d16) | Every relay turn resumes the peer's own conversation id | 2026-07-29 |
+| [D17](#d17) | Extension mode is the default for relay peers; CDP is the fallback | 2026-07-29 |
 
 ---
 
@@ -185,3 +188,43 @@ That leaves a real need to halt a runaway generation, which is what `stop` is fo
 - an ancestor selector matched and relayed a screen-reader label plus a duplicate reply
 
 **Consequence:** third-party markup changes on someone else's schedule, so `GET /relay/sites` probes every adapter against the live page on demand. Selector rot is then a thing you check, rather than a stalled run you diagnose.
+
+## D15
+### Bridge requests are addressed to a named browser, never broadcast
+
+**Chosen:** the agent holds a map of `instance name → SSE stream`. Every `bridge.call` names its target. Each extension declares its name (`chrome.storage.local.instance`, set on the options page) as a query parameter when it opens the stream.
+
+**Rejected:** broadcasting to all attached clients and taking the first reply — which is what the code did.
+
+**Why:** it was silently wrong the moment a second browser attached. `bridge.call` looped over every client and resolved on whichever answered first; the others' replies were dropped as "late". For a read that is merely non-deterministic. For `webchat.submit` it means **both browsers type and send the prompt**, and the relay records one of the two answers. Extension mode on 9222 *and* 9223 is unreachable without this.
+
+**Consequences:**
+
+- With several browsers attached and no `instance` named, a call **errors** (`instance_required`) rather than picking one. Guessing sends a prompt to the wrong peer, which is worse than failing.
+- With exactly one attached, the name is optional — the single-browser case stays as simple as it was.
+- Renaming has to **restart the bridge**: the name is only sent when the stream opens, and `startBridge()` no-ops while one is running, so the keepalive alarm will never force a reconnect on its own.
+- `/health` gained `browsers` (attached right now). `frontends` counts *paired origins* and read `1` for an entire session while nothing was connected at all — it is not a liveness signal and should not be read as one.
+
+## D16
+### Every relay turn resumes the peer's own conversation id
+
+**Chosen:** derive each peer's conversation id from the **tab URL**, pin it on the run at first sight, and pass it back on every subsequent submit so the transport navigates there if the tab has drifted. Seedable via `POST /relay` so a run can continue an existing conversation.
+
+**Rejected:** relying on the tab staying put, and reading the id from an injected page function.
+
+**Why:** without pinning, a turn lands in whatever chat the tab happens to be showing — the user clicked away, the SPA reset, a previous run left it elsewhere — and the peer answers with no memory of the exchange it is supposed to be continuing. The failure is silent and reads as the model being stupid rather than as a lost thread.
+
+Deriving from the URL rather than the DOM matters: both transports already know the tab's URL, so this needs no new selector and no new injected function. It is the one piece of per-site state that is *not* DOM-coupled, and it should stay that way.
+
+**Consequences:** a site with no conversation id is a supported state, not a failure. A **signed-out ChatGPT never leaves `https://chatgpt.com/`** and has no id, so it reports `null` and resume is simply unavailable there. `conversations` on the run snapshot shows exactly which peers are pinned; a peer missing from it is a peer that cannot be resumed.
+
+## D17
+### Extension mode is the default for relay peers; CDP is the fallback
+
+**Chosen:** relay peers are reached through the extension by default, one named browser each ([D15](#d15)). CDP stays supported for peers where no extension can be installed.
+
+**Rejected:** CDP as the primary transport, which is where [D12](#d12) had effectively left it.
+
+**Why:** the extension is the surface the user actually has — side panel, approval UI, page context, and the relay controls all live there. Driving a browser over a debug port also means running that browser with `--remote-debugging-port`, which is a standing local attack surface for as long as it is open. D12's finding still holds (only CDP can reach a browser the extension isn't installed in), so CDP is not removed — it is the fallback rather than the default.
+
+**Consequence, and it is not free:** the extension path is subject to browser rules CDP is not. A background tab cannot take focus, so `execCommand('insertText')` writes nothing and the send control never renders — the transport now activates the tab within its window before typing. Expect more of this class: anything requiring focus, visibility, or user activation behaves differently through the extension, and CDP working is **not** evidence the extension leg works.

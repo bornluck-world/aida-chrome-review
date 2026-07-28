@@ -4,7 +4,40 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 **Stack:** Node.js (Express) local agent + Chrome Extension (Manifest V3)
 
-> **Working document.** Open questions and unbuilt work live here. Settled decisions move to [SUMMARIZE.md](SUMMARIZE.md) with their rationale and are removed from this file — so anything still here is either a question or a thing to build.
+> **Working document, written for handover.** Open questions and unbuilt work live here. Settled decisions move to [SUMMARIZE.md](SUMMARIZE.md) with their rationale and are removed from this file — so anything still here is either a question or a thing to build.
+>
+> **Picking this up cold?** Read in this order: §0 (state of play), §15 (how to get a working environment — this is the part that costs a day if you improvise), §14.2 (what's left, per phase), §10 (open questions), then §16 (traps that have already bitten, with symptoms).
+
+---
+
+## 0. State of play
+
+Last verified: **2026-07-29**, live against two signed-in Chrome instances.
+
+| | Status |
+| --- | --- |
+| Phases 0–4 | ✅ complete — agent, auth, chat, shell+approval, two front-ends, MCP server |
+| Phase 5 (delegation) | ⛔ blocked — no `codex` CLI installed |
+| Phase 6 (orchestration) | ⛔ blocked — Desktop-vs-Claude-Code decision (§10.1) |
+| Phase 7 / D4 relay | 🟡 works end to end; D1 and D3 blocked on no `claude` CLI |
+| Tests | 105 passing as of `78dc4c2`; **not re-run since** — see §14.2 Phase 7 |
+
+**What works right now**, verified live rather than inferred:
+
+```
+9222 (extension "main")  ──┐
+                           ├── AIDA agent 127.0.0.1:8787 ── relay baton
+9223 (extension "claude") ─┘
+
+chatgpt   extension  main     READY      (signed out — no conversation id)
+claude    extension  claude   READY      (signed in  — conversation pinned)
+gemini    cdp        9223     unverified adapter
+deepseek  cdp        9223     unverified adapter
+```
+
+A 4-turn run alternates correctly, Claude's conversation id is pinned from turn 2 and held, and pause/resume/stop/end work from the side panel.
+
+**The one visible defect in output:** Claude's turns lead with its thinking summary instead of the answer (§10.6). Everything else below is unbuilt rather than broken.
 
 ---
 
@@ -159,7 +192,7 @@ Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` i
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/health` | version, PowerShell binary found, provider count, connected front-ends |
+| `GET` | `/health` | version, PowerShell binary found, provider count, `browsers` (attached extensions, by name) and `frontends` (paired origins — **not** a liveness signal) |
 | `POST` | `/pair` | one-time token handshake (see §6) |
 | `GET` | `/` | web portal UI, same origin as the API (§14 Phase 3) |
 | `POST` | `/portal/login` | pairing token → session cookie |
@@ -170,9 +203,9 @@ Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` i
 | `GET` | `/exec/:id/stream` | SSE stream of job output |
 | `POST` | `/exec/:id/decision` | approve or deny a pending command |
 | `POST` | `/exec/:id/kill` | stop a job |
-| `GET` | `/bridge` | extension ⇄ agent channel — SSE down, `POST /bridge/reply` back |
+| `GET` | `/bridge/stream?instance=<name>` | extension ⇄ agent channel — SSE down, `POST /bridge/response` back. `instance` names the browser ([D15](SUMMARIZE.md#d15)) |
 | `ALL` | `/mcp` | Streamable HTTP MCP transport — 404 unless `mcp.enabled` (§12.1) |
-| `POST` | `/relay` | start a two-peer relay run (§13.5) |
+| `POST` | `/relay` | start a two-peer relay run (§13.5); `conversations` seeds each peer's chat id ([D16](SUMMARIZE.md#d16)) |
 | `GET` | `/relay/sites` | probe every site adapter against its live page |
 | `GET` | `/relay/:id/stream` | SSE: turns, progress, state changes; replays the transcript |
 | `POST` | `/relay/:id/{pause,resume,stop,end}` | the §13.7 controls — 404 unless `relay.enabled` |
@@ -342,13 +375,13 @@ aida-chrome/
 │   │   ├── agent-client.js         # fetch + SSE against 127.0.0.1, attaches bearer token
 │   │   ├── bridge.js               # long-lived channel to the agent; reconnects
 │   │   ├── messages.js             # typed message contract: panel/content ↔ worker
-│   │   ├── storage.js              # chrome.storage.local wrapper (token, settings)
+│   │   ├── storage.js              # chrome.storage.local (token, port, browser name)
 │   │   ├── page.js                 # page extraction: selection, title, readable text
 │   │   ├── webchat.js              # submit/poll/stop — injects into the MAIN world
 │   │   └── sites/
 │   │       └── index.js            # ⚠ ALL third-party DOM coupling lives here
-│   ├── sidepanel/                  # index.html, panel.js, panel.css
-│   └── options/                    # index.html, options.js — pairing, site grants
+│   ├── sidepanel/                  # chat + relay view (status, transcript, controls)
+│   └── options/                    # pairing, browser name, per-site grants
 │
 ├── cdp/                            # ── live verification harness (D14)
 │   ├── start-chrome-cdp.ps1        # launch Chrome with a debug port; -Slot, -NoKill
@@ -750,15 +783,22 @@ Rationale and consequences: [D3](SUMMARIZE.md#d3). Two build notes that follow f
 
 *Checkpoint: B1–B3 work. External agents get a browser.*
 
-**Phase 5 — Delegation** · M8
+**Phase 5 — Delegation** · M8 · ⛔ **blocked: no `codex` CLI installed**
+
+*Unblock first:* install Codex CLI and confirm its non-interactive invocation against **that** version — the subcommand and flags have moved between releases, so do not write against remembered syntax.
 
 - [ ] Resolve Codex CLI; **verify the non-interactive subcommand against the installed version**
-- [ ] `delegate_to_codex` — job + poll, never synchronous
-- [ ] Pass worker sandbox/approval flags explicitly (don't inherit its user config)
-- [ ] Inject browser context into the worker prompt *(the reason AIDA is in the middle)*
-- [ ] Rate + cost guard — one call is a whole agent run
+- [ ] `delegate_to_codex` — job + poll, never synchronous. An agent run takes minutes and will blow any MCP tool timeout; reuse the `shell/jobs.js` registry shape rather than inventing a second one.
+- [ ] Pass worker sandbox/approval flags explicitly (don't inherit its user config) — otherwise AIDA's policy and the worker's disagree silently, and the worker's wins
+- [ ] Inject browser context into the worker prompt *(the reason AIDA is in the middle — Codex cannot see your Chrome)*
+- [ ] Rate + cost guard — one call is a whole agent run, not one completion
+- [ ] Audit as origin `mcp` with the peer name; delegation depth capped at 1 ([D10](SUMMARIZE.md#d10))
 
-**Phase 6 — Orchestration** · M9 · *gated on the Desktop/Code decision*
+**Phase 6 — Orchestration** · M9 · ⛔ **blocked: Desktop-vs-Claude-Code decision (§10.1)**
+
+*Unblock first:* §10.1. It changes what gets built, not how — Desktop cannot be made to take a turn, so C3/C4 lose autonomous turns and enforceable stop entirely.
+
+Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peers keep their own conversation state server-side, so the relay needed only an in-memory transcript and a baton. Phase 6 is for *process* peers, where AIDA owns the state and a pause of real duration outlives the worker.
 
 - [ ] Conversation store — SQLite under `~/.aida/`; in-memory won't survive pause
 - [ ] Session identity binding at handshake; strangers can't claim a role
@@ -773,7 +813,7 @@ Rationale and consequences: [D3](SUMMARIZE.md#d3). Two build notes that follow f
 - [ ] Safety caps: turn, wall-clock (paused ≠ accruing), cost, progress, deadlock, repetition, depth ≤ 1
 - [ ] Panel: conversation view, turn counter, budget, Stop/Go
 
-**Phase 7 — Web bridge** · M10 · 🟡 **D4 works end to end** (`npm test` — 102 passing) · D1/D3 blocked on the `claude` CLI
+**Phase 7 — Web bridge** · M10 · 🟡 **D4 works end to end** · D1/D3 blocked on the `claude` CLI
 
 **D4 was built ahead of D1/D3** ([D11](SUMMARIZE.md#d11)). It turned out not to need Phase 6: both peers hold their own conversation state server-side, so the relay needs only a transcript and a baton — pause is "don't send", stop is "click their stop button". The safety envelope (§13.7) carries the weight instead, since neither peer can see the loop.
 
@@ -790,17 +830,34 @@ Rationale and consequences: [D3](SUMMARIZE.md#d3). Two build notes that follow f
 - [x] `GET /relay/sites` probes each adapter against the live page, so selector rot is checkable on demand rather than surfacing as a stalled run
 - [x] Tab lifecycle: stateless submit/poll so an MV3 worker death costs one poll, not the turn
 - [x] Pacing (`turnGapMs`) + turn, wall-clock, and repetition caps
+- [x] **Addressed bridge** — several extensions attached at once, each named; requests target one ([D15](SUMMARIZE.md#d15))
+- [x] **Conversation resume** — each peer's chat id pinned per run and reopened on every turn ([D16](SUMMARIZE.md#d16))
+- [x] **Side-panel relay view** — peer status with the owning browser, transcript, pause/resume/stop/end
+- [x] Trusted-ish clicking: full pointer sequence, since `.click()` does not submit on Claude
 
 *Verified live* — against real signed-in pages, with the shipped page functions ([D14](SUMMARIZE.md#d14))
-- [x] Full topology: `9222 (extension) → aida → 9223 (CDP)`, two profiles, two logins, baton passed both ways
-- [x] Claude — all four selectors, driven end to end
-- [~] ChatGPT — composer, send, and injection verified; `stop`/`message` need a signed-in conversation
-- [ ] Gemini, DeepSeek — unverified
+- [x] Full topology **in extension mode both ends**: `9222 ("main") → aida → 9223 ("claude")`, two profiles, two logins, baton both ways, 4 turns
+- [x] Earlier topology `9222 (extension) → aida → 9223 (CDP)` also verified
+- [x] Claude — all four selectors, driven end to end; conversation id pinned and held
+- [x] Pause from the side panel — `running → pausing`, in-flight turn finishes ([D13](SUMMARIZE.md#d13))
+- [~] ChatGPT — composer, send, injection, and `message` verified **signed out**; `stop` and conversation-id resume still need a *signed-in* session
+- [ ] Gemini, DeepSeek — **entirely unverified**, including their conversation-id patterns, which were written from guesswork
 
-*Not built*
-- [ ] **D3** `ask_chatgpt` MCP tool — the adapters it needs now exist; blocked on the `claude` CLI
-- [ ] **D1** marker protocol + tolerant parser — blocked on the `claude` CLI
-- [ ] Thinking summaries can be relayed in place of answers — §10.6
+*Remaining, in the order worth doing*
+
+1. **Re-run `npm test`.** 105 passed at `78dc4c2`; several changes have landed since (addressed bridge, conversation resume, empty-text settle guard) and testing was deliberately deferred. Expect `mcp.test.js` and `transport-routing.test.js` to need updating — `bridge.attach` and `bridge.call` both changed shape.
+2. **Add coverage for what live runs caught.** Each of these was a real failure with no test: a turn settling on empty text; a broadcast reaching two browsers; `instance_required` when several are attached; conversation id pinned and reused across turns.
+3. **§10.6 thinking summaries** — the one visible defect in relayed output.
+4. **Verify ChatGPT signed in** — `stop` selector, and whether `/c/<id>` resume works. The adapter's conversation pattern is written but has never matched anything.
+5. **Verify or delete Gemini and DeepSeek.** They are guesses shaped like adapters. `GET /relay/sites` will tell you the selectors are wrong; only a live turn tells you they are right.
+6. **D3** `ask_chatgpt` MCP tool — adapters exist; blocked on the `claude` CLI.
+7. **D1** marker protocol + tolerant parser — blocked on the `claude` CLI.
+
+*Known weak points, not yet failures*
+
+- The **settle rule** (`stop` control gone + text stable + non-empty) is the load-bearing heuristic for "the turn is done", and it is heuristic. §10.6 is one way it is already wrong.
+- **Sites can rate-limit or wall a signed-out session** part-way through a run. Not currently distinguished from a stalled turn.
+- The relay's transcript is **in memory only** — an agent restart loses every run. Fine for a supervised session, not for anything unattended.
 
 **The bug worth remembering: `chrome.scripting.executeScript` defaults to an *isolated world*.** It shares the DOM but not the page's JS context, so injected input mutated the DOM without React ever seeing it. The app's state never updated, the send control was never rendered, and `pageSubmit` fell through to its Enter fallback — which rich-text editors ignore, because a synthetic `KeyboardEvent` isn't trusted. Text appeared in the composer and **nothing was ever sent, while the call returned `ok: true`**. It surfaced a turn later as `turn_timeout`.
 
@@ -835,3 +892,101 @@ Cheap now, expensive to retrofit:
 3. **Per-peer capability scoping as the shape of tool registration**, not a filter bolted on later
 4. **Selectors isolated from day one** if Phase 7 happens at all
 
+
+---
+
+## 15. Getting a working environment
+
+This is the part that costs a day if you improvise. Every step below exists because skipping it produced a failure that looked like something else.
+
+### 15.1 What you need running
+
+Three processes, in this order:
+
+```sh
+# 1. the agent
+node agent/src/index.js          # prints a pairing code; note it
+
+# 2. browser A — the one the extension already lives in
+npm run chrome:debug             # port 9222
+
+# 3. browser B — a second instance, its own profile slot
+npm run chrome:claude            # port 9223, slot "claude"
+```
+
+Then, **per browser**, four things that are all easy to forget:
+
+1. **Load the extension** — `npm run chrome:load-ext` (add `CHROME_PORT=9223` for browser B). `--load-extension` is silently ignored on Chrome 150; the CDP `Extensions.loadUnpacked` command is the replacement, and its `path` must use forward slashes.
+2. **Clear Chrome's review prompt.** A freshly side-loaded unpacked extension gets a *"Chrome recommends you review this extension — Keep / Remove"* banner, and **the service worker will not start until it is cleared**. Nothing about this is visible from the extension's own surfaces.
+3. **Name the browser** — options page → *Browser name*. Distinct per browser (`main`, `claude`). Without it both attach as `default` and the second silently replaces the first. See [D15](SUMMARIZE.md#d15).
+4. **Pair it** — options page, with the code the agent printed. The code is single-use and expires in 10 minutes; restart the agent for a fresh one. Both browsers can share the same token — the extension id is derived from the unpacked path, so they present the same origin.
+
+Finally, grant the host permission per site (options page → *Grant*). `chrome.permissions.request` needs user activation, so a scripted `.click()` will not do it — `cdp/grant-site.mjs` dispatches real `Input` events, and Chrome may still raise a native bubble that CDP cannot reach.
+
+### 15.2 Confirming it is actually up
+
+Three checks, in increasing cost. Do them in order; each one's failure points somewhere different.
+
+```sh
+curl -s localhost:8787/health        # → "browsers": ["main","claude"]
+curl -s -H "Authorization: Bearer $(cat ~/.aida/token)" \
+     localhost:8787/relay/sites      # → per-peer READY / reason
+```
+
+- `browsers` missing a name → that extension's worker is dead, unpaired, or unnamed. **`frontends` is not a liveness signal** — it counts paired origins and read `1` for an entire session with nothing connected.
+- `/relay/sites` gives a distinct reason per failure: `extension_not_connected:<name>`, `permission_not_granted`, `no_tab`, `site_layout_changed`. These are deliberately not collapsed; each sends you somewhere different.
+
+### 15.3 Config
+
+`~/.aida/config.json` — the relay is **off by default**:
+
+```json
+{
+  "relay": {
+    "enabled": true,
+    "sites": {
+      "chatgpt":  { "via": "extension", "instance": "main" },
+      "claude":   { "via": "extension", "instance": "claude" },
+      "gemini":   { "via": "cdp", "port": 9223 },
+      "deepseek": { "via": "cdp", "port": 9223 }
+    }
+  }
+}
+```
+
+`via` defaults to `extension`; a site with a `port` and no `via` is assumed CDP. `instance` only matters for extension-routed peers.
+
+### 15.4 Sessions do not survive profile copying
+
+Chrome's App-Bound Encryption ties cookies to the profile path, so **a copied profile arrives signed out** and no amount of copying carries a login across. Sign in once inside the instance that needs it; that profile slot keeps the session for later runs.
+
+Two consequences that have already caused lost time:
+
+- The launcher **re-syncs from the live Chrome profile on every launch**, which overwrites a slot's saved login with cookies it cannot decrypt. To reuse a slot that you have signed into, start Chrome directly against `cdp/profiles/<slot>` instead of going through the launcher.
+- `Extensions.loadUnpacked` does **not** survive a browser restart. After any restart, reload the extension and redo §15.1 steps 2–4.
+
+### 15.5 Do not test into a tab a relay is using
+
+Injecting a `pageSubmit` into the same conversation a run is polling changes the message count under it, and the run fails with `turn_timeout` five minutes later. That has already been misdiagnosed as a code bug once. Verification and live runs need separate tabs, or run one at a time.
+
+---
+
+## 16. Traps already hit
+
+Each of these cost real time, and none announced itself. Symptom first, because that is how you will meet them again.
+
+| Symptom | Cause | Where |
+| --- | --- | --- |
+| Every extension call hangs; options page stuck on "Checking…" | A **SyntaxError anywhere in the module graph** fails service-worker registration, disabling the whole extension. Only visible on the extension's *Errors* page in `chrome://extensions`. | — |
+| Extension enabled, worker shows "Inactive", never starts | Chrome's **Keep / Remove review prompt** is pending (§15.1) | — |
+| Prompt appears in the composer, nothing is sent; later `turn_timeout` | `executeScript` defaults to an **isolated world** — the DOM is shared, the JS context is not, so React never sees the input | `extension/lib/webchat.js` |
+| Same, but only via the extension; CDP works | A **background tab cannot take focus**, so `execCommand('insertText')` writes nothing | `extension/lib/webchat.js` |
+| Send control present and enabled; `.click()` returns fine; nothing happens | The button binds **pointer events**, which `.click()` never emits. Dispatch the full pointer sequence. | `extension/lib/sites/index.js` |
+| Peer receives the same prompt twice and says so | A **retry on a non-idempotent call**. "Promise was collected" means the *answer* was lost, not that the send didn't happen — the SPA navigation is caused by the send. | `agent/src/relay/cdp-transport.js` |
+| Run dies with `invalid_prompt` on turn 2 | A turn **settled on empty text**: `last` starts `''`, so the first poll before anything renders opens the quiet window immediately | `agent/src/relay/relay.js` |
+| Both browsers send the same prompt | `bridge.call` **broadcast** to every attached client — [D15](SUMMARIZE.md#d15) | `agent/src/mcp/bridge.js` |
+| Relayed turn is a reasoning summary, not the answer | §10.6 — **still open** | `extension/lib/sites/index.js` |
+| Bridge never reconnects after the agent restarts | The reconnect loop lives in the MV3 worker that died; only a `chrome.alarms` wake revives it | `extension/background.js` |
+| Renaming a browser has no effect | The name is sent when the stream *opens*, and `startBridge()` no-ops while one is running | `extension/lib/bridge.js` |
+
+**The meta-lesson, worth keeping:** every one of these was invisible to unit tests and most were invisible to the CDP path. **CDP working is not evidence the extension leg works** — `Runtime.evaluate` runs in the main world, in an active tab, with no permission model. The extension has none of those three advantages. Verify the leg you ship ([D14](SUMMARIZE.md#d14)).

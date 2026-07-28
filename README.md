@@ -7,7 +7,7 @@ A local Node/Express **agent** holds the provider keys and (later) runs PowerShe
 - [PLAN.md](PLAN.md) — architecture, the 15 supported cases, build order. Open questions and unbuilt work.
 - [SUMMARIZE.md](SUMMARIZE.md) — decisions already made, with rationale.
 
-**Status:** Phases 0–4 complete, plus the D4 web relay from Phase 7. 102 tests passing.
+**Status:** Phases 0–4 complete, plus the D4 web relay from Phase 7.
 
 | | |
 | --- | --- |
@@ -15,8 +15,12 @@ A local Node/Express **agent** holds the provider keys and (later) runs PowerShe
 | ✅ **PowerShell** | job model, three policy modes, approval gate, audit log — **off by default** |
 | ✅ **Two front-ends** | extension side panel (page context) + local web portal |
 | ✅ **MCP server** | stdio + Streamable HTTP, per-peer tool scoping, fail-closed approval |
-| ✅ **Web relay (D4)** | `chatgpt web ⇄ aida ⇄ claude web`, across two Chrome instances |
+| ✅ **Web relay (D4)** | `chatgpt web ⇄ aida ⇄ claude web`, across two Chrome instances, with relay controls in the side panel |
 | ⏳ **Delegation, orchestration** | Phases 5–6, blocked on the `codex` / `claude` CLIs |
+
+105 tests passed at `78dc4c2`; several changes have landed since and the suite has **not been re-run** — see PLAN.md §14.2 Phase 7.
+
+Handover notes, including the environment setup that is easy to get wrong, are in [PLAN.md §15](PLAN.md) and the trap list in §16.
 
 ## Run it
 
@@ -41,6 +45,11 @@ Then load the extension: **chrome://extensions** → enable Developer mode → *
 
 The code is single-use and expires in 10 minutes; restart the agent for a new one.
 
+**Using more than one browser** (the relay topology): install the extension in
+each, pair each, and give each a distinct **Browser name** on the options page.
+Requests are addressed to a named browser, so two browsers both called
+`default` collide. `GET /health` lists what is attached.
+
 ## CDP testing
 
 ```sh
@@ -53,38 +62,61 @@ npm run chrome:verify -- chatgpt     # check a site adapter's selectors against 
 
 ### Relay transports
 
-The relay speaks one interface; which transport backs it is config:
+The relay speaks one interface; which transport backs it is config. **Extension
+is the default**, one named browser per peer:
 
 ```json
-{ "relay": { "enabled": true, "transport": "cdp",
-             "sites": { "chatgpt": { "port": 9222 }, "claude": { "port": 9223 } } } }
+{ "relay": { "enabled": true,
+             "sites": { "chatgpt": { "via": "extension", "instance": "main" },
+                        "claude":  { "via": "extension", "instance": "claude" } } } }
+```
+
+```
+9222 (extension "main")  ──┐
+                           ├── AIDA agent ── relay baton
+9223 (extension "claude") ─┘
 ```
 
 | `via` | Reaches | Notes |
 | --- | --- | --- |
-| `extension` (default) | tabs in the one browser the extension runs in | needs pairing + a granted host permission per site |
-| `cdp` | any instance, addressed by port | no extension, no permission prompt |
+| `extension` (default) | tabs in the browser named by `instance` | needs pairing + a granted host permission per site |
+| `cdp` | any instance, addressed by `port` | no extension, no permission prompt; needs `--remote-debugging-port` open |
 
 Routing is **per site**, because how a peer is reached is a property of where
-that peer lives. The intended topology is a home browser that keeps the
-extension, with remote peers reached over CDP:
+that peer lives.
 
-```
-9222 (extension) ── AIDA agent ── CDP ──▶ 9223
+**Install the extension in each browser and give each a distinct name**
+(options page → *Browser name*). The agent addresses bridge requests to one
+named browser rather than broadcasting — with two attached and no name, a
+`webchat.submit` would have *both* of them send the prompt. `GET /health`
+reports which are attached:
+
+```json
+{ "browsers": ["main", "claude"] }
 ```
 
-**Only `cdp` can relay between two browsers.** `chrome.tabs` is scoped to the
-browser the extension lives in, so an extension in Chrome A can never see tabs
-in Chrome B — which is what you need when each peer is signed into a different
-account. CDP also has no MV3 worker to die mid-turn.
+`frontends` in the same response counts *paired origins*, not live connections.
+It is not a liveness signal.
+
+**CDP is the fallback**, for a browser you cannot install the extension into.
+It is not a strict upgrade: it needs a debug port left open, and it has no side
+panel, no approval UI, and no page context. It is also *more permissive* about
+things the extension is not — see the focus note below.
 
 > **The two legs are not equivalent, and the difference is easy to lose.**
-> `chrome.scripting.executeScript` defaults to an **isolated world**: it shares
-> the DOM but not the page's JS context, so injected input never reaches React,
-> the send control is never rendered, and nothing is sent — while the call still
-> returns `ok: true`. CDP's `Runtime.evaluate` runs in the main world by default,
-> so the *same* page functions work there. `extension/lib/webchat.js` passes
-> `world: 'MAIN'` explicitly; don't remove it.
+> CDP working is *not* evidence the extension leg works — `Runtime.evaluate`
+> runs in the main world, in an active tab, with no permission model, and the
+> extension has none of those three advantages. Two bugs came from exactly this:
+>
+> - `chrome.scripting.executeScript` defaults to an **isolated world**: it
+>   shares the DOM but not the page's JS context, so injected input never
+>   reaches React, the send control never renders, and nothing is sent — while
+>   the call still returns `ok: true`. Hence `world: 'MAIN'`.
+> - **A background tab cannot take focus**, so `execCommand('insertText')`
+>   writes nothing. The transport activates the tab within its window before
+>   typing (not the window — that would steal your desktop focus).
+>
+> Both are pinned with their reasoning in `extension/lib/webchat.js`.
 
 ### Parallel instances
 
@@ -147,11 +179,39 @@ Check the adapters first — `GET /relay/sites` probes each one against its live
 so selector rot is something you check rather than a stalled run you diagnose:
 
 ```
-chatgpt  extension  9222  READY
-claude   cdp        9223  READY
+chatgpt   extension  main     READY
+claude    extension  claude   READY
+gemini    cdp        9223     NOT: no_tab
+deepseek  cdp        9223     NOT: no_tab
 ```
 
+Each failure has its own reason rather than one collapsed "not ready" —
+`extension_not_connected:<name>`, `permission_not_granted`, `no_tab`,
+`site_layout_changed`. They send you to different places.
+
+### Conversation resume
+
+Each peer's chat id is read from its tab URL, pinned on the run the first time
+it appears, and reopened on every later turn. Without it a turn lands in
+whichever chat the tab happens to be showing, and the peer answers with no
+memory of the exchange it is meant to be continuing — which reads as the model
+being stupid rather than as a lost thread.
+
+```json
+{ "conversations": { "claude": "a00ad225-729c-42f4-b265-d40f2e09a0a5" } }
+```
+
+Seed it on `POST /relay` to continue an existing conversation instead of
+starting a new one.
+
+**A peer missing from `conversations` has no id to resume.** A signed-out
+ChatGPT never leaves `https://chatgpt.com/`, so there is nothing to pin — that
+is a supported state, reported as absent rather than papered over.
+
 ### Controls
+
+Available on `/relay/:id/*` and in the side panel (**Relay** in the header),
+which also shows peer status and the running transcript.
 
 Three of them, and **pause is not an interrupt**:
 
@@ -183,8 +243,14 @@ consumer chat UIs is exactly what abuse detection looks for.
 ## Tests
 
 ```sh
-npm test          # 102 passing
+npm test
 ```
+
+> **Currently stale.** 105 passed at `78dc4c2`. Changes have landed since —
+> addressed bridge, conversation resume, the empty-text settle guard — and the
+> suite has not been re-run. `bridge.attach` and `bridge.call` both changed
+> shape, so expect `mcp.test.js` and `transport-routing.test.js` to need
+> updating first.
 
 Covers the security boundary specifically: unauthenticated requests, wrong tokens, web-page origins, unpaired extensions, code reuse, expired pairing windows, every shell policy mode, MCP per-peer scoping, and relay transport routing.
 
