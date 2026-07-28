@@ -1,5 +1,6 @@
 import { getSettings, agentBase } from './storage.js';
 import { getPageContext, activeTab, assertScriptable, listTabs, openUrl } from './page.js';
+import * as webchat from './webchat.js';
 
 /**
  * Extension half of the agent→extension bridge.
@@ -17,6 +18,11 @@ const METHODS = {
   },
   'tabs.list': () => listTabs(),
   'tabs.open': ({ url }) => openUrl(url),
+  'webchat.sites': () => webchat.sites(),
+  'webchat.probe': (p) => webchat.probe(p),
+  'webchat.submit': (p) => webchat.submit(p),
+  'webchat.poll': (p) => webchat.poll(p),
+  'webchat.stop': (p) => webchat.stop(p),
 };
 
 let running = false;

@@ -88,7 +88,58 @@ function explain(code) {
   }
 }
 
+/* ---------- web relay site permissions ---------- */
+
+/**
+ * Site access is an *optional* permission, requested here on an explicit
+ * click. `chrome.permissions.request` needs a user gesture, so this is the
+ * only place it can happen — which is the right shape anyway: driving
+ * someone's logged-in ChatGPT or Claude session should be a deliberate act,
+ * not something an MCP peer can turn on remotely.
+ */
+const RELAY_SITES = [
+  { id: 'chatgpt', label: 'ChatGPT', origin: 'https://chatgpt.com/*' },
+  { id: 'claude', label: 'Claude', origin: 'https://claude.ai/*' },
+];
+
+async function renderSites() {
+  const host = el('site-rows');
+  host.innerHTML = '';
+
+  for (const site of RELAY_SITES) {
+    const granted = await chrome.permissions.contains({ origins: [site.origin] });
+
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;align-items:center;gap:8px;flex:1';
+
+    const dot = document.createElement('span');
+    dot.className = `dot ${granted ? 'ok' : ''}`;
+
+    const name = document.createElement('span');
+    name.style.cssText = 'flex:1;font-size:13px';
+    name.textContent = site.label;
+
+    const btn = document.createElement('button');
+    btn.className = 'secondary';
+    btn.textContent = granted ? 'Revoke' : 'Grant';
+    btn.addEventListener('click', async () => {
+      try {
+        if (granted) await chrome.permissions.remove({ origins: [site.origin] });
+        else await chrome.permissions.request({ origins: [site.origin] });
+      } catch (err) {
+        el('site-msg').textContent = err?.message ?? String(err);
+        el('site-msg').className = 'msg bad';
+      }
+      renderSites();
+    });
+
+    wrap.append(dot, name, btn);
+    host.append(wrap);
+  }
+}
+
 getSettings().then(({ port }) => {
   el('port').value = port;
   refresh();
+  renderSites();
 });

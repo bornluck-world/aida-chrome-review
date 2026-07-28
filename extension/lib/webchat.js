@@ -1,0 +1,143 @@
+import { SITES, getSite, pageProbe, pageSubmit, pagePoll, pageStop } from './sites/index.js';
+
+/**
+ * Web-chat driving, extension side (D4).
+ *
+ * Deliberately **stateless between calls**: the agent starts a turn, then
+ * polls. Each call is a short `executeScript`, so an MV3 worker that gets
+ * killed mid-conversation simply wakes for the next poll. Holding a
+ * minutes-long operation open in the worker instead would lose the turn every
+ * time Chrome decided to reclaim it.
+ *
+ * State lives where it survives: in the page's own DOM.
+ */
+
+async function ensurePermission(site) {
+  const granted = await chrome.permissions.contains({ origins: [site.permission] });
+  if (!granted) {
+    throw Object.assign(new Error(`Access to ${site.label} has not been granted.`), {
+      code: 'permission_not_granted',
+    });
+  }
+}
+
+async function findTab(site) {
+  const tabs = await chrome.tabs.query({ url: site.permission });
+  return tabs[0] ?? null;
+}
+
+async function ensureTab(site, { create = true } = {}) {
+  const existing = await findTab(site);
+  if (existing) return existing;
+  if (!create) {
+    throw Object.assign(new Error(`No ${site.label} tab is open.`), { code: 'no_tab' });
+  }
+  const tab = await chrome.tabs.create({ url: site.newChatUrl, active: false });
+  await waitForComplete(tab.id);
+  return tab;
+}
+
+function waitForComplete(tabId, timeoutMs = 20_000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      chrome.tabs.onUpdated.removeListener(listener);
+      reject(Object.assign(new Error('tab did not finish loading'), { code: 'tab_load_timeout' }));
+    }, timeoutMs);
+
+    const listener = (id, info) => {
+      if (id !== tabId || info.status !== 'complete') return;
+      clearTimeout(timer);
+      chrome.tabs.onUpdated.removeListener(listener);
+      // The SPA still has to mount after `complete`.
+      setTimeout(resolve, 1200);
+    };
+    chrome.tabs.onUpdated.addListener(listener);
+  });
+}
+
+async function run(tabId, func, args) {
+  const [result] = await chrome.scripting.executeScript({ target: { tabId }, func, args });
+  return result?.result;
+}
+
+/* ---------- bridge methods ---------- */
+
+export async function probe({ site: siteId }) {
+  const site = getSite(siteId);
+  if (!site) throw Object.assign(new Error(`Unknown site "${siteId}".`), { code: 'unknown_site' });
+
+  await ensurePermission(site);
+  const tab = await findTab(site);
+  if (!tab) return { site: siteId, ready: false, reason: 'no_tab' };
+
+  const state = await run(tab.id, pageProbe, [site.selectors]);
+  return { site: siteId, tabId: tab.id, ready: Boolean(state?.ok), ...state };
+}
+
+export async function submit({ site: siteId, prompt, newChat = false }) {
+  const site = getSite(siteId);
+  if (!site) throw Object.assign(new Error(`Unknown site "${siteId}".`), { code: 'unknown_site' });
+  if (typeof prompt !== 'string' || !prompt.trim()) {
+    throw Object.assign(new Error('prompt is required'), { code: 'invalid_prompt' });
+  }
+
+  await ensurePermission(site);
+
+  let tab = await ensureTab(site);
+  if (newChat) {
+    await chrome.tabs.update(tab.id, { url: site.newChatUrl });
+    await waitForComplete(tab.id);
+    tab = (await chrome.tabs.get(tab.id)) ?? tab;
+  }
+
+  const state = await run(tab.id, pageProbe, [site.selectors]);
+  if (!state?.ok) {
+    // Loud, specific failure. A quietly-wrong selector otherwise becomes a
+    // relay that hangs forever instead of a broken adapter you can fix.
+    throw Object.assign(
+      new Error(`${site.label} page layout not recognised — the site adapter needs updating.`),
+      { code: 'site_layout_changed' },
+    );
+  }
+  if (state.generating) {
+    throw Object.assign(new Error(`${site.label} is still generating.`), { code: 'busy' });
+  }
+
+  const result = await run(tab.id, pageSubmit, [site.selectors, prompt]);
+  if (!result?.ok) {
+    throw Object.assign(new Error(result?.error ?? 'submit_failed'), { code: result?.error ?? 'submit_failed' });
+  }
+  return { site: siteId, tabId: tab.id, before: result.before };
+}
+
+export async function poll({ site: siteId, before = 0 }) {
+  const site = getSite(siteId);
+  if (!site) throw Object.assign(new Error(`Unknown site "${siteId}".`), { code: 'unknown_site' });
+
+  await ensurePermission(site);
+  const tab = await findTab(site);
+  if (!tab) throw Object.assign(new Error(`The ${site.label} tab was closed.`), { code: 'tab_closed' });
+
+  return { site: siteId, ...(await run(tab.id, pagePoll, [site.selectors, before])) };
+}
+
+/** Click the site's own stop button — the hard stop D4 actually has. */
+export async function stop({ site: siteId }) {
+  const site = getSite(siteId);
+  if (!site) throw Object.assign(new Error(`Unknown site "${siteId}".`), { code: 'unknown_site' });
+
+  await ensurePermission(site);
+  const tab = await findTab(site);
+  if (!tab) return { stopped: false };
+  return run(tab.id, pageStop, [site.selectors]);
+}
+
+export async function sites() {
+  const out = [];
+  for (const site of Object.values(SITES)) {
+    const granted = await chrome.permissions.contains({ origins: [site.permission] });
+    const tab = granted ? await findTab(site) : null;
+    out.push({ id: site.id, label: site.label, granted, tabOpen: Boolean(tab) });
+  }
+  return out;
+}

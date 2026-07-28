@@ -16,6 +16,8 @@ const DEFAULTS = {
   // §12.4.1 — MCP is off by default and enabling the agent must not
   // silently enable an MCP shell.
   mcp: { enabled: false, browserTools: false, shell: true, peers: {} },
+  // D4 web relay — experimental, off by default (§14.1).
+  relay: { enabled: false },
   workingDir: null,
   commandTimeoutMs: 120_000,
   maxOutputBytes: 262_144,

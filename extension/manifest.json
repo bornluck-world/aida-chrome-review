@@ -3,8 +3,16 @@
   "name": "AIDA",
   "version": "0.0.1",
   "description": "AI assistant with access to the current page and the local machine.",
-  "permissions": ["sidePanel", "storage", "activeTab", "scripting", "tabs"],
-  "host_permissions": ["http://127.0.0.1/*"],
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "activeTab",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
   "background": {
     "service_worker": "background.js",
     "type": "module"
@@ -15,5 +23,9 @@
   "options_page": "options/index.html",
   "action": {
     "default_title": "Open AIDA"
-  }
+  },
+  "optional_host_permissions": [
+    "https://chatgpt.com/*",
+    "https://claude.ai/*"
+  ]
 }

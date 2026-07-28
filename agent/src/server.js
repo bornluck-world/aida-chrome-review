@@ -17,6 +17,8 @@ import { createPortal } from './portal/routes.js';
 import { bridgeRoutes } from './routes/bridge.js';
 import { createBridge } from './mcp/bridge.js';
 import { mcpHttpRoutes } from './mcp/http.js';
+import { relayRoutes } from './routes/relay.js';
+import { createRelay } from './relay/relay.js';
 
 export const VERSION = '0.0.1';
 
@@ -58,6 +60,7 @@ export function createContext(config, { pairing, powershell } = {}) {
     },
   };
 
+  ctx.relay = createRelay({ bridge: ctx.bridge, config });
   ctx.portal = createPortal(ctx);
   return ctx;
 }
@@ -85,6 +88,7 @@ export function createApp(ctx) {
   app.use(execRoutes(ctx));
   app.use(bridgeRoutes(ctx));
   app.use(mcpHttpRoutes(ctx));
+  app.use(relayRoutes(ctx));
 
   app.use(notFound);
   app.use(errorHandler());

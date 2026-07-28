@@ -752,17 +752,19 @@ Rationale and consequences: [D3](SUMMARIZE.md#d3). Two build notes that follow f
 - [ ] Safety caps: turn, wall-clock (paused ≠ accruing), cost, progress, deadlock, repetition, depth ≤ 1
 - [ ] Panel: conversation view, turn counter, budget, Stop/Go
 
-**Phase 7 — Web bridge** · M10 · **build D3 → D1 → D4**
+**Phase 7 — Web bridge** · M10 · 🟡 **D4 built** (D1/D3 still blocked on the `claude` CLI)
 
-- [ ] Site-adapter interface — **all selectors in one module per site**, loud version check
-- [ ] Composer injection: native setter + dispatched `input` event *(`.value = x` silently does nothing)*
-- [ ] Response-complete detector — stop affordance gone **plus** quiet period; never parse mid-stream
-- [ ] **D3** `ask_chatgpt` — sync for fast turns, async job for reasoning/research
-- [ ] Conversation continuity flag (new chat vs continue)
-- [ ] **D1** marker protocol + tolerant parser, origin-scoped to the peer tab only
-- [ ] **D4** both peers — reuses the Phase 6 baton unchanged
-- [ ] Tab lifecycle: discard, worker idle-out, session expiry → loop-stopping errors, not silent stalls
-- [ ] Pacing / rate limiting
+- [x] Site-adapter interface — all selectors in `extension/lib/sites/index.js`, shared page functions, loud `site_layout_changed` on a failed probe
+
+**D4 is built ahead of D1/D3** at your request (`chatgpt web ⇄ aida ⇄ claude web`). It turned out not to need Phase 6: both peers hold their own conversation state server-side, so the relay needs only a transcript and a baton — pause is "don't send", stop is "click their stop button". The safety envelope (§13.7) carries the weight instead, since neither peer can see the loop.
+- [x] Composer injection: native setter + dispatched `input` event; `insertText` for contenteditable
+- [x] Response-complete detector — stop control gone **plus** a settle window
+- [ ] **D3** `ask_chatgpt` MCP tool — superseded in priority by D4 at your request; the adapters it needs now exist
+- [x] Conversation continuity flag (`newChat`)
+- [ ] **D1** marker protocol + tolerant parser — blocked on the `claude` CLI
+- [x] **D4** both peers — own baton in `agent/src/relay/relay.js` (Phase 6 not required)
+- [x] Tab lifecycle: stateless submit/poll so an MV3 worker death costs one poll, not the turn
+- [x] Pacing (`turnGapMs`) + turn, wall-clock, and repetition caps
 
 ### 14.3 Cut lines
 

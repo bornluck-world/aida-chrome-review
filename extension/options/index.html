@@ -50,6 +50,22 @@
       <div class="msg" id="msg"></div>
     </div>
 
+    <div class="card">
+      <div class="row" style="margin-top:0">
+        <div style="flex:1">
+          <strong style="font-size:13px">Web relay (experimental)</strong>
+          <div class="detail" style="margin-top:4px">
+            Lets AIDA drive ChatGPT and Claude in browser tabs and relay between them.
+            Grants this extension access to those sites. Automating a vendor's web UI
+            is treated differently from API access under their terms — enable only if
+            that is acceptable to you.
+          </div>
+        </div>
+      </div>
+      <div class="row" id="site-rows"></div>
+      <div class="msg" id="site-msg"></div>
+    </div>
+
     <p class="detail">
       Start the agent with <code>npm start</code>. It prints a code valid for a few
       minutes; restart it for a new one. The extension stores only that token —
