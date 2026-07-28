@@ -1,34 +1,33 @@
 <#
 .SYNOPSIS
-    Launches Chrome in remote debugging (CDP) mode by syncing the selected profile to cdp/profiles/default, cdp/profiles/Profile 1, etc.
+    Launches Chrome in remote debugging (CDP) mode by syncing selected profile(s) to cdp/profiles/.
+    Supports single or multi-profile launch (e.g., '1, 3' launches two Chrome instances on ports 9222 and 9223).
 
-.PARAMETER Profile
-    Profile directory name (e.g. 'Default', 'Profile 1', 'Profile 2', 'Isolated').
-    If omitted and interactive, prompts user to select from available profiles.
+.PARAMETER ProfileName
+    Profile directory name ('Profile 1', 'Default', 'Isolated') or display name ('Tianler', 'Work').
 
 .PARAMETER Port
-    The remote debugging port to use. Default is 9222.
+    The remote debugging port to use. Default is 9222. Subsequent instances auto-increment.
 
 .PARAMETER Url
     Optional URL to open on launch. Default is 'chrome://extensions'.
 
 .PARAMETER NoExtension
     If set, skips auto-loading the AIDA extension.
+
+.PARAMETER NoKill
+    Leave existing Chrome instances running.
+
+.PARAMETER Slot
+    Suffix for the profile copy directory.
 #>
 
 param (
-    # Accepts either a folder name ('Profile 3') or the display name shown in
-    # Chrome ('ZteBornluck'). Display names are what people actually recognise,
-    # and folder numbering differs on every machine.
-    [string]$ProfileName = "ZteBornluck",
+    [string]$ProfileName = "",
     [int]$Port = 9222,
     [string]$Url = "chrome://extensions",
     [switch]$NoExtension,
-    # Leave existing Chrome instances alone. Required when running a second
-    # instance on another port — otherwise launching it kills the first.
     [switch]$NoKill,
-    # Suffix for the profile copy, so parallel instances don't share a
-    # user-data-dir. Chrome refuses to start two instances on the same one.
     [string]$Slot = ""
 )
 
@@ -80,10 +79,12 @@ function Get-SubFolderName([string]$pFolder) {
     }
 }
 
-# If no profile specified, prompt user or default
+# Array of selected profiles to launch
+$SelectedProfiles = @()
+
 if (-not $ProfileName) {
     if ([Environment]::UserInteractive) {
-        Write-Host "`n=== Select Chrome Profile ===" -ForegroundColor Cyan
+        Write-Host "`n=== Select Chrome Profile(s) ===" -ForegroundColor Cyan
         for ($i = 0; $i -lt $DiscoveredProfiles.Count; $i++) {
             $pFolder = $DiscoveredProfiles[$i]
             $friendly = if ($ProfileNames[$pFolder]) { " ($($ProfileNames[$pFolder]))" } else { "" }
@@ -93,74 +94,26 @@ if (-not $ProfileName) {
         $isolatedIdx = $DiscoveredProfiles.Count + 1
         Write-Host " [$isolatedIdx] Isolated Clean Profile -> cdp/profiles/isolated" -ForegroundColor White
         
-        $selection = Read-Host "`nEnter profile number (1-$isolatedIdx) [Default: 1]"
-        $idx = $selection -as [int]
-        if (-not $selection -or $idx -eq 1) {
-            $ProfileName = $DiscoveredProfiles[0]
-        } elseif ($idx -ge 1 -and $idx -le $DiscoveredProfiles.Count) {
-            $ProfileName = $DiscoveredProfiles[$idx - 1]
-        } elseif ($idx -eq $isolatedIdx) {
-            $ProfileName = "Isolated"
+        $selection = Read-Host "`nEnter profile number(s) separated by space/comma (e.g. 1 or 1,3) [Default: 1]"
+        if (-not $selection.Trim()) {
+            $SelectedProfiles += $DiscoveredProfiles[0]
         } else {
-            $ProfileName = $DiscoveredProfiles[0]
+            $rawItems = $selection -split '[\s,]+'
+            foreach ($item in $rawItems) {
+                $idx = $item -as [int]
+                if ($idx -ge 1 -and $idx -le $DiscoveredProfiles.Count) {
+                    $SelectedProfiles += $DiscoveredProfiles[$idx - 1]
+                } elseif ($idx -eq $isolatedIdx) {
+                    $SelectedProfiles += "Isolated"
+                }
+            }
         }
-    } else {
-        $ProfileName = "Default"
     }
-}
-
-# Resolve a display name ('ZteBornluck') to its folder ('Profile 3').
-# Folder numbering is assigned in creation order and differs per machine, so
-# the display name is the only stable way to name a profile in a script.
-if ($ProfileName -ne "Isolated" -and $DiscoveredProfiles -notcontains $ProfileName) {
-    $match = $ProfileNames.GetEnumerator() | Where-Object { $_.Value -eq $ProfileName } | Select-Object -First 1
-    if ($match) {
-        Write-Host "Resolved profile '$ProfileName' -> folder '$($match.Key)'" -ForegroundColor Cyan
-        $ProfileName = $match.Key
-    } else {
-        $known = ($ProfileNames.Values | Sort-Object) -join ', '
-        Write-Error "No Chrome profile named '$ProfileName'. Available: $known"
-        exit 1
-    }
-}
-
-# Determine subfolder name
-if ($ProfileName -eq "Isolated") {
-    $SubFolder = "isolated"
-} else {
-    $SubFolder = Get-SubFolderName $ProfileName
-}
-
-if ($Slot) { $SubFolder = "$SubFolder-$Slot" }
-$TargetProfileDir = Join-Path -Path $BaseProfileDir -ChildPath $SubFolder
-if (-not (Test-Path $TargetProfileDir)) {
-    New-Item -ItemType Directory -Path $TargetProfileDir -Force | Out-Null
-}
-
-Write-Host "`n[1/4] Stopping any running Chrome processes..." -ForegroundColor Yellow
-if ($NoKill) {
-    Write-Host "      (-NoKill) leaving existing Chrome instances running" -ForegroundColor DarkGray
-} else {
-    Stop-Process -Name chrome -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 1
-}
-
-# Copy profile if a system profile was selected
-if ($ProfileName -ne "Isolated") {
-    $SourceProfilePath = Join-Path -Path $ChromeUserData -ChildPath $ProfileName
-    $DestProfileFolder = Join-Path -Path $TargetProfileDir -ChildPath "Default"
-    
-    if (Test-Path $SourceProfilePath) {
-        Write-Host "[2/4] Syncing profile '$ProfileName' to '$TargetProfileDir'..." -ForegroundColor Yellow
-        
-        # Copy Local State config
-        robocopy "$ChromeUserData" "$TargetProfileDir" "Local State" /R:1 /W:1 /NJH /NJS /NDL /NC /NS | Out-Null
-        
-        # Sync selected profile folder to cdp/profiles/<subfolder>/Default
-        robocopy "$SourceProfilePath" "$DestProfileFolder" /E /XF lockfile Singleton* *.tmp /XD "Cache" "Code Cache" "GPUCache" /R:1 /W:1 /NJH /NJS /NDL /NC /NS | Out-Null
+    if ($SelectedProfiles.Count -eq 0) {
+        $SelectedProfiles = @("Default")
     }
 } else {
-    Write-Host "[2/4] Using clean isolated profile in '$TargetProfileDir'..." -ForegroundColor Yellow
+    $SelectedProfiles = @($ProfileName)
 }
 
 # Locate Chrome executable
@@ -177,65 +130,104 @@ if (-not $ChromePath) {
     exit 1
 }
 
-# Build arguments
-$ArgList = @(
-    "--remote-debugging-port=$Port",
-    # NOTE: --remote-allow-origins=* was removed deliberately. Chrome added
-    # that origin check to stop web pages connecting to a local debug port and
-    # driving the browser; '*' turns it back off, and this profile holds real
-    # cookies. Node CDP clients send no Origin header, so they don't need it.
-    "--remote-debugging-address=127.0.0.1",
-    "--disable-infobars",
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--user-data-dir=`"$TargetProfileDir`"",
-    "--profile-directory=`"Default`""
-)
+# Launch each selected profile
+$currentPort = $Port
+$isFirst = $true
 
-# --load-extension no longer works. Chrome removed it (verified silently
-# ignored on Chrome 150 — the extension simply never appears, with no error),
-# and --disable-features=DisableLoadExtensionCommandLineSwitch does not bring
-# it back. The replacement is the CDP `Extensions.loadUnpacked` command, which
-# cdp/load-extension.mjs calls after launch.
-
-if ($Url) {
-    $ArgList += $Url
-}
-
-Write-Host "[3/4] Launching Chrome from: $ChromePath" -ForegroundColor Yellow
-Write-Host "      Profile: $ProfileName -> $TargetProfileDir" -ForegroundColor Cyan
-Write-Host "      Flags: $($ArgList -join ' ')" -ForegroundColor Gray
-Start-Process $ChromePath -ArgumentList $ArgList
-
-Write-Host "[4/4] Verifying CDP connection on port $Port..." -ForegroundColor Yellow
-
-$Verified = $false
-$Endpoints = @("http://127.0.0.1:$Port/json/version", "http://localhost:$Port/json/version")
-
-for ($i = 1; $i -le 10; $i++) {
-    Start-Sleep -Milliseconds 500
-    foreach ($endpoint in $Endpoints) {
-        try {
-            $response = Invoke-RestMethod -Uri $endpoint -ErrorAction Stop
-            if ($response) {
-                $Verified = $true
-                break
-            }
-        } catch {
-            # Retrying
+foreach ($targetProfile in $SelectedProfiles) {
+    # Resolve display name to folder name
+    $resolvedName = $targetProfile
+    if ($resolvedName -ne "Isolated" -and $DiscoveredProfiles -notcontains $resolvedName) {
+        $match = $ProfileNames.GetEnumerator() | Where-Object { $_.Value -eq $resolvedName } | Select-Object -First 1
+        if ($match) {
+            $resolvedName = $match.Key
         }
     }
-    if ($Verified) { break }
-}
 
-if ($Verified) {
-    Write-Host "`nChrome Remote Debugging (CDP) is ONLINE!" -ForegroundColor Green
-    Write-Host "----------------------------------------" -ForegroundColor Green
-    Write-Host "Browser:            $($response.'Browser')" -ForegroundColor White
-    Write-Host "Protocol Version:   $($response.'Protocol-Version')" -ForegroundColor White
-    Write-Host "DevTools Endpoint:  http://127.0.0.1:$Port/json/version" -ForegroundColor White
-    Write-Host "WebSocket Debugger: $($response.webSocketDebuggerUrl)" -ForegroundColor White
-    Write-Host "----------------------------------------" -ForegroundColor Green
-} else {
-    Write-Warning "Chrome started, but CDP endpoint at http://127.0.0.1:$Port/json/version did not respond in time."
+    # Determine subfolder
+    $SubFolder = if ($resolvedName -eq "Isolated") { "isolated" } else { Get-SubFolderName $resolvedName }
+    if ($Slot) { $SubFolder = "$SubFolder-$Slot" }
+    
+    $TargetProfileDir = Join-Path -Path $BaseProfileDir -ChildPath $SubFolder
+    if (-not (Test-Path $TargetProfileDir)) {
+        New-Item -ItemType Directory -Path $TargetProfileDir -Force | Out-Null
+    }
+
+    if ($isFirst -and -not $NoKill) {
+        Write-Host "`n[1/4] Stopping any running Chrome processes..." -ForegroundColor Yellow
+        Stop-Process -Name chrome -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
+    }
+
+    # Copy profile if system profile
+    if ($resolvedName -ne "Isolated") {
+        $SourceProfilePath = Join-Path -Path $ChromeUserData -ChildPath $resolvedName
+        $DestProfileFolder = Join-Path -Path $TargetProfileDir -ChildPath "Default"
+        
+        if (Test-Path $SourceProfilePath) {
+            Write-Host "`n[2/4] Syncing profile '$resolvedName' to '$TargetProfileDir'..." -ForegroundColor Yellow
+            robocopy "$ChromeUserData" "$TargetProfileDir" "Local State" /R:1 /W:1 /NJH /NJS /NDL /NC /NS | Out-Null
+            robocopy "$SourceProfilePath" "$DestProfileFolder" /E /XF lockfile Singleton* *.tmp /XD "Cache" "Code Cache" "GPUCache" /R:1 /W:1 /NJH /NJS /NDL /NC /NS | Out-Null
+        }
+    } else {
+        Write-Host "`n[2/4] Using clean isolated profile in '$TargetProfileDir'..." -ForegroundColor Yellow
+    }
+
+    # Build arguments
+    $ArgList = @(
+        "--remote-debugging-port=$currentPort",
+        # NOTE: --remote-allow-origins=* was removed deliberately. Chrome added
+        # that origin check to stop web pages connecting to a local debug port and
+        # driving the browser; '*' turns it back off, and this profile holds real
+        # cookies. Node CDP clients send no Origin header, so they don't need it.
+        "--remote-debugging-address=127.0.0.1",
+        "--disable-infobars",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--user-data-dir=`"$TargetProfileDir`"",
+        "--profile-directory=`"Default`""
+    )
+
+    # --load-extension no longer works. Chrome removed it (verified silently
+    # ignored on Chrome 150 — the extension simply never appears, with no error),
+    # and --disable-features=DisableLoadExtensionCommandLineSwitch does not bring
+    # it back. The replacement is the CDP `Extensions.loadUnpacked` command, which
+    # cdp/load-extension.mjs calls after launch.
+    $ExtPath = Join-Path -Path $PSScriptRoot -ChildPath "..\extension" | Resolve-Path -ErrorAction SilentlyContinue
+    if (-not $NoExtension -and $ExtPath -and (Test-Path (Join-Path $ExtPath "manifest.json"))) {
+        Write-Host "Extension will be loaded after launch: npm run chrome:load-ext" -ForegroundColor Cyan
+    }
+
+    if ($Url) { $ArgList += $Url }
+
+    Write-Host "[3/4] Launching Chrome ($resolvedName) on Port $currentPort..." -ForegroundColor Yellow
+    Write-Host "      Profile: $resolvedName -> $TargetProfileDir" -ForegroundColor Cyan
+    Start-Process $ChromePath -ArgumentList $ArgList
+
+    Write-Host "[4/4] Verifying CDP connection on port $currentPort..." -ForegroundColor Yellow
+    $Verified = $false
+    $Endpoints = @("http://127.0.0.1:$currentPort/json/version", "http://localhost:$currentPort/json/version")
+
+    for ($i = 1; $i -le 10; $i++) {
+        Start-Sleep -Milliseconds 500
+        foreach ($endpoint in $Endpoints) {
+            try {
+                $response = Invoke-RestMethod -Uri $endpoint -ErrorAction Stop
+                if ($response) {
+                    $Verified = $true
+                    break
+                }
+            } catch {}
+        }
+        if ($Verified) { break }
+    }
+
+    if ($Verified) {
+        Write-Host "Chrome Remote Debugging (CDP) is ONLINE on port $currentPort!" -ForegroundColor Green
+    } else {
+        Write-Warning "Chrome started on port $currentPort, but endpoint did not respond in time."
+    }
+
+    $currentPort++
+    $isFirst = $false
 }

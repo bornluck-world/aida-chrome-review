@@ -138,15 +138,35 @@ export async function pageSubmit(sel, prompt) {
     Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(composer, prompt);
     composer.dispatchEvent(new Event('input', { bubbles: true }));
   } else {
+    // Rich-text / contenteditable composer (ChatGPT Lexical & Claude ProseMirror)
     const range = document.createRange();
     range.selectNodeContents(composer);
     const selection = window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
+
     // Deprecated, but still the only call that emits the input events a
     // rich-text editor actually listens for.
     document.execCommand('insertText', false, prompt);
-    composer.dispatchEvent(new InputEvent('input', { bubbles: true, data: prompt }));
+    composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: prompt }));
+
+    // execCommand is not reliable on Claude's ProseMirror — verified: it
+    // silently leaves the composer empty, so the send control never renders
+    // and the turn hangs until the timeout. A fallback is required.
+    //
+    // Build it with `textContent`, never `innerHTML`. `prompt` is the *other
+    // peer's* output — untrusted model text — and parsing it as markup inside
+    // a signed-in page is an injection path: a peer emitting
+    // `<img src=x onerror=...>` would get live markup in an authenticated
+    // session. `textContent` cannot be parsed as markup, and the resulting DOM
+    // is identical for the text case.
+    const currentText = composer.innerText || composer.textContent || '';
+    if (!currentText.includes(prompt.slice(0, 10))) {
+      const line = document.createElement('p');
+      line.textContent = prompt;
+      composer.replaceChildren(line);
+      composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: prompt }));
+    }
   }
 
   // The send control is rendered *in response to* the composer having text,
@@ -155,7 +175,7 @@ export async function pageSubmit(sel, prompt) {
   // through to the Enter fallback, which ProseMirror ignores because a
   // synthetic KeyboardEvent is not trusted. Net effect: nothing is ever sent.
   // So wait for the control to appear and become enabled.
-  const deadline = Date.now() + 4000;
+  const deadline = Date.now() + 5000;
   let send = null;
   while (Date.now() < deadline) {
     send = document.querySelector(sel.send);
@@ -165,12 +185,42 @@ export async function pageSubmit(sel, prompt) {
   }
 
   if (send) {
-    send.click();
+    // `send.click()` is not enough. Verified live on claude.ai: the button is
+    // present, visible and enabled, `.click()` returns without error — and
+    // nothing is sent. The composer keeps its text, the URL stays on /new, and
+    // the relay reports a turn timeout minutes later with no clue why.
+    //
+    // Its handler is bound to pointer/mouse events, which `.click()` never
+    // emits. Dispatching the full sequence works, and it works from *both*
+    // transports — the extension cannot produce trusted input at all (that
+    // needs chrome.debugger), so leaning on CDP's Input domain here would fix
+    // the CDP leg and leave the extension leg silently broken.
+    const r = send.getBoundingClientRect();
+    const init = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: window,
+      clientX: r.x + r.width / 2,
+      clientY: r.y + r.height / 2,
+      button: 0,
+      pointerId: 1,
+      pointerType: 'mouse',
+      isPrimary: true,
+    };
+    send.dispatchEvent(new PointerEvent('pointerover', { ...init, buttons: 0 }));
+    send.dispatchEvent(new PointerEvent('pointerenter', { ...init, buttons: 0 }));
+    send.dispatchEvent(new PointerEvent('pointerdown', { ...init, buttons: 1 }));
+    send.dispatchEvent(new MouseEvent('mousedown', { ...init, buttons: 1 }));
+    send.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0 }));
+    send.dispatchEvent(new MouseEvent('mouseup', { ...init, buttons: 0 }));
+    send.dispatchEvent(new MouseEvent('click', { ...init, buttons: 0 }));
     return { ok: true, before };
   }
 
   // Last resort. Untrusted key events are ignored by rich-text editors, so
-  // treat reaching here as a probable failure rather than a success.
+  // treat reaching here as a probable failure rather than a success — the
+  // `warning` below is the only signal that a turn may never have been sent.
   composer.dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }),
   );
@@ -194,10 +244,40 @@ export function pagePoll(sel, before) {
   };
 }
 
-/** Click the site's own stop control — a real hard stop, not a soft signal. */
+/**
+ * Click the site's own stop control — a real hard stop, not a soft signal.
+ *
+ * Uses the same pointer sequence as `pageSubmit` rather than `.click()`, for
+ * the same reason: these buttons bind pointer handlers, and `.click()` returns
+ * successfully without doing anything. That failure mode matters more here —
+ * a stop that silently does nothing while reporting `stopped: true` is worse
+ * than one that errors, because stop is the control the safety model leans on.
+ */
 export function pageStop(sel) {
   const stop = document.querySelector(sel.stop);
   if (!stop) return { stopped: false };
-  stop.click();
-  return { stopped: true };
+
+  const r = stop.getBoundingClientRect();
+  const init = {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    view: window,
+    clientX: r.x + r.width / 2,
+    clientY: r.y + r.height / 2,
+    button: 0,
+    pointerId: 1,
+    pointerType: 'mouse',
+    isPrimary: true,
+  };
+  stop.dispatchEvent(new PointerEvent('pointerover', { ...init, buttons: 0 }));
+  stop.dispatchEvent(new PointerEvent('pointerdown', { ...init, buttons: 1 }));
+  stop.dispatchEvent(new MouseEvent('mousedown', { ...init, buttons: 1 }));
+  stop.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0 }));
+  stop.dispatchEvent(new MouseEvent('mouseup', { ...init, buttons: 0 }));
+  stop.dispatchEvent(new MouseEvent('click', { ...init, buttons: 0 }));
+
+  // The control going away is the only confirmation available; report whether
+  // it actually did rather than assuming the click landed.
+  return { stopped: true, controlGone: !document.querySelector(sel.stop) };
 }
