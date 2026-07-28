@@ -18,6 +18,13 @@ export const SITES = {
     urlPattern: '^https://chatgpt\\.com/',
     newChatUrl: 'https://chatgpt.com/',
     permission: 'https://chatgpt.com/*',
+    // Signed in, a conversation is /c/<uuid>. **Signed out there is no id at
+    // all** — the URL stays on the root and every turn is a fresh context, so
+    // resume is unavailable rather than broken. Verified live.
+    conversation: {
+      pattern: '^https://chatgpt\\.com/c/([0-9a-zA-Z-]+)',
+      urlTemplate: 'https://chatgpt.com/c/{id}',
+    },
     // composer + send verified live on chatgpt.com (contenteditable div;
     // `data-testid="send-button"` / `aria-label="Send prompt"`), including
     // that execCommand('insertText') reaches it. stop/message unverified —
@@ -41,6 +48,12 @@ export const SITES = {
     urlPattern: '^https://claude\\.ai/',
     newChatUrl: 'https://claude.ai/new',
     permission: 'https://claude.ai/*',
+    // Verified live: a new chat starts at /new and the SPA navigates to
+    // /chat/<uuid> the moment the first message is sent.
+    conversation: {
+      pattern: '^https://claude\\.ai/chat/([0-9a-fA-F-]+)',
+      urlTemplate: 'https://claude.ai/chat/{id}',
+    },
     // All four verified live against a signed-in claude.ai conversation.
     selectors: {
       composer: 'div[contenteditable="true"].ProseMirror, div[contenteditable="true"]',
@@ -68,6 +81,11 @@ export const SITES = {
     urlPattern: '^https://gemini\\.google\\.com/',
     newChatUrl: 'https://gemini.google.com/app',
     permission: 'https://gemini.google.com/*',
+    // Unverified, like the rest of this adapter.
+    conversation: {
+      pattern: '^https://gemini\\.google\\.com/app/([0-9a-zA-Z]+)',
+      urlTemplate: 'https://gemini.google.com/app/{id}',
+    },
     selectors: {
       composer: 'rich-textarea div[contenteditable="true"], .ql-editor[contenteditable="true"], div[contenteditable="true"]',
       send: 'button[aria-label*="Send" i], button.send-button',
@@ -83,6 +101,11 @@ export const SITES = {
     urlPattern: '^https://chat\\.deepseek\\.com/',
     newChatUrl: 'https://chat.deepseek.com/',
     permission: 'https://chat.deepseek.com/*',
+    // Unverified, like the rest of this adapter.
+    conversation: {
+      pattern: '^https://chat\\.deepseek\\.com/a/chat/s/([0-9a-zA-Z-]+)',
+      urlTemplate: 'https://chat.deepseek.com/a/chat/s/{id}',
+    },
     selectors: {
       composer: 'textarea#chat-input, textarea',
       // DeepSeek renders its controls as divs rather than buttons, so the
@@ -96,6 +119,32 @@ export const SITES = {
 
 export const siteIds = () => Object.keys(SITES);
 export const getSite = (id) => SITES[id] ?? null;
+
+/**
+ * The site's own conversation id, read out of the tab URL.
+ *
+ * Relay turns must land in the *same* conversation, not a fresh one each time,
+ * or the peer loses the thread it is supposed to be continuing. Both transports
+ * already know the tab's URL, so this is derived there rather than in an
+ * injected page function.
+ *
+ * Returns null when there is no id to have — a logged-out ChatGPT stays on
+ * `https://chatgpt.com/` and never gets one. That is a real state, not a
+ * failure, and `resumeUrl` returning null is what tells the caller resume is
+ * not available rather than silently starting a new chat.
+ */
+export function conversationIdFrom(siteId, url) {
+  const site = SITES[siteId];
+  if (!site?.conversation || typeof url !== 'string') return null;
+  return new RegExp(site.conversation.pattern).exec(url)?.[1] ?? null;
+}
+
+/** URL that reopens a known conversation, or null if the site has no such concept. */
+export function resumeUrl(siteId, conversationId) {
+  const site = SITES[siteId];
+  if (!site?.conversation || !conversationId) return null;
+  return site.conversation.urlTemplate.replace('{id}', encodeURIComponent(conversationId));
+}
 
 /* ---------- page context (shared across sites) ---------- */
 

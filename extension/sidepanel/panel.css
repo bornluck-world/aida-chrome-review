@@ -184,3 +184,173 @@ body.panel {
 .tool-status { font-size: 11.5px; color: var(--muted); }
 .tool-status[data-kind='ok'] { color: var(--ok); }
 .tool-status[data-kind='bad'] { color: var(--bad); }
+
+/* ---------- Popover modals & attachment bar ---------- */
+.bar-right { display: flex; align-items: center; gap: 4px; }
+
+.modal-popover {
+  position: absolute;
+  top: 45px;
+  left: 14px;
+  right: 14px;
+  z-index: 100;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+  display: flex;
+  flex-direction: column;
+  max-height: 70vh;
+}
+.modal-popover[hidden] { display: none; }
+
+.popover-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+}
+
+.popover-body {
+  padding: 10px 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.popover-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.popover-item input[type="checkbox"] { cursor: pointer; }
+.popover-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.popover-foot {
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: flex-end;
+}
+.popover-foot button { font-size: 12px; padding: 5px 12px; }
+
+.attachment-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  background: var(--bg);
+  flex-wrap: wrap;
+}
+.attachment-bar[hidden] { display: none; }
+.attach-label { color: var(--muted); font-weight: 600; }
+.attach-tags { display: flex; gap: 4px; flex-wrap: wrap; }
+.tag-badge {
+  background: var(--field);
+  border: 1px solid var(--line);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  color: var(--fg);
+}
+
+/* ---------- web relay ---------- */
+
+.relay {
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 12px;
+  max-height: 55%;
+  display: flex;
+  flex-direction: column;
+}
+.relay[hidden] { display: none; }
+
+.relay-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.relay-head strong { font-size: 12px; }
+.relay-head .linky:last-child { margin-left: 0; }
+.relay-head .linky:nth-last-child(2) { margin-left: auto; }
+
+.relay-state {
+  font-size: 10.5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.relay-state.running { color: var(--ok); border-color: var(--ok); }
+.relay-state.paused,
+.relay-state.pausing { color: var(--warn); border-color: var(--warn); }
+.relay-state.failed { color: var(--bad); border-color: var(--bad); }
+
+.relay-sites {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 14px;
+}
+.relay-site {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 3px 7px;
+  background: var(--field);
+}
+.relay-site .dot { width: 7px; height: 7px; }
+.relay-site .who { color: var(--muted); font-size: 10.5px; }
+
+.relay-controls {
+  display: flex;
+  gap: 6px;
+  padding: 0 14px 8px;
+}
+.relay-controls button { font-size: 11.5px; padding: 4px 10px; }
+
+.relay-hint {
+  padding: 0 14px 8px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.relay-history {
+  overflow-y: auto;
+  padding: 0 14px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.relay-turn {
+  border-left: 2px solid var(--line);
+  padding: 2px 0 2px 8px;
+}
+.relay-turn .who {
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 10.5px;
+}
+.relay-turn .body {
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.relay-turn.operator { border-left-color: var(--warn); }
+.relay-turn.operator .who { color: var(--warn); }

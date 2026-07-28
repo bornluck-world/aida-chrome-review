@@ -55,11 +55,14 @@ async function handle(base, token, message) {
 }
 
 async function connectOnce(signal) {
-  const { token, port } = await getSettings();
+  const { token, port, instance } = await getSettings();
   if (!token) throw new Error('not_paired');
   const base = agentBase({ port });
 
-  const res = await fetch(`${base}/bridge/stream`, {
+  // Identify which browser this is. The agent addresses requests by instance
+  // rather than broadcasting — with two browsers attached, a broadcast
+  // webchat.submit would have both of them send the prompt.
+  const res = await fetch(`${base}/bridge/stream?instance=${encodeURIComponent(instance)}`, {
     headers: { authorization: `Bearer ${token}`, accept: 'text/event-stream' },
     signal,
   });

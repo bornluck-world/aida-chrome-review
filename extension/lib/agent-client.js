@@ -56,6 +56,21 @@ export async function health(port) {
   return request('/health', { port });
 }
 
+/**
+ * Relay control surface, proxied for the side panel.
+ *
+ * The panel can't call the agent itself — the worker holds the token — so it
+ * goes through here. Deliberately a thin pass-through of `/relay*` rather than
+ * a method per route: the relay's surface is still moving, and a wrapper per
+ * endpoint would be three edits per change instead of one.
+ */
+export async function relay({ path = '', method = 'GET', body }) {
+  if (!/^[a-zA-Z0-9/_-]*$/.test(path)) {
+    throw new AgentError('invalid_relay_path', 400);
+  }
+  return request(`/relay${path}`, { method, body });
+}
+
 /** Exchange the printed code for the bearer token, then persist it. */
 export async function pair({ code, port }) {
   const data = await request('/pair', { method: 'POST', body: { code }, port });

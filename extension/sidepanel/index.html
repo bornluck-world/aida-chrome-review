@@ -13,8 +13,61 @@
         <strong>AIDA</strong>
         <span class="model" id="model"></span>
       </div>
-      <button class="linky" id="setup" title="Setup">Setup</button>
+      <div class="bar-right">
+        <button class="linky" id="openSidePanelBtn" title="Dock to Side Panel">Side Panel</button>
+        <button class="linky" id="providerBtn" title="Select Multi-Provider Mode">Providers</button>
+        <button class="linky" id="relayBtn" title="Web relay">Relay</button>
+        <button class="linky" id="setup" title="Setup">Setup</button>
+      </div>
     </header>
+
+    <div class="modal-popover" id="providerModal" hidden>
+      <div class="popover-head">
+        <strong>Multi-Provider Selection</strong>
+        <button type="button" class="linky" id="closeProviderModal">✕</button>
+      </div>
+      <div class="popover-body" id="providerList"></div>
+    </div>
+
+    <div class="modal-popover" id="tabPickerModal" hidden>
+      <div class="popover-head">
+        <strong>Select Multiple Open Tabs</strong>
+        <button type="button" class="linky" id="closeTabModal">✕</button>
+      </div>
+      <div class="popover-body" id="tabList"></div>
+      <div class="popover-foot">
+        <button type="button" id="confirmTabSelection">Attach Selected Tabs</button>
+      </div>
+    </div>
+
+    <!--
+      Relay panel. The controls have to live outside the peer sites: you cannot
+      click Stop inside a chat UI that is mid-generation on AIDA's behalf.
+    -->
+    <section class="relay" id="relayPanel" hidden>
+      <div class="relay-head">
+        <strong>Web relay</strong>
+        <span class="relay-state" id="relayState">idle</span>
+        <button type="button" class="linky" id="relayRefresh" title="Re-probe adapters">Refresh</button>
+        <button type="button" class="linky" id="closeRelay">✕</button>
+      </div>
+
+      <div class="relay-sites" id="relaySites"></div>
+
+      <div class="relay-controls">
+        <button type="button" class="secondary" id="relayPause" disabled>Pause</button>
+        <button type="button" class="secondary" id="relayResume" disabled>Resume</button>
+        <button type="button" class="secondary" id="relayStop" disabled>Stop</button>
+        <button type="button" class="secondary" id="relayEnd" disabled>End</button>
+      </div>
+
+      <div class="relay-hint" id="relayHint">
+        Pause takes effect at the turn boundary — the turn in flight finishes.
+        Stop interrupts the peer generating right now.
+      </div>
+
+      <div class="relay-history" id="relayHistory"></div>
+    </section>
 
     <main id="log" class="log" aria-live="polite">
       <div class="placeholder" id="empty">
@@ -24,6 +77,12 @@
 
     <div class="notice" id="notice" hidden></div>
 
+    <div class="attachment-bar" id="attachmentBar" hidden>
+      <span class="attach-label" id="attachLabel">Attached:</span>
+      <span class="attach-tags" id="attachTags"></span>
+      <button type="button" class="linky" id="clearAttachments">Clear</button>
+    </div>
+
     <form class="composer" id="composer">
       <textarea
         id="input"
@@ -31,7 +90,8 @@
         placeholder="Message AIDA…   (Enter to send, Shift+Enter for newline)"
         autocomplete="off"
       ></textarea>
-      <button id="page" type="button" class="secondary" title="Attach the current page as context">Page</button>
+      <button id="page" type="button" class="secondary" title="Attach active page context">Page</button>
+      <button id="multiTabBtn" type="button" class="secondary" title="Select multiple open tabs">Multi-Tab</button>
       <button id="send" type="submit">Send</button>
       <button id="stop" type="button" class="secondary" hidden>Stop</button>
     </form>

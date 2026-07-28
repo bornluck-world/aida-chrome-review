@@ -71,6 +71,16 @@ el('pair').addEventListener('click', async () => {
   await refresh();
 });
 
+el('save-instance').addEventListener('click', async () => {
+  const instance = el('instance').value.trim() || 'default';
+  await setSettings({ instance });
+  // The name is sent when the bridge stream opens, so it only takes effect on
+  // a fresh connection — and the keepalive alarm won't force one, because
+  // startBridge() no-ops while a stream is already running.
+  await send(MSG.RESTART_BRIDGE);
+  say(`This browser is now "${instance}".`, 'ok');
+});
+
 el('unpair').addEventListener('click', async () => {
   await send(MSG.UNPAIR);
   say('Token forgotten. Restart the agent to pair again.', 'ok');
@@ -140,8 +150,9 @@ async function renderSites() {
   }
 }
 
-getSettings().then(({ port }) => {
+getSettings().then(({ port, instance }) => {
   el('port').value = port;
+  el('instance').value = instance;
   refresh();
   renderSites();
 });

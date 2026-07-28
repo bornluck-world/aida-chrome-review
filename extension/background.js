@@ -1,7 +1,7 @@
 import { MSG, PORT_CHAT } from './lib/messages.js';
 import * as agent from './lib/agent-client.js';
-import { startBridge } from './lib/bridge.js';
-import { getPageContext, activeTab, assertScriptable } from './lib/page.js';
+import { startBridge, stopBridge } from './lib/bridge.js';
+import { getPageContext, activeTab, assertScriptable, listTabs, getMultiPageContext } from './lib/page.js';
 
 /**
  * Service worker — the only part of the extension that talks to the agent
@@ -39,9 +39,11 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 chrome.runtime.onInstalled.addListener(() => {
   ensureBridge();
   chrome.sidePanel
-    .setPanelBehavior({ openPanelOnActionClick: true })
+    .setPanelBehavior({ openPanelOnActionClick: false })
     .catch((err) => console.error('[aida] sidePanel behavior', err));
 });
+
+let openPanelOnAction = false;
 
 const handlers = {
   [MSG.HEALTH]: ({ port }) => agent.health(port),
@@ -57,6 +59,32 @@ const handlers = {
     const tab = await activeTab();
     assertScriptable(tab);
     return getPageContext(tab.id);
+  },
+  [MSG.RESTART_BRIDGE]: async () => {
+    // The instance name is sent when the stream opens, so a rename only takes
+    // effect on a fresh connection. startBridge() no-ops while one is already
+    // running, which is why this has to stop first.
+    stopBridge();
+    await new Promise((r) => setTimeout(r, 250));
+    startBridge();
+    return { restarted: true };
+  },
+  [MSG.RELAY]: ({ path = '', method = 'GET', body }) => agent.relay({ path, method, body }),
+  [MSG.ALL_TABS]: async () => listTabs(),
+  [MSG.MULTI_PAGE_CONTEXT]: async ({ tabIds }) => getMultiPageContext(tabIds ?? []),
+  [MSG.OPEN_SIDE_PANEL]: async () => {
+    const tab = await activeTab();
+    if (tab?.windowId) {
+      await chrome.sidePanel.open({ windowId: tab.windowId });
+      return { opened: true };
+    }
+    return { opened: false, error: 'no_window' };
+  },
+  [MSG.TOGGLE_PANEL_BEHAVIOR]: async ({ enableSidePanelDefault }) => {
+    const enable = Boolean(enableSidePanelDefault);
+    await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: enable });
+    openPanelOnAction = enable;
+    return { sidePanelDefault: enable };
   },
 };
 

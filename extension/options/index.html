@@ -43,6 +43,21 @@
         </div>
       </div>
 
+      <div class="row">
+        <div style="flex:1">
+          <label for="instance">Browser name</label>
+          <input id="instance" maxlength="64" placeholder="default" autocomplete="off" spellcheck="false" />
+          <div class="detail">
+            Identifies this Chrome to the agent. Only matters when more than one
+            browser is connected — a relay peer lives in a specific one, so give
+            each a different name.
+          </div>
+        </div>
+        <div style="align-self:end">
+          <button class="secondary" id="save-instance">Save</button>
+        </div>
+      </div>
+
       <div class="row" id="unpair-row" hidden>
         <button class="secondary" id="unpair">Forget token</button>
       </div>

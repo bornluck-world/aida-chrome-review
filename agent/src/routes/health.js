@@ -18,7 +18,11 @@ export function healthRoutes(ctx) {
       defaultProvider: ctx.providers.default?.name ?? null,
       shellMode: ctx.config.shellMode,
       pairing: ctx.pairing.status(),
+      // Paired *origins*, which is not the same as browsers currently attached
+      // — it counted 1 for a whole session while no extension was connected at
+      // all. `browsers` is the live one.
       frontends: ctx.pairedOrigins().length,
+      browsers: ctx.bridge.instances(),
     });
   });
 

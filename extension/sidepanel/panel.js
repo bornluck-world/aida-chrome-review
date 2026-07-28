@@ -364,6 +364,144 @@ el('page').addEventListener('click', async () => {
 
 el('setup').addEventListener('click', () => chrome.runtime.openOptionsPage());
 
+el('openSidePanelBtn')?.addEventListener('click', async () => {
+  await send(MSG.OPEN_SIDE_PANEL);
+  window.close();
+});
+
+/* ---------- Multi-Tab & Multi-Provider Selection Handlers ---------- */
+
+let attachedTabsContext = [];
+let selectedProviderList = [];
+
+function updateAttachmentUI() {
+  const bar = el('attachmentBar');
+  const tagsContainer = el('attachTags');
+  tagsContainer.innerHTML = '';
+
+  if (attachedTabsContext.length === 0) {
+    bar.hidden = true;
+    return;
+  }
+
+  bar.hidden = false;
+  for (const item of attachedTabsContext) {
+    const badge = document.createElement('span');
+    badge.className = 'tag-badge';
+    badge.textContent = item.title ? item.title.slice(0, 20) + '…' : item.url.slice(0, 20);
+    tagsContainer.append(badge);
+  }
+}
+
+el('clearAttachments')?.addEventListener('click', () => {
+  attachedTabsContext = [];
+  updateAttachmentUI();
+});
+
+// Multi-Tab Modal
+el('multiTabBtn')?.addEventListener('click', async () => {
+  const modal = el('tabPickerModal');
+  const tabListEl = el('tabList');
+  tabListEl.innerHTML = 'Loading tabs…';
+  modal.hidden = false;
+
+  const res = await send(MSG.ALL_TABS);
+  if (!res.ok || !res.data) {
+    tabListEl.textContent = 'Could not load tabs.';
+    return;
+  }
+
+  tabListEl.innerHTML = '';
+  for (const tab of res.data) {
+    const label = document.createElement('label');
+    label.className = 'popover-item';
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.value = tab.id;
+    chk.checked = tab.active;
+
+    const span = document.createElement('span');
+    span.textContent = tab.title || tab.url;
+
+    label.append(chk, span);
+    tabListEl.append(label);
+  }
+});
+
+el('closeTabModal')?.addEventListener('click', () => {
+  el('tabPickerModal').hidden = true;
+});
+
+el('confirmTabSelection')?.addEventListener('click', async () => {
+  const checkedNodes = el('tabList').querySelectorAll('input[type="checkbox"]:checked');
+  const selectedTabIds = Array.from(checkedNodes).map((n) => parseInt(n.value, 10));
+  el('tabPickerModal').hidden = true;
+
+  if (selectedTabIds.length === 0) return;
+
+  const res = await send(MSG.MULTI_PAGE_CONTEXT, { tabIds: selectedTabIds });
+  if (res.ok && Array.isArray(res.data)) {
+    attachedTabsContext = res.data;
+    updateAttachmentUI();
+
+    // Append context text into input box
+    const formattedContext = attachedTabsContext.map((c) => 
+      `--- [Tab Context: ${c.title}] ---\nURL: ${c.url}\n${(c.selection || c.text).slice(0, 3000)}`
+    ).join('\n\n');
+
+    input.value = [formattedContext, '', input.value].join('\n').trim();
+    input.dispatchEvent(new Event('input'));
+    input.focus();
+  }
+});
+
+// Multi-Provider Modal
+el('providerBtn')?.addEventListener('click', async () => {
+  const modal = el('providerModal');
+  const listEl = el('providerList');
+  listEl.innerHTML = 'Loading providers…';
+  modal.hidden = false;
+
+  const res = await send(MSG.PROVIDERS);
+  if (!res.ok || !res.data?.providers) {
+    listEl.textContent = 'Could not load providers.';
+    return;
+  }
+
+  listEl.innerHTML = '';
+  const configured = res.data.providers;
+  const pKeys = Object.keys(configured);
+
+  if (pKeys.length === 0) {
+    listEl.textContent = 'No providers configured.';
+    return;
+  }
+
+  for (const name of pKeys) {
+    const item = configured[name];
+    const label = document.createElement('label');
+    label.className = 'popover-item';
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.value = name;
+    chk.checked = selectedProviderList.includes(name) || name === res.data.defaultProvider;
+
+    const span = document.createElement('span');
+    span.textContent = `${name} (${item.model ?? item.type})`;
+
+    chk.addEventListener('change', () => {
+      selectedProviderList = Array.from(listEl.querySelectorAll('input[type="checkbox"]:checked')).map((c) => c.value);
+    });
+
+    label.append(chk, span);
+    listEl.append(label);
+  }
+});
+
+el('closeProviderModal')?.addEventListener('click', () => {
+  el('providerModal').hidden = true;
+});
+
 /* ---------- connection state ---------- */
 
 async function refresh() {
@@ -403,3 +541,167 @@ refresh();
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) refresh();
 });
+
+/* ---------- web relay ---------- */
+
+/**
+ * Relay view: peer status, transcript, and the run controls.
+ *
+ * The controls belong here rather than in the peer sites because you cannot
+ * click Stop inside a chat UI that is mid-generation on AIDA's behalf — the
+ * page is being driven, and the human needs a surface that isn't.
+ *
+ * Polled rather than streamed. The relay does expose an SSE endpoint, but an
+ * MV3 panel is closed and reopened constantly, and a poll that resumes cleanly
+ * on reopen beats a stream that has to be torn down and rebuilt each time.
+ */
+
+let relayRunId = null;
+let relayTimer = null;
+
+const relayApi = async (path = '', method = 'GET', body) => {
+  const res = await send(MSG.RELAY, { path, method, body });
+  if (!res.ok) throw Object.assign(new Error(res.error), { code: res.error });
+  return res.data;
+};
+
+function renderRelaySites(sites) {
+  const host = el('relaySites');
+  host.replaceChildren();
+
+  for (const site of sites) {
+    const row = document.createElement('div');
+    row.className = 'relay-site';
+
+    const dot = document.createElement('span');
+    dot.className = `dot ${site.ready ? 'ok' : 'bad'}`;
+    row.append(dot);
+
+    const name = document.createElement('span');
+    name.textContent = site.label ?? site.id;
+    row.append(name);
+
+    // Say *where* the peer lives. With several browsers attached, "not ready"
+    // is not actionable unless you know which one to go and fix.
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = site.ready
+      ? `${site.via}${site.instance ? `:${site.instance}` : ''}`
+      : (site.reason ?? 'not ready');
+    row.append(who);
+
+    host.append(row);
+  }
+
+  if (!sites.length) {
+    const empty = document.createElement('div');
+    empty.className = 'who';
+    empty.textContent = 'No adapters reported.';
+    host.append(empty);
+  }
+}
+
+function renderRelayRun(run) {
+  const state = el('relayState');
+  state.textContent = run ? run.state : 'idle';
+  state.className = `relay-state ${run?.state ?? ''}`;
+
+  const live = Boolean(run) && !run.endedAt;
+  el('relayPause').disabled = !live || run.state !== 'running';
+  el('relayResume').disabled = !live || run.state !== 'paused';
+  el('relayStop').disabled = !live;
+  el('relayEnd').disabled = !live;
+
+  const host = el('relayHistory');
+  host.replaceChildren();
+  if (!run) return;
+
+  for (const entry of run.transcript ?? []) {
+    const wrap = document.createElement('div');
+    wrap.className = `relay-turn ${entry.role === 'operator' ? 'operator' : ''}`;
+
+    const who = document.createElement('div');
+    who.className = 'who';
+    who.textContent =
+      entry.role === 'operator'
+        ? `steer · turn ${entry.turn}`
+        : `${entry.site} · turn ${entry.turn}`;
+    wrap.append(who);
+
+    const body = document.createElement('div');
+    body.className = 'body';
+    body.textContent = entry.text ?? '';
+    wrap.append(body);
+
+    host.append(wrap);
+  }
+  host.scrollTop = host.scrollHeight;
+}
+
+async function refreshRelay() {
+  try {
+    const { runs = [] } = await relayApi('');
+    // Track the newest run so reopening the panel picks the conversation back
+    // up rather than showing nothing.
+    const newest = runs[runs.length - 1] ?? null;
+    relayRunId = newest?.id ?? null;
+    renderRelayRun(newest);
+  } catch (err) {
+    el('relayState').textContent = err.code === 'relay_disabled' ? 'disabled' : 'error';
+    el('relayState').className = 'relay-state failed';
+    renderRelayRun(null);
+  }
+}
+
+async function refreshRelaySites() {
+  try {
+    const { sites = [] } = await relayApi('/sites');
+    renderRelaySites(sites);
+  } catch (err) {
+    renderRelaySites([]);
+    el('relayHint').textContent = `Adapter probe failed: ${err.code ?? err.message}`;
+  }
+}
+
+function startRelayPolling() {
+  stopRelayPolling();
+  relayTimer = setInterval(refreshRelay, 2000);
+}
+
+function stopRelayPolling() {
+  if (relayTimer) clearInterval(relayTimer);
+  relayTimer = null;
+}
+
+el('relayBtn')?.addEventListener('click', async () => {
+  const panel = el('relayPanel');
+  panel.hidden = !panel.hidden;
+  if (panel.hidden) return stopRelayPolling();
+  await Promise.all([refreshRelay(), refreshRelaySites()]);
+  startRelayPolling();
+});
+
+el('closeRelay')?.addEventListener('click', () => {
+  el('relayPanel').hidden = true;
+  stopRelayPolling();
+});
+
+el('relayRefresh')?.addEventListener('click', refreshRelaySites);
+
+for (const [id, path] of [
+  ['relayPause', 'pause'],
+  ['relayResume', 'resume'],
+  ['relayStop', 'stop'],
+  ['relayEnd', 'end'],
+]) {
+  el(id)?.addEventListener('click', async () => {
+    if (!relayRunId) return;
+    const button = el(id);
+    button.disabled = true;
+    try {
+      renderRelayRun(await relayApi(`/${relayRunId}/${path}`, 'POST', {}));
+    } catch (err) {
+      el('relayHint').textContent = `${path} failed: ${err.code ?? err.message}`;
+    }
+  });
+}

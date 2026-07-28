@@ -22,12 +22,14 @@ export function relayRoutes(ctx) {
   router.post('/relay', (req, res) => {
     if (!guard(req, res)) return;
 
-    const { peers, opener, goal, limits } = req.body ?? {};
+    const { peers, opener, goal, limits, conversations } = req.body ?? {};
     if (typeof goal !== 'string' || !goal.trim()) {
       return res.status(400).json({ error: 'invalid_request', detail: 'goal is required' });
     }
     try {
-      const run = ctx.relay.start({ peers, opener, goal, limits });
+      // `conversations` seeds each peer's chat id, so a run can continue an
+      // existing conversation instead of always opening a new one.
+      const run = ctx.relay.start({ peers, opener, goal, limits, conversations });
       res.status(201).json(ctx.relay.snapshot(run));
     } catch (err) {
       res.status(400).json({ error: err.code ?? 'invalid_request', detail: err.message });
@@ -59,7 +61,15 @@ export function relayRoutes(ctx) {
         // Three distinct failures, three distinct reasons. Collapsing them
         // into one costs a debugging cycle every time.
         if (site.backendUnavailable) {
-          return { ...site, ready: false, reason: `${site.via}_backend_unavailable` };
+          // Name the browser. With several extensions attached, "the extension
+          // backend failed" does not say which one you need to go and fix.
+          return {
+            ...site,
+            ready: false,
+            reason: site.instance
+              ? `extension_not_connected:${site.instance}`
+              : `${site.via}_backend_unavailable`,
+          };
         }
         if (!site.granted) {
           // Over CDP 'granted' means the instance was reachable — there is no

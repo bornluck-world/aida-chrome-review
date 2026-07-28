@@ -8,6 +8,15 @@
 const DEFAULTS = {
   port: 8787,
   token: null,
+  /**
+   * Which browser this copy of the extension is running in.
+   *
+   * The agent can have several extensions connected at once — one per Chrome
+   * instance — and a relay peer lives in a specific one. Without a name the
+   * agent can only broadcast, so every browser would act on every request and
+   * the same prompt would be sent twice. Set per browser on the options page.
+   */
+  instance: 'default',
 };
 
 export async function getSettings() {

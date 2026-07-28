@@ -1,4 +1,13 @@
-import { SITES, getSite, pageProbe, pageSubmit, pagePoll, pageStop } from './sites/index.js';
+import {
+  SITES,
+  getSite,
+  pageProbe,
+  pageSubmit,
+  pagePoll,
+  pageStop,
+  conversationIdFrom,
+  resumeUrl,
+} from './sites/index.js';
 
 /**
  * Web-chat driving, extension side (D4).
@@ -91,7 +100,7 @@ export async function probe({ site: siteId }) {
   return { site: siteId, tabId: tab.id, ready: Boolean(state?.ok), ...state };
 }
 
-export async function submit({ site: siteId, prompt, newChat = false }) {
+export async function submit({ site: siteId, prompt, newChat = false, conversationId = null }) {
   const site = getSite(siteId);
   if (!site) throw Object.assign(new Error(`Unknown site "${siteId}".`), { code: 'unknown_site' });
   if (typeof prompt !== 'string' || !prompt.trim()) {
@@ -105,7 +114,31 @@ export async function submit({ site: siteId, prompt, newChat = false }) {
     await chrome.tabs.update(tab.id, { url: site.newChatUrl });
     await waitForComplete(tab.id);
     tab = (await chrome.tabs.get(tab.id)) ?? tab;
+  } else if (conversationId && conversationIdFrom(siteId, tab.url) !== conversationId) {
+    // Resume the run's conversation. Without this a turn can land in whatever
+    // chat the tab happens to be showing — the user clicked away, the SPA
+    // reset, a previous run left it elsewhere — and the peer answers with no
+    // memory of the exchange it is supposed to be continuing.
+    const url = resumeUrl(siteId, conversationId);
+    if (url) {
+      await chrome.tabs.update(tab.id, { url });
+      await waitForComplete(tab.id);
+      tab = (await chrome.tabs.get(tab.id)) ?? tab;
+    }
   }
+
+  // Bring the tab to the front of its window before typing.
+  //
+  // `execCommand('insertText')` writes at the selection, which requires the
+  // composer to actually be focused — and a background tab cannot take focus.
+  // Verified live: driving Claude through the extension left the composer
+  // empty, so the send control never rendered and the turn timed out, while
+  // the identical code worked over CDP because that tab happened to be active.
+  //
+  // This activates the tab within its own window; it deliberately does not
+  // focus the window, which would steal the desktop focus out from under
+  // whatever the user is doing.
+  await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
 
   const state = await run(tab.id, pageProbe, [site.selectors]);
   if (!state?.ok) {
@@ -124,7 +157,25 @@ export async function submit({ site: siteId, prompt, newChat = false }) {
   if (!result?.ok) {
     throw Object.assign(new Error(result?.error ?? 'submit_failed'), { code: result?.error ?? 'submit_failed' });
   }
-  return { site: siteId, tabId: tab.id, before: result.before };
+  if (result.warning) {
+    // pageSubmit reached its Enter fallback, which rich-text editors ignore —
+    // so the prompt was probably never sent. The CDP transport logs this; the
+    // extension path used to drop it silently, and the only symptom was a turn
+    // timeout five minutes later with nothing to explain it.
+    console.warn('[aida] webchat.submit', siteId, result.warning);
+  }
+  return {
+    site: siteId,
+    tabId: tab.id,
+    before: result.before,
+    // Carried back to the agent, not just console.warn'd here — a browser
+    // console nobody has open is not a diagnostic.
+    warning: result.warning ?? null,
+    // Read after the send: on a fresh chat the id does not exist until the
+    // first message navigates the SPA, so this is often still null here and
+    // gets picked up by the first poll instead.
+    conversationId: conversationIdFrom(siteId, (await chrome.tabs.get(tab.id))?.url),
+  };
 }
 
 export async function poll({ site: siteId, before = 0 }) {
@@ -135,7 +186,11 @@ export async function poll({ site: siteId, before = 0 }) {
   const tab = await findTab(site);
   if (!tab) throw Object.assign(new Error(`The ${site.label} tab was closed.`), { code: 'tab_closed' });
 
-  return { site: siteId, ...(await run(tab.id, pagePoll, [site.selectors, before])) };
+  return {
+    site: siteId,
+    conversationId: conversationIdFrom(siteId, tab.url),
+    ...(await run(tab.id, pagePoll, [site.selectors, before])),
+  };
 }
 
 /** Click the site's own stop button — the hard stop D4 actually has. */

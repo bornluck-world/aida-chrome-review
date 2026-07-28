@@ -56,11 +56,15 @@ export function createRelay({ bridge, config }) {
       startedAt: run.startedAt,
       endedAt: run.endedAt,
       stopReason: run.stopReason,
+      // Which conversation each peer is pinned to. Null means the site has no
+      // id to resume — a signed-out ChatGPT, for instance.
+      conversations: run.conversations,
       transcript: run.transcript,
     };
   }
 
-  function create({ peers, opener, goal, limits = {} }) {
+  function create(options) {
+    const { peers, opener, goal, limits = {} } = options;
     if (!Array.isArray(peers) || peers.length !== 2 || peers[0] === peers[1]) {
       throw Object.assign(new Error('exactly two distinct peers are required'), {
         code: 'invalid_peers',
@@ -74,6 +78,10 @@ export function createRelay({ bridge, config }) {
       limits: { ...DEFAULTS, ...config?.relay, ...limits },
       state: RUN.RUNNING,
       turn: 0,
+      // site → conversation id, so every turn resumes the same chat.
+      // Seeded from the request, which is what lets a run continue an
+      // existing conversation rather than always opening a new one.
+      conversations: { ...(options?.conversations ?? {}) },
       transcript: [],
       events: new EventEmitter(),
       startedAt: Date.now(),
@@ -88,6 +96,14 @@ export function createRelay({ bridge, config }) {
 
   function emit(run, event) {
     run.events.emit('event', event);
+  }
+
+  /** Pin the peer's conversation the first time the site reveals one. */
+  function noteConversation(run, site, conversationId) {
+    if (!conversationId || run.conversations[site] === conversationId) return;
+    run.conversations[site] = conversationId;
+    log.info('relay_conversation', { id: run.id, site, conversationId });
+    emit(run, { type: 'conversation', site, conversationId });
   }
 
   function record(run, entry) {
@@ -105,7 +121,28 @@ export function createRelay({ bridge, config }) {
 
   /** Drive one peer: submit, then poll until it settles or the deadline passes. */
   async function askPeer(run, site, prompt) {
-    const { before } = await bridge.call('webchat.submit', { site, prompt }, { timeoutMs: 30_000 });
+    // Keep every turn in the same conversation. Without this a turn can land
+    // in whatever chat the tab is showing — the user clicked away, the SPA
+    // reset, a previous run left it elsewhere — and the peer answers with no
+    // memory of the exchange it is meant to be continuing.
+    //
+    // Sites that have no conversation id (a signed-out ChatGPT never leaves
+    // `/`) simply carry null: resume is unavailable there, not broken.
+    const submitted = await bridge.call(
+      'webchat.submit',
+      { site, prompt, conversationId: run.conversations[site] ?? null },
+      { timeoutMs: 60_000 },
+    );
+    const { before } = submitted;
+    noteConversation(run, site, submitted.conversationId);
+
+    if (submitted.warning) {
+      // The submit fell through to the Enter fallback, so the prompt was
+      // probably never sent. Say so now — otherwise the only symptom is a turn
+      // timeout minutes later with nothing pointing at the cause.
+      log.warn('relay_submit_suspect', { id: run.id, site, warning: submitted.warning });
+      emit(run, { type: 'warning', site, message: submitted.warning });
+    }
 
     const deadline = Date.now() + run.limits.turnTimeoutMs;
     let quietSince = null;
@@ -124,6 +161,9 @@ export function createRelay({ bridge, config }) {
 
       await sleep(run.limits.pollIntervalMs);
       const state = await bridge.call('webchat.poll', { site, before }, { timeoutMs: 20_000 });
+      // On a fresh chat the id does not exist until the send navigates the
+      // SPA, so the first poll is usually where it appears.
+      noteConversation(run, site, state.conversationId);
 
       if (state.generating) {
         quietSince = null;
@@ -135,6 +175,16 @@ export function createRelay({ bridge, config }) {
       }
 
       if (!state.started) continue; // submitted, not yet rendering
+
+      // An empty reply is never a finished turn — it is a message element that
+      // exists but has not rendered text yet.
+      //
+      // Without this the settle window opens immediately: `last` starts as ''
+      // and the first empty poll compares equal to it, so a turn "settles" on
+      // no text at all. The peer is then handed '' as its prompt and the run
+      // dies with invalid_prompt. It only stayed hidden because generation had
+      // usually started by the first poll, which resets the window.
+      if (!state.text) continue;
 
       // Not generating: require the text to hold still before accepting it.
       if (state.text !== last) {

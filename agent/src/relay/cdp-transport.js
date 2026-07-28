@@ -1,5 +1,13 @@
 import { CdpSession } from '../../../cdp/cdp.mjs';
-import { SITES, pageProbe, pageSubmit, pagePoll, pageStop } from '../../../extension/lib/sites/index.js';
+import {
+  SITES,
+  pageProbe,
+  pageSubmit,
+  pagePoll,
+  pageStop,
+  conversationIdFrom,
+  resumeUrl,
+} from '../../../extension/lib/sites/index.js';
 import { log } from '../logger.js';
 
 /**
@@ -50,7 +58,13 @@ export function createCdpTransport(config, { connect: connectFn = connect } = {}
       targetId: target.targetId,
       flatten: true,
     });
-    return { session, sessionId, site };
+    return { session, sessionId, site, targetId: target.targetId, url: target.url };
+  }
+
+  /** The tab's URL right now — `attach` captured it, but navigation moves on. */
+  async function currentUrl(ctx) {
+    const { targetInfos } = await ctx.session.send('Target.getTargets');
+    return targetInfos.find((t) => t.targetId === ctx.targetId)?.url ?? ctx.url;
   }
 
   async function withPage(siteId, fn, { create = false } = {}) {
@@ -150,16 +164,30 @@ export function createCdpTransport(config, { connect: connectFn = connect } = {}
     'webchat.probe': ({ site }) =>
       withPage(site, async (ctx) => {
         const state = await run(ctx, pageProbe, [ctx.site.selectors]);
-        return { site, ready: Boolean(state?.ok), ...state };
+        return {
+          site,
+          ready: Boolean(state?.ok),
+          conversationId: conversationIdFrom(site, ctx.url),
+          ...state,
+        };
       }),
 
-    'webchat.submit': ({ site, prompt, newChat }) =>
+    'webchat.submit': ({ site, prompt, newChat, conversationId = null }) =>
       withPage(
         site,
         async (ctx) => {
           if (newChat) {
             await ctx.session.send('Page.navigate', { url: ctx.site.newChatUrl }, ctx.sessionId);
             await sleep(9000);
+          } else if (conversationId && conversationIdFrom(site, ctx.url) !== conversationId) {
+            // Resume the run's conversation. Without this a turn can land in
+            // whatever chat the tab happens to be showing, and the peer answers
+            // with no memory of the exchange it is meant to be continuing.
+            const url = resumeUrl(site, conversationId);
+            if (url) {
+              await ctx.session.send('Page.navigate', { url }, ctx.sessionId);
+              await sleep(9000);
+            }
           }
           const probe = await run(ctx, pageProbe, [ctx.site.selectors]);
           if (!probe?.ok) {
@@ -189,9 +217,14 @@ export function createCdpTransport(config, { connect: connectFn = connect } = {}
             const after = await run(fresh, pageProbe, [ctx.site.selectors]);
 
             if (after?.generating || after?.messages > 0) {
-              log.info('webchat_submit_survived_navigation', { site, messages: after.messages });
+              const landedOn = conversationIdFrom(site, await currentUrl(fresh));
+              log.info('webchat_submit_survived_navigation', {
+                site,
+                messages: after.messages,
+                conversationId: landedOn,
+              });
               // A fresh conversation, so every reply present is this turn's.
-              return { site, before: 0 };
+              return { site, before: 0, conversationId: landedOn };
             }
             throw fail('submit_failed', `${ctx.site.label}: page navigated and no turn started.`);
           }
@@ -200,7 +233,13 @@ export function createCdpTransport(config, { connect: connectFn = connect } = {}
           if (result.warning) {
             log.warn('webchat_submit_fallback', { site, warning: result.warning });
           }
-          return { site, before: result.before };
+          return {
+            site,
+            before: result.before,
+            // Often still null on a fresh chat — the id only exists once the
+            // send navigates the SPA, so the first poll usually reports it.
+            conversationId: conversationIdFrom(site, await currentUrl(ctx)),
+          };
         },
         { create: true },
       ),
@@ -208,6 +247,7 @@ export function createCdpTransport(config, { connect: connectFn = connect } = {}
     'webchat.poll': ({ site, before = 0 }) =>
       withPage(site, async (ctx) => ({
         site,
+        conversationId: conversationIdFrom(site, await currentUrl(ctx)),
         ...(await run(ctx, pagePoll, [ctx.site.selectors, before])),
       })),
 

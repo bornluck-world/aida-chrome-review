@@ -42,42 +42,69 @@ export function createRelayTransport(config, { bridge }) {
     return viaFor(siteId) === VIA.CDP ? cdp : bridge;
   }
 
+  /**
+   * Which browser serves this site, for extension-routed peers.
+   *
+   * This is what makes `9222 -> aida -> 9223` work with the extension on both
+   * ends: two extensions are connected, and each peer names the one it lives
+   * in. Without it the bridge can only broadcast, and both browsers would send
+   * every prompt.
+   */
+  function instanceFor(siteId) {
+    return siteConfig[siteId]?.instance ?? relay.instance;
+  }
+
   return {
     kind: 'routed',
     viaFor,
+    instanceFor,
     get connected() {
       return bridge.connected || true;
     },
 
     async call(method, params = {}, options) {
-      // Fan-out call: ask each backend only about the sites it owns, so one
-      // dead browser cannot blank out the sites the other one serves.
+      // Fan-out call: ask each *owner* only about the sites it owns, so one
+      // dead browser cannot blank out the sites another one serves.
+      //
+      // An owner is a (backend, instance) pair, not just a backend — two peers
+      // can both be extension-routed while living in different browsers, which
+      // is the whole point of extension mode on 9222 and 9223.
       if (method === 'webchat.sites') {
-        const owners = new Map();
-        for (const [id, backend] of siteIdsFrom(cdp, bridge, viaFor)) owners.set(id, backend);
+        const owners = new Map(); // siteId → {backend, instance, key}
+        for (const id of cdp.siteIds()) {
+          const via = viaFor(id);
+          const backend = via === VIA.CDP ? cdp : bridge;
+          const instance = via === VIA.CDP ? null : instanceFor(id);
+          owners.set(id, { backend, instance, key: `${via}|${instance ?? ''}` });
+        }
+
+        const groups = new Map(); // key → {backend, instance}
+        for (const o of owners.values()) if (!groups.has(o.key)) groups.set(o.key, o);
 
         const results = new Map();
-        for (const backend of new Set(owners.values())) {
+        for (const [key, { backend, instance }] of groups) {
           try {
-            for (const site of await backend.call('webchat.sites', {}, options)) {
-              if (owners.get(site.id) === backend) {
-                results.set(site.id, { ...site, via: viaFor(site.id) });
-              }
+            const sites = await backend.call('webchat.sites', {}, { ...options, instance });
+            for (const site of sites) {
+              if (owners.get(site.id)?.key !== key) continue;
+              results.set(site.id, { ...site, via: viaFor(site.id), instance: instance ?? undefined });
             }
           } catch (err) {
-            log.warn('webchat_sites_partial', { backend: backend.kind ?? 'extension', code: err.code });
+            log.warn('webchat_sites_partial', { backend: backend.kind ?? 'extension', instance, code: err.code });
           }
         }
-        // A backend that failed leaves its sites unreported. Say so explicitly
+
+        // An owner that failed leaves its sites unreported. Say so explicitly
         // rather than reporting granted:false — "the backend never answered"
         // and "the permission is denied" are different problems, and
         // conflating them sends you debugging the wrong one.
-        for (const id of owners.keys()) {
+        for (const [id, { instance }] of owners) {
           if (!results.has(id)) {
             results.set(id, {
               id,
               label: id,
               via: viaFor(id),
+              instance: instance ?? undefined,
               granted: false,
               tabOpen: false,
               backendUnavailable: true,
@@ -89,16 +116,9 @@ export function createRelayTransport(config, { bridge }) {
 
       const siteId = params.site;
       if (!siteId) throw Object.assign(new Error('site is required'), { code: 'invalid_request' });
-      return backendFor(siteId).call(method, params, options);
+      return backendFor(siteId).call(method, params, { ...options, instance: instanceFor(siteId) });
     },
   };
-}
-
-/** Every known site id, paired with the backend that owns it. */
-function siteIdsFrom(cdp, bridge, viaFor) {
-  // cdp knows the full adapter list from the shared site definitions.
-  const ids = cdp.siteIds();
-  return ids.map((id) => [id, viaFor(id) === VIA.CDP ? cdp : bridge]);
 }
 
 export { VIA };
