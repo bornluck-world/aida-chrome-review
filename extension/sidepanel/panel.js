@@ -788,6 +788,42 @@ el('chatBtn')?.addEventListener('click', () => setView('chat'));
 
 el('relayRefresh')?.addEventListener('click', refreshRelaySites);
 
+/**
+ * Ping-pong: send a token from one browser to the other and back.
+ *
+ * Answers "can these two browsers reach each other through AIDA" without any
+ * chat UI in the way. Every other control here fails for a dozen reasons at
+ * once; this one fails for exactly one.
+ */
+el('relayPing')?.addEventListener('click', async () => {
+  const button = el('relayPing');
+  const out = el('relayPingResult');
+  button.disabled = true;
+  out.hidden = false;
+  out.dataset.state = 'busy';
+  out.textContent = 'Pinging…';
+
+  try {
+    const r = await relayApi('/ping', 'POST', {});
+    out.dataset.state = r.ok ? 'ok' : 'bad';
+    const route = r.hops.map((hop) => `${hop.instance} ${hop.ms}ms`).join(' → ');
+    out.textContent = r.ok
+      ? `${r.from} → ${r.to} → back · ${route} · ${r.roundTripMs}ms round trip`
+      // Name what failed rather than just "failed" — a nonce that did not come
+      // back and a browser answering to the wrong name are different repairs.
+      : `Reached both, but the round trip is not trustworthy: ${
+          r.misrouted?.join('; ') ?? 'the test token did not come back intact'
+        }`;
+  } catch (err) {
+    out.dataset.state = 'bad';
+    out.textContent = err.code === 'need_two_browsers'
+      ? 'Needs two browsers connected. Only one extension is attached right now.'
+      : `Ping failed: ${err.message}`;
+  } finally {
+    button.disabled = false;
+  }
+});
+
 el('relayLauncher')?.addEventListener('submit', async (event) => {
   event.preventDefault();
   const opener = currentRelaySite();

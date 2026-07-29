@@ -11,6 +11,20 @@ import * as webchat from './webchat.js';
  */
 
 const METHODS = {
+  /**
+   * Liveness echo, used by the panel's ping-pong check.
+   *
+   * Deliberately touches no page: no injection, no permission, no site
+   * adapter. That is the whole point — when a relay turn fails, the first
+   * question is whether the browser leg works at all, and every other bridge
+   * method conflates that with whether a chat UI is cooperating. This one
+   * answers only "this browser is attached, addressable by name, and can
+   * carry a payload back".
+   */
+  ping: async ({ nonce = null, from = null } = {}) => {
+    const { instance } = await getSettings();
+    return { instance, nonce, from, at: Date.now(), tabs: (await listTabs()).length };
+  },
   'page.content': async () => {
     const tab = await activeTab();
     assertScriptable(tab);

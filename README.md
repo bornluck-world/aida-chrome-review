@@ -189,7 +189,20 @@ curl -X POST http://127.0.0.1:8787/relay \
   -d '{"peers":["chatgpt","claude"],"goal":"Argue for and against unit tests."}'
 ```
 
-Check the adapters first — `GET /relay/sites` probes each one against its live page,
+When a run misbehaves, check the transport before the adapters. The panel's
+**Ping** button (`POST /relay/ping`) carries a token to one browser and that
+browser's reply to the other, touching no page and no chat UI:
+
+```
+main → claude → back · main 8ms → claude 7ms · 15ms round trip
+```
+
+It answers only "can these two browsers reach each other through AIDA", which
+is the question every other control conflates with five more. A pass also
+proves they are addressable as *distinct* peers — two independent pings would
+not, and that distinction is exactly what a relay depends on.
+
+Then check the adapters — `GET /relay/sites` probes each one against its live page,
 so selector rot is something you check rather than a stalled run you diagnose:
 
 ```

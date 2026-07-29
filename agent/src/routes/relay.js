@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { openStream } from '../sse.js';
 
@@ -96,6 +97,89 @@ export function relayRoutes(ctx) {
     );
 
     res.json({ sites: results });
+  });
+
+  /**
+   * Ping-pong between two attached browsers.
+   *
+   * Answers one question the rest of this surface cannot: **is the browser leg
+   * itself working?** `/relay/sites` probes chat-UI selectors, and a relay turn
+   * exercises the transport, both browsers, a site adapter, and a third-party
+   * model at once — so when a turn fails, the transport is guilty until proven
+   * innocent and proving it took manual poking every time.
+   *
+   * This is a genuine round trip rather than two independent pings: the nonce
+   * goes out to A, and what comes back is carried to B, which reports the hop
+   * it came from. That distinguishes "both browsers are attached" from "both
+   * browsers are attached *and* addressable as distinct peers" — the second is
+   * what a relay actually needs, and the bug that motivated addressing
+   * ([D15](../../../SUMMARIZE.md#d15)) looked fine under the first.
+   */
+  router.post('/relay/ping', async (req, res) => {
+    if (!guard(req, res)) return;
+
+    const attached = ctx.bridge.instances();
+    const from = typeof req.body?.from === 'string' ? req.body.from : attached[0];
+    const to = typeof req.body?.to === 'string' ? req.body.to : attached.find((name) => name !== from);
+
+    if (!from || !to || from === to) {
+      return res.status(409).json({
+        error: 'need_two_browsers',
+        detail: `Ping-pong needs two distinct browsers. Connected: ${attached.join(', ') || 'none'}.`,
+        attached,
+      });
+    }
+
+    const nonce = randomUUID().slice(0, 8);
+    const hops = [];
+    const startedAt = Date.now();
+
+    try {
+      for (const [instance, params] of [
+        [from, { nonce }],
+        // The second hop carries the first browser's own answer, so a pass
+        // means data actually crossed between them rather than each merely
+        // being reachable from here.
+        [to, { nonce, from }],
+      ]) {
+        const t0 = Date.now();
+        const reply = await ctx.bridge.call('ping', params, { instance, timeoutMs: 8_000 });
+        hops.push({
+          instance,
+          reportedAs: reply?.instance ?? null,
+          nonceEchoed: reply?.nonce === nonce,
+          from: reply?.from ?? null,
+          tabs: reply?.tabs ?? null,
+          ms: Date.now() - t0,
+        });
+      }
+    } catch (err) {
+      return res.status(503).json({
+        error: err.code ?? 'ping_failed',
+        detail: err.message,
+        hops,
+        nonce,
+      });
+    }
+
+    // A browser reporting a name other than the one it was addressed by means
+    // the routing table and the browsers disagree, which is exactly the state
+    // that sends a prompt to the wrong peer.
+    const misrouted = hops.filter((hop) => hop.reportedAs && hop.reportedAs !== hop.instance);
+    const ok = hops.length === 2
+      && hops.every((hop) => hop.nonceEchoed)
+      && hops[1].from === from
+      && misrouted.length === 0;
+
+    res.json({
+      ok,
+      nonce,
+      from,
+      to,
+      hops,
+      roundTripMs: Date.now() - startedAt,
+      ...(misrouted.length ? { misrouted: misrouted.map((h) => `${h.instance} reports as ${h.reportedAs}`) } : {}),
+    });
   });
 
   router.get('/relay/:id', (req, res) => {

@@ -61,10 +61,24 @@
           <span class="relay-caption">Turn <span id="relayTurnCount">0</span></span>
         </div>
         <span class="relay-state" id="relayState">idle</span>
+        <button
+          type="button"
+          class="icon-button"
+          id="relayPing"
+          title="Send a test message from one browser to the other and back"
+        >Ping</button>
         <button type="button" class="icon-button" id="relayRefresh" title="Re-probe adapters">Refresh</button>
       </div>
 
       <div class="relay-sites" id="relaySites"></div>
+
+      <!--
+        Ping-pong result. Separate from the site rows on purpose: those report
+        whether a chat UI is cooperating, this reports whether the browsers can
+        reach each other at all. Conflating them is what made a failed turn
+        ambiguous in the first place.
+      -->
+      <div class="relay-ping" id="relayPingResult" hidden></div>
 
       <form class="relay-launcher" id="relayLauncher">
         <div class="relay-launcher-head">

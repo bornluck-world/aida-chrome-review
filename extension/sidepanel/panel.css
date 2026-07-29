@@ -391,6 +391,27 @@ body.panel {
 .relay-site .dot { width: 7px; height: 7px; }
 .relay-site .who { color: var(--muted); font-size: 10.5px; }
 
+/*
+ * Ping-pong result. Carries its own colour rather than borrowing the site
+ * rows': a green here means the browsers can reach each other, which is a
+ * different claim from a site adapter being ready, and reading it as the same
+ * thing is the confusion this control exists to remove.
+ */
+.relay-ping {
+  margin: 0 14px 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--muted);
+  border-radius: 4px;
+  background: var(--field);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.relay-ping[data-state='ok'] { border-left-color: var(--ok); color: var(--ok); }
+.relay-ping[data-state='bad'] { border-left-color: var(--bad); color: var(--bad); }
+
 .relay-launcher {
   display: flex;
   flex-direction: column;
