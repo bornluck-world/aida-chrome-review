@@ -23,6 +23,8 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D15](#d15) | Bridge requests are addressed to a named browser, never broadcast | 2026-07-29 |
 | [D16](#d16) | Every relay turn resumes the peer's own conversation id | 2026-07-29 |
 | [D17](#d17) | Extension mode is the default for relay peers; CDP is the fallback | 2026-07-29 |
+| [D18](#d18) | `maxTurns: 0` means unlimited — the turn cap is opt-out | 2026-07-29 |
+| [D19](#d19) | Turn completion needs two signals, not a message count | 2026-07-29 |
 
 ---
 
@@ -228,3 +230,33 @@ Deriving from the URL rather than the DOM matters: both transports already know 
 **Why:** the extension is the surface the user actually has — side panel, approval UI, page context, and the relay controls all live there. Driving a browser over a debug port also means running that browser with `--remote-debugging-port`, which is a standing local attack surface for as long as it is open. D12's finding still holds (only CDP can reach a browser the extension isn't installed in), so CDP is not removed — it is the fallback rather than the default.
 
 **Consequence, and it is not free:** the extension path is subject to browser rules CDP is not. A background tab cannot take focus, so `execCommand('insertText')` writes nothing and the send control never renders — the transport now activates the tab within its window before typing. Expect more of this class: anything requiring focus, visibility, or user activation behaves differently through the extension, and CDP working is **not** evidence the extension leg works.
+
+## D18
+### `maxTurns: 0` means unlimited — the turn cap is opt-out
+
+**Chosen:** `maxTurns` accepts `0` for unlimited, or an integer from 1 to `MAX_TURNS` (2147483646). Anything else is rejected at run creation with `invalid_limits`. Default stays 12.
+
+**Rejected:** a hard ceiling with no escape, and accepting a large number as a proxy for "unlimited" — which silently becomes a different thing when someone later compares against it.
+
+**Why:** a supervised relay that the human is watching has a legitimate reason to run until *they* stop it, and forcing a made-up number leads to picking 9999 and pretending. Validating up front also means a bad value fails when the run is created rather than behaving strangely on turn one.
+
+**The cost, stated plainly:** `PLAN.md` §13.7 names the hard turn cap as the primary circuit breaker, and `0` removes it. What remains is:
+
+- **wall clock** (`maxWallMs`, 20 min default, not accruing while paused)
+- **repetition detection** — near-identical replies N turns apart
+- the per-turn timeout, which catches a stalled peer but not a productive infinite loop
+
+Two models agreeing politely forever is the *default* failure mode of this topology, not an edge case, and it is exactly the mode repetition detection is weakest against — agreeable paraphrase is not near-identical text. So `maxTurns: 0` should be treated as "I am watching this", not as a setting to leave on. It is deliberately not the default.
+
+## D19
+### Turn completion needs two signals, not a message count
+
+**Chosen:** `before` is a baseline of `{ count, text }` — the number of reply nodes *and* the last reply's text. A turn has started when the count grows **or** the last reply's text differs from the baseline.
+
+**Rejected:** the message count alone, which is what it was.
+
+**Why:** chat UIs virtualize their transcripts. **ChatGPT can reuse its final assistant node and replace the text inside it**, so a whole new response arrives with the count unchanged. The relay then waits for a reply that has, in fact, already been delivered, and the turn dies on the timeout minutes later with the answer sitting on screen.
+
+Text alone is not sufficient either — it is empty before the first render, and an unchanged count is genuinely correct while a reply streams into a *new* node. Neither signal is reliable on its own, which is why both are kept.
+
+**Consequence:** `before` is an object on the wire. `pagePoll` still accepts a bare number so an in-flight run started against the old shape does not break mid-flight, but nothing should emit one.

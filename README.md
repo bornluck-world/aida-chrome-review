@@ -53,12 +53,26 @@ Requests are addressed to a named browser, so two browsers both called
 ## CDP testing
 
 ```sh
-npm run chrome:debug                 # launch Chrome with a debug port + load the extension
+npm run chrome:debug                        # launch Chrome with a debug port (port 9222)
 npm run chrome:debug -- -Profile Isolated   # clean profile instead of a copy of yours
-npm run chrome:targets               # list targets (pages, extension service workers)
-npm run chrome:load-ext              # (re)load the extension into a running Chrome
-npm run chrome:verify -- chatgpt     # check a site adapter's selectors against the live DOM
+npm run chrome:claude                       # second instance: port 9223, own slot, -NoKill
+npm run chrome:load-ext                     # load the extension — required, see below
+npm run chrome:targets                      # list targets (pages, extension service workers)
+npm run chrome:verify -- chatgpt            # check an adapter's selectors against the live DOM
+npm run chrome:verify-turn                  # drive one full turn end to end
+npm run chrome:test-transport               # exercise the relay transport directly
+npm run chrome:inspect                      # dump a page's DOM around the adapter selectors
 ```
+
+**`chrome:debug` does not load the extension** — `--load-extension` is silently
+ignored on Chrome 150, so the launcher no longer passes it. Run
+`chrome:load-ext` after launching, every time, including after a browser
+restart: `Extensions.loadUnpacked` does not persist.
+
+Then clear Chrome's **"Keep / Remove" review prompt** on `chrome://extensions`.
+A freshly side-loaded unpacked extension is flagged, and **the service worker
+will not start until it is cleared** — with no symptom other than every
+extension call hanging. Full setup sequence in [PLAN.md §15](PLAN.md).
 
 ### Relay transports
 
@@ -208,10 +222,24 @@ starting a new one.
 ChatGPT never leaves `https://chatgpt.com/`, so there is nothing to pin — that
 is a supported state, reported as absent rather than papered over.
 
+### Turn limits
+
+`limits.maxTurns` defaults to 12. **`0` means unlimited**; anything else must be
+an integer from 1 to 2147483646, and a bad value is rejected at run creation
+with `invalid_limits` rather than behaving oddly on turn one.
+
+Unlimited is a **supervised-only** setting. The turn cap is the primary circuit
+breaker — with it off, the remaining backstops are the wall clock and
+repetition detection, and repetition detection is weakest against exactly the
+failure this topology produces: two models agreeing politely and at length,
+forever. Neither peer can see the loop, and both will report progress
+throughout.
+
 ### Controls
 
 Available on `/relay/:id/*` and in the side panel (**Relay** in the header),
-which also shows peer status and the running transcript.
+which also **starts** runs — pick the opener, the partner, a goal, and a turn
+limit — and shows peer status plus the running transcript.
 
 Three of them, and **pause is not an interrupt**:
 
@@ -239,6 +267,24 @@ top of those, not the safety net.
 
 Turns are also spaced out (`turnGapMs`, 2.5s). Machine-cadence traffic against two
 consumer chat UIs is exactly what abuse detection looks for.
+
+### Knowing when a turn is done
+
+Harder than it looks, and the source of most relay failures so far. A turn is
+complete when the site's stop control is gone **and** the reply text has held
+still for a quiet window **and** it is non-empty. Each clause is there because
+its absence produced a real failure:
+
+- no stop control alone → a mid-stream pause reads as completion, and the peer
+  receives half an answer as if it were final
+- no quiet window → same
+- no non-empty check → a reply node that exists but has not rendered settles
+  instantly, and the peer is handed `""` as its next prompt
+
+Detecting the turn has *started* needs two signals rather than a message count,
+because **chat UIs virtualize and reuse nodes**: ChatGPT can replace the text
+inside its existing final reply node, so a whole new response arrives with the
+count unchanged. The baseline is `{ count, text }` and either changing counts.
 
 ## Tests
 

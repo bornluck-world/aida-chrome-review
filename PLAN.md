@@ -20,7 +20,7 @@ Last verified: **2026-07-29**, live against two signed-in Chrome instances.
 | Phase 5 (delegation) | ⛔ blocked — no `codex` CLI installed |
 | Phase 6 (orchestration) | ⛔ blocked — Desktop-vs-Claude-Code decision (§10.1) |
 | Phase 7 / D4 relay | 🟡 works end to end; D1 and D3 blocked on no `claude` CLI |
-| Tests | 105 passing as of `78dc4c2`; **not re-run since** — see §14.2 Phase 7 |
+| Tests | last full green run was 105 at `78dc4c2`. `relay.test.js` gained cases since (`e621ec5`, `c1715d3`); the suite has **not been re-run against the addressed-bridge changes** — see §14.2 Phase 7 |
 
 **What works right now**, verified live rather than inferred:
 
@@ -35,7 +35,7 @@ gemini    cdp        9223     unverified adapter
 deepseek  cdp        9223     unverified adapter
 ```
 
-A 4-turn run alternates correctly, Claude's conversation id is pinned from turn 2 and held, and pause/resume/stop/end work from the side panel.
+A 4-turn run alternates correctly, Claude's conversation id is pinned from turn 2 and held, and runs can be started and controlled from the side panel (pause verified live: `running → pausing`, in-flight turn finishes).
 
 **The one visible defect in output:** Claude's turns lead with its thinking summary instead of the answer (§10.6). Everything else below is unbuilt rather than broken.
 
@@ -205,7 +205,7 @@ Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` i
 | `POST` | `/exec/:id/kill` | stop a job |
 | `GET` | `/bridge/stream?instance=<name>` | extension ⇄ agent channel — SSE down, `POST /bridge/response` back. `instance` names the browser ([D15](SUMMARIZE.md#d15)) |
 | `ALL` | `/mcp` | Streamable HTTP MCP transport — 404 unless `mcp.enabled` (§12.1) |
-| `POST` | `/relay` | start a two-peer relay run (§13.5); `conversations` seeds each peer's chat id ([D16](SUMMARIZE.md#d16)) |
+| `POST` | `/relay` | start a two-peer relay run (§13.5). `conversations` seeds each peer's chat id ([D16](SUMMARIZE.md#d16)); `limits.maxTurns: 0` means unlimited ([D18](SUMMARIZE.md#d18)) |
 | `GET` | `/relay/sites` | probe every site adapter against its live page |
 | `GET` | `/relay/:id/stream` | SSE: turns, progress, state changes; replays the transcript |
 | `POST` | `/relay/:id/{pause,resume,stop,end}` | the §13.7 controls — 404 unless `relay.enabled` |
@@ -632,7 +632,7 @@ After a stop the conversation sits in `paused`, not dead. The panel then offers 
 
 **Termination is the whole reason AIDA sits in the middle.** Neither agent can see the loop; each sees only its own turns and a peer that keeps agreeing. Forty turns of mutual agreement is the *default* failure mode, and both sides will report progress throughout. The circuit breaker belongs in the broker and nowhere else:
 
-- Hard turn cap (10–20), force-close with a summary
+- Hard turn cap (10–20), force-close with a summary — **`maxTurns: 0` disables it** ([D18](SUMMARIZE.md#d18)); that is a supervised-only setting, because repetition detection is weakest against exactly the failure it leaves uncovered
 - Wall-clock and cost ceilings, independent of turn count — wall-clock must not accrue while paused
 - Progress check every N turns: are files/tests/decisions actually changing, or just the transcript?
 - Deadlock detection: both peers in `await_turn` with nothing pending
@@ -832,8 +832,11 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 - [x] Pacing (`turnGapMs`) + turn, wall-clock, and repetition caps
 - [x] **Addressed bridge** — several extensions attached at once, each named; requests target one ([D15](SUMMARIZE.md#d15))
 - [x] **Conversation resume** — each peer's chat id pinned per run and reopened on every turn ([D16](SUMMARIZE.md#d16))
-- [x] **Side-panel relay view** — peer status with the owning browser, transcript, pause/resume/stop/end
+- [x] **Side-panel relay view** — start a run (opener, partner, goal, turn limit) as well as control it: peer status with the owning browser, transcript, pause/resume/stop/end
 - [x] Trusted-ish clicking: full pointer sequence, since `.click()` does not submit on Claude
+- [x] **Unlimited turns** — `maxTurns: 0`, validated at run creation ([D18](SUMMARIZE.md#d18))
+- [x] **Two-signal turn start** — `before` is `{count, text}`, because ChatGPT reuses its final reply node ([D19](SUMMARIZE.md#d19))
+- [x] Tab selection prefers the **active** tab when a site has several open, rather than whichever `chrome.tabs.query` returned first
 
 *Verified live* — against real signed-in pages, with the shipped page functions ([D14](SUMMARIZE.md#d14))
 - [x] Full topology **in extension mode both ends**: `9222 ("main") → aida → 9223 ("claude")`, two profiles, two logins, baton both ways, 4 turns
@@ -855,7 +858,8 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 
 *Known weak points, not yet failures*
 
-- The **settle rule** (`stop` control gone + text stable + non-empty) is the load-bearing heuristic for "the turn is done", and it is heuristic. §10.6 is one way it is already wrong.
+- The **settle rule** (`stop` control gone + text stable + non-empty) is the load-bearing heuristic for "the turn is done", and it is heuristic. §10.6 is one way it is already wrong. It now has a second start signal ([D19](SUMMARIZE.md#d19)) but the *completion* half is still a quiet window.
+- **`maxTurns: 0` removes the primary circuit breaker.** Wall clock and repetition detection are what remain, and repetition detection is weakest against agreeable paraphrase — the actual failure mode ([D18](SUMMARIZE.md#d18)).
 - **Sites can rate-limit or wall a signed-out session** part-way through a run. Not currently distinguished from a stalled turn.
 - The relay's transcript is **in memory only** — an agent restart loses every run. Fine for a supervised session, not for anything unattended.
 
@@ -911,8 +915,15 @@ node agent/src/index.js          # prints a pairing code; note it
 npm run chrome:debug             # port 9222
 
 # 3. browser B — a second instance, its own profile slot
-npm run chrome:claude            # port 9223, slot "claude"
+npm run chrome:claude            # port 9223, slot "claude", -NoKill
 ```
+
+The launcher (`cdp/start-chrome-cdp.ps1`) takes `-ProfileName`, `-Port`, `-Url`, `-Slot`, `-NoKill`, `-NoExtension`. Two of those are load-bearing for a two-browser setup:
+
+- **`-Slot <name>`** gives the instance its own copy of the profile. Chrome refuses to start two instances sharing one `--user-data-dir`, so without it the second launch silently attaches to the first.
+- **`-NoKill`** stops the launcher killing every running Chrome before it starts. Without it, starting browser B kills browser A — **and every other Chrome window you have open**.
+
+`-Profile` also works as an abbreviation of `-ProfileName` (PowerShell prefix matching), which is what the `chrome:claude` script uses. The parameter is not called `$Profile` because that shadows a PowerShell built-in.
 
 Then, **per browser**, four things that are all easy to forget:
 
@@ -984,6 +995,7 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | Send control present and enabled; `.click()` returns fine; nothing happens | The button binds **pointer events**, which `.click()` never emits. Dispatch the full pointer sequence. | `extension/lib/sites/index.js` |
 | Peer receives the same prompt twice and says so | A **retry on a non-idempotent call**. "Promise was collected" means the *answer* was lost, not that the send didn't happen — the SPA navigation is caused by the send. | `agent/src/relay/cdp-transport.js` |
 | Run dies with `invalid_prompt` on turn 2 | A turn **settled on empty text**: `last` starts `''`, so the first poll before anything renders opens the quiet window immediately | `agent/src/relay/relay.js` |
+| `turn_timeout` while the reply is visibly on screen | Chat UIs **virtualize and reuse nodes** — ChatGPT can replace the text inside its existing final reply node, so the message *count* never changes. Counting alone cannot see the turn ([D19](SUMMARIZE.md#d19)). | `extension/lib/sites/index.js` |
 | Both browsers send the same prompt | `bridge.call` **broadcast** to every attached client — [D15](SUMMARIZE.md#d15) | `agent/src/mcp/bridge.js` |
 | Relayed turn is a reasoning summary, not the answer | §10.6 — **still open** | `extension/lib/sites/index.js` |
 | Bridge never reconnects after the agent restarts | The reconnect loop lives in the MV3 worker that died; only a `chrome.alarms` wake revives it | `extension/background.js` |
