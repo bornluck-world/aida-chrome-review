@@ -86,10 +86,16 @@ is the default**, one named browser per peer:
 ```
 
 ```
-9222 (extension "main")  ──┐
-                           ├── AIDA agent ── relay baton
-9223 (extension "claude") ─┘
+9222 (extension "main")  ──┐          chatgpt ─┐
+                           ├── AIDA ──         ├── relay baton
+9223 (extension "claude") ─┘          gemini  ─┘
 ```
+
+**Two browsers are not a requirement.** Peers may share one instance — a
+`chatgpt → gemini` relay runs entirely inside 9222, because turns are
+sequential and the tab activation each turn needs simply alternates. Reach for
+a second browser when you need two *sessions* kept apart: a second login, or
+the same site signed in twice.
 
 | `via` | Reaches | Notes |
 | --- | --- | --- |
@@ -207,10 +213,15 @@ so selector rot is something you check rather than a stalled run you diagnose:
 
 ```
 chatgpt   extension  main     READY
+gemini    extension  main     READY
 claude    extension  claude   READY
-gemini    cdp        9223     NOT: no_tab
 deepseek  cdp        9223     NOT: no_tab
 ```
+
+READY is necessary, not sufficient: it means the composer was found, not that
+the *reply* selector returns the reply. Gemini probed READY while its `message`
+selector would have relayed Gemini's own "Gemini said" accessibility label to
+the peer. Only a live turn settles that.
 
 Each failure has its own reason rather than one collapsed "not ready" —
 `extension_not_connected:<name>`, `permission_not_granted`, `no_tab`,

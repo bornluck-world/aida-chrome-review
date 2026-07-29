@@ -114,16 +114,37 @@ export const SITES = {
     urlPattern: '^https://gemini\\.google\\.com/',
     newChatUrl: 'https://gemini.google.com/app',
     permission: 'https://gemini.google.com/*',
-    // Unverified, like the rest of this adapter.
+    // Verified live, signed out: the SPA navigates from /app to
+    // /app/<hex> on the first send, so resume works here even without an
+    // account — unlike ChatGPT, which stays on the root when signed out.
     conversation: {
       pattern: '^https://gemini\\.google\\.com/app/([0-9a-zA-Z]+)',
       urlTemplate: 'https://gemini.google.com/app/{id}',
     },
+    // All four verified live against gemini.google.com (signed out, 3.5
+    // Flash-Lite): typed a prompt, clicked send, read the reply back.
     selectors: {
+      // The real composer is `rich-textarea > .ql-editor` (Quill).
       composer: 'rich-textarea div[contenteditable="true"], .ql-editor[contenteditable="true"], div[contenteditable="true"]',
+      // Like ChatGPT's, this does not exist until the composer has text —
+      // an empty-composer probe reports a false negative. Verified to appear
+      // as aria-label="Send message" once something is typed.
       send: 'button[aria-label*="Send" i], button.send-button',
+      // aria-label="Stop response", and unlike Claude's it really is mounted
+      // only while generating — present mid-reply, gone once it settles. So
+      // no separate `generating` selector is needed here.
       stop: 'button[aria-label*="Stop" i], button.stop-icon',
-      message: 'model-response, .model-response-text, message-content',
+      // Was `model-response, .model-response-text, message-content` — a union
+      // of three **nested** elements, so a single reply matched three times
+      // and the message count grew by three per turn. Worse, the outermost
+      // (`model-response`) carries a screen-reader label: its innerText reads
+      // "Gemini said\n\n<reply>", which is what would have been relayed to the
+      // peer. The same shape as Claude's "Claude responded:" trap.
+      //
+      // Scoped to the model response instead: one match per reply, no a11y
+      // label, and user turns (`user-query`, labelled "You said") cannot match
+      // even if `message-content` is later reused for them.
+      message: 'model-response message-content',
     },
   },
 

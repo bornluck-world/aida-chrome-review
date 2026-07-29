@@ -315,3 +315,18 @@ This is why the pause path looked correct for as long as it did — it is correc
 **Why:** the four have unrelated causes and the bare message sent you looking in the wrong place every time. The distinction that earned this: a **signed-out or throttled ChatGPT accepts the prompt, mounts an assistant node with a thinking placeholder, and never renders any text**. That is indistinguishable from a broken selector or an undelivered prompt if all you are told is that time ran out.
 
 **Consequence:** the message names the likely cause where one is knowable, e.g. *"the site opened a reply but produced no text — it accepted the prompt and stalled (a throttled or signed-out session looks exactly like this)"*.
+
+## D25
+### A union of nested selectors is not a "message", and the outermost one talks
+
+**Chosen:** Gemini's `message` is `model-response message-content` — one element, scoped to a model turn.
+
+**Rejected:** `model-response, .model-response-text, message-content`, which is what the unverified adapter guessed.
+
+**Why:** those three are **nested**, not alternatives. One reply matched all three, so the message count grew by three per turn and "the last match" meant "the innermost element", which is a property of the markup rather than a decision. It happened to yield the right text, which is the worst kind of working.
+
+The outermost was also actively wrong: `model-response` innerText reads **"Gemini said\n\n<reply>"** — a screen-reader label that would have been relayed to the peer verbatim. Gemini labels user turns the same way (`user-query`, "You said"). This is the third site where the accessible name and the reply share an element, after Claude's `[data-is-streaming]` ("Claude responded:") and its collapsed thinking control.
+
+**Consequence:** a comma in a `message` selector deserves suspicion — it reads as "any of these" but behaves as "all of these, in document order". Prefer one element scoped by an ancestor. Verified live signed out: the adapter's `composer`, `send`, `stop` and `conversation` pattern were all already correct, so the guessed adapter was one selector away from working and nobody could have known which.
+
+**Also learned:** Gemini gets a conversation id signed out (`/app/<hex>` after the first send), so resume works there — unlike ChatGPT, which stays on the root. "Signed out" does not imply "no resume"; it has to be checked per site.

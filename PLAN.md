@@ -30,16 +30,18 @@ Last verified: **2026-07-29**, live against two signed-in Chrome instances.
 9223 (extension "claude") ─┘
 
 chatgpt   extension  main     READY      (signed out — no conversation id)
+gemini    extension  main     READY      (signed out — conversation *is* pinned)
 claude    extension  claude   READY      (signed in  — conversation pinned)
-gemini    cdp        9223     unverified adapter
-deepseek  cdp        9223     unverified adapter
+deepseek  cdp        9223     unverified adapter, no tab open
 ```
 
-A 4-turn run alternates correctly, Claude's conversation id is pinned from turn 2 and held, and runs can be started and controlled from the side panel (pause verified live: `running → pausing`, in-flight turn finishes).
+**A full 4-turn `chatgpt → gemini` run completes clean in ~40s**, both peers in the *same* browser. That is the first end-to-end pass: correct alternation, Gemini's conversation pinned from turn 2 and held, no timeouts. Runs can be started and controlled from the side panel (pause verified live: `running → pausing`, in-flight turn finishes), and **Ping** checks the browser transport on its own.
 
-**Output is now clean on the Claude leg.** §10.6 (thinking summary relayed instead of the answer) is fixed — [D23](SUMMARIZE.md#d23). Everything below is unbuilt rather than broken.
+**Both peers may live in one browser.** Nothing special is required — turns are sequential, so the tab activation each turn needs simply alternates. A relay does not need two browsers; two browsers are for keeping two *sessions* of the same site, or two different logins, apart.
 
-**The current blocker is not code:** ChatGPT signed out answers for a while and then stalls permanently — it accepts the prompt, mounts a thinking placeholder, and never renders text ("You're using our basic model"). The ChatGPT leg needs a signed-in session before a full two-browser run can complete.
+**Output is clean on the Claude and Gemini legs.** §10.6 (thinking summary relayed instead of the answer) is fixed — [D23](SUMMARIZE.md#d23) — as is Gemini relaying its own "Gemini said" a11y label ([D25](SUMMARIZE.md#d25)).
+
+**The intermittent blocker is not code:** ChatGPT signed out answers for a while, then stalls permanently — it accepts the prompt, mounts a thinking placeholder, and never renders text ("You're using our basic model"). The quota resets after an hour or so and it works again. Sign in to make the leg dependable.
 
 ---
 
@@ -848,7 +850,9 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 - [x] Claude — all four selectors, driven end to end; conversation id pinned and held
 - [x] Pause from the side panel — `running → pausing`, in-flight turn finishes ([D13](SUMMARIZE.md#d13))
 - [~] ChatGPT — composer, send, injection, and `message` verified **signed out**; `stop` and conversation-id resume still need a *signed-in* session
-- [ ] Gemini, DeepSeek — **entirely unverified**, including their conversation-id patterns, which were written from guesswork
+- [x] Gemini — all four selectors driven end to end **signed out**, and its conversation id pins and holds (`/app/<hex>`). `message` was wrong and had to be rewritten ([D25](SUMMARIZE.md#d25)); the other three guesses were correct
+- [x] `chatgpt → gemini` in a **single browser**, 4 turns, ~40s, clean — two peers may share one instance
+- [ ] DeepSeek — **entirely unverified**, including its conversation-id pattern, which was written from guesswork
 
 *Remaining, in the order worth doing*
 
@@ -856,7 +860,7 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 2. **Add coverage for what live runs caught.** Each of these was a real failure with no test: a turn settling on empty text; a broadcast reaching two browsers; `instance_required` when several are attached; conversation id pinned and reused across turns.
 3. **Sign ChatGPT in and re-run the full two-browser relay.** This is the one thing blocking an end-to-end pass. Signed out, it stalls permanently once its quota is spent, so no `chatgpt → claude → chatgpt` run can finish. Signing in also unblocks the next item.
 4. **Verify ChatGPT signed in** — `stop` selector, and whether `/c/<id>` resume works. The adapter's conversation pattern is written but has never matched anything.
-5. **Verify or delete Gemini and DeepSeek.** They are guesses shaped like adapters. `GET /relay/sites` will tell you the selectors are wrong; only a live turn tells you they are right.
+5. **Verify or delete DeepSeek.** Still a guess shaped like an adapter. Gemini is now verified live ([D25](SUMMARIZE.md#d25)) and needed exactly one selector changed — `GET /relay/sites` reported it *ready* while the `message` selector would have relayed "Gemini said" to the peer, so the probe is not sufficient. Only a live turn tells you an adapter is right.
 6. **D3** `ask_chatgpt` MCP tool — adapters exist; blocked on the `claude` CLI.
 7. **D1** marker protocol + tolerant parser — blocked on the `claude` CLI.
 
@@ -966,8 +970,8 @@ curl -s -H "Authorization: Bearer $(cat ~/.aida/token)" \
     "enabled": true,
     "sites": {
       "chatgpt":  { "via": "extension", "instance": "main" },
+      "gemini":   { "via": "extension", "instance": "main" },
       "claude":   { "via": "extension", "instance": "claude" },
-      "gemini":   { "via": "cdp", "port": 9223 },
       "deepseek": { "via": "cdp", "port": 9223 }
     }
   }
@@ -975,6 +979,10 @@ curl -s -H "Authorization: Bearer $(cat ~/.aida/token)" \
 ```
 
 `via` defaults to `extension`; a site with a `port` and no `via` is assumed CDP. `instance` only matters for extension-routed peers.
+
+**Two peers may share an instance**, as `chatgpt` and `gemini` do above — that is a normal `chatgpt → gemini` relay inside one browser, and it works because turns are sequential. Separate instances are for keeping separate *logins* apart, not a requirement of the relay.
+
+Config is read at **startup only**. Editing this file does nothing until the agent restarts, which is easy to lose an hour to.
 
 ### 15.4 Sessions do not survive profile copying
 
@@ -1009,6 +1017,9 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | Relayed turn is a reasoning summary, not the answer | The summary and the answer are **two rows of one grid inside the same node**, so `innerText` concatenates them — no choice of *match* could fix it. Fixed by `sel.text` ([D23](SUMMARIZE.md#d23)). | `extension/lib/sites/index.js` |
 | Every Claude turn hits `turn_timeout` with a complete reply on screen | claude.ai keeps **"Stop response" mounted, visible and enabled while idle**, so `generating` derived from the stop control is pinned true and nothing can ever settle ([D22](SUMMARIZE.md#d22)). | `extension/lib/sites/index.js` |
 | A turn is relayed as the peer's *own earlier prompt*, and both sides carry on | `.font-claude-response` also matches **sidebar recent-chat titles** (inside an `<a>`, last in document order). A chat's title is usually its opening message, so the corruption reads as a plausible reply. | `extension/lib/sites/index.js` |
+| Relayed turn is prefixed "Gemini said" / "Claude responded:" | The **accessible name shares an element with the reply**. Screen-reader labels are invisible on screen and land in `innerText`. Three sites have done this; assume the next one does too. | `extension/lib/sites/index.js` |
+| Message count grows by more than one per turn | A `message` selector with a **comma over nested elements** — it reads "any of these" but matches all of them, and "last match" silently becomes "innermost" ([D25](SUMMARIZE.md#d25)). | `extension/lib/sites/index.js` |
+| Config edit appears to do nothing | `~/.aida/config.json` is read at **startup only**. Restart the agent. | `agent/src/config.js` |
 | Turn counter climbs with an **empty transcript** after using Stop then Resume | `stop()` parked the run in `PAUSED` while the turn was still polling, so `resume()` started a **second loop** over the same run; each cycle added another ([D20](SUMMARIZE.md#d20)). | `agent/src/relay/relay.js` |
 | After a pause/resume the peers are answering the **opening goal** again | The next prompt lived in a `loop()` local that reinitialised on restart ([D21](SUMMARIZE.md#d21)). Never errors — both peers just answer the older question. | `agent/src/relay/relay.js` |
 | `turn_timeout` on a peer that is signed out or throttled | The site **accepts the prompt, mounts a thinking placeholder, and never renders text**. ChatGPT signed out does this once the free quota is spent; the page says "You're using our basic model." | — |
