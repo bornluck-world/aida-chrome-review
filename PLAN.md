@@ -37,7 +37,9 @@ deepseek  cdp        9223     unverified adapter
 
 A 4-turn run alternates correctly, Claude's conversation id is pinned from turn 2 and held, and runs can be started and controlled from the side panel (pause verified live: `running → pausing`, in-flight turn finishes).
 
-**The one visible defect in output:** Claude's turns lead with its thinking summary instead of the answer (§10.6). Everything else below is unbuilt rather than broken.
+**Output is now clean on the Claude leg.** §10.6 (thinking summary relayed instead of the answer) is fixed — [D23](SUMMARIZE.md#d23). Everything below is unbuilt rather than broken.
+
+**The current blocker is not code:** ChatGPT signed out answers for a while and then stalls permanently — it accepts the prompt, mounts a thinking placeholder, and never renders text ("You're using our basic model"). The ChatGPT leg needs a signed-in session before a full two-browser run can complete.
 
 ---
 
@@ -568,7 +570,8 @@ Shared DOM hazards, all of which must surface as loop-stopping errors rather tha
 - Composers are React-controlled — `element.value = x` does nothing. Use the native setter with a dispatched `input` event, or `execCommand('insertText')`
 - **Inject into the MAIN world.** An isolated world shares the DOM but not the page's JS context, so none of the above reaches React at all — see Phase 7
 - **Controls that don't exist yet.** A send button is rendered *in response to* the composer having text, so it isn't there on the tick you finish typing. Poll for it; querying immediately silently falls through to a fallback that doesn't work
-- **A settled block is not necessarily the answer.** Reasoning summaries settle on their own and can share the reply's markup — §10.6
+- **A settled block is not necessarily the answer.** A reasoning summary can share the reply's *node*, not merely its markup, so picking a different match cannot help — extract the answer element itself ([D23](SUMMARIZE.md#d23))
+- **The stop control is not a generation signal.** A site may keep it mounted while idle, which pins "still generating" true forever ([D22](SUMMARIZE.md#d22))
 - Chrome discards background tabs; MV3 workers idle out. Transcript state belongs in the agent, not the worker
 
 **D2 is the robust alternative** to D1/D3 — real function calling through the existing `openai-compat` adapter, nothing to break on a UI update. The reasons to use the DOM path anyway are (a) an existing subscription versus API billing, and (b) web-only capabilities the API doesn't expose — deep research modes, connected apps, uploaded files. (b) is a real functional argument, not just a cost dodge.
@@ -850,7 +853,7 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 
 1. **Re-run `npm test`.** 105 passed at `78dc4c2`; several changes have landed since (addressed bridge, conversation resume, empty-text settle guard) and testing was deliberately deferred. Expect `mcp.test.js` and `transport-routing.test.js` to need updating — `bridge.attach` and `bridge.call` both changed shape.
 2. **Add coverage for what live runs caught.** Each of these was a real failure with no test: a turn settling on empty text; a broadcast reaching two browsers; `instance_required` when several are attached; conversation id pinned and reused across turns.
-3. **§10.6 thinking summaries** — the one visible defect in relayed output.
+3. **Sign ChatGPT in and re-run the full two-browser relay.** This is the one thing blocking an end-to-end pass. Signed out, it stalls permanently once its quota is spent, so no `chatgpt → claude → chatgpt` run can finish. Signing in also unblocks the next item.
 4. **Verify ChatGPT signed in** — `stop` selector, and whether `/c/<id>` resume works. The adapter's conversation pattern is written but has never matched anything.
 5. **Verify or delete Gemini and DeepSeek.** They are guesses shaped like adapters. `GET /relay/sites` will tell you the selectors are wrong; only a live turn tells you they are right.
 6. **D3** `ask_chatgpt` MCP tool — adapters exist; blocked on the `claude` CLI.
@@ -858,9 +861,11 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 
 *Known weak points, not yet failures*
 
-- The **settle rule** (`stop` control gone + text stable + non-empty) is the load-bearing heuristic for "the turn is done", and it is heuristic. §10.6 is one way it is already wrong. It now has a second start signal ([D19](SUMMARIZE.md#d19)) but the *completion* half is still a quiet window.
+- The **settle rule** (not generating + text stable + non-empty) is the load-bearing heuristic for "the turn is done", and it is heuristic. It now has a second start signal ([D19](SUMMARIZE.md#d19)) and a generation signal separate from the stop control ([D22](SUMMARIZE.md#d22)), but the *completion* half is still a quiet window.
+- **Two selectors are now scoped tightly enough to break loudly**: Claude's `message` requires a transcript row, and its `text` is used with no `innerText` fallback. Both were deliberate — a turn that times out beats one that relays sidebar text or a reasoning summary as if a model had said it — but both mean a Claude markup change stops the leg dead rather than degrading. `GET /relay/sites` does not probe either one.
 - **`maxTurns: 0` removes the primary circuit breaker.** Wall clock and repetition detection are what remain, and repetition detection is weakest against agreeable paraphrase — the actual failure mode ([D18](SUMMARIZE.md#d18)).
-- **Sites can rate-limit or wall a signed-out session** part-way through a run. Not currently distinguished from a stalled turn.
+- **Sites can rate-limit or wall a signed-out session** part-way through a run. `turn_timeout` now names the shape of the stall ([D24](SUMMARIZE.md#d24)) but nothing detects the wall itself or pauses the run when it appears.
+- **Stop and resume are only correct because a flag says so.** One loop per run is enforced by `run.looping`, not by the structure — the loop is still restartable from two entry points ([D20](SUMMARIZE.md#d20)).
 - The relay's transcript is **in memory only** — an agent restart loses every run. Fine for a supervised session, not for anything unattended.
 
 **The bug worth remembering: `chrome.scripting.executeScript` defaults to an *isolated world*.** It shares the DOM but not the page's JS context, so injected input mutated the DOM without React ever seeing it. The app's state never updated, the send control was never rendered, and `pageSubmit` fell through to its Enter fallback — which rich-text editors ignore, because a synthetic `KeyboardEvent` isn't trusted. Text appeared in the composer and **nothing was ever sent, while the call returned `ok: true`**. It surfaced a turn later as `turn_timeout`.
@@ -997,7 +1002,12 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | Run dies with `invalid_prompt` on turn 2 | A turn **settled on empty text**: `last` starts `''`, so the first poll before anything renders opens the quiet window immediately | `agent/src/relay/relay.js` |
 | `turn_timeout` while the reply is visibly on screen | Chat UIs **virtualize and reuse nodes** — ChatGPT can replace the text inside its existing final reply node, so the message *count* never changes. Counting alone cannot see the turn ([D19](SUMMARIZE.md#d19)). | `extension/lib/sites/index.js` |
 | Both browsers send the same prompt | `bridge.call` **broadcast** to every attached client — [D15](SUMMARIZE.md#d15) | `agent/src/mcp/bridge.js` |
-| Relayed turn is a reasoning summary, not the answer | §10.6 — **still open** | `extension/lib/sites/index.js` |
+| Relayed turn is a reasoning summary, not the answer | The summary and the answer are **two rows of one grid inside the same node**, so `innerText` concatenates them — no choice of *match* could fix it. Fixed by `sel.text` ([D23](SUMMARIZE.md#d23)). | `extension/lib/sites/index.js` |
+| Every Claude turn hits `turn_timeout` with a complete reply on screen | claude.ai keeps **"Stop response" mounted, visible and enabled while idle**, so `generating` derived from the stop control is pinned true and nothing can ever settle ([D22](SUMMARIZE.md#d22)). | `extension/lib/sites/index.js` |
+| A turn is relayed as the peer's *own earlier prompt*, and both sides carry on | `.font-claude-response` also matches **sidebar recent-chat titles** (inside an `<a>`, last in document order). A chat's title is usually its opening message, so the corruption reads as a plausible reply. | `extension/lib/sites/index.js` |
+| Turn counter climbs with an **empty transcript** after using Stop then Resume | `stop()` parked the run in `PAUSED` while the turn was still polling, so `resume()` started a **second loop** over the same run; each cycle added another ([D20](SUMMARIZE.md#d20)). | `agent/src/relay/relay.js` |
+| After a pause/resume the peers are answering the **opening goal** again | The next prompt lived in a `loop()` local that reinitialised on restart ([D21](SUMMARIZE.md#d21)). Never errors — both peers just answer the older question. | `agent/src/relay/relay.js` |
+| `turn_timeout` on a peer that is signed out or throttled | The site **accepts the prompt, mounts a thinking placeholder, and never renders text**. ChatGPT signed out does this once the free quota is spent; the page says "You're using our basic model." | — |
 | Bridge never reconnects after the agent restarts | The reconnect loop lives in the MV3 worker that died; only a `chrome.alarms` wake revives it | `extension/background.js` |
 | Renaming a browser has no effect | The name is sent when the stream *opens*, and `startBridge()` no-ops while one is running | `extension/lib/bridge.js` |
 

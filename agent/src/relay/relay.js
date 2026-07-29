@@ -83,9 +83,17 @@ export function createRelay({ bridge, config }) {
       peers,
       baton: opener ?? peers[0],
       goal,
+      // The prompt the next turn will send. It has to live on the run, not in
+      // a local: pause and stop both unwind the loop, and resume restarts it
+      // from the top. A local would reset to the goal every time, silently
+      // rewinding the exchange to its opening message.
+      pending: goal,
       limits: mergedLimits,
       state: RUN.RUNNING,
       turn: 0,
+      // One loop per run, and a stop that the in-flight turn can observe.
+      looping: false,
+      stopping: false,
       // site → conversation id, so every turn resumes the same chat.
       // Seeded from the request, which is what lets a run continue an
       // existing conversation rather than always opening a new one.
@@ -155,10 +163,30 @@ export function createRelay({ bridge, config }) {
     const deadline = Date.now() + run.limits.turnTimeoutMs;
     let quietSince = null;
     let last = '';
+    // What the polls actually saw, so a timeout can say why instead of only
+    // that it happened. These three states have completely different causes
+    // and the bare message sent you looking in the wrong place every time.
+    const seen = { polls: 0, started: false, generating: false, chars: 0 };
 
     for (;;) {
       if (Date.now() > deadline) {
-        throw Object.assign(new Error(`${site} did not finish within the turn timeout.`), {
+        const secs = Math.round(run.limits.turnTimeoutMs / 1000);
+        let why;
+        if (!seen.polls) {
+          why = 'no poll ever returned — the browser side is not answering';
+        } else if (!seen.started) {
+          why = 'the site never began a reply, so the prompt probably never landed';
+        } else if (seen.generating) {
+          why = `still generating after ${secs}s — raise turnTimeoutMs for long answers`;
+        } else if (!seen.chars) {
+          // Exactly the signed-out-ChatGPT stall: the message element mounts,
+          // shows a thinking placeholder, and no text ever arrives.
+          why = 'the site opened a reply but produced no text — it accepted the prompt and stalled '
+              + '(a throttled or signed-out session looks exactly like this)';
+        } else {
+          why = `the reply never settled (last saw ${seen.chars} chars)`;
+        }
+        throw Object.assign(new Error(`${site} did not finish within ${secs}s: ${why}.`), {
           code: 'turn_timeout',
         });
       }
@@ -167,11 +195,24 @@ export function createRelay({ bridge, config }) {
         // checkpoint is the turn boundary, not the token.
       }
 
+      // A stop is different: the peer's own stop control has been clicked, so
+      // whatever is on screen is a half-answer. Abandon the turn rather than
+      // settling on the truncated text and handing it to the partner as if it
+      // were a finished thought.
+      if (run.stopping) {
+        throw Object.assign(new Error(`${site} was stopped mid-turn.`), { code: 'stopped' });
+      }
+
       await sleep(run.limits.pollIntervalMs);
       const state = await bridge.call('webchat.poll', { site, before }, { timeoutMs: 20_000 });
       // On a fresh chat the id does not exist until the send navigates the
       // SPA, so the first poll is usually where it appears.
       noteConversation(run, site, state.conversationId);
+
+      seen.polls += 1;
+      seen.started ||= Boolean(state.started);
+      seen.generating = Boolean(state.generating);
+      seen.chars = Math.max(seen.chars, state.text?.length ?? 0);
 
       if (state.generating) {
         quietSince = null;
@@ -206,9 +247,18 @@ export function createRelay({ bridge, config }) {
   }
 
   async function loop(run) {
-    try {
-      let message = run.goal;
+    // Exactly one loop per run.
+    //
+    // `stop()` parks the run in PAUSED while the turn in flight is still
+    // polling, so a resume arriving before that turn unwinds would otherwise
+    // enter a second loop over the same run: two batons, a turn counter
+    // climbing without replies, and both peers asked at once. `pause()` never
+    // hits this — the loop observes PAUSING and exits itself — which is why
+    // the pause path looked correct while the stop path was not.
+    if (run.looping) return;
+    run.looping = true;
 
+    try {
       for (;;) {
         if (run.state === RUN.PAUSING) {
           run.state = RUN.PAUSED;
@@ -230,7 +280,7 @@ export function createRelay({ bridge, config }) {
         // A steer injected on resume becomes part of the next prompt, so the
         // human can correct course without either peer seeing the seam.
         if (run.steer) {
-          message = `${run.steer}\n\n${message}`;
+          run.pending = `${run.steer}\n\n${run.pending}`;
           record(run, { role: 'operator', site: null, text: run.steer, turn: run.turn });
           run.steer = null;
         }
@@ -239,7 +289,7 @@ export function createRelay({ bridge, config }) {
         run.turn += 1;
         emit(run, { type: 'turn_start', site, turn: run.turn });
 
-        const reply = await askPeer(run, site, message);
+        const reply = await askPeer(run, site, run.pending);
         record(run, { role: 'peer', site, text: reply, turn: run.turn });
 
         if (isRepetition(run, reply)) {
@@ -247,15 +297,27 @@ export function createRelay({ bridge, config }) {
         }
 
         run.baton = run.peers.find((p) => p !== site);
-        message = reply;
+        run.pending = reply;
 
         await sleep(run.limits.turnGapMs);
       }
     } catch (err) {
-      if (err?.code === 'stopped') return; // deliberate stop, already recorded
+      if (err?.code === 'stopped') {
+        // The turn was abandoned, so its prompt was never answered. Roll the
+        // counter back and leave `pending` alone: resume re-asks the same peer
+        // the same thing rather than passing a baton nobody earned.
+        run.turn = Math.max(0, run.turn - 1);
+        run.stopping = false;
+        run.state = RUN.PAUSED;
+        run.pausedAt = Date.now();
+        emit(run, { type: 'paused', turn: run.turn });
+        return;
+      }
       log.warn('relay_failed', { id: run.id, code: err?.code, message: err?.message });
       emit(run, { type: 'error', code: err?.code ?? 'relay_failed', message: err?.message });
       finish(run, RUN.FAILED, err?.code ?? 'relay_failed');
+    } finally {
+      run.looping = false;
     }
   }
 
@@ -286,6 +348,10 @@ export function createRelay({ bridge, config }) {
   function resume(id, { steer } = {}) {
     const run = runs.get(id);
     if (!run || run.state !== RUN.PAUSED) return false;
+    // A loop still unwinding owns this run. Starting another one here is the
+    // concurrency bug itself; 409 is the honest answer, and the next click
+    // works.
+    if (run.looping) return false;
     run.pausedMs += Date.now() - (run.pausedAt ?? Date.now());
     run.steer = steer || null;
     run.state = RUN.RUNNING;
@@ -299,12 +365,23 @@ export function createRelay({ bridge, config }) {
     const run = runs.get(id);
     if (!run || run.endedAt) return false;
     const site = run.baton;
+    // Tell the turn in flight to abandon itself, then click the peer's own
+    // stop control. The turn notices on its next poll.
+    run.stopping = true;
     run.state = RUN.PAUSED;
     try {
       await bridge.call('webchat.stop', { site }, { timeoutMs: 10_000 });
     } catch {
       // The peer may already have finished; stopping is best-effort.
     }
+
+    // Do not report the run stopped until the loop has actually unwound.
+    // Returning early is what let a quick resume start a second loop on top
+    // of a turn that was still polling.
+    const deadline = Date.now() + run.limits.pollIntervalMs * 4 + 2_000;
+    while (run.looping && Date.now() < deadline) await sleep(50);
+    run.stopping = false;
+
     emit(run, { type: 'stopped', site, reason });
     return true;
   }

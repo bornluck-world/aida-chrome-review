@@ -58,19 +58,52 @@ export const SITES = {
     selectors: {
       composer: 'div[contenteditable="true"].ProseMirror, div[contenteditable="true"]',
       send: 'button[aria-label*="Send" i]', // aria-label="Send message"
-      stop: 'button[aria-label*="Stop" i]', // observed mid-generation
-      // KNOWN ISSUE: with extended thinking enabled, Claude renders the
-      // thinking summary in a block that also carries .font-claude-response
-      // and sits in an identical message-row wrapper — so pagePoll's
-      // 'last match' can capture the summary instead of the answer. Observed
-      // live: a turn relayed as 'Acknowledged repetition and opted for
-      // straightforward response' (duplicated) rather than the reply.
-      // The settle rule (stop gone + text stable) is not sufficient here.
+      stop: 'button[aria-label*="Stop" i]', // aria-label="Stop response"
+      // The stop control is NOT a generation signal here: claude.ai keeps
+      // "Stop response" mounted, visible and enabled while idle, alongside a
+      // disabled "Send message". Deriving `generating` from it pinned it true
+      // forever, so no turn could ever settle and every Claude turn died at
+      // the turn timeout with a complete reply sitting on screen.
+      //
+      // `data-is-streaming` is the site's own answer to the same question and
+      // flips to "false" on completion — verified live against a finished
+      // reply. Using it *here* does not contradict the warning above: that one
+      // is about the message selector, where this node's innerText carries a
+      // "Claude responded:" label plus a duplicate of the reply. As a boolean
+      // it is exactly right; as text it is not.
+      generating: '[data-is-streaming="true"]',
+      // Extended thinking does NOT produce a separate message node, which is
+      // what this comment used to claim. The summary and the answer are two
+      // rows of one grid inside a single `.font-claude-response`, so no choice
+      // of 'which match' could ever have fixed it — innerText concatenates the
+      // summary (twice; the collapsed control repeats its own label) ahead of
+      // the reply. That is why turns relayed as 'Acknowledged repetition and
+      // opted for straightforward response'. `text` below is the actual fix.
+      //
       // `.font-claude-response` is the reply text itself. Do NOT fall back to
       // `[data-is-streaming]`: it is an ancestor, so it matches too, and its
       // innerText carries a "Claude responded:" screen-reader label plus a
       // duplicate of the reply — which is then what gets relayed to the peer.
-      message: '.font-claude-response',
+      //
+      // The class is NOT confined to the transcript: the sidebar's recent-chat
+      // cards render their conversation title with it too
+      // (`font-claude-response text-text-200 leading-tight`, wrapped in an
+      // `<a>`). Those cards come last in document order, so pagePoll's
+      // 'last match' returned a chat *title* instead of the reply — and since
+      // the title is usually the opening message, the relay quietly handed the
+      // peer back its own prompt and both sides carried on. Observed live: a
+      // turn relayed as 'Development Test'.
+      //
+      // So the match is scoped to a transcript row and excludes anything
+      // inside a link. If Claude renames the row wrapper this matches nothing
+      // and the turn times out — loud, and preferable to relaying sidebar text
+      // as if a model had said it.
+      message: '.group\\/message-row .font-claude-response:not(a .font-claude-response)',
+      // The answer body, excluding the extended-thinking summary that shares
+      // the message node. Verified live against a reply that had both: this
+      // returns the answer alone, where innerText returned summary+summary+
+      // answer.
+      text: '.standard-markdown',
     },
   },
 
@@ -159,7 +192,7 @@ export function pageProbe(sel) {
     ok: Boolean(composer),
     composer: Boolean(composer),
     send: Boolean(document.querySelector(sel.send)),
-    generating: Boolean(document.querySelector(sel.stop)),
+    generating: Boolean(document.querySelector(sel.generating ?? sel.stop)),
     messages: document.querySelectorAll(sel.message).length,
   };
 }
@@ -181,9 +214,21 @@ export async function pageSubmit(sel, prompt) {
   // reuse its final assistant node while replacing its text, leaving the
   // count unchanged even though a new response was generated. Preserve the
   // last reply's text as a second completion signal.
+  //
+  // Read it the same way pagePoll does — via `sel.text` when the site sets one
+  // — or the baseline and the poll measure different strings for the same
+  // message and every turn looks like it already changed.
+  const readReply = (el) => {
+    if (!el) return '';
+    if (!sel.text) return (el.innerText ?? '').trim();
+    return [...el.querySelectorAll(sel.text)]
+      .map((part) => (part.innerText ?? '').trim())
+      .filter(Boolean)
+      .join('\n\n');
+  };
   const before = {
     count: messages.length,
-    text: messages[messages.length - 1]?.innerText?.trim() ?? '',
+    text: readReply(messages[messages.length - 1]),
   };
   composer.focus();
 
@@ -287,9 +332,17 @@ export async function pageSubmit(sel, prompt) {
 /**
  * Read progress.
  *
- * "Done" is the stop control being gone **and** the text having settled —
+ * "Done" is the site no longer generating **and** the text having settled —
  * never text-stability alone, which fires during any mid-stream pause and
  * would hand back a truncated answer as if it were final.
+ *
+ * The generating signal is separate from `stop` because the two are not the
+ * same claim. `stop` answers "what do I click to interrupt this"; generating
+ * answers "is a reply still arriving". Sites are free to keep the stop control
+ * mounted while idle — Claude does — and reading existence of the button as
+ * generation then pins it true forever and every turn hits the turn timeout.
+ * Sites that do this set `generating` explicitly; the rest fall back to `stop`,
+ * which is right whenever the control is mounted only during generation.
  */
 export function pagePoll(sel, before) {
   const messages = document.querySelectorAll(sel.message);
@@ -297,10 +350,30 @@ export function pagePoll(sel, before) {
     ? { count: before, text: '' }
     : { count: before?.count ?? 0, text: before?.text ?? '' };
   const latest = messages[messages.length - 1] ?? null;
-  const text = latest ? (latest.innerText ?? '').trim() : '';
+  // A message node is not always just the reply. With extended thinking on,
+  // Claude renders the reasoning summary and the answer as two rows of one
+  // grid inside the same `.font-claude-response`, so innerText returns the
+  // summary (twice — the collapsed control repeats it) and only then the
+  // answer. Relaying that hands the partner Claude's reasoning as if it were
+  // the response.
+  //
+  // `sel.text` names the element holding the answer itself. When a site sets
+  // one it is used exclusively: falling back to innerText here would quietly
+  // reintroduce the summary the moment the selector stopped matching, and a
+  // turn that times out is easier to diagnose than one that relays the wrong
+  // half of the message.
+  const readReply = (el) => {
+    if (!el) return '';
+    if (!sel.text) return (el.innerText ?? '').trim();
+    return [...el.querySelectorAll(sel.text)]
+      .map((part) => (part.innerText ?? '').trim())
+      .filter(Boolean)
+      .join('\n\n');
+  };
+  const text = readReply(latest);
   const started = messages.length > baseline.count || (Boolean(text) && text !== baseline.text);
   return {
-    generating: Boolean(document.querySelector(sel.stop)),
+    generating: Boolean(document.querySelector(sel.generating ?? sel.stop)),
     started,
     text: started ? text : '',
   };

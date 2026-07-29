@@ -260,3 +260,58 @@ Two models agreeing politely forever is the *default* failure mode of this topol
 Text alone is not sufficient either — it is empty before the first render, and an unchanged count is genuinely correct while a reply streams into a *new* node. Neither signal is reliable on its own, which is why both are kept.
 
 **Consequence:** `before` is an object on the wire. `pagePoll` still accepts a bare number so an in-flight run started against the old shape does not break mid-flight, but nothing should emit one.
+
+## D20
+### Stop and pause unwind the loop differently, so only one of them was safe
+
+**Chosen:** one loop per run, enforced by a `looping` flag; `stop()` signals the in-flight turn to abandon itself and waits for it to unwind before reporting; an abandoned turn rolls its counter back.
+
+**Rejected:** letting `resume()` call `loop(run)` unconditionally, which is what it did.
+
+**Why:** the two controls unwind the loop by different routes and only one of them finishes the job. `pause()` sets `PAUSING` and the loop *itself* observes it, sets `PAUSED`, and returns — by the time the state says paused, the loop has exited, so restarting it is correct. `stop()` set `PAUSED` **directly**, while the turn in flight was still inside `askPeer`'s poll loop. A resume arriving then started a *second* loop over the same run: two batons, both peers asked at once, and the turn counter climbing without replies. Every further stop/resume added another loop.
+
+This is why the pause path looked correct for as long as it did — it is correct. The bug was reachable only through Stop, and only when a resume followed it.
+
+**Consequence:** `resume()` returns false (409) while a loop is still unwinding, rather than silently stacking. A stopped turn re-asks the same peer the same prompt on resume, because a turn interrupted mid-generation was never answered and its half-reply is not something to hand a partner.
+
+## D21
+### The next prompt belongs to the run, not to the loop
+
+**Chosen:** `run.pending` holds the prompt the next turn will send.
+
+**Rejected:** the local `let message = run.goal` inside `loop()`.
+
+**Why:** pause and stop both unwind the loop, and resume restarts it from the top — where the local reinitialised to the goal. Every resume therefore replayed the **opening message** instead of the partner's last reply, silently rewinding the exchange. It never errored, because both peers keep their own history server-side and simply answered the older question.
+
+**Consequence:** this was live for as long as pause/resume existed and was reported as working. It was verified only as far as "the run pauses and restarts" — nobody had read the prompt text on the far side. Behaviour that is *plausible when wrong* needs its content checked, not just its state machine.
+
+## D22
+### `stop` answers "what do I click", not "is it still generating"
+
+**Chosen:** an optional per-site `generating` selector, defaulting to `stop`. Claude uses `[data-is-streaming="true"]`.
+
+**Rejected:** `Boolean(querySelector(sel.stop))` everywhere, which is what it was.
+
+**Why:** the two are different claims, and claude.ai keeps its **"Stop response" button mounted, visible and enabled while idle**, next to a disabled "Send message". Deriving generation from the button's existence pinned `generating` true forever, so the settle rule could never fire and **every Claude turn died at the turn timeout with a complete reply on screen**. The default is still right for sites that mount the control only while generating.
+
+**Consequence:** a site can now say how to tell it is busy separately from how to interrupt it. `data-is-streaming` is used here as a boolean only — as *text* it carries a "Claude responded:" screen-reader label plus a duplicate of the reply, which is why the message selector still must not use it.
+
+## D23
+### The thinking summary shares the answer's node, so no choice of node could fix it
+
+**Chosen:** an optional per-site `text` selector naming the element that holds the reply itself. Claude uses `.standard-markdown`.
+
+**Rejected:** picking a different *match* — which is what the code comment assumed for months, and what could never have worked.
+
+**Why:** with extended thinking on, Claude renders the reasoning summary and the answer as **two rows of one grid inside a single `.font-claude-response`**. `innerText` returns the summary — twice, because the collapsed control repeats its own label — and only then the answer. Since both live in the same node, "capture the last match" and "capture a different match" are the same wrong text. Verified live on a reply that had both: 652 chars via `innerText`, 501 via `.standard-markdown`, and the 501 is the answer alone.
+
+**Consequence:** when a site sets `text`, it is used **exclusively** — no `innerText` fallback. A fallback would quietly reintroduce the summary the moment the selector stopped matching, and a turn that times out is easier to diagnose than one that relays the wrong half of a message. `pageSubmit` must read its baseline the same way, or the baseline and the poll measure different strings for the same message.
+
+## D24
+### A timeout should say which way it failed
+
+**Chosen:** `turn_timeout` carries the state the polls actually observed — never started, started but produced no text, still generating, or never settled.
+
+**Why:** the four have unrelated causes and the bare message sent you looking in the wrong place every time. The distinction that earned this: a **signed-out or throttled ChatGPT accepts the prompt, mounts an assistant node with a thinking placeholder, and never renders any text**. That is indistinguishable from a broken selector or an undelivered prompt if all you are told is that time ran out.
+
+**Consequence:** the message names the likely cause where one is knowable, e.g. *"the site opened a reply but produced no text — it accepted the prompt and stalled (a throttled or signed-out session looks exactly like this)"*.

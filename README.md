@@ -271,20 +271,50 @@ consumer chat UIs is exactly what abuse detection looks for.
 ### Knowing when a turn is done
 
 Harder than it looks, and the source of most relay failures so far. A turn is
-complete when the site's stop control is gone **and** the reply text has held
+complete when the site is no longer generating **and** the reply text has held
 still for a quiet window **and** it is non-empty. Each clause is there because
 its absence produced a real failure:
 
-- no stop control alone → a mid-stream pause reads as completion, and the peer
-  receives half an answer as if it were final
+- no generating check alone → a mid-stream pause reads as completion, and the
+  peer receives half an answer as if it were final
 - no quiet window → same
 - no non-empty check → a reply node that exists but has not rendered settles
   instantly, and the peer is handed `""` as its next prompt
+
+"No longer generating" is deliberately **not** "the stop button is gone".
+claude.ai keeps *Stop response* mounted, visible and enabled while idle, so
+reading the button's existence pins generation true forever and no turn can
+ever settle. Sites that behave this way set a `generating` selector of their
+own (`[data-is-streaming="true"]` for Claude); the rest fall back to the stop
+control, which is correct wherever it is mounted only during generation.
 
 Detecting the turn has *started* needs two signals rather than a message count,
 because **chat UIs virtualize and reuse nodes**: ChatGPT can replace the text
 inside its existing final reply node, so a whole new response arrives with the
 count unchanged. The baseline is `{ count, text }` and either changing counts.
+
+And reading the reply is not the same as reading the message node. With
+extended thinking on, Claude renders its reasoning summary and its answer as
+two rows of **one** grid inside a single message node, so `innerText` returns
+the summary — twice, since the collapsed control repeats its own label — ahead
+of the answer. Sites can name the element that holds the answer itself
+(`text: '.standard-markdown'`); where one is set it is used with no fallback,
+so a markup change times the turn out rather than quietly relaying the wrong
+half of the message.
+
+### Pause, stop, and resume
+
+Pause takes effect at the **turn boundary** — the turn in flight finishes.
+Stop interrupts the peer generating right now, and the interrupted turn is
+*discarded*, not relayed: its counter rolls back and resuming re-asks the same
+peer the same prompt, because a half-answer is not something to hand a partner.
+
+The two unwind the loop by different routes, and the difference used to matter
+a great deal. Pause is observed by the loop, which exits itself. Stop parks the
+run from the outside, so it now signals the in-flight turn to abandon itself and
+waits for it to unwind before reporting — without that wait, a quick resume
+started a *second* loop over the same run, and the turn counter climbed with
+nothing being recorded.
 
 ## Tests
 
