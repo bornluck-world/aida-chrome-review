@@ -112,6 +112,7 @@ const RELAY_SITES = [
   { id: 'claude', label: 'Claude', origin: 'https://claude.ai/*' },
   { id: 'gemini', label: 'Gemini', origin: 'https://gemini.google.com/*' },
   { id: 'deepseek', label: 'DeepSeek', origin: 'https://chat.deepseek.com/*' },
+  { id: 'kimi', label: 'Kimi', origin: 'https://www.kimi.com/*' },
 ];
 
 async function renderSites() {

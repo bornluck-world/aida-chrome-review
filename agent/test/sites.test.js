@@ -18,7 +18,7 @@ const sitesSource = readFileSync(join(root, 'extension', 'lib', 'sites', 'index.
 const manifest = JSON.parse(readFileSync(join(root, 'extension', 'manifest.json'), 'utf8'));
 const optionsSource = readFileSync(join(root, 'extension', 'options', 'options.js'), 'utf8');
 
-const EXPECTED = ['chatgpt', 'claude', 'gemini', 'deepseek'];
+const EXPECTED = ['chatgpt', 'claude', 'gemini', 'deepseek', 'kimi'];
 
 test('every expected site has an adapter', () => {
   for (const id of EXPECTED) {

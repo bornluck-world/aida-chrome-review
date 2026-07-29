@@ -70,8 +70,18 @@ for (const type of ['mousePressed', 'mouseReleased']) {
 }
 
 await new Promise((r) => setTimeout(r, 3000));
+// Ask the adapter which origin this site needs. This used to be a ternary
+// chain that fell through to DeepSeek's origin for any unrecognised id, so a
+// new site reported "granted" while checking a *different* site's permission.
+const { SITES } = await import('../extension/lib/sites/index.js');
+const origin = SITES[siteId]?.permission;
+if (!origin) {
+  console.log(`unknown site "${siteId}" — known: ${Object.keys(SITES).join(', ')}`);
+  process.exit(1);
+}
+
 const state = await ev(`(async () => {
-  const granted = await chrome.permissions.contains({ origins: [${JSON.stringify(`https://${siteId === 'chatgpt' ? 'chatgpt.com' : siteId === 'claude' ? 'claude.ai' : siteId === 'gemini' ? 'gemini.google.com' : 'chat.deepseek.com'}/*`)}] });
+  const granted = await chrome.permissions.contains({ origins: [${JSON.stringify(origin)}] });
   return JSON.stringify({ granted, msg: document.getElementById('site-msg')?.textContent ?? '' });
 })()`);
 

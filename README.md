@@ -214,9 +214,13 @@ so selector rot is something you check rather than a stalled run you diagnose:
 ```
 chatgpt   extension  main     READY
 gemini    extension  main     READY
+deepseek  extension  main     READY
+kimi      extension  main     NOT: permission_not_granted
 claude    extension  claude   READY
-deepseek  cdp        9223     NOT: no_tab
 ```
+
+The side panel shows the same list under its **Models** tab, which is where you
+check what AIDA can reach — before starting a run, or when not relaying at all.
 
 READY is necessary, not sufficient: it means the composer was found, not that
 the *reply* selector returns the reply. Gemini probed READY while its `message`

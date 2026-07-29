@@ -29,10 +29,11 @@ Last verified: **2026-07-29**, live against two signed-in Chrome instances.
                            ├── AIDA agent 127.0.0.1:8787 ── relay baton
 9223 (extension "claude") ─┘
 
-chatgpt   extension  main     READY      (signed out — no conversation id)
-gemini    extension  main     READY      (signed out — conversation *is* pinned)
+chatgpt   extension  main     READY      (signed out — no conversation id, quota-limited)
+gemini    extension  main     READY      (signed out — conversation pinned, quota-limited)
+deepseek  extension  main     READY      (signed in  — conversation pinned)
+kimi      extension  main     NOT        (permission_not_granted; also needs a login)
 claude    extension  claude   READY      (signed in  — conversation pinned)
-deepseek  cdp        9223     unverified adapter, no tab open
 ```
 
 **A full 4-turn `chatgpt → gemini` run completes clean in ~40s**, both peers in the *same* browser. That is the first end-to-end pass: correct alternation, Gemini's conversation pinned from turn 2 and held, no timeouts. Runs can be started and controlled from the side panel (pause verified live: `running → pausing`, in-flight turn finishes), and **Ping** checks the browser transport on its own.
@@ -852,7 +853,8 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 - [~] ChatGPT — composer, send, injection, and `message` verified **signed out**; `stop` and conversation-id resume still need a *signed-in* session
 - [x] Gemini — all four selectors driven end to end **signed out**, and its conversation id pins and holds (`/app/<hex>`). `message` was wrong and had to be rewritten ([D25](SUMMARIZE.md#d25)); the other three guesses were correct
 - [x] `chatgpt → gemini` in a **single browser**, 4 turns, ~40s, clean — two peers may share one instance
-- [ ] DeepSeek — **entirely unverified**, including its conversation-id pattern, which was written from guesswork
+- [~] DeepSeek — signed in; `composer`, `send`, `message` and the conversation pattern verified through a live relay turn. `send` and `message` both had to be rewritten ([D26](SUMMARIZE.md#d26)). **`stop` is unverified and suspected absent**, which would leave `generating` permanently false
+- [ ] Kimi — adapter added, `composer` and `send` verified *present*; everything else guessed. **Kimi refuses to send without an account** (clicking send opens a login dialog), so no reply, no `stop`, no `message` and no conversation id has ever been observed. Its host permission is also still ungranted — Chrome's native bubble needs a human click
 
 *Remaining, in the order worth doing*
 
@@ -971,8 +973,9 @@ curl -s -H "Authorization: Bearer $(cat ~/.aida/token)" \
     "sites": {
       "chatgpt":  { "via": "extension", "instance": "main" },
       "gemini":   { "via": "extension", "instance": "main" },
-      "claude":   { "via": "extension", "instance": "claude" },
-      "deepseek": { "via": "cdp", "port": 9223 }
+      "deepseek": { "via": "extension", "instance": "main" },
+      "kimi":     { "via": "extension", "instance": "main" },
+      "claude":   { "via": "extension", "instance": "claude" }
     }
   }
 }
@@ -1020,6 +1023,10 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | Relayed turn is prefixed "Gemini said" / "Claude responded:" | The **accessible name shares an element with the reply**. Screen-reader labels are invisible on screen and land in `innerText`. Three sites have done this; assume the next one does too. | `extension/lib/sites/index.js` |
 | Message count grows by more than one per turn | A `message` selector with a **comma over nested elements** — it reads "any of these" but matches all of them, and "last match" silently becomes "innermost" ([D25](SUMMARIZE.md#d25)). | `extension/lib/sites/index.js` |
 | Config edit appears to do nothing | `~/.aida/config.json` is read at **startup only**. Restart the agent. | `agent/src/config.js` |
+| A selector matches nothing, on every page, always | `[aria-disabled="false"]` when the site **omits the attribute entirely**. `[attr="false"]` means "explicitly says false", not "not disabled" — use `:not([attr="true"])` ([D26](SUMMARIZE.md#d26)). | `extension/lib/sites/index.js` |
+| A signed-out peer stalls part-way through a session | Two different shapes, both after the free quota runs out: **ChatGPT** mounts an empty reply with a thinking placeholder and *no* stop control; **Gemini** mounts an empty reply and leaves its stop control stuck *on* — so one reads as "produced no text" and the other as "still generating". [D24](SUMMARIZE.md#d24) names both. Quota resets in about an hour. | — |
+| A resumed chat accepts text but silently ignores every submit | Observed on a signed-out Gemini conversation after a few turns: composer types fine, send button present and enabled, real *and* synthetic clicks and Enter all do nothing. A fresh chat works immediately. Not an event-trust problem — a dead session. | — |
+| `grant-site.mjs` says granted, the probe says `permission_not_granted` | The helper used to map site ids to origins with a ternary chain that **fell through to DeepSeek's origin** for any unknown id, so a new site verified a different site's permission. Now reads `SITES[id].permission`. | `cdp/grant-site.mjs` |
 | Turn counter climbs with an **empty transcript** after using Stop then Resume | `stop()` parked the run in `PAUSED` while the turn was still polling, so `resume()` started a **second loop** over the same run; each cycle added another ([D20](SUMMARIZE.md#d20)). | `agent/src/relay/relay.js` |
 | After a pause/resume the peers are answering the **opening goal** again | The next prompt lived in a `loop()` local that reinitialised on restart ([D21](SUMMARIZE.md#d21)). Never errors — both peers just answer the older question. | `agent/src/relay/relay.js` |
 | `turn_timeout` on a peer that is signed out or throttled | The site **accepts the prompt, mounts a thinking placeholder, and never renders text**. ChatGPT signed out does this once the free quota is spent; the page says "You're using our basic model." | — |

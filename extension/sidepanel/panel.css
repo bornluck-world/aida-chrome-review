@@ -79,6 +79,7 @@ body.panel {
   gap: 14px;
 }
 .chat-panel,
+.models-panel,
 .provider-panel {
   display: flex;
   flex: 1;
@@ -86,6 +87,7 @@ body.panel {
   flex-direction: column;
 }
 .chat-panel[hidden],
+.models-panel[hidden],
 .provider-panel[hidden] { display: none; }
 
 .turn { display: flex; flex-direction: column; gap: 4px; }
@@ -347,6 +349,64 @@ body.panel {
   flex-direction: column;
 }
 .relay[hidden] { display: none; }
+
+/* ---------- Models tab ---------- */
+
+.models-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.models-head strong { font-size: 12px; }
+.models-head > div { display: flex; flex-direction: column; gap: 1px; margin-right: auto; }
+.models-caption { color: var(--muted); font-size: 10.5px; }
+
+/* READY is a weaker claim than it looks, so the caveat ships with the list. */
+.models-note {
+  margin: 0 14px 12px;
+  padding: 7px 9px;
+  border-left: 2px solid var(--line);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+/* Provider picker, collapsed inside Chat. */
+.provider-inline {
+  flex: none;
+  margin: 10px 14px 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--field);
+}
+.provider-inline > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  padding: 7px 10px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--muted);
+}
+.provider-inline > summary::-webkit-details-marker { display: none; }
+.provider-inline > summary:hover { color: var(--fg); }
+.provider-current {
+  margin-left: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.provider-inline[open] > summary { border-bottom: 1px solid var(--line); }
+.provider-inline .popover-body { padding: 8px 10px; }
 
 .relay-head {
   display: flex;

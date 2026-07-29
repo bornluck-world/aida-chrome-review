@@ -155,7 +155,8 @@ export const SITES = {
     urlPattern: '^https://chat\\.deepseek\\.com/',
     newChatUrl: 'https://chat.deepseek.com/',
     permission: 'https://chat.deepseek.com/*',
-    // Unverified, like the rest of this adapter.
+    // Verified live (signed in): the SPA navigates to /a/chat/s/<uuid> on the
+    // first send. The guessed pattern was right.
     conversation: {
       pattern: '^https://chat\\.deepseek\\.com/a/chat/s/([0-9a-zA-Z-]+)',
       urlTemplate: 'https://chat.deepseek.com/a/chat/s/{id}',
@@ -164,9 +165,61 @@ export const SITES = {
       composer: 'textarea#chat-input, textarea',
       // DeepSeek renders its controls as divs rather than buttons, so the
       // usual `button[...]` shapes find nothing here.
-      send: 'div[role="button"][aria-disabled="false"], button[type="submit"]',
+      //
+      // Was `div[role="button"][aria-disabled="false"]`, which never matched:
+      // these controls carry no `aria-disabled` attribute at all, so requiring
+      // the value "false" excludes every one of them. Verified live — this is
+      // the round filled button at the composer's right edge.
+      send: 'div[role="button"].ds-button--primary.ds-button--filled, button[type="submit"]',
+      // UNVERIFIED, and suspected absent. Sampled repeatedly during a live
+      // generation and found no control matching "stop" by aria-label or by
+      // class. If DeepSeek really has none, `generating` is permanently false
+      // here and completion rests on the text-settled + non-empty clauses
+      // alone — which is the weaker half of the rule and can accept a
+      // mid-stream pause as a finished answer. Worth revisiting with a long
+      // reply and a finer sampling interval.
       stop: 'div[role="button"][aria-label*="Stop" i], button[aria-label*="Stop" i]',
-      message: '.ds-markdown, [class*="ds-markdown"], [class*="markdown"]',
+      // Was `.ds-markdown, [class*="ds-markdown"], [class*="markdown"]` — the
+      // same union-of-nested-elements mistake as Gemini's ([D25]): a single
+      // reply matched `.ds-markdown` *and* its own `.ds-markdown-paragraph`
+      // children, so one reply counted as two. Scoped to a message instead:
+      // one match per reply, and user turns (plain hashed divs, no markdown
+      // class) cannot match.
+      //
+      // NOTE: DeepSeek virtualizes the transcript (`ds-virtual-list`), so the
+      // message count is a count of *rendered* nodes, not of the conversation.
+      // The `{count, text}` baseline ([D19](SUMMARIZE.md#d19)) is what makes
+      // that survivable.
+      message: '.ds-message .ds-markdown',
+    },
+  },
+
+  kimi: {
+    id: 'kimi',
+    label: 'Kimi',
+    origin: 'https://www.kimi.com',
+    urlPattern: '^https://(www\\.)?kimi\\.com/',
+    newChatUrl: 'https://www.kimi.com/',
+    permission: 'https://www.kimi.com/*',
+    // UNVERIFIED — guessed from the signed-out shell. Kimi refuses to send
+    // without an account, so no conversation id has ever been observed.
+    conversation: {
+      pattern: '^https://(?:www\\.)?kimi\\.com/chat/([0-9a-zA-Z-]+)',
+      urlTemplate: 'https://www.kimi.com/chat/{id}',
+    },
+    selectors: {
+      // Verified present live: a Lexical editor (`data-lexical-editor="true"`,
+      // role="textbox"), same family as ChatGPT's.
+      composer: 'div.chat-input-editor[contenteditable="true"], div[contenteditable="true"]',
+      // Verified present live. Kimi gives it no aria-label, no role and no
+      // testid — it is a bare div wrapping an SVG named "Send" — so the usual
+      // `button[aria-label*="Send"]` shape finds nothing.
+      send: '.send-button-container, button[aria-label*="Send" i]',
+      // UNVERIFIED: both require a signed-in session to ever render.
+      // Clicking send while signed out opens a "Log in to New Chat" dialog
+      // instead of sending, so no reply has ever been observed here.
+      stop: '[class*="stop"], button[aria-label*="Stop" i]',
+      message: '.segment-assistant, [class*="segment-assistant"]',
     },
   },
 };

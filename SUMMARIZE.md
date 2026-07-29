@@ -330,3 +330,29 @@ The outermost was also actively wrong: `model-response` innerText reads **"Gemin
 **Consequence:** a comma in a `message` selector deserves suspicion — it reads as "any of these" but behaves as "all of these, in document order". Prefer one element scoped by an ancestor. Verified live signed out: the adapter's `composer`, `send`, `stop` and `conversation` pattern were all already correct, so the guessed adapter was one selector away from working and nobody could have known which.
 
 **Also learned:** Gemini gets a conversation id signed out (`/app/<hex>` after the first send), so resume works there — unlike ChatGPT, which stays on the root. "Signed out" does not imply "no resume"; it has to be checked per site.
+
+## D26
+### An attribute selector cannot test a value the site never sets
+
+**Chosen:** DeepSeek's `send` is `div[role="button"].ds-button--primary.ds-button--filled`.
+
+**Rejected:** `div[role="button"][aria-disabled="false"]`, which was the guess.
+
+**Why:** DeepSeek's controls carry **no `aria-disabled` attribute at all**, so requiring the value `"false"` excludes every one of them — the selector matched nothing, on every page, always. `[attr="false"]` is not "not disabled"; it is "explicitly says false", and the two differ exactly when the site omits the attribute, which is the common case. `:not([aria-disabled="true"])` would have been the safe spelling.
+
+Its `message` selector repeated Gemini's mistake ([D25](#d25)) — `.ds-markdown, [class*="ds-markdown"], [class*="markdown"]` matched a reply *and* its own paragraph children, so one reply counted as two. Scoped to `.ds-message .ds-markdown`.
+
+**Consequence:** DeepSeek is verified end to end through the relay — a turn produced a correctly-extracted reply and pinned its conversation id, and the guessed `/a/chat/s/<uuid>` pattern was right. Its `stop` selector remains **unverified and suspected absent**: repeated sampling during a live generation found no control matching "stop" by aria-label or class. If it truly has none, `generating` is always false there and completion rests on the weaker text-settled clause alone.
+
+DeepSeek also virtualizes its transcript (`ds-virtual-list`), so the message count counts *rendered* nodes, not the conversation — which is what [D19](#d19)'s `{count, text}` baseline exists to survive.
+
+## D27
+### "What can AIDA reach" is a question you ask before starting a run
+
+**Chosen:** a third panel tab, **Models**, holding the web-chat adapter list; the provider picker folded into **Chat**; the Providers tab removed.
+
+**Rejected:** the site list as a strip inside the relay console, and providers behind their own tab.
+
+**Why:** the two were miscategorised in opposite directions. Adapter availability is not a *relay* concern — you ask it before deciding to start a run, and when not relaying at all — so burying it in the relay console meant opening a run to find out whether a peer was reachable. The provider picker is the reverse: it only ever affected chat turns, so its own tab put the setting one navigation away from the only thing it changes.
+
+**Consequence:** the probe is no longer polled. It injects into every matching tab, which is far too expensive for a timer; the relay view fetches it once for its peer dropdowns and Models refetches on entry or on demand. The Models tab also carries the caveat the probe cannot express: **READY means the composer was found, not that the site will answer** — a signed-out session can be READY and still refuse.

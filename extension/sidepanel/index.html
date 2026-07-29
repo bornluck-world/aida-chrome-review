@@ -18,23 +18,13 @@
       <nav class="workspace-tabs" aria-label="AIDA workspace">
         <button class="workspace-tab active" id="relayBtn" type="button" aria-selected="true">Relay</button>
         <button class="workspace-tab" id="chatBtn" type="button" aria-selected="false">Chat</button>
-        <button class="workspace-tab" id="providerBtn" type="button" aria-selected="false">Providers</button>
+        <button class="workspace-tab" id="modelsBtn" type="button" aria-selected="false">Models</button>
       </nav>
       <div class="bar-right">
         <button class="toolbar-button" id="openSidePanelBtn" title="Dock to Side Panel">Dock</button>
         <button class="toolbar-button" id="setup" title="Open setup">Setup</button>
       </div>
     </header>
-
-    <section class="provider-panel" id="providerModal" hidden>
-      <div class="popover-head">
-        <div>
-          <strong>Active provider</strong>
-          <span class="popover-caption">Applies to new chat turns.</span>
-        </div>
-      </div>
-      <div class="popover-body" id="providerList"></div>
-    </section>
 
     <div class="modal-popover" id="tabPickerModal" hidden>
       <div class="popover-head">
@@ -70,10 +60,8 @@
         <button type="button" class="icon-button" id="relayRefresh" title="Re-probe adapters">Refresh</button>
       </div>
 
-      <div class="relay-sites" id="relaySites"></div>
-
       <!--
-        Ping-pong result. Separate from the site rows on purpose: those report
+        Ping-pong result. Separate from the Models tab on purpose: that reports
         whether a chat UI is cooperating, this reports whether the browsers can
         reach each other at all. Conflating them is what made a failed turn
         ambiguous in the first place.
@@ -119,7 +107,41 @@
       <div class="relay-history" id="relayHistory"></div>
     </section>
 
+    <!--
+      Models: which AI models AIDA can currently reach, and how.
+      Deliberately its own tab rather than a strip inside the relay console —
+      it answers "what is available", which is a question you ask *before*
+      starting a run and also when not relaying at all.
+    -->
+    <section class="models-panel" id="modelsPanel" hidden>
+      <div class="models-head">
+        <div>
+          <strong>Web chat models</strong>
+          <span class="models-caption">Driven through their signed-in browser tabs. No API key is used.</span>
+        </div>
+        <button type="button" class="icon-button" id="modelsRefresh" title="Re-probe adapters">Refresh</button>
+      </div>
+      <div class="relay-sites" id="relaySites"></div>
+      <div class="models-note">
+        READY means the composer was found — not that the site will answer. A
+        signed-out session can be READY and still refuse to reply.
+      </div>
+    </section>
+
     <section class="chat-panel" id="chatPanel" hidden>
+      <!--
+        Provider picker, folded into Chat rather than living behind its own
+        tab. It only ever affected chat turns, so a separate tab put the
+        setting a navigation away from the thing it changes.
+      -->
+      <details class="provider-inline" id="providerInline">
+        <summary>
+          <span>Provider</span>
+          <span class="provider-current" id="providerCurrent">—</span>
+        </summary>
+        <div class="popover-body" id="providerList"></div>
+      </details>
+
       <main id="log" class="log" aria-live="polite">
         <div class="placeholder" id="empty">
           <strong>Ready for a task.</strong>

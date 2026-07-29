@@ -381,7 +381,13 @@ let defaultProvider = null;
 let localInstance = null;
 
 function renderProviderLabel() {
-  el('model').textContent = selectedProvider ?? defaultProvider ?? 'No provider';
+  const name = selectedProvider ?? defaultProvider ?? 'No provider';
+  el('model').textContent = name;
+  // The picker now lives inside Chat, collapsed, so the summary has to carry
+  // the current selection — otherwise choosing a provider gives no feedback
+  // without expanding the thing you just used.
+  const current = el('providerCurrent');
+  if (current) current.textContent = name;
 }
 
 function updateAttachmentUI() {
@@ -504,7 +510,9 @@ async function loadProviders() {
       selectedProvider = name;
       await setSettings({ selectedProvider });
       renderProviderLabel();
-      setView('chat');
+      // Collapse the picker instead of switching view: it is already inside
+      // Chat, so there is nowhere left to navigate to.
+      el('providerInline')?.removeAttribute('open');
     });
 
     label.append(chk, span);
@@ -761,30 +769,40 @@ async function setView(view) {
   activeView = view;
   el('relayPanel').hidden = view !== 'relay';
   el('chatPanel').hidden = view !== 'chat';
-  el('providerModal').hidden = view !== 'providers';
+  el('modelsPanel').hidden = view !== 'models';
 
   for (const [id, name] of [
     ['relayBtn', 'relay'],
     ['chatBtn', 'chat'],
-    ['providerBtn', 'providers'],
+    ['modelsBtn', 'models'],
   ]) {
     const selected = name === view;
     el(id).classList.toggle('active', selected);
     el(id).setAttribute('aria-selected', String(selected));
   }
 
+  // The relay run needs polling; the adapter probe does not. Site status is
+  // read once on entering Models and on demand, because probing injects into
+  // every matching tab and is far too expensive to run on a timer.
   if (view === 'relay') {
-    await Promise.all([refreshRelay(), refreshRelaySites()]);
+    await refreshRelay();
     startRelayPolling();
   } else {
     stopRelayPolling();
   }
 
-  if (view === 'providers') await loadProviders();
+  // The launcher's peer dropdowns are built from the probe results, so the
+  // relay view still needs them even though the list itself now lives under
+  // Models. Fetch once rather than on every switch.
+  if (view === 'relay' && !relaySites.length) await refreshRelaySites();
+  if (view === 'models') await Promise.all([refreshRelaySites(), loadProviders()]);
+  if (view === 'chat') await loadProviders();
 }
 
 el('relayBtn')?.addEventListener('click', () => setView('relay'));
 el('chatBtn')?.addEventListener('click', () => setView('chat'));
+el('modelsBtn')?.addEventListener('click', () => setView('models'));
+el('modelsRefresh')?.addEventListener('click', refreshRelaySites);
 
 el('relayRefresh')?.addEventListener('click', refreshRelaySites);
 
