@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRelay, RUN } from '../src/relay/relay.js';
+import { createRelay, MAX_TURNS, RUN } from '../src/relay/relay.js';
 
 const FAST = { pollIntervalMs: 5, quietMs: 10, turnGapMs: 5, turnTimeoutMs: 4000 };
 
@@ -106,6 +106,18 @@ test('a zero turn cap leaves turn count unbounded', async () => {
   const snapshot = relay.snapshot(relay.get(run.id));
   assert.ok(snapshot.turn > 0, 'zero must not terminate before the first turn');
   assert.notEqual(snapshot.stopReason, 'max_turns');
+  relay.end(run.id);
+});
+
+test('the maximum supported turn cap is accepted and larger values are rejected', () => {
+  const relay = createRelay({ bridge: fakeBridge(), config: {} });
+  const run = relay.start({ peers: ['a', 'b'], goal: 'x', limits: { ...FAST, maxTurns: MAX_TURNS } });
+
+  assert.equal(relay.snapshot(run).maxTurns, MAX_TURNS);
+  assert.throws(
+    () => relay.start({ peers: ['a', 'b'], goal: 'x', limits: { ...FAST, maxTurns: MAX_TURNS + 1 } }),
+    { code: 'invalid_limits' },
+  );
   relay.end(run.id);
 });
 

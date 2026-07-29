@@ -83,11 +83,11 @@
           </label>
           <label>
             Turns
-            <input id="relayTurns" type="number" min="0" max="12" value="6" inputmode="numeric" />
+            <input id="relayTurns" type="number" min="0" max="2147483646" value="6" inputmode="numeric" />
           </label>
           <button id="relayStart" type="submit">Start relay</button>
         </div>
-        <div class="relay-launcher-note">Sends through the signed-in browser tabs. No provider API key is used. Use 0 for unlimited turns.</div>
+        <div class="relay-launcher-note">Sends through the signed-in browser tabs. No provider API key is used. Use 0 for unlimited turns; maximum is 2,147,483,646.</div>
       </form>
 
       <div class="relay-controls">

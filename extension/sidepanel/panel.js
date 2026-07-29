@@ -579,6 +579,7 @@ let relaySites = [];
 let activeView = 'relay';
 let currentRelayRun = null;
 let selectedRelaySource = null;
+const MAX_RELAY_TURNS = 2_147_483_646;
 
 const relayApi = async (path = '', method = 'GET', body) => {
   const res = await send(MSG.RELAY, { path, method, body });
@@ -803,8 +804,8 @@ el('relayLauncher')?.addEventListener('submit', async (event) => {
     el('relayInput').focus();
     return;
   }
-  if (!Number.isInteger(maxTurns) || maxTurns < 0 || maxTurns > 12) {
-    el('relayHint').textContent = 'Turn limit must be 0 (unlimited) or between 1 and 12.';
+  if (!Number.isInteger(maxTurns) || maxTurns < 0 || maxTurns > MAX_RELAY_TURNS) {
+    el('relayHint').textContent = `Turn limit must be 0 (unlimited) or an integer from 1 to ${MAX_RELAY_TURNS}.`;
     return;
   }
 

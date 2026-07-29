@@ -29,6 +29,8 @@ export const RUN = {
   FAILED: 'failed',
 };
 
+export const MAX_TURNS = 2_147_483_646;
+
 const DEFAULTS = {
   maxTurns: 12,
   maxWallMs: 20 * 60_000,
@@ -70,12 +72,18 @@ export function createRelay({ bridge, config }) {
         code: 'invalid_peers',
       });
     }
+    const mergedLimits = { ...DEFAULTS, ...config?.relay, ...limits };
+    if (!Number.isInteger(mergedLimits.maxTurns) || mergedLimits.maxTurns < 0 || mergedLimits.maxTurns > MAX_TURNS) {
+      throw Object.assign(new Error(`maxTurns must be 0 (unlimited) or an integer from 1 to ${MAX_TURNS}`), {
+        code: 'invalid_limits',
+      });
+    }
     const run = {
       id: randomUUID(),
       peers,
       baton: opener ?? peers[0],
       goal,
-      limits: { ...DEFAULTS, ...config?.relay, ...limits },
+      limits: mergedLimits,
       state: RUN.RUNNING,
       turn: 0,
       // site → conversation id, so every turn resumes the same chat.
