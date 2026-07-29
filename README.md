@@ -52,6 +52,22 @@ Requests are addressed to a named browser, so two browsers both called
 
 ## CDP testing
 
+One command brings the whole stack up — agent on 8787 in its own **visible**
+window, Chrome with CDP, the extension loaded, a tab per site, and every host
+permission it can grant without a human:
+
+```powershell
+npm run start:aida                          # or: powershell -File cdp/start-aida.ps1
+npm run start:aida -- -Port 9223 -Slot claude -NoKill -NoAgent   # second browser
+```
+
+The agent window is visible on purpose: its log is the only place a stalled
+peer or a fallen-through submit shows up, and hiding it means finding out via a
+turn timeout minutes later. Re-running is safe — it reuses a live agent or CDP
+port, skips tabs that exist, and ends by printing the READY table.
+
+The individual steps, for when one of them fails:
+
 ```sh
 npm run chrome:debug                        # launch Chrome with a debug port (port 9222)
 npm run chrome:debug -- -Profile Isolated   # clean profile instead of a copy of yours

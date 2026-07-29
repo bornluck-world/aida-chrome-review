@@ -113,6 +113,8 @@ const RELAY_SITES = [
   { id: 'gemini', label: 'Gemini', origin: 'https://gemini.google.com/*' },
   { id: 'deepseek', label: 'DeepSeek', origin: 'https://chat.deepseek.com/*' },
   { id: 'kimi', label: 'Kimi', origin: 'https://www.kimi.com/*' },
+  { id: 'grok', label: 'Grok', origin: 'https://grok.com/*' },
+  { id: 'perplexity', label: 'Perplexity', origin: 'https://www.perplexity.ai/*' },
 ];
 
 async function renderSites() {

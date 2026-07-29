@@ -208,18 +208,77 @@ export const SITES = {
       urlTemplate: 'https://www.kimi.com/chat/{id}',
     },
     selectors: {
-      // Verified present live: a Lexical editor (`data-lexical-editor="true"`,
-      // role="textbox"), same family as ChatGPT's.
+      // A Lexical editor (`data-lexical-editor="true"`, role="textbox"), same
+      // family as ChatGPT's.
       composer: 'div.chat-input-editor[contenteditable="true"], div[contenteditable="true"]',
-      // Verified present live. Kimi gives it no aria-label, no role and no
-      // testid — it is a bare div wrapping an SVG named "Send" — so the usual
-      // `button[aria-label*="Send"]` shape finds nothing.
+      // Kimi gives it no aria-label, no role and no testid — it is a bare div
+      // wrapping an SVG named "Send" — so the usual `button[aria-label*="Send"]`
+      // shape finds nothing.
       send: '.send-button-container, button[aria-label*="Send" i]',
-      // UNVERIFIED: both require a signed-in session to ever render.
-      // Clicking send while signed out opens a "Log in to New Chat" dialog
-      // instead of sending, so no reply has ever been observed here.
+      // UNVERIFIED — no control matching "stop" has been observed yet.
       stop: '[class*="stop"], button[aria-label*="Stop" i]',
-      message: '.segment-assistant, [class*="segment-assistant"]',
+      message: '.segment-assistant',
+      // Kimi renders its reasoning inside the reply segment, exactly like
+      // Claude does: `.segment-assistant` innerText begins "Think\n<reasoning>"
+      // and only then the answer. The reasoning is a `.markdown` inside
+      // `.toolcall-content-text`; the answer is the `.markdown` that is not.
+      // Verified live: raw innerText started with the reasoning, this returns
+      // "Hello! How can I help you today?" alone.
+      text: '.markdown:not(.toolcall-content-text .markdown)',
+    },
+  },
+
+  grok: {
+    id: 'grok',
+    label: 'Grok',
+    origin: 'https://grok.com',
+    urlPattern: '^https://grok\\.com/',
+    newChatUrl: 'https://grok.com/',
+    permission: 'https://grok.com/*',
+    // Verified live (signed in): conversations are /c/<uuid>.
+    conversation: {
+      pattern: '^https://grok\\.com/c/([0-9a-fA-F-]+)',
+      urlTemplate: 'https://grok.com/c/{id}',
+    },
+    selectors: {
+      // TipTap/ProseMirror, placeholder "Ask Grok anything".
+      composer: 'div.tiptap.ProseMirror, div[contenteditable="true"]',
+      // **"Submit", not "Send".** Verified live after typing: the control is
+      // `data-testid="chat-submit"` with aria-label="Submit". A generic
+      // `aria-label*="Send"` guess would have matched nothing here — as it
+      // also would not on Perplexity.
+      send: 'button[data-testid="chat-submit"], button[aria-label="Submit" i]',
+      // UNVERIFIED — not yet observed mid-generation.
+      stop: 'button[data-testid="chat-stop"], button[aria-label*="Stop" i]',
+      // Grok is the only adapter here that labels its turns outright.
+      // Verified live: one match per reply, and user turns carry
+      // `data-testid="user-message"` so they cannot collide.
+      message: '[data-testid="assistant-message"]',
+    },
+  },
+
+  perplexity: {
+    id: 'perplexity',
+    label: 'Perplexity',
+    origin: 'https://www.perplexity.ai',
+    urlPattern: '^https://(www\\.)?perplexity\\.ai/',
+    newChatUrl: 'https://www.perplexity.ai/',
+    permission: 'https://www.perplexity.ai/*',
+    // Verified live (signed in): a thread is /search/<id>.
+    conversation: {
+      pattern: '^https://(?:www\\.)?perplexity\\.ai/search/([0-9a-zA-Z-]+)',
+      urlTemplate: 'https://www.perplexity.ai/search/{id}',
+    },
+    selectors: {
+      composer: 'div[contenteditable="true"][data-lexical-editor="true"], div[contenteditable="true"], textarea',
+      // "Submit" again, not "Send" — see Grok above.
+      send: 'button[aria-label="Submit" i]',
+      // UNVERIFIED — not yet observed mid-generation.
+      stop: 'button[aria-label*="Stop" i]',
+      // Verified live: one `.prose` per answer, and none of them sit inside a
+      // user turn. Perplexity renders the answer body and its citations
+      // separately, so this is the prose only.
+      message: '.prose',
     },
   },
 };
@@ -324,7 +383,19 @@ export async function pageSubmit(sel, prompt) {
     // Deprecated, but still the only call that emits the input events a
     // rich-text editor actually listens for.
     document.execCommand('insertText', false, prompt);
-    composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: prompt }));
+
+    // Only announce the input if execCommand did not already do it.
+    //
+    // execCommand emits its own input event, and an editor that acts on the
+    // synthetic one too inserts the prompt **twice**. Kimi's Lexical build
+    // does exactly that, and because the selection-replace above does not
+    // clear its model either, every turn appended to the last — observed live
+    // with the same prompt sitting in the composer three times over, never
+    // sent. Firing this unconditionally was the cause.
+    const afterExec = composer.innerText || composer.textContent || '';
+    if (!afterExec.includes(prompt.slice(0, 10))) {
+      composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: prompt }));
+    }
 
     // execCommand is not reliable on Claude's ProseMirror — verified: it
     // silently leaves the composer empty, so the send control never renders
@@ -352,6 +423,29 @@ export async function pageSubmit(sel, prompt) {
   // synthetic KeyboardEvent is not trusted. Net effect: nothing is ever sent.
   // So wait for the control to appear and become enabled.
   const deadline = Date.now() + 5000;
+  // Wait for the editor to actually hold the prompt before going near send.
+  //
+  // On most sites this is implicit: the send control does not exist until the
+  // composer has text, so polling for it waits for the editor by accident.
+  // **Kimi's send button is always mounted**, so the poll below finds it on
+  // the first tick and clicks it before Lexical has processed the insertion —
+  // Kimi then submits its own (empty) model and nothing is sent, with no
+  // error and no warning. Observed live: the prompt sat in the composer, the
+  // click reported success, and the turn died on the timeout.
+  const composerHas = () => {
+    const text = composer.value ?? composer.innerText ?? composer.textContent ?? '';
+    return text.includes(prompt.slice(0, 20));
+  };
+  while (Date.now() < deadline && !composerHas()) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  // The DOM having the text is not the same as the editor having it. Lexical
+  // and friends keep their own model and reconcile asynchronously, and it is
+  // the *model* that submit reads — which is why this cannot be waited on
+  // precisely from here. A short settle is the honest fix; the alternative is
+  // clicking into a race we cannot observe.
+  await new Promise((r) => setTimeout(r, 300));
+
   let send = null;
   while (Date.now() < deadline) {
     send = document.querySelector(sel.send);

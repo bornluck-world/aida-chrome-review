@@ -356,3 +356,29 @@ DeepSeek also virtualizes its transcript (`ds-virtual-list`), so the message cou
 **Why:** the two were miscategorised in opposite directions. Adapter availability is not a *relay* concern — you ask it before deciding to start a run, and when not relaying at all — so burying it in the relay console meant opening a run to find out whether a peer was reachable. The provider picker is the reverse: it only ever affected chat turns, so its own tab put the setting one navigation away from the only thing it changes.
 
 **Consequence:** the probe is no longer polled. It injects into every matching tab, which is far too expensive for a timer; the relay view fetches it once for its peer dropdowns and Models refetches on entry or on demand. The Models tab also carries the caveat the probe cannot express: **READY means the composer was found, not that the site will answer** — a signed-out session can be READY and still refuse.
+
+## D28
+### Two ways to type into a rich editor, and both were firing
+
+**Chosen:** `pageSubmit` dispatches its synthetic `input` event **only when `execCommand` did not already insert the text**, and waits for the editor to settle before clicking send.
+
+**Rejected:** dispatching the event unconditionally, and clicking send the instant the control is found.
+
+**Why:** `execCommand('insertText')` emits its own `input` event. An editor that also acts on the synthetic one inserts the prompt **twice** — and because the selection-replace does not clear Kimi's Lexical model either, every turn appended to the last. Observed live with the same prompt sitting in the composer three times over, never sent.
+
+The second half is subtler. On ChatGPT, Claude and Gemini the send control **does not exist until the composer has text**, so polling for it waits for the editor by accident. **Kimi's send button is always mounted**, so the poll found it on the first tick and clicked before Lexical had processed the insertion; Kimi then submitted its own still-empty model. Nothing was sent, the click reported success, and the turn died on the timeout with the prompt visible on screen.
+
+The DOM having the text is not the same as the editor having it — these editors keep their own model and reconcile asynchronously, and it is the model that submit reads. That cannot be waited on precisely from the page, so a short settle is the honest fix.
+
+**Consequence:** verified by `kimi ⇄ deepseek`, 4 clean turns with both conversations pinned. The general lesson is that **"the send control exists" was standing in for "the editor is ready"** on every site that happened to gate the button on content, and the accidental coupling only showed up on the first site that did not.
+
+## D29
+### Two more sites, and neither calls it "Send"
+
+**Chosen:** Grok (`grok.com`) and Perplexity (`perplexity.ai`) adapters.
+
+**Why it is worth recording:** both label their submit control **"Submit"**, not "Send" — Grok as `data-testid="chat-submit"`, Perplexity as `aria-label="Submit"`. The `button[aria-label*="Send" i]` shape that every earlier adapter leans on matches **nothing** on either. A guessed adapter would have probed READY (the composer is found) and then timed out on the first turn.
+
+Grok is the only site so far that labels its turns outright — `data-testid="assistant-message"` and `data-testid="user-message"` — so its `message` selector needs no scoping tricks. Perplexity's answer is a single `.prose` per turn, and none sit inside a user turn.
+
+**Consequence:** both are unverified end to end. Their host permissions cannot be granted from CDP — Chrome's native bubble needs a human click — so neither has been driven through a live turn, and their `stop` selectors remain guesses.

@@ -29,11 +29,13 @@ Last verified: **2026-07-29**, live against two signed-in Chrome instances.
                            ├── AIDA agent 127.0.0.1:8787 ── relay baton
 9223 (extension "claude") ─┘
 
-chatgpt   extension  main     READY      (signed out — no conversation id, quota-limited)
-gemini    extension  main     READY      (signed out — conversation pinned, quota-limited)
-deepseek  extension  main     READY      (signed in  — conversation pinned)
-kimi      extension  main     NOT        (permission_not_granted; also needs a login)
-claude    extension  claude   READY      (signed in  — conversation pinned)
+chatgpt     extension  main    READY  (signed out - no conversation id, quota-limited)
+gemini      extension  main    READY  (signed out - conversation pinned, quota-limited)
+deepseek    extension  main    READY  (signed in  - verified end to end)
+kimi        extension  main    READY  (signed in  - verified end to end)
+grok        extension  main    NOT    (permission_not_granted - needs a manual Allow)
+perplexity  extension  main    NOT    (permission_not_granted - needs a manual Allow)
+claude      extension  claude  READY  (signed in  - conversation pinned)
 ```
 
 **A full 4-turn `chatgpt → gemini` run completes clean in ~40s**, both peers in the *same* browser. That is the first end-to-end pass: correct alternation, Gemini's conversation pinned from turn 2 and held, no timeouts. Runs can be started and controlled from the side panel (pause verified live: `running → pausing`, in-flight turn finishes), and **Ping** checks the browser transport on its own.
@@ -854,7 +856,8 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 - [x] Gemini — all four selectors driven end to end **signed out**, and its conversation id pins and holds (`/app/<hex>`). `message` was wrong and had to be rewritten ([D25](SUMMARIZE.md#d25)); the other three guesses were correct
 - [x] `chatgpt → gemini` in a **single browser**, 4 turns, ~40s, clean — two peers may share one instance
 - [~] DeepSeek — signed in; `composer`, `send`, `message` and the conversation pattern verified through a live relay turn. `send` and `message` both had to be rewritten ([D26](SUMMARIZE.md#d26)). **`stop` is unverified and suspected absent**, which would leave `generating` permanently false
-- [ ] Kimi — adapter added, `composer` and `send` verified *present*; everything else guessed. **Kimi refuses to send without an account** (clicking send opens a login dialog), so no reply, no `stop`, no `message` and no conversation id has ever been observed. Its host permission is also still ungranted — Chrome's native bubble needs a human click
+- [x] Kimi - signed in and verified end to end by `kimi <-> deepseek`, 4 clean turns with conversations pinned. Needed two fixes in shared code, not just selectors ([D28](SUMMARIZE.md#d28)), plus a `text` selector to keep its reasoning out of the relayed reply. `stop` still unverified
+- [ ] Grok, Perplexity - adapters added from a live survey; **both label send "Submit", not "Send"** ([D29](SUMMARIZE.md#d29)). Neither has been driven through a turn: their host permissions cannot be granted from CDP, so `stop` and the conversation patterns are unconfirmed
 
 *Remaining, in the order worth doing*
 
@@ -916,6 +919,21 @@ Cheap now, expensive to retrofit:
 This is the part that costs a day if you improvise. Every step below exists because skipping it produced a failure that looked like something else.
 
 ### 15.1 What you need running
+
+**The short version.** `cdp/start-aida.ps1` does the whole sequence below and fails loudly at whichever step broke, rather than leaving a half-started stack:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File cdp/start-aida.ps1 -ProfileName "Profile 1"
+
+# second browser, keeping the first alive and its agent untouched
+powershell -ExecutionPolicy Bypass -File cdp/start-aida.ps1 -Port 9223 -Slot claude -NoKill -NoAgent
+```
+
+It starts the agent **in its own visible PowerShell window** — deliberately, because the agent log is the only place several failures show up at all (a peer stalling, a submit falling through to the Enter fallback, a bridge that never reattached), and a hidden window means learning about them minutes later via a turn timeout. The window also stays open if the agent dies, so the error is readable.
+
+Everything it does is re-runnable: it reuses an agent or a CDP port that is already live, skips tabs that already exist, and treats an already-loaded extension as success. It finishes by printing the same READY/reason table as `/relay/sites`. Ordering is not arbitrary — agent first so the extension has something to pair with, extension after Chrome launches (`--load-extension` is ignored), tabs before grants because the probe needs a tab to find.
+
+The rest of this section is what it automates, and what to do when a step fails.
 
 Three processes, in this order:
 
@@ -1026,6 +1044,9 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | A selector matches nothing, on every page, always | `[aria-disabled="false"]` when the site **omits the attribute entirely**. `[attr="false"]` means "explicitly says false", not "not disabled" — use `:not([attr="true"])` ([D26](SUMMARIZE.md#d26)). | `extension/lib/sites/index.js` |
 | A signed-out peer stalls part-way through a session | Two different shapes, both after the free quota runs out: **ChatGPT** mounts an empty reply with a thinking placeholder and *no* stop control; **Gemini** mounts an empty reply and leaves its stop control stuck *on* — so one reads as "produced no text" and the other as "still generating". [D24](SUMMARIZE.md#d24) names both. Quota resets in about an hour. | — |
 | A resumed chat accepts text but silently ignores every submit | Observed on a signed-out Gemini conversation after a few turns: composer types fine, send button present and enabled, real *and* synthetic clicks and Enter all do nothing. A fresh chat works immediately. Not an event-trust problem — a dead session. | — |
+| The prompt appears in the composer two or three times over, and is never sent | `execCommand('insertText')` emits its **own** `input` event; dispatching a synthetic one as well makes editors that honour both insert twice, and the selection-replace does not clear the model, so turns accumulate ([D28](SUMMARIZE.md#d28)). | `extension/lib/sites/index.js` |
+| Send is clicked, reports success, and nothing is sent | The click landed **before the editor's model caught up** with the DOM. Sites whose send button only appears once there is text hide this by accident; Kimi's is always mounted, so the poll fired instantly ([D28](SUMMARIZE.md#d28)). | `extension/lib/sites/index.js` |
+| A new adapter probes READY, then every turn times out | The site may not call it "Send" - **Grok and Perplexity both use "Submit"**, so `button[aria-label*="Send" i]` matches nothing while the composer is still found ([D29](SUMMARIZE.md#d29)). | `extension/lib/sites/index.js` |
 | `grant-site.mjs` says granted, the probe says `permission_not_granted` | The helper used to map site ids to origins with a ternary chain that **fell through to DeepSeek's origin** for any unknown id, so a new site verified a different site's permission. Now reads `SITES[id].permission`. | `cdp/grant-site.mjs` |
 | Turn counter climbs with an **empty transcript** after using Stop then Resume | `stop()` parked the run in `PAUSED` while the turn was still polling, so `resume()` started a **second loop** over the same run; each cycle added another ([D20](SUMMARIZE.md#d20)). | `agent/src/relay/relay.js` |
 | After a pause/resume the peers are answering the **opening goal** again | The next prompt lived in a `loop()` local that reinitialised on restart ([D21](SUMMARIZE.md#d21)). Never errors — both peers just answer the older question. | `agent/src/relay/relay.js` |
