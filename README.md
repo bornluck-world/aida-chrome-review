@@ -547,6 +547,28 @@ Runtime state in the repository's gitignored `.aida/`: `token` (bearer token),
 `paired.json` (pinned origins), `audit.log`, and later the conversation store.
 Set `AIDA_HOME` to override this location.
 
+## Third-party assets
+
+[balloon.css](https://kazzkiq.github.io/balloon.css/) 1.2.0 (MIT, © 2016 Claudio
+Holanda) provides the hover tooltips in both front-ends. It is **vendored, never
+loaded from a CDN**: MV3's content security policy blocks external stylesheets
+outright, so a hosted link renders nothing and reports nothing.
+
+There is one copy, at `extension/vendor/balloon.min.css`. That location is forced
+by the extension — an extension page can only load resources inside its own
+package — and the agent, which has no such limit, serves the same file at
+`/portal/vendor/`. Copying it twice would only create something to drift.
+
+Tooltip text comes from `aria-label`, with `data-balloon-pos` choosing the side:
+
+```html
+<button aria-label="Re-probe adapters" data-balloon-pos="down">Refresh</button>
+```
+
+Do **not** also set `title` on the same element — the browser renders its own
+native tooltip alongside the styled one, and you get both. The colours are
+derived from `--fg`/`--bg` in `ui.css`, so the bubble inverts with the theme.
+
 ## Security notes
 
 This is a localhost port that will eventually run shell commands, so a few things are load-bearing rather than incidental:

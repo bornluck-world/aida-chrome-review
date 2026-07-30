@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { safeEqual } from '../token.js';
 import { log } from '../logger.js';
+import { REPOSITORY_ROOT } from '../config.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -61,6 +62,18 @@ export function createPortal(ctx) {
   const router = Router();
 
   router.use('/portal/assets', express.static(join(here, 'public'), { index: false }));
+
+  // Third-party CSS is vendored once, under extension/vendor/, and served from
+  // there rather than copied. The extension is the constrained consumer — an
+  // extension page can only load resources inside its own package — so that is
+  // where the single copy has to live; the agent has no such limit and can
+  // reach across. Read-only static, no index, so it exposes nothing but the
+  // files themselves. If the agent is ever shipped without the extension
+  // directory this 404s and the portal simply loses its tooltips.
+  router.use(
+    '/portal/vendor',
+    express.static(join(REPOSITORY_ROOT, 'extension', 'vendor'), { index: false }),
+  );
 
   router.get('/', (req, res) => {
     res.sendFile(join(here, 'public', 'index.html'));

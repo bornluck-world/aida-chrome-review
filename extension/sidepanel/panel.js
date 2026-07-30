@@ -635,7 +635,11 @@ function siteRow(site) {
   name.type = 'button';
   name.className = 'model-name model-open';
   name.textContent = site.label ?? site.id;
-  name.title = `Open ${site.label ?? site.id}`;
+  // balloon.css reads the bubble from aria-label. `title` is not set alongside
+  // it: the browser would render its own native tooltip too, and you would get
+  // both at once.
+  name.setAttribute('aria-label', `Open ${site.label ?? site.id}`);
+  name.setAttribute('data-balloon-pos', 'right');
   name.addEventListener('click', async () => {
     name.disabled = true;
     el('modelsMsg').textContent = `Opening ${site.label ?? site.id}…`;
@@ -663,9 +667,10 @@ function siteRow(site) {
   const btn = document.createElement('button');
   btn.className = 'secondary model-access';
   btn.textContent = site.granted ? 'Revoke' : 'Grant';
-  btn.title = site.granted
+  btn.setAttribute('aria-label', site.granted
     ? `Revoke AIDA's access to ${site.label}`
-    : `Let AIDA drive ${site.label}`;
+    : `Let AIDA drive ${site.label}`);
+  btn.setAttribute('data-balloon-pos', 'left');
   btn.addEventListener('click', async () => {
     btn.disabled = true;
     const problem = await setSiteAccess(site, !site.granted);

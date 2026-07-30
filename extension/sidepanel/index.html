@@ -3,6 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <title>AIDA</title>
+    <!--
+      Vendored, never from a CDN: MV3's content security policy blocks external
+      stylesheets outright, so a hosted link would silently render nothing.
+    -->
+    <link rel="stylesheet" href="../vendor/balloon.min.css" />
     <link rel="stylesheet" href="../ui.css" />
     <link rel="stylesheet" href="panel.css" />
   </head>
@@ -21,8 +26,8 @@
         <button class="workspace-tab" id="modelsBtn" type="button" aria-selected="false">Models</button>
       </nav>
       <div class="bar-right">
-        <button class="toolbar-button" id="openSidePanelBtn" title="Dock to Side Panel">Dock</button>
-        <button class="toolbar-button" id="setup" title="Open setup">Setup</button>
+        <button class="toolbar-button" id="openSidePanelBtn" aria-label="Dock to Side Panel" data-balloon-pos="down">Dock</button>
+        <button class="toolbar-button" id="setup" aria-label="Open setup" data-balloon-pos="down">Setup</button>
       </div>
     </header>
 
@@ -32,7 +37,7 @@
           <strong>Attach open tabs</strong>
           <span class="popover-caption">Selected page text is added to the draft.</span>
         </div>
-        <button type="button" class="icon-button" id="closeTabModal" title="Close tab picker">Close</button>
+        <button type="button" class="icon-button" id="closeTabModal" aria-label="Close tab picker" data-balloon-pos="down">Close</button>
       </div>
       <div class="popover-body" id="tabList"></div>
       <div class="popover-foot">
@@ -55,9 +60,9 @@
           type="button"
           class="icon-button"
           id="relayPing"
-          title="Send a test message from one browser to the other and back"
+          aria-label="Send a test message from one browser to the other and back" data-balloon-pos="down"
         >Ping</button>
-        <button type="button" class="icon-button" id="relayRefresh" title="Re-probe adapters">Refresh</button>
+        <button type="button" class="icon-button" id="relayRefresh" aria-label="Re-probe adapters" data-balloon-pos="down">Refresh</button>
       </div>
 
       <!--
@@ -107,7 +112,7 @@
             id="relayGrabLast"
             type="button"
             class="secondary"
-            title="Put the current page's last reply in the box"
+            aria-label="Put the current page's last reply in the box" data-balloon-pos="up"
           >Grab last</button>
           <button id="relayStart" type="submit">Start relay</button>
         </div>
@@ -151,8 +156,8 @@
           <strong>Web relay models</strong>
           <span class="models-caption">Driven through browser tabs. No API key is used.</span>
         </div>
-        <button type="button" class="icon-button" id="modelsGrantAll" title="Grant every site's access">Grant all</button>
-        <button type="button" class="icon-button" id="modelsRefresh" title="Re-probe adapters">Refresh</button>
+        <button type="button" class="icon-button" id="modelsGrantAll" aria-label="Grant every site's access" data-balloon-pos="down">Grant all</button>
+        <button type="button" class="icon-button" id="modelsRefresh" aria-label="Re-probe adapters" data-balloon-pos="down">Refresh</button>
       </div>
       <!--
         Grouped by whether the site needs an account, because that is the first
@@ -184,7 +189,7 @@
           type="button"
           class="icon-button"
           id="flowRefresh"
-          title="Detect the ChatGPT conversation ID on the active tab"
+          aria-label="Detect the ChatGPT conversation ID on the active tab" data-balloon-pos="down"
         >Refresh</button>
       </div>
 
@@ -291,8 +296,8 @@
           ></textarea>
           <div class="composer-actions">
             <div class="composer-context-actions">
-              <button id="page" type="button" class="secondary" title="Attach active page context">Page</button>
-              <button id="multiTabBtn" type="button" class="secondary" title="Attach multiple open tabs">Tabs</button>
+              <button id="page" type="button" class="secondary" aria-label="Attach active page context" data-balloon-pos="up">Page</button>
+              <button id="multiTabBtn" type="button" class="secondary" aria-label="Attach multiple open tabs" data-balloon-pos="up">Tabs</button>
               <span class="composer-hint">Enter sends · Shift+Enter adds a line</span>
             </div>
             <div class="composer-send-actions">

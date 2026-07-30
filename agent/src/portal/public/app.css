@@ -10,6 +10,17 @@
   }
 }
 
+/* balloon.css tooltips — same derivation as extension/ui.css, so the bubble
+   inverts with the theme. Wins because balloon.min.css is linked first. */
+:root {
+  --balloon-color: var(--fg);
+  --balloon-text-color: var(--bg);
+  --balloon-font-size: 11px;
+  --balloon-border-radius: 4px;
+}
+[aria-label][data-balloon-pos]::before,
+[aria-label][data-balloon-pos]::after { pointer-events: none; }
+
 * { box-sizing: border-box; }
 
 body {

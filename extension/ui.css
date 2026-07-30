@@ -25,6 +25,29 @@
   }
 }
 
+/*
+  balloon.css tooltips, themed from the palette above.
+
+  The library declares these on :root itself, so this block only wins because
+  balloon.min.css is linked *before* this file everywhere it is used. Deriving
+  the bubble from --fg/--bg rather than fixed colours means it inverts with the
+  theme for free and stays legible in both.
+*/
+:root {
+  --balloon-color: var(--fg);
+  --balloon-text-color: var(--bg);
+  --balloon-font-size: 11px;
+  --balloon-border-radius: 4px;
+}
+
+/*
+  Tooltips must not intercept the pointer. Without this, the bubble can appear
+  under the cursor on a small control and immediately break its own hover, which
+  reads as a flickering tooltip.
+*/
+[aria-label][data-balloon-pos]::before,
+[aria-label][data-balloon-pos]::after { pointer-events: none; }
+
 * { box-sizing: border-box; }
 
 body {

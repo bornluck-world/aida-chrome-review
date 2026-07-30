@@ -407,6 +407,9 @@ aida-chrome/
 │   ├── manifest.json               # MV3; optional_host_permissions per chat site
 │   ├── background.js               # service worker + chrome.alarms keepalive
 │   ├── ui.css                      # shared with the portal — one approval card, two shells
+│   ├── vendor/                     # third-party CSS, pinned and committed
+│   │   ├── balloon.min.css         # balloon.css 1.2.0 (MIT) — pure-CSS tooltips
+│   │   └── balloon.LICENSE.txt     # MIT notice, kept with the file it covers
 │   ├── lib/
 │   │   ├── agent-client.js         # fetch + SSE against 127.0.0.1, attaches bearer token
 │   │   ├── bridge.js               # long-lived channel to the agent; reconnects
