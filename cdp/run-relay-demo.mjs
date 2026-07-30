@@ -1,7 +1,7 @@
 import { createCdpTransport } from '../agent/src/relay/cdp-transport.js';
 
-const transport9222 = createCdpTransport({ relay: { sites: { chatgpt: { port: 9222 } } } });
-const transport9223 = createCdpTransport({ relay: { sites: { chatgpt: { port: 9223 } } } });
+const transport19222 = createCdpTransport({ relay: { sites: { chatgpt: { port: 19222 } } } });
+const transport19223 = createCdpTransport({ relay: { sites: { chatgpt: { port: 19223 } } } });
 
 async function safeSubmit(transport, site, prompt) {
   try {
@@ -32,24 +32,24 @@ async function waitForReply(transport, site, before = 0) {
   throw new Error(`Timeout waiting for reply from ${site}`);
 }
 
-console.log('=== Real Relay Run: Port 9222 ⇄ AIDA Agent ⇄ Port 9223 ===\n');
+console.log('=== Real Relay Run: Port 19222 ⇄ AIDA Agent ⇄ Port 19223 ===\n');
 
-// 1. Initial Goal to Peer 9222
+// 1. Initial Goal to Peer 19222
 const initialGoal = 'In exactly 1-2 sentences, state the primary benefit of automated testing.';
-console.log(`[Goal -> 9222]: "${initialGoal}"`);
+console.log(`[Goal -> 19222]: "${initialGoal}"`);
 
-const sub9222 = await safeSubmit(transport9222, 'chatgpt', initialGoal);
-const reply9222 = await waitForReply(transport9222, 'chatgpt', sub9222.before);
+const sub19222 = await safeSubmit(transport19222, 'chatgpt', initialGoal);
+const reply19222 = await waitForReply(transport19222, 'chatgpt', sub19222.before);
 
-console.log(`\n[Peer 9222 Response]:\n"${reply9222}"\n`);
+console.log(`\n[Peer 19222 Response]:\n"${reply19222}"\n`);
 
-// 2. Handover to Peer 9223
-const promptTo9223 = `My partner AI stated: "${reply9222}". In 1-2 sentences, build upon this point with another key benefit.`;
-console.log(`[AIDA Baton -> 9223]: Relaying Turn 1 response to 9223...`);
+// 2. Handover to Peer 19223
+const promptTo19223 = `My partner AI stated: "${reply19222}". In 1-2 sentences, build upon this point with another key benefit.`;
+console.log(`[AIDA Baton -> 19223]: Relaying Turn 1 response to 19223...`);
 
-const sub9223 = await safeSubmit(transport9223, 'chatgpt', promptTo9223);
-const reply9223 = await waitForReply(transport9223, 'chatgpt', sub9223.before);
+const sub19223 = await safeSubmit(transport19223, 'chatgpt', promptTo19223);
+const reply19223 = await waitForReply(transport19223, 'chatgpt', sub19223.before);
 
-console.log(`\n[Peer 9223 Response]:\n"${reply9223}"\n`);
+console.log(`\n[Peer 19223 Response]:\n"${reply19223}"\n`);
 
-console.log('✅ Real Relay Run Successful (9222 ⇄ AIDA ⇄ 9223)!');
+console.log('✅ Real Relay Run Successful (19222 ⇄ AIDA ⇄ 19223)!');

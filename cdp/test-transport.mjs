@@ -2,7 +2,7 @@ import { createCdpTransport } from '../agent/src/relay/cdp-transport.js';
 
 /** Exercise the CDP transport directly, outside the relay loop. */
 const transport = createCdpTransport({
-  relay: { sites: { chatgpt: { port: 9222 }, claude: { port: 9223 } } },
+  relay: { sites: { chatgpt: { port: 19222 }, claude: { port: 19223 } } },
 });
 
 const site = process.argv[2] ?? 'claude';

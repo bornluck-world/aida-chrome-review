@@ -46,6 +46,28 @@ async function ensureTab(site, { create = true } = {}) {
   return tab;
 }
 
+/**
+ * Open exactly one model site because the user clicked it in Models.
+ *
+ * No host permission is required merely to open the page. Permission remains
+ * a separate, explicit Grant action before AIDA is allowed to inspect or
+ * drive the tab.
+ */
+export async function openSite({ site: siteId }) {
+  const site = getSite(siteId);
+  if (!site) throw Object.assign(new Error(`Unknown site "${siteId}".`), { code: 'unknown_site' });
+
+  const existing = await findTab(site);
+  if (existing) {
+    await chrome.tabs.update(existing.id, { active: true });
+    await chrome.windows.update(existing.windowId, { focused: true }).catch(() => {});
+    return { site: siteId, tabId: existing.id, created: false };
+  }
+
+  const tab = await chrome.tabs.create({ url: site.newChatUrl, active: true });
+  return { site: siteId, tabId: tab.id, created: true };
+}
+
 function waitForComplete(tabId, timeoutMs = 20_000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -141,6 +163,11 @@ export async function submit({ site: siteId, prompt, newChat = false, conversati
   await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
 
   const state = await run(tab.id, pageProbe, [site.selectors]);
+  if (state?.loggedOut) {
+    throw Object.assign(new Error(`${site.label} requires you to sign in before it can relay.`), {
+      code: 'login_required',
+    });
+  }
   if (!state?.ok) {
     // Loud, specific failure. A quietly-wrong selector otherwise becomes a
     // relay that hangs forever instead of a broken adapter you can fix.
@@ -155,7 +182,9 @@ export async function submit({ site: siteId, prompt, newChat = false, conversati
 
   const result = await run(tab.id, pageSubmit, [site.selectors, prompt]);
   if (!result?.ok) {
-    throw Object.assign(new Error(result?.error ?? 'submit_failed'), { code: result?.error ?? 'submit_failed' });
+    throw Object.assign(new Error(result?.detail ?? result?.error ?? 'submit_failed'), {
+      code: result?.error ?? 'submit_failed',
+    });
   }
   if (result.warning) {
     // pageSubmit reached its Enter fallback, which rich-text editors ignore —

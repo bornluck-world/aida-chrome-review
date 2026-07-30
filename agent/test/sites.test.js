@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { createRelay } from '../src/relay/relay.js';
+import { SITES } from '../../extension/lib/sites/index.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
@@ -37,6 +38,17 @@ test('every adapter declares the four selectors the page functions use', () => {
       assert.match(block, new RegExp(`${key}:`), `an adapter is missing the "${key}" selector`);
     }
   }
+});
+
+test('Kimi requires login and exposes the signed-out state separately from layout failure', () => {
+  assert.equal(SITES.kimi.login, 'required');
+  assert.match(SITES.kimi.selectors.loggedOut, /login/i);
+});
+
+test('ChatGPT supports the current mobile-web composer and transcript layout', () => {
+  assert.match(SITES.chatgpt.selectors.composer, /mobile-composer-prompt/);
+  assert.match(SITES.chatgpt.selectors.message, /data-message-role/);
+  assert.match(SITES.chatgpt.selectors.text, /data-assistant-markdown/);
 });
 
 test('each adapter has a matching optional host permission', () => {

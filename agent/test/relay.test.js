@@ -206,6 +206,7 @@ test('a bridge failure fails the run instead of hanging', async () => {
   const final = await settled(relay, run.id);
   assert.equal(final.state, RUN.FAILED);
   assert.equal(final.stopReason, 'tab_closed');
+  assert.deepEqual(final.error, { code: 'tab_closed', message: 'no tab' });
 });
 
 test('two identical peers are rejected', () => {

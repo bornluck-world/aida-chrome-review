@@ -25,6 +25,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D17](#d17) | Extension mode is the default for relay peers; CDP is the fallback | 2026-07-29 |
 | [D18](#d18) | `maxTurns: 0` means unlimited — the turn cap is opt-out | 2026-07-29 |
 | [D19](#d19) | Turn completion needs two signals, not a message count | 2026-07-29 |
+| [D35](#d35) | Startup is resumable and model tabs open only on demand | 2026-07-30 |
 
 ---
 
@@ -150,7 +151,7 @@ D1 and D3 remain unbuilt for a reason unrelated to difficulty: both need a local
 But CDP isn't a strict upgrade: the extension browser is the user's *interactive* one, with the side panel, page context, and the approval UI. Keeping both, routed per site, is what makes the intended topology work:
 
 ```
-9222 (extension) ── AIDA agent ── CDP ──▶ 9223
+19222 (extension) ── AIDA agent ── CDP ──▶ 19223
 ```
 
 **Consequences:** a failed backend must be reported as `backendUnavailable`, distinctly from a denied permission. Collapsing them into `granted: false` sends you debugging the wrong problem — it did exactly that during testing, which is why there's a test pinning the distinction.
@@ -198,7 +199,7 @@ That leaves a real need to halt a runaway generation, which is what `stop` is fo
 
 **Rejected:** broadcasting to all attached clients and taking the first reply — which is what the code did.
 
-**Why:** it was silently wrong the moment a second browser attached. `bridge.call` looped over every client and resolved on whichever answered first; the others' replies were dropped as "late". For a read that is merely non-deterministic. For `webchat.submit` it means **both browsers type and send the prompt**, and the relay records one of the two answers. Extension mode on 9222 *and* 9223 is unreachable without this.
+**Why:** it was silently wrong the moment a second browser attached. `bridge.call` looped over every client and resolved on whichever answered first; the others' replies were dropped as "late". For a read that is merely non-deterministic. For `webchat.submit` it means **both browsers type and send the prompt**, and the relay records one of the two answers. Extension mode on 19222 *and* 19223 is unreachable without this.
 
 **Consequences:**
 
@@ -386,13 +387,13 @@ Grok is the only site so far that labels its turns outright — `data-testid="as
 ## D30
 ### Whether a site needs an account is the first thing to know, and the probe cannot see it
 
-**Chosen:** each adapter declares `login: 'optional' | 'required'`, and the Models tab groups by it — *Works without signing in* (ChatGPT, Gemini, Kimi) and *Needs an account* (Claude, DeepSeek, Perplexity, Grok).
+**Chosen:** each adapter declares `login: 'optional' | 'required'`, and the Models tab groups by it — *Works without signing in* (ChatGPT, Gemini) and *Needs an account* (Claude, DeepSeek, Kimi, Perplexity, Grok).
 
 **Why:** READY only means a composer was found. Every stalled run this project has hit came down to an account or a quota, not a selector: a signed-out ChatGPT mounting an empty reply, a signed-out Gemini leaving its stop control stuck on, DeepSeek redirecting to `/sign_in`, Kimi opening a login dialog on send. The probe reports all four as a healthy-looking row, so the one fact that predicts them was the one fact the UI did not carry.
 
 `login` travels **on the row** from `webchat.sites()`, along with the origin to request, rather than the panel keeping its own site table. The options page keeps such a copy and it drifted the moment a site was added — twice this session.
 
-**Consequence:** the grouping is a claim about the site, so it has to be maintained by hand. One is already contested: **Kimi is categorised `optional`, but driving it signed out, clicking send opened a "Log in to New Chat" dialog instead of sending.** Only its signed-in path is verified here. The comment in the adapter says so rather than the category silently overruling the observation.
+**Consequence:** the grouping is a claim about the site, so it has to be maintained by hand. Kimi is `required`: its signed-out shell renders a normal composer and send control, but Send opens the login dialog and no chat turn begins.
 
 ## D31
 ### Grant and revoke belong in the panel, because a panel click is user activation
@@ -456,3 +457,63 @@ It also removes the inversion D32 had to explain: grab-and-start made the **part
 **Consequence:** the conversation-id seeding went with it. That costs nothing here — the peer's tab is already sitting on the conversation the text came from, and a null id means "do not navigate", so the thread continues anyway.
 
 Grab is also no longer gated on Start's preconditions. It needs a readable site, not a valid pair, and sharing the gate left it dead in the case it is most useful: one chat open, no run configured yet.
+
+## D35
+### Startup is resumable and model tabs open only on demand
+
+**Chosen:** two explicit launchers — `start-aida-main.ps1` on 19222 and
+`start-aida-claude.ps1` on 19223 — backed by persistent, separate CDP profile
+directories. The shared launcher installs missing npm dependencies on first
+run, enables relay runs for the agent it starts, opens no model sites, and
+grants no site permissions. Manual agent startup keeps relay off by default.
+
+**Rejected:** requiring a manual `npm install`, re-copying the source Chrome
+profile on every launch, and opening every supported model site as part of
+startup.
+
+**Why:** first-run startup must be self-contained; repeated profile copies
+overwrite the login created inside the CDP profile; and opening seven
+third-party chat sites is unrelated to bringing AIDA online.
+
+**Consequence:** sign in once inside each AIDA browser and later Chrome
+restarts resume that profile. In the Models tab, clicking a model name opens
+or activates only that model in its configured browser. Grant remains a
+separate user action, so opening a site is not treated as consent for AIDA to
+drive it. Model discovery and opening remain available when `relay.enabled` is
+false; disabling autonomous runs does not disable choosing a browser tab.
+Transport Ping is likewise independent of relay enablement.
+
+## D36
+### A composer is not readiness when the site is signed out
+
+**Chosen:** Kimi is `login: 'required'`, and its adapter declares a
+`loggedOut` selector. The page probe reports `login_required` when that marker
+is present even though the composer and send control both exist.
+
+**Why:** Kimi's signed-out shell looks operational until Send opens the login
+dialog and no turn begins. Treating composer presence as READY delayed the real
+failure until the turn timeout and made Gemini look responsible for a baton it
+never received.
+
+**Consequence:** both transports reject a signed-out Kimi submit immediately,
+and the Models row distinguishes `login_required` from
+`site_layout_changed`. Relay snapshots retain `{code, message}` for failures,
+so the side panel shows the actionable reason.
+
+## D37
+### ChatGPT's signed-out mobile-web layout is a separate adapter shape
+
+**Chosen:** retain the established signed-in selectors and add ChatGPT's
+current mobile-web attributes: `#mobile-composer-prompt`,
+`button[data-composer-submit]`, `[data-message-role="assistant"]`, and
+`[data-assistant-markdown]`.
+
+**Why:** ChatGPT started serving the mobile-web form at desktop width for
+signed-out sessions. The old probe found no `#prompt-textarea` or
+contenteditable composer. Its new assistant row also includes the accessibility
+label "ChatGPT said:" in `innerText`, so matching the row without a `text`
+selector would relay that label with every answer.
+
+**Consequence:** verified live with a real turn: text reached the textarea, the
+stop control was observed during generation, and polling captured exactly
+`CHATGPT_LAYOUT_FIXED` from the answer body.

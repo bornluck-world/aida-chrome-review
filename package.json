@@ -18,10 +18,12 @@
     "chrome:load-ext": "node cdp/load-extension.mjs",
     "chrome:targets": "node cdp/cdp.mjs targets",
     "chrome:verify": "node cdp/verify-selectors.mjs",
-    "chrome:claude": "powershell -ExecutionPolicy Bypass -File cdp/start-chrome-cdp.ps1 -Profile ZteBornluck -Port 9223 -Slot claude -NoKill -Url https://claude.ai/new",
+    "chrome:claude": "powershell -ExecutionPolicy Bypass -File cdp/start-chrome-cdp.ps1 -Profile Isolated -Port 19223 -Slot claude -NoKill -Url chrome://newtab/",
     "chrome:verify-turn": "node cdp/verify-turn.mjs",
     "chrome:inspect": "node cdp/inspect-page.mjs",
     "chrome:test-transport": "node cdp/test-transport.mjs",
-    "start:aida": "powershell -ExecutionPolicy Bypass -File start-aida.ps1"
+    "start:aida": "powershell -ExecutionPolicy Bypass -File start-aida-main.ps1",
+    "start:aida:main": "powershell -ExecutionPolicy Bypass -File start-aida-main.ps1",
+    "start:aida:claude": "powershell -ExecutionPolicy Bypass -File start-aida-claude.ps1"
   }
 }

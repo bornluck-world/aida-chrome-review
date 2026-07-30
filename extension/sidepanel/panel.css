@@ -399,6 +399,18 @@ body.panel {
 }
 .model-row .dot { width: 7px; height: 7px; }
 .model-name { font-size: 12px; }
+.model-open {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  padding: 2px 0;
+  cursor: pointer;
+  text-align: left;
+  font-weight: 650;
+}
+.model-open:hover { text-decoration: underline; }
+.model-open:disabled { cursor: wait; opacity: 0.6; }
 .model-state {
   margin-left: auto;
   color: var(--muted);

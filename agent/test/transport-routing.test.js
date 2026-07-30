@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRelayTransport, VIA } from '../src/relay/transport.js';
 
 /**
- * Routing for the `9222 -> aida -> 9223` topology: the extension serves the
+ * Routing for the `19222 -> aida -> 19223` topology: the extension serves the
  * browser it lives in, the backend reaches everything else over CDP.
  *
  * How a peer is reached is a property of where that peer lives, so it is
@@ -28,7 +28,7 @@ const topology = {
   relay: {
     sites: {
       chatgpt: { via: 'extension' },
-      claude: { via: 'cdp', port: 9223 },
+      claude: { via: 'cdp', port: 19223 },
     },
   },
 };

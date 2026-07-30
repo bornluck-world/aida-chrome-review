@@ -17,6 +17,7 @@ export function healthRoutes(ctx) {
       providers: ctx.providers.size,
       defaultProvider: ctx.providers.default?.name ?? null,
       shellMode: ctx.config.shellMode,
+      relayEnabled: Boolean(ctx.config.relay?.enabled),
       pairing: ctx.pairing.status(),
       // Paired *origins*, which is not the same as browsers currently attached
       // — it counted 1 for a whole session while no extension was connected at

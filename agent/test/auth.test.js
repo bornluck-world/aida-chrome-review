@@ -18,6 +18,7 @@ test('health is public and leaks nothing sensitive', async (t) => {
   const body = await res.json();
   assert.equal(body.ok, true);
   assert.equal(body.shellMode, 'off', 'execution must default to off (D4)');
+  assert.equal(body.relayEnabled, false, 'manual agent startup keeps experimental relay runs off');
 
   const serialized = JSON.stringify(body);
   assert.ok(!serialized.includes(agent.token), 'health must never echo the token');

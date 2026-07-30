@@ -91,9 +91,30 @@ export function relayRoutes(ctx) {
     }
   });
 
-  router.get('/relay/sites', async (req, res) => {
-    if (!guard(req, res)) return;
+  /**
+   * Open one model site on demand in the browser that owns that peer.
+   *
+   * Startup deliberately opens no chat sites. The Models tab calls this route
+   * only when the user clicks a model name, and the routed transport ensures a
+   * second-browser or CDP-backed peer opens in the correct browser.
+   */
+  router.post('/relay/open/:site', async (req, res) => {
+    const site = req.params.site;
+    if (!site) return res.status(400).json({ error: 'invalid_request', detail: 'site is required' });
 
+    try {
+      const opened = await ctx.relayTransport.call(
+        'webchat.open',
+        { site },
+        { timeoutMs: 10_000 },
+      );
+      res.json(opened);
+    } catch (err) {
+      res.status(503).json({ error: err.code ?? 'browser_unavailable', detail: err.message });
+    }
+  });
+
+  router.get('/relay/sites', async (req, res) => {
     let sites;
     try {
       sites = await ctx.relayTransport.call('webchat.sites', {}, { timeoutMs: 10_000 });
@@ -131,7 +152,7 @@ export function relayRoutes(ctx) {
           return {
             ...site,
             ready: Boolean(probe.ready),
-            reason: probe.ready ? null : 'site_layout_changed',
+            reason: probe.ready ? null : probe.loggedOut ? 'login_required' : 'site_layout_changed',
             found: { composer: probe.composer, send: probe.send },
           };
         } catch (err) {
@@ -160,8 +181,6 @@ export function relayRoutes(ctx) {
    * ([D15](../../../SUMMARIZE.md#d15)) looked fine under the first.
    */
   router.post('/relay/ping', async (req, res) => {
-    if (!guard(req, res)) return;
-
     const attached = ctx.bridge.instances();
     const from = typeof req.body?.from === 'string' ? req.body.from : attached[0];
     const to = typeof req.body?.to === 'string' ? req.body.to : attached.find((name) => name !== from);
