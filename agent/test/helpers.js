@@ -10,7 +10,15 @@ import { createApp, createContext } from '../src/server.js';
  */
 export async function startTestAgent(overrides = {}, ctxOptions = {}) {
   const home = mkdtempSync(join(tmpdir(), 'aida-test-'));
-  const config = { ...loadConfig({ home }), home, ...overrides };
+  // Keep automated shell tests headless even though the product default is a
+  // visible, user-closeable PowerShell window.
+  const config = {
+    ...loadConfig({ home }),
+    visiblePowerShell: false,
+    flowScriptDirectory: join(home, 'aida-temp-script'),
+    home,
+    ...overrides,
+  };
   const ctx = createContext(config, ctxOptions);
   const app = createApp(ctx);
 

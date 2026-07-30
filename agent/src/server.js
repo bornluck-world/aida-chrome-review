@@ -20,6 +20,8 @@ import { mcpHttpRoutes } from './mcp/http.js';
 import { relayRoutes } from './routes/relay.js';
 import { createRelay } from './relay/relay.js';
 import { createRelayTransport } from './relay/transport.js';
+import { createFlow } from './flow/flow.js';
+import { flowRoutes } from './routes/flow.js';
 
 export const VERSION = '0.0.1';
 
@@ -36,7 +38,8 @@ export function createContext(config, { pairing, powershell } = {}) {
 
   // Probing for a shell costs a process spawn, so skip it when execution is
   // disabled everywhere — which is the default, and the common case in tests.
-  const shellEnabled = config.shellMode !== 'off' || config.mcpShellMode !== 'off';
+  const shellEnabled =
+    config.shellMode !== 'off' || config.mcpShellMode !== 'off' || config.webShellMode !== 'off';
   const ps = powershell !== undefined ? powershell : shellEnabled ? resolvePowerShell() : null;
 
   const policy = createPolicy(config);
@@ -65,6 +68,7 @@ export function createContext(config, { pairing, powershell } = {}) {
   const relayTransport = createRelayTransport(config, { bridge: ctx.bridge });
   ctx.relayTransport = relayTransport;
   ctx.relay = createRelay({ bridge: relayTransport, config });
+  ctx.flow = createFlow({ transport: ctx.bridge, jobs: ctx.jobs, config });
   ctx.portal = createPortal(ctx);
   return ctx;
 }
@@ -85,7 +89,14 @@ export function createApp(ctx) {
   app.use(requireAuth(ctx));
 
   app.get('/whoami', (req, res) => {
-    res.json({ ok: true, origin: req.aidaOrigin, shellMode: ctx.config.shellMode });
+    res.json({
+      ok: true,
+      origin: req.aidaOrigin,
+      shellMode: ctx.config.shellMode,
+      webShellMode: ctx.config.webShellMode,
+      visiblePowerShell: ctx.config.visiblePowerShell,
+      flowScriptDirectory: ctx.config.flowScriptDirectory,
+    });
   });
   app.use(providerRoutes(ctx));
   app.use(chatRoutes(ctx));
@@ -93,6 +104,7 @@ export function createApp(ctx) {
   app.use(bridgeRoutes(ctx));
   app.use(mcpHttpRoutes(ctx));
   app.use(relayRoutes(ctx));
+  app.use(flowRoutes(ctx));
 
   app.use(notFound);
   app.use(errorHandler());

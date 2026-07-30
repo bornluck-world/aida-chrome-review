@@ -1,6 +1,8 @@
 import { readFileSync, mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const REPOSITORY_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
 const DEFAULTS = {
   port: 8787,
@@ -12,6 +14,9 @@ const DEFAULTS = {
   // §12.4 — external callers get their own mode, clamped so it can never be
   // more permissive than the local one.
   mcpShellMode: 'off',
+  // Browser-authored AIDA_CALL requests have their own ceiling. The mode
+  // chosen in the Flow UI may make a run stricter, never more permissive.
+  webShellMode: 'off',
   allowlist: [],
   // §12.4.1 — MCP is off by default and enabling the agent must not
   // silently enable an MCP shell.
@@ -21,16 +26,26 @@ const DEFAULTS = {
   workingDir: null,
   commandTimeoutMs: 120_000,
   maxOutputBytes: 262_144,
+  // Open each PowerShell job in its own console and leave the completed
+  // window at a close prompt. Flow may choose a per-run override.
+  visiblePowerShell: true,
+  // Flow materializes each approved call here before executing the .ps1.
+  flowScriptDirectory: join(REPOSITORY_ROOT, 'aida-temp-script'),
   // Minutes after startup during which /pair will accept a code.
   pairingWindowMinutes: 10,
   defaultProvider: null,
   providers: {},
 };
 
-const SHELL_MODES = new Set(['off', 'approve', 'allowlist']);
+const SHELL_MODES = new Set(['off', 'approve', 'allowlist', 'auto']);
 
 export function aidaHome() {
-  return process.env.AIDA_HOME || join(homedir(), '.aida');
+  // Keep state beside this checkout by default. The directory is gitignored,
+  // so tokens and audit logs stay local without being scattered into the OS
+  // profile. AIDA_HOME remains the explicit override for packaged/deployed
+  // installations that need a different location.
+  return process.env.AIDA_HOME ||
+    join(fileURLToPath(new URL('../../', import.meta.url)), '.aida');
 }
 
 function readJson(path) {
@@ -61,6 +76,9 @@ function validate(config) {
   if (!SHELL_MODES.has(config.mcpShellMode)) {
     problems.push(`mcpShellMode must be one of ${[...SHELL_MODES].join(' | ')}, got ${JSON.stringify(config.mcpShellMode)}`);
   }
+  if (!SHELL_MODES.has(config.webShellMode)) {
+    problems.push(`webShellMode must be one of ${[...SHELL_MODES].join(' | ')}, got ${JSON.stringify(config.webShellMode)}`);
+  }
   if (!Array.isArray(config.allowlist)) {
     problems.push('allowlist must be an array');
   }
@@ -69,6 +87,12 @@ function validate(config) {
   }
   if (typeof config.providers !== 'object' || config.providers === null) {
     problems.push('providers must be an object');
+  }
+  if (typeof config.visiblePowerShell !== 'boolean') {
+    problems.push(`visiblePowerShell must be true or false, got ${JSON.stringify(config.visiblePowerShell)}`);
+  }
+  if (typeof config.flowScriptDirectory !== 'string' || !config.flowScriptDirectory.trim()) {
+    problems.push('flowScriptDirectory must be a non-empty path');
   }
 
   if (problems.length) {
@@ -84,6 +108,12 @@ export function loadConfig({ home = aidaHome() } = {}) {
   const fromEnv = {};
   if (process.env.AIDA_PORT) fromEnv.port = Number.parseInt(process.env.AIDA_PORT, 10);
   if (process.env.AIDA_SHELL_MODE) fromEnv.shellMode = process.env.AIDA_SHELL_MODE;
+  if (process.env.AIDA_VISIBLE_POWERSHELL) {
+    fromEnv.visiblePowerShell = /^(1|true|yes)$/i.test(process.env.AIDA_VISIBLE_POWERSHELL);
+  }
+  if (process.env.AIDA_FLOW_SCRIPT_DIRECTORY) {
+    fromEnv.flowScriptDirectory = process.env.AIDA_FLOW_SCRIPT_DIRECTORY;
+  }
   if (process.env.AIDA_RELAY_ENABLED) {
     fromEnv.relay = {
       ...(fromFile.relay ?? {}),
@@ -91,7 +121,11 @@ export function loadConfig({ home = aidaHome() } = {}) {
     };
   }
 
-  const config = validate({ ...DEFAULTS, ...fromFile, ...fromEnv, home });
+  const merged = { ...DEFAULTS, ...fromFile, ...fromEnv, home };
+  if (typeof merged.flowScriptDirectory === 'string' && !isAbsolute(merged.flowScriptDirectory)) {
+    merged.flowScriptDirectory = resolve(REPOSITORY_ROOT, merged.flowScriptDirectory);
+  }
+  const config = validate(merged);
 
   // Zero-config path: a key in the environment and no config file is the
   // common first run, and it should just work rather than require JSON.

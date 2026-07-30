@@ -584,6 +584,10 @@ document.addEventListener('visibilitychange', () => {
 let relayRunId = null;
 let relayTimer = null;
 let relaySites = [];
+let flowRunId = null;
+let flowTimer = null;
+let currentFlowRun = null;
+let flowDetected = null;
 let activeView = 'relay';
 let currentRelayRun = null;
 let selectedRelaySource = null;
@@ -854,15 +858,329 @@ function stopRelayPolling() {
   relayTimer = null;
 }
 
+/* ---------- ChatGPT → PowerShell flow ---------- */
+
+const flowApi = async (path = '', method = 'GET', body) => {
+  const res = await send(MSG.FLOW, { path, method, body });
+  if (!res.ok) {
+    throw Object.assign(new Error(res.detail ?? res.error), {
+      code: res.error,
+    });
+  }
+  return res.data;
+};
+
+function flowHistoryLabel(entry) {
+  switch (entry.type) {
+    case 'started':
+      return `Started in ${entry.mode} mode · PowerShell ${entry.visiblePowerShell ? 'visible' : 'hidden'}`;
+    case 'call': return `ChatGPT requested ${entry.callId}`;
+    case 'approval_required': return 'Waiting for your approval';
+    case 'job_started':
+      return !entry.scriptPath
+        ? 'PowerShell started'
+        : entry.scriptCreated
+          ? `PowerShell started · ${entry.scriptPath}`
+          : 'PowerShell script failed to save';
+    case 'job_finished':
+      return `PowerShell exited ${entry.exitCode ?? 'without a code'}${
+        entry.windowOpen ? ' · window left open' : ''}`;
+    case 'result_sent': return `Result returned to ChatGPT (${entry.status})`;
+    case 'assistant_message': return 'ChatGPT replied without a PowerShell call';
+    case 'protocol_error': return `Protocol rejected: ${entry.code}`;
+    case 'call_rejected': return `Call rejected: ${entry.reason}`;
+    case 'pause_requested': return 'Pause requested';
+    case 'paused': return `Paused: ${entry.reason}`;
+    case 'resumed': return 'Resumed';
+    case 'stopped': return 'Stopped';
+    case 'failed': return `Failed: ${entry.code}`;
+    default: return entry.type;
+  }
+}
+
+/**
+ * Show what the last Refresh found.
+ *
+ * Its own row on purpose. `flowBinding` and `flowNote` are both rewritten by
+ * the 1s status poll, so a result written into either one vanishes within a
+ * second of appearing — which reads as the button not working.
+ */
+function renderFlowDetected() {
+  const row = el('flowDetected');
+  if (!row) return;
+  if (!flowDetected) {
+    row.hidden = true;
+    row.textContent = '';
+    return;
+  }
+
+  row.hidden = false;
+  row.className = 'flow-detected';
+
+  if (flowDetected.error) {
+    row.classList.add('bad');
+    row.textContent = `Active tab: ${flowDetected.error}`;
+    return;
+  }
+  if (!flowDetected.conversationId) {
+    row.classList.add('warn');
+    row.textContent =
+      'Active tab is ChatGPT but has no conversation ID — open a chat rather than the home page.';
+    return;
+  }
+
+  // Once a run is bound, the interesting question stops being "what is on the
+  // tab" and becomes "is it still the one Flow is driving" — which is exactly
+  // what a conversation_changed pause leaves you needing to know.
+  const bound = currentFlowRun && !currentFlowRun.endedAt ? currentFlowRun.conversationId : null;
+  if (bound && bound !== flowDetected.conversationId) {
+    row.classList.add('warn');
+    row.textContent = `Active tab ${flowDetected.conversationId} — not the bound conversation (${bound}).`;
+    return;
+  }
+  row.textContent = bound
+    ? `Active tab ${flowDetected.conversationId} — matches the bound conversation.`
+    : `Active tab ${flowDetected.conversationId}`;
+}
+
+function renderFlow(run) {
+  currentFlowRun = run;
+  flowRunId = run?.id ?? null;
+  const state = el('flowState');
+  state.textContent = run?.state ?? 'idle';
+  state.className = `flow-state ${run?.state ?? ''}`;
+
+  const live = Boolean(run) && !run.endedAt;
+  el('flowStart').disabled = live;
+  el('flowMode').disabled = live;
+  el('flowVisiblePowerShell').disabled = live;
+  if (live && typeof run.visiblePowerShell === 'boolean') {
+    el('flowVisiblePowerShell').checked = run.visiblePowerShell;
+  }
+  el('flowPause').disabled = !live ||
+    ['paused', 'pausing', 'stopped', 'failed'].includes(run.state);
+  el('flowResume').disabled = !live || run.state !== 'paused';
+  el('flowStop').disabled = !live;
+
+  el('flowBinding').textContent = run
+    ? `${run.instance ?? 'default'} · ${run.conversationId ?? 'conversation pending'}`
+    : 'No conversation bound';
+  renderFlowDetected();
+
+  if (run?.scriptDirectory) {
+    el('flowScriptDirectory').textContent = `Scripts: ${run.scriptDirectory}`;
+  }
+
+  const current = el('flowCurrent');
+  current.hidden = !run?.currentCall;
+  if (run?.currentCall) {
+    el('flowCallId').textContent = run.currentCall.id;
+    el('flowCommand').textContent = run.currentCall.command;
+    const purpose = el('flowPurpose');
+    purpose.hidden = !run.currentCall.purpose;
+    purpose.textContent = run.currentCall.purpose ?? '';
+  }
+  const currentScript = el('flowCurrentScript');
+  currentScript.hidden = !run?.currentScriptPath;
+  currentScript.textContent = run?.currentScriptPath
+    ? `${run.currentScriptCreated ? 'Saved script' : 'Will save after approval'}: ${run.currentScriptPath}`
+    : '';
+  el('flowApproval').hidden = run?.state !== 'awaiting_approval';
+
+  const output = run?.currentOutput || run?.lastResult?.output || '';
+  const outputCard = el('flowOutputCard');
+  outputCard.hidden = !output && !run?.lastResult;
+  el('flowOutput').textContent = output || '(no output)';
+  el('flowOutputStatus').textContent = run?.lastResult
+    ? `${run.lastResult.status}${run.lastResult.exitCode === null || run.lastResult.exitCode === undefined
+      ? ''
+      : ` · exit ${run.lastResult.exitCode}`}`
+    : run?.state === 'running'
+      ? 'running'
+      : '';
+  const resultScript = el('flowResultScript');
+  resultScript.hidden = !run?.lastResult?.scriptPath;
+  resultScript.textContent = run?.lastResult?.scriptPath
+    ? `Saved script: ${run.lastResult.scriptPath}`
+    : '';
+
+  const note = el('flowNote');
+  if (run?.state === 'failed' && run.error) {
+    note.textContent = `Flow failed (${run.error.code}): ${run.error.message}`;
+  } else if (run?.state === 'paused') {
+    note.textContent = run.pauseReason === 'conversation_unavailable'
+      ? `Paused: ${run.error?.message ?? 'reopen the bound ChatGPT conversation'}, then Resume.`
+      : 'Paused. No call or buffered result will be sent until Resume.';
+  } else if (run?.state === 'pausing') {
+    note.textContent = 'Pausing after the current PowerShell process exits.';
+  } else if (run?.state === 'running' && run.awaitingWindowClose) {
+    note.textContent =
+      'PowerShell finished; its window is waiting for you to close it. Flow has already moved on.';
+  } else if (run) {
+    note.textContent = 'Monitoring the bound ChatGPT conversation for aida_call blocks.';
+  } else {
+    note.textContent =
+      'Open a signed-in ChatGPT conversation with a conversation ID, make it active, then Start.';
+  }
+
+  const history = el('flowHistory');
+  history.replaceChildren();
+  if (!run?.history?.length) {
+    const empty = document.createElement('div');
+    empty.className = 'placeholder';
+    empty.textContent = 'No flow activity yet.';
+    history.append(empty);
+    return;
+  }
+  for (const entry of run.history) {
+    const row = document.createElement('div');
+    row.className = 'flow-event';
+    const at = document.createElement('span');
+    at.className = 'flow-event-time';
+    at.textContent = new Date(entry.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const text = document.createElement('span');
+    text.textContent = flowHistoryLabel(entry);
+    row.append(at, text);
+    history.append(row);
+  }
+  history.scrollTop = history.scrollHeight;
+}
+
+async function refreshFlow() {
+  try {
+    const { runs = [] } = await flowApi('');
+    const active = runs.find((run) => !run.endedAt) ?? null;
+    renderFlow(active ?? runs[runs.length - 1] ?? null);
+  } catch (err) {
+    el('flowState').textContent = 'error';
+    el('flowState').className = 'flow-state failed';
+    el('flowNote').textContent = `Flow status failed: ${err.message}`;
+  }
+}
+
+async function loadFlowPolicy() {
+  const res = await send(MSG.WHOAMI);
+  if (!res.ok) return;
+  el('flowScriptDirectory').textContent =
+    `Scripts: ${res.data.flowScriptDirectory ?? './aida-temp-script'}`;
+  el('flowVisiblePowerShell').checked = currentFlowRun && !currentFlowRun.endedAt
+    ? currentFlowRun.visiblePowerShell !== false
+    : res.data.visiblePowerShell !== false;
+  const ranks = { off: 0, approve: 1, allowlist: 2, auto: 3 };
+  const ceiling = Math.min(
+    ranks[res.data.shellMode] ?? 0,
+    ranks[res.data.webShellMode] ?? 0,
+  );
+  const select = el('flowMode');
+  for (const option of select.options) {
+    option.disabled = (ranks[option.value] ?? 99) > ceiling;
+  }
+  if ((ranks[select.value] ?? 99) > ceiling) {
+    select.value = ceiling >= 1 ? 'approve' : '';
+  }
+  el('flowStart').disabled = ceiling === 0 || Boolean(currentFlowRun && !currentFlowRun.endedAt);
+  if (ceiling === 0) {
+    el('flowNote').textContent =
+      'Flow execution is off. Set both shellMode and webShellMode to approve, allowlist, or auto, then restart AIDA.';
+  }
+  updateFlowAutoWarning();
+}
+
+function updateFlowAutoWarning() {
+  el('flowAutoWarning').hidden = el('flowMode').value !== 'auto';
+}
+
+function startFlowPolling() {
+  stopFlowPolling();
+  flowTimer = setInterval(refreshFlow, 1_000);
+}
+
+function stopFlowPolling() {
+  if (flowTimer) clearInterval(flowTimer);
+  flowTimer = null;
+}
+
+el('flowMode')?.addEventListener('change', updateFlowAutoWarning);
+
+el('flowRefresh')?.addEventListener('click', async () => {
+  const button = el('flowRefresh');
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = 'Reading…';
+  try {
+    flowDetected = await flowApi('/conversation', 'POST', { instance: localInstance });
+  } catch (err) {
+    // Every failure here names something the user can act on — wrong tab, no
+    // permission, no browser attached — so it is shown rather than collapsed.
+    flowDetected = { error: err.message };
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+    renderFlowDetected();
+  }
+});
+
+el('flowStart')?.addEventListener('click', async () => {
+  const button = el('flowStart');
+  button.disabled = true;
+  el('flowNote').textContent = 'Binding the active ChatGPT conversation…';
+  try {
+    const run = await flowApi('/start', 'POST', {
+      mode: el('flowMode').value,
+      instance: localInstance,
+      visiblePowerShell: el('flowVisiblePowerShell').checked,
+    });
+    renderFlow(run);
+  } catch (err) {
+    el('flowNote').textContent = `Could not start Flow: ${err.message}`;
+    button.disabled = false;
+  }
+});
+
+for (const [id, action] of [
+  ['flowPause', 'pause'],
+  ['flowResume', 'resume'],
+  ['flowStop', 'stop'],
+]) {
+  el(id)?.addEventListener('click', async () => {
+    if (!flowRunId) return;
+    try {
+      renderFlow(await flowApi(`/${flowRunId}/${action}`, 'POST', {}));
+    } catch (err) {
+      el('flowNote').textContent = `${action} failed: ${err.message}`;
+    }
+  });
+}
+
+for (const [id, approved] of [
+  ['flowApprove', true],
+  ['flowDeny', false],
+]) {
+  el(id)?.addEventListener('click', async () => {
+    if (!flowRunId) return;
+    el('flowApprove').disabled = true;
+    el('flowDeny').disabled = true;
+    try {
+      renderFlow(await flowApi(`/${flowRunId}/decision`, 'POST', { approved }));
+    } catch (err) {
+      el('flowNote').textContent = `Decision failed: ${err.message}`;
+    } finally {
+      el('flowApprove').disabled = false;
+      el('flowDeny').disabled = false;
+    }
+  });
+}
+
 async function setView(view) {
   activeView = view;
   el('relayPanel').hidden = view !== 'relay';
+  el('flowPanel').hidden = view !== 'flow';
   el('chatPanel').hidden = view !== 'chat';
   el('modelsPanel').hidden = view !== 'models';
 
   for (const [id, name] of [
     ['relayBtn', 'relay'],
-    ['chatBtn', 'chat'],
+    ['flowBtn', 'flow'],
     ['modelsBtn', 'models'],
   ]) {
     const selected = name === view;
@@ -879,6 +1197,13 @@ async function setView(view) {
   } else {
     stopRelayPolling();
   }
+  if (view === 'flow') {
+    await refreshFlow();
+    await loadFlowPolicy();
+    startFlowPolling();
+  } else {
+    stopFlowPolling();
+  }
 
   // The launcher's peer dropdowns are built from the probe results, so the
   // relay view still needs them even though the list itself now lives under
@@ -889,7 +1214,7 @@ async function setView(view) {
 }
 
 el('relayBtn')?.addEventListener('click', () => setView('relay'));
-el('chatBtn')?.addEventListener('click', () => setView('chat'));
+el('flowBtn')?.addEventListener('click', () => setView('flow'));
 el('modelsBtn')?.addEventListener('click', () => setView('models'));
 el('modelsRefresh')?.addEventListener('click', refreshRelaySites);
 

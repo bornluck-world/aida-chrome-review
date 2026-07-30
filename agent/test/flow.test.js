@@ -1,0 +1,370 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { createFlow, FLOW_STATE } from '../src/flow/flow.js';
+
+const waitFor = async (predicate, timeoutMs = 2_000) => {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = predicate();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error('timed out waiting for flow state');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+};
+
+function fakeTransport() {
+  const calls = [];
+  const polls = [];
+  const hooks = { onPoll: null };
+  return {
+    calls,
+    polls,
+    hooks,
+    async call(method, params, options) {
+      calls.push({ method, params, options });
+      if (method === 'webchat.bind') {
+        return {
+          tabId: 41,
+          conversationId: 'conversation-1',
+          before: { count: 1, text: 'old' },
+        };
+      }
+      if (method === 'webchat.submit') {
+        return {
+          before: { count: 1, text: 'old' },
+          conversationId: 'conversation-1',
+        };
+      }
+      if (method === 'webchat.poll') {
+        const next = polls.shift() ?? {
+          started: false,
+          generating: false,
+          text: '',
+          before: params.before,
+          conversationId: 'conversation-1',
+        };
+        // Lets a test act while a poll is in flight — the window a pause
+        // actually arrives in, and the one the loop used to be blind to.
+        hooks.onPoll?.(next);
+        return next;
+      }
+      throw new Error(`unexpected method ${method}`);
+    },
+  };
+}
+
+function controlledJobs() {
+  let resolveExit;
+  const jobs = new Map();
+  const created = [];
+  return {
+    created,
+    create(options) {
+      const { command, origin, mode } = options;
+      created.push(options);
+      const job = {
+        id: `job-${created.length}`,
+        command,
+        origin,
+        mode,
+        state: 'running',
+        exitCode: null,
+        truncated: false,
+        killed: false,
+        events: new EventEmitter(),
+        scriptPath: options.scriptDirectory
+          ? `${options.scriptDirectory}\\${options.scriptName}.ps1`
+          : null,
+        scriptCreated: Boolean(options.scriptDirectory),
+      };
+      jobs.set(job.id, job);
+      return job;
+    },
+    start() {},
+    // Models the visible-window job: the *command* finishes first, and the
+    // console lives on at its close prompt until `closeWindow()`.
+    awaitCommandExit(job) {
+      return new Promise((resolve) => {
+        resolveExit = () => {
+          job.commandExitCode = 0;
+          job.commandFinishedAt = Date.now();
+          job.awaitingWindowClose = true;
+          resolve(job);
+        };
+      });
+    },
+    awaitExit(job) {
+      return new Promise((resolve) => {
+        resolveExit = () => {
+          job.state = 'done';
+          job.exitCode = 0;
+          resolve(job);
+        };
+      });
+    },
+    finish() {
+      resolveExit();
+    },
+    closeWindow(id) {
+      const job = jobs.get(id);
+      if (!job) return;
+      job.awaitingWindowClose = false;
+      job.state = 'done';
+      job.exitCode = job.commandExitCode;
+    },
+    output: () => 'from powershell\n',
+    get: (id) => jobs.get(id),
+    kill(id) {
+      const job = jobs.get(id);
+      if (!job) return false;
+      job.killed = true;
+      return true;
+    },
+    pauseApproval: () => true,
+    resumeApproval: () => true,
+    awaitDecision: () => Promise.resolve(true),
+  };
+}
+
+test('pause lets PowerShell finish, buffers the result, and Resume sends it', async () => {
+  const transport = fakeTransport();
+  const jobs = controlledJobs();
+  const flow = createFlow({
+    transport,
+    jobs,
+    config: {
+      shellMode: 'auto',
+      webShellMode: 'auto',
+      flowScriptDirectory: 'C:\\AIDA\\aida-temp-script',
+      flow: { pollIntervalMs: 5, quietMs: 1 },
+    },
+  });
+  const run = await flow.start({ mode: 'auto', instance: 'main' });
+
+  const call = [
+    '```aida_call',
+    '{"id":"call-1","command":"Write-Output hello","purpose":"test"}',
+    '```',
+  ].join('\n');
+  transport.polls.push(
+    {
+      started: true,
+      generating: false,
+      text: call,
+      before: { count: 2, text: call },
+      conversationId: 'conversation-1',
+    },
+    {
+      started: true,
+      generating: false,
+      text: call,
+      before: { count: 2, text: call },
+      conversationId: 'conversation-1',
+    },
+  );
+
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  assert.equal(jobs.created[0].scriptDirectory, 'C:\\AIDA\\aida-temp-script');
+  assert.equal(jobs.created[0].scriptName, 'call-1');
+  flow.pause(run.id);
+  assert.equal(run.state, FLOW_STATE.PAUSING);
+
+  jobs.finish();
+  await waitFor(() => run.state === FLOW_STATE.PAUSED && run.pendingResult);
+  assert.equal(
+    transport.calls.filter((entry) => entry.method === 'webchat.submit').length,
+    1,
+    'the setup prompt is the only submit before Resume',
+  );
+
+  await flow.resume(run.id);
+  await waitFor(() =>
+    transport.calls.filter((entry) => entry.method === 'webchat.submit').length === 2);
+  const resultSubmit = transport.calls.filter((entry) => entry.method === 'webchat.submit')[1];
+  assert.match(resultSubmit.params.prompt, /```aida_result/);
+  assert.match(resultSubmit.params.prompt, /from powershell/);
+  assert.equal(resultSubmit.params.focus, true);
+  assert.equal(resultSubmit.options.instance, 'main');
+
+  flow.stop(run.id);
+  assert.equal(run.state, FLOW_STATE.STOPPED);
+});
+
+test('a finished command reports at once; its window stays open and blocks nothing', async () => {
+  const transport = fakeTransport();
+  const jobs = controlledJobs();
+  const flow = createFlow({
+    transport,
+    jobs,
+    config: {
+      shellMode: 'auto',
+      webShellMode: 'auto',
+      flowScriptDirectory: 'C:\\AIDA\\aida-temp-script',
+      flow: { pollIntervalMs: 5, quietMs: 1 },
+    },
+  });
+  const run = await flow.start({ mode: 'auto', instance: 'main' });
+
+  const callFor = (id) => [
+    '```aida_call',
+    `{"id":"${id}","command":"Write-Output hello","purpose":"test"}`,
+    '```',
+  ].join('\n');
+  const pollWith = (text) => ({
+    started: true,
+    generating: false,
+    text,
+    before: { count: 2, text },
+    conversationId: 'conversation-1',
+  });
+  const submits = () => transport.calls.filter((entry) => entry.method === 'webchat.submit').length;
+
+  transport.polls.push(pollWith(callFor('call-1')), pollWith(callFor('call-1')));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+
+  // The command exits. The console window is still on the desktop waiting to
+  // be dismissed, and nothing below closes it.
+  jobs.finish();
+  await waitFor(() => submits() === 2);
+
+  const first = jobs.get('job-1');
+  assert.equal(first.awaitingWindowClose, true, 'the window is still open');
+  assert.equal(first.state, 'running', 'the job has not ended - only its command has');
+  const resultSubmit = transport.calls.filter((entry) => entry.method === 'webchat.submit')[1];
+  assert.match(resultSubmit.params.prompt, /"status":"ok"/);
+  assert.match(resultSubmit.params.prompt, /"exitCode":0/);
+
+  // And the next call runs while that window is still sitting there.
+  transport.polls.push(pollWith(callFor('call-2')), pollWith(callFor('call-2')));
+  await waitFor(() => jobs.created.length === 2);
+  assert.equal(jobs.created[1].scriptName, 'call-2');
+  assert.equal(
+    jobs.get('job-1').awaitingWindowClose,
+    true,
+    'the first window is still open while the second command runs',
+  );
+
+  flow.stop(run.id);
+});
+
+test('a pause between calls holds, and no PowerShell is spawned', async () => {
+  const transport = fakeTransport();
+  const jobs = controlledJobs();
+  const flow = createFlow({
+    transport,
+    jobs,
+    config: {
+      shellMode: 'auto',
+      webShellMode: 'auto',
+      flowScriptDirectory: 'C:\\AIDA\\aida-temp-script',
+      flow: { pollIntervalMs: 5, quietMs: 1 },
+    },
+  });
+  const run = await flow.start({ mode: 'auto', instance: 'main' });
+
+  const callFor = (id) => [
+    '```aida_call',
+    `{"id":"${id}","command":"Write-Output hello","purpose":"test"}`,
+    '```',
+  ].join('\n');
+
+  // The pause lands while a poll carrying a call is in flight. That is the
+  // real sequence, and the one the loop could not see: it checked for a pause
+  // only at the top of the iteration, then spent seconds awaiting the poll.
+  // transition() then dragged the run out of PAUSED on its way to
+  // CALL_DETECTED, so the guard below it never fired and PowerShell ran.
+  // Pause on the *settling* poll — the tick the loop is about to consume the
+  // message on. Pausing a tick earlier is caught by the check at the top of
+  // the iteration and would prove nothing.
+  let seen = 0;
+  let pauseOnPoll = true;
+  transport.hooks.onPoll = (next) => {
+    if (!next.started || !pauseOnPoll) return;
+    seen += 1;
+    if (seen === 2) flow.pause(run.id);
+  };
+  const first = callFor('call-1');
+  const pollWith = (text) => ({
+    started: true,
+    generating: false,
+    text,
+    before: { count: 2, text },
+    conversationId: 'conversation-1',
+  });
+  transport.polls.push(pollWith(first), pollWith(first));
+
+  await waitFor(() => transport.polls.length === 0);
+  await new Promise((resolve) => setTimeout(resolve, 80)); // many poll intervals
+
+  assert.equal(jobs.created.length, 0, 'a paused flow must not spawn PowerShell');
+  assert.equal(run.state, FLOW_STATE.PAUSED, 'the pause must survive the poll that carried the call');
+  assert.equal(
+    transport.calls.filter((entry) => entry.method === 'webchat.submit').length,
+    1,
+    'nothing is sent back to ChatGPT while paused',
+  );
+  assert.equal(
+    flow.snapshot(run).pendingCall,
+    true,
+    'the call is held for resume rather than dropped — ChatGPT will not send it again',
+  );
+
+  // Resume replays the held call. No further polls are pushed on purpose: the
+  // call must come back from the run, not from re-reading the page.
+  pauseOnPoll = false;
+  await flow.resume(run.id);
+  await waitFor(() => jobs.created.length === 1);
+  assert.equal(jobs.created[0].scriptName, 'call-1');
+
+  flow.stop(run.id);
+  assert.equal(run.state, FLOW_STATE.STOPPED);
+});
+
+test('a closed bound conversation pauses instead of failing the flow', async () => {
+  const transport = fakeTransport();
+  transport.call = async function call(method, params, options) {
+    this.calls.push({ method, params, options });
+    if (method === 'webchat.bind') {
+      return { tabId: 5, conversationId: 'c1', before: { count: 0, text: '' } };
+    }
+    if (method === 'webchat.submit') {
+      return { before: { count: 0, text: '' }, conversationId: 'c1' };
+    }
+    if (method === 'webchat.poll') {
+      throw Object.assign(new Error('tab closed'), { code: 'tab_closed' });
+    }
+    throw new Error(method);
+  };
+  const flow = createFlow({
+    transport,
+    jobs: controlledJobs(),
+    config: {
+      shellMode: 'approve',
+      webShellMode: 'approve',
+      flow: { pollIntervalMs: 5 },
+    },
+  });
+  const run = await flow.start({ mode: 'approve' });
+  await waitFor(() => run.state === FLOW_STATE.PAUSED);
+  assert.equal(run.pauseReason, 'conversation_unavailable');
+  assert.equal(run.error.code, 'tab_closed');
+  flow.stop(run.id);
+});
+
+test('Flow refuses a ChatGPT tab without a conversation id', async () => {
+  const transport = fakeTransport();
+  transport.call = async (method) => {
+    if (method === 'webchat.bind') {
+      return { tabId: 5, conversationId: null, before: { count: 0, text: '' } };
+    }
+    throw new Error(`unexpected ${method}`);
+  };
+  const flow = createFlow({
+    transport,
+    jobs: controlledJobs(),
+    config: { shellMode: 'approve', webShellMode: 'approve' },
+  });
+  await assert.rejects(flow.start({ mode: 'approve' }), { code: 'conversation_required' });
+  assert.deepEqual(flow.list(), []);
+});

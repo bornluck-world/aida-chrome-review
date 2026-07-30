@@ -46,3 +46,23 @@ test('mcp defaults to off even when local execution is wide open', () => {
   assert.equal(policy.decide('Get-Date', 'mcp').decision, DECISION.DENY,
     'enabling local execution must not silently enable it for external callers');
 });
+
+test('web auto is explicit and clamped by both configured ceilings', () => {
+  assert.equal(
+    effectiveMode({ shellMode: 'auto', webShellMode: 'auto' }, 'web', 'auto'),
+    'auto',
+  );
+  assert.equal(
+    effectiveMode({ shellMode: 'approve', webShellMode: 'auto' }, 'web', 'auto'),
+    'approve',
+  );
+  assert.equal(
+    effectiveMode({ shellMode: 'auto', webShellMode: 'approve' }, 'web', 'auto'),
+    'approve',
+  );
+  assert.equal(
+    createPolicy({ shellMode: 'auto', webShellMode: 'auto' })
+      .decide('Remove-Item anything', 'web', 'auto').decision,
+    DECISION.ALLOW,
+  );
+});

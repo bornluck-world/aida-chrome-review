@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { runCommand, DEFAULT_TIMEOUT_MS, DEFAULT_MAX_OUTPUT } from './runner.js';
 import { DECISION } from './policy.js';
 import { log } from '../logger.js';
+import { flowScriptPath, materializePowerShellScript } from './scripts.js';
 
 /**
  * Job registry.
@@ -50,6 +51,13 @@ export function createJobs({ config, policy, audit, powershell }) {
       killed: job.killed,
       ms: job.ms,
       createdAt: job.createdAt,
+      approvalPaused: job.approvalPaused,
+      visiblePowerShell: job.visiblePowerShell,
+      awaitingWindowClose: job.awaitingWindowClose,
+      commandExitCode: job.commandExitCode,
+      scriptPath: job.scriptPath,
+      scriptCreated: job.scriptCreated,
+      error: job.error,
     };
   }
 
@@ -58,10 +66,19 @@ export function createJobs({ config, policy, audit, powershell }) {
    * still has to be started by the caller, so the caller can attach a stream
    * first and not miss the opening output.
    */
-  function create({ command, origin = 'local', cwd }) {
-    const verdict = policy.decide(command, origin);
+  function create({
+    command,
+    origin = 'local',
+    cwd,
+    mode = null,
+    visiblePowerShell = null,
+    scriptDirectory = null,
+    scriptName = null,
+  }) {
+    const verdict = policy.decide(command, origin, mode);
+    const id = randomUUID();
     const job = {
-      id: randomUUID(),
+      id,
       command,
       origin,
       cwd: cwd ?? config.workingDir ?? process.cwd(),
@@ -81,6 +98,22 @@ export function createJobs({ config, policy, audit, powershell }) {
       handle: null,
       resolveDecision: null,
       approvalTimer: null,
+      approvalDeadline: null,
+      approvalRemainingMs: APPROVAL_TIMEOUT_MS,
+      approvalPaused: false,
+      visiblePowerShell: visiblePowerShell ?? config.visiblePowerShell ?? true,
+      awaitingWindowClose: false,
+      // The command's own exit, which for a visible job happens well before
+      // the job's: the console stays alive at its "press Enter to close"
+      // prompt. Tracked separately so a caller can report a finished command
+      // without waiting for a human to dismiss a window.
+      commandExitCode: null,
+      commandFinishedAt: null,
+      scriptPath: scriptDirectory
+        ? flowScriptPath(scriptDirectory, scriptName ?? id, id)
+        : null,
+      scriptCreated: false,
+      error: null,
     };
 
     if (verdict.decision === DECISION.DENY) {
@@ -101,15 +134,22 @@ export function createJobs({ config, policy, audit, powershell }) {
     if (job.state === STATE.AWAITING_APPROVAL) {
       // Fail closed: an unanswered request is a denial, not a queue entry.
       // Nobody watching must never mean "run it anyway".
-      job.approvalTimer = setTimeout(() => {
-        if (job.state === STATE.AWAITING_APPROVAL) {
-          decide(job.id, { approved: false, by: 'timeout' });
-        }
-      }, APPROVAL_TIMEOUT_MS);
-      job.approvalTimer.unref?.();
+      armApprovalTimer(job);
     }
 
     return job;
+  }
+
+  function armApprovalTimer(job) {
+    if (job.state !== STATE.AWAITING_APPROVAL || job.approvalPaused) return;
+    const delay = Math.max(1, job.approvalRemainingMs ?? APPROVAL_TIMEOUT_MS);
+    job.approvalDeadline = Date.now() + delay;
+    job.approvalTimer = setTimeout(() => {
+      if (job.state === STATE.AWAITING_APPROVAL) {
+        decide(job.id, { approved: false, by: 'timeout' });
+      }
+    }, delay);
+    job.approvalTimer.unref?.();
   }
 
   function emit(job, event) {
@@ -119,10 +159,41 @@ export function createJobs({ config, policy, audit, powershell }) {
 
   function start(job) {
     if (job.state !== STATE.RUNNING) return job;
+    if (job.scriptPath) {
+      try {
+        materializePowerShellScript(job.scriptPath, job.command);
+        job.scriptCreated = true;
+      } catch (err) {
+        job.state = STATE.FAILED;
+        job.finishedAt = Date.now();
+        job.error = `script_write_failed: ${err.message}`;
+        emit(job, {
+          type: 'exit',
+          exitCode: null,
+          signal: null,
+          error: job.error,
+          truncated: false,
+          killed: false,
+        });
+        audit.finished({
+          id: job.id,
+          origin: job.origin,
+          exitCode: null,
+          signal: null,
+          ms: Date.now() - job.createdAt,
+          truncated: false,
+          killed: false,
+          error: 'script_write_failed',
+        });
+        return job;
+      }
+    }
+
     if (!powershell) {
       job.state = STATE.FAILED;
       job.finishedAt = Date.now();
-      emit(job, { type: 'exit', exitCode: null, error: 'powershell_not_found' });
+      job.error = 'powershell_not_found';
+      emit(job, { type: 'exit', exitCode: null, error: job.error });
       return job;
     }
 
@@ -132,17 +203,28 @@ export function createJobs({ config, policy, audit, powershell }) {
       cwd: job.cwd,
       timeoutMs: config.commandTimeoutMs ?? DEFAULT_TIMEOUT_MS,
       maxOutputBytes: config.maxOutputBytes ?? DEFAULT_MAX_OUTPUT,
+      visible: job.visiblePowerShell,
+      scriptPath: job.scriptPath,
     });
 
     job.handle.emitter.on('event', (event) => {
       if (event.type === 'truncated') job.truncated = true;
+      if (event.type === 'awaiting_close') {
+        job.awaitingWindowClose = true;
+        job.commandExitCode = event.exitCode;
+        job.commandFinishedAt = Date.now();
+      }
       if (event.type === 'exit') {
+        job.awaitingWindowClose = false;
         job.state = STATE.DONE;
         job.exitCode = event.exitCode;
+        job.commandExitCode ??= event.exitCode;
+        job.commandFinishedAt ??= Date.now();
         job.signal = event.signal ?? null;
         job.truncated = event.truncated;
         job.killed = event.killed;
         job.ms = event.ms;
+        job.error = event.error ?? null;
         job.finishedAt = Date.now();
         audit.finished({
           id: job.id,
@@ -163,9 +245,11 @@ export function createJobs({ config, policy, audit, powershell }) {
   /** Resolve a pending approval. Returns false if there was nothing to decide. */
   function decide(id, { approved, by = 'user' }) {
     const job = jobs.get(id);
-    if (!job || job.state !== STATE.AWAITING_APPROVAL) return false;
+    if (!job || job.state !== STATE.AWAITING_APPROVAL || job.approvalPaused) return false;
 
     clearTimeout(job.approvalTimer);
+    job.approvalTimer = null;
+    job.approvalDeadline = null;
     audit.decided({ id, origin: job.origin, approved, by });
     log.info('exec_decision', { id, approved, by, origin: job.origin });
 
@@ -193,6 +277,35 @@ export function createJobs({ config, policy, audit, powershell }) {
     });
   }
 
+  /**
+   * Resolve once the *command* has finished — not the whole job.
+   *
+   * For a visible job these are different moments. The console window stays
+   * alive at its "press Enter to close" prompt after the command exits, and
+   * `awaitExit` does not resolve until someone dismisses it. A caller chaining
+   * work off the result (Flow) must not be held hostage to that keypress:
+   * the exit code and the complete output are both known at `awaiting_close`,
+   * because the runner drains the output file before emitting it.
+   *
+   * Hidden jobs have no such gap — they emit `exit` directly, and this
+   * resolves there.
+   */
+  function awaitCommandExit(job) {
+    if (job.commandFinishedAt ||
+        job.state === STATE.DONE || job.state === STATE.DENIED || job.state === STATE.FAILED) {
+      return Promise.resolve(snapshot(job));
+    }
+    return new Promise((resolve) => {
+      const onEvent = (event) => {
+        if (event.type === 'awaiting_close' || event.type === 'exit' || event.type === 'denied') {
+          job.events.off('event', onEvent);
+          resolve(snapshot(job));
+        }
+      };
+      job.events.on('event', onEvent);
+    });
+  }
+
   /** Resolve once the process has exited (or immediately if it already has). */
   function awaitExit(job) {
     if (job.state === STATE.DONE || job.state === STATE.DENIED || job.state === STATE.FAILED) {
@@ -212,9 +325,36 @@ export function createJobs({ config, policy, audit, powershell }) {
   function kill(id) {
     const job = jobs.get(id);
     if (!job) return false;
-    if (job.state === STATE.AWAITING_APPROVAL) return decide(id, { approved: false, by: 'kill' });
+    if (job.state === STATE.AWAITING_APPROVAL) {
+      // Stop is stronger than a paused approval. A held prompt must not become
+      // an immortal job just because normal user decisions are frozen.
+      job.approvalPaused = false;
+      return decide(id, { approved: false, by: 'kill' });
+    }
     if (job.state !== STATE.RUNNING) return false;
     job.handle?.kill();
+    return true;
+  }
+
+  /** Freeze a pending approval without turning the pause into a denial. */
+  function pauseApproval(id) {
+    const job = jobs.get(id);
+    if (!job || job.state !== STATE.AWAITING_APPROVAL || job.approvalPaused) return false;
+    if (job.approvalDeadline) {
+      job.approvalRemainingMs = Math.max(1, job.approvalDeadline - Date.now());
+    }
+    clearTimeout(job.approvalTimer);
+    job.approvalTimer = null;
+    job.approvalDeadline = null;
+    job.approvalPaused = true;
+    return true;
+  }
+
+  function resumeApproval(id) {
+    const job = jobs.get(id);
+    if (!job || job.state !== STATE.AWAITING_APPROVAL || !job.approvalPaused) return false;
+    job.approvalPaused = false;
+    armApprovalTimer(job);
     return true;
   }
 
@@ -232,8 +372,11 @@ export function createJobs({ config, policy, audit, powershell }) {
     start,
     decide,
     awaitDecision,
+    awaitCommandExit,
     awaitExit,
     kill,
+    pauseApproval,
+    resumeApproval,
     output,
     snapshot,
     get: (id) => jobs.get(id),

@@ -51,10 +51,10 @@
     default.
 
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File start-aida-main.ps1
+    powershell -ExecutionPolicy Bypass -File start-aida-19222.ps1
 
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File start-aida-claude.ps1
+    powershell -ExecutionPolicy Bypass -File start-aida-19223.ps1
 #>
 
 param(
@@ -68,8 +68,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Root = $PSScriptRoot
-$Cdp  = Join-Path $PSScriptRoot 'cdp'
+# This script lives in cdp/, so the repo root is one level up. The two
+# entry-point launchers stay at the root because that is where you run them
+# from; the shared implementation sits with the other CDP tooling it drives.
+$Cdp  = $PSScriptRoot
+$Root = Split-Path -Parent $PSScriptRoot
 
 function Step($n, $text) { Write-Host "`n[$n] $text" -ForegroundColor Yellow }
 function Ok($text)       { Write-Host "      $text" -ForegroundColor Green }
@@ -197,29 +200,51 @@ if (Test-Endpoint "http://127.0.0.1:$Port/json/version" 1 0) {
 }
 
 # ------------------------------------------------------------ 3. extension
-Step 3 "Loading the AIDA extension (--load-extension no longer works)..."
+# Unconditional, every launch. `Extensions.loadUnpacked` against an
+# already-loaded path is a real reload (verified: the service worker's
+# targetId changes and its globals are discarded), so a warm browser picks up
+# code changes without being restarted - and a cold one needs this anyway,
+# because loadUnpacked does not survive a browser restart.
+Step 3 "Reloading the AIDA extension (--load-extension no longer works)..."
 $env:CHROME_PORT = "$Port"
 $loadOut = & node (Join-Path $Cdp 'load-extension.mjs') 2>&1 | Out-String
+$loadFailed = $LASTEXITCODE -ne 0
 Write-Host $loadOut.TrimEnd() -ForegroundColor DarkGray
-if ($loadOut -match 'chrome-extension://([a-p]{32})') {
-    $extId = $Matches[1]
-    Ok "extension id $extId"
-} else {
-    # Already-loaded is the common case on a warm profile, not a failure.
-    Warn2 "could not read an extension id - it may already be loaded; continuing"
-    $extId = $null
-}
+if ($loadOut -match 'chrome-extension://([a-p]{32})') { $extId = $Matches[1] } else { $extId = $null }
+$verb = if ($loadOut -match 'extension (loaded|reloaded):') { $Matches[1] } else { 'loaded' }
 
-Start-Sleep -Seconds 2
+if ($loadFailed) {
+    # Worth stopping for. The old code warned and continued, which meant the
+    # previous build stayed live and every later symptom pointed somewhere
+    # else entirely.
+    Write-Error "the extension did not reload - Chrome is running whatever was loaded before, not the code on disk"
+    exit 1
+}
+Ok "extension $verb ($extId)"
 
 # -------------------------------------------------------------- 4. verify
 Step 4 "Checking the agent and browser connection..."
-try {
-    $health = Invoke-RestMethod "http://127.0.0.1:$AgentPort/health" -TimeoutSec 5
-    Info ("browsers attached: " + (($health.browsers -join ', ')))
+# Poll rather than sleep-then-look. A reloaded worker reattaches its bridge a
+# second or two later, and a fixed pause reported "browsers attached:" with an
+# empty list often enough to look like a real failure.
+$health = $null
+for ($i = 0; $i -lt 20; $i++) {
+    try { $health = Invoke-RestMethod "http://127.0.0.1:$AgentPort/health" -TimeoutSec 5 } catch { break }
+    if ($health.browsers -and $health.browsers.Count -gt 0) { break }
+    Start-Sleep -Milliseconds 500
+}
+if ($health) {
+    $names = @($health.browsers)
+    if ($names.Count -gt 0) { Info ("browsers attached: " + ($names -join ', ')) }
+    else { Warn2 "no browser attached yet - the worker may be blocked by Chrome's Keep/Remove review prompt" }
     Info ("relay runs: " + $(if ($health.relayEnabled) { 'enabled' } else { 'disabled' }))
-} catch {
-    Warn2 "could not query the agent: $($_.Exception.Message)"
+    # D15: requests are addressed by name, so two browsers both called
+    # 'default' silently replace each other on the bridge.
+    if ($names -contains 'default') {
+        Warn2 "this browser is named 'default' - set a distinct Browser name on the options page before running a two-browser relay"
+    }
+} else {
+    Warn2 "could not query the agent on $AgentPort"
 }
 
 Write-Host "`n=== ready ===" -ForegroundColor Green

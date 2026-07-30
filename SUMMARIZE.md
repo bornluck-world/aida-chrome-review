@@ -26,6 +26,14 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D18](#d18) | `maxTurns: 0` means unlimited — the turn cap is opt-out | 2026-07-29 |
 | [D19](#d19) | Turn completion needs two signals, not a message count | 2026-07-29 |
 | [D35](#d35) | Startup is resumable and model tabs open only on demand | 2026-07-30 |
+| [D38](#d38) | Chat replaces provider chat with a checkpointed ChatGPT → PowerShell Flow | 2026-07-30 |
+| [D39](#d39) | Runtime state lives in the repository-local `.aida` directory | 2026-07-30 |
+| [D40](#d40) | A pause outranks every progress state, enforced in `transition()` | 2026-07-30 |
+| [D41](#d41) | Flow waits for the command to exit, not for the window to be closed | 2026-07-30 |
+| [D42](#d42) | The extension reloads on every Chrome start; a failed reload is fatal | 2026-07-31 |
+
+> **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
+> no row here. Fix pending.
 
 ---
 
@@ -63,7 +71,10 @@ A Chrome extension can't spawn a process, so something local has to. Two ways to
 ## D4
 ### Execution off by default; `approve` is the working mode
 
-**Chosen:** `off` | `approve` | `allowlist`, defaulting to `off`. MCP-origin execution is a *separate* flag that cannot be set weaker than the local one.
+**Chosen:** `off` | `approve` | `allowlist` | `auto`, defaulting to `off`.
+MCP- and Web-origin execution have separate ceilings that cannot be more
+permissive than the local one. `auto` was added with Flow in [D38](#d38); it is
+never selected by page content.
 
 **Rejected:** a blocklist of dangerous commands. On a language with `Invoke-Expression` and encoded commands, a blocklist is decoration.
 
@@ -461,8 +472,8 @@ Grab is also no longer gated on Start's preconditions. It needs a readable site,
 ## D35
 ### Startup is resumable and model tabs open only on demand
 
-**Chosen:** two explicit launchers — `start-aida-main.ps1` on 19222 and
-`start-aida-claude.ps1` on 19223 — backed by persistent, separate CDP profile
+**Chosen:** two explicit launchers — `start-aida-19222.ps1` on 19222 and
+`start-aida-19223.ps1` on 19223 — backed by persistent, separate CDP profile
 directories. The shared launcher installs missing npm dependencies on first
 run, enables relay runs for the agent it starts, opens no model sites, and
 grants no site permissions. Manual agent startup keeps relay off by default.
@@ -517,3 +528,223 @@ selector would relay that label with every answer.
 **Consequence:** verified live with a real turn: text reached the textarea, the
 stop control was observed during generation, and polling captured exactly
 `CHATGPT_LAYOUT_FIXED` from the answer body.
+
+## D38
+### Chat replaces provider chat with a checkpointed ChatGPT → PowerShell Flow
+
+**Chosen:** replace the side panel's **Chat** navigation entry with **Flow**.
+Flow binds the active ChatGPT tab and conversation, teaches it a strict
+`aida_call` JSON protocol in-band, executes through the existing audited job
+registry, and submits `aida_result` back into that same conversation. The
+provider `/chat` backend remains available; only its side-panel navigation was
+replaced.
+
+Activation requires a real ChatGPT conversation id (`/c/<id>`). Signed-out
+root-page sessions cannot be resumed reliably and therefore cannot start a
+Flow. Polling stays in the background, but setup/result injection reactivates
+the bound tab and focuses its Chrome window before typing.
+
+**Why the extension remains in the path:** `chatgpt.com` never receives the
+localhost bearer token and never calls the PowerShell API directly. The page
+only renders text. The paired extension reads that text through the existing
+site adapter and makes the authenticated loopback request.
+
+**Policy:** Flow has a separate `webShellMode` ceiling, default `off`, clamped
+against `shellMode`. A run can choose `approve`, `allowlist`, or `auto` at Start
+but cannot exceed either configured ceiling. The page payload cannot name a
+mode, cwd, timeout, or policy option. `auto` is a deliberate user setting and
+is displayed as a persistent red warning.
+
+**Pause semantics:** waiting and approval states pause immediately; a running
+PowerShell process is not OS-suspended. It finishes, its result is buffered,
+and Flow enters `paused` before injecting anything into ChatGPT. Resume
+continues the held approval, buffered result, or DOM monitor. Stop kills the
+current process tree, clears queued state, and unbinds the flow.
+
+**Durability:** the agent owns state and history, so an MV3 service-worker
+restart does not erase the flow. Closing the ChatGPT tab or changing
+conversations pauses with `conversation_unavailable`; Resume requires the
+original conversation to be active again.
+
+**Live result:** ChatGPT strips literal Markdown backticks from rendered DOM
+text. Its code block reached AIDA as `aida_call\n{...}`, so the source-Markdown
+parser initially ignored it. The parser now accepts that one strict rendered
+shape as well. A repeated live run executed
+`Write-Output AIDA_FLOW_LIVE_OK; Get-Date -Format o` with exit 0 while the
+conversation was hidden, restored that tab to visible, and injected an
+`AIDA_RESULT` containing the marker into the same `/c/<id>` conversation.
+
+## D39
+### Runtime state lives in the repository-local `.aida` directory
+
+**Chosen:** move AIDA's token, pairing record, audit log, and configuration
+from the OS profile into the checkout's gitignored `.aida/` directory. The
+module-derived repository path is the default for every entry point; the
+`AIDA_HOME` environment variable remains an explicit override.
+
+**Why:** launchers, `npm start`, and MCP must resolve the same state without a
+machine-global environment setting. Keeping it beside the checkout also makes
+the complete local installation visible and portable while `.gitignore`
+prevents credentials and audit data from entering commits.
+
+**Consequence:** moving the directory preserves the existing bearer token and
+paired extension, so no re-pair is required. Deleting the checkout now also
+deletes AIDA's local state unless `.aida/` is backed up first. Windows ACL
+hardening remains unimplemented; gitignore prevents commits, not local reads.
+
+## D40
+### PowerShell jobs use a configurable visible, close-paused console
+
+**Chosen:** `visiblePowerShell` defaults to `true` and applies to every job
+created by `/exec`, provider tools, MCP, or Flow. Each Windows job opens a
+normal console, mirrors command output into AIDA's existing stream, preserves
+the inner PowerShell exit code, and stops at **Press Enter to close this
+window**. Flow exposes a per-run checkbox; `.aida/config.json` and
+`AIDA_VISIBLE_POWERSHELL` set the global default. `false` retains the original
+hidden pipe runner.
+
+**Why the runner has two PowerShell processes:** the visible host owns the
+console and close prompt, while a non-interactive child executes the exact
+encoded user command. That keeps explicit `exit N` behavior and lets a hidden
+launcher remain the process-tree root for Stop/timeout. Output and the exit
+code cross back through UTF-8 files in a per-job temporary directory; command
+text is always an EncodedCommand payload, never interpolated into a shell
+command line.
+
+**Timeout semantics:** the execution timer is cleared as soon as the inner
+command records its result. A user can leave the completed window open to read
+it without turning a successful command into a timeout. The job remains
+`running` with `awaitingWindowClose: true` until Enter or window close, so Flow
+does not return the result to ChatGPT prematurely. Output caps and Stop still
+kill the entire launcher/host/command process tree.
+
+## D41
+### Flow calls are retained as inspectable PowerShell scripts
+
+**Chosen:** every policy-approved Flow `aida_call` is materialized as a
+uniquely named UTF-8 `.ps1` in repository-root `./aida-temp-script` before it
+runs. The runner executes the saved file with `-File`; Flow state, history, UI,
+and the resulting `aida_result` expose the path. The directory is gitignored
+but files are retained until the user removes them.
+
+**Policy boundary:** parsing a page-authored call does not write a file.
+Creation happens inside the job's Start transition, after `approve` has been
+accepted or unattended policy has allowed the command. Denied calls therefore
+leave no script. The page cannot provide a directory or filename:
+`flowScriptDirectory` is server configuration, and filenames use a sanitized
+call id plus timestamp and job UUID.
+
+**Compatibility:** files carry a UTF-8 BOM so non-ASCII command text works
+with Windows PowerShell 5.1 as well as modern PowerShell. The exact approved
+command remains the audit/policy input; only its execution transport changes
+from `-Command`/`-EncodedCommand` to `-File`.
+
+## D40
+### A pause outranks every progress state, enforced in `transition()`
+
+**Chosen:** `transition()` refuses to move a run out of `PAUSING`/`PAUSED`
+unless the caller passes `force` — which only `resume()` does. Terminal states
+still cross freely, because a stopped run outranks a paused one.
+
+**Rejected:** guarding each call site individually, which is what the code did.
+
+**Why:** `transition()` guarded only `TERMINAL`, so a run the user had just
+paused was dragged straight back out by the next `transition(CALL_DETECTED)`.
+The pause was destroyed, the guard two lines below it (`if (run.state ===
+PAUSED) return`) could therefore never fire, and the loop ran on — spawning a
+PowerShell window per call. Reported exactly that way: *"the powershell pause
+will not pause the flow, it will keep respawn."*
+
+Exactly one call site had been hand-guarded against this
+(`if (run.state !== PAUSING && run.state !== PAUSED) transition(RUNNING)`), which
+is the tell: the hazard was known, and every other call site had to remember it
+independently. An invariant that each caller must re-implement is one that will
+be missed, so it belongs in the function that owns the state.
+
+**The window is not small.** The loop checks for a pause at the top of the
+iteration and then spends seconds awaiting a poll and a quiet window. A pause
+arriving in that gap — the normal case, since the user clicks Pause while
+watching a turn — landed after the only check that existed.
+
+**Consequence:** a call accepted just as the pause lands is held on
+`run.pendingCall` and replayed by `resume()`, rather than dropped. Dropping it
+would stall the run: ChatGPT has already spoken and will not repeat itself, so
+the flow would sit in `WAITING_CHATGPT` forever waiting for a message that had
+already been consumed.
+
+This is the same class of bug as [D20](#d20) in the relay — control state
+correct only because every caller remembers a flag — and the same fix shape:
+make the structure enforce it.
+
+## D41
+### Flow waits for the command to exit, not for the window to be closed
+
+**Chosen:** `jobs.awaitCommandExit(job)` resolves on the runner's
+`awaiting_close` event — the command's own exit — and Flow chains off that.
+The visible console stays on the desktop at its "press Enter to close" prompt
+until the user dismisses it, and the next step runs meanwhile.
+
+**Rejected:** `awaitExit`, which resolves only when the console window closes.
+Flow used it, so every step of a chain needed a human keypress before ChatGPT
+was told anything. Ten steps, ten keypresses — and the pause was invisible in
+the UI, which reported the run as simply `running`.
+
+**Why the two are separable:** everything needed for the result is already
+known at `awaiting_close`. The runner writes the inner PowerShell's exit code
+to a file and drains the output file before emitting it, so the exit code and
+the complete output are both final. Nothing is gained by waiting for the
+keypress except the keypress.
+
+The close prompt itself stays, and it is still the right default for
+[`/exec`](#d38), MCP, and provider tools: those have a caller holding a request
+open, and the window is where the user reads the result. Flow is the case with
+no such caller — its "caller" is a chat conversation that is perfectly happy to
+be told later.
+
+**Consequence:** finished windows accumulate on the desktop during a long
+chain, which is the accepted trade and what makes the chain unattended.
+`commandExitCode` is tracked separately from `exitCode` because the latter is
+still `null` while a window sits open — reading it would have reported every
+successful visible command as an `error`. The Flow history marks these entries
+`window left open`.
+
+**Verified live**, not only against the fake: a real visible job resolved in
+5.0s with no key pressed, reporting exit 0 and `AIDA_WINDOW_TEST_OK`, with
+`awaitingWindowClose` true and the job still `running` — and `awaitExit` did not
+resolve during the window that followed, which is precisely what used to block.
+
+## D42
+### The extension is reloaded on every Chrome start, and a failed reload is fatal
+
+**Chosen:** the launchers run `load-extension.mjs` unconditionally, warm browser
+or cold, and **exit non-zero if the reload did not happen**. The shared
+implementation moved to `cdp/start-aida.ps1`, next to the CDP tooling it drives;
+`start-aida-19222.ps1` and `start-aida-19223.ps1` stay at the root as the two
+entry points, named for the CDP port each one owns.
+
+**Rejected:** treating an already-loaded extension as a reason to skip, and the
+previous "could not read an extension id - it may already be loaded; continuing"
+warning.
+
+**Why:** `Extensions.loadUnpacked` against an already-loaded path is a **genuine
+reload**, not a no-op. Verified rather than assumed: a global was set on the live
+service worker, `loadUnpacked` was called again, and both the marker and the
+`targetId` changed. So the unconditional call costs nothing on a cold start and
+is what lets a warm browser pick up a code change without being restarted.
+
+The failure mode it closes is the quiet one. A swallowed reload leaves the
+*previous build* running — the extension is present, the worker is alive, every
+surface looks healthy, and the code on disk is not what is executing. Every
+symptom after that points somewhere else. A launcher that stops is strictly
+easier to diagnose.
+
+**Consequence:** `load-extension.mjs` reports `loaded` versus `reloaded`, falls
+back to `chrome.runtime.reload()` if the Extensions domain refuses, and **waits
+for the worker to come back** instead of returning the instant the command is
+acknowledged. That wait fixed a standing lie in the launcher's own output: it
+slept two seconds and reported `browsers attached:` with an empty list, because
+the bridge had not reconnected yet. Step 4 now polls.
+
+It also identifies AIDA's worker by asking it `chrome.runtime.getManifest().name`
+rather than matching `background.js`, which would pick up any other unpacked
+extension in the profile.

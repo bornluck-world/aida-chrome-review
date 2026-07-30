@@ -13,7 +13,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-& (Join-Path $PSScriptRoot 'start-aida.ps1') `
+& (Join-Path $PSScriptRoot 'cdp\start-aida.ps1') `
     -Port 19223 `
     -AgentPort $AgentPort `
     -ProfileName $ProfileName `

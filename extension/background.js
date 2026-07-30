@@ -88,6 +88,7 @@ const handlers = {
     return { restarted: true };
   },
   [MSG.RELAY]: ({ path = '', method = 'GET', body }) => agent.relay({ path, method, body }),
+  [MSG.FLOW]: ({ path = '', method = 'GET', body }) => agent.flow({ path, method, body }),
   [MSG.ALL_TABS]: async () => listTabs(),
   [MSG.MULTI_PAGE_CONTEXT]: async ({ tabIds }) => getMultiPageContext(tabIds ?? []),
   [MSG.OPEN_SIDE_PANEL]: async () => {
@@ -109,7 +110,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   handler(message.payload ?? {})
     .then((data) => sendResponse({ ok: true, data }))
-    .catch((err) => sendResponse({ ok: false, error: err?.code ?? err?.message ?? 'failed' }));
+    .catch((err) => sendResponse({
+      ok: false,
+      error: err?.code ?? err?.message ?? 'failed',
+      detail: err?.detail ?? err?.message ?? null,
+    }));
 
   return true; // keep the channel open for the async reply
 });

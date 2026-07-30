@@ -8,10 +8,11 @@ import { getSettings, setSettings, clearToken, agentBase } from './storage.js';
  */
 
 class AgentError extends Error {
-  constructor(code, status) {
-    super(code);
+  constructor(code, status, detail = null) {
+    super(detail || code);
     this.code = code;
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -39,7 +40,7 @@ async function request(path, { method = 'GET', body, token, port } = {}) {
   const data = text ? safeParse(text) : null;
 
   if (!res.ok) {
-    throw new AgentError(data?.error ?? `http_${res.status}`, res.status);
+    throw new AgentError(data?.error ?? `http_${res.status}`, res.status, data?.detail);
   }
   return data;
 }
@@ -69,6 +70,13 @@ export async function relay({ path = '', method = 'GET', body }) {
     throw new AgentError('invalid_relay_path', 400);
   }
   return request(`/relay${path}`, { method, body });
+}
+
+export async function flow({ path = '', method = 'GET', body }) {
+  if (!/^[a-zA-Z0-9/_-]*$/.test(path)) {
+    throw new AgentError('invalid_flow_path', 400);
+  }
+  return request(`/flow${path}`, { method, body });
 }
 
 /** Exchange the printed code for the bearer token, then persist it. */

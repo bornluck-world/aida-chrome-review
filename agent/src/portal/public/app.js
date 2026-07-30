@@ -268,7 +268,7 @@ async function refreshHeader() {
     const h = await api('/health');
     el('dot').className = 'dot ok';
     el('meta').textContent = `v${h.version} · shell ${h.shellMode} · ${h.defaultProvider ?? 'no provider'}`;
-    el('tokenpath').textContent = '~/.aida/token';
+    el('tokenpath').textContent = '.aida/token';
   } catch {
     el('dot').className = 'dot bad';
   }

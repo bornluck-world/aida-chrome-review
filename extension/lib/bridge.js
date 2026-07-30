@@ -33,6 +33,7 @@ const METHODS = {
   'tabs.list': () => listTabs(),
   'tabs.open': ({ url }) => openUrl(url),
   'webchat.sites': () => webchat.sites(),
+  'webchat.bind': (p) => webchat.bind(p),
   'webchat.open': (p) => webchat.openSite(p),
   'webchat.probe': (p) => webchat.probe(p),
   'webchat.submit': (p) => webchat.submit(p),

@@ -7,18 +7,25 @@ A local Node/Express **agent** holds the provider keys and (later) runs PowerShe
 - [PLAN.md](PLAN.md) — architecture, the 15 supported cases, build order. Open questions and unbuilt work.
 - [SUMMARIZE.md](SUMMARIZE.md) — decisions already made, with rationale.
 
-**Status:** Phases 0–4 complete, plus the D4 web relay from Phase 7.
+**Status:** Phases 0–4 complete, plus the D4 web relay and ChatGPT → PowerShell Flow.
 
 | | |
 | --- | --- |
 | ✅ **Agent** | auth, pairing, streaming chat through a pluggable provider layer |
-| ✅ **PowerShell** | job model, three policy modes, approval gate, audit log — **off by default** |
+| ✅ **PowerShell** | job model, four policy modes, approval gate, audit log — **off by default** |
 | ✅ **Two front-ends** | extension side panel (page context) + local web portal |
 | ✅ **MCP server** | stdio + Streamable HTTP, per-peer tool scoping, fail-closed approval |
 | ✅ **Web relay (D4)** | `chatgpt web ⇄ aida ⇄ claude web`, across two Chrome instances, with relay controls in the side panel |
+| ✅ **ChatGPT Flow** | ChatGPT Web emits strict `aida_call` JSON → AIDA runs PowerShell → returns `aida_result` |
 | ⏳ **Delegation, orchestration** | Phases 5–6, blocked on the `codex` / `claude` CLIs |
 
-Verification on 2026-07-30 has 116 tests total and 113 passing. The three remaining failures are the PowerShell process-control cases in `exec.test.js` (output cap, manual kill, and command timeout). The startup, persistent-profile, new-port, lazy-model-opening, transport-ping, Kimi-login, and current ChatGPT-layout coverage passes.
+Verification on 2026-07-30 has **139 tests total and 139 passing** — the whole suite is green, including the `exec.test.js` process-control cases that previously timed out. Flow protocol, rendered-code parsing, conversation-ID gating, focus restoration, UI wiring, policy, paused approvals, result buffering, conversation-loss, and repository-local state coverage passes, as does the regression test for a pause being overwritten by the next progress state ([D40](SUMMARIZE.md#d40)).
+
+Flow is also verified live against signed-in ChatGPT: the conversation emitted
+`live-focus-20260730b`, AIDA ran
+`Write-Output AIDA_FLOW_LIVE_OK; Get-Date -Format o` with exit 0, brought the
+hidden conversation back to the foreground, and injected the exact result into
+that same conversation.
 
 Handover notes, including the environment setup that is easy to get wrong, are in [PLAN.md §15](PLAN.md) and the trap list in §16.
 
@@ -33,7 +40,7 @@ The agent binds `127.0.0.1:8787` and prints a pairing code:
 
 ```
   AIDA agent 0.0.1
-  http://127.0.0.1:8787   state: ~/.aida
+  http://127.0.0.1:8787   state: <repo>/.aida
   shell: off  (set AIDA_SHELL_MODE=approve to enable)
 
   Not paired yet. Open the AIDA extension options and enter:
@@ -55,8 +62,8 @@ Requests are addressed to a named browser, so two browsers both called
 Use the two PowerShell launchers for the two persistent browser instances:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File start-aida-main.ps1
-powershell -ExecutionPolicy Bypass -File start-aida-claude.ps1
+powershell -ExecutionPolicy Bypass -File start-aida-19222.ps1
+powershell -ExecutionPolicy Bypass -File start-aida-19223.ps1
 ```
 
 The main browser uses port **19222** and `cdp/profiles/isolated-main`; the
@@ -66,10 +73,19 @@ runs `npm install` automatically when dependencies are missing. These two
 relay-oriented launchers enable relay runs for the agent they start; a manual
 `npm start` keeps the experimental relay off by default.
 
+Both delegate to `cdp/start-aida.ps1`, which is the shared implementation; the
+two files at the root are the entry points you actually run.
+
 The agent window is visible on purpose: its log is the only place a stalled
 peer or a fallen-through submit shows up, and hiding it means finding out via a
 turn timeout minutes later. Re-running is safe: it reuses a live agent or CDP
 port and reopens the same persistent browser profile.
+
+**Every run reloads the extension**, whether Chrome was already up or not, so
+re-running a launcher is how you pick up an extension code change — no browser
+restart needed. `Extensions.loadUnpacked` against an already-loaded path is a
+real reload rather than a no-op. If the reload fails the launcher stops, because
+the alternative is Chrome quietly running the previous build.
 
 No model sites open during startup. Click the AIDA toolbar icon, select
 **Models**, then click a model name to open only that site. **Grant** remains a
@@ -215,7 +231,7 @@ old kill-first behavior when explicitly run without `-NoKill`.
 ## Web relay (D4)
 
 Two chat UIs talking to each other, with AIDA holding the baton in between.
-Off by default — set `relay.enabled` in `~/.aida/config.json`.
+Off by default — set `relay.enabled` in `.aida/config.json`.
 
 ```sh
 curl -X POST http://127.0.0.1:8787/relay \
@@ -392,16 +408,53 @@ waits for it to unwind before reporting — without that wait, a quick resume
 started a *second* loop over the same run, and the turn counter climbed with
 nothing being recorded.
 
+## ChatGPT → PowerShell Flow
+
+The side panel's **Flow** tab replaces the old provider-chat navigation. Open
+a signed-in ChatGPT conversation whose URL contains `/c/<conversation-id>`,
+make that tab active, choose a mode, and click **Start**:
+
+```
+ChatGPT DOM → AIDA extension → authenticated localhost agent → PowerShell
+            ← AIDA_RESULT submitted into the same ChatGPT conversation ←
+```
+
+Start sends an in-conversation protocol instruction. ChatGPT requests work with
+one strict JSON block:
+
+````text
+```aida_call
+{"id":"unique-call-id","command":"Get-ChildItem","purpose":"List the working directory"}
+```
+````
+
+The page cannot set mode, cwd, timeout, or any other execution option. AIDA
+deduplicates call IDs, applies the configured policy, audits the exact command,
+and returns a machine-readable `aida_result` as the next user message.
+
+Pause is a checkpoint, not OS process suspension:
+
+- while waiting or awaiting approval, it pauses immediately;
+- while PowerShell is running, the process finishes and its result is buffered;
+- Resume continues the held approval, buffered result, or DOM monitor;
+- Stop kills the current process tree, clears pending work, and unbinds the flow.
+
+If the tab closes or moves to another conversation, Flow pauses with
+`conversation_unavailable`. Reopen the original conversation and click Resume.
+Whenever Flow injects its setup or a PowerShell result, it reactivates the
+bound tab and focuses that Chrome window first. Background polling does not
+steal focus.
+
 ## Tests
 
 ```sh
 npm test
 ```
 
-> **Current result (2026-07-30):** 116 total, 113 passing. The three failures
-> are `exec.test.js` process-control cases: output-cap termination, manual kill,
-> and command timeout. The startup/profile/port/lazy-open/ping/Kimi-login and
-> ChatGPT-layout changes pass their targeted tests.
+> **Current result (2026-07-30):** 139 total, **139 passing** — no failures.
+> The `exec.test.js` manual-kill and command-timeout cases that used to time
+> out now pass, once PowerShell resolves (`pwsh` 7).
+> Flow's protocol, rendered-code parsing, conversation-ID gating, focus restoration, UI wiring, policy clamp, paused approvals, result buffering, conversation-loss, and repository-local state tests pass, as does the pause-overwrite regression ([D40](SUMMARIZE.md#d40)).
 
 Covers the security boundary specifically: unauthenticated requests, wrong tokens, web-page origins, unpaired extensions, code reuse, expired pairing windows, every shell policy mode, MCP per-peer scoping, and relay transport routing.
 
@@ -415,7 +468,7 @@ signed-in page over CDP instead ([D14](SUMMARIZE.md#d14)).
 
 Set `ANTHROPIC_API_KEY` and restart — the agent auto-registers an `anthropic` provider on `claude-opus-5`. Nothing else to configure.
 
-For anything else, `~/.aida/config.json`:
+For anything else, `.aida/config.json`:
 
 ```json
 {
@@ -440,19 +493,47 @@ Keys go in `AIDA_PROVIDER_DEEPSEEK_KEY` / `AIDA_PROVIDER_GEMINI_KEY`. Tool use i
 
 ## Configuration
 
-`~/.aida/config.json` — safe to read and diff; **no secrets belong here.**
+`.aida/config.json` — safe to read and diff; **no secrets belong here.**
 
 ```json
 {
   "port": 8787,
   "shellMode": "off",
+  "webShellMode": "off",
+  "visiblePowerShell": true,
+  "flowScriptDirectory": "./aida-temp-script",
   "pairingWindowMinutes": 10
 }
 ```
 
-Environment overrides: `AIDA_PORT`, `AIDA_SHELL_MODE`, `AIDA_HOME`.
+`visiblePowerShell: true` opens every `/exec`, MCP, provider-tool, and Flow
+command in its own normal PowerShell window. Output is still captured by AIDA,
+and after execution completes the window waits at **Press Enter to close this
+window**. The execution timeout no longer runs during that close pause.
 
-Runtime state in `~/.aida/`: `token` (bearer token), `paired.json` (pinned origins), later `audit.log` and the conversation store.
+**Flow does not wait for that keypress** ([D41](SUMMARIZE.md#d41)). The command's
+exit code and its complete output are both known the moment the command exits,
+so the result goes back to ChatGPT immediately and the next step starts while
+the finished window sits on the desktop for you to read. Several may accumulate;
+close them whenever you like. `/exec`, MCP, and provider tools still wait for
+the window, because there is a caller holding a request open on the other end.
+
+Set it to `false` for the original hidden runner. Flow also exposes this as a
+per-run checkbox.
+
+Every approved Flow call is saved as a uniquely named `.ps1` under
+`./aida-temp-script` before it runs. PowerShell executes that file with
+`-File`, and the Flow panel and `aida_result` show its path. Scripts are kept
+for inspection and the directory is gitignored. Change `flowScriptDirectory`
+to use another location; relative paths resolve from the repository root.
+Denied calls never create a file.
+
+Environment overrides: `AIDA_PORT`, `AIDA_SHELL_MODE`,
+`AIDA_VISIBLE_POWERSHELL`, `AIDA_FLOW_SCRIPT_DIRECTORY`, `AIDA_HOME`.
+
+Runtime state in the repository's gitignored `.aida/`: `token` (bearer token),
+`paired.json` (pinned origins), `audit.log`, and later the conversation store.
+Set `AIDA_HOME` to override this location.
 
 ## Security notes
 
@@ -461,8 +542,10 @@ This is a localhost port that will eventually run shell commands, so a few thing
 - Binds **`127.0.0.1`**, never `0.0.0.0`. Config rejects a non-loopback host at startup.
 - Every route except `/health` and `/pair` needs a bearer token (or a portal session plus its CSRF header).
 - Requests carrying an `Origin` must match a paired origin. Pairing **pins** one extension rather than opening the door to all.
-- **Shell execution defaults to `off`.** `approve` shows the exact command and runs nothing until you click Run; `allowlist` runs matching patterns unattended. There is no blocklist — on a language with `Invoke-Expression`, a blocklist is decoration ([D4](SUMMARIZE.md#d4)).
+- **Shell execution defaults to `off`.** `approve` shows the exact command and runs nothing until you click Run; `allowlist` runs matching patterns unattended; `auto` runs every valid command unattended. There is no blocklist — on a language with `Invoke-Expression`, a blocklist is decoration ([D4](SUMMARIZE.md#d4)).
 - **MCP execution is a separate flag** (`mcpShellMode`, default `off`) and is clamped so it can never be weaker than your local mode. Being comfortable with `allowlist` in your own side panel is not consent for an external model to run commands unattended.
+- **Web Flow execution is separately capped** by `webShellMode`, also default `off`, and by `shellMode`. The Flow UI can choose a stricter mode for one run but cannot raise either ceiling. ChatGPT cannot select or change the mode.
+- PowerShell jobs are visible by default and pause for Enter after completing. Visibility changes presentation only: approval, allowlist, timeout, output cap, process-tree Stop, and audit behavior remain enforced by the agent.
 - An unanswered approval **denies** after 5 minutes, and a client disconnect mid-approval denies too. Failing closed is the only safe default when nobody is watching.
 - Keys are read from the environment only. `GET /providers` is asserted never to return key material, and the extension holds the pairing token and nothing else.
 

@@ -23,6 +23,7 @@ export const MSG = {
   // until something else happens to break the connection.
   RESTART_BRIDGE: 'aida/restartBridge',
   RELAY: 'aida/relay',
+  FLOW: 'aida/flow',
 };
 
 /**

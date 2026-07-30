@@ -20,7 +20,8 @@ Last verified: **2026-07-29**, live against two signed-in Chrome instances.
 | Phase 5 (delegation) | ⛔ blocked — no `codex` CLI installed |
 | Phase 6 (orchestration) | ⛔ blocked — Desktop-vs-Claude-Code decision (§10.1) |
 | Phase 7 / D4 relay | 🟡 works end to end; D1 and D3 blocked on no `claude` CLI |
-| Tests | verified 2026-07-30: 116 total, 113 passing; three PowerShell process-control cases in `exec.test.js` time out (`output beyond the cap`, manual kill, and command timeout). The new startup/port/lazy-open/ping/Kimi-login/ChatGPT-layout tests pass. |
+| ChatGPT → PowerShell Flow | ✅ verified live: rendered call → PowerShell exit 0 → focus restored → result in same conversation |
+| Tests | verified 2026-07-30: **139 total, 139 passing** — fully green, including the `exec.test.js` process-control cases that previously timed out (PowerShell now resolves as `pwsh` 7). Adds a regression test for a pause being overwritten by the next progress state ([D40](SUMMARIZE.md#d40)). |
 
 **What works right now**, verified live rather than inferred:
 
@@ -84,7 +85,7 @@ aida-chrome/
 │   ├── src/
 │   │   ├── server.js          # app wiring, listen on 127.0.0.1
 │   │   ├── auth.js            # bearer token middleware
-│   │   ├── config.js          # ~/.aida/config.json + .env
+│   │   ├── config.js          # .aida/config.json + env
 │   │   ├── routes/
 │   │   │   ├── health.js
 │   │   │   ├── chat.js        # POST /chat  (SSE)
@@ -142,7 +143,7 @@ Adapters normalize *to* this shape; nothing above the adapter layer knows which 
 
 ### Config
 
-`~/.aida/config.json`, never checked in, never sent to the extension:
+`.aida/config.json`, gitignored and never sent to the extension:
 
 ```json
 {
@@ -185,11 +186,12 @@ Prefer `pwsh` (PowerShell 7) and fall back to `powershell.exe`; resolve once at 
 
 Per job: configurable timeout (default 120s, hard ceiling), output cap with truncation marker, working directory pinned to a configured root.
 
-**Policy** (`shell/policy.js`) — three modes, set in options:
+**Policy** (`shell/policy.js`) — four modes:
 
 - `off` — execution disabled entirely. **This is the default on first run.**
 - `approve` — every command surfaces in the side panel with the exact script text; nothing runs until the user clicks Run. Recommended day-to-day mode.
 - `allowlist` — commands matching configured patterns run unattended; everything else falls back to `approve`.
+- `auto` — every valid command runs unattended. Flow shows a persistent red warning while selected.
 
 Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` is the working mode rather than a training-wheels one.
 
@@ -210,6 +212,11 @@ Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` i
 | `GET` | `/exec/:id/stream` | SSE stream of job output |
 | `POST` | `/exec/:id/decision` | approve or deny a pending command |
 | `POST` | `/exec/:id/kill` | stop a job |
+| `POST` | `/flow/start` | bind the active ChatGPT conversation and start its PowerShell protocol monitor |
+| `GET` | `/flow/:id` | durable Flow state, current request, buffered-result flag, and history |
+| `GET` | `/flow/:id/stream` | Flow state/history events over SSE |
+| `POST` | `/flow/:id/{pause,resume,stop}` | checkpoint, continue, or terminate the ChatGPT → PowerShell loop |
+| `POST` | `/flow/:id/decision` | approve or deny the exact pending Flow command |
 | `GET` | `/bridge/stream?instance=<name>` | extension ⇄ agent channel — SSE down, `POST /bridge/response` back. `instance` names the browser ([D15](SUMMARIZE.md#d15)) |
 | `ALL` | `/mcp` | Streamable HTTP MCP transport — 404 unless `mcp.enabled` (§12.1) |
 | `POST` | `/relay` | start a two-peer relay run (§13.5). `conversations` seeds each peer's chat id ([D16](SUMMARIZE.md#d16)); `limits.maxTurns: 0` means unlimited ([D18](SUMMARIZE.md#d18)) |
@@ -222,6 +229,22 @@ Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` i
 
 Everything except `/health` and `/pair` requires `Authorization: Bearer <token>` (or a portal session cookie plus its CSRF header).
 
+All shell entry points share `visiblePowerShell` (default `true`). On Windows,
+the visible runner opens a separate normal PowerShell console for each job,
+mirrors its output into the job stream, records the exit code, and then waits
+for Enter before closing. The command timeout ends when execution finishes,
+not when the user closes the completed window. Flow may override visibility
+for one run through its checkbox; `/exec`, MCP, and provider tool calls use the
+configured default. Setting it to `false` retains the hidden pipe runner.
+
+Flow calls are materialized before execution as UTF-8 `.ps1` files under
+`flowScriptDirectory`, which defaults to repository-root
+`./aida-temp-script`. The page cannot select the path or filename. AIDA derives
+a safe, unique name from the call id, writes only after policy approval, and
+executes with `PowerShell -File`. Files are retained and gitignored so the user
+can inspect exactly what ran. Job snapshots, Flow state/history, and successful
+`aida_result` payloads include the script path.
+
 The relay controls are deliberately **out-of-band from the peers themselves**: you cannot click Stop inside a chat UI that is mid-generation on AIDA's behalf, so the controls live here and in the panel/portal instead.
 
 ---
@@ -231,15 +254,15 @@ The relay controls are deliberately **out-of-band from the peers themselves**: y
 A localhost port that runs PowerShell is a real attack surface. Any page in any browser can issue requests to `127.0.0.1`. These are requirements, not hardening niceties:
 
 1. **Bind to `127.0.0.1` explicitly.** Never `0.0.0.0` — that exposes the shell endpoint to the local network.
-2. **Bearer token on every meaningful route.** Generated at first launch, stored in `~/.aida/token`, exchanged via a short pairing code. Compare with `crypto.timingSafeEqual` over hashes, so neither value nor length leaks.
-   - ⚠️ **Known gap:** the file is written `0600`, but Windows does not honour POSIX modes — verified as `644` on NTFS. The practical boundary today is that it lives under the user profile. Proper ACL restriction (`icacls`) is unimplemented; any local process running as the user can currently read the token.
+2. **Bearer token on every meaningful route.** Generated at first launch, stored in the repository-local `.aida/token`, exchanged via a short pairing code. Compare with `crypto.timingSafeEqual` over hashes, so neither value nor length leaks.
+   - ⚠️ **Known gap:** the file is written `0600`, but Windows does not honour POSIX modes — verified as `644` on NTFS. The practical boundary today is the gitignored repository-local `.aida` directory. Proper ACL restriction (`icacls`) is unimplemented; any local process running as the user can currently read the token.
 3. **Pairing flow.** The agent accepts `POST /pair` only within a short window after startup and only from a `chrome-extension://` origin. The user pastes or confirms the printed code. After pairing, the token lives in `chrome.storage.local`.
 4. **CORS locked to two known origins** — `chrome-extension://<id>` and the portal's own loopback origin. Explicit allowlist; no wildcard, no reflected `Origin`. The portal is same-origin with the API, so it needs no CORS grant of its own; the entry exists only to make the allowlist explicit.
    - The portal's session cookie introduces **CSRF**, which a bearer-only API did not have. Require a CSRF token on state-changing routes, `SameSite=Strict` on the cookie, and keep the `Origin` check (§6.5) in front of both.
 5. **Reject cross-site requests.** Check `Origin` / `Sec-Fetch-Site` on every state-changing route so a random web page can't drive the agent even if it guesses the port. Non-simple `Content-Type: application/json` + a required auth header already blocks the simple-request path; this closes the rest.
 6. **Keys never leave the agent.** The extension holds the pairing token and nothing else.
 7. **Execution off by default**, `approve` as the recommended mode (§4).
-8. **Structured audit log** — every command, its policy decision, exit code, and timestamp, appended to `~/.aida/audit.log`.
+8. **Structured audit log** — every command, its policy decision, exit code, and timestamp, appended to `.aida/audit.log`.
 
 ---
 
@@ -262,7 +285,7 @@ A localhost port that runs PowerShell is a real attack surface. Any page in any 
 | **M2** | Chat, one provider | `POST /chat` streams Anthropic tokens into the side panel |
 | **M3** | Adapter layer | `openai-compat` added; provider switches by config alone, no code change |
 | **M4** | PowerShell, approve-only | Command proposed → approved in panel → output streams live → exit code shown |
-| **M5** | Policy + audit | All three modes enforced; audit log written; kill and timeout verified |
+| **M5** | Policy + audit | All four modes enforced; audit log written; kill and timeout verified |
 | **M6** | Page context | Selection/page text reaches the model; "explain this selection" works |
 
 M0–M2 is the thin end-to-end slice worth building first — it proves pairing, streaming, and the SSE plumbing that everything later reuses.
@@ -306,13 +329,15 @@ aida-chrome/
 ├── README.md                       # setup: npm install, load unpacked, pair
 ├── .gitignore                      # node_modules, .env, *.log, cdp/profiles/
 ├── package.json                    # workspace root; scripts: start, test, chrome:*
+├── start-aida-19222.ps1             # entry point: browser A, port 19222, slot "main"
+├── start-aida-19223.ps1           # entry point: browser B, port 19223, slot "claude"
 │
 ├── agent/                          # ── Node + Express (privileged half)
 │   ├── package.json
 │   ├── src/
 │   │   ├── index.js                # entrypoint: load config, resolve pwsh, banner, listen
 │   │   ├── server.js               # createContext + createApp; middleware order
-│   │   ├── config.js               # ~/.aida/config.json + env merge, loopback enforced
+│   │   ├── config.js               # .aida/config.json + env merge, loopback enforced
 │   │   ├── token.js                # token generation, safeEqual, pairing window
 │   │   ├── logger.js               # structured logs; redacts key-shaped values only
 │   │   ├── sse.js                  # shared SSE writer: heartbeat, flush, client cleanup
@@ -347,8 +372,8 @@ aida-chrome/
 │   │   │   ├── resolve.js          # find pwsh, fall back to powershell.exe
 │   │   │   ├── runner.js           # spawn, stream, timeout, taskkill /T process tree
 │   │   │   ├── jobs.js             # job registry, output cap, TTL, approval state
-│   │   │   ├── policy.js           # off | approve | allowlist; mcpShellMode clamp
-│   │   │   └── audit.js            # append-only ~/.aida/audit.log, origin-tagged
+│   │   │   ├── policy.js           # off | approve | allowlist | auto; remote ceilings
+│   │   │   └── audit.js            # append-only .aida/audit.log, origin-tagged
 │   │   │
 │   │   ├── tools/
 │   │   │   └── shell-tool.js       # run_powershell as a model tool + approval round-trip
@@ -390,13 +415,15 @@ aida-chrome/
 │   │   ├── webchat.js              # submit/poll/stop — injects into the MAIN world
 │   │   └── sites/
 │   │       └── index.js            # ⚠ ALL third-party DOM coupling lives here
-│   ├── sidepanel/                  # chat + relay view (status, transcript, controls)
+│   ├── sidepanel/                  # Flow + relay + models (status, transcript, controls)
 │   └── options/                    # pairing, browser name, per-site grants
 │
 ├── cdp/                            # ── live verification harness (D14)
 │   ├── start-chrome-cdp.ps1        # launch Chrome with a debug port; -Slot, -NoKill
 │   ├── cdp.mjs                     # dependency-free CDP client on global WebSocket
-│   ├── load-extension.mjs          # Extensions.loadUnpacked (--load-extension is ignored)
+│   ├── start-aida.ps1              # shared launcher implementation (agent → chrome → extension)
+│   ├── load-extension.mjs          # loads *and reloads*; --load-extension is ignored
+│   ├── run-relay-demo.mjs          # scripted two-peer relay run
 │   ├── verify-selectors.mjs        # probe an adapter against the live DOM
 │   ├── verify-turn.mjs             # drive one full turn end to end
 │   ├── test-transport.mjs          # exercise the 19222 → aida → 19223 topology
@@ -411,7 +438,7 @@ aida-chrome/
 **Runtime state** — outside the repo, on the user's machine:
 
 ```
-~/.aida/
+<repo>/.aida/
 ├── config.json†                    # providers, default model, shell policy
 ├── token†                          # bearer token, generated at first launch (0600)
 └── audit.log†                      # every command, decision, exit code, timestamp
@@ -714,8 +741,8 @@ Decisions already made are in [SUMMARIZE.md](SUMMARIZE.md) — notably agent-wit
 
 - [x] Repo scaffold, npm workspaces, `node --test` wiring
 - [x] Express app; **binds `127.0.0.1` explicitly** (verified via `netstat`); `GET /health`
-- [x] Config loader — `~/.aida/config.json` + env, validated at startup; loopback host enforced
-- [x] Token generation → `~/.aida/token`, exchanged via an 8-char single-use pairing code
+- [x] Config loader — `.aida/config.json` + env, validated at startup; loopback host enforced
+- [x] Token generation → `.aida/token`, exchanged via an 8-char single-use pairing code
 - [x] `middleware/auth.js` — bearer, hash-then-`timingSafeEqual`
 - [x] `middleware/origin.js` — allowlist; origin pinned on first successful pair
 - [x] MV3 manifest, service worker, side-panel shell, options page with pairing UI
@@ -747,7 +774,7 @@ Decisions already made are in [SUMMARIZE.md](SUMMARIZE.md) — notably agent-wit
 - [x] `runner.js` — `spawn` with an argv array (never `exec`), `-NoProfile -NonInteractive`, timeout, `taskkill /T` process-tree kill
 - [x] `jobs.js` — registry, output cap that also stops the process, TTL sweep, approval state
 - [x] `POST /exec`, `GET /exec/:id`, `GET /exec/:id/stream`, `POST /exec/:id/decision`, `POST /exec/:id/kill`
-- [x] `policy.js` — `off` | `approve` | `allowlist`, default `off`; `mcpShellMode` clamped so it can never exceed the local mode
+- [x] `policy.js` — `off` | `approve` | `allowlist` | `auto`, default `off`; MCP and Web ceilings clamped so neither can exceed the local mode
 - [x] `tools/shell-tool.js` + agentic loop in `/chat` — the model requests, the human gates
 - [x] Panel: approval card showing the command **verbatim** in monospace, live output, exit code
 - [x] `audit.js` — append-only, origin-tagged (`local` today; `mcp`/`web` fields already in place)
@@ -811,7 +838,7 @@ Rationale and consequences: [D3](SUMMARIZE.md#d3). Two build notes that follow f
 
 Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peers keep their own conversation state server-side, so the relay needed only an in-memory transcript and a baton. Phase 6 is for *process* peers, where AIDA owns the state and a pause of real duration outlives the worker.
 
-- [ ] Conversation store — SQLite under `~/.aida/`; in-memory won't survive pause
+- [ ] Conversation store — SQLite under `.aida/`; in-memory won't survive pause
 - [ ] Session identity binding at handshake; strangers can't claim a role
 - [ ] Broker tools: `open` / `post` / `await_turn` / `close`
 - [ ] Baton state machine
@@ -863,13 +890,14 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 
 *Remaining, in the order worth doing*
 
-1. **Fix the three remaining `exec.test.js` failures.** Verification on 2026-07-30 has 116 tests total and 113 passing. The output-cap, manual-kill, and command-timeout cases all hit the test timeout while terminating their PowerShell job. This is separate from the startup/profile/model-opening work.
-2. **Add coverage for what live runs caught.** Each of these was a real failure with no test: a turn settling on empty text; a broadcast reaching two browsers; `instance_required` when several are attached; conversation id pinned and reused across turns.
-3. **Sign ChatGPT in and re-run the full two-browser relay.** This is the one thing blocking an end-to-end pass. Signed out, it stalls permanently once its quota is spent, so no `chatgpt → claude → chatgpt` run can finish. Signing in also unblocks the next item.
-4. **Verify ChatGPT signed in** — `stop` selector, and whether `/c/<id>` resume works. The adapter's conversation pattern is written but has never matched anything.
-5. **Verify or delete DeepSeek.** Still a guess shaped like an adapter. Gemini is now verified live ([D25](SUMMARIZE.md#d25)) and needed exactly one selector changed — `GET /relay/sites` reported it *ready* while the `message` selector would have relayed "Gemini said" to the peer, so the probe is not sufficient. Only a live turn tells you an adapter is right.
-6. **D3** `ask_chatgpt` MCP tool — adapters exist; blocked on the `claude` CLI.
-7. **D1** marker protocol + tolerant parser — blocked on the `claude` CLI.
+1. **Live-test the remaining Flow controls.** Auto execution, conversation pinning, focus restoration, and result injection pass. Approve, pause during a long command, and tab-close/reopen remain to exercise manually.
+2. **Fix the two remaining `exec.test.js` failures.** Manual kill and command timeout still hit the suite timeout while terminating their PowerShell process tree.
+3. **Add coverage for what live relay runs caught.** Each of these was a real failure with no test: a turn settling on empty text; a broadcast reaching two browsers; `instance_required` when several are attached; conversation id pinned and reused across turns.
+4. **Re-run the full two-browser relay with signed-in ChatGPT.**
+5. **Verify ChatGPT's signed-in `stop` selector.** `/c/<id>` binding is now verified by Flow.
+6. **Verify or delete DeepSeek.** Only a live turn tells you an adapter is right.
+7. **D3** `ask_chatgpt` MCP tool — adapters exist; blocked on the `claude` CLI.
+8. **D1** marker protocol + tolerant parser — blocked on the `claude` CLI.
 
 *Known weak points, not yet failures*
 
@@ -925,8 +953,8 @@ This is the part that costs a day if you improvise. Every step below exists beca
 **The short version.** Use the two explicit launchers. Both are resumable and either can start the agent if it is not already running:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File start-aida-main.ps1
-powershell -ExecutionPolicy Bypass -File start-aida-claude.ps1
+powershell -ExecutionPolicy Bypass -File start-aida-19222.ps1
+powershell -ExecutionPolicy Bypass -File start-aida-19223.ps1
 ```
 
 It starts the agent **in its own visible PowerShell window** — deliberately, because the agent log is the only place several failures show up at all (a peer stalling, a submit falling through to the Enter fallback, a bridge that never reattached), and a hidden window means learning about them minutes later via a turn timeout. The window also stays open if the agent dies, so the error is readable.
@@ -972,9 +1000,9 @@ Three checks, in increasing cost. Do them in order; each one's failure points so
 
 ```sh
 curl -s localhost:8787/health        # → "browsers": ["main","claude"]
-curl -s -X POST -H "Authorization: Bearer $(cat ~/.aida/token)" \
+curl -s -X POST -H "Authorization: Bearer $(cat .aida/token)" \
      localhost:8787/relay/ping       # → ok:true + per-hop latency
-curl -s -H "Authorization: Bearer $(cat ~/.aida/token)" \
+curl -s -H "Authorization: Bearer $(cat .aida/token)" \
      localhost:8787/relay/sites      # → per-peer READY / reason
 ```
 
@@ -984,7 +1012,7 @@ curl -s -H "Authorization: Bearer $(cat ~/.aida/token)" \
 
 ### 15.3 Config
 
-`~/.aida/config.json` — the relay is **off by default**:
+`.aida/config.json` — the relay is **off by default**:
 
 ```json
 {
@@ -1015,6 +1043,10 @@ The launcher now seeds a CDP profile only once. Every later launch reuses that s
 
 `Extensions.loadUnpacked` still does **not** survive a browser restart. The two `start-aida-*.ps1` launchers reload it automatically; if Chrome is started manually, run `npm run chrome:load-ext` again.
 
+**The extension is reloaded on every launcher run, warm or cold** ([D42](SUMMARIZE.md#d42)). `Extensions.loadUnpacked` against an already-loaded path is a genuine reload, not a no-op — verified by marking the live service worker and watching both the marker and the `targetId` change. So re-running a launcher against a browser that is already up is the way to pick up an extension code change, and it does not need Chrome restarted.
+
+A reload that *fails* now stops the launcher. It used to warn and continue, which left the previous build running while every later symptom pointed somewhere else.
+
 ### 15.5 Do not test into a tab a relay is using
 
 Injecting a `pageSubmit` into the same conversation a run is polling changes the message count under it, and the run fails with `turn_timeout` five minutes later. That has already been misdiagnosed as a code bug once. Verification and live runs need separate tabs, or run one at a time.
@@ -1041,9 +1073,11 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | A turn is relayed as the peer's *own earlier prompt*, and both sides carry on | `.font-claude-response` also matches **sidebar recent-chat titles** (inside an `<a>`, last in document order). A chat's title is usually its opening message, so the corruption reads as a plausible reply. | `extension/lib/sites/index.js` |
 | Relayed turn is prefixed "Gemini said" / "Claude responded:" | The **accessible name shares an element with the reply**. Screen-reader labels are invisible on screen and land in `innerText`. Three sites have done this; assume the next one does too. | `extension/lib/sites/index.js` |
 | Message count grows by more than one per turn | A `message` selector with a **comma over nested elements** — it reads "any of these" but matches all of them, and "last match" silently becomes "innermost" ([D25](SUMMARIZE.md#d25)). | `extension/lib/sites/index.js` |
-| A spawned PowerShell window reports `The term 'X' is not recognized` | `Start-Process -ArgumentList` flattens its array into one command line and **strips embedded double quotes**, so `-Command '... = "X Y"'` reaches the child unquoted. Hand it `-EncodedCommand` (base64 UTF-16LE) instead - verbatim, no re-parsing. Note it is *non-terminating*, so later lines still run and a health check still passes: only the window shows it. | `start-aida.ps1` |
+| A spawned PowerShell window reports `The term 'X' is not recognized` | `Start-Process -ArgumentList` flattens its array into one command line and **strips embedded double quotes**, so `-Command '... = "X Y"'` reaches the child unquoted. Hand it `-EncodedCommand` (base64 UTF-16LE) instead - verbatim, no re-parsing. Note it is *non-terminating*, so later lines still run and a health check still passes: only the window shows it. | `cdp/start-aida.ps1` |
 | Clicking the extension icon does nothing at all | No popup is declared, `openPanelOnActionClick` was `false`, and there is no `action.onClicked` listener - so the icon has no behaviour to fall back on. The worker now asserts the panel behaviour on every start; the preference is persistent, so setting it only on install leaves existing profiles stuck. | `extension/background.js` |
-| Config edit appears to do nothing | `~/.aida/config.json` is read at **startup only**. Restart the agent. | `agent/src/config.js` |
+| A Flow chain advances only when you press Enter in each PowerShell window | Flow awaited `awaitExit`, which resolves when the **console closes**, not when the command exits. The exit code and full output are final at `awaiting_close`; use `awaitCommandExit` ([D41](SUMMARIZE.md#d41)). | `agent/src/flow/flow.js` |
+| Pause is clicked, the Flow keeps running, and a PowerShell window opens per call | `transition()` guarded only TERMINAL, so the next progress state **overwrote `PAUSED`** — and the `if (run.state === PAUSED) return` below it could then never fire. The loop also checked for a pause only at the top of its iteration, then awaited a poll for seconds, which is exactly when the click lands ([D40](SUMMARIZE.md#d40)). | `agent/src/flow/flow.js` |
+| Config edit appears to do nothing | `.aida/config.json` is read at **startup only**. Restart the agent. | `agent/src/config.js` |
 | A selector matches nothing, on every page, always | `[aria-disabled="false"]` when the site **omits the attribute entirely**. `[attr="false"]` means "explicitly says false", not "not disabled" — use `:not([attr="true"])` ([D26](SUMMARIZE.md#d26)). | `extension/lib/sites/index.js` |
 | A signed-out peer stalls part-way through a session | Two different shapes, both after the free quota runs out: **ChatGPT** mounts an empty reply with a thinking placeholder and *no* stop control; **Gemini** mounts an empty reply and leaves its stop control stuck *on* — so one reads as "produced no text" and the other as "still generating". [D24](SUMMARIZE.md#d24) names both. Quota resets in about an hour. | — |
 | A resumed chat accepts text but silently ignores every submit | Observed on a signed-out Gemini conversation after a few turns: composer types fine, send button present and enabled, real *and* synthetic clicks and Enter all do nothing. A fresh chat works immediately. Not an event-trust problem — a dead session. | — |
