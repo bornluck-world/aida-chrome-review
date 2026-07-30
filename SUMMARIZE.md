@@ -33,6 +33,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D42](#d42) | The extension reloads on every Chrome start; a failed reload is fatal | 2026-07-31 |
 | [D43](#d43) | `config.json` is a committed project file at the repository root | 2026-07-31 |
 | [D44](#d44) | A Flow call runs *in* its script directory | 2026-07-31 |
+| [D45](#d45) | Site routing is editable from the panel, live and persisted | 2026-07-31 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -818,3 +819,36 @@ mistaken `Remove-Item *` hitting scratch files and hitting the checkout.
 Files the model creates **do** persist between calls; only the per-call `.ps1`
 is regenerated. An earlier draft of the prompt said the opposite, which would
 have made any multi-step task impossible to express.
+
+## D45
+### Site routing is editable from the panel, live and persisted
+
+**Chosen:** a per-site browser dropdown in the Models tab, backed by
+`POST /relay/site/:site/instance`. The route mutates `config.relay.sites`
+**in place** and writes the result back to `config.json`.
+
+**Why in place:** `createRelayTransport` captures `config.relay.sites` by
+reference at startup, so setting a key on that object is visible to the next
+call. Replacing `config.relay.sites` with a new object leaves the transport
+holding the old one — the change would read back correctly from `/relay/sites`
+and still route to the previous browser. That is a silent wrong answer, and it
+is now a trap-table row rather than something the next person rediscovers.
+
+**Why persisted:** config is read at startup only ([D43](#d43)), so an
+in-memory change would revert on the next restart. A setting that forgets is
+worse than one that cannot be changed, because it is only wrong later. The file
+is re-read before writing rather than serialized from the in-memory config, so
+unrelated keys and hand-edits made since startup survive.
+
+**Rejected:** in-memory only, and requiring a hand edit plus restart. The first
+is a trap; the second is what the dropdown exists to remove — the routing is the
+thing you change most while setting up two browsers.
+
+**Consequence:** the agent now writes to a git-tracked file ([D43](#d43) made
+`config.json` committed), so a dropdown change shows up in `git status`. That is
+the honest trade for durability, and it is visible rather than hidden. The write
+also reformats the file to `JSON.stringify` two-space style, losing any manual
+column alignment.
+
+A failed write is reported, not swallowed: the routing is live either way, and
+the panel says explicitly that it will revert on restart.

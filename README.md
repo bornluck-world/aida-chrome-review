@@ -274,6 +274,14 @@ stalled turn better than anything the probe reports:
 | --- | --- |
 | ChatGPT, Gemini | Claude, DeepSeek, Kimi, Perplexity, Grok |
 
+Each row also carries a **browser dropdown** — `19222c` or `19223c`, named for
+the CDP port each launcher owns — which re-points that site at a different
+Chrome. It sits *before* Grant deliberately: it decides which browser the
+permission is needed in, and granting in the wrong one is the failure this makes
+visible. The change routes immediately and is written back to `config.json`, so
+it survives a restart ([D45](SUMMARIZE.md#d45)). It is disabled for
+CDP-routed sites, which are addressed by port rather than by browser name.
+
 Each row has **Grant** / **Revoke**, and there is one **Grant all**. Do it from
 the panel rather than a script: `chrome.permissions.request` needs user
 activation, which a click there supplies and a script cannot fake. Permissions
