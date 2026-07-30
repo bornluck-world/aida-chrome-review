@@ -410,9 +410,11 @@ nothing being recorded.
 
 ## ChatGPT → PowerShell Flow
 
-The side panel's **Flow** tab replaces the old provider-chat navigation. Open
-a signed-in ChatGPT conversation whose URL contains `/c/<conversation-id>`,
-make that tab active, choose a mode, and click **Start**:
+The side panel's **Flow** tab replaces the old provider-chat navigation, and is
+the first tab and the default view — it is the one that keeps running once
+started, so it is what you open the panel to check. Open a signed-in ChatGPT
+conversation whose URL contains `/c/<conversation-id>`, make that tab active,
+choose a mode, and click **Start**:
 
 ```
 ChatGPT DOM → AIDA extension → authenticated localhost agent → PowerShell
@@ -438,6 +440,13 @@ Pause is a checkpoint, not OS process suspension:
 - while PowerShell is running, the process finishes and its result is buffered;
 - Resume continues the held approval, buffered result, or DOM monitor;
 - Stop kills the current process tree, clears pending work, and unbinds the flow.
+
+**The execution mode can be changed while paused**, and Resume commits it — the
+select is editable only in that state, because nothing is in flight and the new
+mode applies cleanly from the next call. It is the natural move after pausing on
+a call that looked wrong: carry on, but approve each one. The config ceiling
+still applies, so this can tighten a run but never loosen it beyond
+`shellMode`/`webShellMode`.
 
 If the tab closes or moves to another conversation, Flow pauses with
 `conversation_unavailable`. Reopen the original conversation and click Resume.
@@ -539,6 +548,14 @@ Every approved Flow call is saved as a uniquely named `.ps1` under
 for inspection and the directory is gitignored. Change `flowScriptDirectory`
 to use another location; relative paths resolve from the repository root.
 Denied calls never create a file.
+
+**The setup prompt tells the model this**, naming the configured directory and
+the three consequences that change what it may safely emit: multi-line scripts
+are fine (no `;` chaining, because it is a file and not a one-liner), the host
+runs `-NonInteractive` so `Read-Host` and `pause` can never return, and the file
+is per-call so nothing written there persists between calls. Left unsaid, models
+chain one-liners and occasionally wait for input that never arrives — which
+surfaces as a turn timeout rather than as an error.
 
 Environment overrides: `AIDA_PORT`, `AIDA_SHELL_MODE`,
 `AIDA_VISIBLE_POWERSHELL`, `AIDA_FLOW_SCRIPT_DIRECTORY`, `AIDA_HOME`.

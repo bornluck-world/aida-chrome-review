@@ -245,6 +245,12 @@ executes with `PowerShell -File`. Files are retained and gitignored so the user
 can inspect exactly what ran. Job snapshots, Flow state/history, and successful
 `aida_result` payloads include the script path.
 
+The setup prompt (`flowSetupPrompt`) names that directory and states the three
+constraints that follow from it — multi-line is fine, `-NonInteractive` forbids
+`Read-Host`, and the file does not persist between calls. This is protocol, not
+documentation: a model that assumes an inline one-liner writes `;`-chained
+commands, and one that assumes a terminal waits forever.
+
 The relay controls are deliberately **out-of-band from the peers themselves**: you cannot click Stop inside a chat UI that is mid-generation on AIDA's behalf, so the controls live here and in the panel/portal instead.
 
 ---
@@ -1085,6 +1091,7 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | Message count grows by more than one per turn | A `message` selector with a **comma over nested elements** — it reads "any of these" but matches all of them, and "last match" silently becomes "innermost" ([D25](SUMMARIZE.md#d25)). | `extension/lib/sites/index.js` |
 | A spawned PowerShell window reports `The term 'X' is not recognized` | `Start-Process -ArgumentList` flattens its array into one command line and **strips embedded double quotes**, so `-Command '... = "X Y"'` reaches the child unquoted. Hand it `-EncodedCommand` (base64 UTF-16LE) instead - verbatim, no re-parsing. Note it is *non-terminating*, so later lines still run and a health check still passes: only the window shows it. | `cdp/start-aida.ps1` |
 | Clicking the extension icon does nothing at all | No popup is declared, `openPanelOnActionClick` was `false`, and there is no `action.onClicked` listener - so the icon has no behaviour to fall back on. The worker now asserts the panel behaviour on every start; the preference is persistent, so setting it only on install leaves existing profiles stuck. | `extension/background.js` |
+| The side panel scrolls sideways and nothing visible is too wide | A **tooltip's absolutely-positioned `::after` still counts toward its ancestors' `scrollWidth`**. balloon.css sets `white-space: nowrap`, so a one-sentence `aria-label` became a 177px line and widened the document while being invisible. Measured: `relayPing` 37px wide, `scrollWidth` 177. Cap the bubble (`white-space: normal; max-width`) rather than only hiding the overflow, or it is merely clipped instead. | `extension/ui.css` |
 | A Flow chain advances only when you press Enter in each PowerShell window | Flow awaited `awaitExit`, which resolves when the **console closes**, not when the command exits. The exit code and full output are final at `awaiting_close`; use `awaitCommandExit` ([D41](SUMMARIZE.md#d41)). | `agent/src/flow/flow.js` |
 | Pause is clicked, the Flow keeps running, and a PowerShell window opens per call | `transition()` guarded only TERMINAL, so the next progress state **overwrote `PAUSED`** — and the `if (run.state === PAUSED) return` below it could then never fire. The loop also checked for a pause only at the top of its iteration, then awaited a poll for seconds, which is exactly when the click lands ([D40](SUMMARIZE.md#d40)). | `agent/src/flow/flow.js` |
 | Config edit appears to do nothing | `config.json` is read at **startup only**. Restart the agent. | `agent/src/config.js` |
