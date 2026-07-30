@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { effectiveMode } from '../shell/policy.js';
 import { STATE as JOB_STATE } from '../shell/jobs.js';
 import { log } from '../logger.js';
-import { FLOW_SETUP_PROMPT, aidaResultPrompt, parseAidaCall } from './protocol.js';
+import { flowSetupPrompt, aidaResultPrompt, parseAidaCall } from './protocol.js';
 
 export const FLOW_STATE = {
   IDLE: 'idle',
@@ -194,7 +194,7 @@ export function createFlow({ transport, jobs, config }) {
         {
           site: 'chatgpt',
           tabId: run.tabId,
-          prompt: FLOW_SETUP_PROMPT,
+          prompt: flowSetupPrompt({ scriptDirectory: run.scriptDirectory }),
           conversationId: run.conversationId,
           focus: true,
         },

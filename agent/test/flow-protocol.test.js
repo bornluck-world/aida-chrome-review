@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aidaResultPrompt, parseAidaCall } from '../src/flow/protocol.js';
+import { aidaResultPrompt, flowSetupPrompt, parseAidaCall } from '../src/flow/protocol.js';
 
 test('aida_call accepts one strict JSON payload', () => {
   assert.deepEqual(
@@ -59,4 +59,28 @@ test('aida_result is machine-readable and preserves output', () => {
   });
   assert.match(prompt, /```aida_result/);
   assert.match(prompt, /"output":"hello\\n"/);
+});
+
+test('the setup prompt tells the model where its command actually runs', () => {
+  const prompt = flowSetupPrompt({ scriptDirectory: 'C:\AIDA\aida-temp-script' });
+
+  // The path is named, so the model can refer to it rather than guess.
+  assert.match(prompt, /C:\AIDA\aida-temp-script/);
+
+  // Each of these changes what the model may safely emit. The command becomes a
+  // .ps1 run with -File and -NonInteractive, so one-liner chaining is
+  // unnecessary and anything waiting on input can never return.
+  assert.match(prompt, /-File/);
+  assert.match(prompt, /[Mm]ulti-line/);
+  assert.match(prompt, /-NonInteractive/);
+  assert.match(prompt, /Read-Host/);
+
+  // The protocol itself must survive the additions.
+  assert.match(prompt, /```aida_call/);
+  assert.match(prompt, /only id, command, and purpose/);
+});
+
+test('the setup prompt falls back to the documented default directory', () => {
+  assert.match(flowSetupPrompt(), /\.\/aida-temp-script/);
+  assert.match(flowSetupPrompt({}), /\.\/aida-temp-script/);
 });

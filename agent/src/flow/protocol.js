@@ -84,13 +84,33 @@ export function aidaResultPrompt(result) {
   ].join('\n');
 }
 
-export const FLOW_SETUP_PROMPT = [
-  'AIDA Flow is attached to this ChatGPT conversation.',
-  'When local PowerShell is required, respond with exactly one fenced block in this form:',
-  '```aida_call',
-  '{"id":"unique-call-id","command":"Write-Output hello","purpose":"Why this command is needed"}',
-  '```',
-  'Use a new id for every call. The payload must be strict JSON and may contain only id, command, and purpose.',
-  'Do not claim the command ran. Wait for the AIDA_RESULT message, then continue the task.',
-  'If PowerShell is not needed, answer normally and do not emit an aida_call block.',
-].join('\n');
+/**
+ * The in-band protocol lesson, sent as the first message of a Flow run.
+ *
+ * Takes the script directory so the model is told where its command actually
+ * ends up. That is not decoration: the command is written to a `.ps1` and run
+ * with `-File`, which changes what is safe to write — a multi-line script is
+ * fine, and anything expecting an interactive prompt is not, because the host
+ * runs `-NonInteractive`. Without being told, models emit one-liners chained
+ * with `;` and occasionally wait for input that can never arrive.
+ */
+export function flowSetupPrompt({ scriptDirectory } = {}) {
+  const where = scriptDirectory || './aida-temp-script';
+  return [
+    'AIDA Flow is attached to this ChatGPT conversation.',
+    'When local PowerShell is required, respond with exactly one fenced block in this form:',
+    '```aida_call',
+    '{"id":"unique-call-id","command":"Write-Output hello","purpose":"Why this command is needed"}',
+    '```',
+    'Use a new id for every call. The payload must be strict JSON and may contain only id, command, and purpose.',
+    'Do not claim the command ran. Wait for the AIDA_RESULT message, then continue the task.',
+    'If PowerShell is not needed, answer normally and do not emit an aida_call block.',
+    '',
+    `Each approved command is saved as its own .ps1 file under ${where} and executed with`,
+    'PowerShell -File, not as an inline one-liner. So:',
+    '- Multi-line scripts are fine. Use real newlines in the command string rather than chaining with ";".',
+    '- The script runs -NonInteractive: never use Read-Host, pause, or anything that waits for input.',
+    '- Write output to the standard streams (Write-Output, Write-Error). That output is what is returned to you.',
+    '- The file is written fresh per call and named after the call id, so do not rely on files from earlier calls persisting there.',
+  ].join('\n');
+}
