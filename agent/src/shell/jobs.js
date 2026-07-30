@@ -51,6 +51,8 @@ export function createJobs({ config, policy, audit, powershell }) {
       ms: job.ms,
       createdAt: job.createdAt,
       approvalPaused: job.approvalPaused,
+      visiblePowerShell: job.visiblePowerShell,
+      awaitingWindowClose: job.awaitingWindowClose,
     };
   }
 
@@ -59,7 +61,7 @@ export function createJobs({ config, policy, audit, powershell }) {
    * still has to be started by the caller, so the caller can attach a stream
    * first and not miss the opening output.
    */
-  function create({ command, origin = 'local', cwd, mode = null }) {
+  function create({ command, origin = 'local', cwd, mode = null, visiblePowerShell = null }) {
     const verdict = policy.decide(command, origin, mode);
     const job = {
       id: randomUUID(),
@@ -85,6 +87,8 @@ export function createJobs({ config, policy, audit, powershell }) {
       approvalDeadline: null,
       approvalRemainingMs: APPROVAL_TIMEOUT_MS,
       approvalPaused: false,
+      visiblePowerShell: visiblePowerShell ?? config.visiblePowerShell ?? true,
+      awaitingWindowClose: false,
     };
 
     if (verdict.decision === DECISION.DENY) {
@@ -143,11 +147,14 @@ export function createJobs({ config, policy, audit, powershell }) {
       cwd: job.cwd,
       timeoutMs: config.commandTimeoutMs ?? DEFAULT_TIMEOUT_MS,
       maxOutputBytes: config.maxOutputBytes ?? DEFAULT_MAX_OUTPUT,
+      visible: job.visiblePowerShell,
     });
 
     job.handle.emitter.on('event', (event) => {
       if (event.type === 'truncated') job.truncated = true;
+      if (event.type === 'awaiting_close') job.awaitingWindowClose = true;
       if (event.type === 'exit') {
+        job.awaitingWindowClose = false;
         job.state = STATE.DONE;
         job.exitCode = event.exitCode;
         job.signal = event.signal ?? null;

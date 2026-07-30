@@ -490,11 +490,20 @@ Keys go in `AIDA_PROVIDER_DEEPSEEK_KEY` / `AIDA_PROVIDER_GEMINI_KEY`. Tool use i
   "port": 8787,
   "shellMode": "off",
   "webShellMode": "off",
+  "visiblePowerShell": true,
   "pairingWindowMinutes": 10
 }
 ```
 
-Environment overrides: `AIDA_PORT`, `AIDA_SHELL_MODE`, `AIDA_HOME`.
+`visiblePowerShell: true` opens every `/exec`, MCP, provider-tool, and Flow
+command in its own normal PowerShell window. Output is still captured by AIDA,
+and after execution completes the window waits at **Press Enter to close this
+window**. The execution timeout no longer runs during that close pause; the
+result returns to the caller after the window closes. Set it to `false` for the
+original hidden runner. Flow also exposes this as a per-run checkbox.
+
+Environment overrides: `AIDA_PORT`, `AIDA_SHELL_MODE`,
+`AIDA_VISIBLE_POWERSHELL`, `AIDA_HOME`.
 
 Runtime state in the repository's gitignored `.aida/`: `token` (bearer token),
 `paired.json` (pinned origins), `audit.log`, and later the conversation store.
@@ -510,6 +519,7 @@ This is a localhost port that will eventually run shell commands, so a few thing
 - **Shell execution defaults to `off`.** `approve` shows the exact command and runs nothing until you click Run; `allowlist` runs matching patterns unattended; `auto` runs every valid command unattended. There is no blocklist — on a language with `Invoke-Expression`, a blocklist is decoration ([D4](SUMMARIZE.md#d4)).
 - **MCP execution is a separate flag** (`mcpShellMode`, default `off`) and is clamped so it can never be weaker than your local mode. Being comfortable with `allowlist` in your own side panel is not consent for an external model to run commands unattended.
 - **Web Flow execution is separately capped** by `webShellMode`, also default `off`, and by `shellMode`. The Flow UI can choose a stricter mode for one run but cannot raise either ceiling. ChatGPT cannot select or change the mode.
+- PowerShell jobs are visible by default and pause for Enter after completing. Visibility changes presentation only: approval, allowlist, timeout, output cap, process-tree Stop, and audit behavior remain enforced by the agent.
 - An unanswered approval **denies** after 5 minutes, and a client disconnect mid-approval denies too. Failing closed is the only safe default when nobody is watching.
 - Keys are read from the environment only. `GET /providers` is asserted never to return key material, and the extension holds the pairing token and nothing else.
 

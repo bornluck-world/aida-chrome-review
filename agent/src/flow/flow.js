@@ -52,12 +52,14 @@ export function createFlow({ transport, jobs, config }) {
       id: run.id,
       state: run.state,
       mode: run.mode,
+      visiblePowerShell: run.visiblePowerShell,
       instance: run.instance,
       tabId: run.tabId,
       conversationId: run.conversationId,
       currentCall: run.currentCall,
       currentJobId: run.currentJobId,
       currentOutput: currentJob ? jobs.output(currentJob) : '',
+      awaitingWindowClose: Boolean(currentJob?.awaitingWindowClose),
       pendingResult: Boolean(run.pendingResult),
       lastResult: run.lastResult,
       pauseReason: run.pauseReason,
@@ -102,8 +104,17 @@ export function createFlow({ transport, jobs, config }) {
     }
   }
 
-  async function start({ mode = 'approve', instance = null } = {}) {
+  async function start({
+    mode = 'approve',
+    instance = null,
+    visiblePowerShell = config.visiblePowerShell ?? true,
+  } = {}) {
     assertMode(mode);
+    if (typeof visiblePowerShell !== 'boolean') {
+      throw Object.assign(new Error('visiblePowerShell must be true or false'), {
+        code: 'invalid_visible_powershell',
+      });
+    }
     const live = [...runs.values()].find((run) => !TERMINAL.has(run.state));
     if (live) {
       throw Object.assign(new Error(`Flow ${live.id} is already active.`), {
@@ -126,6 +137,7 @@ export function createFlow({ transport, jobs, config }) {
       id: randomUUID(),
       state: FLOW_STATE.IDLE,
       mode,
+      visiblePowerShell,
       instance: instance || null,
       tabId: bound.tabId,
       conversationId: bound.conversationId ?? null,
@@ -169,7 +181,12 @@ export function createFlow({ transport, jobs, config }) {
     run.baseline = submitted.before ?? run.baseline;
     run.conversationId ??= submitted.conversationId ?? null;
     transition(run, FLOW_STATE.WAITING_CHATGPT);
-    record(run, { type: 'started', mode, conversationId: run.conversationId });
+    record(run, {
+      type: 'started',
+      mode,
+      visiblePowerShell,
+      conversationId: run.conversationId,
+    });
     loop(run).catch((err) => fail(run, err));
     return run;
   }
@@ -281,7 +298,12 @@ export function createFlow({ transport, jobs, config }) {
     record(run, { type: 'call', callId: call.id, command: call.command, purpose: call.purpose });
 
     if (run.state === FLOW_STATE.PAUSED) return;
-    const job = jobs.create({ command: call.command, origin: 'web', mode: run.mode });
+    const job = jobs.create({
+      command: call.command,
+      origin: 'web',
+      mode: run.mode,
+      visiblePowerShell: run.visiblePowerShell,
+    });
     run.currentJobId = job.id;
 
     if (job.state === JOB_STATE.DENIED) {

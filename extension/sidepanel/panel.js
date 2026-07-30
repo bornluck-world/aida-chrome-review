@@ -871,7 +871,8 @@ const flowApi = async (path = '', method = 'GET', body) => {
 
 function flowHistoryLabel(entry) {
   switch (entry.type) {
-    case 'started': return `Started in ${entry.mode} mode`;
+    case 'started':
+      return `Started in ${entry.mode} mode · PowerShell ${entry.visiblePowerShell ? 'visible' : 'hidden'}`;
     case 'call': return `ChatGPT requested ${entry.callId}`;
     case 'approval_required': return 'Waiting for your approval';
     case 'job_started': return 'PowerShell started';
@@ -899,6 +900,10 @@ function renderFlow(run) {
   const live = Boolean(run) && !run.endedAt;
   el('flowStart').disabled = live;
   el('flowMode').disabled = live;
+  el('flowVisiblePowerShell').disabled = live;
+  if (live && typeof run.visiblePowerShell === 'boolean') {
+    el('flowVisiblePowerShell').checked = run.visiblePowerShell;
+  }
   el('flowPause').disabled = !live ||
     ['paused', 'pausing', 'stopped', 'failed'].includes(run.state);
   el('flowResume').disabled = !live || run.state !== 'paused';
@@ -940,6 +945,8 @@ function renderFlow(run) {
       : 'Paused. No call or buffered result will be sent until Resume.';
   } else if (run?.state === 'pausing') {
     note.textContent = 'Pausing after the current PowerShell process exits.';
+  } else if (run?.state === 'running' && run.awaitingWindowClose) {
+    note.textContent = 'PowerShell finished. Press Enter in its window to close it and continue.';
   } else if (run) {
     note.textContent = 'Monitoring the bound ChatGPT conversation for aida_call blocks.';
   } else {
@@ -985,6 +992,9 @@ async function refreshFlow() {
 async function loadFlowPolicy() {
   const res = await send(MSG.WHOAMI);
   if (!res.ok) return;
+  el('flowVisiblePowerShell').checked = currentFlowRun && !currentFlowRun.endedAt
+    ? currentFlowRun.visiblePowerShell !== false
+    : res.data.visiblePowerShell !== false;
   const ranks = { off: 0, approve: 1, allowlist: 2, auto: 3 };
   const ceiling = Math.min(
     ranks[res.data.shellMode] ?? 0,
@@ -1029,6 +1039,7 @@ el('flowStart')?.addEventListener('click', async () => {
     const run = await flowApi('/start', 'POST', {
       mode: el('flowMode').value,
       instance: localInstance,
+      visiblePowerShell: el('flowVisiblePowerShell').checked,
     });
     renderFlow(run);
   } catch (err) {

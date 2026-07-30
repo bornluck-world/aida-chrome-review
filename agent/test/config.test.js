@@ -14,6 +14,7 @@ test('relay stays off by default but the browser launcher can opt in through the
     delete process.env.AIDA_RELAY_ENABLED;
     assert.equal(DEFAULTS.relay.enabled, false);
     assert.equal(DEFAULTS.webShellMode, 'off');
+    assert.equal(DEFAULTS.visiblePowerShell, true);
     assert.equal(loadConfig({ home }).relay.enabled, false);
 
     process.env.AIDA_RELAY_ENABLED = 'true';
@@ -21,6 +22,22 @@ test('relay stays off by default but the browser launcher can opt in through the
   } finally {
     if (previous === undefined) delete process.env.AIDA_RELAY_ENABLED;
     else process.env.AIDA_RELAY_ENABLED = previous;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('visible PowerShell can be disabled through the environment', () => {
+  const home = mkdtempSync(join(tmpdir(), 'aida-config-visible-test-'));
+  const previous = process.env.AIDA_VISIBLE_POWERSHELL;
+
+  try {
+    process.env.AIDA_VISIBLE_POWERSHELL = 'false';
+    assert.equal(loadConfig({ home }).visiblePowerShell, false);
+    process.env.AIDA_VISIBLE_POWERSHELL = 'true';
+    assert.equal(loadConfig({ home }).visiblePowerShell, true);
+  } finally {
+    if (previous === undefined) delete process.env.AIDA_VISIBLE_POWERSHELL;
+    else process.env.AIDA_VISIBLE_POWERSHELL = previous;
     rmSync(home, { recursive: true, force: true });
   }
 });

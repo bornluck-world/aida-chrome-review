@@ -11,7 +11,11 @@ export function flowRoutes(ctx) {
       const instance = typeof req.body?.instance === 'string'
         ? req.body.instance.trim().slice(0, 64)
         : null;
-      const run = await ctx.flow.start({ mode: req.body?.mode ?? 'approve', instance });
+      const run = await ctx.flow.start({
+        mode: req.body?.mode ?? 'approve',
+        instance,
+        visiblePowerShell: req.body?.visiblePowerShell ?? ctx.config.visiblePowerShell,
+      });
       res.status(201).json(ctx.flow.snapshot(run));
     } catch (err) {
       const status = err.code === 'flow_already_active' ? 409

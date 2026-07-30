@@ -10,7 +10,15 @@ const webchatJs = readFileSync(new URL('../../extension/lib/webchat.js', import.
 test('the side-panel Chat tab is replaced by Flow controls', () => {
   assert.match(panelHtml, /id="flowBtn"[^>]*>Flow</);
   assert.doesNotMatch(panelHtml, /id="chatBtn"/);
-  for (const id of ['flowStart', 'flowPause', 'flowResume', 'flowStop', 'flowMode', 'flowOutput']) {
+  for (const id of [
+    'flowStart',
+    'flowPause',
+    'flowResume',
+    'flowStop',
+    'flowMode',
+    'flowVisiblePowerShell',
+    'flowOutput',
+  ]) {
     assert.match(panelHtml, new RegExp(`id="${id}"`));
   }
 });
@@ -18,6 +26,7 @@ test('the side-panel Chat tab is replaced by Flow controls', () => {
 test('Flow UI calls the agent and the extension exposes the bind method', () => {
   assert.match(panelJs, /MSG\.FLOW/);
   assert.match(panelJs, /\/decision/);
+  assert.match(panelJs, /visiblePowerShell:\s*el\('flowVisiblePowerShell'\)\.checked/);
   assert.match(bridgeJs, /'webchat\.bind'/);
   assert.match(webchatJs, /requireConversation/);
   assert.match(webchatJs, /chrome\.windows\.update\(tab\.windowId, \{ focused: true \}/);

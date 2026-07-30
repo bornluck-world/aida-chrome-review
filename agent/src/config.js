@@ -24,6 +24,9 @@ const DEFAULTS = {
   workingDir: null,
   commandTimeoutMs: 120_000,
   maxOutputBytes: 262_144,
+  // Open each PowerShell job in its own console and leave the completed
+  // window at a close prompt. Flow may choose a per-run override.
+  visiblePowerShell: true,
   // Minutes after startup during which /pair will accept a code.
   pairingWindowMinutes: 10,
   defaultProvider: null,
@@ -81,6 +84,9 @@ function validate(config) {
   if (typeof config.providers !== 'object' || config.providers === null) {
     problems.push('providers must be an object');
   }
+  if (typeof config.visiblePowerShell !== 'boolean') {
+    problems.push(`visiblePowerShell must be true or false, got ${JSON.stringify(config.visiblePowerShell)}`);
+  }
 
   if (problems.length) {
     throw new Error(`Invalid AIDA config:\n  - ${problems.join('\n  - ')}`);
@@ -95,6 +101,9 @@ export function loadConfig({ home = aidaHome() } = {}) {
   const fromEnv = {};
   if (process.env.AIDA_PORT) fromEnv.port = Number.parseInt(process.env.AIDA_PORT, 10);
   if (process.env.AIDA_SHELL_MODE) fromEnv.shellMode = process.env.AIDA_SHELL_MODE;
+  if (process.env.AIDA_VISIBLE_POWERSHELL) {
+    fromEnv.visiblePowerShell = /^(1|true|yes)$/i.test(process.env.AIDA_VISIBLE_POWERSHELL);
+  }
   if (process.env.AIDA_RELAY_ENABLED) {
     fromEnv.relay = {
       ...(fromFile.relay ?? {}),

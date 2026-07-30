@@ -585,3 +585,29 @@ prevents credentials and audit data from entering commits.
 paired extension, so no re-pair is required. Deleting the checkout now also
 deletes AIDA's local state unless `.aida/` is backed up first. Windows ACL
 hardening remains unimplemented; gitignore prevents commits, not local reads.
+
+## D40
+### PowerShell jobs use a configurable visible, close-paused console
+
+**Chosen:** `visiblePowerShell` defaults to `true` and applies to every job
+created by `/exec`, provider tools, MCP, or Flow. Each Windows job opens a
+normal console, mirrors command output into AIDA's existing stream, preserves
+the inner PowerShell exit code, and stops at **Press Enter to close this
+window**. Flow exposes a per-run checkbox; `.aida/config.json` and
+`AIDA_VISIBLE_POWERSHELL` set the global default. `false` retains the original
+hidden pipe runner.
+
+**Why the runner has two PowerShell processes:** the visible host owns the
+console and close prompt, while a non-interactive child executes the exact
+encoded user command. That keeps explicit `exit N` behavior and lets a hidden
+launcher remain the process-tree root for Stop/timeout. Output and the exit
+code cross back through UTF-8 files in a per-job temporary directory; command
+text is always an EncodedCommand payload, never interpolated into a shell
+command line.
+
+**Timeout semantics:** the execution timer is cleared as soon as the inner
+command records its result. A user can leave the completed window open to read
+it without turning a successful command into a timeout. The job remains
+`running` with `awaitingWindowClose: true` until Enter or window close, so Flow
+does not return the result to ChatGPT prematurely. Output caps and Stop still
+kill the entire launcher/host/command process tree.

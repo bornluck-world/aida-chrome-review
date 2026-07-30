@@ -712,6 +712,17 @@ body.panel {
   font-size: 11px;
   padding: 4px 6px;
 }
+.flow-window-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  color: var(--fg) !important;
+}
+.flow-window-toggle input {
+  margin: 0;
+  accent-color: var(--accent);
+}
 .flow-auto-warning {
   grid-column: 1 / -1;
   border: 1px solid var(--bad);

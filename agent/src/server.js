@@ -94,6 +94,7 @@ export function createApp(ctx) {
       origin: req.aidaOrigin,
       shellMode: ctx.config.shellMode,
       webShellMode: ctx.config.webShellMode,
+      visiblePowerShell: ctx.config.visiblePowerShell,
     });
   });
   app.use(providerRoutes(ctx));

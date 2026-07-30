@@ -229,6 +229,14 @@ Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` i
 
 Everything except `/health` and `/pair` requires `Authorization: Bearer <token>` (or a portal session cookie plus its CSRF header).
 
+All shell entry points share `visiblePowerShell` (default `true`). On Windows,
+the visible runner opens a separate normal PowerShell console for each job,
+mirrors its output into the job stream, records the exit code, and then waits
+for Enter before closing. The command timeout ends when execution finishes,
+not when the user closes the completed window. Flow may override visibility
+for one run through its checkbox; `/exec`, MCP, and provider tool calls use the
+configured default. Setting it to `false` retains the hidden pipe runner.
+
 The relay controls are deliberately **out-of-band from the peers themselves**: you cannot click Stop inside a chat UI that is mid-generation on AIDA's behalf, so the controls live here and in the panel/portal instead.
 
 ---

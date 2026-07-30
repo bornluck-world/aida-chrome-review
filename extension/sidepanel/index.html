@@ -183,6 +183,11 @@
           <option value="allowlist">Allowlist</option>
           <option value="auto">Auto</option>
         </select>
+        <label for="flowVisiblePowerShell">PowerShell window</label>
+        <label class="flow-window-toggle">
+          <input type="checkbox" id="flowVisiblePowerShell">
+          <span>Visible; pause at close prompt</span>
+        </label>
         <div class="flow-auto-warning" id="flowAutoWarning" hidden>
           AUTO — ChatGPT commands run without approval
         </div>
@@ -198,7 +203,8 @@
       <div class="flow-note" id="flowNote">
         Open a signed-in ChatGPT conversation with a conversation ID, make it
         the active tab, then Start. Pause lets a running command finish but
-        holds its result until Resume.
+        holds its result until Resume. A visible PowerShell window waits for
+        Enter after each command before its result returns to ChatGPT.
       </div>
 
       <section class="flow-current" id="flowCurrent" hidden>
