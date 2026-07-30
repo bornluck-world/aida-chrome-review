@@ -125,7 +125,9 @@ async function renderSites() {
     const granted = await chrome.permissions.contains({ origins: [site.origin] });
 
     const wrap = document.createElement('div');
-    wrap.style.cssText = 'display:flex;align-items:center;gap:8px;flex:1';
+    // Each site is its own line now, so the wrap must not stretch: `flex:1`
+    // here would make it grow along the column's main axis, not the row's.
+    wrap.style.cssText = 'display:flex;align-items:center;gap:8px';
 
     const dot = document.createElement('span');
     dot.className = `dot ${granted ? 'ok' : ''}`;

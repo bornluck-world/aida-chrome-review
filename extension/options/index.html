@@ -7,6 +7,17 @@
     <link rel="stylesheet" href="../ui.css" />
     <style>
       body { max-width: 520px; margin: 0 auto; padding: 28px 20px; }
+
+      /*
+        The relay site list is the one row that stacks. Seven sites sharing a
+        single horizontal row left each one a sliver, with its Grant/Revoke
+        button crushed against the name. Every other .row keeps the shared
+        field-beside-button layout from ui.css.
+
+        Scoped here rather than in ui.css because it is a property of this list,
+        not of rows in general.
+      */
+      #site-rows { flex-direction: column; align-items: stretch; gap: 8px; }
     </style>
   </head>
   <body>
@@ -81,6 +92,7 @@
           </div>
         </div>
       </div>
+      <!-- Stacked: as a horizontal row, seven sites had to share the width. -->
       <div class="row" id="site-rows"></div>
       <div class="msg" id="site-msg"></div>
     </div>

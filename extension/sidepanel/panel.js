@@ -588,7 +588,9 @@ let flowRunId = null;
 let flowTimer = null;
 let currentFlowRun = null;
 let flowDetected = null;
-let activeView = 'relay';
+// Matches the initial `active` / `hidden` state in index.html — see the note
+// on the tab strip there.
+let activeView = 'flow';
 let currentRelayRun = null;
 let selectedRelaySource = null;
 const MAX_RELAY_TURNS = 2_147_483_646;
