@@ -51,8 +51,12 @@ function fakeTransport() {
 function controlledJobs() {
   let resolveExit;
   const jobs = new Map();
+  const created = [];
   return {
-    create({ command, origin, mode }) {
+    created,
+    create(options) {
+      const { command, origin, mode } = options;
+      created.push(options);
       const job = {
         id: 'job-1',
         command,
@@ -63,6 +67,10 @@ function controlledJobs() {
         truncated: false,
         killed: false,
         events: new EventEmitter(),
+        scriptPath: options.scriptDirectory
+          ? `${options.scriptDirectory}\\${options.scriptName}.ps1`
+          : null,
+        scriptCreated: Boolean(options.scriptDirectory),
       };
       jobs.set(job.id, job);
       return job;
@@ -103,6 +111,7 @@ test('pause lets PowerShell finish, buffers the result, and Resume sends it', as
     config: {
       shellMode: 'auto',
       webShellMode: 'auto',
+      flowScriptDirectory: 'C:\\AIDA\\aida-temp-script',
       flow: { pollIntervalMs: 5, quietMs: 1 },
     },
   });
@@ -131,6 +140,8 @@ test('pause lets PowerShell finish, buffers the result, and Resume sends it', as
   );
 
   await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  assert.equal(jobs.created[0].scriptDirectory, 'C:\\AIDA\\aida-temp-script');
+  assert.equal(jobs.created[0].scriptName, 'call-1');
   flow.pause(run.id);
   assert.equal(run.state, FLOW_STATE.PAUSING);
 

@@ -26,3 +26,19 @@ test('visible PowerShell uses encoded arguments, captures output, and pauses for
   assert.doesNotMatch(visible, /Write-Output 'hello'/);
   assert.match(visible, /C:\\AIDA''s work/);
 });
+
+test('visible PowerShell executes a materialized Flow script with -File', () => {
+  const scripts = createVisiblePowerShellScripts({
+    bin: 'powershell.exe',
+    command: 'must not be encoded',
+    cwd: 'C:\\AIDA',
+    outputPath: 'C:\\Temp\\output.txt',
+    resultPath: 'C:\\Temp\\result.txt',
+    scriptPath: "C:\\AIDA\\aida-temp-script\\call's-script.ps1",
+  });
+  const visible = decode(scripts.visible);
+
+  assert.match(visible, /'-File'/);
+  assert.match(visible, /call''s-script\.ps1/);
+  assert.doesNotMatch(visible, /must not be encoded/);
+});

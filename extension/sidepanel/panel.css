@@ -723,6 +723,12 @@ body.panel {
   margin: 0;
   accent-color: var(--accent);
 }
+.flow-script-directory {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font: 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
 .flow-auto-warning {
   grid-column: 1 / -1;
   border: 1px solid var(--bad);
@@ -785,6 +791,13 @@ body.panel {
   white-space: pre-wrap;
 }
 .flow-purpose { margin-top: 7px; color: var(--muted); font-size: 10.5px; }
+.flow-script-path {
+  margin-top: 7px;
+  color: var(--muted);
+  font: 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+.flow-script-path[hidden] { display: none; }
 .flow-approval { display: flex; gap: 7px; margin-top: 9px; }
 .flow-approval[hidden] { display: none; }
 .flow-approval button { flex: 1; padding: 5px 8px; font-size: 11px; }

@@ -1,6 +1,8 @@
 import { readFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+export const REPOSITORY_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
 const DEFAULTS = {
   port: 8787,
@@ -27,6 +29,8 @@ const DEFAULTS = {
   // Open each PowerShell job in its own console and leave the completed
   // window at a close prompt. Flow may choose a per-run override.
   visiblePowerShell: true,
+  // Flow materializes each approved call here before executing the .ps1.
+  flowScriptDirectory: join(REPOSITORY_ROOT, 'aida-temp-script'),
   // Minutes after startup during which /pair will accept a code.
   pairingWindowMinutes: 10,
   defaultProvider: null,
@@ -87,6 +91,9 @@ function validate(config) {
   if (typeof config.visiblePowerShell !== 'boolean') {
     problems.push(`visiblePowerShell must be true or false, got ${JSON.stringify(config.visiblePowerShell)}`);
   }
+  if (typeof config.flowScriptDirectory !== 'string' || !config.flowScriptDirectory.trim()) {
+    problems.push('flowScriptDirectory must be a non-empty path');
+  }
 
   if (problems.length) {
     throw new Error(`Invalid AIDA config:\n  - ${problems.join('\n  - ')}`);
@@ -104,6 +111,9 @@ export function loadConfig({ home = aidaHome() } = {}) {
   if (process.env.AIDA_VISIBLE_POWERSHELL) {
     fromEnv.visiblePowerShell = /^(1|true|yes)$/i.test(process.env.AIDA_VISIBLE_POWERSHELL);
   }
+  if (process.env.AIDA_FLOW_SCRIPT_DIRECTORY) {
+    fromEnv.flowScriptDirectory = process.env.AIDA_FLOW_SCRIPT_DIRECTORY;
+  }
   if (process.env.AIDA_RELAY_ENABLED) {
     fromEnv.relay = {
       ...(fromFile.relay ?? {}),
@@ -111,7 +121,11 @@ export function loadConfig({ home = aidaHome() } = {}) {
     };
   }
 
-  const config = validate({ ...DEFAULTS, ...fromFile, ...fromEnv, home });
+  const merged = { ...DEFAULTS, ...fromFile, ...fromEnv, home };
+  if (typeof merged.flowScriptDirectory === 'string' && !isAbsolute(merged.flowScriptDirectory)) {
+    merged.flowScriptDirectory = resolve(REPOSITORY_ROOT, merged.flowScriptDirectory);
+  }
+  const config = validate(merged);
 
   // Zero-config path: a key in the environment and no config file is the
   // common first run, and it should just work rather than require JSON.

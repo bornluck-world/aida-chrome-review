@@ -17,6 +17,9 @@ test('the side-panel Chat tab is replaced by Flow controls', () => {
     'flowStop',
     'flowMode',
     'flowVisiblePowerShell',
+    'flowScriptDirectory',
+    'flowCurrentScript',
+    'flowResultScript',
     'flowOutput',
   ]) {
     assert.match(panelHtml, new RegExp(`id="${id}"`));

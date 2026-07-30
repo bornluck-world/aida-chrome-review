@@ -611,3 +611,24 @@ it without turning a successful command into a timeout. The job remains
 `running` with `awaitingWindowClose: true` until Enter or window close, so Flow
 does not return the result to ChatGPT prematurely. Output caps and Stop still
 kill the entire launcher/host/command process tree.
+
+## D41
+### Flow calls are retained as inspectable PowerShell scripts
+
+**Chosen:** every policy-approved Flow `aida_call` is materialized as a
+uniquely named UTF-8 `.ps1` in repository-root `./aida-temp-script` before it
+runs. The runner executes the saved file with `-File`; Flow state, history, UI,
+and the resulting `aida_result` expose the path. The directory is gitignored
+but files are retained until the user removes them.
+
+**Policy boundary:** parsing a page-authored call does not write a file.
+Creation happens inside the job's Start transition, after `approve` has been
+accepted or unattended policy has allowed the command. Denied calls therefore
+leave no script. The page cannot provide a directory or filename:
+`flowScriptDirectory` is server configuration, and filenames use a sanitized
+call id plus timestamp and job UUID.
+
+**Compatibility:** files carry a UTF-8 BOM so non-ASCII command text works
+with Windows PowerShell 5.1 as well as modern PowerShell. The exact approved
+command remains the audit/policy input; only its execution transport changes
+from `-Command`/`-EncodedCommand` to `-File`.

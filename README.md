@@ -491,6 +491,7 @@ Keys go in `AIDA_PROVIDER_DEEPSEEK_KEY` / `AIDA_PROVIDER_GEMINI_KEY`. Tool use i
   "shellMode": "off",
   "webShellMode": "off",
   "visiblePowerShell": true,
+  "flowScriptDirectory": "./aida-temp-script",
   "pairingWindowMinutes": 10
 }
 ```
@@ -502,8 +503,15 @@ window**. The execution timeout no longer runs during that close pause; the
 result returns to the caller after the window closes. Set it to `false` for the
 original hidden runner. Flow also exposes this as a per-run checkbox.
 
+Every approved Flow call is saved as a uniquely named `.ps1` under
+`./aida-temp-script` before it runs. PowerShell executes that file with
+`-File`, and the Flow panel and `aida_result` show its path. Scripts are kept
+for inspection and the directory is gitignored. Change `flowScriptDirectory`
+to use another location; relative paths resolve from the repository root.
+Denied calls never create a file.
+
 Environment overrides: `AIDA_PORT`, `AIDA_SHELL_MODE`,
-`AIDA_VISIBLE_POWERSHELL`, `AIDA_HOME`.
+`AIDA_VISIBLE_POWERSHELL`, `AIDA_FLOW_SCRIPT_DIRECTORY`, `AIDA_HOME`.
 
 Runtime state in the repository's gitignored `.aida/`: `token` (bearer token),
 `paired.json` (pinned origins), `audit.log`, and later the conversation store.

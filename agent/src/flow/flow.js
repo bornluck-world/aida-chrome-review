@@ -53,12 +53,15 @@ export function createFlow({ transport, jobs, config }) {
       state: run.state,
       mode: run.mode,
       visiblePowerShell: run.visiblePowerShell,
+      scriptDirectory: run.scriptDirectory,
       instance: run.instance,
       tabId: run.tabId,
       conversationId: run.conversationId,
       currentCall: run.currentCall,
       currentJobId: run.currentJobId,
       currentOutput: currentJob ? jobs.output(currentJob) : '',
+      currentScriptPath: currentJob?.scriptPath ?? null,
+      currentScriptCreated: Boolean(currentJob?.scriptCreated),
       awaitingWindowClose: Boolean(currentJob?.awaitingWindowClose),
       pendingResult: Boolean(run.pendingResult),
       lastResult: run.lastResult,
@@ -138,6 +141,7 @@ export function createFlow({ transport, jobs, config }) {
       state: FLOW_STATE.IDLE,
       mode,
       visiblePowerShell,
+      scriptDirectory: config.flowScriptDirectory,
       instance: instance || null,
       tabId: bound.tabId,
       conversationId: bound.conversationId ?? null,
@@ -185,6 +189,7 @@ export function createFlow({ transport, jobs, config }) {
       type: 'started',
       mode,
       visiblePowerShell,
+      scriptDirectory: run.scriptDirectory,
       conversationId: run.conversationId,
     });
     loop(run).catch((err) => fail(run, err));
@@ -268,7 +273,9 @@ export function createFlow({ transport, jobs, config }) {
         status: 'failed',
         exitCode: null,
         output,
+        error: job.error ?? 'job_failed',
         truncated: Boolean(job.truncated),
+        scriptPath: job.scriptCreated ? job.scriptPath : null,
       };
     }
     return {
@@ -278,6 +285,7 @@ export function createFlow({ transport, jobs, config }) {
       output,
       truncated: Boolean(job.truncated),
       killed: Boolean(job.killed),
+      scriptPath: job.scriptCreated ? job.scriptPath : null,
     };
   }
 
@@ -303,6 +311,8 @@ export function createFlow({ transport, jobs, config }) {
       origin: 'web',
       mode: run.mode,
       visiblePowerShell: run.visiblePowerShell,
+      scriptDirectory: run.scriptDirectory,
+      scriptName: call.id,
     });
     run.currentJobId = job.id;
 
@@ -327,7 +337,13 @@ export function createFlow({ transport, jobs, config }) {
     if (run.state !== FLOW_STATE.PAUSING && run.state !== FLOW_STATE.PAUSED) {
       transition(run, FLOW_STATE.RUNNING);
     }
-    record(run, { type: 'job_started', jobId: job.id, callId: call.id });
+    record(run, {
+      type: 'job_started',
+      jobId: job.id,
+      callId: call.id,
+      scriptPath: job.scriptPath,
+      scriptCreated: job.scriptCreated,
+    });
     await jobs.awaitExit(job);
     if (TERMINAL.has(run.state)) return;
 

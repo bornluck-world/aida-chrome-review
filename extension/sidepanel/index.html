@@ -188,6 +188,9 @@
           <input type="checkbox" id="flowVisiblePowerShell">
           <span>Visible; pause at close prompt</span>
         </label>
+        <div class="flow-script-directory" id="flowScriptDirectory">
+          Scripts: ./aida-temp-script
+        </div>
         <div class="flow-auto-warning" id="flowAutoWarning" hidden>
           AUTO — ChatGPT commands run without approval
         </div>
@@ -214,6 +217,7 @@
         </div>
         <pre id="flowCommand"></pre>
         <div class="flow-purpose" id="flowPurpose" hidden></div>
+        <div class="flow-script-path" id="flowCurrentScript" hidden></div>
         <div class="flow-approval" id="flowApproval" hidden>
           <button type="button" id="flowApprove">Run</button>
           <button type="button" class="secondary" id="flowDeny">Deny</button>
@@ -226,6 +230,7 @@
           <span id="flowOutputStatus"></span>
         </div>
         <pre id="flowOutput"></pre>
+        <div class="flow-script-path" id="flowResultScript" hidden></div>
       </section>
 
       <div class="flow-history" id="flowHistory">

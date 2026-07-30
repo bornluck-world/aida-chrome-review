@@ -875,7 +875,12 @@ function flowHistoryLabel(entry) {
       return `Started in ${entry.mode} mode · PowerShell ${entry.visiblePowerShell ? 'visible' : 'hidden'}`;
     case 'call': return `ChatGPT requested ${entry.callId}`;
     case 'approval_required': return 'Waiting for your approval';
-    case 'job_started': return 'PowerShell started';
+    case 'job_started':
+      return !entry.scriptPath
+        ? 'PowerShell started'
+        : entry.scriptCreated
+          ? `PowerShell started · ${entry.scriptPath}`
+          : 'PowerShell script failed to save';
     case 'job_finished': return `PowerShell exited ${entry.exitCode ?? 'without a code'}`;
     case 'result_sent': return `Result returned to ChatGPT (${entry.status})`;
     case 'assistant_message': return 'ChatGPT replied without a PowerShell call';
@@ -913,6 +918,10 @@ function renderFlow(run) {
     ? `${run.instance ?? 'default'} · ${run.conversationId ?? 'conversation pending'}`
     : 'No conversation bound';
 
+  if (run?.scriptDirectory) {
+    el('flowScriptDirectory').textContent = `Scripts: ${run.scriptDirectory}`;
+  }
+
   const current = el('flowCurrent');
   current.hidden = !run?.currentCall;
   if (run?.currentCall) {
@@ -922,6 +931,11 @@ function renderFlow(run) {
     purpose.hidden = !run.currentCall.purpose;
     purpose.textContent = run.currentCall.purpose ?? '';
   }
+  const currentScript = el('flowCurrentScript');
+  currentScript.hidden = !run?.currentScriptPath;
+  currentScript.textContent = run?.currentScriptPath
+    ? `${run.currentScriptCreated ? 'Saved script' : 'Will save after approval'}: ${run.currentScriptPath}`
+    : '';
   el('flowApproval').hidden = run?.state !== 'awaiting_approval';
 
   const output = run?.currentOutput || run?.lastResult?.output || '';
@@ -935,6 +949,11 @@ function renderFlow(run) {
     : run?.state === 'running'
       ? 'running'
       : '';
+  const resultScript = el('flowResultScript');
+  resultScript.hidden = !run?.lastResult?.scriptPath;
+  resultScript.textContent = run?.lastResult?.scriptPath
+    ? `Saved script: ${run.lastResult.scriptPath}`
+    : '';
 
   const note = el('flowNote');
   if (run?.state === 'failed' && run.error) {
@@ -992,6 +1011,8 @@ async function refreshFlow() {
 async function loadFlowPolicy() {
   const res = await send(MSG.WHOAMI);
   if (!res.ok) return;
+  el('flowScriptDirectory').textContent =
+    `Scripts: ${res.data.flowScriptDirectory ?? './aida-temp-script'}`;
   el('flowVisiblePowerShell').checked = currentFlowRun && !currentFlowRun.endedAt
     ? currentFlowRun.visiblePowerShell !== false
     : res.data.visiblePowerShell !== false;

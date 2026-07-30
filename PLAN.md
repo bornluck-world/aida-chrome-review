@@ -237,6 +237,14 @@ not when the user closes the completed window. Flow may override visibility
 for one run through its checkbox; `/exec`, MCP, and provider tool calls use the
 configured default. Setting it to `false` retains the hidden pipe runner.
 
+Flow calls are materialized before execution as UTF-8 `.ps1` files under
+`flowScriptDirectory`, which defaults to repository-root
+`./aida-temp-script`. The page cannot select the path or filename. AIDA derives
+a safe, unique name from the call id, writes only after policy approval, and
+executes with `PowerShell -File`. Files are retained and gitignored so the user
+can inspect exactly what ran. Job snapshots, Flow state/history, and successful
+`aida_result` payloads include the script path.
+
 The relay controls are deliberately **out-of-band from the peers themselves**: you cannot click Stop inside a chat UI that is mid-generation on AIDA's behalf, so the controls live here and in the panel/portal instead.
 
 ---

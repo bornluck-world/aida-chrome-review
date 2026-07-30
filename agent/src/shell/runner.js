@@ -32,15 +32,19 @@ export function runCommand({
   maxOutputBytes = DEFAULT_MAX_OUTPUT,
   env = process.env,
   visible = false,
+  scriptPath = null,
 }) {
   if (visible && process.platform === 'win32') {
-    return runVisibleCommand({ bin, command, cwd, timeoutMs, maxOutputBytes, env });
+    return runVisibleCommand({ bin, command, cwd, timeoutMs, maxOutputBytes, env, scriptPath });
   }
 
   const emitter = new EventEmitter();
   const started = Date.now();
 
-  const child = spawn(bin, ['-NoProfile', '-NonInteractive', '-Command', command], {
+  const args = scriptPath
+    ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath]
+    : ['-NoProfile', '-NonInteractive', '-Command', command];
+  const child = spawn(bin, args, {
     cwd,
     env,
     windowsHide: true,
@@ -120,6 +124,7 @@ function runVisibleCommand({
   timeoutMs,
   maxOutputBytes,
   env,
+  scriptPath,
 }) {
   const emitter = new EventEmitter();
   const started = Date.now();
@@ -133,6 +138,7 @@ function runVisibleCommand({
     cwd: workingDirectory,
     outputPath,
     resultPath,
+    scriptPath,
   });
 
   // The first process is hidden and exists only so Node has one PID for the
@@ -277,14 +283,17 @@ export function createVisiblePowerShellScripts({
   cwd,
   outputPath,
   resultPath,
+  scriptPath = null,
 }) {
-  const userCommand = encodedPowerShell(command);
+  const userArgs = scriptPath
+    ? `@('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ${psLiteral(scriptPath)})`
+    : `@('-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', ${psLiteral(encodedPowerShell(command))})`;
   const visibleScript = `
 $ErrorActionPreference = 'Continue'
 $utf8 = [Text.UTF8Encoding]::new($false)
 $outputPath = ${psLiteral(outputPath)}
 $resultPath = ${psLiteral(resultPath)}
-$userArgs = @('-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', ${psLiteral(userCommand)})
+$userArgs = ${userArgs}
 
 Set-Location -LiteralPath ${psLiteral(cwd)}
 & ${psLiteral(bin)} @userArgs *>&1 | ForEach-Object {

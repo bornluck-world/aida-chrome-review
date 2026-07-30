@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { runCommand, DEFAULT_TIMEOUT_MS, DEFAULT_MAX_OUTPUT } from './runner.js';
 import { DECISION } from './policy.js';
 import { log } from '../logger.js';
+import { flowScriptPath, materializePowerShellScript } from './scripts.js';
 
 /**
  * Job registry.
@@ -53,6 +54,9 @@ export function createJobs({ config, policy, audit, powershell }) {
       approvalPaused: job.approvalPaused,
       visiblePowerShell: job.visiblePowerShell,
       awaitingWindowClose: job.awaitingWindowClose,
+      scriptPath: job.scriptPath,
+      scriptCreated: job.scriptCreated,
+      error: job.error,
     };
   }
 
@@ -61,10 +65,19 @@ export function createJobs({ config, policy, audit, powershell }) {
    * still has to be started by the caller, so the caller can attach a stream
    * first and not miss the opening output.
    */
-  function create({ command, origin = 'local', cwd, mode = null, visiblePowerShell = null }) {
+  function create({
+    command,
+    origin = 'local',
+    cwd,
+    mode = null,
+    visiblePowerShell = null,
+    scriptDirectory = null,
+    scriptName = null,
+  }) {
     const verdict = policy.decide(command, origin, mode);
+    const id = randomUUID();
     const job = {
-      id: randomUUID(),
+      id,
       command,
       origin,
       cwd: cwd ?? config.workingDir ?? process.cwd(),
@@ -89,6 +102,11 @@ export function createJobs({ config, policy, audit, powershell }) {
       approvalPaused: false,
       visiblePowerShell: visiblePowerShell ?? config.visiblePowerShell ?? true,
       awaitingWindowClose: false,
+      scriptPath: scriptDirectory
+        ? flowScriptPath(scriptDirectory, scriptName ?? id, id)
+        : null,
+      scriptCreated: false,
+      error: null,
     };
 
     if (verdict.decision === DECISION.DENY) {
@@ -134,10 +152,41 @@ export function createJobs({ config, policy, audit, powershell }) {
 
   function start(job) {
     if (job.state !== STATE.RUNNING) return job;
+    if (job.scriptPath) {
+      try {
+        materializePowerShellScript(job.scriptPath, job.command);
+        job.scriptCreated = true;
+      } catch (err) {
+        job.state = STATE.FAILED;
+        job.finishedAt = Date.now();
+        job.error = `script_write_failed: ${err.message}`;
+        emit(job, {
+          type: 'exit',
+          exitCode: null,
+          signal: null,
+          error: job.error,
+          truncated: false,
+          killed: false,
+        });
+        audit.finished({
+          id: job.id,
+          origin: job.origin,
+          exitCode: null,
+          signal: null,
+          ms: Date.now() - job.createdAt,
+          truncated: false,
+          killed: false,
+          error: 'script_write_failed',
+        });
+        return job;
+      }
+    }
+
     if (!powershell) {
       job.state = STATE.FAILED;
       job.finishedAt = Date.now();
-      emit(job, { type: 'exit', exitCode: null, error: 'powershell_not_found' });
+      job.error = 'powershell_not_found';
+      emit(job, { type: 'exit', exitCode: null, error: job.error });
       return job;
     }
 
@@ -148,6 +197,7 @@ export function createJobs({ config, policy, audit, powershell }) {
       timeoutMs: config.commandTimeoutMs ?? DEFAULT_TIMEOUT_MS,
       maxOutputBytes: config.maxOutputBytes ?? DEFAULT_MAX_OUTPUT,
       visible: job.visiblePowerShell,
+      scriptPath: job.scriptPath,
     });
 
     job.handle.emitter.on('event', (event) => {
@@ -161,6 +211,7 @@ export function createJobs({ config, policy, audit, powershell }) {
         job.truncated = event.truncated;
         job.killed = event.killed;
         job.ms = event.ms;
+        job.error = event.error ?? null;
         job.finishedAt = Date.now();
         audit.finished({
           id: job.id,

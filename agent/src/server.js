@@ -95,6 +95,7 @@ export function createApp(ctx) {
       shellMode: ctx.config.shellMode,
       webShellMode: ctx.config.webShellMode,
       visiblePowerShell: ctx.config.visiblePowerShell,
+      flowScriptDirectory: ctx.config.flowScriptDirectory,
     });
   });
   app.use(providerRoutes(ctx));
