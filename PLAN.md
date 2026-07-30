@@ -214,7 +214,7 @@ Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` i
 | `ALL` | `/mcp` | Streamable HTTP MCP transport — 404 unless `mcp.enabled` (§12.1) |
 | `POST` | `/relay` | start a two-peer relay run (§13.5). `conversations` seeds each peer's chat id ([D16](SUMMARIZE.md#d16)); `limits.maxTurns: 0` means unlimited ([D18](SUMMARIZE.md#d18)) |
 | `GET` | `/relay/sites` | probe every site adapter against its live page |
-| `GET` | `/relay/last/:site` | the reply currently on that site's page, read through `webchat.poll` so it extracts exactly as a relayed turn would. Seeds *Grab last & start* ([D32](SUMMARIZE.md#d32)) |
+| `GET` | `/relay/last/:site` | the reply currently on that site's page, read through `webchat.poll` so it extracts exactly as a relayed turn would. Backs *Grab last* ([D34](SUMMARIZE.md#d34)) |
 | `POST` | `/relay/ping` | ping-pong between two attached browsers — transport only, no chat UI. Body `{from, to}` optional; defaults to the first two attached |
 | `GET` | `/relay/:id/stream` | SSE: turns, progress, state changes; replays the transcript |
 | `POST` | `/relay/:id/{pause,resume,stop,end}` | the §13.7 controls — 404 unless `relay.enabled` |

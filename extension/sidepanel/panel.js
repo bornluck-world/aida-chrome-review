@@ -742,12 +742,13 @@ function renderRelayLauncher() {
   partner.disabled = runActive || !opener || peers.length === 0;
   el('relayInput').disabled = runActive;
   el('relayTurns').disabled = runActive;
-  const cannotLaunch = runActive || !opener || peers.length === 0;
-  start.disabled = cannotLaunch;
-  // Grab-and-start has the same preconditions; it just sources the message
-  // differently, so it must not stay clickable when Start is not.
-  const grab = el('relayGrabStart');
-  if (grab) grab.disabled = cannotLaunch;
+  start.disabled = runActive || !opener || peers.length === 0;
+  // Grab only fills the box, so it needs neither a partner nor a valid pair —
+  // just a readable site. Gating it on Start's preconditions would leave it
+  // dead in exactly the case it is most useful: one chat open, no run set up
+  // yet. It is still disabled mid-run, because the box is too.
+  const grab = el('relayGrabLast');
+  if (grab) grab.disabled = runActive || !relaySites.some((s) => s.ready);
 }
 
 el('relaySourceSelect')?.addEventListener('change', (event) => {
@@ -971,17 +972,11 @@ el('relayLauncher')?.addEventListener('submit', async (event) => {
   });
 });
 
-/** Shared by both launch buttons so they cannot drift apart. */
-async function launchRelay({ peers, opener, goal, maxTurns, button, note, conversations }) {
+/** The one place a run is started, so the validation cannot drift. */
+async function launchRelay({ peers, opener, goal, maxTurns, button, note }) {
   button.disabled = true;
   try {
-    const run = await relayApi('', 'POST', {
-      peers,
-      opener,
-      goal,
-      limits: { maxTurns },
-      ...(conversations ? { conversations } : {}),
-    });
+    const run = await relayApi('', 'POST', { peers, opener, goal, limits: { maxTurns } });
     relayRunId = run.id;
     currentRelayRun = run;
     el('relayInput').value = '';
@@ -996,68 +991,51 @@ async function launchRelay({ peers, opener, goal, maxTurns, button, note, conver
 }
 
 /**
- * Take the source's last reply and hand it to the partner.
+ * Put the current page's last reply in the message box. Nothing else.
  *
- * The opener is the **partner**, not the source — the whole point is that the
- * source has already spoken and the other peer should answer *that*. Starting
- * from the source instead would ask it to reply to itself.
+ * This used to grab *and* launch in one click, which meant the text about to
+ * be sent to another model was never seen first. Filling the box instead
+ * leaves it editable and makes starting a separate, deliberate act.
  *
- * The source's conversation is pinned too, so the run continues the thread the
- * message came from rather than opening a fresh chat beside it.
+ * "Current page" is the site whose tab is actually in front — the chat you
+ * were just reading — falling back to the chosen source when no adapter tab is
+ * active. The hint always names which site it read, because those two are not
+ * always the same and a silent guess would be worse than a wrong one.
  */
-el('relayGrabStart')?.addEventListener('click', async () => {
-  const source = currentRelaySite();
-  const partner = el('relayPartner').value;
-  const maxTurns = Number(el('relayTurns').value);
-
-  if (!source || !partner) {
+el('relayGrabLast')?.addEventListener('click', async () => {
+  const site = relaySites.find((s) => s.ready && s.active) ?? currentRelaySite();
+  if (!site) {
     el('relayHint').textContent = 'Open a granted web-chat tab, then refresh relay status.';
     return;
   }
-  if (!Number.isInteger(maxTurns) || maxTurns < 0 || maxTurns > MAX_RELAY_TURNS) {
-    el('relayHint').textContent = `Turn limit must be 0 (unlimited) or an integer from 1 to ${MAX_RELAY_TURNS}.`;
-    return;
-  }
 
-  const button = el('relayGrabStart');
+  const button = el('relayGrabLast');
+  const name = site.label ?? site.id;
   button.disabled = true;
-  el('relayHint').textContent = `Reading the last reply from ${source.label ?? source.id}...`;
+  el('relayHint').textContent = `Reading the last reply from ${name}...`;
 
-  let last;
   try {
-    last = await relayApi(`/last/${encodeURIComponent(source.id)}`);
+    const last = await relayApi(`/last/${encodeURIComponent(site.id)}`);
+    const text = (last.text ?? '').trim();
+
+    if (!text) {
+      // An empty read is the normal state of a fresh tab, not a failure.
+      el('relayHint').textContent = `${name} has no reply to grab yet — send it something first.`;
+      return;
+    }
+    if (last.generating) {
+      el('relayHint').textContent = `${name} is still generating — wait for it to finish.`;
+      return;
+    }
+
+    el('relayInput').value = text;
+    el('relayInput').focus();
+    el('relayHint').textContent = `Grabbed ${text.length} chars from ${name}. Edit it if you like, then Start relay.`;
   } catch (err) {
-    el('relayHint').textContent = `Could not read ${source.label ?? source.id}: ${err.code ?? err.message}`;
+    el('relayHint').textContent = `Could not read ${name}: ${err.code ?? err.message}`;
+  } finally {
     button.disabled = false;
-    return;
   }
-
-  const goal = (last.text ?? '').trim();
-  if (!goal) {
-    // An empty read is the normal state of a fresh tab, not a failure.
-    el('relayHint').textContent = `${source.label ?? source.id} has no reply to grab yet — send it something first.`;
-    button.disabled = false;
-    return;
-  }
-  if (last.generating) {
-    el('relayHint').textContent = `${source.label ?? source.id} is still generating — wait for it to finish.`;
-    button.disabled = false;
-    return;
-  }
-
-  // Show what was grabbed. It is about to be sent to another model, and a
-  // silent grab gives no chance to notice it picked up the wrong thing.
-  el('relayInput').value = goal;
-
-  await launchRelay({
-    peers: [source.id, partner],
-    opener: partner,
-    goal,
-    maxTurns,
-    button,
-    conversations: last.conversationId ? { [source.id]: last.conversationId } : undefined,
-    note: `Grabbed ${goal.length} chars from ${source.label ?? source.id}; ${partner} replies first.`,
-  });
 });
 
 for (const [id, path] of [

@@ -412,6 +412,9 @@ A dismissed prompt resolves `false` rather than throwing, so the panel reports t
 ## D32
 ### Picking up a conversation already in progress
 
+> **Superseded by [D34](#d34).** The read endpoint and its reasoning stand; the
+> one-click grab-and-launch described below was split into two steps.
+
 **Chosen:** *Grab last & start* beside *Start relay*. It reads the source's most recent reply, uses it as the opening message, and makes the **partner** the opener.
 
 **Why the partner opens:** the point is that the source has already spoken and the other peer should answer *that*. Keeping the source as opener would hand it its own last message and ask it to reply to itself. This is the one place where the launcher's usual "the run starts from the source" reading inverts, so the button says so and the hint repeats it after launch.
@@ -438,3 +441,18 @@ So on DeepSeek the rule silently degraded to text-stability alone, which is the 
 Inferring it is better than declaring it: a site that *usually* shows a stop control but fails to on one turn gets the longer window for that turn too, which is exactly when it is wanted. Sites that do report generating are unaffected — verified 543ms vs 1122ms to settle on identical input, both landing on the correct final text.
 
 **Consequence:** slower settle on any site with no busy signal, which is the intended trade. It does not make the rule sound — nothing observable from the page can, once the site declines to say whether it is working — it only stops the weaker half carrying the decision at full speed.
+
+## D34
+### Grabbing and launching are two acts, not one
+
+**Chosen:** **Grab last** fills the message box and stops. **Start relay** sends whatever is in the box. Supersedes the single grab-and-launch button of [D32](#d32).
+
+**Why:** one click did three things at once — read a peer, decide the opener, and start a run — and the text about to be sent to another model was never seen before it went. The box was filled *as* the run started, so it was only ever a receipt. Splitting them makes the grabbed text editable, makes launching deliberate, and lets the two buttons be understood separately.
+
+It also removes the inversion D32 had to explain: grab-and-start made the **partner** the opener, which was correct for that flow but contradicted the launcher's usual "the run starts from the source" reading. With the steps separated there is one rule again — Start relay sends the box to the *From browser* — and nothing to reconcile.
+
+**"Current page" means the active tab**, not the selected source: the chat you were just reading is what you meant to grab, and those are not always the same site. It falls back to the chosen source when no adapter tab is in front, and the hint always names which site it read, because a silent guess between two plausible sources is worse than a wrong one you can see.
+
+**Consequence:** the conversation-id seeding went with it. That costs nothing here — the peer's tab is already sitting on the conversation the text came from, and a null id means "do not navigate", so the thread continues anyway.
+
+Grab is also no longer gated on Start's preconditions. It needs a readable site, not a valid pair, and sharing the gate left it dead in the case it is most useful: one chat open, no run configured yet.

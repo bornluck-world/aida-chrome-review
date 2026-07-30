@@ -97,18 +97,19 @@
         <textarea id="relayInput" rows="2" placeholder="Opening message for the selected browser"></textarea>
 
         <div class="relay-launcher-buttons">
-          <button id="relayStart" type="submit">Start relay</button>
           <!--
-            Picks up a conversation already in progress: takes the source's
-            last reply as the opening message and hands it to the partner, so
-            the partner answers *that* rather than a fresh prompt.
+            Fills the box, and stops there. Grabbing and launching used to be
+            one button, which meant the text that was about to be sent to
+            another model was never seen before it went. Two steps keeps the
+            message editable and the launch deliberate.
           -->
           <button
-            id="relayGrabStart"
+            id="relayGrabLast"
             type="button"
             class="secondary"
-            title="Take the source's last reply and hand it to the partner"
-          >Grab last &amp; start</button>
+            title="Put the current page's last reply in the box"
+          >Grab last</button>
+          <button id="relayStart" type="submit">Start relay</button>
         </div>
         <!--
           Collapsed by default. It is reference text you need once while
@@ -119,7 +120,7 @@
           <summary>How this works</summary>
           <p>Sends through the signed-in browser tabs. No provider API key is used.</p>
           <p>Use <strong>0</strong> for unlimited turns; maximum is 2,147,483,646.</p>
-          <p><strong>Grab last &amp; start</strong> takes the source's most recent reply as the opening message, so the partner replies first.</p>
+          <p><strong>Grab last</strong> puts the current page's most recent reply in the box so you can edit it. It does not start anything — <strong>Start relay</strong> sends whatever is in the box to the <em>From browser</em>.</p>
         </details>
       </form>
 
