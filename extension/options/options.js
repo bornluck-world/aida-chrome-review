@@ -72,7 +72,7 @@ el('pair').addEventListener('click', async () => {
 });
 
 el('save-instance').addEventListener('click', async () => {
-  const instance = el('instance').value.trim() || 'default';
+  const instance = el('instance').value.trim() || '19222c';
   await setSettings({ instance });
   // The name is sent when the bridge stream opens, so it only takes effect on
   // a fresh connection — and the keepalive alarm won't force one, because

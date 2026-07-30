@@ -4,13 +4,13 @@
   "relay": {
     "enabled": true,
     "sites": {
-      "chatgpt":    { "via": "extension", "instance": "main" },
-      "gemini":     { "via": "extension", "instance": "main" },
-      "deepseek":   { "via": "extension", "instance": "main" },
-      "kimi":       { "via": "extension", "instance": "main" },
-      "grok":       { "via": "extension", "instance": "main" },
-      "perplexity": { "via": "extension", "instance": "main" },
-      "claude":     { "via": "extension", "instance": "claude" }
+      "chatgpt":    { "via": "extension", "instance": "19222c" },
+      "gemini":     { "via": "extension", "instance": "19222c" },
+      "deepseek":   { "via": "extension", "instance": "19222c" },
+      "kimi":       { "via": "extension", "instance": "19222c" },
+      "grok":       { "via": "extension", "instance": "19222c" },
+      "perplexity": { "via": "extension", "instance": "19222c" },
+      "claude":     { "via": "extension", "instance": "19223c" }
     }
   }
 }

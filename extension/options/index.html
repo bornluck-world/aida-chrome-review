@@ -47,11 +47,14 @@
       <div class="row">
         <div style="flex:1">
           <label for="instance">Browser name</label>
-          <input id="instance" maxlength="64" placeholder="default" autocomplete="off" spellcheck="false" />
+          <input id="instance" maxlength="64" placeholder="19222c" autocomplete="off" spellcheck="false" />
           <div class="detail">
-            Identifies this Chrome to the agent. Only matters when more than one
-            browser is connected — a relay peer lives in a specific one, so give
-            each a different name.
+            Identifies this Chrome to the agent, and must match the
+            <code>instance</code> in <code>config.json</code>'s site table.
+            Named for the CDP port its launcher owns:
+            <strong>19222c</strong> for <code>start-aida-19222.ps1</code>,
+            <strong>19223c</strong> for <code>start-aida-19223.ps1</code>. Two
+            browsers sharing a name silently replace each other on the bridge.
           </div>
         </div>
         <div style="align-self:end">

@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
     -Port 19223 `
     -AgentPort $AgentPort `
     -ProfileName $ProfileName `
-    -Slot 'claude' `
+    -Slot '19223c' `
     -NoKill `
     -EnableRelay
 exit $LASTEXITCODE

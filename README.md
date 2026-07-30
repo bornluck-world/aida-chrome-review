@@ -66,8 +66,8 @@ powershell -ExecutionPolicy Bypass -File start-aida-19222.ps1
 powershell -ExecutionPolicy Bypass -File start-aida-19223.ps1
 ```
 
-The main browser uses port **19222** and `cdp/profiles/isolated-main`; the
-second uses port **19223** and `cdp/profiles/isolated-claude`. Either launcher
+The main browser uses port **19222** and `cdp/profiles/isolated-19222c`; the
+second uses port **19223** and `cdp/profiles/isolated-19223c`. Either launcher
 starts the agent if needed and reuses it otherwise. On the first run it also
 runs `npm install` automatically when dependencies are missing. These two
 relay-oriented launchers enable relay runs for the agent they start; a manual
@@ -123,14 +123,14 @@ is the default**, one named browser per peer:
 
 ```json
 { "relay": { "enabled": true,
-             "sites": { "chatgpt": { "via": "extension", "instance": "main" },
-                        "claude":  { "via": "extension", "instance": "claude" } } } }
+             "sites": { "chatgpt": { "via": "extension", "instance": "19222c" },
+                        "claude":  { "via": "extension", "instance": "19223c" } } } }
 ```
 
 ```
-19222 (extension "main")  ──┐          chatgpt ─┐
+19222 (extension "19222c")  ──┐          chatgpt ─┐
                            ├── AIDA ──         ├── relay baton
-19223 (extension "claude") ─┘          gemini  ─┘
+19223 (extension "19223c") ─┘          gemini  ─┘
 ```
 
 **Two browsers are not a requirement.** Peers may share one instance — a
@@ -154,7 +154,7 @@ named browser rather than broadcasting — with two attached and no name, a
 reports which are attached:
 
 ```json
-{ "browsers": ["main", "claude"] }
+{ "browsers": ["19222c", "19223c"] }
 ```
 
 `frontends` in the same response counts *paired origins*, not live connections.

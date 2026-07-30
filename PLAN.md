@@ -26,9 +26,9 @@ Last verified: **2026-07-29**, live against two signed-in Chrome instances.
 **What works right now**, verified live rather than inferred:
 
 ```
-19222 (extension "main")  ──┐
+19222 (extension "19222c")  ──┐
                            ├── AIDA agent 127.0.0.1:8787 ── relay baton
-19223 (extension "claude") ─┘
+19223 (extension "19223c") ─┘
 
 chatgpt     extension  main    READY  (signed out - no conversation id, quota-limited)
 gemini      extension  main    READY  (signed out - conversation pinned, quota-limited)
@@ -330,8 +330,8 @@ aida-chrome/
 ├── .gitignore                      # node_modules, .env, *.log, cdp/profiles/
 ├── config.json                     # committed: shell policy, relay routing, providers (no secrets)
 ├── package.json                    # workspace root; scripts: start, test, chrome:*
-├── start-aida-19222.ps1             # entry point: browser A, port 19222, slot "main"
-├── start-aida-19223.ps1           # entry point: browser B, port 19223, slot "claude"
+├── start-aida-19222.ps1             # entry point: browser A, port 19222, slot "19222c"
+├── start-aida-19223.ps1           # entry point: browser B, port 19223, slot "19223c"
 │
 ├── agent/                          # ── Node + Express (privileged half)
 │   ├── package.json
@@ -887,7 +887,7 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 - [x] Tab selection prefers the **active** tab when a site has several open, rather than whichever `chrome.tabs.query` returned first
 
 *Verified live* — against real signed-in pages, with the shipped page functions ([D14](SUMMARIZE.md#d14))
-- [x] Full topology **in extension mode both ends**: `19222 ("main") → aida → 19223 ("claude")`, two profiles, two logins, baton both ways, 4 turns
+- [x] Full topology **in extension mode both ends**: `19222 ("19222c") → aida → 19223 ("19223c")`, two profiles, two logins, baton both ways, 4 turns
 - [x] Earlier topology `19222 (extension) → aida → 19223 (CDP)` also verified
 - [x] Claude — all four selectors, driven end to end; conversation id pinned and held
 - [x] Pause from the side panel — `running → pausing`, in-flight turn finishes ([D13](SUMMARIZE.md#d13))
@@ -985,7 +985,7 @@ node agent/src/index.js          # prints a pairing code; note it
 npm run chrome:debug             # port 19222
 
 # 3. browser B — a second instance, its own profile slot
-npm run chrome:claude            # port 19223, slot "claude", -NoKill
+npm run chrome:claude            # port 19223, slot "19223c", -NoKill
 ```
 
 The launcher (`cdp/start-chrome-cdp.ps1`) takes `-ProfileName`, `-Port`, `-Url`, `-Slot`, `-NoKill`, `-NoExtension`. Two of those are load-bearing for a two-browser setup:
@@ -999,7 +999,7 @@ Then, **per browser**, four things that are all easy to forget:
 
 1. **Load the extension** — `npm run chrome:load-ext` (add `CHROME_PORT=19223` for browser B). `--load-extension` is silently ignored on Chrome 150; the CDP `Extensions.loadUnpacked` command is the replacement, and its `path` must use forward slashes.
 2. **Clear Chrome's review prompt.** A freshly side-loaded unpacked extension gets a *"Chrome recommends you review this extension — Keep / Remove"* banner, and **the service worker will not start until it is cleared**. Nothing about this is visible from the extension's own surfaces.
-3. **Name the browser** — options page → *Browser name*. Distinct per browser (`main`, `claude`). Without it both attach as `default` and the second silently replaces the first. See [D15](SUMMARIZE.md#d15).
+3. **Name the browser** — options page → *Browser name*. Distinct per browser (`19222c`, `19223c`). Without it both attach as `default` and the second silently replaces the first. See [D15](SUMMARIZE.md#d15).
 4. **Pair it** — options page, with the code the agent printed. The code is single-use and expires in 10 minutes; restart the agent for a fresh one. Both browsers can share the same token — the extension id is derived from the unpacked path, so they present the same origin.
 
 Finally, open only the sites you need from **Models**. The site name opens or activates the tab; *Grant* is separate because `chrome.permissions.request` needs real user activation and opening a page is not consent to drive it.
@@ -1009,7 +1009,7 @@ Finally, open only the sites you need from **Models**. The site name opens or ac
 Three checks, in increasing cost. Do them in order; each one's failure points somewhere different.
 
 ```sh
-curl -s localhost:8787/health        # → "browsers": ["main","claude"]
+curl -s localhost:8787/health        # → "browsers": ["19222c","19223c"]
 curl -s -X POST -H "Authorization: Bearer $(cat .aida/token)" \
      localhost:8787/relay/ping       # → ok:true + per-hop latency
 curl -s -H "Authorization: Bearer $(cat .aida/token)" \
@@ -1029,11 +1029,11 @@ curl -s -H "Authorization: Bearer $(cat .aida/token)" \
   "relay": {
     "enabled": true,
     "sites": {
-      "chatgpt":  { "via": "extension", "instance": "main" },
-      "gemini":   { "via": "extension", "instance": "main" },
-      "deepseek": { "via": "extension", "instance": "main" },
-      "kimi":     { "via": "extension", "instance": "main" },
-      "claude":   { "via": "extension", "instance": "claude" }
+      "chatgpt":  { "via": "extension", "instance": "19222c" },
+      "gemini":   { "via": "extension", "instance": "19222c" },
+      "deepseek": { "via": "extension", "instance": "19222c" },
+      "kimi":     { "via": "extension", "instance": "19222c" },
+      "claude":   { "via": "extension", "instance": "19223c" }
     }
   }
 }
