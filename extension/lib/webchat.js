@@ -5,6 +5,7 @@ import {
   pageSubmit,
   pagePoll,
   pageStop,
+  pageSnapshot,
   conversationIdFrom,
   resumeUrl,
 } from './sites/index.js';
@@ -30,13 +31,27 @@ async function ensurePermission(site) {
   }
 }
 
-async function findTab(site) {
+async function findTab(site, tabId = null) {
+  if (tabId !== null && tabId !== undefined) {
+    let tab;
+    try {
+      tab = await chrome.tabs.get(tabId);
+    } catch {
+      throw Object.assign(new Error(`The bound ${site.label} tab was closed.`), { code: 'tab_closed' });
+    }
+    if (!new RegExp(site.urlPattern).test(tab.url ?? '')) {
+      throw Object.assign(new Error(`The bound tab is no longer ${site.label}.`), {
+        code: 'not_chatgpt_tab',
+      });
+    }
+    return tab;
+  }
   const tabs = await chrome.tabs.query({ url: site.permission });
   return tabs.find((tab) => tab.active) ?? tabs[0] ?? null;
 }
 
-async function ensureTab(site, { create = true } = {}) {
-  const existing = await findTab(site);
+async function ensureTab(site, { create = true, tabId = null } = {}) {
+  const existing = await findTab(site, tabId);
   if (existing) return existing;
   if (!create) {
     throw Object.assign(new Error(`No ${site.label} tab is open.`), { code: 'no_tab' });
@@ -110,6 +125,38 @@ async function run(tabId, func, args) {
 
 /* ---------- bridge methods ---------- */
 
+/**
+ * Bind Flow to the active ChatGPT conversation.
+ *
+ * Unlike relay discovery this never picks an arbitrary matching tab. Start is
+ * a user gesture in the side panel, so the selected conversation is the
+ * ChatGPT tab active in the last-focused window at that moment.
+ */
+export async function bind({ site: siteId }) {
+  const site = getSite(siteId);
+  if (!site) throw Object.assign(new Error(`Unknown site "${siteId}".`), { code: 'unknown_site' });
+  await ensurePermission(site);
+
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!tab || !new RegExp(site.urlPattern).test(tab.url ?? '')) {
+    throw Object.assign(new Error(`Make a ${site.label} conversation the active tab, then Start again.`), {
+      code: 'not_chatgpt_tab',
+    });
+  }
+  const state = await run(tab.id, pageProbe, [site.selectors]);
+  if (!state?.ok) {
+    throw Object.assign(new Error(`${site.label} page layout not recognised.`), {
+      code: 'site_layout_changed',
+    });
+  }
+  return {
+    site: siteId,
+    tabId: tab.id,
+    conversationId: conversationIdFrom(siteId, tab.url),
+    before: await run(tab.id, pageSnapshot, [site.selectors]),
+  };
+}
+
 export async function probe({ site: siteId }) {
   const site = getSite(siteId);
   if (!site) throw Object.assign(new Error(`Unknown site "${siteId}".`), { code: 'unknown_site' });
@@ -122,7 +169,13 @@ export async function probe({ site: siteId }) {
   return { site: siteId, tabId: tab.id, ready: Boolean(state?.ok), ...state };
 }
 
-export async function submit({ site: siteId, prompt, newChat = false, conversationId = null }) {
+export async function submit({
+  site: siteId,
+  prompt,
+  newChat = false,
+  conversationId = null,
+  tabId = null,
+}) {
   const site = getSite(siteId);
   if (!site) throw Object.assign(new Error(`Unknown site "${siteId}".`), { code: 'unknown_site' });
   if (typeof prompt !== 'string' || !prompt.trim()) {
@@ -131,7 +184,7 @@ export async function submit({ site: siteId, prompt, newChat = false, conversati
 
   await ensurePermission(site);
 
-  let tab = await ensureTab(site);
+  let tab = await ensureTab(site, { tabId });
   if (newChat) {
     await chrome.tabs.update(tab.id, { url: site.newChatUrl });
     await waitForComplete(tab.id);
@@ -207,12 +260,12 @@ export async function submit({ site: siteId, prompt, newChat = false, conversati
   };
 }
 
-export async function poll({ site: siteId, before = 0 }) {
+export async function poll({ site: siteId, before = 0, tabId = null }) {
   const site = getSite(siteId);
   if (!site) throw Object.assign(new Error(`Unknown site "${siteId}".`), { code: 'unknown_site' });
 
   await ensurePermission(site);
-  const tab = await findTab(site);
+  const tab = await findTab(site, tabId);
   if (!tab) throw Object.assign(new Error(`The ${site.label} tab was closed.`), { code: 'tab_closed' });
 
   return {
@@ -223,12 +276,12 @@ export async function poll({ site: siteId, before = 0 }) {
 }
 
 /** Click the site's own stop button — the hard stop D4 actually has. */
-export async function stop({ site: siteId }) {
+export async function stop({ site: siteId, tabId = null }) {
   const site = getSite(siteId);
   if (!site) throw Object.assign(new Error(`Unknown site "${siteId}".`), { code: 'unknown_site' });
 
   await ensurePermission(site);
-  const tab = await findTab(site);
+  const tab = await findTab(site, tabId);
   if (!tab) return { stopped: false };
   return run(tab.id, pageStop, [site.selectors]);
 }

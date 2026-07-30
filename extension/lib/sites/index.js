@@ -370,6 +370,24 @@ export function pageProbe(sel) {
   };
 }
 
+/** Stable assistant-message baseline used when a Flow binds without sending. */
+export function pageSnapshot(sel) {
+  const messages = document.querySelectorAll(sel.message);
+  const latest = messages[messages.length - 1] ?? null;
+  const readReply = (el) => {
+    if (!el) return '';
+    if (!sel.text) return (el.innerText ?? '').trim();
+    return [...el.querySelectorAll(sel.text)]
+      .map((part) => (part.innerText ?? '').trim())
+      .filter(Boolean)
+      .join('\n\n');
+  };
+  return {
+    count: messages.length,
+    text: readReply(latest),
+  };
+}
+
 /**
  * Type the prompt and submit.
  *
@@ -584,6 +602,9 @@ export function pagePoll(sel, before) {
     generating: Boolean(document.querySelector(sel.generating ?? sel.stop)),
     started,
     text: started ? text : '',
+    // The caller promotes this to its next baseline only after the assistant
+    // message has settled and been consumed.
+    before: { count: messages.length, text },
   };
 }
 

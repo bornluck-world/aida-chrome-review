@@ -7,18 +7,19 @@ A local Node/Express **agent** holds the provider keys and (later) runs PowerShe
 - [PLAN.md](PLAN.md) — architecture, the 15 supported cases, build order. Open questions and unbuilt work.
 - [SUMMARIZE.md](SUMMARIZE.md) — decisions already made, with rationale.
 
-**Status:** Phases 0–4 complete, plus the D4 web relay from Phase 7.
+**Status:** Phases 0–4 complete, plus the D4 web relay and ChatGPT → PowerShell Flow.
 
 | | |
 | --- | --- |
 | ✅ **Agent** | auth, pairing, streaming chat through a pluggable provider layer |
-| ✅ **PowerShell** | job model, three policy modes, approval gate, audit log — **off by default** |
+| ✅ **PowerShell** | job model, four policy modes, approval gate, audit log — **off by default** |
 | ✅ **Two front-ends** | extension side panel (page context) + local web portal |
 | ✅ **MCP server** | stdio + Streamable HTTP, per-peer tool scoping, fail-closed approval |
 | ✅ **Web relay (D4)** | `chatgpt web ⇄ aida ⇄ claude web`, across two Chrome instances, with relay controls in the side panel |
+| ✅ **ChatGPT Flow** | ChatGPT Web emits strict `aida_call` JSON → AIDA runs PowerShell → returns `aida_result` |
 | ⏳ **Delegation, orchestration** | Phases 5–6, blocked on the `codex` / `claude` CLIs |
 
-Verification on 2026-07-30 has 116 tests total and 113 passing. The three remaining failures are the PowerShell process-control cases in `exec.test.js` (output cap, manual kill, and command timeout). The startup, persistent-profile, new-port, lazy-model-opening, transport-ping, Kimi-login, and current ChatGPT-layout coverage passes.
+Verification on 2026-07-30 has 128 tests total and 126 passing. The two remaining timeouts are the pre-existing PowerShell manual-kill and command-timeout cases in `exec.test.js`; output-cap termination now passes. Flow protocol, UI wiring, policy, paused approvals, result buffering, and conversation-loss coverage passes.
 
 Handover notes, including the environment setup that is easy to get wrong, are in [PLAN.md §15](PLAN.md) and the trap list in §16.
 
@@ -392,16 +393,48 @@ waits for it to unwind before reporting — without that wait, a quick resume
 started a *second* loop over the same run, and the turn counter climbed with
 nothing being recorded.
 
+## ChatGPT → PowerShell Flow
+
+The side panel's **Flow** tab replaces the old provider-chat navigation. Make
+the ChatGPT conversation you want active, choose a mode, and click **Start**:
+
+```
+ChatGPT DOM → AIDA extension → authenticated localhost agent → PowerShell
+            ← AIDA_RESULT submitted into the same ChatGPT conversation ←
+```
+
+Start sends an in-conversation protocol instruction. ChatGPT requests work with
+one strict JSON block:
+
+````text
+```aida_call
+{"id":"unique-call-id","command":"Get-ChildItem","purpose":"List the working directory"}
+```
+````
+
+The page cannot set mode, cwd, timeout, or any other execution option. AIDA
+deduplicates call IDs, applies the configured policy, audits the exact command,
+and returns a machine-readable `aida_result` as the next user message.
+
+Pause is a checkpoint, not OS process suspension:
+
+- while waiting or awaiting approval, it pauses immediately;
+- while PowerShell is running, the process finishes and its result is buffered;
+- Resume continues the held approval, buffered result, or DOM monitor;
+- Stop kills the current process tree, clears pending work, and unbinds the flow.
+
+If the tab closes or moves to another conversation, Flow pauses with
+`conversation_unavailable`. Reopen the original conversation and click Resume.
+
 ## Tests
 
 ```sh
 npm test
 ```
 
-> **Current result (2026-07-30):** 116 total, 113 passing. The three failures
-> are `exec.test.js` process-control cases: output-cap termination, manual kill,
-> and command timeout. The startup/profile/port/lazy-open/ping/Kimi-login and
-> ChatGPT-layout changes pass their targeted tests.
+> **Current result (2026-07-30):** 128 total, 126 passing. The two failures
+> are the pre-existing `exec.test.js` manual-kill and command-timeout cases.
+> Flow's protocol, UI wiring, policy clamp, paused approvals, result buffering, and conversation-loss tests pass.
 
 Covers the security boundary specifically: unauthenticated requests, wrong tokens, web-page origins, unpaired extensions, code reuse, expired pairing windows, every shell policy mode, MCP per-peer scoping, and relay transport routing.
 
@@ -446,6 +479,7 @@ Keys go in `AIDA_PROVIDER_DEEPSEEK_KEY` / `AIDA_PROVIDER_GEMINI_KEY`. Tool use i
 {
   "port": 8787,
   "shellMode": "off",
+  "webShellMode": "off",
   "pairingWindowMinutes": 10
 }
 ```
@@ -461,8 +495,9 @@ This is a localhost port that will eventually run shell commands, so a few thing
 - Binds **`127.0.0.1`**, never `0.0.0.0`. Config rejects a non-loopback host at startup.
 - Every route except `/health` and `/pair` needs a bearer token (or a portal session plus its CSRF header).
 - Requests carrying an `Origin` must match a paired origin. Pairing **pins** one extension rather than opening the door to all.
-- **Shell execution defaults to `off`.** `approve` shows the exact command and runs nothing until you click Run; `allowlist` runs matching patterns unattended. There is no blocklist — on a language with `Invoke-Expression`, a blocklist is decoration ([D4](SUMMARIZE.md#d4)).
+- **Shell execution defaults to `off`.** `approve` shows the exact command and runs nothing until you click Run; `allowlist` runs matching patterns unattended; `auto` runs every valid command unattended. There is no blocklist — on a language with `Invoke-Expression`, a blocklist is decoration ([D4](SUMMARIZE.md#d4)).
 - **MCP execution is a separate flag** (`mcpShellMode`, default `off`) and is clamped so it can never be weaker than your local mode. Being comfortable with `allowlist` in your own side panel is not consent for an external model to run commands unattended.
+- **Web Flow execution is separately capped** by `webShellMode`, also default `off`, and by `shellMode`. The Flow UI can choose a stricter mode for one run but cannot raise either ceiling. ChatGPT cannot select or change the mode.
 - An unanswered approval **denies** after 5 minutes, and a client disconnect mid-approval denies too. Failing closed is the only safe default when nobody is watching.
 - Keys are read from the environment only. `GET /providers` is asserted never to return key material, and the extension holds the pairing token and nothing else.
 

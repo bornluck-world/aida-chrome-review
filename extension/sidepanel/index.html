@@ -17,7 +17,7 @@
       </div>
       <nav class="workspace-tabs" aria-label="AIDA workspace">
         <button class="workspace-tab active" id="relayBtn" type="button" aria-selected="true">Relay</button>
-        <button class="workspace-tab" id="chatBtn" type="button" aria-selected="false">Chat</button>
+        <button class="workspace-tab" id="flowBtn" type="button" aria-selected="false">Flow</button>
         <button class="workspace-tab" id="modelsBtn" type="button" aria-selected="false">Models</button>
       </nav>
       <div class="bar-right">
@@ -164,6 +164,65 @@
         Click a model name to open only that site. Grant access separately when
         you want AIDA to drive it. READY means the composer was found — not
         that the site will answer.
+      </div>
+    </section>
+
+    <section class="flow-panel" id="flowPanel" hidden>
+      <div class="flow-head">
+        <div>
+          <strong>ChatGPT → PowerShell</strong>
+          <span class="flow-caption" id="flowBinding">No conversation bound</span>
+        </div>
+        <span class="flow-state" id="flowState">idle</span>
+      </div>
+
+      <div class="flow-policy">
+        <label for="flowMode">Execution mode</label>
+        <select id="flowMode">
+          <option value="approve">Approve every call</option>
+          <option value="allowlist">Allowlist</option>
+          <option value="auto">Auto</option>
+        </select>
+        <div class="flow-auto-warning" id="flowAutoWarning" hidden>
+          AUTO — ChatGPT commands run without approval
+        </div>
+      </div>
+
+      <div class="flow-controls">
+        <button type="button" id="flowStart">Start</button>
+        <button type="button" class="secondary" id="flowPause" disabled>Pause</button>
+        <button type="button" class="secondary" id="flowResume" disabled>Resume</button>
+        <button type="button" class="secondary" id="flowStop" disabled>Stop</button>
+      </div>
+
+      <div class="flow-note" id="flowNote">
+        Make the target ChatGPT conversation the active tab, then Start. Pause
+        lets a running command finish but holds its result until Resume.
+      </div>
+
+      <section class="flow-current" id="flowCurrent" hidden>
+        <div class="flow-current-head">
+          <strong>Current request</strong>
+          <span id="flowCallId"></span>
+        </div>
+        <pre id="flowCommand"></pre>
+        <div class="flow-purpose" id="flowPurpose" hidden></div>
+        <div class="flow-approval" id="flowApproval" hidden>
+          <button type="button" id="flowApprove">Run</button>
+          <button type="button" class="secondary" id="flowDeny">Deny</button>
+        </div>
+      </section>
+
+      <section class="flow-output" id="flowOutputCard" hidden>
+        <div class="flow-current-head">
+          <strong>PowerShell output</strong>
+          <span id="flowOutputStatus"></span>
+        </div>
+        <pre id="flowOutput"></pre>
+      </section>
+
+      <div class="flow-history" id="flowHistory">
+        <div class="placeholder"><strong>No flow activity yet.</strong></div>
       </div>
     </section>
 

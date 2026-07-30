@@ -50,6 +50,7 @@ export function createJobs({ config, policy, audit, powershell }) {
       killed: job.killed,
       ms: job.ms,
       createdAt: job.createdAt,
+      approvalPaused: job.approvalPaused,
     };
   }
 
@@ -58,8 +59,8 @@ export function createJobs({ config, policy, audit, powershell }) {
    * still has to be started by the caller, so the caller can attach a stream
    * first and not miss the opening output.
    */
-  function create({ command, origin = 'local', cwd }) {
-    const verdict = policy.decide(command, origin);
+  function create({ command, origin = 'local', cwd, mode = null }) {
+    const verdict = policy.decide(command, origin, mode);
     const job = {
       id: randomUUID(),
       command,
@@ -81,6 +82,9 @@ export function createJobs({ config, policy, audit, powershell }) {
       handle: null,
       resolveDecision: null,
       approvalTimer: null,
+      approvalDeadline: null,
+      approvalRemainingMs: APPROVAL_TIMEOUT_MS,
+      approvalPaused: false,
     };
 
     if (verdict.decision === DECISION.DENY) {
@@ -101,15 +105,22 @@ export function createJobs({ config, policy, audit, powershell }) {
     if (job.state === STATE.AWAITING_APPROVAL) {
       // Fail closed: an unanswered request is a denial, not a queue entry.
       // Nobody watching must never mean "run it anyway".
-      job.approvalTimer = setTimeout(() => {
-        if (job.state === STATE.AWAITING_APPROVAL) {
-          decide(job.id, { approved: false, by: 'timeout' });
-        }
-      }, APPROVAL_TIMEOUT_MS);
-      job.approvalTimer.unref?.();
+      armApprovalTimer(job);
     }
 
     return job;
+  }
+
+  function armApprovalTimer(job) {
+    if (job.state !== STATE.AWAITING_APPROVAL || job.approvalPaused) return;
+    const delay = Math.max(1, job.approvalRemainingMs ?? APPROVAL_TIMEOUT_MS);
+    job.approvalDeadline = Date.now() + delay;
+    job.approvalTimer = setTimeout(() => {
+      if (job.state === STATE.AWAITING_APPROVAL) {
+        decide(job.id, { approved: false, by: 'timeout' });
+      }
+    }, delay);
+    job.approvalTimer.unref?.();
   }
 
   function emit(job, event) {
@@ -163,9 +174,11 @@ export function createJobs({ config, policy, audit, powershell }) {
   /** Resolve a pending approval. Returns false if there was nothing to decide. */
   function decide(id, { approved, by = 'user' }) {
     const job = jobs.get(id);
-    if (!job || job.state !== STATE.AWAITING_APPROVAL) return false;
+    if (!job || job.state !== STATE.AWAITING_APPROVAL || job.approvalPaused) return false;
 
     clearTimeout(job.approvalTimer);
+    job.approvalTimer = null;
+    job.approvalDeadline = null;
     audit.decided({ id, origin: job.origin, approved, by });
     log.info('exec_decision', { id, approved, by, origin: job.origin });
 
@@ -212,9 +225,36 @@ export function createJobs({ config, policy, audit, powershell }) {
   function kill(id) {
     const job = jobs.get(id);
     if (!job) return false;
-    if (job.state === STATE.AWAITING_APPROVAL) return decide(id, { approved: false, by: 'kill' });
+    if (job.state === STATE.AWAITING_APPROVAL) {
+      // Stop is stronger than a paused approval. A held prompt must not become
+      // an immortal job just because normal user decisions are frozen.
+      job.approvalPaused = false;
+      return decide(id, { approved: false, by: 'kill' });
+    }
     if (job.state !== STATE.RUNNING) return false;
     job.handle?.kill();
+    return true;
+  }
+
+  /** Freeze a pending approval without turning the pause into a denial. */
+  function pauseApproval(id) {
+    const job = jobs.get(id);
+    if (!job || job.state !== STATE.AWAITING_APPROVAL || job.approvalPaused) return false;
+    if (job.approvalDeadline) {
+      job.approvalRemainingMs = Math.max(1, job.approvalDeadline - Date.now());
+    }
+    clearTimeout(job.approvalTimer);
+    job.approvalTimer = null;
+    job.approvalDeadline = null;
+    job.approvalPaused = true;
+    return true;
+  }
+
+  function resumeApproval(id) {
+    const job = jobs.get(id);
+    if (!job || job.state !== STATE.AWAITING_APPROVAL || !job.approvalPaused) return false;
+    job.approvalPaused = false;
+    armApprovalTimer(job);
     return true;
   }
 
@@ -234,6 +274,8 @@ export function createJobs({ config, policy, audit, powershell }) {
     awaitDecision,
     awaitExit,
     kill,
+    pauseApproval,
+    resumeApproval,
     output,
     snapshot,
     get: (id) => jobs.get(id),

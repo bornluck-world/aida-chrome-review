@@ -5,6 +5,7 @@
  *   approve    every command needs an explicit human decision.
  *   allowlist  commands matching a configured pattern run unattended;
  *              everything else falls back to `approve`.
+ *   auto       every valid command runs unattended.
  *
  * There is deliberately **no blocklist**. On a language with
  * `Invoke-Expression`, encoded commands, and aliasing, enumerating "bad"
@@ -19,15 +20,21 @@ export const DECISION = { ALLOW: 'allow', ASK: 'ask', DENY: 'deny' };
  * (§12.4). An external agent is not covered by the user's own comfort with
  * `allowlist`.
  */
-const RANK = { off: 0, approve: 1, allowlist: 2 };
+const RANK = { off: 0, approve: 1, allowlist: 2, auto: 3 };
 
-export function effectiveMode(config, origin) {
+export function effectiveMode(config, origin, requestedMode = null) {
   const local = config.shellMode ?? 'off';
   if (origin === 'local') return local;
 
-  const remote = config.mcpShellMode ?? 'off';
+  const remote = origin === 'web'
+    ? config.webShellMode ?? 'off'
+    : config.mcpShellMode ?? 'off';
+  const requested = requestedMode && RANK[requestedMode] !== undefined
+    ? requestedMode
+    : remote;
   // Clamp: a remote mode can never be more permissive than the local one.
-  return RANK[remote] <= RANK[local] ? remote : local;
+  return [local, remote, requested].reduce((strictest, mode) =>
+    RANK[mode] < RANK[strictest] ? mode : strictest);
 }
 
 const NEVER = () => false;
@@ -59,8 +66,8 @@ export function createPolicy(config) {
      * @param {'local'|'mcp'|'web'} origin
      * @returns {{decision: string, mode: string, reason: string}}
      */
-    decide(command, origin = 'local') {
-      const mode = effectiveMode(config, origin);
+    decide(command, origin = 'local', requestedMode = null) {
+      const mode = effectiveMode(config, origin, requestedMode);
 
       if (mode === 'off') {
         return { decision: DECISION.DENY, mode, reason: 'execution_disabled' };
@@ -76,6 +83,9 @@ export function createPolicy(config) {
         return hit
           ? { decision: DECISION.ALLOW, mode, reason: 'allowlist_match' }
           : { decision: DECISION.ASK, mode, reason: 'no_allowlist_match' };
+      }
+      if (mode === 'auto') {
+        return { decision: DECISION.ALLOW, mode, reason: 'auto_mode' };
       }
       return { decision: DECISION.ASK, mode, reason: 'approve_mode' };
     },

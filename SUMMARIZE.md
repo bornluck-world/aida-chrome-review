@@ -26,6 +26,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D18](#d18) | `maxTurns: 0` means unlimited — the turn cap is opt-out | 2026-07-29 |
 | [D19](#d19) | Turn completion needs two signals, not a message count | 2026-07-29 |
 | [D35](#d35) | Startup is resumable and model tabs open only on demand | 2026-07-30 |
+| [D38](#d38) | Chat replaces provider chat with a checkpointed ChatGPT → PowerShell Flow | 2026-07-30 |
 
 ---
 
@@ -63,7 +64,10 @@ A Chrome extension can't spawn a process, so something local has to. Two ways to
 ## D4
 ### Execution off by default; `approve` is the working mode
 
-**Chosen:** `off` | `approve` | `allowlist`, defaulting to `off`. MCP-origin execution is a *separate* flag that cannot be set weaker than the local one.
+**Chosen:** `off` | `approve` | `allowlist` | `auto`, defaulting to `off`.
+MCP- and Web-origin execution have separate ceilings that cannot be more
+permissive than the local one. `auto` was added with Flow in [D38](#d38); it is
+never selected by page content.
 
 **Rejected:** a blocklist of dangerous commands. On a language with `Invoke-Expression` and encoded commands, a blocklist is decoration.
 
@@ -517,3 +521,35 @@ selector would relay that label with every answer.
 **Consequence:** verified live with a real turn: text reached the textarea, the
 stop control was observed during generation, and polling captured exactly
 `CHATGPT_LAYOUT_FIXED` from the answer body.
+
+## D38
+### Chat replaces provider chat with a checkpointed ChatGPT → PowerShell Flow
+
+**Chosen:** replace the side panel's **Chat** navigation entry with **Flow**.
+Flow binds the active ChatGPT tab and conversation, teaches it a strict
+`aida_call` JSON protocol in-band, executes through the existing audited job
+registry, and submits `aida_result` back into that same conversation. The
+provider `/chat` backend remains available; only its side-panel navigation was
+replaced.
+
+**Why the extension remains in the path:** `chatgpt.com` never receives the
+localhost bearer token and never calls the PowerShell API directly. The page
+only renders text. The paired extension reads that text through the existing
+site adapter and makes the authenticated loopback request.
+
+**Policy:** Flow has a separate `webShellMode` ceiling, default `off`, clamped
+against `shellMode`. A run can choose `approve`, `allowlist`, or `auto` at Start
+but cannot exceed either configured ceiling. The page payload cannot name a
+mode, cwd, timeout, or policy option. `auto` is a deliberate user setting and
+is displayed as a persistent red warning.
+
+**Pause semantics:** waiting and approval states pause immediately; a running
+PowerShell process is not OS-suspended. It finishes, its result is buffered,
+and Flow enters `paused` before injecting anything into ChatGPT. Resume
+continues the held approval, buffered result, or DOM monitor. Stop kills the
+current process tree, clears queued state, and unbinds the flow.
+
+**Durability:** the agent owns state and history, so an MV3 service-worker
+restart does not erase the flow. Closing the ChatGPT tab or changing
+conversations pauses with `conversation_unavailable`; Resume requires the
+original conversation to be active again.

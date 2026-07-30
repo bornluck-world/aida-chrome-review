@@ -20,7 +20,8 @@ Last verified: **2026-07-29**, live against two signed-in Chrome instances.
 | Phase 5 (delegation) | ⛔ blocked — no `codex` CLI installed |
 | Phase 6 (orchestration) | ⛔ blocked — Desktop-vs-Claude-Code decision (§10.1) |
 | Phase 7 / D4 relay | 🟡 works end to end; D1 and D3 blocked on no `claude` CLI |
-| Tests | verified 2026-07-30: 116 total, 113 passing; three PowerShell process-control cases in `exec.test.js` time out (`output beyond the cap`, manual kill, and command timeout). The new startup/port/lazy-open/ping/Kimi-login/ChatGPT-layout tests pass. |
+| ChatGPT → PowerShell Flow | 🟡 implemented with automated coverage; live browser verification remains |
+| Tests | verified 2026-07-30: 128 total, 126 passing; the pre-existing manual-kill and command-timeout PowerShell cases time out. Flow protocol, UI wiring, policy, paused approvals, result buffering, and conversation-loss tests pass. |
 
 **What works right now**, verified live rather than inferred:
 
@@ -185,11 +186,12 @@ Prefer `pwsh` (PowerShell 7) and fall back to `powershell.exe`; resolve once at 
 
 Per job: configurable timeout (default 120s, hard ceiling), output cap with truncation marker, working directory pinned to a configured root.
 
-**Policy** (`shell/policy.js`) — three modes, set in options:
+**Policy** (`shell/policy.js`) — four modes:
 
 - `off` — execution disabled entirely. **This is the default on first run.**
 - `approve` — every command surfaces in the side panel with the exact script text; nothing runs until the user clicks Run. Recommended day-to-day mode.
 - `allowlist` — commands matching configured patterns run unattended; everything else falls back to `approve`.
+- `auto` — every valid command runs unattended. Flow shows a persistent red warning while selected.
 
 Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` is the working mode rather than a training-wheels one.
 
@@ -210,6 +212,11 @@ Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` i
 | `GET` | `/exec/:id/stream` | SSE stream of job output |
 | `POST` | `/exec/:id/decision` | approve or deny a pending command |
 | `POST` | `/exec/:id/kill` | stop a job |
+| `POST` | `/flow/start` | bind the active ChatGPT conversation and start its PowerShell protocol monitor |
+| `GET` | `/flow/:id` | durable Flow state, current request, buffered-result flag, and history |
+| `GET` | `/flow/:id/stream` | Flow state/history events over SSE |
+| `POST` | `/flow/:id/{pause,resume,stop}` | checkpoint, continue, or terminate the ChatGPT → PowerShell loop |
+| `POST` | `/flow/:id/decision` | approve or deny the exact pending Flow command |
 | `GET` | `/bridge/stream?instance=<name>` | extension ⇄ agent channel — SSE down, `POST /bridge/response` back. `instance` names the browser ([D15](SUMMARIZE.md#d15)) |
 | `ALL` | `/mcp` | Streamable HTTP MCP transport — 404 unless `mcp.enabled` (§12.1) |
 | `POST` | `/relay` | start a two-peer relay run (§13.5). `conversations` seeds each peer's chat id ([D16](SUMMARIZE.md#d16)); `limits.maxTurns: 0` means unlimited ([D18](SUMMARIZE.md#d18)) |
@@ -262,7 +269,7 @@ A localhost port that runs PowerShell is a real attack surface. Any page in any 
 | **M2** | Chat, one provider | `POST /chat` streams Anthropic tokens into the side panel |
 | **M3** | Adapter layer | `openai-compat` added; provider switches by config alone, no code change |
 | **M4** | PowerShell, approve-only | Command proposed → approved in panel → output streams live → exit code shown |
-| **M5** | Policy + audit | All three modes enforced; audit log written; kill and timeout verified |
+| **M5** | Policy + audit | All four modes enforced; audit log written; kill and timeout verified |
 | **M6** | Page context | Selection/page text reaches the model; "explain this selection" works |
 
 M0–M2 is the thin end-to-end slice worth building first — it proves pairing, streaming, and the SSE plumbing that everything later reuses.
@@ -347,7 +354,7 @@ aida-chrome/
 │   │   │   ├── resolve.js          # find pwsh, fall back to powershell.exe
 │   │   │   ├── runner.js           # spawn, stream, timeout, taskkill /T process tree
 │   │   │   ├── jobs.js             # job registry, output cap, TTL, approval state
-│   │   │   ├── policy.js           # off | approve | allowlist; mcpShellMode clamp
+│   │   │   ├── policy.js           # off | approve | allowlist | auto; remote ceilings
 │   │   │   └── audit.js            # append-only ~/.aida/audit.log, origin-tagged
 │   │   │
 │   │   ├── tools/
@@ -390,7 +397,7 @@ aida-chrome/
 │   │   ├── webchat.js              # submit/poll/stop — injects into the MAIN world
 │   │   └── sites/
 │   │       └── index.js            # ⚠ ALL third-party DOM coupling lives here
-│   ├── sidepanel/                  # chat + relay view (status, transcript, controls)
+│   ├── sidepanel/                  # Flow + relay + models (status, transcript, controls)
 │   └── options/                    # pairing, browser name, per-site grants
 │
 ├── cdp/                            # ── live verification harness (D14)
@@ -747,7 +754,7 @@ Decisions already made are in [SUMMARIZE.md](SUMMARIZE.md) — notably agent-wit
 - [x] `runner.js` — `spawn` with an argv array (never `exec`), `-NoProfile -NonInteractive`, timeout, `taskkill /T` process-tree kill
 - [x] `jobs.js` — registry, output cap that also stops the process, TTL sweep, approval state
 - [x] `POST /exec`, `GET /exec/:id`, `GET /exec/:id/stream`, `POST /exec/:id/decision`, `POST /exec/:id/kill`
-- [x] `policy.js` — `off` | `approve` | `allowlist`, default `off`; `mcpShellMode` clamped so it can never exceed the local mode
+- [x] `policy.js` — `off` | `approve` | `allowlist` | `auto`, default `off`; MCP and Web ceilings clamped so neither can exceed the local mode
 - [x] `tools/shell-tool.js` + agentic loop in `/chat` — the model requests, the human gates
 - [x] Panel: approval card showing the command **verbatim** in monospace, live output, exit code
 - [x] `audit.js` — append-only, origin-tagged (`local` today; `mcp`/`web` fields already in place)
@@ -863,13 +870,14 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 
 *Remaining, in the order worth doing*
 
-1. **Fix the three remaining `exec.test.js` failures.** Verification on 2026-07-30 has 116 tests total and 113 passing. The output-cap, manual-kill, and command-timeout cases all hit the test timeout while terminating their PowerShell job. This is separate from the startup/profile/model-opening work.
-2. **Add coverage for what live runs caught.** Each of these was a real failure with no test: a turn settling on empty text; a broadcast reaching two browsers; `instance_required` when several are attached; conversation id pinned and reused across turns.
-3. **Sign ChatGPT in and re-run the full two-browser relay.** This is the one thing blocking an end-to-end pass. Signed out, it stalls permanently once its quota is spent, so no `chatgpt → claude → chatgpt` run can finish. Signing in also unblocks the next item.
-4. **Verify ChatGPT signed in** — `stop` selector, and whether `/c/<id>` resume works. The adapter's conversation pattern is written but has never matched anything.
-5. **Verify or delete DeepSeek.** Still a guess shaped like an adapter. Gemini is now verified live ([D25](SUMMARIZE.md#d25)) and needed exactly one selector changed — `GET /relay/sites` reported it *ready* while the `message` selector would have relayed "Gemini said" to the peer, so the probe is not sufficient. Only a live turn tells you an adapter is right.
-6. **D3** `ask_chatgpt` MCP tool — adapters exist; blocked on the `claude` CLI.
-7. **D1** marker protocol + tolerant parser — blocked on the `claude` CLI.
+1. **Verify Flow live in signed-in ChatGPT.** Exercise approve, auto, pause during a long command, tab-close/reopen, and result injection into the same `/c/<id>` conversation.
+2. **Fix the two remaining `exec.test.js` failures.** Manual kill and command timeout still hit the suite timeout while terminating their PowerShell process tree.
+3. **Add coverage for what live relay runs caught.** Each of these was a real failure with no test: a turn settling on empty text; a broadcast reaching two browsers; `instance_required` when several are attached; conversation id pinned and reused across turns.
+4. **Sign ChatGPT in and re-run the full two-browser relay.** Signed out, it stalls permanently once its quota is spent.
+5. **Verify ChatGPT signed in** — `stop` selector, and whether `/c/<id>` resume works.
+6. **Verify or delete DeepSeek.** Only a live turn tells you an adapter is right.
+7. **D3** `ask_chatgpt` MCP tool — adapters exist; blocked on the `claude` CLI.
+8. **D1** marker protocol + tolerant parser — blocked on the `claude` CLI.
 
 *Known weak points, not yet failures*
 

@@ -12,6 +12,7 @@ test('relay stays off by default but the browser launcher can opt in through the
   try {
     delete process.env.AIDA_RELAY_ENABLED;
     assert.equal(DEFAULTS.relay.enabled, false);
+    assert.equal(DEFAULTS.webShellMode, 'off');
     assert.equal(loadConfig({ home }).relay.enabled, false);
 
     process.env.AIDA_RELAY_ENABLED = 'true';

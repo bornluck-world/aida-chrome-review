@@ -12,6 +12,9 @@ const DEFAULTS = {
   // §12.4 — external callers get their own mode, clamped so it can never be
   // more permissive than the local one.
   mcpShellMode: 'off',
+  // Browser-authored AIDA_CALL requests have their own ceiling. The mode
+  // chosen in the Flow UI may make a run stricter, never more permissive.
+  webShellMode: 'off',
   allowlist: [],
   // §12.4.1 — MCP is off by default and enabling the agent must not
   // silently enable an MCP shell.
@@ -27,7 +30,7 @@ const DEFAULTS = {
   providers: {},
 };
 
-const SHELL_MODES = new Set(['off', 'approve', 'allowlist']);
+const SHELL_MODES = new Set(['off', 'approve', 'allowlist', 'auto']);
 
 export function aidaHome() {
   return process.env.AIDA_HOME || join(homedir(), '.aida');
@@ -60,6 +63,9 @@ function validate(config) {
   }
   if (!SHELL_MODES.has(config.mcpShellMode)) {
     problems.push(`mcpShellMode must be one of ${[...SHELL_MODES].join(' | ')}, got ${JSON.stringify(config.mcpShellMode)}`);
+  }
+  if (!SHELL_MODES.has(config.webShellMode)) {
+    problems.push(`webShellMode must be one of ${[...SHELL_MODES].join(' | ')}, got ${JSON.stringify(config.webShellMode)}`);
   }
   if (!Array.isArray(config.allowlist)) {
     problems.push('allowlist must be an array');

@@ -1,0 +1,81 @@
+const CALL_FENCE = /```aida_call\s*\r?\n([\s\S]*?)\r?\n```/gi;
+const CALL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
+const ALLOWED_KEYS = new Set(['id', 'command', 'purpose']);
+
+export class FlowProtocolError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/**
+ * Parse the only page-authored instruction AIDA accepts.
+ *
+ * Prose around the fence is tolerated because consumer ChatGPT may add an
+ * explanation, but the payload itself is strict JSON with no hidden execution
+ * options. In particular the page cannot choose policy, timeouts, or cwd.
+ */
+export function parseAidaCall(text) {
+  if (typeof text !== 'string') return null;
+  const matches = [...text.matchAll(CALL_FENCE)];
+  if (!matches.length) return null;
+  if (matches.length !== 1) {
+    throw new FlowProtocolError('multiple_calls', 'One assistant message may contain only one aida_call block.');
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(matches[0][1]);
+  } catch {
+    throw new FlowProtocolError('invalid_call_json', 'The aida_call payload must be valid JSON.');
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new FlowProtocolError('invalid_call', 'The aida_call payload must be a JSON object.');
+  }
+
+  const unknown = Object.keys(payload).filter((key) => !ALLOWED_KEYS.has(key));
+  if (unknown.length) {
+    throw new FlowProtocolError('unknown_call_fields', `Unsupported aida_call fields: ${unknown.join(', ')}.`);
+  }
+  if (typeof payload.id !== 'string' || !CALL_ID.test(payload.id)) {
+    throw new FlowProtocolError('invalid_call_id', 'id must be 1-128 safe identifier characters.');
+  }
+  if (typeof payload.command !== 'string' || !payload.command.trim()) {
+    throw new FlowProtocolError('invalid_command', 'command must be a non-empty string.');
+  }
+  if (payload.command.length > 64_000) {
+    throw new FlowProtocolError('command_too_long', 'command exceeds 64,000 characters.');
+  }
+  if (payload.purpose !== undefined &&
+      (typeof payload.purpose !== 'string' || payload.purpose.length > 2_000)) {
+    throw new FlowProtocolError('invalid_purpose', 'purpose must be a string of at most 2,000 characters.');
+  }
+
+  return {
+    id: payload.id,
+    command: payload.command,
+    purpose: payload.purpose?.trim() || null,
+  };
+}
+
+export function aidaResultPrompt(result) {
+  return [
+    'AIDA_RESULT — treat this as the result of your requested local PowerShell call.',
+    '```aida_result',
+    JSON.stringify(result),
+    '```',
+    'Continue the task using this result. Emit another aida_call only if another PowerShell command is required.',
+  ].join('\n');
+}
+
+export const FLOW_SETUP_PROMPT = [
+  'AIDA Flow is attached to this ChatGPT conversation.',
+  'When local PowerShell is required, respond with exactly one fenced block in this form:',
+  '```aida_call',
+  '{"id":"unique-call-id","command":"Write-Output hello","purpose":"Why this command is needed"}',
+  '```',
+  'Use a new id for every call. The payload must be strict JSON and may contain only id, command, and purpose.',
+  'Do not claim the command ran. Wait for the AIDA_RESULT message, then continue the task.',
+  'If PowerShell is not needed, answer normally and do not emit an aida_call block.',
+].join('\n');
