@@ -19,7 +19,7 @@ A local Node/Express **agent** holds the provider keys and (later) runs PowerShe
 | ✅ **ChatGPT Flow** | ChatGPT Web emits strict `aida_call` JSON → AIDA runs PowerShell → returns `aida_result` |
 | ⏳ **Delegation, orchestration** | Phases 5–6, blocked on the `codex` / `claude` CLIs |
 
-Verification on 2026-07-30 has 128 tests total and 126 passing. The two remaining timeouts are the pre-existing PowerShell manual-kill and command-timeout cases in `exec.test.js`; output-cap termination now passes. Flow protocol, UI wiring, policy, paused approvals, result buffering, and conversation-loss coverage passes.
+Verification on 2026-07-30 has 129 tests total and 127 passing. The two remaining timeouts are the pre-existing PowerShell manual-kill and command-timeout cases in `exec.test.js`; output-cap termination now passes. Flow protocol, conversation-ID gating, focus restoration, UI wiring, policy, paused approvals, result buffering, and conversation-loss coverage passes.
 
 Handover notes, including the environment setup that is easy to get wrong, are in [PLAN.md §15](PLAN.md) and the trap list in §16.
 
@@ -395,8 +395,9 @@ nothing being recorded.
 
 ## ChatGPT → PowerShell Flow
 
-The side panel's **Flow** tab replaces the old provider-chat navigation. Make
-the ChatGPT conversation you want active, choose a mode, and click **Start**:
+The side panel's **Flow** tab replaces the old provider-chat navigation. Open
+a signed-in ChatGPT conversation whose URL contains `/c/<conversation-id>`,
+make that tab active, choose a mode, and click **Start**:
 
 ```
 ChatGPT DOM → AIDA extension → authenticated localhost agent → PowerShell
@@ -425,6 +426,9 @@ Pause is a checkpoint, not OS process suspension:
 
 If the tab closes or moves to another conversation, Flow pauses with
 `conversation_unavailable`. Reopen the original conversation and click Resume.
+Whenever Flow injects its setup or a PowerShell result, it reactivates the
+bound tab and focuses that Chrome window first. Background polling does not
+steal focus.
 
 ## Tests
 
@@ -432,9 +436,9 @@ If the tab closes or moves to another conversation, Flow pauses with
 npm test
 ```
 
-> **Current result (2026-07-30):** 128 total, 126 passing. The two failures
+> **Current result (2026-07-30):** 129 total, 127 passing. The two failures
 > are the pre-existing `exec.test.js` manual-kill and command-timeout cases.
-> Flow's protocol, UI wiring, policy clamp, paused approvals, result buffering, and conversation-loss tests pass.
+> Flow's protocol, conversation-ID gating, focus restoration, UI wiring, policy clamp, paused approvals, result buffering, and conversation-loss tests pass.
 
 Covers the security boundary specifically: unauthenticated requests, wrong tokens, web-page origins, unpaired extensions, code reuse, expired pairing windows, every shell policy mode, MCP per-peer scoping, and relay transport routing.
 

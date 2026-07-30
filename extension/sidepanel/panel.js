@@ -942,6 +942,9 @@ function renderFlow(run) {
     note.textContent = 'Pausing after the current PowerShell process exits.';
   } else if (run) {
     note.textContent = 'Monitoring the bound ChatGPT conversation for aida_call blocks.';
+  } else {
+    note.textContent =
+      'Open a signed-in ChatGPT conversation with a conversation ID, make it active, then Start.';
   }
 
   const history = el('flowHistory');

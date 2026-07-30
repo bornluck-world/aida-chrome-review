@@ -21,7 +21,7 @@ Last verified: **2026-07-29**, live against two signed-in Chrome instances.
 | Phase 6 (orchestration) | ⛔ blocked — Desktop-vs-Claude-Code decision (§10.1) |
 | Phase 7 / D4 relay | 🟡 works end to end; D1 and D3 blocked on no `claude` CLI |
 | ChatGPT → PowerShell Flow | 🟡 implemented with automated coverage; live browser verification remains |
-| Tests | verified 2026-07-30: 128 total, 126 passing; the pre-existing manual-kill and command-timeout PowerShell cases time out. Flow protocol, UI wiring, policy, paused approvals, result buffering, and conversation-loss tests pass. |
+| Tests | verified 2026-07-30: 129 total, 127 passing; the pre-existing manual-kill and command-timeout PowerShell cases time out. Flow protocol, conversation-ID gating, focus restoration, UI wiring, policy, paused approvals, result buffering, and conversation-loss tests pass. |
 
 **What works right now**, verified live rather than inferred:
 
@@ -870,7 +870,7 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 
 *Remaining, in the order worth doing*
 
-1. **Verify Flow live in signed-in ChatGPT.** Exercise approve, auto, pause during a long command, tab-close/reopen, and result injection into the same `/c/<id>` conversation.
+1. **Verify Flow live in signed-in ChatGPT.** Exercise approve, auto, pause during a long command, tab-close/reopen, focus restoration before result input, and result injection into the same `/c/<id>` conversation.
 2. **Fix the two remaining `exec.test.js` failures.** Manual kill and command timeout still hit the suite timeout while terminating their PowerShell process tree.
 3. **Add coverage for what live relay runs caught.** Each of these was a real failure with no test: a turn settling on empty text; a broadcast reaching two browsers; `instance_required` when several are attached; conversation id pinned and reused across turns.
 4. **Sign ChatGPT in and re-run the full two-browser relay.** Signed out, it stalls permanently once its quota is spent.

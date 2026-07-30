@@ -59,7 +59,9 @@ test('Flow routes bind, pause, resume, and stop through the named extension', as
   assert.equal(started.state, 'waiting_chatgpt');
   assert.equal(started.instance, 'main');
   assert.deepEqual(calls.slice(0, 2).map((call) => call.method), ['webchat.bind', 'webchat.submit']);
+  assert.equal(calls[0].params.requireConversation, true);
   assert.equal(calls[0].options.instance, 'main');
+  assert.equal(calls[1].params.focus, true);
 
   const paused = await agent.fetch(`/flow/${started.id}/pause`, {
     method: 'POST',

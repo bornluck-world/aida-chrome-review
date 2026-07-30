@@ -113,9 +113,15 @@ export function createFlow({ transport, jobs, config }) {
 
     const bound = await transport.call(
       'webchat.bind',
-      { site: 'chatgpt' },
+      { site: 'chatgpt', requireConversation: true },
       { timeoutMs: 20_000, instance: instance || undefined },
     );
+    if (!bound.conversationId) {
+      throw Object.assign(
+        new Error('Flow requires a signed-in ChatGPT conversation with a /c/<conversation-id> URL.'),
+        { code: 'conversation_required' },
+      );
+    }
     const run = {
       id: randomUUID(),
       state: FLOW_STATE.IDLE,
@@ -152,6 +158,7 @@ export function createFlow({ transport, jobs, config }) {
           tabId: run.tabId,
           prompt: FLOW_SETUP_PROMPT,
           conversationId: run.conversationId,
+          focus: true,
         },
         { timeoutMs: 60_000, instance: run.instance || undefined },
       );
@@ -201,6 +208,7 @@ export function createFlow({ transport, jobs, config }) {
           tabId: run.tabId,
           prompt: aidaResultPrompt(result),
           conversationId: run.conversationId,
+          focus: true,
         },
         { timeoutMs: 60_000, instance: run.instance || undefined },
       );
@@ -434,9 +442,15 @@ export function createFlow({ transport, jobs, config }) {
     if (run.pauseReason === 'conversation_unavailable') {
       const bound = await transport.call(
         'webchat.bind',
-        { site: 'chatgpt' },
+        { site: 'chatgpt', requireConversation: true },
         { timeoutMs: 20_000, instance: run.instance || undefined },
       );
+      if (!bound.conversationId) {
+        throw Object.assign(
+          new Error('Reopen the signed-in ChatGPT conversation before resuming.'),
+          { code: 'conversation_required' },
+        );
+      }
       if (run.conversationId && bound.conversationId !== run.conversationId) {
         throw Object.assign(new Error('Reopen the original ChatGPT conversation before resuming.'), {
           code: 'conversation_changed',

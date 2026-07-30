@@ -132,7 +132,7 @@ async function run(tabId, func, args) {
  * a user gesture in the side panel, so the selected conversation is the
  * ChatGPT tab active in the last-focused window at that moment.
  */
-export async function bind({ site: siteId }) {
+export async function bind({ site: siteId, requireConversation = false }) {
   const site = getSite(siteId);
   if (!site) throw Object.assign(new Error(`Unknown site "${siteId}".`), { code: 'unknown_site' });
   await ensurePermission(site);
@@ -149,10 +149,17 @@ export async function bind({ site: siteId }) {
       code: 'site_layout_changed',
     });
   }
+  const conversationId = conversationIdFrom(siteId, tab.url);
+  if (requireConversation && !conversationId) {
+    throw Object.assign(
+      new Error(`Open a signed-in ${site.label} conversation with a conversation ID, then Start again.`),
+      { code: 'conversation_required' },
+    );
+  }
   return {
     site: siteId,
     tabId: tab.id,
-    conversationId: conversationIdFrom(siteId, tab.url),
+    conversationId,
     before: await run(tab.id, pageSnapshot, [site.selectors]),
   };
 }
@@ -175,6 +182,7 @@ export async function submit({
   newChat = false,
   conversationId = null,
   tabId = null,
+  focus = false,
 }) {
   const site = getSite(siteId);
   if (!site) throw Object.assign(new Error(`Unknown site "${siteId}".`), { code: 'unknown_site' });
@@ -210,10 +218,14 @@ export async function submit({
   // empty, so the send control never rendered and the turn timed out, while
   // the identical code worked over CDP because that tab happened to be active.
   //
-  // This activates the tab within its own window; it deliberately does not
-  // focus the window, which would steal the desktop focus out from under
-  // whatever the user is doing.
+  // Relay only activates the tab within its own window. Flow passes
+  // `focus:true` when it is about to type a setup/result message, because the
+  // bound conversation may no longer be the foreground tab and rich-text
+  // composers reject input without real focus.
   await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+  if (focus && tab.windowId !== undefined) {
+    await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+  }
 
   const state = await run(tab.id, pageProbe, [site.selectors]);
   if (state?.loggedOut) {

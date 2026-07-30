@@ -532,6 +532,11 @@ registry, and submits `aida_result` back into that same conversation. The
 provider `/chat` backend remains available; only its side-panel navigation was
 replaced.
 
+Activation requires a real ChatGPT conversation id (`/c/<id>`). Signed-out
+root-page sessions cannot be resumed reliably and therefore cannot start a
+Flow. Polling stays in the background, but setup/result injection reactivates
+the bound tab and focuses its Chrome window before typing.
+
 **Why the extension remains in the path:** `chatgpt.com` never receives the
 localhost bearer token and never calls the PowerShell API directly. The page
 only renders text. The paired extension reads that text through the existing

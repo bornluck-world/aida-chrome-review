@@ -16,6 +16,7 @@ export function flowRoutes(ctx) {
     } catch (err) {
       const status = err.code === 'flow_already_active' ? 409
         : err.code === 'flow_mode_not_allowed' ? 403
+          : err.code === 'conversation_required' ? 409
           : err.code?.startsWith('invalid_') ? 400
             : 503;
       res.status(status).json({ error: err.code ?? 'flow_start_failed', detail: err.message });

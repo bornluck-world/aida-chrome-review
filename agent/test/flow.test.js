@@ -148,6 +148,7 @@ test('pause lets PowerShell finish, buffers the result, and Resume sends it', as
   const resultSubmit = transport.calls.filter((entry) => entry.method === 'webchat.submit')[1];
   assert.match(resultSubmit.params.prompt, /```aida_result/);
   assert.match(resultSubmit.params.prompt, /from powershell/);
+  assert.equal(resultSubmit.params.focus, true);
   assert.equal(resultSubmit.options.instance, 'main');
 
   flow.stop(run.id);
@@ -183,4 +184,21 @@ test('a closed bound conversation pauses instead of failing the flow', async () 
   assert.equal(run.pauseReason, 'conversation_unavailable');
   assert.equal(run.error.code, 'tab_closed');
   flow.stop(run.id);
+});
+
+test('Flow refuses a ChatGPT tab without a conversation id', async () => {
+  const transport = fakeTransport();
+  transport.call = async (method) => {
+    if (method === 'webchat.bind') {
+      return { tabId: 5, conversationId: null, before: { count: 0, text: '' } };
+    }
+    throw new Error(`unexpected ${method}`);
+  };
+  const flow = createFlow({
+    transport,
+    jobs: controlledJobs(),
+    config: { shellMode: 'approve', webShellMode: 'approve' },
+  });
+  await assert.rejects(flow.start({ mode: 'approve' }), { code: 'conversation_required' });
+  assert.deepEqual(flow.list(), []);
 });
