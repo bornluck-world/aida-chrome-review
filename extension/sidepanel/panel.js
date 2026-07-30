@@ -894,6 +894,7 @@ function flowHistoryLabel(entry) {
     case 'assistant_message': return 'ChatGPT replied without a PowerShell call';
     case 'protocol_error': return `Protocol rejected: ${entry.code}`;
     case 'call_rejected': return `Call rejected: ${entry.reason}`;
+    case 'mode_changed': return `Execution mode ${entry.from} → ${entry.to}`;
     case 'pause_requested': return 'Pause requested';
     case 'paused': return `Paused: ${entry.reason}`;
     case 'resumed': return 'Resumed';
@@ -956,12 +957,18 @@ function renderFlow(run) {
   state.className = `flow-state ${run?.state ?? ''}`;
 
   const live = Boolean(run) && !run.endedAt;
+  const paused = run?.state === 'paused';
   el('flowStart').disabled = live;
-  el('flowMode').disabled = live;
+  // Editable while paused: nothing is in flight, so a new mode applies cleanly
+  // from the next call. Resume is what commits it.
+  el('flowMode').disabled = live && !paused;
   el('flowVisiblePowerShell').disabled = live;
   if (live && typeof run.visiblePowerShell === 'boolean') {
     el('flowVisiblePowerShell').checked = run.visiblePowerShell;
   }
+  // Only track the run's mode when it is not being edited, or the 1s poll
+  // would overwrite the selection out from under the user mid-change.
+  if (live && !paused && run.mode) el('flowMode').value = run.mode;
   el('flowPause').disabled = !live ||
     ['paused', 'pausing', 'stopped', 'failed'].includes(run.state);
   el('flowResume').disabled = !live || run.state !== 'paused';
@@ -1149,8 +1156,13 @@ for (const [id, action] of [
 ]) {
   el(id)?.addEventListener('click', async () => {
     if (!flowRunId) return;
+    // Resume carries whatever mode the select is showing. While paused the
+    // select is editable, so this is how a mode change is committed — there is
+    // no separate Apply, because a mode changed but not resumed would be a
+    // third state to explain.
+    const body = action === 'resume' ? { mode: el('flowMode').value } : {};
     try {
-      renderFlow(await flowApi(`/${flowRunId}/${action}`, 'POST', {}));
+      renderFlow(await flowApi(`/${flowRunId}/${action}`, 'POST', body));
     } catch (err) {
       el('flowNote').textContent = `${action} failed: ${err.message}`;
     }

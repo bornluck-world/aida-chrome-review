@@ -321,6 +321,74 @@ test('a pause between calls holds, and no PowerShell is spawned', async () => {
   assert.equal(run.state, FLOW_STATE.STOPPED);
 });
 
+test('execution mode can be changed while paused, and applies on resume', async () => {
+  const transport = fakeTransport();
+  const jobs = controlledJobs();
+  const flow = createFlow({
+    transport,
+    jobs,
+    config: {
+      shellMode: 'auto',
+      webShellMode: 'auto',
+      flowScriptDirectory: 'C:\\AIDA\\aida-temp-script',
+      flow: { pollIntervalMs: 5, quietMs: 1 },
+    },
+  });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+  assert.equal(run.mode, 'auto');
+
+  flow.pause(run.id);
+  await waitFor(() => run.state === FLOW_STATE.PAUSED);
+
+  // Tightening mid-run is the case that matters: you paused because a call
+  // looked wrong, and the useful next move is "carry on, but ask me first".
+  await flow.resume(run.id, { mode: 'approve' });
+  assert.equal(run.mode, 'approve');
+  assert.ok(
+    run.history.some((e) => e.type === 'mode_changed' && e.from === 'auto' && e.to === 'approve'),
+    'the change is recorded, not silent',
+  );
+
+  // The new mode reaches the job, so the next call is gated.
+  const call = [
+    '```aida_call',
+    '{"id":"call-1","command":"Write-Output hello","purpose":"test"}',
+    '```',
+  ].join('\n');
+  const poll = {
+    started: true, generating: false, text: call,
+    before: { count: 2, text: call }, conversationId: 'conversation-1',
+  };
+  transport.polls.push(poll, poll);
+  await waitFor(() => jobs.created.length === 1);
+  assert.equal(jobs.created[0].mode, 'approve', 'the job is created under the new mode');
+
+  flow.stop(run.id);
+});
+
+test('a paused run cannot use resume to escape the configured ceiling', async () => {
+  const transport = fakeTransport();
+  const jobs = controlledJobs();
+  const flow = createFlow({
+    transport,
+    jobs,
+    // Ceiling is approve: the Flow UI may go stricter, never looser.
+    config: { shellMode: 'approve', webShellMode: 'approve', flow: { pollIntervalMs: 5, quietMs: 1 } },
+  });
+  const run = await flow.start({ mode: 'approve', instance: '19222c' });
+  flow.pause(run.id);
+  await waitFor(() => run.state === FLOW_STATE.PAUSED);
+
+  await assert.rejects(
+    () => flow.resume(run.id, { mode: 'auto' }),
+    (err) => err.code === 'flow_mode_not_allowed',
+  );
+  assert.equal(run.mode, 'approve', 'the rejected mode is not partially applied');
+  assert.equal(run.state, FLOW_STATE.PAUSED, 'and the run stays paused');
+
+  flow.stop(run.id);
+});
+
 test('a closed bound conversation pauses instead of failing the flow', async () => {
   const transport = fakeTransport();
   transport.call = async function call(method, params, options) {

@@ -562,10 +562,30 @@ export function createFlow({ transport, jobs, config }) {
     return run;
   }
 
-  async function resume(id) {
+  /**
+   * Resume, optionally under a different execution mode.
+   *
+   * A pause is the only point where changing the mode is coherent: nothing is
+   * in flight, so the new mode applies cleanly from the next call onward rather
+   * than half-way through one. It is also when you actually want it — you
+   * paused because a call looked wrong, and the useful next move is often
+   * "keep going, but make me approve each one".
+   *
+   * `assertMode` runs first and before any rebinding, so a mode the config
+   * ceiling forbids is rejected without side effects. It cannot be used to
+   * escape the ceiling — the clamp in effectiveMode still applies.
+   */
+  async function resume(id, { mode = null } = {}) {
     const run = runs.get(id);
     if (!run) return null;
     if (run.state !== FLOW_STATE.PAUSED) return run;
+
+    if (mode && mode !== run.mode) {
+      assertMode(mode);
+      const from = run.mode;
+      run.mode = mode;
+      record(run, { type: 'mode_changed', from, to: mode });
+    }
 
     if (run.pauseReason === 'conversation_unavailable') {
       const bound = await transport.call(

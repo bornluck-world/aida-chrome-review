@@ -78,11 +78,16 @@ export function flowRoutes(ctx) {
 
   router.post('/flow/:id/resume', async (req, res) => {
     try {
-      const run = await ctx.flow.resume(req.params.id);
+      // An optional mode change, applied while the run is still paused.
+      const mode = typeof req.body?.mode === 'string' ? req.body.mode : null;
+      const run = await ctx.flow.resume(req.params.id, { mode });
       if (!run) return res.status(404).json({ error: 'unknown_flow' });
       res.json(ctx.flow.snapshot(run));
     } catch (err) {
-      res.status(409).json({ error: err.code ?? 'resume_failed', detail: err.message });
+      const status = err.code === 'flow_mode_not_allowed' ? 403
+        : err.code === 'invalid_flow_mode' ? 400
+          : 409;
+      res.status(status).json({ error: err.code ?? 'resume_failed', detail: err.message });
     }
   });
 
