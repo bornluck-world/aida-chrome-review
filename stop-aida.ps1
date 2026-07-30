@@ -3,7 +3,7 @@
     Stop the AIDA agent listening on a port (default 8787).
 
 .DESCRIPTION
-    The counterpart to start-aida-main.ps1 / start-aida-claude.ps1.
+    The counterpart to start-aida-19222.ps1 / start-aida-19223.ps1.
 
     **It identifies the process before killing it.** A port number is not proof
     of identity: 8787 is unremarkable, and if something else has taken it, a

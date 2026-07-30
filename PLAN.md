@@ -329,6 +329,8 @@ aida-chrome/
 ├── README.md                       # setup: npm install, load unpacked, pair
 ├── .gitignore                      # node_modules, .env, *.log, cdp/profiles/
 ├── package.json                    # workspace root; scripts: start, test, chrome:*
+├── start-aida-19222.ps1             # entry point: browser A, port 19222, slot "main"
+├── start-aida-19223.ps1           # entry point: browser B, port 19223, slot "claude"
 │
 ├── agent/                          # ── Node + Express (privileged half)
 │   ├── package.json
@@ -419,7 +421,9 @@ aida-chrome/
 ├── cdp/                            # ── live verification harness (D14)
 │   ├── start-chrome-cdp.ps1        # launch Chrome with a debug port; -Slot, -NoKill
 │   ├── cdp.mjs                     # dependency-free CDP client on global WebSocket
-│   ├── load-extension.mjs          # Extensions.loadUnpacked (--load-extension is ignored)
+│   ├── start-aida.ps1              # shared launcher implementation (agent → chrome → extension)
+│   ├── load-extension.mjs          # loads *and reloads*; --load-extension is ignored
+│   ├── run-relay-demo.mjs          # scripted two-peer relay run
 │   ├── verify-selectors.mjs        # probe an adapter against the live DOM
 │   ├── verify-turn.mjs             # drive one full turn end to end
 │   ├── test-transport.mjs          # exercise the 19222 → aida → 19223 topology
@@ -949,8 +953,8 @@ This is the part that costs a day if you improvise. Every step below exists beca
 **The short version.** Use the two explicit launchers. Both are resumable and either can start the agent if it is not already running:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File start-aida-main.ps1
-powershell -ExecutionPolicy Bypass -File start-aida-claude.ps1
+powershell -ExecutionPolicy Bypass -File start-aida-19222.ps1
+powershell -ExecutionPolicy Bypass -File start-aida-19223.ps1
 ```
 
 It starts the agent **in its own visible PowerShell window** — deliberately, because the agent log is the only place several failures show up at all (a peer stalling, a submit falling through to the Enter fallback, a bridge that never reattached), and a hidden window means learning about them minutes later via a turn timeout. The window also stays open if the agent dies, so the error is readable.
@@ -1039,6 +1043,10 @@ The launcher now seeds a CDP profile only once. Every later launch reuses that s
 
 `Extensions.loadUnpacked` still does **not** survive a browser restart. The two `start-aida-*.ps1` launchers reload it automatically; if Chrome is started manually, run `npm run chrome:load-ext` again.
 
+**The extension is reloaded on every launcher run, warm or cold** ([D42](SUMMARIZE.md#d42)). `Extensions.loadUnpacked` against an already-loaded path is a genuine reload, not a no-op — verified by marking the live service worker and watching both the marker and the `targetId` change. So re-running a launcher against a browser that is already up is the way to pick up an extension code change, and it does not need Chrome restarted.
+
+A reload that *fails* now stops the launcher. It used to warn and continue, which left the previous build running while every later symptom pointed somewhere else.
+
 ### 15.5 Do not test into a tab a relay is using
 
 Injecting a `pageSubmit` into the same conversation a run is polling changes the message count under it, and the run fails with `turn_timeout` five minutes later. That has already been misdiagnosed as a code bug once. Verification and live runs need separate tabs, or run one at a time.
@@ -1065,7 +1073,7 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | A turn is relayed as the peer's *own earlier prompt*, and both sides carry on | `.font-claude-response` also matches **sidebar recent-chat titles** (inside an `<a>`, last in document order). A chat's title is usually its opening message, so the corruption reads as a plausible reply. | `extension/lib/sites/index.js` |
 | Relayed turn is prefixed "Gemini said" / "Claude responded:" | The **accessible name shares an element with the reply**. Screen-reader labels are invisible on screen and land in `innerText`. Three sites have done this; assume the next one does too. | `extension/lib/sites/index.js` |
 | Message count grows by more than one per turn | A `message` selector with a **comma over nested elements** — it reads "any of these" but matches all of them, and "last match" silently becomes "innermost" ([D25](SUMMARIZE.md#d25)). | `extension/lib/sites/index.js` |
-| A spawned PowerShell window reports `The term 'X' is not recognized` | `Start-Process -ArgumentList` flattens its array into one command line and **strips embedded double quotes**, so `-Command '... = "X Y"'` reaches the child unquoted. Hand it `-EncodedCommand` (base64 UTF-16LE) instead - verbatim, no re-parsing. Note it is *non-terminating*, so later lines still run and a health check still passes: only the window shows it. | `start-aida.ps1` |
+| A spawned PowerShell window reports `The term 'X' is not recognized` | `Start-Process -ArgumentList` flattens its array into one command line and **strips embedded double quotes**, so `-Command '... = "X Y"'` reaches the child unquoted. Hand it `-EncodedCommand` (base64 UTF-16LE) instead - verbatim, no re-parsing. Note it is *non-terminating*, so later lines still run and a health check still passes: only the window shows it. | `cdp/start-aida.ps1` |
 | Clicking the extension icon does nothing at all | No popup is declared, `openPanelOnActionClick` was `false`, and there is no `action.onClicked` listener - so the icon has no behaviour to fall back on. The worker now asserts the panel behaviour on every start; the preference is persistent, so setting it only on install leaves existing profiles stuck. | `extension/background.js` |
 | A Flow chain advances only when you press Enter in each PowerShell window | Flow awaited `awaitExit`, which resolves when the **console closes**, not when the command exits. The exit code and full output are final at `awaiting_close`; use `awaitCommandExit` ([D41](SUMMARIZE.md#d41)). | `agent/src/flow/flow.js` |
 | Pause is clicked, the Flow keeps running, and a PowerShell window opens per call | `transition()` guarded only TERMINAL, so the next progress state **overwrote `PAUSED`** — and the `if (run.state === PAUSED) return` below it could then never fire. The loop also checked for a pause only at the top of its iteration, then awaited a poll for seconds, which is exactly when the click lands ([D40](SUMMARIZE.md#d40)). | `agent/src/flow/flow.js` |

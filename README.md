@@ -62,8 +62,8 @@ Requests are addressed to a named browser, so two browsers both called
 Use the two PowerShell launchers for the two persistent browser instances:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File start-aida-main.ps1
-powershell -ExecutionPolicy Bypass -File start-aida-claude.ps1
+powershell -ExecutionPolicy Bypass -File start-aida-19222.ps1
+powershell -ExecutionPolicy Bypass -File start-aida-19223.ps1
 ```
 
 The main browser uses port **19222** and `cdp/profiles/isolated-main`; the
@@ -73,10 +73,19 @@ runs `npm install` automatically when dependencies are missing. These two
 relay-oriented launchers enable relay runs for the agent they start; a manual
 `npm start` keeps the experimental relay off by default.
 
+Both delegate to `cdp/start-aida.ps1`, which is the shared implementation; the
+two files at the root are the entry points you actually run.
+
 The agent window is visible on purpose: its log is the only place a stalled
 peer or a fallen-through submit shows up, and hiding it means finding out via a
 turn timeout minutes later. Re-running is safe: it reuses a live agent or CDP
 port and reopens the same persistent browser profile.
+
+**Every run reloads the extension**, whether Chrome was already up or not, so
+re-running a launcher is how you pick up an extension code change — no browser
+restart needed. `Extensions.loadUnpacked` against an already-loaded path is a
+real reload rather than a no-op. If the reload fails the launcher stops, because
+the alternative is Chrome quietly running the previous build.
 
 No model sites open during startup. Click the AIDA toolbar icon, select
 **Models**, then click a model name to open only that site. **Grant** remains a

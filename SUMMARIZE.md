@@ -30,6 +30,10 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D39](#d39) | Runtime state lives in the repository-local `.aida` directory | 2026-07-30 |
 | [D40](#d40) | A pause outranks every progress state, enforced in `transition()` | 2026-07-30 |
 | [D41](#d41) | Flow waits for the command to exit, not for the window to be closed | 2026-07-30 |
+| [D42](#d42) | The extension reloads on every Chrome start; a failed reload is fatal | 2026-07-31 |
+
+> **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
+> no row here. Fix pending.
 
 ---
 
@@ -468,8 +472,8 @@ Grab is also no longer gated on Start's preconditions. It needs a readable site,
 ## D35
 ### Startup is resumable and model tabs open only on demand
 
-**Chosen:** two explicit launchers — `start-aida-main.ps1` on 19222 and
-`start-aida-claude.ps1` on 19223 — backed by persistent, separate CDP profile
+**Chosen:** two explicit launchers — `start-aida-19222.ps1` on 19222 and
+`start-aida-19223.ps1` on 19223 — backed by persistent, separate CDP profile
 directories. The shared launcher installs missing npm dependencies on first
 run, enables relay runs for the agent it starts, opens no model sites, and
 grants no site permissions. Manual agent startup keeps relay off by default.
@@ -708,3 +712,39 @@ successful visible command as an `error`. The Flow history marks these entries
 5.0s with no key pressed, reporting exit 0 and `AIDA_WINDOW_TEST_OK`, with
 `awaitingWindowClose` true and the job still `running` — and `awaitExit` did not
 resolve during the window that followed, which is precisely what used to block.
+
+## D42
+### The extension is reloaded on every Chrome start, and a failed reload is fatal
+
+**Chosen:** the launchers run `load-extension.mjs` unconditionally, warm browser
+or cold, and **exit non-zero if the reload did not happen**. The shared
+implementation moved to `cdp/start-aida.ps1`, next to the CDP tooling it drives;
+`start-aida-19222.ps1` and `start-aida-19223.ps1` stay at the root as the two
+entry points, named for the CDP port each one owns.
+
+**Rejected:** treating an already-loaded extension as a reason to skip, and the
+previous "could not read an extension id - it may already be loaded; continuing"
+warning.
+
+**Why:** `Extensions.loadUnpacked` against an already-loaded path is a **genuine
+reload**, not a no-op. Verified rather than assumed: a global was set on the live
+service worker, `loadUnpacked` was called again, and both the marker and the
+`targetId` changed. So the unconditional call costs nothing on a cold start and
+is what lets a warm browser pick up a code change without being restarted.
+
+The failure mode it closes is the quiet one. A swallowed reload leaves the
+*previous build* running — the extension is present, the worker is alive, every
+surface looks healthy, and the code on disk is not what is executing. Every
+symptom after that points somewhere else. A launcher that stops is strictly
+easier to diagnose.
+
+**Consequence:** `load-extension.mjs` reports `loaded` versus `reloaded`, falls
+back to `chrome.runtime.reload()` if the Extensions domain refuses, and **waits
+for the worker to come back** instead of returning the instant the command is
+acknowledged. That wait fixed a standing lie in the launcher's own output: it
+slept two seconds and reported `browsers attached:` with an empty list, because
+the bridge had not reconnected yet. Step 4 now polls.
+
+It also identifies AIDA's worker by asking it `chrome.runtime.getManifest().name`
+rather than matching `background.js`, which would pick up any other unpacked
+extension in the profile.
