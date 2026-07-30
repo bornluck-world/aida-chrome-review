@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { openStream } from '../sse.js';
+import { persistSiteInstance } from '../config.js';
+import { log } from '../logger.js';
 
 /**
  * Relay control surface (D4).
@@ -112,6 +114,45 @@ export function relayRoutes(ctx) {
     } catch (err) {
       res.status(503).json({ error: err.code ?? 'browser_unavailable', detail: err.message });
     }
+  });
+
+  /**
+   * Re-point one site at a different browser.
+   *
+   * Mutated **in place**: `createRelayTransport` captured `config.relay.sites`
+   * by reference at startup, so setting a key on that same object takes effect
+   * on the next call. Replacing `config.relay.sites` wholesale would leave the
+   * transport holding the old object and the change would appear to do nothing.
+   *
+   * Also written back to config.json, because config is read at startup only
+   * and a setting that silently reverts on restart is worse than one that
+   * cannot be changed at all. A failed write is reported, not swallowed — the
+   * change is live either way, and the caller needs to know it will not last.
+   */
+  router.post('/relay/site/:site/instance', (req, res) => {
+    const site = req.params.site;
+    const instance = typeof req.body?.instance === 'string'
+      ? req.body.instance.trim().slice(0, 64)
+      : '';
+    if (!instance) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'instance is required' });
+    }
+
+    ctx.config.relay ??= {};
+    ctx.config.relay.sites ??= {};
+    const entry = ctx.config.relay.sites[site] ?? {};
+    ctx.config.relay.sites[site] = { ...entry, via: entry.via ?? 'extension', instance };
+
+    let persisted = true;
+    let detail = null;
+    try {
+      persistSiteInstance({ site, instance });
+    } catch (err) {
+      persisted = false;
+      detail = err.message;
+      log.warn('relay_site_instance_not_persisted', { site, instance, error: err.message });
+    }
+    res.json({ site, instance, persisted, detail });
   });
 
   router.get('/relay/sites', async (req, res) => {

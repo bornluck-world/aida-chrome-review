@@ -1,4 +1,4 @@
-import { readFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -114,6 +114,25 @@ function validate(config) {
     throw new Error(`Invalid AIDA config:\n  - ${problems.join('\n  - ')}`);
   }
   return config;
+}
+
+/**
+ * Write one site's browser back to `config.json`.
+ *
+ * Config is read at startup only, so a panel change that lived in memory alone
+ * would quietly revert on the next restart — a setting that forgets is worse
+ * than one that cannot be changed. The file is re-read rather than serialized
+ * from the in-memory config, so unrelated keys and any hand-edits made since
+ * startup survive.
+ */
+export function persistSiteInstance({ site, instance, configFile = configPath() }) {
+  const current = readJson(configFile) ?? {};
+  const relay = { ...(current.relay ?? {}) };
+  const sites = { ...(relay.sites ?? {}) };
+  sites[site] = { ...(sites[site] ?? {}), via: sites[site]?.via ?? 'extension', instance };
+  relay.sites = sites;
+  writeFileSync(configFile, `${JSON.stringify({ ...current, relay }, null, 2)}\n`, 'utf8');
+  return sites[site];
 }
 
 export function loadConfig({ home = aidaHome(), configFile = configPath() } = {}) {
