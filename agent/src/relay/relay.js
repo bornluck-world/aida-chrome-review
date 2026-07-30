@@ -166,7 +166,7 @@ export function createRelay({ bridge, config }) {
     // What the polls actually saw, so a timeout can say why instead of only
     // that it happened. These three states have completely different causes
     // and the bare message sent you looking in the wrong place every time.
-    const seen = { polls: 0, started: false, generating: false, chars: 0 };
+    const seen = { polls: 0, started: false, generating: false, everGenerating: false, chars: 0 };
 
     for (;;) {
       if (Date.now() > deadline) {
@@ -212,6 +212,7 @@ export function createRelay({ bridge, config }) {
       seen.polls += 1;
       seen.started ||= Boolean(state.started);
       seen.generating = Boolean(state.generating);
+      seen.everGenerating ||= Boolean(state.generating);
       seen.chars = Math.max(seen.chars, state.text?.length ?? 0);
 
       if (state.generating) {
@@ -242,7 +243,20 @@ export function createRelay({ bridge, config }) {
         continue;
       }
       quietSince ??= Date.now();
-      if (Date.now() - quietSince >= run.limits.quietMs) return state.text;
+      // Two clauses make a turn complete: the site is not generating, and the
+      // text has held still. Some sites have no busy affordance at all —
+      // verified on DeepSeek, which shows nothing whatsoever while streaming
+      // (sampled every 400ms across a 2,500-character reply). There the first
+      // clause is vacuously true and text-stability is carrying the decision
+      // alone, so a mid-stream pause longer than the window reads as a
+      // finished answer.
+      //
+      // Infer it rather than configure it: if this turn never once observed
+      // `generating`, that clause told us nothing, so demand a longer hold
+      // before trusting the text. Sites that do report generating are
+      // unaffected.
+      const quietMs = seen.everGenerating ? run.limits.quietMs : run.limits.quietMs * 3;
+      if (Date.now() - quietSince >= quietMs) return state.text;
     }
   }
 

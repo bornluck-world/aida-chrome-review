@@ -423,3 +423,18 @@ The source's conversation id is pinned from the same read, so the run continues 
 **Consequence:** the grabbed text is written into the composer before the run starts. It is about to be sent to another model, and a silent grab gives no chance to notice it picked up the wrong thing.
 
 The site travels as a **path segment** (`/relay/last/:site`), not a query parameter: the extension proxies panel calls through a strict `/^[a-zA-Z0-9/_-]*$/` allowlist that rejects `?site=`. Loosening that to gain a query string would be the wrong trade — it guards a proxy that forwards whatever it is handed.
+
+## D33
+### A completion rule with a vacuous clause, and how to notice
+
+**Chosen:** when a turn never once observes `generating`, the quiet window is tripled before its text is accepted.
+
+**Why:** "done" is two clauses — the site is not generating **and** the text has held still. **DeepSeek satisfies the first clause vacuously: it has no busy affordance at all.** Fingerprinted every button, `role="button"` and any stop/loading/streaming-ish class every 400ms across a 2,536-character streaming reply — 23 samples taken while the text was still growing — and diffed against idle. Nothing appears while it generates. The earlier note called this "unverified and suspected"; it is now confirmed.
+
+So on DeepSeek the rule silently degraded to text-stability alone, which is the clause that cannot tell a finished answer from a mid-stream pause longer than the window.
+
+**Rejected:** a per-site `quietMs`, and inventing a selector to stand in for a control that does not exist. The first adds configuration for something the run can observe; the second would report a signal that is not there.
+
+Inferring it is better than declaring it: a site that *usually* shows a stop control but fails to on one turn gets the longer window for that turn too, which is exactly when it is wanted. Sites that do report generating are unaffected — verified 543ms vs 1122ms to settle on identical input, both landing on the correct final text.
+
+**Consequence:** slower settle on any site with no busy signal, which is the intended trade. It does not make the rule sound — nothing observable from the page can, once the site declines to say whether it is working — it only stops the weaker half carrying the decision at full speed.

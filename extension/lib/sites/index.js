@@ -185,13 +185,17 @@ export const SITES = {
       // the value "false" excludes every one of them. Verified live — this is
       // the round filled button at the composer's right edge.
       send: 'div[role="button"].ds-button--primary.ds-button--filled, button[type="submit"]',
-      // UNVERIFIED, and suspected absent. Sampled repeatedly during a live
-      // generation and found no control matching "stop" by aria-label or by
-      // class. If DeepSeek really has none, `generating` is permanently false
-      // here and completion rests on the text-settled + non-empty clauses
-      // alone — which is the weaker half of the rule and can accept a
-      // mid-stream pause as a finished answer. Worth revisiting with a long
-      // reply and a finer sampling interval.
+      // CONFIRMED ABSENT, not merely unverified. Fingerprinted every button,
+      // role=button and any stop/loading/streaming-ish class every 400ms
+      // across a 2,536-character streaming reply (23 samples while the text
+      // was still growing) and diffed against idle: **nothing appears while
+      // DeepSeek generates**. There is no stop control and no busy marker.
+      //
+      // So `generating` is permanently false here and the settle rule's first
+      // clause is vacuous. That is handled in the relay rather than faked with
+      // a selector: a turn that never observes `generating` gets a longer
+      // quiet window, because text-stability is then the only signal it has.
+      // The selector is kept in case DeepSeek adds one.
       stop: 'div[role="button"][aria-label*="Stop" i], button[aria-label*="Stop" i]',
       // Was `.ds-markdown, [class*="ds-markdown"], [class*="markdown"]` — the
       // same union-of-nested-elements mistake as Gemini's ([D25]): a single
