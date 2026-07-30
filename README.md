@@ -441,12 +441,13 @@ Pause is a checkpoint, not OS process suspension:
 - Resume continues the held approval, buffered result, or DOM monitor;
 - Stop kills the current process tree, clears pending work, and unbinds the flow.
 
-**The execution mode can be changed while paused**, and Resume commits it — the
-select is editable only in that state, because nothing is in flight and the new
-mode applies cleanly from the next call. It is the natural move after pausing on
-a call that looked wrong: carry on, but approve each one. The config ceiling
-still applies, so this can tighten a run but never loosen it beyond
-`shellMode`/`webShellMode`.
+**The execution mode and the PowerShell window setting can both be changed while
+paused**, and Resume commits them — the two controls are editable only in that
+state, because nothing is in flight and the new values apply cleanly from the
+next call. Changing the mode is the natural move after pausing on a call that
+looked wrong: carry on, but approve each one. The config ceiling still applies,
+so this can tighten a run but never loosen it beyond `shellMode`/`webShellMode`.
+Windows already on screen belong to calls that already ran and are left alone.
 
 If the tab closes or moves to another conversation, Flow pauses with
 `conversation_unavailable`. Reopen the original conversation and click Resume.
@@ -549,13 +550,19 @@ for inspection and the directory is gitignored. Change `flowScriptDirectory`
 to use another location; relative paths resolve from the repository root.
 Denied calls never create a file.
 
-**The setup prompt tells the model this**, naming the configured directory and
-the three consequences that change what it may safely emit: multi-line scripts
-are fine (no `;` chaining, because it is a file and not a one-liner), the host
-runs `-NonInteractive` so `Read-Host` and `pause` can never return, and the file
-is per-call so nothing written there persists between calls. Left unsaid, models
-chain one-liners and occasionally wait for input that never arrives — which
-surfaces as a turn timeout rather than as an error.
+**That directory is also the working directory**, so a relative path in a
+model-authored command writes there rather than into the repository root
+([D44](SUMMARIZE.md#d44)). Files the model creates do persist between calls; only
+the per-call `.ps1` is regenerated.
+
+**The setup prompt tells the model all of this**, naming the configured
+directory and the consequences that change what it may safely emit: multi-line
+scripts are fine (no `;` chaining, because it is a file and not a one-liner),
+the host runs `-NonInteractive` so `Read-Host` and `pause` can never return, and
+the folder is its workspace — keep work there unless the user names another
+location, and use an absolute path when they do. Left unsaid, models chain
+one-liners, scatter output into the repository root, and occasionally wait for
+input that never arrives — which surfaces as a turn timeout rather than an error.
 
 Environment overrides: `AIDA_PORT`, `AIDA_SHELL_MODE`,
 `AIDA_VISIBLE_POWERSHELL`, `AIDA_FLOW_SCRIPT_DIRECTORY`, `AIDA_HOME`.

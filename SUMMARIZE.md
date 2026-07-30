@@ -32,6 +32,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D41](#d41) | Flow waits for the command to exit, not for the window to be closed | 2026-07-30 |
 | [D42](#d42) | The extension reloads on every Chrome start; a failed reload is fatal | 2026-07-31 |
 | [D43](#d43) | `config.json` is a committed project file at the repository root | 2026-07-31 |
+| [D44](#d44) | A Flow call runs *in* its script directory | 2026-07-31 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -786,3 +787,34 @@ test fixtures pass one inside their throwaway home. Without that, every agent
 test would have inherited the committed config — including whatever `shellMode`
 happened to be set — and the policy tests that pin the off-by-default behaviour
 would have quietly stopped testing it.
+
+## D44
+### A Flow call runs *in* its script directory
+
+**Chosen:** Flow jobs are created with `cwd` set to `flowScriptDirectory`, and
+the setup prompt tells the model that folder is its workspace — relative paths
+write there, absolute paths are for when the user names somewhere else.
+
+**Rejected:** leaving `cwd` at the agent's own working directory, which is the
+repository root.
+
+**Why:** the prompt claims the model has a workspace, and a claim in the prompt
+has to be true in the code. It was not. A model writing the most natural thing —
+`Set-Content out.txt`, `git clone`, a downloaded file — was dropping it into the
+checkout, mixed in with the source. Nothing failed, which is what made it worth
+fixing: the files simply appeared somewhere nobody was looking for them, and
+`aida-temp-script` was gitignored while the root was not.
+
+Setting `cwd` needs no new machinery. The directory already exists by the time
+the process spawns, because materializing the `.ps1` creates it first, and the
+page still cannot choose the path — `cwd` is derived from `flowScriptDirectory`
+exactly as the script path is ([D38](#d38)).
+
+**Consequence:** model-authored file writes are contained in one gitignored
+directory by default rather than scattered across the repository. That is a
+containment property, not just tidiness — it is the difference between a
+mistaken `Remove-Item *` hitting scratch files and hitting the checkout.
+
+Files the model creates **do** persist between calls; only the per-call `.ps1`
+is regenerated. An earlier draft of the prompt said the opposite, which would
+have made any multi-step task impossible to express.

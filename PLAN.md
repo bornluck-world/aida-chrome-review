@@ -245,11 +245,18 @@ executes with `PowerShell -File`. Files are retained and gitignored so the user
 can inspect exactly what ran. Job snapshots, Flow state/history, and successful
 `aida_result` payloads include the script path.
 
-The setup prompt (`flowSetupPrompt`) names that directory and states the three
+**That directory is also the job's working directory** ([D44](SUMMARIZE.md#d44)),
+so a relative path in a model-authored command writes there instead of into the
+repository root. The page still cannot choose `cwd`; it is derived from
+`flowScriptDirectory` like the script path is.
+
+The setup prompt (`flowSetupPrompt`) names that directory and states the
 constraints that follow from it — multi-line is fine, `-NonInteractive` forbids
-`Read-Host`, and the file does not persist between calls. This is protocol, not
-documentation: a model that assumes an inline one-liner writes `;`-chained
-commands, and one that assumes a terminal waits forever.
+`Read-Host`, and the folder is the model's workspace unless the user names
+another location. This is protocol, not documentation: a model that assumes an
+inline one-liner writes `;`-chained commands, one that assumes a terminal waits
+forever, and one that assumes the repository root scatters files across the
+checkout.
 
 The relay controls are deliberately **out-of-band from the peers themselves**: you cannot click Stop inside a chat UI that is mid-generation on AIDA's behalf, so the controls live here and in the panel/portal instead.
 
