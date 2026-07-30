@@ -897,6 +897,8 @@ function flowHistoryLabel(entry) {
     case 'protocol_error': return `Protocol rejected: ${entry.code}`;
     case 'call_rejected': return `Call rejected: ${entry.reason}`;
     case 'mode_changed': return `Execution mode ${entry.from} → ${entry.to}`;
+    case 'window_changed':
+      return `PowerShell window ${entry.to ? 'visible' : 'hidden'} from the next call`;
     case 'pause_requested': return 'Pause requested';
     case 'paused': return `Paused: ${entry.reason}`;
     case 'resumed': return 'Resumed';
@@ -964,12 +966,12 @@ function renderFlow(run) {
   // Editable while paused: nothing is in flight, so a new mode applies cleanly
   // from the next call. Resume is what commits it.
   el('flowMode').disabled = live && !paused;
-  el('flowVisiblePowerShell').disabled = live;
-  if (live && typeof run.visiblePowerShell === 'boolean') {
+  el('flowVisiblePowerShell').disabled = live && !paused;
+  // Only track the run's own values when they are not being edited, or the 1s
+  // poll would overwrite the choice out from under the user mid-change.
+  if (live && !paused && typeof run.visiblePowerShell === 'boolean') {
     el('flowVisiblePowerShell').checked = run.visiblePowerShell;
   }
-  // Only track the run's mode when it is not being edited, or the 1s poll
-  // would overwrite the selection out from under the user mid-change.
   if (live && !paused && run.mode) el('flowMode').value = run.mode;
   el('flowPause').disabled = !live ||
     ['paused', 'pausing', 'stopped', 'failed'].includes(run.state);
@@ -1158,11 +1160,16 @@ for (const [id, action] of [
 ]) {
   el(id)?.addEventListener('click', async () => {
     if (!flowRunId) return;
-    // Resume carries whatever mode the select is showing. While paused the
-    // select is editable, so this is how a mode change is committed — there is
-    // no separate Apply, because a mode changed but not resumed would be a
+    // Resume carries whatever the editable controls are showing. While paused
+    // both are editable, so this is how a change is committed — there is no
+    // separate Apply, because a setting changed but not resumed would be a
     // third state to explain.
-    const body = action === 'resume' ? { mode: el('flowMode').value } : {};
+    const body = action === 'resume'
+      ? {
+        mode: el('flowMode').value,
+        visiblePowerShell: el('flowVisiblePowerShell').checked,
+      }
+      : {};
     try {
       renderFlow(await flowApi(`/${flowRunId}/${action}`, 'POST', body));
     } catch (err) {
