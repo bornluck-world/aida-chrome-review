@@ -10,6 +10,12 @@
   }
 }
 
+/* The Vue root wraps the whole page. `display: contents` removes it from the
+   layout box tree so body's flex column still applies to .bar / .gate / main
+   directly — otherwise the header stops being flex:none and main stops filling
+   the viewport. */
+#app { display: contents; }
+
 /* balloon.css tooltips — same derivation as extension/ui.css, so the bubble
    inverts with the theme. Wins because balloon.min.css is linked first. */
 :root {
