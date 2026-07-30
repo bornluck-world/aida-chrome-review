@@ -588,6 +588,15 @@ let flowRunId = null;
 let flowTimer = null;
 let currentFlowRun = null;
 let flowDetected = null;
+/**
+ * Browsers a site can be pointed at, named for the CDP port their launcher
+ * owns. Kept here rather than fetched because they are a property of the
+ * launchers, not of what happens to be attached right now — you should be able
+ * to route a site at 19223c before starting that browser.
+ */
+const INSTANCE_CHOICES = ['19222c', '19223c'];
+/** Entries rendered last time, so the history only auto-scrolls when it grows. */
+let flowHistoryCount = 0;
 // Matches the initial `active` / `hidden` state in index.html — see the note
 // on the tab strip there.
 let activeView = 'flow';
@@ -666,6 +675,37 @@ function siteRow(site) {
     ? `READY · ${site.active ? 'current · ' : ''}${site.via}${site.instance ? `:${site.instance}` : ''}`
     : (site.reason ?? 'not ready');
 
+  // Which browser drives this site. Sits before Grant because it decides
+  // *where* the permission is needed — granting in the wrong browser is the
+  // failure this makes visible.
+  const where = document.createElement('select');
+  where.className = 'model-instance';
+  where.setAttribute('aria-label', `Browser that drives ${site.label}`);
+  where.setAttribute('data-balloon-pos', 'left');
+  // The launcher-owned names, plus whatever this site is actually set to, so a
+  // hand-edited config.json is shown rather than silently rewritten.
+  for (const name of [...new Set([...INSTANCE_CHOICES, site.instance].filter(Boolean))]) {
+    const opt = document.createElement('option');
+    opt.value = name;
+    opt.textContent = name;
+    opt.selected = name === site.instance;
+    where.append(opt);
+  }
+  where.disabled = site.via === 'cdp';
+  where.addEventListener('change', async () => {
+    where.disabled = true;
+    try {
+      const res = await relayApi(`/site/${site.id}/instance`, 'POST', { instance: where.value });
+      el('modelsMsg').textContent = res.persisted
+        ? `${site.label} now runs in ${res.instance}.`
+        : `${site.label} now runs in ${res.instance}, but config.json could not be written — it will revert on restart.`;
+    } catch (err) {
+      el('modelsMsg').textContent = `${site.label}: ${err.code ?? err.message}`;
+    }
+    where.disabled = false;
+    await refreshRelaySites();
+  });
+
   const btn = document.createElement('button');
   btn.className = 'secondary model-access';
   btn.textContent = site.granted ? 'Revoke' : 'Grant';
@@ -683,7 +723,7 @@ function siteRow(site) {
     await refreshRelaySites();
   });
 
-  row.append(dot, name, state, btn);
+  row.append(dot, name, state, where, btn);
   return row;
 }
 
@@ -1040,6 +1080,13 @@ function renderFlow(run) {
   }
 
   const history = el('flowHistory');
+  // Stick to the bottom only when something new was recorded — a turn starting
+  // or finishing. Scrolling on every render meant the 1s status poll yanked the
+  // view down once a second, so reading back through a long run was impossible:
+  // you scrolled up and were returned to the end before you could read a line.
+  const grew = (run?.history?.length ?? 0) > flowHistoryCount;
+  flowHistoryCount = run?.history?.length ?? 0;
+
   history.replaceChildren();
   if (!run?.history?.length) {
     const empty = document.createElement('div');
@@ -1059,7 +1106,7 @@ function renderFlow(run) {
     row.append(at, text);
     history.append(row);
   }
-  history.scrollTop = history.scrollHeight;
+  if (grew) history.scrollTop = history.scrollHeight;
 }
 
 async function refreshFlow() {
