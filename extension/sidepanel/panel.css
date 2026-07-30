@@ -535,7 +535,13 @@ body.panel {
 .relay-launcher textarea:focus,
 .relay-launcher select:focus,
 .relay-launcher input:focus { outline: 1px solid var(--accent); outline-offset: 0; }
-.relay-launcher-actions { display: flex; align-items: end; gap: 7px; }
+/*
+ * Wraps because the side panel is narrow and this row carries two selects, a
+ * number field and two buttons. Without it the second launch button is pushed
+ * off the edge at panel widths people actually use.
+ */
+.relay-launcher-actions { display: flex; align-items: end; gap: 7px; flex-wrap: wrap; }
+.relay-launcher-actions button { flex: none; }
 .relay-launcher-actions label {
   display: flex;
   flex: 1;

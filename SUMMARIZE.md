@@ -408,3 +408,18 @@ Grant-all issues **one** request with every missing origin rather than looping. 
 **Consequence:** permissions are still **not** granted at install. That is deliberate and unchanged — an install-time grant over seven signed-in chat sites is precisely the blast radius this project keeps optional. "Default grant" is the default *action*: Grant is the offered verb, and Grant all is one click away.
 
 A dismissed prompt resolves `false` rather than throwing, so the panel reports that explicitly — otherwise the only symptom is a row that quietly did not change.
+
+## D32
+### Picking up a conversation already in progress
+
+**Chosen:** *Grab last & start* beside *Start relay*. It reads the source's most recent reply, uses it as the opening message, and makes the **partner** the opener.
+
+**Why the partner opens:** the point is that the source has already spoken and the other peer should answer *that*. Keeping the source as opener would hand it its own last message and ask it to reply to itself. This is the one place where the launcher's usual "the run starts from the source" reading inverts, so the button says so and the hint repeats it after launch.
+
+The source's conversation id is pinned from the same read, so the run continues the thread the message came from instead of opening a fresh chat beside it. Verified live: grabbing Kimi's last reply and handing it to DeepSeek produced a direct answer to it, with both conversations pinned.
+
+**Why it reads through `webchat.poll`:** with a zeroed `{count, text}` baseline, the text comes out exactly as a relayed turn would extract it — honouring the site's `text` selector, so a Claude or Kimi reply arrives without its reasoning attached. A separate read path would be free to disagree with the relay about what the reply even is, which is the entire class of bug the `text` selectors exist to close ([D23](#d23)).
+
+**Consequence:** the grabbed text is written into the composer before the run starts. It is about to be sent to another model, and a silent grab gives no chance to notice it picked up the wrong thing.
+
+The site travels as a **path segment** (`/relay/last/:site`), not a query parameter: the extension proxies panel calls through a strict `/^[a-zA-Z0-9/_-]*$/` allowlist that rejects `?site=`. Loosening that to gain a query string would be the wrong trade — it guards a proxy that forwards whatever it is handed.

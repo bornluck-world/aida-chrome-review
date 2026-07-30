@@ -47,6 +47,50 @@ export function relayRoutes(ctx) {
    * schedule. This makes that risk checkable on demand instead of surfacing
    * as a stalled run.
    */
+  /**
+   * The last reply currently on a site's page, without sending anything.
+   *
+   * Lets a run be seeded from a conversation already in progress: you have
+   * been talking to one peer, and you want the other to pick that thread up.
+   * Typing the message back in by hand is both tedious and lossy.
+   *
+   * Read through the same `webchat.poll` the relay itself uses, with a zeroed
+   * baseline, so the text is extracted exactly as a relayed turn would be —
+   * a separate read path would be free to disagree with the relay about what
+   * the reply even is, which is the whole class of bug `text` selectors exist
+   * to close ([D23](../../../SUMMARIZE.md#d23)).
+   */
+  //
+  // The site is a **path segment, not a query parameter**, because the
+  // extension proxies the panel's calls through a strict `/^[a-zA-Z0-9/_-]*$/`
+  // path allowlist — `?site=` is rejected by it. Loosening that allowlist to
+  // gain a query string would be the wrong trade: it guards a proxy that
+  // forwards whatever it is handed to the agent.
+  router.get('/relay/last/:site', async (req, res) => {
+    if (!guard(req, res)) return;
+
+    const site = req.params.site;
+    if (!site) return res.status(400).json({ error: 'invalid_request', detail: 'site is required' });
+
+    try {
+      const state = await ctx.relayTransport.call(
+        'webchat.poll',
+        { site, before: { count: 0, text: '' } },
+        { timeoutMs: 20_000 },
+      );
+      res.json({
+        site,
+        text: state.text ?? '',
+        // Pass the id back so the caller can pin the run to this conversation
+        // rather than starting the peer off in a fresh one.
+        conversationId: state.conversationId ?? null,
+        generating: Boolean(state.generating),
+      });
+    } catch (err) {
+      res.status(503).json({ error: err.code ?? 'browser_unavailable', detail: err.message });
+    }
+  });
+
   router.get('/relay/sites', async (req, res) => {
     if (!guard(req, res)) return;
 

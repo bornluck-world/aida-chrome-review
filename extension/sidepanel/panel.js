@@ -742,7 +742,12 @@ function renderRelayLauncher() {
   partner.disabled = runActive || !opener || peers.length === 0;
   el('relayInput').disabled = runActive;
   el('relayTurns').disabled = runActive;
-  start.disabled = runActive || !opener || peers.length === 0;
+  const cannotLaunch = runActive || !opener || peers.length === 0;
+  start.disabled = cannotLaunch;
+  // Grab-and-start has the same preconditions; it just sources the message
+  // differently, so it must not stay clickable when Start is not.
+  const grab = el('relayGrabStart');
+  if (grab) grab.disabled = cannotLaunch;
 }
 
 el('relaySourceSelect')?.addEventListener('change', (event) => {
@@ -956,26 +961,103 @@ el('relayLauncher')?.addEventListener('submit', async (event) => {
     return;
   }
 
-  const start = el('relayStart');
-  start.disabled = true;
+  await launchRelay({
+    peers: [opener.id, partner],
+    opener: opener.id,
+    goal,
+    maxTurns,
+    button: el('relayStart'),
+    note: `Sent to ${opener.label ?? opener.id}; relaying with ${partner}.`,
+  });
+});
+
+/** Shared by both launch buttons so they cannot drift apart. */
+async function launchRelay({ peers, opener, goal, maxTurns, button, note, conversations }) {
+  button.disabled = true;
   try {
     const run = await relayApi('', 'POST', {
-      peers: [opener.id, partner],
-      opener: opener.id,
+      peers,
+      opener,
       goal,
       limits: { maxTurns },
+      ...(conversations ? { conversations } : {}),
     });
     relayRunId = run.id;
     currentRelayRun = run;
     el('relayInput').value = '';
     el('relayTurnCount').textContent = '0';
-    el('relayHint').textContent = `Sent to ${opener.label ?? opener.id}; relaying with ${partner}.`;
+    el('relayHint').textContent = note;
     renderRelayRun(run);
   } catch (err) {
     el('relayHint').textContent = `Could not start relay: ${err.code ?? err.message}`;
   } finally {
-    start.disabled = false;
+    button.disabled = false;
   }
+}
+
+/**
+ * Take the source's last reply and hand it to the partner.
+ *
+ * The opener is the **partner**, not the source — the whole point is that the
+ * source has already spoken and the other peer should answer *that*. Starting
+ * from the source instead would ask it to reply to itself.
+ *
+ * The source's conversation is pinned too, so the run continues the thread the
+ * message came from rather than opening a fresh chat beside it.
+ */
+el('relayGrabStart')?.addEventListener('click', async () => {
+  const source = currentRelaySite();
+  const partner = el('relayPartner').value;
+  const maxTurns = Number(el('relayTurns').value);
+
+  if (!source || !partner) {
+    el('relayHint').textContent = 'Open a granted web-chat tab, then refresh relay status.';
+    return;
+  }
+  if (!Number.isInteger(maxTurns) || maxTurns < 0 || maxTurns > MAX_RELAY_TURNS) {
+    el('relayHint').textContent = `Turn limit must be 0 (unlimited) or an integer from 1 to ${MAX_RELAY_TURNS}.`;
+    return;
+  }
+
+  const button = el('relayGrabStart');
+  button.disabled = true;
+  el('relayHint').textContent = `Reading the last reply from ${source.label ?? source.id}...`;
+
+  let last;
+  try {
+    last = await relayApi(`/last/${encodeURIComponent(source.id)}`);
+  } catch (err) {
+    el('relayHint').textContent = `Could not read ${source.label ?? source.id}: ${err.code ?? err.message}`;
+    button.disabled = false;
+    return;
+  }
+
+  const goal = (last.text ?? '').trim();
+  if (!goal) {
+    // An empty read is the normal state of a fresh tab, not a failure.
+    el('relayHint').textContent = `${source.label ?? source.id} has no reply to grab yet — send it something first.`;
+    button.disabled = false;
+    return;
+  }
+  if (last.generating) {
+    el('relayHint').textContent = `${source.label ?? source.id} is still generating — wait for it to finish.`;
+    button.disabled = false;
+    return;
+  }
+
+  // Show what was grabbed. It is about to be sent to another model, and a
+  // silent grab gives no chance to notice it picked up the wrong thing.
+  el('relayInput').value = goal;
+
+  await launchRelay({
+    peers: [source.id, partner],
+    opener: partner,
+    goal,
+    maxTurns,
+    button,
+    conversations: last.conversationId ? { [source.id]: last.conversationId } : undefined,
+    note: `Grabbed ${goal.length} chars from ${source.label ?? source.id}; ${partner} replies first.`,
+  });
 });
 
 for (const [id, path] of [
