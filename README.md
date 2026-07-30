@@ -19,7 +19,13 @@ A local Node/Express **agent** holds the provider keys and (later) runs PowerShe
 | ✅ **ChatGPT Flow** | ChatGPT Web emits strict `aida_call` JSON → AIDA runs PowerShell → returns `aida_result` |
 | ⏳ **Delegation, orchestration** | Phases 5–6, blocked on the `codex` / `claude` CLIs |
 
-Verification on 2026-07-30 has 129 tests total and 127 passing. The two remaining timeouts are the pre-existing PowerShell manual-kill and command-timeout cases in `exec.test.js`; output-cap termination now passes. Flow protocol, conversation-ID gating, focus restoration, UI wiring, policy, paused approvals, result buffering, and conversation-loss coverage passes.
+Verification on 2026-07-30 has 130 tests total and 128 passing. The two remaining timeouts are the pre-existing PowerShell manual-kill and command-timeout cases in `exec.test.js`; output-cap termination now passes. Flow protocol, rendered-code parsing, conversation-ID gating, focus restoration, UI wiring, policy, paused approvals, result buffering, and conversation-loss coverage passes.
+
+Flow is also verified live against signed-in ChatGPT: the conversation emitted
+`live-focus-20260730b`, AIDA ran
+`Write-Output AIDA_FLOW_LIVE_OK; Get-Date -Format o` with exit 0, brought the
+hidden conversation back to the foreground, and injected the exact result into
+that same conversation.
 
 Handover notes, including the environment setup that is easy to get wrong, are in [PLAN.md §15](PLAN.md) and the trap list in §16.
 
@@ -436,9 +442,9 @@ steal focus.
 npm test
 ```
 
-> **Current result (2026-07-30):** 129 total, 127 passing. The two failures
+> **Current result (2026-07-30):** 130 total, 128 passing. The two failures
 > are the pre-existing `exec.test.js` manual-kill and command-timeout cases.
-> Flow's protocol, conversation-ID gating, focus restoration, UI wiring, policy clamp, paused approvals, result buffering, and conversation-loss tests pass.
+> Flow's protocol, rendered-code parsing, conversation-ID gating, focus restoration, UI wiring, policy clamp, paused approvals, result buffering, and conversation-loss tests pass.
 
 Covers the security boundary specifically: unauthenticated requests, wrong tokens, web-page origins, unpaired extensions, code reuse, expired pairing windows, every shell policy mode, MCP per-peer scoping, and relay transport routing.
 

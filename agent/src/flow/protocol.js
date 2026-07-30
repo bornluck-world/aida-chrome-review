@@ -19,14 +19,29 @@ export class FlowProtocolError extends Error {
 export function parseAidaCall(text) {
   if (typeof text !== 'string') return null;
   const matches = [...text.matchAll(CALL_FENCE)];
-  if (!matches.length) return null;
-  if (matches.length !== 1) {
+  if (matches.length > 1) {
     throw new FlowProtocolError('multiple_calls', 'One assistant message may contain only one aida_call block.');
+  }
+
+  // ChatGPT's rendered markdown DOM does not retain the literal backticks.
+  // A fenced block arrives through innerText as:
+  //
+  //   aida_call
+  //   {"id":"...", ...}
+  //
+  // Keep this shape just as strict as the source-markdown form: the language
+  // label must be first, optional UI text may only be "Copy code", and the
+  // remainder must parse as exactly one JSON object.
+  let raw = matches[0]?.[1] ?? null;
+  if (raw === null) {
+    const rendered = text.trim().match(/^aida_call\s*\r?\n(?:Copy code\s*\r?\n)?([\s\S]+)$/i);
+    if (!rendered) return null;
+    raw = rendered[1];
   }
 
   let payload;
   try {
-    payload = JSON.parse(matches[0][1]);
+    payload = JSON.parse(raw);
   } catch {
     throw new FlowProtocolError('invalid_call_json', 'The aida_call payload must be valid JSON.');
   }

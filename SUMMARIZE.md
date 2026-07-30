@@ -558,3 +558,11 @@ current process tree, clears queued state, and unbinds the flow.
 restart does not erase the flow. Closing the ChatGPT tab or changing
 conversations pauses with `conversation_unavailable`; Resume requires the
 original conversation to be active again.
+
+**Live result:** ChatGPT strips literal Markdown backticks from rendered DOM
+text. Its code block reached AIDA as `aida_call\n{...}`, so the source-Markdown
+parser initially ignored it. The parser now accepts that one strict rendered
+shape as well. A repeated live run executed
+`Write-Output AIDA_FLOW_LIVE_OK; Get-Date -Format o` with exit 0 while the
+conversation was hidden, restored that tab to visible, and injected an
+`AIDA_RESULT` containing the marker into the same `/c/<id>` conversation.

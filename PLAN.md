@@ -20,8 +20,8 @@ Last verified: **2026-07-29**, live against two signed-in Chrome instances.
 | Phase 5 (delegation) | ⛔ blocked — no `codex` CLI installed |
 | Phase 6 (orchestration) | ⛔ blocked — Desktop-vs-Claude-Code decision (§10.1) |
 | Phase 7 / D4 relay | 🟡 works end to end; D1 and D3 blocked on no `claude` CLI |
-| ChatGPT → PowerShell Flow | 🟡 implemented with automated coverage; live browser verification remains |
-| Tests | verified 2026-07-30: 129 total, 127 passing; the pre-existing manual-kill and command-timeout PowerShell cases time out. Flow protocol, conversation-ID gating, focus restoration, UI wiring, policy, paused approvals, result buffering, and conversation-loss tests pass. |
+| ChatGPT → PowerShell Flow | ✅ verified live: rendered call → PowerShell exit 0 → focus restored → result in same conversation |
+| Tests | verified 2026-07-30: 130 total, 128 passing; the pre-existing manual-kill and command-timeout PowerShell cases time out. Flow protocol, rendered-code parsing, conversation-ID gating, focus restoration, UI wiring, policy, paused approvals, result buffering, and conversation-loss tests pass. |
 
 **What works right now**, verified live rather than inferred:
 
@@ -870,11 +870,11 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 
 *Remaining, in the order worth doing*
 
-1. **Verify Flow live in signed-in ChatGPT.** Exercise approve, auto, pause during a long command, tab-close/reopen, focus restoration before result input, and result injection into the same `/c/<id>` conversation.
+1. **Live-test the remaining Flow controls.** Auto execution, conversation pinning, focus restoration, and result injection pass. Approve, pause during a long command, and tab-close/reopen remain to exercise manually.
 2. **Fix the two remaining `exec.test.js` failures.** Manual kill and command timeout still hit the suite timeout while terminating their PowerShell process tree.
 3. **Add coverage for what live relay runs caught.** Each of these was a real failure with no test: a turn settling on empty text; a broadcast reaching two browsers; `instance_required` when several are attached; conversation id pinned and reused across turns.
-4. **Sign ChatGPT in and re-run the full two-browser relay.** Signed out, it stalls permanently once its quota is spent.
-5. **Verify ChatGPT signed in** — `stop` selector, and whether `/c/<id>` resume works.
+4. **Re-run the full two-browser relay with signed-in ChatGPT.**
+5. **Verify ChatGPT's signed-in `stop` selector.** `/c/<id>` binding is now verified by Flow.
 6. **Verify or delete DeepSeek.** Only a live turn tells you an adapter is right.
 7. **D3** `ask_chatgpt` MCP tool — adapters exist; blocked on the `claude` CLI.
 8. **D1** marker protocol + tolerant parser — blocked on the `claude` CLI.
