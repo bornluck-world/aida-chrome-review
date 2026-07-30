@@ -587,6 +587,7 @@ let relaySites = [];
 let flowRunId = null;
 let flowTimer = null;
 let currentFlowRun = null;
+let flowDetected = null;
 let activeView = 'relay';
 let currentRelayRun = null;
 let selectedRelaySource = null;
@@ -881,7 +882,9 @@ function flowHistoryLabel(entry) {
         : entry.scriptCreated
           ? `PowerShell started · ${entry.scriptPath}`
           : 'PowerShell script failed to save';
-    case 'job_finished': return `PowerShell exited ${entry.exitCode ?? 'without a code'}`;
+    case 'job_finished':
+      return `PowerShell exited ${entry.exitCode ?? 'without a code'}${
+        entry.windowOpen ? ' · window left open' : ''}`;
     case 'result_sent': return `Result returned to ChatGPT (${entry.status})`;
     case 'assistant_message': return 'ChatGPT replied without a PowerShell call';
     case 'protocol_error': return `Protocol rejected: ${entry.code}`;
@@ -893,6 +896,51 @@ function flowHistoryLabel(entry) {
     case 'failed': return `Failed: ${entry.code}`;
     default: return entry.type;
   }
+}
+
+/**
+ * Show what the last Refresh found.
+ *
+ * Its own row on purpose. `flowBinding` and `flowNote` are both rewritten by
+ * the 1s status poll, so a result written into either one vanishes within a
+ * second of appearing — which reads as the button not working.
+ */
+function renderFlowDetected() {
+  const row = el('flowDetected');
+  if (!row) return;
+  if (!flowDetected) {
+    row.hidden = true;
+    row.textContent = '';
+    return;
+  }
+
+  row.hidden = false;
+  row.className = 'flow-detected';
+
+  if (flowDetected.error) {
+    row.classList.add('bad');
+    row.textContent = `Active tab: ${flowDetected.error}`;
+    return;
+  }
+  if (!flowDetected.conversationId) {
+    row.classList.add('warn');
+    row.textContent =
+      'Active tab is ChatGPT but has no conversation ID — open a chat rather than the home page.';
+    return;
+  }
+
+  // Once a run is bound, the interesting question stops being "what is on the
+  // tab" and becomes "is it still the one Flow is driving" — which is exactly
+  // what a conversation_changed pause leaves you needing to know.
+  const bound = currentFlowRun && !currentFlowRun.endedAt ? currentFlowRun.conversationId : null;
+  if (bound && bound !== flowDetected.conversationId) {
+    row.classList.add('warn');
+    row.textContent = `Active tab ${flowDetected.conversationId} — not the bound conversation (${bound}).`;
+    return;
+  }
+  row.textContent = bound
+    ? `Active tab ${flowDetected.conversationId} — matches the bound conversation.`
+    : `Active tab ${flowDetected.conversationId}`;
 }
 
 function renderFlow(run) {
@@ -917,6 +965,7 @@ function renderFlow(run) {
   el('flowBinding').textContent = run
     ? `${run.instance ?? 'default'} · ${run.conversationId ?? 'conversation pending'}`
     : 'No conversation bound';
+  renderFlowDetected();
 
   if (run?.scriptDirectory) {
     el('flowScriptDirectory').textContent = `Scripts: ${run.scriptDirectory}`;
@@ -965,7 +1014,8 @@ function renderFlow(run) {
   } else if (run?.state === 'pausing') {
     note.textContent = 'Pausing after the current PowerShell process exits.';
   } else if (run?.state === 'running' && run.awaitingWindowClose) {
-    note.textContent = 'PowerShell finished. Press Enter in its window to close it and continue.';
+    note.textContent =
+      'PowerShell finished; its window is waiting for you to close it. Flow has already moved on.';
   } else if (run) {
     note.textContent = 'Monitoring the bound ChatGPT conversation for aida_call blocks.';
   } else {
@@ -1051,6 +1101,24 @@ function stopFlowPolling() {
 }
 
 el('flowMode')?.addEventListener('change', updateFlowAutoWarning);
+
+el('flowRefresh')?.addEventListener('click', async () => {
+  const button = el('flowRefresh');
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = 'Reading…';
+  try {
+    flowDetected = await flowApi('/conversation', 'POST', { instance: localInstance });
+  } catch (err) {
+    // Every failure here names something the user can act on — wrong tab, no
+    // permission, no browser attached — so it is shown rather than collapsed.
+    flowDetected = { error: err.message };
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+    renderFlowDetected();
+  }
+});
 
 el('flowStart')?.addEventListener('click', async () => {
   const button = el('flowStart');

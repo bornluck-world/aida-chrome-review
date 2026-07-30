@@ -28,6 +28,8 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D35](#d35) | Startup is resumable and model tabs open only on demand | 2026-07-30 |
 | [D38](#d38) | Chat replaces provider chat with a checkpointed ChatGPT → PowerShell Flow | 2026-07-30 |
 | [D39](#d39) | Runtime state lives in the repository-local `.aida` directory | 2026-07-30 |
+| [D40](#d40) | A pause outranks every progress state, enforced in `transition()` | 2026-07-30 |
+| [D41](#d41) | Flow waits for the command to exit, not for the window to be closed | 2026-07-30 |
 
 ---
 
@@ -632,3 +634,77 @@ call id plus timestamp and job UUID.
 with Windows PowerShell 5.1 as well as modern PowerShell. The exact approved
 command remains the audit/policy input; only its execution transport changes
 from `-Command`/`-EncodedCommand` to `-File`.
+
+## D40
+### A pause outranks every progress state, enforced in `transition()`
+
+**Chosen:** `transition()` refuses to move a run out of `PAUSING`/`PAUSED`
+unless the caller passes `force` — which only `resume()` does. Terminal states
+still cross freely, because a stopped run outranks a paused one.
+
+**Rejected:** guarding each call site individually, which is what the code did.
+
+**Why:** `transition()` guarded only `TERMINAL`, so a run the user had just
+paused was dragged straight back out by the next `transition(CALL_DETECTED)`.
+The pause was destroyed, the guard two lines below it (`if (run.state ===
+PAUSED) return`) could therefore never fire, and the loop ran on — spawning a
+PowerShell window per call. Reported exactly that way: *"the powershell pause
+will not pause the flow, it will keep respawn."*
+
+Exactly one call site had been hand-guarded against this
+(`if (run.state !== PAUSING && run.state !== PAUSED) transition(RUNNING)`), which
+is the tell: the hazard was known, and every other call site had to remember it
+independently. An invariant that each caller must re-implement is one that will
+be missed, so it belongs in the function that owns the state.
+
+**The window is not small.** The loop checks for a pause at the top of the
+iteration and then spends seconds awaiting a poll and a quiet window. A pause
+arriving in that gap — the normal case, since the user clicks Pause while
+watching a turn — landed after the only check that existed.
+
+**Consequence:** a call accepted just as the pause lands is held on
+`run.pendingCall` and replayed by `resume()`, rather than dropped. Dropping it
+would stall the run: ChatGPT has already spoken and will not repeat itself, so
+the flow would sit in `WAITING_CHATGPT` forever waiting for a message that had
+already been consumed.
+
+This is the same class of bug as [D20](#d20) in the relay — control state
+correct only because every caller remembers a flag — and the same fix shape:
+make the structure enforce it.
+
+## D41
+### Flow waits for the command to exit, not for the window to be closed
+
+**Chosen:** `jobs.awaitCommandExit(job)` resolves on the runner's
+`awaiting_close` event — the command's own exit — and Flow chains off that.
+The visible console stays on the desktop at its "press Enter to close" prompt
+until the user dismisses it, and the next step runs meanwhile.
+
+**Rejected:** `awaitExit`, which resolves only when the console window closes.
+Flow used it, so every step of a chain needed a human keypress before ChatGPT
+was told anything. Ten steps, ten keypresses — and the pause was invisible in
+the UI, which reported the run as simply `running`.
+
+**Why the two are separable:** everything needed for the result is already
+known at `awaiting_close`. The runner writes the inner PowerShell's exit code
+to a file and drains the output file before emitting it, so the exit code and
+the complete output are both final. Nothing is gained by waiting for the
+keypress except the keypress.
+
+The close prompt itself stays, and it is still the right default for
+[`/exec`](#d38), MCP, and provider tools: those have a caller holding a request
+open, and the window is where the user reads the result. Flow is the case with
+no such caller — its "caller" is a chat conversation that is perfectly happy to
+be told later.
+
+**Consequence:** finished windows accumulate on the desktop during a long
+chain, which is the accepted trade and what makes the chain unattended.
+`commandExitCode` is tracked separately from `exitCode` because the latter is
+still `null` while a window sits open — reading it would have reported every
+successful visible command as an `error`. The Flow history marks these entries
+`window left open`.
+
+**Verified live**, not only against the fake: a real visible job resolved in
+5.0s with no key pressed, reporting exit 0 and `AIDA_WINDOW_TEST_OK`, with
+`awaitingWindowClose` true and the job still `running` — and `awaitExit` did not
+resolve during the window that followed, which is precisely what used to block.

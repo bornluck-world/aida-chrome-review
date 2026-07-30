@@ -27,6 +27,8 @@ const DEFAULTS = {
 };
 
 const TERMINAL = new Set([FLOW_STATE.STOPPED, FLOW_STATE.FAILED]);
+/** States that mean "the user has asked this run to stop advancing". */
+const PAUSE_HOLDS = new Set([FLOW_STATE.PAUSING, FLOW_STATE.PAUSED]);
 const CONVERSATION_ERRORS = new Set([
   'tab_closed',
   'no_tab',
@@ -64,6 +66,7 @@ export function createFlow({ transport, jobs, config }) {
       currentScriptCreated: Boolean(currentJob?.scriptCreated),
       awaitingWindowClose: Boolean(currentJob?.awaitingWindowClose),
       pendingResult: Boolean(run.pendingResult),
+      pendingCall: Boolean(run.pendingCall),
       lastResult: run.lastResult,
       pauseReason: run.pauseReason,
       error: run.error,
@@ -77,11 +80,29 @@ export function createFlow({ transport, jobs, config }) {
     run.events.emit('event', event);
   }
 
-  function transition(run, state, extra = {}) {
+  /**
+   * Move the run to a new state.
+   *
+   * A pause outranks every progress state, and that is the whole point of the
+   * `force` flag. Previously this guarded only TERMINAL, so a run the user had
+   * just paused was silently dragged back out of PAUSED by the next
+   * `transition(CALL_DETECTED)` — the pause was lost, the guard two lines
+   * later (`if (run.state === PAUSED) return`) could never fire, and the loop
+   * ran on spawning a PowerShell window per call. Exactly one call site had
+   * been hand-guarded against this; the rest had not, which is why it needs to
+   * live here rather than at each caller.
+   *
+   * Only pause, resume, and the terminal states may cross a pause: pause to
+   * deepen it, resume to leave it deliberately, stop/fail because a dead run
+   * outranks a paused one.
+   */
+  function transition(run, state, { force = false } = {}) {
     if (TERMINAL.has(run.state)) return;
+    if (!force && PAUSE_HOLDS.has(run.state) && !PAUSE_HOLDS.has(state) && !TERMINAL.has(state)) {
+      return;
+    }
     run.state = state;
-    Object.assign(run, extra);
-    emit(run, { type: 'state', state, ...extra });
+    emit(run, { type: 'state', state });
   }
 
   function record(run, entry) {
@@ -149,6 +170,7 @@ export function createFlow({ transport, jobs, config }) {
       currentCall: null,
       currentJobId: null,
       pendingResult: null,
+      pendingCall: null,
       lastResult: null,
       pauseReason: null,
       error: null,
@@ -194,6 +216,33 @@ export function createFlow({ transport, jobs, config }) {
     });
     loop(run).catch((err) => fail(run, err));
     return run;
+  }
+
+  /**
+   * Report the ChatGPT conversation on the active tab without binding a run.
+   *
+   * `requireConversation` is deliberately **false** here. "This tab has no
+   * conversation id" is the answer the caller is asking for, and start()
+   * already refuses that case with its own message — so raising it as an error
+   * again would leave the check able to confirm only what would have worked
+   * anyway. The useful answer is the negative one.
+   *
+   * Read-only: it probes the page and reads the tab URL, exactly as start()
+   * does, but creates no run and changes nothing.
+   */
+  async function detectConversation({ instance = null } = {}) {
+    const bound = await transport.call(
+      'webchat.bind',
+      { site: 'chatgpt', requireConversation: false },
+      { timeoutMs: 20_000, instance: instance || undefined },
+    );
+    return {
+      site: bound.site ?? 'chatgpt',
+      tabId: bound.tabId ?? null,
+      conversationId: bound.conversationId ?? null,
+      instance: instance || null,
+      at: Date.now(),
+    };
   }
 
   function fail(run, err) {
@@ -278,10 +327,14 @@ export function createFlow({ transport, jobs, config }) {
         scriptPath: job.scriptCreated ? job.scriptPath : null,
       };
     }
+    // `commandExitCode` rather than `exitCode`: on a visible job the latter is
+    // still null while the console sits at its close prompt, and reporting a
+    // null code would turn every successful visible command into an "error".
+    const exitCode = job.commandExitCode ?? job.exitCode;
     return {
       callId: run.currentCall.id,
-      status: job.exitCode === 0 ? 'ok' : 'error',
-      exitCode: job.exitCode,
+      status: exitCode === 0 ? 'ok' : 'error',
+      exitCode,
       output,
       truncated: Boolean(job.truncated),
       killed: Boolean(job.killed),
@@ -304,8 +357,30 @@ export function createFlow({ transport, jobs, config }) {
     run.currentCall = call;
     transition(run, FLOW_STATE.CALL_DETECTED);
     record(run, { type: 'call', callId: call.id, command: call.command, purpose: call.purpose });
+    return runCurrentCall(run);
+  }
 
-    if (run.state === FLOW_STATE.PAUSED) return;
+  /**
+   * Execute the accepted call, unless the run is paused.
+   *
+   * Split from executeCall so a pause here can be *resumed* rather than
+   * dropped. The call is already in `seenCallIds`, so replaying it through
+   * executeCall would bounce off the duplicate check and answer ChatGPT with
+   * `duplicate_call_id` — and simply returning would leave the run waiting for
+   * a message ChatGPT has already sent and will not repeat.
+   */
+  async function runCurrentCall(run) {
+    const call = run.currentCall;
+    if (!call || TERMINAL.has(run.state)) return;
+
+    // PAUSING counts, not just PAUSED. "Finish the turn in flight, start
+    // nothing new" is the whole contract, and there is no turn in flight yet.
+    if (PAUSE_HOLDS.has(run.state)) {
+      run.pendingCall = call;
+      return;
+    }
+    run.pendingCall = null;
+
     const job = jobs.create({
       command: call.command,
       origin: 'web',
@@ -344,7 +419,11 @@ export function createFlow({ transport, jobs, config }) {
       scriptPath: job.scriptPath,
       scriptCreated: job.scriptCreated,
     });
-    await jobs.awaitExit(job);
+    // The command, not the window. A visible console stays on the desktop at
+    // its "press Enter to close" prompt for as long as the user wants to read
+    // it, and waiting for that keypress would put a human in the middle of
+    // every step of a chain that is meant to run on its own.
+    await jobs.awaitCommandExit(job);
     if (TERMINAL.has(run.state)) return;
 
     run.pendingResult = resultFor(run, job);
@@ -352,8 +431,9 @@ export function createFlow({ transport, jobs, config }) {
       type: 'job_finished',
       jobId: job.id,
       callId: call.id,
-      exitCode: job.exitCode,
+      exitCode: job.commandExitCode ?? job.exitCode,
       killed: job.killed,
+      windowOpen: Boolean(job.awaitingWindowClose),
     });
     if (run.state === FLOW_STATE.PAUSING || run.state === FLOW_STATE.PAUSED) {
       transition(run, FLOW_STATE.PAUSED);
@@ -393,6 +473,12 @@ export function createFlow({ transport, jobs, config }) {
       }
       if (run.pendingResult) {
         await deliverResult(run);
+        continue;
+      }
+      // A call accepted just as the user paused. Run it now rather than going
+      // back to polling: ChatGPT has already spoken and will not say it again.
+      if (run.pendingCall) {
+        await runCurrentCall(run);
         continue;
       }
 
@@ -441,6 +527,10 @@ export function createFlow({ transport, jobs, config }) {
       const quietRequired = run.candidateEverGenerating ? limits.quietMs : limits.quietMs * 3;
       if (Date.now() - run.quietSince < quietRequired) continue;
 
+      // Re-checked here because the poll and the quiet window are seconds of
+      // awaiting during which a pause can land. The check at the top of the
+      // iteration is too early to see it, and this is the last point before
+      // the run would commit to executing something.
       run.baseline = state.before ?? {
         count: run.baseline?.count ?? 0,
         text: state.text,
@@ -499,14 +589,18 @@ export function createFlow({ transport, jobs, config }) {
     }
 
     run.pauseReason = null;
+    // `force`: leaving a pause is the one move that is allowed to cross it,
+    // and it is deliberate because the user asked for it.
     const job = run.currentJobId ? jobs.get(run.currentJobId) : null;
     if (job?.state === JOB_STATE.AWAITING_APPROVAL) {
       jobs.resumeApproval(job.id);
-      transition(run, FLOW_STATE.AWAITING_APPROVAL);
+      transition(run, FLOW_STATE.AWAITING_APPROVAL, { force: true });
     } else if (run.pendingResult) {
-      transition(run, FLOW_STATE.SENDING_RESULT);
+      transition(run, FLOW_STATE.SENDING_RESULT, { force: true });
+    } else if (run.pendingCall) {
+      transition(run, FLOW_STATE.CALL_DETECTED, { force: true });
     } else {
-      transition(run, FLOW_STATE.WAITING_CHATGPT);
+      transition(run, FLOW_STATE.WAITING_CHATGPT, { force: true });
     }
     record(run, { type: 'resumed' });
     return run;
@@ -518,6 +612,7 @@ export function createFlow({ transport, jobs, config }) {
     if (TERMINAL.has(run.state)) return run;
     if (run.currentJobId) jobs.kill(run.currentJobId);
     run.pendingResult = null;
+    run.pendingCall = null;
     run.currentCall = null;
     run.currentJobId = null;
     run.pauseReason = null;
@@ -529,6 +624,7 @@ export function createFlow({ transport, jobs, config }) {
 
   return {
     start,
+    detectConversation,
     pause,
     resume,
     stop,

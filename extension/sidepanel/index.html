@@ -174,7 +174,21 @@
           <span class="flow-caption" id="flowBinding">No conversation bound</span>
         </div>
         <span class="flow-state" id="flowState">idle</span>
+        <!--
+          Reads the conversation ID off the active tab without binding a run.
+          Start refuses a tab that has no /c/<id>, and that refusal used to be
+          the only way to discover it — so checking cost you a failed start
+          every time.
+        -->
+        <button
+          type="button"
+          class="icon-button"
+          id="flowRefresh"
+          title="Detect the ChatGPT conversation ID on the active tab"
+        >Refresh</button>
       </div>
+
+      <div class="flow-detected" id="flowDetected" hidden></div>
 
       <div class="flow-policy">
         <label for="flowMode">Execution mode</label>
@@ -186,7 +200,7 @@
         <label for="flowVisiblePowerShell">PowerShell window</label>
         <label class="flow-window-toggle">
           <input type="checkbox" id="flowVisiblePowerShell">
-          <span>Visible; pause at close prompt</span>
+          <span>Visible; window stays open, Flow continues</span>
         </label>
         <div class="flow-script-directory" id="flowScriptDirectory">
           Scripts: ./aida-temp-script
@@ -206,8 +220,8 @@
       <div class="flow-note" id="flowNote">
         Open a signed-in ChatGPT conversation with a conversation ID, make it
         the active tab, then Start. Pause lets a running command finish but
-        holds its result until Resume. A visible PowerShell window waits for
-        Enter after each command before its result returns to ChatGPT.
+        holds its result until Resume. A visible PowerShell window stays on the
+        desktop until you close it — it does not hold up the next step.
       </div>
 
       <section class="flow-current" id="flowCurrent" hidden>

@@ -27,6 +27,31 @@ export function flowRoutes(ctx) {
     }
   });
 
+  /**
+   * Detect the conversation on the active ChatGPT tab, without starting a run.
+   *
+   * POST rather than GET because it carries `instance`, and the extension
+   * proxies panel calls through a strict `/^[a-zA-Z0-9/_-]*$/` path allowlist
+   * that rejects `?instance=`. Loosening that guard to gain a query string
+   * would be the wrong trade — it fronts a proxy that forwards what it is
+   * handed. Registered above `/flow/:id` so the literal segment cannot be read
+   * as a run id if that route ever gains a POST.
+   */
+  router.post('/flow/conversation', async (req, res) => {
+    const instance = typeof req.body?.instance === 'string'
+      ? req.body.instance.trim().slice(0, 64)
+      : null;
+    try {
+      res.json(await ctx.flow.detectConversation({ instance }));
+    } catch (err) {
+      const status = err.code === 'unknown_site' ? 400
+        : err.code === 'permission_not_granted' ? 403
+          : err.code === 'not_chatgpt_tab' || err.code === 'site_layout_changed' ? 409
+            : 503;
+      res.status(status).json({ error: err.code ?? 'detect_failed', detail: err.message });
+    }
+  });
+
   router.get('/flow/:id', (req, res) => {
     const run = ctx.flow.get(req.params.id);
     if (!run) return res.status(404).json({ error: 'unknown_flow' });

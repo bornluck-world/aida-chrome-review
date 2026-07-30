@@ -694,6 +694,18 @@ body.panel {
 .flow-state.failed,
 .flow-state.stopped { color: var(--bad); border-color: var(--bad); }
 
+/* Result of the head's Refresh — kept out of .flow-caption and .flow-note
+   because both are rewritten by the 1s status poll. */
+.flow-detected {
+  padding: 8px 14px 0;
+  color: var(--muted);
+  font: 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+.flow-detected[hidden] { display: none; }
+.flow-detected.bad { color: var(--bad); }
+.flow-detected.warn { color: var(--warn); }
+
 .flow-policy {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

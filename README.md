@@ -19,7 +19,7 @@ A local Node/Express **agent** holds the provider keys and (later) runs PowerShe
 | ✅ **ChatGPT Flow** | ChatGPT Web emits strict `aida_call` JSON → AIDA runs PowerShell → returns `aida_result` |
 | ⏳ **Delegation, orchestration** | Phases 5–6, blocked on the `codex` / `claude` CLIs |
 
-Verification on 2026-07-30 has 131 tests total and 129 passing. The two remaining timeouts are the pre-existing PowerShell manual-kill and command-timeout cases in `exec.test.js`; output-cap termination now passes. Flow protocol, rendered-code parsing, conversation-ID gating, focus restoration, UI wiring, policy, paused approvals, result buffering, conversation-loss, and repository-local state coverage passes.
+Verification on 2026-07-30 has **139 tests total and 139 passing** — the whole suite is green, including the `exec.test.js` process-control cases that previously timed out. Flow protocol, rendered-code parsing, conversation-ID gating, focus restoration, UI wiring, policy, paused approvals, result buffering, conversation-loss, and repository-local state coverage passes, as does the regression test for a pause being overwritten by the next progress state ([D40](SUMMARIZE.md#d40)).
 
 Flow is also verified live against signed-in ChatGPT: the conversation emitted
 `live-focus-20260730b`, AIDA ran
@@ -442,9 +442,10 @@ steal focus.
 npm test
 ```
 
-> **Current result (2026-07-30):** 131 total, 129 passing. The two failures
-> are the pre-existing `exec.test.js` manual-kill and command-timeout cases.
-> Flow's protocol, rendered-code parsing, conversation-ID gating, focus restoration, UI wiring, policy clamp, paused approvals, result buffering, conversation-loss, and repository-local state tests pass.
+> **Current result (2026-07-30):** 139 total, **139 passing** — no failures.
+> The `exec.test.js` manual-kill and command-timeout cases that used to time
+> out now pass, once PowerShell resolves (`pwsh` 7).
+> Flow's protocol, rendered-code parsing, conversation-ID gating, focus restoration, UI wiring, policy clamp, paused approvals, result buffering, conversation-loss, and repository-local state tests pass, as does the pause-overwrite regression ([D40](SUMMARIZE.md#d40)).
 
 Covers the security boundary specifically: unauthenticated requests, wrong tokens, web-page origins, unpaired extensions, code reuse, expired pairing windows, every shell policy mode, MCP per-peer scoping, and relay transport routing.
 
@@ -499,9 +500,17 @@ Keys go in `AIDA_PROVIDER_DEEPSEEK_KEY` / `AIDA_PROVIDER_GEMINI_KEY`. Tool use i
 `visiblePowerShell: true` opens every `/exec`, MCP, provider-tool, and Flow
 command in its own normal PowerShell window. Output is still captured by AIDA,
 and after execution completes the window waits at **Press Enter to close this
-window**. The execution timeout no longer runs during that close pause; the
-result returns to the caller after the window closes. Set it to `false` for the
-original hidden runner. Flow also exposes this as a per-run checkbox.
+window**. The execution timeout no longer runs during that close pause.
+
+**Flow does not wait for that keypress** ([D41](SUMMARIZE.md#d41)). The command's
+exit code and its complete output are both known the moment the command exits,
+so the result goes back to ChatGPT immediately and the next step starts while
+the finished window sits on the desktop for you to read. Several may accumulate;
+close them whenever you like. `/exec`, MCP, and provider tools still wait for
+the window, because there is a caller holding a request open on the other end.
+
+Set it to `false` for the original hidden runner. Flow also exposes this as a
+per-run checkbox.
 
 Every approved Flow call is saved as a uniquely named `.ps1` under
 `./aida-temp-script` before it runs. PowerShell executes that file with

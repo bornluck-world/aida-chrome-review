@@ -54,6 +54,7 @@ export function createJobs({ config, policy, audit, powershell }) {
       approvalPaused: job.approvalPaused,
       visiblePowerShell: job.visiblePowerShell,
       awaitingWindowClose: job.awaitingWindowClose,
+      commandExitCode: job.commandExitCode,
       scriptPath: job.scriptPath,
       scriptCreated: job.scriptCreated,
       error: job.error,
@@ -102,6 +103,12 @@ export function createJobs({ config, policy, audit, powershell }) {
       approvalPaused: false,
       visiblePowerShell: visiblePowerShell ?? config.visiblePowerShell ?? true,
       awaitingWindowClose: false,
+      // The command's own exit, which for a visible job happens well before
+      // the job's: the console stays alive at its "press Enter to close"
+      // prompt. Tracked separately so a caller can report a finished command
+      // without waiting for a human to dismiss a window.
+      commandExitCode: null,
+      commandFinishedAt: null,
       scriptPath: scriptDirectory
         ? flowScriptPath(scriptDirectory, scriptName ?? id, id)
         : null,
@@ -202,11 +209,17 @@ export function createJobs({ config, policy, audit, powershell }) {
 
     job.handle.emitter.on('event', (event) => {
       if (event.type === 'truncated') job.truncated = true;
-      if (event.type === 'awaiting_close') job.awaitingWindowClose = true;
+      if (event.type === 'awaiting_close') {
+        job.awaitingWindowClose = true;
+        job.commandExitCode = event.exitCode;
+        job.commandFinishedAt = Date.now();
+      }
       if (event.type === 'exit') {
         job.awaitingWindowClose = false;
         job.state = STATE.DONE;
         job.exitCode = event.exitCode;
+        job.commandExitCode ??= event.exitCode;
+        job.commandFinishedAt ??= Date.now();
         job.signal = event.signal ?? null;
         job.truncated = event.truncated;
         job.killed = event.killed;
@@ -261,6 +274,35 @@ export function createJobs({ config, policy, audit, powershell }) {
     }
     return new Promise((resolve) => {
       job.resolveDecision = resolve;
+    });
+  }
+
+  /**
+   * Resolve once the *command* has finished — not the whole job.
+   *
+   * For a visible job these are different moments. The console window stays
+   * alive at its "press Enter to close" prompt after the command exits, and
+   * `awaitExit` does not resolve until someone dismisses it. A caller chaining
+   * work off the result (Flow) must not be held hostage to that keypress:
+   * the exit code and the complete output are both known at `awaiting_close`,
+   * because the runner drains the output file before emitting it.
+   *
+   * Hidden jobs have no such gap — they emit `exit` directly, and this
+   * resolves there.
+   */
+  function awaitCommandExit(job) {
+    if (job.commandFinishedAt ||
+        job.state === STATE.DONE || job.state === STATE.DENIED || job.state === STATE.FAILED) {
+      return Promise.resolve(snapshot(job));
+    }
+    return new Promise((resolve) => {
+      const onEvent = (event) => {
+        if (event.type === 'awaiting_close' || event.type === 'exit' || event.type === 'denied') {
+          job.events.off('event', onEvent);
+          resolve(snapshot(job));
+        }
+      };
+      job.events.on('event', onEvent);
     });
   }
 
@@ -330,6 +372,7 @@ export function createJobs({ config, policy, audit, powershell }) {
     start,
     decide,
     awaitDecision,
+    awaitCommandExit,
     awaitExit,
     kill,
     pauseApproval,
