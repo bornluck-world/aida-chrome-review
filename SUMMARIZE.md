@@ -25,6 +25,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D17](#d17) | Extension mode is the default for relay peers; CDP is the fallback | 2026-07-29 |
 | [D18](#d18) | `maxTurns: 0` means unlimited — the turn cap is opt-out | 2026-07-29 |
 | [D19](#d19) | Turn completion needs two signals, not a message count | 2026-07-29 |
+| [D35](#d35) | Startup is resumable and model tabs open only on demand | 2026-07-30 |
 
 ---
 
@@ -150,7 +151,7 @@ D1 and D3 remain unbuilt for a reason unrelated to difficulty: both need a local
 But CDP isn't a strict upgrade: the extension browser is the user's *interactive* one, with the side panel, page context, and the approval UI. Keeping both, routed per site, is what makes the intended topology work:
 
 ```
-9222 (extension) ── AIDA agent ── CDP ──▶ 9223
+19222 (extension) ── AIDA agent ── CDP ──▶ 19223
 ```
 
 **Consequences:** a failed backend must be reported as `backendUnavailable`, distinctly from a denied permission. Collapsing them into `granted: false` sends you debugging the wrong problem — it did exactly that during testing, which is why there's a test pinning the distinction.
@@ -198,7 +199,7 @@ That leaves a real need to halt a runaway generation, which is what `stop` is fo
 
 **Rejected:** broadcasting to all attached clients and taking the first reply — which is what the code did.
 
-**Why:** it was silently wrong the moment a second browser attached. `bridge.call` looped over every client and resolved on whichever answered first; the others' replies were dropped as "late". For a read that is merely non-deterministic. For `webchat.submit` it means **both browsers type and send the prompt**, and the relay records one of the two answers. Extension mode on 9222 *and* 9223 is unreachable without this.
+**Why:** it was silently wrong the moment a second browser attached. `bridge.call` looped over every client and resolved on whichever answered first; the others' replies were dropped as "late". For a read that is merely non-deterministic. For `webchat.submit` it means **both browsers type and send the prompt**, and the relay records one of the two answers. Extension mode on 19222 *and* 19223 is unreachable without this.
 
 **Consequences:**
 
@@ -456,3 +457,26 @@ It also removes the inversion D32 had to explain: grab-and-start made the **part
 **Consequence:** the conversation-id seeding went with it. That costs nothing here — the peer's tab is already sitting on the conversation the text came from, and a null id means "do not navigate", so the thread continues anyway.
 
 Grab is also no longer gated on Start's preconditions. It needs a readable site, not a valid pair, and sharing the gate left it dead in the case it is most useful: one chat open, no run configured yet.
+
+## D35
+### Startup is resumable and model tabs open only on demand
+
+**Chosen:** two explicit launchers — `start-aida-main.ps1` on 19222 and
+`start-aida-claude.ps1` on 19223 — backed by persistent, separate CDP profile
+directories. The shared launcher installs missing npm dependencies on first
+run, opens no model sites, and grants no site permissions.
+
+**Rejected:** requiring a manual `npm install`, re-copying the source Chrome
+profile on every launch, and opening every supported model site as part of
+startup.
+
+**Why:** first-run startup must be self-contained; repeated profile copies
+overwrite the login created inside the CDP profile; and opening seven
+third-party chat sites is unrelated to bringing AIDA online.
+
+**Consequence:** sign in once inside each AIDA browser and later Chrome
+restarts resume that profile. In the Models tab, clicking a model name opens
+or activates only that model in its configured browser. Grant remains a
+separate user action, so opening a site is not treated as consent for AIDA to
+drive it. Model discovery and opening remain available when `relay.enabled` is
+false; disabling autonomous runs does not disable choosing a browser tab.

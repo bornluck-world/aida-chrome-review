@@ -20,14 +20,14 @@ Last verified: **2026-07-29**, live against two signed-in Chrome instances.
 | Phase 5 (delegation) | ⛔ blocked — no `codex` CLI installed |
 | Phase 6 (orchestration) | ⛔ blocked — Desktop-vs-Claude-Code decision (§10.1) |
 | Phase 7 / D4 relay | 🟡 works end to end; D1 and D3 blocked on no `claude` CLI |
-| Tests | last full green run was 105 at `78dc4c2`. `relay.test.js` gained cases since (`e621ec5`, `c1715d3`); the suite has **not been re-run against the addressed-bridge changes** — see §14.2 Phase 7 |
+| Tests | verified 2026-07-30: 111 total, 109 passing; the two PowerShell process-termination cases in `exec.test.js` fail because killed/timed-out jobs remain `running`. The new startup/port/lazy-open tests pass. |
 
 **What works right now**, verified live rather than inferred:
 
 ```
-9222 (extension "main")  ──┐
+19222 (extension "main")  ──┐
                            ├── AIDA agent 127.0.0.1:8787 ── relay baton
-9223 (extension "claude") ─┘
+19223 (extension "claude") ─┘
 
 chatgpt     extension  main    READY  (signed out - no conversation id, quota-limited)
 gemini      extension  main    READY  (signed out - conversation pinned, quota-limited)
@@ -213,7 +213,8 @@ Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` i
 | `GET` | `/bridge/stream?instance=<name>` | extension ⇄ agent channel — SSE down, `POST /bridge/response` back. `instance` names the browser ([D15](SUMMARIZE.md#d15)) |
 | `ALL` | `/mcp` | Streamable HTTP MCP transport — 404 unless `mcp.enabled` (§12.1) |
 | `POST` | `/relay` | start a two-peer relay run (§13.5). `conversations` seeds each peer's chat id ([D16](SUMMARIZE.md#d16)); `limits.maxTurns: 0` means unlimited ([D18](SUMMARIZE.md#d18)) |
-| `GET` | `/relay/sites` | probe every site adapter against its live page |
+| `GET` | `/relay/sites` | probe every site adapter against its live page; available even when relay runs are disabled |
+| `POST` | `/relay/open/:site` | open one selected model site in its configured browser; startup opens none; available even when relay runs are disabled |
 | `GET` | `/relay/last/:site` | the reply currently on that site's page, read through `webchat.poll` so it extracts exactly as a relayed turn would. Backs *Grab last* ([D34](SUMMARIZE.md#d34)) |
 | `POST` | `/relay/ping` | ping-pong between two attached browsers — transport only, no chat UI. Body `{from, to}` optional; defaults to the first two attached |
 | `GET` | `/relay/:id/stream` | SSE: turns, progress, state changes; replays the transcript |
@@ -398,7 +399,7 @@ aida-chrome/
 │   ├── load-extension.mjs          # Extensions.loadUnpacked (--load-extension is ignored)
 │   ├── verify-selectors.mjs        # probe an adapter against the live DOM
 │   ├── verify-turn.mjs             # drive one full turn end to end
-│   ├── test-transport.mjs          # exercise the 9222 → aida → 9223 topology
+│   ├── test-transport.mjs          # exercise the 19222 → aida → 19223 topology
 │   ├── grant-site.mjs / inspect-page.mjs
 │   └── profiles/†                  # copied Chrome profiles — gitignored, credential-bearing
 │
@@ -849,8 +850,8 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 - [x] Tab selection prefers the **active** tab when a site has several open, rather than whichever `chrome.tabs.query` returned first
 
 *Verified live* — against real signed-in pages, with the shipped page functions ([D14](SUMMARIZE.md#d14))
-- [x] Full topology **in extension mode both ends**: `9222 ("main") → aida → 9223 ("claude")`, two profiles, two logins, baton both ways, 4 turns
-- [x] Earlier topology `9222 (extension) → aida → 9223 (CDP)` also verified
+- [x] Full topology **in extension mode both ends**: `19222 ("main") → aida → 19223 ("claude")`, two profiles, two logins, baton both ways, 4 turns
+- [x] Earlier topology `19222 (extension) → aida → 19223 (CDP)` also verified
 - [x] Claude — all four selectors, driven end to end; conversation id pinned and held
 - [x] Pause from the side panel — `running → pausing`, in-flight turn finishes ([D13](SUMMARIZE.md#d13))
 - [~] ChatGPT — composer, send, injection, and `message` verified **signed out**; `stop` and conversation-id resume still need a *signed-in* session
@@ -862,7 +863,7 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 
 *Remaining, in the order worth doing*
 
-1. **Re-run `npm test`.** 105 passed at `78dc4c2`; several changes have landed since (addressed bridge, conversation resume, empty-text settle guard) and testing was deliberately deferred. Expect `mcp.test.js` and `transport-routing.test.js` to need updating — `bridge.attach` and `bridge.call` both changed shape.
+1. **Fix the two remaining `exec.test.js` failures.** Verification on 2026-07-30 has 111 tests total and 109 passing. `a long-running command can be killed` and `timeout kills a command that overruns` both leave the job in `running`, including when `exec.test.js` is run alone with a 30-second test timeout. This is separate from the startup/profile/model-opening work.
 2. **Add coverage for what live runs caught.** Each of these was a real failure with no test: a turn settling on empty text; a broadcast reaching two browsers; `instance_required` when several are attached; conversation id pinned and reused across turns.
 3. **Sign ChatGPT in and re-run the full two-browser relay.** This is the one thing blocking an end-to-end pass. Signed out, it stalls permanently once its quota is spent, so no `chatgpt → claude → chatgpt` run can finish. Signing in also unblocks the next item.
 4. **Verify ChatGPT signed in** — `stop` selector, and whether `/c/<id>` resume works. The adapter's conversation pattern is written but has never matched anything.
@@ -921,18 +922,18 @@ This is the part that costs a day if you improvise. Every step below exists beca
 
 ### 15.1 What you need running
 
-**The short version.** `start-aida.ps1` does the whole sequence below and fails loudly at whichever step broke, rather than leaving a half-started stack:
+**The short version.** Use the two explicit launchers. Both are resumable and either can start the agent if it is not already running:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File start-aida.ps1 -ProfileName "Profile 1"
-
-# second browser, keeping the first alive and its agent untouched
-powershell -ExecutionPolicy Bypass -File start-aida.ps1 -Port 9223 -Slot claude -NoKill -NoAgent
+powershell -ExecutionPolicy Bypass -File start-aida-main.ps1
+powershell -ExecutionPolicy Bypass -File start-aida-claude.ps1
 ```
 
 It starts the agent **in its own visible PowerShell window** — deliberately, because the agent log is the only place several failures show up at all (a peer stalling, a submit falling through to the Enter fallback, a bridge that never reattached), and a hidden window means learning about them minutes later via a turn timeout. The window also stays open if the agent dies, so the error is readable.
 
-Everything it does is re-runnable: it reuses an agent or a CDP port that is already live, skips tabs that already exist, and treats an already-loaded extension as success. It finishes by printing the same READY/reason table as `/relay/sites`. Ordering is not arbitrary — agent first so the extension has something to pair with, extension after Chrome launches (`--load-extension` is ignored), tabs before grants because the probe needs a tab to find.
+Everything it does is re-runnable: it installs missing npm dependencies on the first run, reuses an agent or a CDP port that is already live, reopens the same persistent profile, and treats an already-loaded extension as success. Ordering is not arbitrary — dependencies first, agent before the extension, and extension after Chrome launches (`--load-extension` is ignored).
+
+**Startup opens no model sites and grants no site permissions.** Open the panel, choose **Models**, and click a model name to open only that site in the browser that owns it. Grant access separately when AIDA should be allowed to drive the page.
 
 The rest of this section is what it automates, and what to do when a step fails.
 
@@ -943,10 +944,10 @@ Three processes, in this order:
 node agent/src/index.js          # prints a pairing code; note it
 
 # 2. browser A — the one the extension already lives in
-npm run chrome:debug             # port 9222
+npm run chrome:debug             # port 19222
 
 # 3. browser B — a second instance, its own profile slot
-npm run chrome:claude            # port 9223, slot "claude", -NoKill
+npm run chrome:claude            # port 19223, slot "claude", -NoKill
 ```
 
 The launcher (`cdp/start-chrome-cdp.ps1`) takes `-ProfileName`, `-Port`, `-Url`, `-Slot`, `-NoKill`, `-NoExtension`. Two of those are load-bearing for a two-browser setup:
@@ -958,12 +959,12 @@ The launcher (`cdp/start-chrome-cdp.ps1`) takes `-ProfileName`, `-Port`, `-Url`,
 
 Then, **per browser**, four things that are all easy to forget:
 
-1. **Load the extension** — `npm run chrome:load-ext` (add `CHROME_PORT=9223` for browser B). `--load-extension` is silently ignored on Chrome 150; the CDP `Extensions.loadUnpacked` command is the replacement, and its `path` must use forward slashes.
+1. **Load the extension** — `npm run chrome:load-ext` (add `CHROME_PORT=19223` for browser B). `--load-extension` is silently ignored on Chrome 150; the CDP `Extensions.loadUnpacked` command is the replacement, and its `path` must use forward slashes.
 2. **Clear Chrome's review prompt.** A freshly side-loaded unpacked extension gets a *"Chrome recommends you review this extension — Keep / Remove"* banner, and **the service worker will not start until it is cleared**. Nothing about this is visible from the extension's own surfaces.
 3. **Name the browser** — options page → *Browser name*. Distinct per browser (`main`, `claude`). Without it both attach as `default` and the second silently replaces the first. See [D15](SUMMARIZE.md#d15).
 4. **Pair it** — options page, with the code the agent printed. The code is single-use and expires in 10 minutes; restart the agent for a fresh one. Both browsers can share the same token — the extension id is derived from the unpacked path, so they present the same origin.
 
-Finally, grant the host permission per site (options page → *Grant*). `chrome.permissions.request` needs user activation, so a scripted `.click()` will not do it — `cdp/grant-site.mjs` dispatches real `Input` events, and Chrome may still raise a native bubble that CDP cannot reach.
+Finally, open only the sites you need from **Models**. The site name opens or activates the tab; *Grant* is separate because `chrome.permissions.request` needs real user activation and opening a page is not consent to drive it.
 
 ### 15.2 Confirming it is actually up
 
@@ -1006,14 +1007,13 @@ curl -s -H "Authorization: Bearer $(cat ~/.aida/token)" \
 
 Config is read at **startup only**. Editing this file does nothing until the agent restarts, which is easy to lose an hour to.
 
-### 15.4 Sessions do not survive profile copying
+### 15.4 The initial profile copy is signed out; the AIDA profile is persistent
 
 Chrome's App-Bound Encryption ties cookies to the profile path, so **a copied profile arrives signed out** and no amount of copying carries a login across. Sign in once inside the instance that needs it; that profile slot keeps the session for later runs.
 
-Two consequences that have already caused lost time:
+The launcher now seeds a CDP profile only once. Every later launch reuses that same `cdp/profiles/<slot>` directory, so cookies, extension storage, pairing, and browser name survive Chrome closing and reopening. The former behavior — re-copying the live Chrome profile on every launch — overwrote the saved login with cookies the copied profile could not decrypt.
 
-- The launcher **re-syncs from the live Chrome profile on every launch**, which overwrites a slot's saved login with cookies it cannot decrypt. To reuse a slot that you have signed into, start Chrome directly against `cdp/profiles/<slot>` instead of going through the launcher.
-- `Extensions.loadUnpacked` does **not** survive a browser restart. After any restart, reload the extension and redo §15.1 steps 2–4.
+`Extensions.loadUnpacked` still does **not** survive a browser restart. The two `start-aida-*.ps1` launchers reload it automatically; if Chrome is started manually, run `npm run chrome:load-ext` again.
 
 ### 15.5 Do not test into a tab a relay is using
 

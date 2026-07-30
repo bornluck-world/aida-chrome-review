@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
     Launches Chrome in remote debugging (CDP) mode by syncing selected profile(s) to cdp/profiles/.
-    Supports single or multi-profile launch (e.g., '1, 3' launches two Chrome instances on ports 9222 and 9223).
+    Supports single or multi-profile launch (e.g., '1, 3' launches two Chrome instances on ports 19222 and 19223).
 
 .PARAMETER ProfileName
     Profile directory name ('Profile 1', 'Default', 'Isolated') or display name ('Tianler', 'Work').
 
 .PARAMETER Port
-    The remote debugging port to use. Default is 9222. Subsequent instances auto-increment.
+    The remote debugging port to use. Default is 19222. Subsequent instances auto-increment.
 
 .PARAMETER Url
     Optional URL to open on launch. Default is 'chrome://extensions'.
@@ -24,7 +24,7 @@
 
 param (
     [string]$ProfileName = "",
-    [int]$Port = 9222,
+    [int]$Port = 19222,
     [string]$Url = "chrome://extensions",
     [switch]$NoExtension,
     [switch]$NoKill,
@@ -159,18 +159,45 @@ foreach ($targetProfile in $SelectedProfiles) {
         Start-Sleep -Seconds 1
     }
 
-    # Copy profile if system profile
+    # Seed a system profile once, then reuse the CDP copy forever.
+    #
+    # Re-copying on every launch overwrote cookies created inside this CDP
+    # profile. Chrome's App-Bound Encryption cannot decrypt cookies copied to
+    # another profile path anyway, so repeated sync both failed to preserve the
+    # source login and destroyed the login made in the reusable CDP profile.
+    # Existing Local State / Preferences count as an initialized profile so
+    # profiles made by older AIDA versions are preserved too.
+    $ProfileMarker = Join-Path $TargetProfileDir '.aida-profile-initialized'
+    $ExistingPreferences = Join-Path $TargetProfileDir 'Default\Preferences'
+    $ExistingLocalState = Join-Path $TargetProfileDir 'Local State'
+    $ProfileInitialized =
+        (Test-Path -LiteralPath $ProfileMarker) -or
+        (Test-Path -LiteralPath $ExistingPreferences) -or
+        (Test-Path -LiteralPath $ExistingLocalState)
+
+    # Copy profile if system profile, but only for the initial seed.
     if ($resolvedName -ne "Isolated") {
         $SourceProfilePath = Join-Path -Path $ChromeUserData -ChildPath $resolvedName
         $DestProfileFolder = Join-Path -Path $TargetProfileDir -ChildPath "Default"
         
-        if (Test-Path $SourceProfilePath) {
-            Write-Host "`n[2/4] Syncing profile '$resolvedName' to '$TargetProfileDir'..." -ForegroundColor Yellow
+        if (-not $ProfileInitialized -and (Test-Path $SourceProfilePath)) {
+            Write-Host "`n[2/4] Seeding profile '$resolvedName' into '$TargetProfileDir'..." -ForegroundColor Yellow
             robocopy "$ChromeUserData" "$TargetProfileDir" "Local State" /R:1 /W:1 /NJH /NJS /NDL /NC /NS | Out-Null
             robocopy "$SourceProfilePath" "$DestProfileFolder" /E /XF lockfile Singleton* *.tmp /XD "Cache" "Code Cache" "GPUCache" /R:1 /W:1 /NJH /NJS /NDL /NC /NS | Out-Null
+            New-Item -ItemType File -Path $ProfileMarker -Force | Out-Null
+        } elseif ($ProfileInitialized) {
+            Write-Host "`n[2/4] Reusing persistent profile '$TargetProfileDir' (sessions preserved)." -ForegroundColor Yellow
+        } else {
+            Write-Error "Chrome profile '$resolvedName' was not found at '$SourceProfilePath'."
+            exit 1
         }
     } else {
-        Write-Host "`n[2/4] Using clean isolated profile in '$TargetProfileDir'..." -ForegroundColor Yellow
+        if (-not $ProfileInitialized) {
+            New-Item -ItemType File -Path $ProfileMarker -Force | Out-Null
+            Write-Host "`n[2/4] Creating persistent isolated profile in '$TargetProfileDir'..." -ForegroundColor Yellow
+        } else {
+            Write-Host "`n[2/4] Reusing persistent isolated profile '$TargetProfileDir' (sessions preserved)." -ForegroundColor Yellow
+        }
     }
 
     # Build arguments

@@ -30,7 +30,7 @@ import { log } from '../logger.js';
  * both transports drive the DOM through exactly the same code.
  */
 
-const DEFAULT_PORT = 9222;
+const DEFAULT_PORT = 19222;
 
 export function createCdpTransport(config, { connect: connectFn = connect } = {}) {
   const siteConfig = config.relay?.sites ?? {};
@@ -138,6 +138,34 @@ export function createCdpTransport(config, { connect: connectFn = connect } = {}
   }
 
   const methods = {
+    'webchat.open': async ({ site: siteId }) => {
+      const site = SITES[siteId];
+      if (!site) throw fail('unknown_site', `No site adapter for "${siteId}".`);
+
+      const port = portFor(siteId);
+      let session;
+      try {
+        session = await connectFn(port);
+      } catch {
+        throw fail('browser_not_connected', `No Chrome with a debug port on ${port} (site: ${siteId}).`);
+      }
+
+      try {
+        const { targetInfos } = await session.send('Target.getTargets');
+        const existing = targetInfos.find(
+          (target) => target.type === 'page' && new RegExp(site.urlPattern).test(target.url),
+        );
+        if (existing) {
+          await session.send('Target.activateTarget', { targetId: existing.targetId });
+          return { site: siteId, targetId: existing.targetId, created: false };
+        }
+        const { targetId } = await session.send('Target.createTarget', { url: site.newChatUrl });
+        return { site: siteId, targetId, created: true };
+      } finally {
+        session.close();
+      }
+    },
+
     'webchat.sites': async () => {
       const out = [];
       for (const site of Object.values(SITES)) {

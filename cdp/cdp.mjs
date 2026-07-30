@@ -10,7 +10,7 @@
  *   node cdp/cdp.mjs eval <url-substring> "<expression>"
  */
 
-const PORT = process.env.CHROME_PORT ?? 9222;
+const PORT = process.env.CHROME_PORT ?? 19222;
 const BASE = `http://127.0.0.1:${PORT}`;
 
 export async function browserSocketUrl() {

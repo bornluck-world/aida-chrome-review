@@ -627,9 +627,26 @@ function siteRow(site) {
   const dot = document.createElement('span');
   dot.className = `dot ${site.ready ? 'ok' : 'bad'}`;
 
-  const name = document.createElement('span');
-  name.className = 'model-name';
+  const name = document.createElement('button');
+  name.type = 'button';
+  name.className = 'model-name model-open';
   name.textContent = site.label ?? site.id;
+  name.title = `Open ${site.label ?? site.id}`;
+  name.addEventListener('click', async () => {
+    name.disabled = true;
+    el('modelsMsg').textContent = `Opening ${site.label ?? site.id}…`;
+    try {
+      const result = await relayApi(`/open/${site.id}`, 'POST', {});
+      el('modelsMsg').textContent = result.created
+        ? `Opened ${site.label ?? site.id}. Grant access when you want AIDA to drive it.`
+        : `Switched to the existing ${site.label ?? site.id} tab.`;
+      setTimeout(refreshRelaySites, 1500);
+    } catch (err) {
+      el('modelsMsg').textContent = `${site.label ?? site.id}: ${err.code ?? err.message}`;
+    } finally {
+      name.disabled = false;
+    }
+  });
 
   // Say *where* the peer lives. With several browsers attached, "not ready" is
   // not actionable unless you know which one to go and fix.

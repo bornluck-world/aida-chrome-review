@@ -18,7 +18,7 @@ A local Node/Express **agent** holds the provider keys and (later) runs PowerShe
 | ✅ **Web relay (D4)** | `chatgpt web ⇄ aida ⇄ claude web`, across two Chrome instances, with relay controls in the side panel |
 | ⏳ **Delegation, orchestration** | Phases 5–6, blocked on the `codex` / `claude` CLIs |
 
-105 tests passed at `78dc4c2`; several changes have landed since and the suite has **not been re-run** — see PLAN.md §14.2 Phase 7.
+Verification on 2026-07-30 has 111 tests total and 109 passing. The two remaining failures are the PowerShell kill/timeout cases in `exec.test.js`; both leave their job in `running`. The startup, persistent-profile, new-port, and lazy-model-opening coverage passes.
 
 Handover notes, including the environment setup that is easy to get wrong, are in [PLAN.md §15](PLAN.md) and the trap list in §16.
 
@@ -52,26 +52,34 @@ Requests are addressed to a named browser, so two browsers both called
 
 ## CDP testing
 
-One command brings the whole stack up — agent on 8787 in its own **visible**
-window, Chrome with CDP, the extension loaded, a tab per site, and every host
-permission it can grant without a human:
+Use the two PowerShell launchers for the two persistent browser instances:
 
 ```powershell
-npm run start:aida                          # or: powershell -File start-aida.ps1
-npm run start:aida -- -Port 9223 -Slot claude -NoKill -NoAgent   # second browser
+powershell -ExecutionPolicy Bypass -File start-aida-main.ps1
+powershell -ExecutionPolicy Bypass -File start-aida-claude.ps1
 ```
+
+The main browser uses port **19222** and `cdp/profiles/isolated-main`; the
+second uses port **19223** and `cdp/profiles/isolated-claude`. Either launcher
+starts the agent if needed and reuses it otherwise. On the first run it also
+runs `npm install` automatically when dependencies are missing.
 
 The agent window is visible on purpose: its log is the only place a stalled
 peer or a fallen-through submit shows up, and hiding it means finding out via a
-turn timeout minutes later. Re-running is safe — it reuses a live agent or CDP
-port, skips tabs that exist, and ends by printing the READY table.
+turn timeout minutes later. Re-running is safe: it reuses a live agent or CDP
+port and reopens the same persistent browser profile.
+
+No model sites open during startup. Click the AIDA toolbar icon, select
+**Models**, then click a model name to open only that site. **Grant** remains a
+separate action, so opening a page does not silently give AIDA permission to
+drive it.
 
 The individual steps, for when one of them fails:
 
 ```sh
-npm run chrome:debug                        # launch Chrome with a debug port (port 9222)
+npm run chrome:debug                        # launch Chrome with a debug port (port 19222)
 npm run chrome:debug -- -Profile Isolated   # clean profile instead of a copy of yours
-npm run chrome:claude                       # second instance: port 9223, own slot, -NoKill
+npm run chrome:claude                       # second instance: port 19223, own slot, -NoKill
 npm run chrome:load-ext                     # load the extension — required, see below
 npm run chrome:targets                      # list targets (pages, extension service workers)
 npm run chrome:verify -- chatgpt            # check an adapter's selectors against the live DOM
@@ -102,13 +110,13 @@ is the default**, one named browser per peer:
 ```
 
 ```
-9222 (extension "main")  ──┐          chatgpt ─┐
+19222 (extension "main")  ──┐          chatgpt ─┐
                            ├── AIDA ──         ├── relay baton
-9223 (extension "claude") ─┘          gemini  ─┘
+19223 (extension "claude") ─┘          gemini  ─┘
 ```
 
 **Two browsers are not a requirement.** Peers may share one instance — a
-`chatgpt → gemini` relay runs entirely inside 9222, because turns are
+`chatgpt → gemini` relay runs entirely inside 19222, because turns are
 sequential and the tab activation each turn needs simply alternates. Reach for
 a second browser when you need two *sessions* kept apart: a second login, or
 the same site signed in twice.
@@ -156,13 +164,13 @@ things the extension is not — see the focus note below.
 
 ### Parallel instances
 
-Every CDP tool honours `CHROME_PORT` (default 9222), so instances on different
+Every CDP tool honours `CHROME_PORT` (default 19222), so instances on different
 ports are addressed independently:
 
 ```sh
-npm run chrome:claude                            # second instance, port 9223, own profile slot
-CHROME_PORT=9223 npm run chrome:verify -- claude # verify against that instance
-CHROME_PORT=9223 npm run chrome:targets
+npm run chrome:claude                            # second instance, port 19223, own profile slot
+CHROME_PORT=19223 npm run chrome:verify -- claude # verify against that instance
+CHROME_PORT=19223 npm run chrome:targets
 ```
 
 Two things make parallel instances work: `-Slot <name>` gives each its own
@@ -170,14 +178,15 @@ copy of the profile (Chrome refuses to start two instances sharing one
 `--user-data-dir`), and `-NoKill` stops the launcher from killing the instance
 you already have running.
 
-**Copied profiles arrive signed out.** Chrome's App-Bound Encryption ties
-cookies to the profile path, so a copy cannot decrypt the original's sessions
-— no amount of copying carries a login across. Sign in once inside the
-instance that needs it; that profile slot keeps the session for later runs.
+**The first profile copy arrives signed out.** Chrome's App-Bound Encryption
+ties cookies to the profile path, so a copy cannot decrypt the original's
+sessions. Sign in once inside the AIDA browser. The launcher now seeds the CDP
+profile only once and reuses it on every later launch, so that login survives
+Chrome closing and reopening.
 
-The launcher copies a chosen Chrome profile (default: `ZteBornluck`, resolved by
-display name) into `cdp/profiles/`, starts Chrome with `--remote-debugging-port=9222`,
-then loads the unpacked extension.
+The two standard launchers use isolated, persistent profiles in
+`cdp/profiles/`, start Chrome with remote debugging on 19222/19223, then load
+the unpacked extension.
 
 Two Chrome behaviours worth knowing, both verified on Chrome 150:
 
@@ -197,8 +206,9 @@ Two Chrome behaviours worth knowing, both verified on Chrome 150:
 > is the ambient-authority problem [D7](SUMMARIZE.md#d7) exists to avoid.
 > Prefer `-Profile Isolated` unless a test genuinely needs your live sessions.
 
-The launcher also kills every running Chrome process before starting, so close
-anything you care about first.
+The two standard launchers pass `-NoKill`, so they do not close normal Chrome
+windows or the other AIDA browser. The lower-level launcher still supports the
+old kill-first behavior when explicitly run without `-NoKill`.
 
 ## Web relay (D4)
 
@@ -237,6 +247,8 @@ claude    extension  claude   READY
 
 The side panel shows the same list under its **Models** tab, which is where you
 check what AIDA can reach — before starting a run, or when not relaying at all.
+Clicking a model name opens that site in its configured browser; startup itself
+opens none of them.
 It groups sites by whether they need an account, because that predicts a
 stalled turn better than anything the probe reports:
 
@@ -384,11 +396,10 @@ nothing being recorded.
 npm test
 ```
 
-> **Currently stale.** 105 passed at `78dc4c2`. Changes have landed since —
-> addressed bridge, conversation resume, the empty-text settle guard — and the
-> suite has not been re-run. `bridge.attach` and `bridge.call` both changed
-> shape, so expect `mcp.test.js` and `transport-routing.test.js` to need
-> updating first.
+> **Current result (2026-07-30):** 111 total, 109 passing. The two failures
+> are `exec.test.js` process-termination cases: killed and timed-out jobs remain
+> `running`. They also fail when that test file is run alone with a 30-second
+> timeout. The startup/profile/port/lazy-open changes pass their targeted tests.
 
 Covers the security boundary specifically: unauthenticated requests, wrong tokens, web-page origins, unpaired extensions, code reuse, expired pairing windows, every shell policy mode, MCP per-peer scoping, and relay transport routing.
 

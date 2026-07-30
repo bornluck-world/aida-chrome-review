@@ -22,7 +22,7 @@ if (process.platform === 'win32') {
 } else {
   console.log('Starting Chrome in CDP mode...');
   // Mac / Linux fallback
-  const port = process.env.CHROME_PORT || 9222;
+  const port = process.env.CHROME_PORT || 19222;
   try {
     execSync('pkill -f chrome', { stdio: 'ignore' });
   } catch {}

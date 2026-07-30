@@ -10,7 +10,7 @@ import { createCdpTransport } from '../src/relay/cdp-transport.js';
 
 const config = {
   relay: {
-    sites: { chatgpt: { port: 9222 }, claude: { port: 9223 } },
+    sites: { chatgpt: { port: 19222 }, claude: { port: 19223 } },
   },
 };
 
@@ -57,16 +57,78 @@ test('webchat.sites reports the configured port per site', async () => {
 
   // This is the property that makes cross-instance relay possible: peers can
   // live in different browsers, so the port is per site, not global.
-  assert.equal(byId.chatgpt.port, 9222);
-  assert.equal(byId.claude.port, 9223);
+  assert.equal(byId.chatgpt.port, 19222);
+  assert.equal(byId.claude.port, 19223);
   assert.notEqual(byId.chatgpt.port, byId.claude.port);
 });
 
 test('sites without explicit config fall back to the default port', async () => {
-  const t = createCdpTransport({ relay: { port: 9333, sites: { claude: { port: 9223 } } } });
+  const t = createCdpTransport({ relay: { port: 19333, sites: { claude: { port: 19223 } } } });
   const byId = Object.fromEntries((await t.call('webchat.sites')).map((s) => [s.id, s]));
-  assert.equal(byId.claude.port, 9223);
-  assert.equal(byId.gemini.port, 9333);
+  assert.equal(byId.claude.port, 19223);
+  assert.equal(byId.gemini.port, 19333);
+});
+
+test('webchat.open creates only the site the user selected, on the new default port', async () => {
+  let connectedPort = null;
+  const calls = [];
+  const session = {
+    async send(method, params) {
+      calls.push({ method, params });
+      if (method === 'Target.getTargets') {
+        return { targetInfos: [{ type: 'page', url: 'chrome://newtab/', targetId: 'blank' }] };
+      }
+      if (method === 'Target.createTarget') return { targetId: 'chatgpt-tab' };
+      return {};
+    },
+    close() {},
+  };
+  const t = createCdpTransport({ relay: {} }, {
+    connect: async (port) => {
+      connectedPort = port;
+      return session;
+    },
+  });
+
+  const opened = await t.call('webchat.open', { site: 'chatgpt' });
+
+  assert.equal(connectedPort, 19222);
+  assert.equal(opened.created, true);
+  assert.deepEqual(
+    calls.find((call) => call.method === 'Target.createTarget')?.params,
+    { url: 'https://chatgpt.com/' },
+  );
+  assert.equal(
+    calls.filter((call) => call.method === 'Target.createTarget').length,
+    1,
+    'one click must open one site, not the entire adapter list',
+  );
+});
+
+test('webchat.open activates an existing site tab instead of duplicating it', async () => {
+  const calls = [];
+  const session = {
+    async send(method, params) {
+      calls.push({ method, params });
+      if (method === 'Target.getTargets') {
+        return {
+          targetInfos: [{ type: 'page', url: 'https://claude.ai/new', targetId: 'claude-tab' }],
+        };
+      }
+      return {};
+    },
+    close() {},
+  };
+  const t = createCdpTransport(config, { connect: async () => session });
+
+  const opened = await t.call('webchat.open', { site: 'claude' });
+
+  assert.equal(opened.created, false);
+  assert.deepEqual(
+    calls.find((call) => call.method === 'Target.activateTarget')?.params,
+    { targetId: 'claude-tab' },
+  );
+  assert.equal(calls.some((call) => call.method === 'Target.createTarget'), false);
 });
 
 /**
@@ -107,7 +169,7 @@ function fakeSession({ submitBehaviour }) {
   };
 }
 
-const claudeOnly = { relay: { sites: { claude: { port: 9223 } } } };
+const claudeOnly = { relay: { sites: { claude: { port: 19223 } } } };
 
 test('a submit whose context is destroyed is verified, not resent', async () => {
   const session = fakeSession({

@@ -4,7 +4,7 @@ import { log } from '../logger.js';
 /**
  * Per-site transport routing.
  *
- *   9222 ── extension ──▶ AIDA (agent) ── CDP ──▶ 9223
+ *   19222 ── extension ──▶ AIDA (agent) ── CDP ──▶ 19223
  *
  * Each peer declares *how* AIDA reaches it, because that is a property of
  * where the peer lives, not a global setting:
@@ -45,7 +45,7 @@ export function createRelayTransport(config, { bridge }) {
   /**
    * Which browser serves this site, for extension-routed peers.
    *
-   * This is what makes `9222 -> aida -> 9223` work with the extension on both
+   * This is what makes `19222 -> aida -> 19223` work with the extension on both
    * ends: two extensions are connected, and each peer names the one it lives
    * in. Without it the bridge can only broadcast, and both browsers would send
    * every prompt.
@@ -68,7 +68,7 @@ export function createRelayTransport(config, { bridge }) {
       //
       // An owner is a (backend, instance) pair, not just a backend — two peers
       // can both be extension-routed while living in different browsers, which
-      // is the whole point of extension mode on 9222 and 9223.
+      // is the whole point of extension mode on 19222 and 19223.
       if (method === 'webchat.sites') {
         const owners = new Map(); // siteId → {backend, instance, key}
         for (const id of cdp.siteIds()) {
