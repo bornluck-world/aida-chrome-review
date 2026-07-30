@@ -24,6 +24,7 @@
     "chrome:test-transport": "node cdp/test-transport.mjs",
     "start:aida": "powershell -ExecutionPolicy Bypass -File start-aida-main.ps1",
     "start:aida:main": "powershell -ExecutionPolicy Bypass -File start-aida-main.ps1",
-    "start:aida:claude": "powershell -ExecutionPolicy Bypass -File start-aida-claude.ps1"
+    "start:aida:claude": "powershell -ExecutionPolicy Bypass -File start-aida-claude.ps1",
+    "stop:aida": "powershell -ExecutionPolicy Bypass -File stop-aida.ps1"
   }
 }
