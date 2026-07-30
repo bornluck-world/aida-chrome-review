@@ -382,3 +382,29 @@ The DOM having the text is not the same as the editor having it — these editor
 Grok is the only site so far that labels its turns outright — `data-testid="assistant-message"` and `data-testid="user-message"` — so its `message` selector needs no scoping tricks. Perplexity's answer is a single `.prose` per turn, and none sit inside a user turn.
 
 **Consequence:** both are unverified end to end. Their host permissions cannot be granted from CDP — Chrome's native bubble needs a human click — so neither has been driven through a live turn, and their `stop` selectors remain guesses.
+
+## D30
+### Whether a site needs an account is the first thing to know, and the probe cannot see it
+
+**Chosen:** each adapter declares `login: 'optional' | 'required'`, and the Models tab groups by it — *Works without signing in* (ChatGPT, Gemini, Kimi) and *Needs an account* (Claude, DeepSeek, Perplexity, Grok).
+
+**Why:** READY only means a composer was found. Every stalled run this project has hit came down to an account or a quota, not a selector: a signed-out ChatGPT mounting an empty reply, a signed-out Gemini leaving its stop control stuck on, DeepSeek redirecting to `/sign_in`, Kimi opening a login dialog on send. The probe reports all four as a healthy-looking row, so the one fact that predicts them was the one fact the UI did not carry.
+
+`login` travels **on the row** from `webchat.sites()`, along with the origin to request, rather than the panel keeping its own site table. The options page keeps such a copy and it drifted the moment a site was added — twice this session.
+
+**Consequence:** the grouping is a claim about the site, so it has to be maintained by hand. One is already contested: **Kimi is categorised `optional`, but driving it signed out, clicking send opened a "Log in to New Chat" dialog instead of sending.** Only its signed-in path is verified here. The comment in the adapter says so rather than the category silently overruling the observation.
+
+## D31
+### Grant and revoke belong in the panel, because a panel click is user activation
+
+**Chosen:** per-row Grant/Revoke plus a single **Grant all** in the Models tab, calling `chrome.permissions.request` directly.
+
+**Rejected:** leaving it to the options page or `cdp/grant-site.mjs`.
+
+**Why:** `chrome.permissions.request` requires user activation, and that is exactly what the panel has and a script does not. `grant-site.mjs` exists only to fake it with synthetic `Input` events, and it fails on any site whose prompt Chrome decides to escalate — Grok and Perplexity both refused it all session.
+
+Grant-all issues **one** request with every missing origin rather than looping. A loop would raise a prompt per site (seven in a row is something people click through unread) and, worse, would lose the single user activation after the first `await` and silently fail on the rest.
+
+**Consequence:** permissions are still **not** granted at install. That is deliberate and unchanged — an install-time grant over seven signed-in chat sites is precisely the blast radius this project keeps optional. "Default grant" is the default *action*: Grant is the offered verb, and Grant all is one click away.
+
+A dismissed prompt resolves `false` rather than throwing, so the panel reports that explicitly — otherwise the only symptom is a row that quietly did not change.

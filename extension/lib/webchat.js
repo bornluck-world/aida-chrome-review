@@ -209,7 +209,19 @@ export async function sites() {
   for (const site of Object.values(SITES)) {
     const granted = await chrome.permissions.contains({ origins: [site.permission] });
     const tab = granted ? await findTab(site) : null;
-    out.push({ id: site.id, label: site.label, granted, tabOpen: Boolean(tab), active: Boolean(tab?.active) });
+    out.push({
+      id: site.id,
+      label: site.label,
+      granted,
+      tabOpen: Boolean(tab),
+      active: Boolean(tab?.active),
+      // Whether the site needs an account before it will answer, and the
+      // origin the panel has to request to grant access. Both travel with the
+      // row so the UI never has to keep its own copy of the site table — the
+      // options page did, and it drifted the moment a site was added.
+      login: site.login ?? 'required',
+      permission: site.permission,
+    });
   }
   return out;
 }

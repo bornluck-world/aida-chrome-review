@@ -237,6 +237,18 @@ claude    extension  claude   READY
 
 The side panel shows the same list under its **Models** tab, which is where you
 check what AIDA can reach — before starting a run, or when not relaying at all.
+It groups sites by whether they need an account, because that predicts a
+stalled turn better than anything the probe reports:
+
+| Works without signing in | Needs an account |
+| --- | --- |
+| ChatGPT, Gemini, Kimi | Claude, DeepSeek, Perplexity, Grok |
+
+Each row has **Grant** / **Revoke**, and there is one **Grant all**. Do it from
+the panel rather than a script: `chrome.permissions.request` needs user
+activation, which a click there supplies and a script cannot fake. Permissions
+are deliberately **not** granted at install — an install-time grant across
+seven signed-in chat sites is exactly the blast radius worth keeping opt-in.
 
 READY is necessary, not sufficient: it means the composer was found, not that
 the *reply* selector returns the reply. Gemini probed READY while its `message`

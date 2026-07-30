@@ -116,13 +116,19 @@
     <section class="models-panel" id="modelsPanel" hidden>
       <div class="models-head">
         <div>
-          <strong>Web chat models</strong>
-          <span class="models-caption">Driven through their signed-in browser tabs. No API key is used.</span>
+          <strong>Web relay models</strong>
+          <span class="models-caption">Driven through browser tabs. No API key is used.</span>
         </div>
+        <button type="button" class="icon-button" id="modelsGrantAll" title="Grant every site's access">Grant all</button>
         <button type="button" class="icon-button" id="modelsRefresh" title="Re-probe adapters">Refresh</button>
       </div>
-      <div class="relay-sites" id="relaySites"></div>
-      <div class="models-note">
+      <!--
+        Grouped by whether the site needs an account, because that is the first
+        thing that determines whether a peer will answer — and it is invisible
+        from the adapter probe, which only reports that a composer was found.
+      -->
+      <div class="models-list" id="relaySites"></div>
+      <div class="models-note" id="modelsMsg">
         READY means the composer was found — not that the site will answer. A
         signed-out session can be READY and still refuse to reply.
       </div>

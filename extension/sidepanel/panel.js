@@ -595,40 +595,103 @@ const relayApi = async (path = '', method = 'GET', body) => {
   return res.data;
 };
 
+/**
+ * Grant or revoke a site's host permission from the panel.
+ *
+ * `chrome.permissions.request` needs user activation, which a click here
+ * supplies — this is why the panel can do it at all and a script cannot.
+ * Chrome may still raise a native confirmation bubble; if the user dismisses
+ * it the promise resolves `false` rather than throwing, so a silent no-op has
+ * to be reported as one.
+ */
+async function setSiteAccess(site, grant) {
+  const origins = [site.permission];
+  if (!site.permission) return 'this site did not report an origin to request';
+  try {
+    if (grant) {
+      const ok = await chrome.permissions.request({ origins });
+      if (!ok) return 'Chrome dismissed the permission prompt — nothing changed';
+    } else {
+      await chrome.permissions.remove({ origins });
+    }
+    return null;
+  } catch (err) {
+    return err?.message ?? String(err);
+  }
+}
+
+function siteRow(site) {
+  const row = document.createElement('div');
+  row.className = 'model-row';
+
+  const dot = document.createElement('span');
+  dot.className = `dot ${site.ready ? 'ok' : 'bad'}`;
+
+  const name = document.createElement('span');
+  name.className = 'model-name';
+  name.textContent = site.label ?? site.id;
+
+  // Say *where* the peer lives. With several browsers attached, "not ready" is
+  // not actionable unless you know which one to go and fix.
+  const state = document.createElement('span');
+  state.className = 'model-state';
+  state.textContent = site.ready
+    ? `READY · ${site.active ? 'current · ' : ''}${site.via}${site.instance ? `:${site.instance}` : ''}`
+    : (site.reason ?? 'not ready');
+
+  const btn = document.createElement('button');
+  btn.className = 'secondary model-access';
+  btn.textContent = site.granted ? 'Revoke' : 'Grant';
+  btn.title = site.granted
+    ? `Revoke AIDA's access to ${site.label}`
+    : `Let AIDA drive ${site.label}`;
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    const problem = await setSiteAccess(site, !site.granted);
+    el('modelsMsg').textContent = problem
+      ? `${site.label}: ${problem}`
+      : `${site.label} ${site.granted ? 'revoked' : 'granted'}.`;
+    btn.disabled = false;
+    await refreshRelaySites();
+  });
+
+  row.append(dot, name, state, btn);
+  return row;
+}
+
 function renderRelaySites(sites) {
   relaySites = sites;
   const host = el('relaySites');
   host.replaceChildren();
 
-  for (const site of sites) {
-    const row = document.createElement('div');
-    row.className = 'relay-site';
-
-    const dot = document.createElement('span');
-    dot.className = `dot ${site.ready ? 'ok' : 'bad'}`;
-    row.append(dot);
-
-    const name = document.createElement('span');
-    name.textContent = site.label ?? site.id;
-    row.append(name);
-
-    // Say *where* the peer lives. With several browsers attached, "not ready"
-    // is not actionable unless you know which one to go and fix.
-    const who = document.createElement('span');
-    who.className = 'who';
-    who.textContent = site.ready
-      ? `${site.active ? 'current · ' : ''}${site.via}${site.instance ? `:${site.instance}` : ''}`
-      : (site.reason ?? 'not ready');
-    row.append(who);
-
-    host.append(row);
-  }
-
   if (!sites.length) {
     const empty = document.createElement('div');
-    empty.className = 'who';
+    empty.className = 'model-state';
     empty.textContent = 'No adapters reported.';
     host.append(empty);
+    renderRelayLauncher();
+    return;
+  }
+
+  // Two groups, because "will this answer at all" is decided by the account
+  // before any selector matters — and the probe cannot see it.
+  for (const [login, title, caption] of [
+    ['optional', 'Works without signing in', 'Free tier; quotas run out mid-session and then stall.'],
+    ['required', 'Needs an account', 'Sign in to the tab first, or the turn will time out.'],
+  ]) {
+    const group = sites.filter((s) => (s.login ?? 'required') === login);
+    if (!group.length) continue;
+
+    const head = document.createElement('div');
+    head.className = 'model-group';
+    const strong = document.createElement('strong');
+    strong.textContent = title;
+    const cap = document.createElement('span');
+    cap.textContent = caption;
+    head.append(strong, cap);
+    host.append(head);
+
+    for (const site of group) host.append(siteRow(site));
   }
 
   renderRelayLauncher();
@@ -803,6 +866,36 @@ el('relayBtn')?.addEventListener('click', () => setView('relay'));
 el('chatBtn')?.addEventListener('click', () => setView('chat'));
 el('modelsBtn')?.addEventListener('click', () => setView('models'));
 el('modelsRefresh')?.addEventListener('click', refreshRelaySites);
+
+/**
+ * Grant every ungranted site in one request.
+ *
+ * One `chrome.permissions.request` with every origin, not a loop: each call
+ * raises its own confirmation, and seven prompts in a row is the kind of thing
+ * people click through without reading. It also keeps the whole thing inside
+ * the single user activation this click provides — a loop of awaited requests
+ * loses activation after the first and the rest silently fail.
+ */
+el('modelsGrantAll')?.addEventListener('click', async () => {
+  const btn = el('modelsGrantAll');
+  const missing = relaySites.filter((s) => !s.granted && s.permission);
+  if (!missing.length) {
+    el('modelsMsg').textContent = 'Every site is already granted.';
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const ok = await chrome.permissions.request({ origins: missing.map((s) => s.permission) });
+    el('modelsMsg').textContent = ok
+      ? `Granted ${missing.map((s) => s.label).join(', ')}.`
+      : 'Chrome dismissed the permission prompt — nothing changed.';
+  } catch (err) {
+    el('modelsMsg').textContent = err?.message ?? String(err);
+  } finally {
+    btn.disabled = false;
+    await refreshRelaySites();
+  }
+});
 
 el('relayRefresh')?.addEventListener('click', refreshRelaySites);
 

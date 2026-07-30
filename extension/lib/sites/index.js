@@ -18,6 +18,10 @@ export const SITES = {
     urlPattern: '^https://chatgpt\\.com/',
     newChatUrl: 'https://chatgpt.com/',
     permission: 'https://chatgpt.com/*',
+    // Whether a signed-in session is needed to get a reply at all.
+    // Usable signed out, though the free quota runs out mid-session and then
+    // stalls (PLAN traps). Signed out there is also no conversation id.
+    login: 'optional',
     // Signed in, a conversation is /c/<uuid>. **Signed out there is no id at
     // all** — the URL stays on the root and every turn is a fresh context, so
     // resume is unavailable rather than broken. Verified live.
@@ -48,6 +52,9 @@ export const SITES = {
     urlPattern: '^https://claude\\.ai/',
     newChatUrl: 'https://claude.ai/new',
     permission: 'https://claude.ai/*',
+    // Whether a signed-in session is needed to get a reply at all.
+    // No signed-out usage.
+    login: 'required',
     // Verified live: a new chat starts at /new and the SPA navigates to
     // /chat/<uuid> the moment the first message is sent.
     conversation: {
@@ -114,6 +121,10 @@ export const SITES = {
     urlPattern: '^https://gemini\\.google\\.com/',
     newChatUrl: 'https://gemini.google.com/app',
     permission: 'https://gemini.google.com/*',
+    // Whether a signed-in session is needed to get a reply at all.
+    // Usable signed out, and unlike ChatGPT it still gets a conversation id.
+    // Same quota caveat.
+    login: 'optional',
     // Verified live, signed out: the SPA navigates from /app to
     // /app/<hex> on the first send, so resume works here even without an
     // account — unlike ChatGPT, which stays on the root when signed out.
@@ -155,6 +166,9 @@ export const SITES = {
     urlPattern: '^https://chat\\.deepseek\\.com/',
     newChatUrl: 'https://chat.deepseek.com/',
     permission: 'https://chat.deepseek.com/*',
+    // Whether a signed-in session is needed to get a reply at all.
+    // Signed out it redirects to /sign_in.
+    login: 'required',
     // Verified live (signed in): the SPA navigates to /a/chat/s/<uuid> on the
     // first send. The guessed pattern was right.
     conversation: {
@@ -201,6 +215,11 @@ export const SITES = {
     urlPattern: '^https://(www\\.)?kimi\\.com/',
     newChatUrl: 'https://www.kimi.com/',
     permission: 'https://www.kimi.com/*',
+    // Whether a signed-in session is needed to get a reply at all.
+    // Categorised as usable without an account. NOTE: driving it signed out,
+    // clicking send opened a "Log in to New Chat" dialog instead of sending,
+    // so the sign-out path is unverified here - only the signed-in one is.
+    login: 'optional',
     // UNVERIFIED — guessed from the signed-out shell. Kimi refuses to send
     // without an account, so no conversation id has ever been observed.
     conversation: {
@@ -235,6 +254,9 @@ export const SITES = {
     urlPattern: '^https://grok\\.com/',
     newChatUrl: 'https://grok.com/',
     permission: 'https://grok.com/*',
+    // Whether a signed-in session is needed to get a reply at all.
+    // No signed-out usage.
+    login: 'required',
     // Verified live (signed in): conversations are /c/<uuid>.
     conversation: {
       pattern: '^https://grok\\.com/c/([0-9a-fA-F-]+)',
@@ -264,6 +286,9 @@ export const SITES = {
     urlPattern: '^https://(www\\.)?perplexity\\.ai/',
     newChatUrl: 'https://www.perplexity.ai/',
     permission: 'https://www.perplexity.ai/*',
+    // Whether a signed-in session is needed to get a reply at all.
+    // No signed-out usage.
+    login: 'required',
     // Verified live (signed in): a thread is /search/<id>.
     conversation: {
       pattern: '^https://(?:www\\.)?perplexity\\.ai/search/([0-9a-zA-Z-]+)',

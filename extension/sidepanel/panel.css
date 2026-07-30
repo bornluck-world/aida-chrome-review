@@ -364,6 +364,52 @@ body.panel {
 .models-head > div { display: flex; flex-direction: column; gap: 1px; margin-right: auto; }
 .models-caption { color: var(--muted); font-size: 10.5px; }
 
+/*
+ * Vertical list, one site per row. It was a horizontal wrap, which forced the
+ * status text to a truncated fragment and left no room for a per-row control.
+ */
+.models-list {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 14px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.model-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 10px 0 5px;
+}
+.model-group:first-child { padding-top: 2px; }
+.model-group strong { font-size: 11px; letter-spacing: 0.02em; }
+.model-group span { color: var(--muted); font-size: 10px; }
+
+.model-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--field);
+  margin-top: 5px;
+}
+.model-row .dot { width: 7px; height: 7px; }
+.model-name { font-size: 12px; }
+.model-state {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 10px;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-access { padding: 3px 8px; font-size: 10.5px; flex: none; }
+
 /* READY is a weaker claim than it looks, so the caveat ships with the list. */
 .models-note {
   margin: 0 14px 12px;
@@ -432,24 +478,6 @@ body.panel {
 .relay-state.paused,
 .relay-state.pausing { color: var(--warn); border-color: var(--warn); }
 .relay-state.failed { color: var(--bad); border-color: var(--bad); }
-
-.relay-sites {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px 14px;
-}
-.relay-site {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 3px 7px;
-  background: var(--field);
-}
-.relay-site .dot { width: 7px; height: 7px; }
-.relay-site .who { color: var(--muted); font-size: 10.5px; }
 
 /*
  * Ping-pong result. Carries its own colour rather than borrowing the site
