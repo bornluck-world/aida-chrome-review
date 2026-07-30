@@ -297,6 +297,12 @@ Available on `/relay/:id/*` and in the side panel (**Relay** in the header),
 which also **starts** runs — pick the opener, the partner, a goal, and a turn
 limit — and shows peer status plus the running transcript.
 
+Open the panel by **clicking the AIDA toolbar icon**. There is no popup and no
+`action.onClicked` listener: Chrome opens the side panel itself, via
+`sidePanel.setPanelBehavior({ openPanelOnActionClick: true })`, which the
+service worker re-asserts on every start because the preference is persistent
+and an install that once recorded `false` would otherwise keep it forever.
+
 Three of them, and **pause is not an interrupt**:
 
 | | Acts on | The turn generating right now |

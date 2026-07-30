@@ -30,7 +30,29 @@ function ensureBridge() {
   chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
 }
 
+/**
+ * Clicking the toolbar icon opens the side panel.
+ *
+ * This was `false`, and there is no `action.onClicked` listener either, so the
+ * icon did nothing at all — the only way in was the *Dock* button inside the
+ * panel, which you cannot reach until the panel is already open.
+ *
+ * Set on every worker start, not just `onInstalled`. The preference is
+ * persistent, so an install that already recorded `false` would keep it
+ * forever otherwise, and an MV3 worker is restarted constantly — this is the
+ * one hook guaranteed to run again.
+ *
+ * With this enabled Chrome opens the panel itself and `action.onClicked` never
+ * fires, which is why there is no listener to add alongside it.
+ */
+function ensurePanelOpensOnIconClick() {
+  chrome.sidePanel
+    .setPanelBehavior({ openPanelOnActionClick: true })
+    .catch((err) => console.error('[aida] sidePanel behavior', err));
+}
+
 ensureBridge();
+ensurePanelOpensOnIconClick();
 chrome.runtime.onStartup?.addListener(ensureBridge);
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === KEEPALIVE_ALARM) startBridge();
@@ -38,12 +60,8 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 
 chrome.runtime.onInstalled.addListener(() => {
   ensureBridge();
-  chrome.sidePanel
-    .setPanelBehavior({ openPanelOnActionClick: false })
-    .catch((err) => console.error('[aida] sidePanel behavior', err));
+  ensurePanelOpensOnIconClick();
 });
-
-let openPanelOnAction = false;
 
 const handlers = {
   [MSG.HEALTH]: ({ port }) => agent.health(port),
@@ -79,12 +97,6 @@ const handlers = {
       return { opened: true };
     }
     return { opened: false, error: 'no_window' };
-  },
-  [MSG.TOGGLE_PANEL_BEHAVIOR]: async ({ enableSidePanelDefault }) => {
-    const enable = Boolean(enableSidePanelDefault);
-    await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: enable });
-    openPanelOnAction = enable;
-    return { sidePanelDefault: enable };
   },
 };
 

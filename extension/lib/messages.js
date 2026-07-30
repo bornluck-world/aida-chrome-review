@@ -18,7 +18,6 @@ export const MSG = {
   MULTI_PAGE_CONTEXT: 'aida/multiPageContext',
   ALL_TABS: 'aida/allTabs',
   OPEN_SIDE_PANEL: 'aida/openSidePanel',
-  TOGGLE_PANEL_BEHAVIOR: 'aida/togglePanelBehavior',
   // The bridge sends this browser's name when it connects, so renaming has to
   // drop the stream and reconnect — otherwise the agent keeps the old name
   // until something else happens to break the connection.
