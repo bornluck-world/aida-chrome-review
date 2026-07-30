@@ -20,14 +20,21 @@
           <span class="model" id="model">Connecting</span>
         </div>
       </div>
+      <!--
+        Flow leads: it is the tab that runs on its own once started, so it is
+        the one you open the panel to check. The initial `active` / `hidden`
+        state below matches `activeView` in panel.js — they are two halves of
+        one decision, and disagreeing shows the wrong panel until the script
+        runs.
+      -->
       <nav class="workspace-tabs" aria-label="AIDA workspace">
-        <button class="workspace-tab active" id="relayBtn" type="button" aria-selected="true">Relay</button>
-        <button class="workspace-tab" id="flowBtn" type="button" aria-selected="false">Flow</button>
+        <button class="workspace-tab active" id="flowBtn" type="button" aria-selected="true">Flow</button>
+        <button class="workspace-tab" id="relayBtn" type="button" aria-selected="false">Relay</button>
         <button class="workspace-tab" id="modelsBtn" type="button" aria-selected="false">Models</button>
       </nav>
       <div class="bar-right">
-        <button class="toolbar-button" id="openSidePanelBtn" aria-label="Dock to Side Panel" data-balloon-pos="down">Dock</button>
-        <button class="toolbar-button" id="setup" aria-label="Open setup" data-balloon-pos="down">Setup</button>
+        <button class="toolbar-button" id="openSidePanelBtn" aria-label="Dock to Side Panel" data-balloon-pos="left">Dock</button>
+        <button class="toolbar-button" id="setup" aria-label="Open setup" data-balloon-pos="left">Setup</button>
       </div>
     </header>
 
@@ -37,7 +44,7 @@
           <strong>Attach open tabs</strong>
           <span class="popover-caption">Selected page text is added to the draft.</span>
         </div>
-        <button type="button" class="icon-button" id="closeTabModal" aria-label="Close tab picker" data-balloon-pos="down">Close</button>
+        <button type="button" class="icon-button" id="closeTabModal" aria-label="Close tab picker" data-balloon-pos="left">Close</button>
       </div>
       <div class="popover-body" id="tabList"></div>
       <div class="popover-foot">
@@ -49,7 +56,7 @@
       Relay panel. The controls have to live outside the peer sites: you cannot
       click Stop inside a chat UI that is mid-generation on AIDA's behalf.
     -->
-    <section class="relay" id="relayPanel">
+    <section class="relay" id="relayPanel" hidden>
       <div class="relay-head">
         <div>
           <strong>Relay console</strong>
@@ -60,9 +67,9 @@
           type="button"
           class="icon-button"
           id="relayPing"
-          aria-label="Send a test message from one browser to the other and back" data-balloon-pos="down"
+          aria-label="Send a test message from one browser to the other and back" data-balloon-pos="left"
         >Ping</button>
-        <button type="button" class="icon-button" id="relayRefresh" aria-label="Re-probe adapters" data-balloon-pos="down">Refresh</button>
+        <button type="button" class="icon-button" id="relayRefresh" aria-label="Re-probe adapters" data-balloon-pos="left">Refresh</button>
       </div>
 
       <!--
@@ -156,8 +163,8 @@
           <strong>Web relay models</strong>
           <span class="models-caption">Driven through browser tabs. No API key is used.</span>
         </div>
-        <button type="button" class="icon-button" id="modelsGrantAll" aria-label="Grant every site's access" data-balloon-pos="down">Grant all</button>
-        <button type="button" class="icon-button" id="modelsRefresh" aria-label="Re-probe adapters" data-balloon-pos="down">Refresh</button>
+        <button type="button" class="icon-button" id="modelsGrantAll" aria-label="Grant every site's access" data-balloon-pos="left">Grant all</button>
+        <button type="button" class="icon-button" id="modelsRefresh" aria-label="Re-probe adapters" data-balloon-pos="left">Refresh</button>
       </div>
       <!--
         Grouped by whether the site needs an account, because that is the first
@@ -172,7 +179,7 @@
       </div>
     </section>
 
-    <section class="flow-panel" id="flowPanel" hidden>
+    <section class="flow-panel" id="flowPanel">
       <div class="flow-head">
         <div>
           <strong>ChatGPT → PowerShell</strong>
@@ -189,7 +196,7 @@
           type="button"
           class="icon-button"
           id="flowRefresh"
-          aria-label="Detect the ChatGPT conversation ID on the active tab" data-balloon-pos="down"
+          aria-label="Detect the ChatGPT conversation ID on the active tab" data-balloon-pos="left"
         >Refresh</button>
       </div>
 
