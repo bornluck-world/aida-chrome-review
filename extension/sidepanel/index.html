@@ -73,8 +73,13 @@
           <strong>Send between browsers</strong>
           <span id="relaySource">Choose source and destination</span>
         </div>
-        <textarea id="relayInput" rows="2" placeholder="Opening message for the selected browser"></textarea>
-        <div class="relay-launcher-actions">
+        <!--
+          Three lines, in the order the run is described: who is talking to
+          whom and for how long, then what to say, then how to send it. The
+          selects used to sit *below* the message box, which read backwards -
+          you wrote the message before knowing which peers it was going to.
+        -->
+        <div class="relay-launcher-row">
           <label>
             From browser
             <select id="relaySourceSelect" aria-label="Source browser"></select>
@@ -83,10 +88,15 @@
             To browser
             <select id="relayPartner" aria-label="Relay partner"></select>
           </label>
-          <label>
+          <label class="relay-turns">
             Turns
             <input id="relayTurns" type="number" min="0" max="2147483646" value="6" inputmode="numeric" />
           </label>
+        </div>
+
+        <textarea id="relayInput" rows="2" placeholder="Opening message for the selected browser"></textarea>
+
+        <div class="relay-launcher-buttons">
           <button id="relayStart" type="submit">Start relay</button>
           <!--
             Picks up a conversation already in progress: takes the source's
