@@ -85,7 +85,7 @@ aida-chrome/
 │   ├── src/
 │   │   ├── server.js          # app wiring, listen on 127.0.0.1
 │   │   ├── auth.js            # bearer token middleware
-│   │   ├── config.js          # .aida/config.json + env
+│   │   ├── config.js          # config.json (repo root) + env
 │   │   ├── routes/
 │   │   │   ├── health.js
 │   │   │   ├── chat.js        # POST /chat  (SSE)
@@ -143,7 +143,7 @@ Adapters normalize *to* this shape; nothing above the adapter layer knows which 
 
 ### Config
 
-`.aida/config.json`, gitignored and never sent to the extension:
+`config.json` at the repository root — **committed**, and never sent to the extension:
 
 ```json
 {
@@ -328,6 +328,7 @@ aida-chrome/
 ├── SUMMARIZE.md                    # decisions already made, with rationale
 ├── README.md                       # setup: npm install, load unpacked, pair
 ├── .gitignore                      # node_modules, .env, *.log, cdp/profiles/
+├── config.json                     # committed: shell policy, relay routing, providers (no secrets)
 ├── package.json                    # workspace root; scripts: start, test, chrome:*
 ├── start-aida-19222.ps1             # entry point: browser A, port 19222, slot "main"
 ├── start-aida-19223.ps1           # entry point: browser B, port 19223, slot "claude"
@@ -337,7 +338,7 @@ aida-chrome/
 │   ├── src/
 │   │   ├── index.js                # entrypoint: load config, resolve pwsh, banner, listen
 │   │   ├── server.js               # createContext + createApp; middleware order
-│   │   ├── config.js               # .aida/config.json + env merge, loopback enforced
+│   │   ├── config.js               # config.json (repo root) + env merge, loopback enforced
 │   │   ├── token.js                # token generation, safeEqual, pairing window
 │   │   ├── logger.js               # structured logs; redacts key-shaped values only
 │   │   ├── sse.js                  # shared SSE writer: heartbeat, flush, client cleanup
@@ -435,14 +436,20 @@ aida-chrome/
     └── providers.md○               # how to add an adapter
 ```
 
-**Runtime state** — outside the repo, on the user's machine:
+**Runtime state** — gitignored, never committed:
 
 ```
 <repo>/.aida/
-├── config.json†                    # providers, default model, shell policy
 ├── token†                          # bearer token, generated at first launch (0600)
+├── paired.json†                    # pinned pairing origins
 └── audit.log†                      # every command, decision, exit code, timestamp
 ```
+
+`config.json` is deliberately **not** in that list. It holds no secrets — provider
+keys come from the environment only, and `GET /providers` is asserted never to
+return key material — so it lives at the repository root as a committed project
+file that can be read, diffed and reviewed. `.aida/` keeps only what must never
+be committed.
 
 Two boundaries the layout is built to enforce, worth keeping intact as it grows:
 
@@ -741,7 +748,7 @@ Decisions already made are in [SUMMARIZE.md](SUMMARIZE.md) — notably agent-wit
 
 - [x] Repo scaffold, npm workspaces, `node --test` wiring
 - [x] Express app; **binds `127.0.0.1` explicitly** (verified via `netstat`); `GET /health`
-- [x] Config loader — `.aida/config.json` + env, validated at startup; loopback host enforced
+- [x] Config loader — `config.json` + env, validated at startup; loopback host enforced
 - [x] Token generation → `.aida/token`, exchanged via an 8-char single-use pairing code
 - [x] `middleware/auth.js` — bearer, hash-then-`timingSafeEqual`
 - [x] `middleware/origin.js` — allowlist; origin pinned on first successful pair
@@ -1012,7 +1019,7 @@ curl -s -H "Authorization: Bearer $(cat .aida/token)" \
 
 ### 15.3 Config
 
-`.aida/config.json` — the relay is **off by default**:
+`config.json` — the relay is **off by default**:
 
 ```json
 {
@@ -1077,7 +1084,7 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | Clicking the extension icon does nothing at all | No popup is declared, `openPanelOnActionClick` was `false`, and there is no `action.onClicked` listener - so the icon has no behaviour to fall back on. The worker now asserts the panel behaviour on every start; the preference is persistent, so setting it only on install leaves existing profiles stuck. | `extension/background.js` |
 | A Flow chain advances only when you press Enter in each PowerShell window | Flow awaited `awaitExit`, which resolves when the **console closes**, not when the command exits. The exit code and full output are final at `awaiting_close`; use `awaitCommandExit` ([D41](SUMMARIZE.md#d41)). | `agent/src/flow/flow.js` |
 | Pause is clicked, the Flow keeps running, and a PowerShell window opens per call | `transition()` guarded only TERMINAL, so the next progress state **overwrote `PAUSED`** — and the `if (run.state === PAUSED) return` below it could then never fire. The loop also checked for a pause only at the top of its iteration, then awaited a poll for seconds, which is exactly when the click lands ([D40](SUMMARIZE.md#d40)). | `agent/src/flow/flow.js` |
-| Config edit appears to do nothing | `.aida/config.json` is read at **startup only**. Restart the agent. | `agent/src/config.js` |
+| Config edit appears to do nothing | `config.json` is read at **startup only**. Restart the agent. | `agent/src/config.js` |
 | A selector matches nothing, on every page, always | `[aria-disabled="false"]` when the site **omits the attribute entirely**. `[attr="false"]` means "explicitly says false", not "not disabled" — use `:not([attr="true"])` ([D26](SUMMARIZE.md#d26)). | `extension/lib/sites/index.js` |
 | A signed-out peer stalls part-way through a session | Two different shapes, both after the free quota runs out: **ChatGPT** mounts an empty reply with a thinking placeholder and *no* stop control; **Gemini** mounts an empty reply and leaves its stop control stuck *on* — so one reads as "produced no text" and the other as "still generating". [D24](SUMMARIZE.md#d24) names both. Quota resets in about an hour. | — |
 | A resumed chat accepts text but silently ignores every submit | Observed on a signed-out Gemini conversation after a few turns: composer types fine, send button present and enabled, real *and* synthetic clicks and Enter all do nothing. A fresh chat works immediately. Not an event-trust problem — a dead session. | — |

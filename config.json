@@ -1,0 +1,16 @@
+{
+  "shellMode": "auto",
+  "webShellMode": "auto",
+  "relay": {
+    "enabled": true,
+    "sites": {
+      "chatgpt":    { "via": "extension", "instance": "main" },
+      "gemini":     { "via": "extension", "instance": "main" },
+      "deepseek":   { "via": "extension", "instance": "main" },
+      "kimi":       { "via": "extension", "instance": "main" },
+      "grok":       { "via": "extension", "instance": "main" },
+      "perplexity": { "via": "extension", "instance": "main" },
+      "claude":     { "via": "extension", "instance": "claude" }
+    }
+  }
+}

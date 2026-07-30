@@ -1,4 +1,4 @@
-import { readFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, mkdirSync, existsSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -39,6 +39,8 @@ const DEFAULTS = {
 
 const SHELL_MODES = new Set(['off', 'approve', 'allowlist', 'auto']);
 
+export const CONFIG_FILE = 'config.json';
+
 export function aidaHome() {
   // Keep state beside this checkout by default. The directory is gitignored,
   // so tokens and audit logs stay local without being scattered into the OS
@@ -46,6 +48,19 @@ export function aidaHome() {
   // installations that need a different location.
   return process.env.AIDA_HOME ||
     join(fileURLToPath(new URL('../../', import.meta.url)), '.aida');
+}
+
+/**
+ * Where `config.json` lives — the repository root, not the state directory.
+ *
+ * It is a *project* file rather than runtime state. Provider keys are read from
+ * the environment only and `GET /providers` is asserted never to return key
+ * material, so nothing here is secret; it is meant to be read, diffed, reviewed
+ * and committed. `.aida/` keeps what genuinely must not be committed — the
+ * bearer token and the pinned pairing origins — and stays gitignored.
+ */
+export function configPath() {
+  return process.env.AIDA_CONFIG || join(REPOSITORY_ROOT, CONFIG_FILE);
 }
 
 function readJson(path) {
@@ -101,10 +116,19 @@ function validate(config) {
   return config;
 }
 
-export function loadConfig({ home = aidaHome() } = {}) {
+export function loadConfig({ home = aidaHome(), configFile = configPath() } = {}) {
   mkdirSync(home, { recursive: true });
 
-  const fromFile = readJson(join(home, 'config.json')) ?? {};
+  const fromFile = readJson(configFile) ?? {};
+
+  // A config left behind in the state directory is no longer read. Say so
+  // rather than falling back to it: two files that both look like the config
+  // is a worse failure than one that is plainly ignored, and silently reverting
+  // someone to defaults is worse than both.
+  const legacy = join(home, CONFIG_FILE);
+  if (legacy !== configFile && existsSync(legacy)) {
+    console.warn(`[aida] ${legacy} is no longer read — move its contents to ${configFile}`);
+  }
   const fromEnv = {};
   if (process.env.AIDA_PORT) fromEnv.port = Number.parseInt(process.env.AIDA_PORT, 10);
   if (process.env.AIDA_SHELL_MODE) fromEnv.shellMode = process.env.AIDA_SHELL_MODE;

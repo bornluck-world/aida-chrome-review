@@ -13,7 +13,11 @@ export async function startTestAgent(overrides = {}, ctxOptions = {}) {
   // Keep automated shell tests headless even though the product default is a
   // visible, user-closeable PowerShell window.
   const config = {
-    ...loadConfig({ home }),
+    // `configFile` inside the throwaway home, not the repository's real
+    // config.json — otherwise every agent test would silently inherit whatever
+    // shellMode the developer happens to have set, and the policy tests would
+    // stop testing the default they exist to pin.
+    ...loadConfig({ home, configFile: join(home, 'config.json') }),
     visiblePowerShell: false,
     flowScriptDirectory: join(home, 'aida-temp-script'),
     home,

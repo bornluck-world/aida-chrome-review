@@ -61,8 +61,8 @@ test('token survives a restart against the same home', (t) => {
   const home = mkdtempSync(join(tmpdir(), 'aida-restart-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
 
-  const first = createContext({ ...loadConfig({ home }), home });
-  const second = createContext({ ...loadConfig({ home }), home });
+  const first = createContext({ ...loadConfig({ home, configFile: join(home, 'config.json') }), home });
+  const second = createContext({ ...loadConfig({ home, configFile: join(home, 'config.json') }), home });
 
   assert.equal(second.token, first.token, 'the bearer token must be stable across restarts');
   assert.notEqual(second.pairing.code, first.pairing.code, 'each start issues a fresh pairing code');

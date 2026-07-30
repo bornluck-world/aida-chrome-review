@@ -14,7 +14,7 @@ export function relayRoutes(ctx) {
 
   const guard = (req, res) => {
     if (!ctx.config.relay?.enabled) {
-      res.status(404).json({ error: 'relay_disabled', detail: 'Set relay.enabled in .aida/config.json.' });
+      res.status(404).json({ error: 'relay_disabled', detail: 'Set relay.enabled in config.json.' });
       return false;
     }
     return true;

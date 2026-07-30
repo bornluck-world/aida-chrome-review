@@ -231,7 +231,7 @@ old kill-first behavior when explicitly run without `-NoKill`.
 ## Web relay (D4)
 
 Two chat UIs talking to each other, with AIDA holding the baton in between.
-Off by default — set `relay.enabled` in `.aida/config.json`.
+Off by default — set `relay.enabled` in `config.json`.
 
 ```sh
 curl -X POST http://127.0.0.1:8787/relay \
@@ -468,7 +468,7 @@ signed-in page over CDP instead ([D14](SUMMARIZE.md#d14)).
 
 Set `ANTHROPIC_API_KEY` and restart — the agent auto-registers an `anthropic` provider on `claude-opus-5`. Nothing else to configure.
 
-For anything else, `.aida/config.json`:
+For anything else, `config.json`:
 
 ```json
 {
@@ -493,7 +493,19 @@ Keys go in `AIDA_PROVIDER_DEEPSEEK_KEY` / `AIDA_PROVIDER_GEMINI_KEY`. Tool use i
 
 ## Configuration
 
-`.aida/config.json` — safe to read and diff; **no secrets belong here.**
+`config.json` lives at the **repository root and is committed**. It holds no
+secrets — provider keys are read from the environment only — so it is safe to
+read, diff, review, and paste into a bug report. `AIDA_CONFIG` points elsewhere
+if you need it.
+
+The gitignored `.aida/` keeps only what must never be committed: the bearer
+`token`, `paired.json`, and `audit.log`. A `config.json` left there from an
+earlier version is **no longer read**, and the agent says so on startup rather
+than silently reverting you to defaults.
+
+> Because it is committed, `shellMode` and `webShellMode` are now a property of
+> the *repository*, not just your machine. Anything more permissive than
+> `approve` is inherited by everyone who clones — see [D4](SUMMARIZE.md#d4).
 
 ```json
 {

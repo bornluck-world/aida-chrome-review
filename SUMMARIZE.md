@@ -31,6 +31,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D40](#d40) | A pause outranks every progress state, enforced in `transition()` | 2026-07-30 |
 | [D41](#d41) | Flow waits for the command to exit, not for the window to be closed | 2026-07-30 |
 | [D42](#d42) | The extension reloads on every Chrome start; a failed reload is fatal | 2026-07-31 |
+| [D43](#d43) | `config.json` is a committed project file at the repository root | 2026-07-31 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -577,6 +578,10 @@ conversation was hidden, restored that tab to visible, and injected an
 ## D39
 ### Runtime state lives in the repository-local `.aida` directory
 
+> **Amended by [D43](#d43).** `config.json` moved back out of `.aida/` to the
+> repository root and is committed; the directory now holds only the token,
+> pairing record, and audit log.
+
 **Chosen:** move AIDA's token, pairing record, audit log, and configuration
 from the OS profile into the checkout's gitignored `.aida/` directory. The
 module-derived repository path is the default for every entry point; the
@@ -599,7 +604,7 @@ hardening remains unimplemented; gitignore prevents commits, not local reads.
 created by `/exec`, provider tools, MCP, or Flow. Each Windows job opens a
 normal console, mirrors command output into AIDA's existing stream, preserves
 the inner PowerShell exit code, and stops at **Press Enter to close this
-window**. Flow exposes a per-run checkbox; `.aida/config.json` and
+window**. Flow exposes a per-run checkbox; `config.json` and
 `AIDA_VISIBLE_POWERSHELL` set the global default. `false` retains the original
 hidden pipe runner.
 
@@ -748,3 +753,36 @@ the bridge had not reconnected yet. Step 4 now polls.
 It also identifies AIDA's worker by asking it `chrome.runtime.getManifest().name`
 rather than matching `background.js`, which would pick up any other unpacked
 extension in the profile.
+
+## D43
+### `config.json` is a committed project file at the repository root
+
+**Chosen:** `config.json` lives beside `package.json` and is tracked in git.
+`.aida/` keeps only the bearer token, `paired.json`, and `audit.log`, and stays
+gitignored. `AIDA_CONFIG` overrides the path, mirroring `AIDA_HOME`. Amends
+[D39](#d39), which had moved configuration into `.aida/` along with the state.
+
+**Why:** it holds no secrets by construction. Provider keys are read from the
+environment only, and `GET /providers` is asserted never to return key material
+— that has been true since [D1](#d1). What is left is shell policy, relay
+routing, and provider names: exactly the things worth reviewing in a diff and
+worth having identical across machines. Burying it in a gitignored directory
+made a reviewable file unreviewable and per-machine by accident.
+
+**Consequence, and it is the important one:** `shellMode` and `webShellMode` are
+now a property of the **repository**, not of one developer's machine. Anything
+more permissive than `approve` is inherited by everyone who clones, which is a
+different claim from "this is how I have my laptop set up". [D4](#d4)'s
+off-by-default reasoning applies with more force here, not less.
+
+**Rejected:** a fallback that reads `.aida/config.json` when the root file is
+absent. Two files that both look like the config is a worse failure than one
+that is plainly ignored — so the old path is not read, and the agent warns on
+startup when a file is still sitting there rather than silently reverting
+someone to defaults.
+
+**Consequence for tests:** `loadConfig` takes an explicit `configFile`, and the
+test fixtures pass one inside their throwaway home. Without that, every agent
+test would have inherited the committed config — including whatever `shellMode`
+happened to be set — and the policy tests that pin the off-by-default behaviour
+would have quietly stopped testing it.

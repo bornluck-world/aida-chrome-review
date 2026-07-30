@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULTS, REPOSITORY_ROOT, aidaHome, loadConfig } from '../src/config.js';
+import { DEFAULTS, REPOSITORY_ROOT, aidaHome, configPath, loadConfig } from '../src/config.js';
 
 test('relay stays off by default but the browser launcher can opt in through the environment', () => {
   const home = mkdtempSync(join(tmpdir(), 'aida-config-test-'));
@@ -16,10 +16,10 @@ test('relay stays off by default but the browser launcher can opt in through the
     assert.equal(DEFAULTS.webShellMode, 'off');
     assert.equal(DEFAULTS.visiblePowerShell, true);
     assert.equal(DEFAULTS.flowScriptDirectory, join(REPOSITORY_ROOT, 'aida-temp-script'));
-    assert.equal(loadConfig({ home }).relay.enabled, false);
+    assert.equal(loadConfig({ home, configFile: join(home, 'config.json') }).relay.enabled, false);
 
     process.env.AIDA_RELAY_ENABLED = 'true';
-    assert.equal(loadConfig({ home }).relay.enabled, true);
+    assert.equal(loadConfig({ home, configFile: join(home, 'config.json') }).relay.enabled, true);
   } finally {
     if (previous === undefined) delete process.env.AIDA_RELAY_ENABLED;
     else process.env.AIDA_RELAY_ENABLED = previous;
@@ -34,7 +34,7 @@ test('a relative Flow script directory resolves from the repository root', () =>
   try {
     process.env.AIDA_FLOW_SCRIPT_DIRECTORY = './custom-flow-scripts';
     assert.equal(
-      loadConfig({ home }).flowScriptDirectory,
+      loadConfig({ home, configFile: join(home, 'config.json') }).flowScriptDirectory,
       join(REPOSITORY_ROOT, 'custom-flow-scripts'),
     );
   } finally {
@@ -50,12 +50,44 @@ test('visible PowerShell can be disabled through the environment', () => {
 
   try {
     process.env.AIDA_VISIBLE_POWERSHELL = 'false';
-    assert.equal(loadConfig({ home }).visiblePowerShell, false);
+    assert.equal(loadConfig({ home, configFile: join(home, 'config.json') }).visiblePowerShell, false);
     process.env.AIDA_VISIBLE_POWERSHELL = 'true';
-    assert.equal(loadConfig({ home }).visiblePowerShell, true);
+    assert.equal(loadConfig({ home, configFile: join(home, 'config.json') }).visiblePowerShell, true);
   } finally {
     if (previous === undefined) delete process.env.AIDA_VISIBLE_POWERSHELL;
     else process.env.AIDA_VISIBLE_POWERSHELL = previous;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('config.json is a committed project file at the repository root, not state', () => {
+  const previous = process.env.AIDA_CONFIG;
+  try {
+    delete process.env.AIDA_CONFIG;
+    assert.equal(configPath(), join(REPOSITORY_ROOT, 'config.json'));
+    // The point of the move: it is readable, diffable and reviewable, so it
+    // must not sit inside the gitignored state directory.
+    assert.notEqual(configPath(), join(aidaHome(), 'config.json'));
+    assert.ok(existsSync(configPath()), 'the repository ships a config.json');
+
+    process.env.AIDA_CONFIG = join(tmpdir(), 'somewhere-else.json');
+    assert.equal(configPath(), join(tmpdir(), 'somewhere-else.json'));
+  } finally {
+    if (previous === undefined) delete process.env.AIDA_CONFIG;
+    else process.env.AIDA_CONFIG = previous;
+  }
+});
+
+test('an explicit configFile keeps the repository config out of a test run', () => {
+  const home = mkdtempSync(join(tmpdir(), 'aida-config-isolation-'));
+  try {
+    // The committed config enables relay and may set a permissive shellMode.
+    // Tests that pin defaults must not inherit either, so isolation has to be
+    // stated rather than assumed from `home`.
+    const isolated = loadConfig({ home, configFile: join(home, 'config.json') });
+    assert.equal(isolated.shellMode, 'off');
+    assert.equal(isolated.relay.enabled, DEFAULTS.relay.enabled);
+  } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });

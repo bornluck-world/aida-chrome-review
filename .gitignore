@@ -1,11 +1,14 @@
 node_modules/
 dist/
 *.log
+./package-lock.json
 
 # never commit secrets or local state
 .env
 .env.*
 !.env.example
+# token, paired.json and audit.log only. config.json is NOT here: it holds no
+# secrets and lives committed at the repository root.
 .aida/
 aida-temp-script/
 cdp/profiles/
