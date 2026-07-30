@@ -19,7 +19,7 @@ A local Node/Express **agent** holds the provider keys and (later) runs PowerShe
 | ✅ **ChatGPT Flow** | ChatGPT Web emits strict `aida_call` JSON → AIDA runs PowerShell → returns `aida_result` |
 | ⏳ **Delegation, orchestration** | Phases 5–6, blocked on the `codex` / `claude` CLIs |
 
-Verification on 2026-07-30 has 130 tests total and 128 passing. The two remaining timeouts are the pre-existing PowerShell manual-kill and command-timeout cases in `exec.test.js`; output-cap termination now passes. Flow protocol, rendered-code parsing, conversation-ID gating, focus restoration, UI wiring, policy, paused approvals, result buffering, and conversation-loss coverage passes.
+Verification on 2026-07-30 has 131 tests total and 129 passing. The two remaining timeouts are the pre-existing PowerShell manual-kill and command-timeout cases in `exec.test.js`; output-cap termination now passes. Flow protocol, rendered-code parsing, conversation-ID gating, focus restoration, UI wiring, policy, paused approvals, result buffering, conversation-loss, and repository-local state coverage passes.
 
 Flow is also verified live against signed-in ChatGPT: the conversation emitted
 `live-focus-20260730b`, AIDA ran
@@ -40,7 +40,7 @@ The agent binds `127.0.0.1:8787` and prints a pairing code:
 
 ```
   AIDA agent 0.0.1
-  http://127.0.0.1:8787   state: ~/.aida
+  http://127.0.0.1:8787   state: <repo>/.aida
   shell: off  (set AIDA_SHELL_MODE=approve to enable)
 
   Not paired yet. Open the AIDA extension options and enter:
@@ -222,7 +222,7 @@ old kill-first behavior when explicitly run without `-NoKill`.
 ## Web relay (D4)
 
 Two chat UIs talking to each other, with AIDA holding the baton in between.
-Off by default — set `relay.enabled` in `~/.aida/config.json`.
+Off by default — set `relay.enabled` in `.aida/config.json`.
 
 ```sh
 curl -X POST http://127.0.0.1:8787/relay \
@@ -442,9 +442,9 @@ steal focus.
 npm test
 ```
 
-> **Current result (2026-07-30):** 130 total, 128 passing. The two failures
+> **Current result (2026-07-30):** 131 total, 129 passing. The two failures
 > are the pre-existing `exec.test.js` manual-kill and command-timeout cases.
-> Flow's protocol, rendered-code parsing, conversation-ID gating, focus restoration, UI wiring, policy clamp, paused approvals, result buffering, and conversation-loss tests pass.
+> Flow's protocol, rendered-code parsing, conversation-ID gating, focus restoration, UI wiring, policy clamp, paused approvals, result buffering, conversation-loss, and repository-local state tests pass.
 
 Covers the security boundary specifically: unauthenticated requests, wrong tokens, web-page origins, unpaired extensions, code reuse, expired pairing windows, every shell policy mode, MCP per-peer scoping, and relay transport routing.
 
@@ -458,7 +458,7 @@ signed-in page over CDP instead ([D14](SUMMARIZE.md#d14)).
 
 Set `ANTHROPIC_API_KEY` and restart — the agent auto-registers an `anthropic` provider on `claude-opus-5`. Nothing else to configure.
 
-For anything else, `~/.aida/config.json`:
+For anything else, `.aida/config.json`:
 
 ```json
 {
@@ -483,7 +483,7 @@ Keys go in `AIDA_PROVIDER_DEEPSEEK_KEY` / `AIDA_PROVIDER_GEMINI_KEY`. Tool use i
 
 ## Configuration
 
-`~/.aida/config.json` — safe to read and diff; **no secrets belong here.**
+`.aida/config.json` — safe to read and diff; **no secrets belong here.**
 
 ```json
 {
@@ -496,7 +496,9 @@ Keys go in `AIDA_PROVIDER_DEEPSEEK_KEY` / `AIDA_PROVIDER_GEMINI_KEY`. Tool use i
 
 Environment overrides: `AIDA_PORT`, `AIDA_SHELL_MODE`, `AIDA_HOME`.
 
-Runtime state in `~/.aida/`: `token` (bearer token), `paired.json` (pinned origins), later `audit.log` and the conversation store.
+Runtime state in the repository's gitignored `.aida/`: `token` (bearer token),
+`paired.json` (pinned origins), `audit.log`, and later the conversation store.
+Set `AIDA_HOME` to override this location.
 
 ## Security notes
 

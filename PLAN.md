@@ -21,7 +21,7 @@ Last verified: **2026-07-29**, live against two signed-in Chrome instances.
 | Phase 6 (orchestration) | ⛔ blocked — Desktop-vs-Claude-Code decision (§10.1) |
 | Phase 7 / D4 relay | 🟡 works end to end; D1 and D3 blocked on no `claude` CLI |
 | ChatGPT → PowerShell Flow | ✅ verified live: rendered call → PowerShell exit 0 → focus restored → result in same conversation |
-| Tests | verified 2026-07-30: 130 total, 128 passing; the pre-existing manual-kill and command-timeout PowerShell cases time out. Flow protocol, rendered-code parsing, conversation-ID gating, focus restoration, UI wiring, policy, paused approvals, result buffering, and conversation-loss tests pass. |
+| Tests | verified 2026-07-30: 131 total, 129 passing; the pre-existing manual-kill and command-timeout PowerShell cases time out. Flow protocol, rendered-code parsing, conversation-ID gating, focus restoration, UI wiring, policy, paused approvals, result buffering, conversation-loss, and repository-local state tests pass. |
 
 **What works right now**, verified live rather than inferred:
 
@@ -85,7 +85,7 @@ aida-chrome/
 │   ├── src/
 │   │   ├── server.js          # app wiring, listen on 127.0.0.1
 │   │   ├── auth.js            # bearer token middleware
-│   │   ├── config.js          # ~/.aida/config.json + .env
+│   │   ├── config.js          # .aida/config.json + env
 │   │   ├── routes/
 │   │   │   ├── health.js
 │   │   │   ├── chat.js        # POST /chat  (SSE)
@@ -143,7 +143,7 @@ Adapters normalize *to* this shape; nothing above the adapter layer knows which 
 
 ### Config
 
-`~/.aida/config.json`, never checked in, never sent to the extension:
+`.aida/config.json`, gitignored and never sent to the extension:
 
 ```json
 {
@@ -238,15 +238,15 @@ The relay controls are deliberately **out-of-band from the peers themselves**: y
 A localhost port that runs PowerShell is a real attack surface. Any page in any browser can issue requests to `127.0.0.1`. These are requirements, not hardening niceties:
 
 1. **Bind to `127.0.0.1` explicitly.** Never `0.0.0.0` — that exposes the shell endpoint to the local network.
-2. **Bearer token on every meaningful route.** Generated at first launch, stored in `~/.aida/token`, exchanged via a short pairing code. Compare with `crypto.timingSafeEqual` over hashes, so neither value nor length leaks.
-   - ⚠️ **Known gap:** the file is written `0600`, but Windows does not honour POSIX modes — verified as `644` on NTFS. The practical boundary today is that it lives under the user profile. Proper ACL restriction (`icacls`) is unimplemented; any local process running as the user can currently read the token.
+2. **Bearer token on every meaningful route.** Generated at first launch, stored in the repository-local `.aida/token`, exchanged via a short pairing code. Compare with `crypto.timingSafeEqual` over hashes, so neither value nor length leaks.
+   - ⚠️ **Known gap:** the file is written `0600`, but Windows does not honour POSIX modes — verified as `644` on NTFS. The practical boundary today is the gitignored repository-local `.aida` directory. Proper ACL restriction (`icacls`) is unimplemented; any local process running as the user can currently read the token.
 3. **Pairing flow.** The agent accepts `POST /pair` only within a short window after startup and only from a `chrome-extension://` origin. The user pastes or confirms the printed code. After pairing, the token lives in `chrome.storage.local`.
 4. **CORS locked to two known origins** — `chrome-extension://<id>` and the portal's own loopback origin. Explicit allowlist; no wildcard, no reflected `Origin`. The portal is same-origin with the API, so it needs no CORS grant of its own; the entry exists only to make the allowlist explicit.
    - The portal's session cookie introduces **CSRF**, which a bearer-only API did not have. Require a CSRF token on state-changing routes, `SameSite=Strict` on the cookie, and keep the `Origin` check (§6.5) in front of both.
 5. **Reject cross-site requests.** Check `Origin` / `Sec-Fetch-Site` on every state-changing route so a random web page can't drive the agent even if it guesses the port. Non-simple `Content-Type: application/json` + a required auth header already blocks the simple-request path; this closes the rest.
 6. **Keys never leave the agent.** The extension holds the pairing token and nothing else.
 7. **Execution off by default**, `approve` as the recommended mode (§4).
-8. **Structured audit log** — every command, its policy decision, exit code, and timestamp, appended to `~/.aida/audit.log`.
+8. **Structured audit log** — every command, its policy decision, exit code, and timestamp, appended to `.aida/audit.log`.
 
 ---
 
@@ -319,7 +319,7 @@ aida-chrome/
 │   ├── src/
 │   │   ├── index.js                # entrypoint: load config, resolve pwsh, banner, listen
 │   │   ├── server.js               # createContext + createApp; middleware order
-│   │   ├── config.js               # ~/.aida/config.json + env merge, loopback enforced
+│   │   ├── config.js               # .aida/config.json + env merge, loopback enforced
 │   │   ├── token.js                # token generation, safeEqual, pairing window
 │   │   ├── logger.js               # structured logs; redacts key-shaped values only
 │   │   ├── sse.js                  # shared SSE writer: heartbeat, flush, client cleanup
@@ -355,7 +355,7 @@ aida-chrome/
 │   │   │   ├── runner.js           # spawn, stream, timeout, taskkill /T process tree
 │   │   │   ├── jobs.js             # job registry, output cap, TTL, approval state
 │   │   │   ├── policy.js           # off | approve | allowlist | auto; remote ceilings
-│   │   │   └── audit.js            # append-only ~/.aida/audit.log, origin-tagged
+│   │   │   └── audit.js            # append-only .aida/audit.log, origin-tagged
 │   │   │
 │   │   ├── tools/
 │   │   │   └── shell-tool.js       # run_powershell as a model tool + approval round-trip
@@ -418,7 +418,7 @@ aida-chrome/
 **Runtime state** — outside the repo, on the user's machine:
 
 ```
-~/.aida/
+<repo>/.aida/
 ├── config.json†                    # providers, default model, shell policy
 ├── token†                          # bearer token, generated at first launch (0600)
 └── audit.log†                      # every command, decision, exit code, timestamp
@@ -721,8 +721,8 @@ Decisions already made are in [SUMMARIZE.md](SUMMARIZE.md) — notably agent-wit
 
 - [x] Repo scaffold, npm workspaces, `node --test` wiring
 - [x] Express app; **binds `127.0.0.1` explicitly** (verified via `netstat`); `GET /health`
-- [x] Config loader — `~/.aida/config.json` + env, validated at startup; loopback host enforced
-- [x] Token generation → `~/.aida/token`, exchanged via an 8-char single-use pairing code
+- [x] Config loader — `.aida/config.json` + env, validated at startup; loopback host enforced
+- [x] Token generation → `.aida/token`, exchanged via an 8-char single-use pairing code
 - [x] `middleware/auth.js` — bearer, hash-then-`timingSafeEqual`
 - [x] `middleware/origin.js` — allowlist; origin pinned on first successful pair
 - [x] MV3 manifest, service worker, side-panel shell, options page with pairing UI
@@ -818,7 +818,7 @@ Rationale and consequences: [D3](SUMMARIZE.md#d3). Two build notes that follow f
 
 Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peers keep their own conversation state server-side, so the relay needed only an in-memory transcript and a baton. Phase 6 is for *process* peers, where AIDA owns the state and a pause of real duration outlives the worker.
 
-- [ ] Conversation store — SQLite under `~/.aida/`; in-memory won't survive pause
+- [ ] Conversation store — SQLite under `.aida/`; in-memory won't survive pause
 - [ ] Session identity binding at handshake; strangers can't claim a role
 - [ ] Broker tools: `open` / `post` / `await_turn` / `close`
 - [ ] Baton state machine
@@ -980,9 +980,9 @@ Three checks, in increasing cost. Do them in order; each one's failure points so
 
 ```sh
 curl -s localhost:8787/health        # → "browsers": ["main","claude"]
-curl -s -X POST -H "Authorization: Bearer $(cat ~/.aida/token)" \
+curl -s -X POST -H "Authorization: Bearer $(cat .aida/token)" \
      localhost:8787/relay/ping       # → ok:true + per-hop latency
-curl -s -H "Authorization: Bearer $(cat ~/.aida/token)" \
+curl -s -H "Authorization: Bearer $(cat .aida/token)" \
      localhost:8787/relay/sites      # → per-peer READY / reason
 ```
 
@@ -992,7 +992,7 @@ curl -s -H "Authorization: Bearer $(cat ~/.aida/token)" \
 
 ### 15.3 Config
 
-`~/.aida/config.json` — the relay is **off by default**:
+`.aida/config.json` — the relay is **off by default**:
 
 ```json
 {
@@ -1051,7 +1051,7 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | Message count grows by more than one per turn | A `message` selector with a **comma over nested elements** — it reads "any of these" but matches all of them, and "last match" silently becomes "innermost" ([D25](SUMMARIZE.md#d25)). | `extension/lib/sites/index.js` |
 | A spawned PowerShell window reports `The term 'X' is not recognized` | `Start-Process -ArgumentList` flattens its array into one command line and **strips embedded double quotes**, so `-Command '... = "X Y"'` reaches the child unquoted. Hand it `-EncodedCommand` (base64 UTF-16LE) instead - verbatim, no re-parsing. Note it is *non-terminating*, so later lines still run and a health check still passes: only the window shows it. | `start-aida.ps1` |
 | Clicking the extension icon does nothing at all | No popup is declared, `openPanelOnActionClick` was `false`, and there is no `action.onClicked` listener - so the icon has no behaviour to fall back on. The worker now asserts the panel behaviour on every start; the preference is persistent, so setting it only on install leaves existing profiles stuck. | `extension/background.js` |
-| Config edit appears to do nothing | `~/.aida/config.json` is read at **startup only**. Restart the agent. | `agent/src/config.js` |
+| Config edit appears to do nothing | `.aida/config.json` is read at **startup only**. Restart the agent. | `agent/src/config.js` |
 | A selector matches nothing, on every page, always | `[aria-disabled="false"]` when the site **omits the attribute entirely**. `[attr="false"]` means "explicitly says false", not "not disabled" — use `:not([attr="true"])` ([D26](SUMMARIZE.md#d26)). | `extension/lib/sites/index.js` |
 | A signed-out peer stalls part-way through a session | Two different shapes, both after the free quota runs out: **ChatGPT** mounts an empty reply with a thinking placeholder and *no* stop control; **Gemini** mounts an empty reply and leaves its stop control stuck *on* — so one reads as "produced no text" and the other as "still generating". [D24](SUMMARIZE.md#d24) names both. Quota resets in about an hour. | — |
 | A resumed chat accepts text but silently ignores every submit | Observed on a signed-out Gemini conversation after a few turns: composer types fine, send button present and enabled, real *and* synthetic clicks and Enter all do nothing. A fresh chat works immediately. Not an event-trust problem — a dead session. | — |

@@ -27,6 +27,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D19](#d19) | Turn completion needs two signals, not a message count | 2026-07-29 |
 | [D35](#d35) | Startup is resumable and model tabs open only on demand | 2026-07-30 |
 | [D38](#d38) | Chat replaces provider chat with a checkpointed ChatGPT → PowerShell Flow | 2026-07-30 |
+| [D39](#d39) | Runtime state lives in the repository-local `.aida` directory | 2026-07-30 |
 
 ---
 
@@ -566,3 +567,21 @@ shape as well. A repeated live run executed
 `Write-Output AIDA_FLOW_LIVE_OK; Get-Date -Format o` with exit 0 while the
 conversation was hidden, restored that tab to visible, and injected an
 `AIDA_RESULT` containing the marker into the same `/c/<id>` conversation.
+
+## D39
+### Runtime state lives in the repository-local `.aida` directory
+
+**Chosen:** move AIDA's token, pairing record, audit log, and configuration
+from the OS profile into the checkout's gitignored `.aida/` directory. The
+module-derived repository path is the default for every entry point; the
+`AIDA_HOME` environment variable remains an explicit override.
+
+**Why:** launchers, `npm start`, and MCP must resolve the same state without a
+machine-global environment setting. Keeping it beside the checkout also makes
+the complete local installation visible and portable while `.gitignore`
+prevents credentials and audit data from entering commits.
+
+**Consequence:** moving the directory preserves the existing bearer token and
+paired extension, so no re-pair is required. Deleting the checkout now also
+deletes AIDA's local state unless `.aida/` is backed up first. Windows ACL
+hardening remains unimplemented; gitignore prevents commits, not local reads.

@@ -1,6 +1,6 @@
 import { readFileSync, mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const DEFAULTS = {
   port: 8787,
@@ -33,7 +33,12 @@ const DEFAULTS = {
 const SHELL_MODES = new Set(['off', 'approve', 'allowlist', 'auto']);
 
 export function aidaHome() {
-  return process.env.AIDA_HOME || join(homedir(), '.aida');
+  // Keep state beside this checkout by default. The directory is gitignored,
+  // so tokens and audit logs stay local without being scattered into the OS
+  // profile. AIDA_HOME remains the explicit override for packaged/deployed
+  // installations that need a different location.
+  return process.env.AIDA_HOME ||
+    join(fileURLToPath(new URL('../../', import.meta.url)), '.aida');
 }
 
 function readJson(path) {
