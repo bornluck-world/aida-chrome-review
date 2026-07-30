@@ -366,6 +366,91 @@ test('execution mode can be changed while paused, and applies on resume', async 
   flow.stop(run.id);
 });
 
+test('the PowerShell window setting can be changed while paused', async () => {
+  const transport = fakeTransport();
+  const jobs = controlledJobs();
+  const flow = createFlow({
+    transport,
+    jobs,
+    config: {
+      shellMode: 'auto',
+      webShellMode: 'auto',
+      flowScriptDirectory: 'C:\\AIDA\\aida-temp-script',
+      flow: { pollIntervalMs: 5, quietMs: 1 },
+    },
+  });
+  const run = await flow.start({ mode: 'auto', instance: '19222c', visiblePowerShell: true });
+  assert.equal(run.visiblePowerShell, true);
+
+  flow.pause(run.id);
+  await waitFor(() => run.state === FLOW_STATE.PAUSED);
+
+  // Rejected before it can be applied, and while the run is still paused —
+  // resume() no-ops on a running run, so a later check would prove nothing.
+  await assert.rejects(
+    () => flow.resume(run.id, { visiblePowerShell: 'yes' }),
+    (err) => err.code === 'invalid_visible_powershell',
+  );
+  assert.equal(run.visiblePowerShell, true, 'the rejected value is not applied');
+  assert.equal(run.state, FLOW_STATE.PAUSED, 'and the run stays paused');
+
+  await flow.resume(run.id, { visiblePowerShell: false });
+  assert.equal(run.visiblePowerShell, false);
+  assert.ok(
+    run.history.some((e) => e.type === 'window_changed' && e.from === true && e.to === false),
+    'the change is recorded, not silent',
+  );
+
+  const call = [
+    '```aida_call',
+    '{"id":"call-1","command":"Write-Output hello","purpose":"test"}',
+    '```',
+  ].join('\n');
+  const poll = {
+    started: true, generating: false, text: call,
+    before: { count: 2, text: call }, conversationId: 'conversation-1',
+  };
+  transport.polls.push(poll, poll);
+  await waitFor(() => jobs.created.length === 1);
+  assert.equal(jobs.created[0].visiblePowerShell, false, 'the next job runs hidden');
+
+  flow.stop(run.id);
+});
+
+test('a Flow call runs inside its script directory, not the repository root', async () => {
+  const transport = fakeTransport();
+  const jobs = controlledJobs();
+  const flow = createFlow({
+    transport,
+    jobs,
+    config: {
+      shellMode: 'auto',
+      webShellMode: 'auto',
+      flowScriptDirectory: 'C:\\AIDA\\aida-temp-script',
+      flow: { pollIntervalMs: 5, quietMs: 1 },
+    },
+  });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+
+  const call = [
+    '```aida_call',
+    '{"id":"call-1","command":"Set-Content out.txt hello","purpose":"test"}',
+    '```',
+  ].join('\n');
+  const poll = {
+    started: true, generating: false, text: call,
+    before: { count: 2, text: call }, conversationId: 'conversation-1',
+  };
+  transport.polls.push(poll, poll);
+  await waitFor(() => jobs.created.length === 1);
+
+  // The setup prompt promises the model that a relative path lands in the
+  // script directory. That is only true if the job actually runs there.
+  assert.equal(jobs.created[0].cwd, 'C:\\AIDA\\aida-temp-script');
+
+  flow.stop(run.id);
+});
+
 test('a paused run cannot use resume to escape the configured ceiling', async () => {
   const transport = fakeTransport();
   const jobs = controlledJobs();

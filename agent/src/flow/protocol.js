@@ -107,10 +107,11 @@ export function flowSetupPrompt({ scriptDirectory } = {}) {
     'If PowerShell is not needed, answer normally and do not emit an aida_call block.',
     '',
     `Each approved command is saved as its own .ps1 file under ${where} and executed with`,
-    'PowerShell -File, not as an inline one-liner. So:',
+    `PowerShell -File, using ${where} as the working directory. So:`,
     '- Multi-line scripts are fine. Use real newlines in the command string rather than chaining with ";".',
     '- The script runs -NonInteractive: never use Read-Host, pause, or anything that waits for input.',
+    `- ${where} is your workspace. Anything the script creates with a relative path -- output files, downloads, a scratch folder -- is written there. Keep work there unless the user names another location, and use an absolute path when they do.`,
     '- Write output to the standard streams (Write-Output, Write-Error). That output is what is returned to you.',
-    '- The file is written fresh per call and named after the call id, so do not rely on files from earlier calls persisting there.',
+    '- Each call gets a fresh .ps1 named after its call id. Files you create do persist between calls; the script files themselves are not something to depend on.',
   ].join('\n');
 }

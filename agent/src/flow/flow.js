@@ -388,6 +388,12 @@ export function createFlow({ transport, jobs, config }) {
       visiblePowerShell: run.visiblePowerShell,
       scriptDirectory: run.scriptDirectory,
       scriptName: call.id,
+      // Run *in* the script directory, so a relative path in a model-authored
+      // command writes there rather than into the repository root. The setup
+      // prompt tells the model this, and it has to be true before it is said.
+      // The directory already exists by now: materializing the .ps1 creates it
+      // before the process is spawned.
+      cwd: run.scriptDirectory || undefined,
     });
     run.currentJobId = job.id;
 
@@ -575,16 +581,31 @@ export function createFlow({ transport, jobs, config }) {
    * ceiling forbids is rejected without side effects. It cannot be used to
    * escape the ceiling — the clamp in effectiveMode still applies.
    */
-  async function resume(id, { mode = null } = {}) {
+  async function resume(id, { mode = null, visiblePowerShell = null } = {}) {
     const run = runs.get(id);
     if (!run) return null;
     if (run.state !== FLOW_STATE.PAUSED) return run;
+
+    if (visiblePowerShell !== null && typeof visiblePowerShell !== 'boolean') {
+      throw Object.assign(new Error('visiblePowerShell must be true or false'), {
+        code: 'invalid_visible_powershell',
+      });
+    }
 
     if (mode && mode !== run.mode) {
       assertMode(mode);
       const from = run.mode;
       run.mode = mode;
       record(run, { type: 'mode_changed', from, to: mode });
+    }
+
+    // Same reasoning as the mode: it is read when the next job is created, so a
+    // pause is the one point where changing it cannot land mid-command. Windows
+    // already open are left alone — they belong to calls that already ran.
+    if (typeof visiblePowerShell === 'boolean' && visiblePowerShell !== run.visiblePowerShell) {
+      const from = run.visiblePowerShell;
+      run.visiblePowerShell = visiblePowerShell;
+      record(run, { type: 'window_changed', from, to: visiblePowerShell });
     }
 
     if (run.pauseReason === 'conversation_unavailable') {

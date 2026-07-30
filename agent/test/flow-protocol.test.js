@@ -75,6 +75,12 @@ test('the setup prompt tells the model where its command actually runs', () => {
   assert.match(prompt, /-NonInteractive/);
   assert.match(prompt, /Read-Host/);
 
+  // The directory is the workspace, not just where the .ps1 lands: a relative
+  // path in a model-authored command writes there.
+  assert.match(prompt, /working directory/i);
+  assert.match(prompt, /relative path/i);
+  assert.match(prompt, /unless the user names another location/i);
+
   // The protocol itself must survive the additions.
   assert.match(prompt, /```aida_call/);
   assert.match(prompt, /only id, command, and purpose/);
