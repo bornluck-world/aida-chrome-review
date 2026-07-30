@@ -18,7 +18,7 @@ A local Node/Express **agent** holds the provider keys and (later) runs PowerShe
 | ✅ **Web relay (D4)** | `chatgpt web ⇄ aida ⇄ claude web`, across two Chrome instances, with relay controls in the side panel |
 | ⏳ **Delegation, orchestration** | Phases 5–6, blocked on the `codex` / `claude` CLIs |
 
-Verification on 2026-07-30 has 115 tests total and 112 passing. The three remaining failures are the PowerShell process-control cases in `exec.test.js` (output cap, manual kill, and command timeout). The startup, persistent-profile, new-port, lazy-model-opening, transport-ping, and Kimi-modal coverage passes.
+Verification on 2026-07-30 has 116 tests total and 113 passing. The three remaining failures are the PowerShell process-control cases in `exec.test.js` (output cap, manual kill, and command timeout). The startup, persistent-profile, new-port, lazy-model-opening, transport-ping, Kimi-login, and current ChatGPT-layout coverage passes.
 
 Handover notes, including the environment setup that is easy to get wrong, are in [PLAN.md §15](PLAN.md) and the trap list in §16.
 
@@ -256,7 +256,7 @@ stalled turn better than anything the probe reports:
 
 | Works without signing in | Needs an account |
 | --- | --- |
-| ChatGPT, Gemini, Kimi | Claude, DeepSeek, Perplexity, Grok |
+| ChatGPT, Gemini | Claude, DeepSeek, Kimi, Perplexity, Grok |
 
 Each row has **Grant** / **Revoke**, and there is one **Grant all**. Do it from
 the panel rather than a script: `chrome.permissions.request` needs user
@@ -398,10 +398,10 @@ nothing being recorded.
 npm test
 ```
 
-> **Current result (2026-07-30):** 115 total, 112 passing. The three failures
+> **Current result (2026-07-30):** 116 total, 113 passing. The three failures
 > are `exec.test.js` process-control cases: output-cap termination, manual kill,
-> and command timeout. The startup/profile/port/lazy-open/ping/Kimi-modal
-> changes pass their targeted tests.
+> and command timeout. The startup/profile/port/lazy-open/ping/Kimi-login and
+> ChatGPT-layout changes pass their targeted tests.
 
 Covers the security boundary specifically: unauthenticated requests, wrong tokens, web-page origins, unpaired extensions, code reuse, expired pairing windows, every shell policy mode, MCP per-peer scoping, and relay transport routing.
 

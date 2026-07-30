@@ -20,7 +20,7 @@ Last verified: **2026-07-29**, live against two signed-in Chrome instances.
 | Phase 5 (delegation) | ⛔ blocked — no `codex` CLI installed |
 | Phase 6 (orchestration) | ⛔ blocked — Desktop-vs-Claude-Code decision (§10.1) |
 | Phase 7 / D4 relay | 🟡 works end to end; D1 and D3 blocked on no `claude` CLI |
-| Tests | verified 2026-07-30: 115 total, 112 passing; three PowerShell process-control cases in `exec.test.js` time out (`output beyond the cap`, manual kill, and command timeout). The new startup/port/lazy-open/ping/Kimi-modal tests pass. |
+| Tests | verified 2026-07-30: 116 total, 113 passing; three PowerShell process-control cases in `exec.test.js` time out (`output beyond the cap`, manual kill, and command timeout). The new startup/port/lazy-open/ping/Kimi-login/ChatGPT-layout tests pass. |
 
 **What works right now**, verified live rather than inferred:
 
@@ -863,7 +863,7 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 
 *Remaining, in the order worth doing*
 
-1. **Fix the three remaining `exec.test.js` failures.** Verification on 2026-07-30 has 115 tests total and 112 passing. The output-cap, manual-kill, and command-timeout cases all hit the test timeout while terminating their PowerShell job. This is separate from the startup/profile/model-opening work.
+1. **Fix the three remaining `exec.test.js` failures.** Verification on 2026-07-30 has 116 tests total and 113 passing. The output-cap, manual-kill, and command-timeout cases all hit the test timeout while terminating their PowerShell job. This is separate from the startup/profile/model-opening work.
 2. **Add coverage for what live runs caught.** Each of these was a real failure with no test: a turn settling on empty text; a broadcast reaching two browsers; `instance_required` when several are attached; conversation id pinned and reused across turns.
 3. **Sign ChatGPT in and re-run the full two-browser relay.** This is the one thing blocking an end-to-end pass. Signed out, it stalls permanently once its quota is spent, so no `chatgpt → claude → chatgpt` run can finish. Signing in also unblocks the next item.
 4. **Verify ChatGPT signed in** — `stop` selector, and whether `/c/<id>` resume works. The adapter's conversation pattern is written but has never matched anything.

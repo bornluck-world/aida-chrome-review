@@ -152,7 +152,7 @@ export function relayRoutes(ctx) {
           return {
             ...site,
             ready: Boolean(probe.ready),
-            reason: probe.ready ? null : 'site_layout_changed',
+            reason: probe.ready ? null : probe.loggedOut ? 'login_required' : 'site_layout_changed',
             found: { composer: probe.composer, send: probe.send },
           };
         } catch (err) {

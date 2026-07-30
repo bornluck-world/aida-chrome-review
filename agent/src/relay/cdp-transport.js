@@ -218,6 +218,9 @@ export function createCdpTransport(config, { connect: connectFn = connect } = {}
             }
           }
           const probe = await run(ctx, pageProbe, [ctx.site.selectors]);
+          if (probe?.loggedOut) {
+            throw fail('login_required', `${ctx.site.label} requires you to sign in before it can relay.`);
+          }
           if (!probe?.ok) {
             throw fail('site_layout_changed', `${ctx.site.label} layout not recognised.`);
           }

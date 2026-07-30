@@ -387,13 +387,13 @@ Grok is the only site so far that labels its turns outright — `data-testid="as
 ## D30
 ### Whether a site needs an account is the first thing to know, and the probe cannot see it
 
-**Chosen:** each adapter declares `login: 'optional' | 'required'`, and the Models tab groups by it — *Works without signing in* (ChatGPT, Gemini, Kimi) and *Needs an account* (Claude, DeepSeek, Perplexity, Grok).
+**Chosen:** each adapter declares `login: 'optional' | 'required'`, and the Models tab groups by it — *Works without signing in* (ChatGPT, Gemini) and *Needs an account* (Claude, DeepSeek, Kimi, Perplexity, Grok).
 
 **Why:** READY only means a composer was found. Every stalled run this project has hit came down to an account or a quota, not a selector: a signed-out ChatGPT mounting an empty reply, a signed-out Gemini leaving its stop control stuck on, DeepSeek redirecting to `/sign_in`, Kimi opening a login dialog on send. The probe reports all four as a healthy-looking row, so the one fact that predicts them was the one fact the UI did not carry.
 
 `login` travels **on the row** from `webchat.sites()`, along with the origin to request, rather than the panel keeping its own site table. The options page keeps such a copy and it drifted the moment a site was added — twice this session.
 
-**Consequence:** the grouping is a claim about the site, so it has to be maintained by hand. Kimi remains categorised `optional`: its visible login control is not itself proof that chat requires an account. A live anonymous send can still be interrupted by Kimi's dismissible login modal, so that state is handled at submit time rather than turning the model row into a permanent `login_required` state.
+**Consequence:** the grouping is a claim about the site, so it has to be maintained by hand. Kimi is `required`: its signed-out shell renders a normal composer and send control, but Send opens the login dialog and no chat turn begins.
 
 ## D31
 ### Grant and revoke belong in the panel, because a panel click is user activation
@@ -484,21 +484,36 @@ false; disabling autonomous runs does not disable choosing a browser tab.
 Transport Ping is likewise independent of relay enablement.
 
 ## D36
-### A dismissible modal is a failed submit, not a five-minute turn
+### A composer is not readiness when the site is signed out
 
-**Chosen:** Kimi remains `login: 'optional'`. If its login modal is already
-open, `pageSubmit` clicks the backdrop before typing. If Send raises the modal,
-the adapter closes it, checks whether a message or generation signal appeared,
-and returns `submit_interrupted` when no turn began.
+**Chosen:** Kimi is `login: 'required'`, and its adapter declares a
+`loggedOut` selector. The page probe reports `login_required` when that marker
+is present even though the composer and send control both exist.
 
-**Why:** the modal closes by clicking outside it, so treating its mere presence
-as `login_required` incorrectly disables anonymous Kimi at probe time. But
-reporting the Send click as success is also false: live testing showed the
-composer kept its text, the URL stayed at `/`, and no assistant message or
-generation signal appeared. The old result was a five-minute `turn_timeout`
-before Gemini ever received a baton.
+**Why:** Kimi's signed-out shell looks operational until Send opens the login
+dialog and no turn begins. Treating composer presence as READY delayed the real
+failure until the turn timeout and made Gemini look responsible for a baton it
+never received.
 
-**Consequence:** the relay snapshot now retains `{code, message}` for failures,
-and the side panel renders it. A Kimi interruption therefore fails in about a
-second with its actual cause, leaves the modal closed, and does not masquerade
-as a Gemini relay failure.
+**Consequence:** both transports reject a signed-out Kimi submit immediately,
+and the Models row distinguishes `login_required` from
+`site_layout_changed`. Relay snapshots retain `{code, message}` for failures,
+so the side panel shows the actionable reason.
+
+## D37
+### ChatGPT's signed-out mobile-web layout is a separate adapter shape
+
+**Chosen:** retain the established signed-in selectors and add ChatGPT's
+current mobile-web attributes: `#mobile-composer-prompt`,
+`button[data-composer-submit]`, `[data-message-role="assistant"]`, and
+`[data-assistant-markdown]`.
+
+**Why:** ChatGPT started serving the mobile-web form at desktop width for
+signed-out sessions. The old probe found no `#prompt-textarea` or
+contenteditable composer. Its new assistant row also includes the accessibility
+label "ChatGPT said:" in `innerText`, so matching the row without a `text`
+selector would relay that label with every answer.
+
+**Consequence:** verified live with a real turn: text reached the textarea, the
+stop control was observed during generation, and polling captured exactly
+`CHATGPT_LAYOUT_FIXED` from the answer body.

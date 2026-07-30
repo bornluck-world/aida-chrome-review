@@ -40,9 +40,15 @@ test('every adapter declares the four selectors the page functions use', () => {
   }
 });
 
-test('Kimi remains anonymous-capable and treats its login modal as dismissible', () => {
-  assert.equal(SITES.kimi.login, 'optional');
-  assert.equal(SITES.kimi.selectors.submitBlocker, '.login-modal-mask');
+test('Kimi requires login and exposes the signed-out state separately from layout failure', () => {
+  assert.equal(SITES.kimi.login, 'required');
+  assert.match(SITES.kimi.selectors.loggedOut, /login/i);
+});
+
+test('ChatGPT supports the current mobile-web composer and transcript layout', () => {
+  assert.match(SITES.chatgpt.selectors.composer, /mobile-composer-prompt/);
+  assert.match(SITES.chatgpt.selectors.message, /data-message-role/);
+  assert.match(SITES.chatgpt.selectors.text, /data-assistant-markdown/);
 });
 
 test('each adapter has a matching optional host permission', () => {

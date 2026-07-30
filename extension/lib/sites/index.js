@@ -29,19 +29,29 @@ export const SITES = {
       pattern: '^https://chatgpt\\.com/c/([0-9a-zA-Z-]+)',
       urlTemplate: 'https://chatgpt.com/c/{id}',
     },
-    // composer + send verified live on chatgpt.com (contenteditable div;
-    // `data-testid="send-button"` / `aria-label="Send prompt"`), including
-    // that execCommand('insertText') reaches it. stop/message unverified —
-    // they require a signed-in conversation.
+    // Both established signed-in and current signed-out mobile-web shapes are
+    // retained below. The mobile-web composer, send, stop, message, and answer
+    // extraction were verified together in a real turn.
     selectors: {
-      // ChatGPT has shipped both a textarea and a contenteditable composer.
-      composer: '#prompt-textarea, div[contenteditable="true"]',
+      // ChatGPT now serves signed-out sessions a separate mobile-web
+      // composer (`#mobile-composer-prompt`) even at desktop widths. Keep the
+      // earlier textarea/contenteditable shapes for signed-in conversations.
+      composer:
+        '#prompt-textarea, #mobile-composer-prompt, textarea[data-mobile-composer-prompt], div[contenteditable="true"]',
       // NOTE: the send control does not exist until the composer has text.
       // Probing an empty composer reports a false failure — pageSubmit types
       // first, which is why it finds it.
-      send: 'button[data-testid="send-button"], button[aria-label*="Send" i]',
+      send:
+        'button[data-testid="send-button"], button[data-composer-submit], button[aria-label*="Send" i]',
       stop: 'button[data-testid="stop-button"], button[aria-label*="Stop" i]',
-      message: '[data-message-author-role="assistant"]',
+      // Signed-out mobile web now uses `data-message-role`; the established
+      // signed-in app uses `data-message-author-role`.
+      message:
+        '[data-message-author-role="assistant"], [data-message-role="assistant"]',
+      // The new message row includes the accessibility attribution
+      // "ChatGPT said:" in its innerText. Read only the answer body. `.markdown`
+      // retains support for the established signed-in transcript.
+      text: '[data-assistant-markdown], .markdown',
     },
   },
 
@@ -220,11 +230,10 @@ export const SITES = {
     newChatUrl: 'https://www.kimi.com/',
     permission: 'https://www.kimi.com/*',
     // Whether a signed-in session is needed to get a reply at all.
-    // Kimi supports anonymous chats. Its visible login control only offers
-    // account/history sync and must not be treated as a blocking login wall.
-    login: 'optional',
-    // Conversation URLs were verified on the signed-in path. Anonymous
-    // availability is independent of whether the current page offers login.
+    // Kimi renders a composer while signed out, but Send opens its login
+    // modal and no chat turn begins. An account is required.
+    login: 'required',
+    // Conversation URLs were verified on the signed-in path.
     conversation: {
       pattern: '^https://(?:www\\.)?kimi\\.com/chat/([0-9a-zA-Z-]+)',
       urlTemplate: 'https://www.kimi.com/chat/{id}',
@@ -233,15 +242,11 @@ export const SITES = {
       // A Lexical editor (`data-lexical-editor="true"`, role="textbox"), same
       // family as ChatGPT's.
       composer: 'div.chat-input-editor[contenteditable="true"], div[contenteditable="true"]',
+      loggedOut: '.next-sidebar-history-list__login, .not-login-icon',
       // Kimi gives it no aria-label, no role and no testid — it is a bare div
       // wrapping an SVG named "Send" — so the usual `button[aria-label*="Send"]`
       // shape finds nothing.
       send: '.send-button-container, button[aria-label*="Send" i]',
-      // Kimi can leave this dismissible modal over the anonymous composer.
-      // It is not proof that the site requires an account. `pageSubmit`
-      // closes the backdrop, retries no actions, and reports a precise
-      // interruption if the modal was raised by Send and no turn began.
-      submitBlocker: '.login-modal-mask',
       // UNVERIFIED — no control matching "stop" has been observed yet.
       stop: '[class*="stop"], button[aria-label*="Stop" i]',
       message: '.segment-assistant',
@@ -354,10 +359,12 @@ export function resumeUrl(siteId, conversationId) {
  */
 export function pageProbe(sel) {
   const composer = document.querySelector(sel.composer);
+  const loggedOut = Boolean(sel.loggedOut && document.querySelector(sel.loggedOut));
   return {
-    ok: Boolean(composer),
+    ok: Boolean(composer) && !loggedOut,
     composer: Boolean(composer),
     send: Boolean(document.querySelector(sel.send)),
+    loggedOut,
     generating: Boolean(document.querySelector(sel.generating ?? sel.stop)),
     messages: document.querySelectorAll(sel.message).length,
   };
@@ -374,36 +381,6 @@ export function pageProbe(sel) {
 export async function pageSubmit(sel, prompt) {
   const composer = document.querySelector(sel.composer);
   if (!composer) return { ok: false, error: 'composer_not_found' };
-
-  const dismissSubmitBlocker = () => {
-    if (!sel.submitBlocker) return false;
-    const blocker = document.querySelector(sel.submitBlocker);
-    if (!blocker) return false;
-    // Dispatch directly on the backdrop. Clicking the dialog itself would
-    // activate login; Kimi closes the modal when the backdrop is the target.
-    const init = {
-      bubbles: true,
-      cancelable: true,
-      composed: true,
-      view: window,
-      clientX: 5,
-      clientY: 5,
-      button: 0,
-      pointerId: 1,
-      pointerType: 'mouse',
-      isPrimary: true,
-    };
-    blocker.dispatchEvent(new PointerEvent('pointerdown', { ...init, buttons: 1 }));
-    blocker.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0 }));
-    blocker.dispatchEvent(new MouseEvent('click', { ...init, buttons: 0 }));
-    return true;
-  };
-
-  // A previous manual or automated attempt may have left a dismissible modal
-  // over the composer. Clear it before focusing and typing.
-  if (dismissSubmitBlocker()) {
-    await new Promise((r) => setTimeout(r, 150));
-  }
 
   const messages = document.querySelectorAll(sel.message);
   // Count alone is not a stable baseline on virtualized chat UIs. ChatGPT can
@@ -548,26 +525,6 @@ export async function pageSubmit(sel, prompt) {
     send.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0 }));
     send.dispatchEvent(new MouseEvent('mouseup', { ...init, buttons: 0 }));
     send.dispatchEvent(new MouseEvent('click', { ...init, buttons: 0 }));
-
-    if (sel.submitBlocker) {
-      // Kimi raises its modal asynchronously. Do not report a successful
-      // submit and make the relay wait five minutes when no turn was created.
-      await new Promise((resolve) => setTimeout(resolve, 700));
-      const blocked = dismissSubmitBlocker();
-      if (blocked) {
-        await new Promise((resolve) => setTimeout(resolve, 150));
-        const started =
-          document.querySelectorAll(sel.message).length > before.count
-          || Boolean(document.querySelector(sel.generating ?? sel.stop));
-        if (!started) {
-          return {
-            ok: false,
-            error: 'submit_interrupted',
-            detail: 'Kimi opened a dismissible modal after Send; it was closed, but no chat turn started.',
-          };
-        }
-      }
-    }
     return { ok: true, before };
   }
 

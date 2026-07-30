@@ -163,6 +163,11 @@ export async function submit({ site: siteId, prompt, newChat = false, conversati
   await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
 
   const state = await run(tab.id, pageProbe, [site.selectors]);
+  if (state?.loggedOut) {
+    throw Object.assign(new Error(`${site.label} requires you to sign in before it can relay.`), {
+      code: 'login_required',
+    });
+  }
   if (!state?.ok) {
     // Loud, specific failure. A quietly-wrong selector otherwise becomes a
     // relay that hangs forever instead of a broken adapter you can fix.
