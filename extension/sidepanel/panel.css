@@ -519,6 +519,32 @@ body.panel {
 }
 .relay-launcher-head span,
 .relay-launcher-note { color: var(--muted); font-size: 10px; }
+
+/*
+ * Collapsed reference text. The summary carries the whole affordance, so it
+ * gets the pointer and the hover colour; the default disclosure triangle is
+ * replaced with a rotating caret to match the rest of the panel's details
+ * elements.
+ */
+.relay-launcher-note > summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 650;
+}
+.relay-launcher-note > summary::-webkit-details-marker { display: none; }
+.relay-launcher-note > summary::before {
+  content: 'B8';
+  font-size: 9px;
+  transition: transform 120ms ease;
+}
+.relay-launcher-note[open] > summary::before { transform: rotate(90deg); }
+.relay-launcher-note > summary:hover,
+.relay-launcher-note > summary:focus-visible { color: var(--fg); outline: none; }
+.relay-launcher-note p { margin: 5px 0 0; line-height: 1.5; }
+.relay-launcher-note[open] > summary { margin-bottom: 2px; }
 .relay-launcher textarea {
   width: 100%;
   min-height: 52px;
