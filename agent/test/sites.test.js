@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { createRelay } from '../src/relay/relay.js';
+import { SITES } from '../../extension/lib/sites/index.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
@@ -37,6 +38,11 @@ test('every adapter declares the four selectors the page functions use', () => {
       assert.match(block, new RegExp(`${key}:`), `an adapter is missing the "${key}" selector`);
     }
   }
+});
+
+test('Kimi remains anonymous-capable and treats its login modal as dismissible', () => {
+  assert.equal(SITES.kimi.login, 'optional');
+  assert.equal(SITES.kimi.selectors.submitBlocker, '.login-modal-mask');
 });
 
 test('each adapter has a matching optional host permission', () => {

@@ -220,12 +220,11 @@ export const SITES = {
     newChatUrl: 'https://www.kimi.com/',
     permission: 'https://www.kimi.com/*',
     // Whether a signed-in session is needed to get a reply at all.
-    // Categorised as usable without an account. NOTE: driving it signed out,
-    // clicking send opened a "Log in to New Chat" dialog instead of sending,
-    // so the sign-out path is unverified here - only the signed-in one is.
+    // Kimi supports anonymous chats. Its visible login control only offers
+    // account/history sync and must not be treated as a blocking login wall.
     login: 'optional',
-    // UNVERIFIED — guessed from the signed-out shell. Kimi refuses to send
-    // without an account, so no conversation id has ever been observed.
+    // Conversation URLs were verified on the signed-in path. Anonymous
+    // availability is independent of whether the current page offers login.
     conversation: {
       pattern: '^https://(?:www\\.)?kimi\\.com/chat/([0-9a-zA-Z-]+)',
       urlTemplate: 'https://www.kimi.com/chat/{id}',
@@ -238,6 +237,11 @@ export const SITES = {
       // wrapping an SVG named "Send" — so the usual `button[aria-label*="Send"]`
       // shape finds nothing.
       send: '.send-button-container, button[aria-label*="Send" i]',
+      // Kimi can leave this dismissible modal over the anonymous composer.
+      // It is not proof that the site requires an account. `pageSubmit`
+      // closes the backdrop, retries no actions, and reports a precise
+      // interruption if the modal was raised by Send and no turn began.
+      submitBlocker: '.login-modal-mask',
       // UNVERIFIED — no control matching "stop" has been observed yet.
       stop: '[class*="stop"], button[aria-label*="Stop" i]',
       message: '.segment-assistant',
@@ -370,6 +374,36 @@ export function pageProbe(sel) {
 export async function pageSubmit(sel, prompt) {
   const composer = document.querySelector(sel.composer);
   if (!composer) return { ok: false, error: 'composer_not_found' };
+
+  const dismissSubmitBlocker = () => {
+    if (!sel.submitBlocker) return false;
+    const blocker = document.querySelector(sel.submitBlocker);
+    if (!blocker) return false;
+    // Dispatch directly on the backdrop. Clicking the dialog itself would
+    // activate login; Kimi closes the modal when the backdrop is the target.
+    const init = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: window,
+      clientX: 5,
+      clientY: 5,
+      button: 0,
+      pointerId: 1,
+      pointerType: 'mouse',
+      isPrimary: true,
+    };
+    blocker.dispatchEvent(new PointerEvent('pointerdown', { ...init, buttons: 1 }));
+    blocker.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0 }));
+    blocker.dispatchEvent(new MouseEvent('click', { ...init, buttons: 0 }));
+    return true;
+  };
+
+  // A previous manual or automated attempt may have left a dismissible modal
+  // over the composer. Clear it before focusing and typing.
+  if (dismissSubmitBlocker()) {
+    await new Promise((r) => setTimeout(r, 150));
+  }
 
   const messages = document.querySelectorAll(sel.message);
   // Count alone is not a stable baseline on virtualized chat UIs. ChatGPT can
@@ -514,6 +548,26 @@ export async function pageSubmit(sel, prompt) {
     send.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0 }));
     send.dispatchEvent(new MouseEvent('mouseup', { ...init, buttons: 0 }));
     send.dispatchEvent(new MouseEvent('click', { ...init, buttons: 0 }));
+
+    if (sel.submitBlocker) {
+      // Kimi raises its modal asynchronously. Do not report a successful
+      // submit and make the relay wait five minutes when no turn was created.
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      const blocked = dismissSubmitBlocker();
+      if (blocked) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        const started =
+          document.querySelectorAll(sel.message).length > before.count
+          || Boolean(document.querySelector(sel.generating ?? sel.stop));
+        if (!started) {
+          return {
+            ok: false,
+            error: 'submit_interrupted',
+            detail: 'Kimi opened a dismissible modal after Send; it was closed, but no chat turn started.',
+          };
+        }
+      }
+    }
     return { ok: true, before };
   }
 

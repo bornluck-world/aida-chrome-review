@@ -257,7 +257,9 @@ export function createCdpTransport(config, { connect: connectFn = connect } = {}
             throw fail('submit_failed', `${ctx.site.label}: page navigated and no turn started.`);
           }
 
-          if (!result?.ok) throw fail(result?.error ?? 'submit_failed', 'submit failed');
+          if (!result?.ok) {
+            throw fail(result?.error ?? 'submit_failed', result?.detail ?? 'submit failed');
+          }
           if (result.warning) {
             log.warn('webchat_submit_fallback', { site, warning: result.warning });
           }

@@ -61,3 +61,20 @@ test('model discovery and opening remain available while relay runs are disabled
   assert.deepEqual(await openResponse.json(), { site: 'chatgpt', created: true });
   assert.deepEqual(calls.map((call) => call.method), ['webchat.sites', 'webchat.open']);
 });
+
+test('ping checks browser transport even while relay runs are disabled', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const response = await agent.fetch('/relay/ping', {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${agent.token}`,
+      'content-type': 'application/json',
+    },
+    body: '{}',
+  });
+
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, 'need_two_browsers');
+});

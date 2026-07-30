@@ -20,7 +20,7 @@ Last verified: **2026-07-29**, live against two signed-in Chrome instances.
 | Phase 5 (delegation) | ⛔ blocked — no `codex` CLI installed |
 | Phase 6 (orchestration) | ⛔ blocked — Desktop-vs-Claude-Code decision (§10.1) |
 | Phase 7 / D4 relay | 🟡 works end to end; D1 and D3 blocked on no `claude` CLI |
-| Tests | verified 2026-07-30: 111 total, 109 passing; the two PowerShell process-termination cases in `exec.test.js` fail because killed/timed-out jobs remain `running`. The new startup/port/lazy-open tests pass. |
+| Tests | verified 2026-07-30: 115 total, 112 passing; three PowerShell process-control cases in `exec.test.js` time out (`output beyond the cap`, manual kill, and command timeout). The new startup/port/lazy-open/ping/Kimi-modal tests pass. |
 
 **What works right now**, verified live rather than inferred:
 
@@ -216,7 +216,7 @@ Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` i
 | `GET` | `/relay/sites` | probe every site adapter against its live page; available even when relay runs are disabled |
 | `POST` | `/relay/open/:site` | open one selected model site in its configured browser; startup opens none; available even when relay runs are disabled |
 | `GET` | `/relay/last/:site` | the reply currently on that site's page, read through `webchat.poll` so it extracts exactly as a relayed turn would. Backs *Grab last* ([D34](SUMMARIZE.md#d34)) |
-| `POST` | `/relay/ping` | ping-pong between two attached browsers — transport only, no chat UI. Body `{from, to}` optional; defaults to the first two attached |
+| `POST` | `/relay/ping` | ping-pong between two attached browsers — transport only, no chat UI, available even when relay runs are disabled. Body `{from, to}` optional; defaults to the first two attached |
 | `GET` | `/relay/:id/stream` | SSE: turns, progress, state changes; replays the transcript |
 | `POST` | `/relay/:id/{pause,resume,stop,end}` | the §13.7 controls — 404 unless `relay.enabled` |
 
@@ -863,7 +863,7 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 
 *Remaining, in the order worth doing*
 
-1. **Fix the two remaining `exec.test.js` failures.** Verification on 2026-07-30 has 111 tests total and 109 passing. `a long-running command can be killed` and `timeout kills a command that overruns` both leave the job in `running`, including when `exec.test.js` is run alone with a 30-second test timeout. This is separate from the startup/profile/model-opening work.
+1. **Fix the three remaining `exec.test.js` failures.** Verification on 2026-07-30 has 115 tests total and 112 passing. The output-cap, manual-kill, and command-timeout cases all hit the test timeout while terminating their PowerShell job. This is separate from the startup/profile/model-opening work.
 2. **Add coverage for what live runs caught.** Each of these was a real failure with no test: a turn settling on empty text; a broadcast reaching two browsers; `instance_required` when several are attached; conversation id pinned and reused across turns.
 3. **Sign ChatGPT in and re-run the full two-browser relay.** This is the one thing blocking an end-to-end pass. Signed out, it stalls permanently once its quota is spent, so no `chatgpt → claude → chatgpt` run can finish. Signing in also unblocks the next item.
 4. **Verify ChatGPT signed in** — `stop` selector, and whether `/c/<id>` resume works. The adapter's conversation pattern is written but has never matched anything.
@@ -931,7 +931,7 @@ powershell -ExecutionPolicy Bypass -File start-aida-claude.ps1
 
 It starts the agent **in its own visible PowerShell window** — deliberately, because the agent log is the only place several failures show up at all (a peer stalling, a submit falling through to the Enter fallback, a bridge that never reattached), and a hidden window means learning about them minutes later via a turn timeout. The window also stays open if the agent dies, so the error is readable.
 
-Everything it does is re-runnable: it installs missing npm dependencies on the first run, reuses an agent or a CDP port that is already live, reopens the same persistent profile, and treats an already-loaded extension as success. Ordering is not arbitrary — dependencies first, agent before the extension, and extension after Chrome launches (`--load-extension` is ignored).
+Everything it does is re-runnable: it installs missing npm dependencies on the first run, enables relay runs for the agent started by these relay-oriented launchers, reuses an agent or a CDP port that is already live, reopens the same persistent profile, and treats an already-loaded extension as success. Manual `npm start` retains the off-by-default relay policy. Ordering is not arbitrary — dependencies first, agent before the extension, and extension after Chrome launches (`--load-extension` is ignored).
 
 **Startup opens no model sites and grants no site permissions.** Open the panel, choose **Models**, and click a model name to open only that site in the browser that owns it. Grant access separately when AIDA should be allowed to drive the page.
 

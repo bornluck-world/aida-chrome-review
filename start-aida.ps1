@@ -45,6 +45,11 @@
 .PARAMETER NoAgent
     Skip starting the agent (one is already running).
 
+.PARAMETER EnableRelay
+    Enable relay runs for the agent started by this launcher. The two standard
+    browser launchers pass this switch; manual agent startup remains off by
+    default.
+
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File start-aida-main.ps1
 
@@ -58,7 +63,8 @@ param(
     [string]$ProfileName = "",
     [string]$Slot = "",
     [switch]$NoKill,
-    [switch]$NoAgent
+    [switch]$NoAgent,
+    [switch]$EnableRelay
 )
 
 $ErrorActionPreference = 'Stop'
@@ -128,23 +134,30 @@ Step 1 "Starting the agent on port $AgentPort..."
 if ($NoAgent) {
     Info "-NoAgent set; assuming one is already running."
 } elseif (Test-Endpoint "http://127.0.0.1:$AgentPort/health" 1 0) {
+    $existingHealth = Invoke-RestMethod "http://127.0.0.1:$AgentPort/health" -TimeoutSec 3
+    if ($EnableRelay -and -not $existingHealth.relayEnabled) {
+        Write-Error "The existing agent has relay disabled. Close its PowerShell window, then run this launcher again."
+        exit 1
+    }
     Info "Already listening on $AgentPort - leaving it alone."
 } else {
     # Visible window, and it stays open after a crash so the error is readable.
     #
     # Built with -f rather than interpolation: the inner command has its own
     # $variables and quotes.
+    $relayEnv = if ($EnableRelay) { '$env:AIDA_RELAY_ENABLED = "true";' } else { '' }
     $agentTemplate = @'
 $host.UI.RawUI.WindowTitle = "AIDA agent :{0}";
 Set-Location "{1}";
 $env:AIDA_PORT = "{0}";
+{2}
 Write-Host "AIDA agent - leave this window open" -ForegroundColor Cyan;
 node agent/src/index.js;
 Write-Host "";
 Write-Host "agent exited" -ForegroundColor Red;
 Read-Host "press Enter to close"
 '@
-    $agentCmd = $agentTemplate -f $AgentPort, $Root
+    $agentCmd = $agentTemplate -f $AgentPort, $Root, $relayEnv
 
     # Handed over base64 rather than as -Command text.
     #
@@ -204,6 +217,7 @@ Step 4 "Checking the agent and browser connection..."
 try {
     $health = Invoke-RestMethod "http://127.0.0.1:$AgentPort/health" -TimeoutSec 5
     Info ("browsers attached: " + (($health.browsers -join ', ')))
+    Info ("relay runs: " + $(if ($health.relayEnabled) { 'enabled' } else { 'disabled' }))
 } catch {
     Warn2 "could not query the agent: $($_.Exception.Message)"
 }

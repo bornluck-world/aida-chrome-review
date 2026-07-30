@@ -181,8 +181,6 @@ export function relayRoutes(ctx) {
    * ([D15](../../../SUMMARIZE.md#d15)) looked fine under the first.
    */
   router.post('/relay/ping', async (req, res) => {
-    if (!guard(req, res)) return;
-
     const attached = ctx.bridge.instances();
     const from = typeof req.body?.from === 'string' ? req.body.from : attached[0];
     const to = typeof req.body?.to === 'string' ? req.body.to : attached.find((name) => name !== from);

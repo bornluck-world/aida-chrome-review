@@ -210,6 +210,44 @@ test('context loss with no turn under way is a failure, not a silent success', a
   );
 });
 
+test('a page-level submit interruption preserves its actionable detail', async () => {
+  const session = {
+    async send(method, params) {
+      if (method === 'Target.getTargets') {
+        return { targetInfos: [{ type: 'page', url: 'https://www.kimi.com/', targetId: 't1' }] };
+      }
+      if (method === 'Target.attachToTarget') return { sessionId: 's1' };
+      if (method !== 'Runtime.evaluate') return {};
+      if (/pageSubmit/.test(params.expression)) {
+        return {
+          result: {
+            value: {
+              ok: false,
+              error: 'submit_interrupted',
+              detail: 'Kimi modal was closed, but no chat turn started.',
+            },
+          },
+        };
+      }
+      return { result: { value: { ok: true, composer: true, generating: false, messages: 0 } } };
+    },
+    close() {},
+  };
+  const transport = createCdpTransport(
+    { relay: { sites: { kimi: { port: 19222 } } } },
+    { connect: async () => session },
+  );
+
+  await assert.rejects(
+    () => transport.call('webchat.submit', { site: 'kimi', prompt: 'hello' }),
+    (err) => {
+      assert.equal(err.code, 'submit_interrupted');
+      assert.match(err.message, /modal was closed/);
+      return true;
+    },
+  );
+});
+
 test('idempotent calls still retry on context loss', async () => {
   // The retry is correct for reads — only the mutating call had to give it up.
   let attempts = 0;

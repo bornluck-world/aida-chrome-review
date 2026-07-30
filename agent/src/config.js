@@ -84,6 +84,12 @@ export function loadConfig({ home = aidaHome() } = {}) {
   const fromEnv = {};
   if (process.env.AIDA_PORT) fromEnv.port = Number.parseInt(process.env.AIDA_PORT, 10);
   if (process.env.AIDA_SHELL_MODE) fromEnv.shellMode = process.env.AIDA_SHELL_MODE;
+  if (process.env.AIDA_RELAY_ENABLED) {
+    fromEnv.relay = {
+      ...(fromFile.relay ?? {}),
+      enabled: /^(1|true|yes)$/i.test(process.env.AIDA_RELAY_ENABLED),
+    };
+  }
 
   const config = validate({ ...DEFAULTS, ...fromFile, ...fromEnv, home });
 

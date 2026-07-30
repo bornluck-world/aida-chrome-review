@@ -18,5 +18,6 @@ $ErrorActionPreference = 'Stop'
     -AgentPort $AgentPort `
     -ProfileName $ProfileName `
     -Slot 'main' `
-    -NoKill
+    -NoKill `
+    -EnableRelay
 exit $LASTEXITCODE

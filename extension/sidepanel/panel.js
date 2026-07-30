@@ -786,6 +786,9 @@ function renderRelayRun(run) {
   el('relayEnd').disabled = !live;
   el('relayTurnCount').textContent = String(run?.turn ?? 0);
   renderRelayLauncher();
+  if (run?.state === 'failed' && run.error) {
+    el('relayHint').textContent = `Relay failed (${run.error.code}): ${run.error.message}`;
+  }
 
   const host = el('relayHistory');
   host.replaceChildren();

@@ -177,7 +177,9 @@ export async function submit({ site: siteId, prompt, newChat = false, conversati
 
   const result = await run(tab.id, pageSubmit, [site.selectors, prompt]);
   if (!result?.ok) {
-    throw Object.assign(new Error(result?.error ?? 'submit_failed'), { code: result?.error ?? 'submit_failed' });
+    throw Object.assign(new Error(result?.detail ?? result?.error ?? 'submit_failed'), {
+      code: result?.error ?? 'submit_failed',
+    });
   }
   if (result.warning) {
     // pageSubmit reached its Enter fallback, which rich-text editors ignore —

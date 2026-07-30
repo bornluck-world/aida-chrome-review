@@ -393,7 +393,7 @@ Grok is the only site so far that labels its turns outright — `data-testid="as
 
 `login` travels **on the row** from `webchat.sites()`, along with the origin to request, rather than the panel keeping its own site table. The options page keeps such a copy and it drifted the moment a site was added — twice this session.
 
-**Consequence:** the grouping is a claim about the site, so it has to be maintained by hand. One is already contested: **Kimi is categorised `optional`, but driving it signed out, clicking send opened a "Log in to New Chat" dialog instead of sending.** Only its signed-in path is verified here. The comment in the adapter says so rather than the category silently overruling the observation.
+**Consequence:** the grouping is a claim about the site, so it has to be maintained by hand. Kimi remains categorised `optional`: its visible login control is not itself proof that chat requires an account. A live anonymous send can still be interrupted by Kimi's dismissible login modal, so that state is handled at submit time rather than turning the model row into a permanent `login_required` state.
 
 ## D31
 ### Grant and revoke belong in the panel, because a panel click is user activation
@@ -464,7 +464,8 @@ Grab is also no longer gated on Start's preconditions. It needs a readable site,
 **Chosen:** two explicit launchers — `start-aida-main.ps1` on 19222 and
 `start-aida-claude.ps1` on 19223 — backed by persistent, separate CDP profile
 directories. The shared launcher installs missing npm dependencies on first
-run, opens no model sites, and grants no site permissions.
+run, enables relay runs for the agent it starts, opens no model sites, and
+grants no site permissions. Manual agent startup keeps relay off by default.
 
 **Rejected:** requiring a manual `npm install`, re-copying the source Chrome
 profile on every launch, and opening every supported model site as part of
@@ -480,3 +481,24 @@ or activates only that model in its configured browser. Grant remains a
 separate user action, so opening a site is not treated as consent for AIDA to
 drive it. Model discovery and opening remain available when `relay.enabled` is
 false; disabling autonomous runs does not disable choosing a browser tab.
+Transport Ping is likewise independent of relay enablement.
+
+## D36
+### A dismissible modal is a failed submit, not a five-minute turn
+
+**Chosen:** Kimi remains `login: 'optional'`. If its login modal is already
+open, `pageSubmit` clicks the backdrop before typing. If Send raises the modal,
+the adapter closes it, checks whether a message or generation signal appeared,
+and returns `submit_interrupted` when no turn began.
+
+**Why:** the modal closes by clicking outside it, so treating its mere presence
+as `login_required` incorrectly disables anonymous Kimi at probe time. But
+reporting the Send click as success is also false: live testing showed the
+composer kept its text, the URL stayed at `/`, and no assistant message or
+generation signal appeared. The old result was a five-minute `turn_timeout`
+before Gemini ever received a baton.
+
+**Consequence:** the relay snapshot now retains `{code, message}` for failures,
+and the side panel renders it. A Kimi interruption therefore fails in about a
+second with its actual cause, leaves the modal closed, and does not masquerade
+as a Gemini relay failure.

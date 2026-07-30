@@ -58,6 +58,7 @@ export function createRelay({ bridge, config }) {
       startedAt: run.startedAt,
       endedAt: run.endedAt,
       stopReason: run.stopReason,
+      error: run.error,
       // Which conversation each peer is pinned to. Null means the site has no
       // id to resume — a signed-out ChatGPT, for instance.
       conversations: run.conversations,
@@ -103,6 +104,7 @@ export function createRelay({ bridge, config }) {
       startedAt: Date.now(),
       endedAt: null,
       stopReason: null,
+      error: null,
       pausedMs: 0,
       steer: null,
     };
@@ -328,6 +330,10 @@ export function createRelay({ bridge, config }) {
         return;
       }
       log.warn('relay_failed', { id: run.id, code: err?.code, message: err?.message });
+      run.error = {
+        code: err?.code ?? 'relay_failed',
+        message: err?.message ?? 'Relay failed.',
+      };
       emit(run, { type: 'error', code: err?.code ?? 'relay_failed', message: err?.message });
       finish(run, RUN.FAILED, err?.code ?? 'relay_failed');
     } finally {

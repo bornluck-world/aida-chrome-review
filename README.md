@@ -18,7 +18,7 @@ A local Node/Express **agent** holds the provider keys and (later) runs PowerShe
 | ✅ **Web relay (D4)** | `chatgpt web ⇄ aida ⇄ claude web`, across two Chrome instances, with relay controls in the side panel |
 | ⏳ **Delegation, orchestration** | Phases 5–6, blocked on the `codex` / `claude` CLIs |
 
-Verification on 2026-07-30 has 111 tests total and 109 passing. The two remaining failures are the PowerShell kill/timeout cases in `exec.test.js`; both leave their job in `running`. The startup, persistent-profile, new-port, and lazy-model-opening coverage passes.
+Verification on 2026-07-30 has 115 tests total and 112 passing. The three remaining failures are the PowerShell process-control cases in `exec.test.js` (output cap, manual kill, and command timeout). The startup, persistent-profile, new-port, lazy-model-opening, transport-ping, and Kimi-modal coverage passes.
 
 Handover notes, including the environment setup that is easy to get wrong, are in [PLAN.md §15](PLAN.md) and the trap list in §16.
 
@@ -62,7 +62,9 @@ powershell -ExecutionPolicy Bypass -File start-aida-claude.ps1
 The main browser uses port **19222** and `cdp/profiles/isolated-main`; the
 second uses port **19223** and `cdp/profiles/isolated-claude`. Either launcher
 starts the agent if needed and reuses it otherwise. On the first run it also
-runs `npm install` automatically when dependencies are missing.
+runs `npm install` automatically when dependencies are missing. These two
+relay-oriented launchers enable relay runs for the agent they start; a manual
+`npm start` keeps the experimental relay off by default.
 
 The agent window is visible on purpose: its log is the only place a stalled
 peer or a fallen-through submit shows up, and hiding it means finding out via a
@@ -396,10 +398,10 @@ nothing being recorded.
 npm test
 ```
 
-> **Current result (2026-07-30):** 111 total, 109 passing. The two failures
-> are `exec.test.js` process-termination cases: killed and timed-out jobs remain
-> `running`. They also fail when that test file is run alone with a 30-second
-> timeout. The startup/profile/port/lazy-open changes pass their targeted tests.
+> **Current result (2026-07-30):** 115 total, 112 passing. The three failures
+> are `exec.test.js` process-control cases: output-cap termination, manual kill,
+> and command timeout. The startup/profile/port/lazy-open/ping/Kimi-modal
+> changes pass their targeted tests.
 
 Covers the security boundary specifically: unauthenticated requests, wrong tokens, web-page origins, unpaired extensions, code reuse, expired pairing windows, every shell policy mode, MCP per-peer scoping, and relay transport routing.
 
