@@ -921,13 +921,13 @@ This is the part that costs a day if you improvise. Every step below exists beca
 
 ### 15.1 What you need running
 
-**The short version.** `cdp/start-aida.ps1` does the whole sequence below and fails loudly at whichever step broke, rather than leaving a half-started stack:
+**The short version.** `start-aida.ps1` does the whole sequence below and fails loudly at whichever step broke, rather than leaving a half-started stack:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File cdp/start-aida.ps1 -ProfileName "Profile 1"
+powershell -ExecutionPolicy Bypass -File start-aida.ps1 -ProfileName "Profile 1"
 
 # second browser, keeping the first alive and its agent untouched
-powershell -ExecutionPolicy Bypass -File cdp/start-aida.ps1 -Port 9223 -Slot claude -NoKill -NoAgent
+powershell -ExecutionPolicy Bypass -File start-aida.ps1 -Port 9223 -Slot claude -NoKill -NoAgent
 ```
 
 It starts the agent **in its own visible PowerShell window** — deliberately, because the agent log is the only place several failures show up at all (a peer stalling, a submit falling through to the Enter fallback, a bridge that never reattached), and a hidden window means learning about them minutes later via a turn timeout. The window also stays open if the agent dies, so the error is readable.
@@ -1041,6 +1041,7 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | A turn is relayed as the peer's *own earlier prompt*, and both sides carry on | `.font-claude-response` also matches **sidebar recent-chat titles** (inside an `<a>`, last in document order). A chat's title is usually its opening message, so the corruption reads as a plausible reply. | `extension/lib/sites/index.js` |
 | Relayed turn is prefixed "Gemini said" / "Claude responded:" | The **accessible name shares an element with the reply**. Screen-reader labels are invisible on screen and land in `innerText`. Three sites have done this; assume the next one does too. | `extension/lib/sites/index.js` |
 | Message count grows by more than one per turn | A `message` selector with a **comma over nested elements** — it reads "any of these" but matches all of them, and "last match" silently becomes "innermost" ([D25](SUMMARIZE.md#d25)). | `extension/lib/sites/index.js` |
+| A spawned PowerShell window reports `The term 'X' is not recognized` | `Start-Process -ArgumentList` flattens its array into one command line and **strips embedded double quotes**, so `-Command '... = "X Y"'` reaches the child unquoted. Hand it `-EncodedCommand` (base64 UTF-16LE) instead - verbatim, no re-parsing. Note it is *non-terminating*, so later lines still run and a health check still passes: only the window shows it. | `start-aida.ps1` |
 | Clicking the extension icon does nothing at all | No popup is declared, `openPanelOnActionClick` was `false`, and there is no `action.onClicked` listener - so the icon has no behaviour to fall back on. The worker now asserts the panel behaviour on every start; the preference is persistent, so setting it only on install leaves existing profiles stuck. | `extension/background.js` |
 | Config edit appears to do nothing | `~/.aida/config.json` is read at **startup only**. Restart the agent. | `agent/src/config.js` |
 | A selector matches nothing, on every page, always | `[aria-disabled="false"]` when the site **omits the attribute entirely**. `[attr="false"]` means "explicitly says false", not "not disabled" — use `:not([attr="true"])` ([D26](SUMMARIZE.md#d26)). | `extension/lib/sites/index.js` |

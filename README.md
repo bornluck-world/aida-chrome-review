@@ -57,7 +57,7 @@ window, Chrome with CDP, the extension loaded, a tab per site, and every host
 permission it can grant without a human:
 
 ```powershell
-npm run start:aida                          # or: powershell -File cdp/start-aida.ps1
+npm run start:aida                          # or: powershell -File start-aida.ps1
 npm run start:aida -- -Port 9223 -Slot claude -NoKill -NoAgent   # second browser
 ```
 

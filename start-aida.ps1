@@ -47,11 +47,11 @@
     Open the site tabs but do not attempt permission grants.
 
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File cdp/start-aida.ps1 -ProfileName "Profile 1"
+    powershell -ExecutionPolicy Bypass -File start-aida.ps1 -ProfileName "Profile 1"
 
 .EXAMPLE
     # second browser, keep the first alive
-    powershell -ExecutionPolicy Bypass -File cdp/start-aida.ps1 -Port 9223 -Slot claude -NoKill -NoAgent
+    powershell -ExecutionPolicy Bypass -File start-aida.ps1 -Port 9223 -Slot claude -NoKill -NoAgent
 #>
 
 param(
@@ -65,7 +65,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Root = Split-Path -Parent $PSScriptRoot
+$Root = $PSScriptRoot
+$Cdp  = Join-Path $PSScriptRoot 'cdp'
 $Sites = @('chatgpt', 'gemini', 'deepseek', 'kimi', 'grok', 'perplexity', 'claude')
 
 function Step($n, $text) { Write-Host "`n[$n] $text" -ForegroundColor Yellow }
@@ -92,9 +93,9 @@ if ($NoAgent) {
     Info "Already listening on $AgentPort - leaving it alone."
 } else {
     # Visible window, and it stays open after a crash so the error is readable.
+    #
     # Built with -f rather than interpolation: the inner command has its own
-    # $variables and quotes, and escaping them inside a double-quoted string is
-    # how this line breaks.
+    # $variables and quotes.
     $agentTemplate = @'
 $host.UI.RawUI.WindowTitle = "AIDA agent :{0}";
 Set-Location "{1}";
@@ -105,7 +106,21 @@ Write-Host "agent exited" -ForegroundColor Red;
 Read-Host "press Enter to close"
 '@
     $agentCmd = $agentTemplate -f $AgentPort, $Root
-    Start-Process powershell -ArgumentList '-NoExit', '-NoProfile', '-Command', $agentCmd | Out-Null
+
+    # Handed over base64 rather than as -Command text.
+    #
+    # `Start-Process -ArgumentList` flattens its array into one command line and
+    # **eats the embedded double quotes**, so the child saw
+    # `$host.UI.RawUI.WindowTitle = AIDA agent :8787` and failed with "The term
+    # 'AIDA' is not recognized". That was survivable for the title line and
+    # would not have been for `Set-Location` on any path containing a space.
+    #
+    # It also hid: the failure is non-terminating, so `node` on the next line
+    # still started and the health check still passed. Only the window showed
+    # it. -EncodedCommand takes the string verbatim, with no quoting rules in
+    # between, so nothing here depends on how the argument is re-parsed.
+    $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($agentCmd))
+    Start-Process powershell -ArgumentList '-NoExit', '-NoProfile', '-EncodedCommand', $encoded | Out-Null
     if (Test-Endpoint "http://127.0.0.1:$AgentPort/health") { Ok "agent is up" }
     else { Write-Error "agent did not answer /health on $AgentPort - check its window"; exit 1 }
 }
@@ -116,7 +131,7 @@ if (Test-Endpoint "http://127.0.0.1:$Port/json/version" 1 0) {
     Info "CDP already live on $Port - reusing it."
 } else {
     $launch = @(
-        '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'start-chrome-cdp.ps1'),
+        '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Cdp 'start-chrome-cdp.ps1'),
         '-Port', $Port, '-Url', 'https://chatgpt.com/'
     )
     if ($ProfileName) { $launch += @('-Profile', $ProfileName) }
@@ -132,7 +147,7 @@ if (Test-Endpoint "http://127.0.0.1:$Port/json/version" 1 0) {
 # ------------------------------------------------------------ 3. extension
 Step 3 "Loading the AIDA extension (--load-extension no longer works)..."
 $env:CHROME_PORT = "$Port"
-$loadOut = & node (Join-Path $PSScriptRoot 'load-extension.mjs') 2>&1 | Out-String
+$loadOut = & node (Join-Path $Cdp 'load-extension.mjs') 2>&1 | Out-String
 Write-Host $loadOut.TrimEnd() -ForegroundColor DarkGray
 if ($loadOut -match 'chrome-extension://([a-p]{32})') {
     $extId = $Matches[1]
@@ -163,7 +178,7 @@ for (const url of urls) {
 }
 process.exit(0);
 '@
-$openPath = Join-Path $PSScriptRoot 'open-sites.tmp.mjs'
+$openPath = Join-Path $Cdp 'open-sites.tmp.mjs'
 Set-Content -Path $openPath -Value $openScript -Encoding UTF8
 try {
     & node $openPath `
@@ -181,7 +196,7 @@ if ($SkipGrants) {
     Info "-SkipGrants set."
 } else {
     foreach ($site in $Sites) {
-        $out = & node (Join-Path $PSScriptRoot 'grant-site.mjs') $site 2>&1 | Out-String
+        $out = & node (Join-Path $Cdp 'grant-site.mjs') $site 2>&1 | Out-String
         $out = $out.Trim()
         if ($out -match '"granted":true' -or $out -match 'already granted') { Ok "$site granted" }
         else { Warn2 "$site NOT granted - $out" }

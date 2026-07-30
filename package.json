@@ -22,6 +22,6 @@
     "chrome:verify-turn": "node cdp/verify-turn.mjs",
     "chrome:inspect": "node cdp/inspect-page.mjs",
     "chrome:test-transport": "node cdp/test-transport.mjs",
-    "start:aida": "powershell -ExecutionPolicy Bypass -File cdp/start-aida.ps1"
+    "start:aida": "powershell -ExecutionPolicy Bypass -File start-aida.ps1"
   }
 }
