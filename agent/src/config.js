@@ -26,9 +26,11 @@ const DEFAULTS = {
   workingDir: null,
   commandTimeoutMs: 120_000,
   maxOutputBytes: 262_144,
-  // Open each PowerShell job in its own console and leave the completed
-  // window at a close prompt. Flow may choose a per-run override.
-  visiblePowerShell: true,
+  // Run through the hidden pipe runner. The visible runner opens a console per
+  // job and leaves each finished one on screen at a close prompt, which a Flow
+  // chain turns into a pile of windows to dismiss. Opt in per run from the
+  // panel, or set this to true to make it the default again.
+  visiblePowerShell: false,
   // Flow materializes each approved call here before executing the .ps1.
   flowScriptDirectory: join(REPOSITORY_ROOT, 'aida-temp-script'),
   // Minutes after startup during which /pair will accept a code.

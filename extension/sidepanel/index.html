@@ -182,7 +182,19 @@
     <section class="flow-panel" id="flowPanel">
       <div class="flow-head">
         <div>
-          <strong>ChatGPT → PowerShell</strong>
+          <!--
+            A picker rather than a label, because the leg AIDA drives is a
+            choice the design already anticipates — every relay site has an
+            adapter, and Flow's protocol is not ChatGPT-specific. Only ChatGPT
+            is proven end to end, so the rest are listed and disabled: the
+            control says what is coming without pretending it works yet.
+          -->
+          <div class="flow-title">
+            <select id="flowSite" aria-label="Which chat site drives Flow">
+              <option value="chatgpt" selected>ChatGPT</option>
+            </select>
+            <strong>→ PowerShell</strong>
+          </div>
           <span class="flow-caption" id="flowBinding">No conversation bound</span>
         </div>
         <span class="flow-state" id="flowState">idle</span>
@@ -204,10 +216,17 @@
 
       <div class="flow-policy">
         <label for="flowMode">Execution mode</label>
+        <!--
+          Auto is the panel's default. It is only ever reachable when the
+          config ceiling already allows it: loadFlowPolicy disables the options
+          above `shellMode`/`webShellMode` and drops the selection back to
+          Approve, so this preselection can be clamped but never grants
+          anything. The red AUTO banner below is on by default because of it.
+        -->
         <select id="flowMode">
           <option value="approve">Approve every call</option>
           <option value="allowlist">Allowlist</option>
-          <option value="auto">Auto</option>
+          <option value="auto" selected>Auto</option>
         </select>
         <label for="flowVisiblePowerShell">PowerShell window</label>
         <!--

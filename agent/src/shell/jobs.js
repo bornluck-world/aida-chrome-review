@@ -101,7 +101,7 @@ export function createJobs({ config, policy, audit, powershell }) {
       approvalDeadline: null,
       approvalRemainingMs: APPROVAL_TIMEOUT_MS,
       approvalPaused: false,
-      visiblePowerShell: visiblePowerShell ?? config.visiblePowerShell ?? true,
+      visiblePowerShell: visiblePowerShell ?? config.visiblePowerShell ?? false,
       awaitingWindowClose: false,
       // The command's own exit, which for a visible job happens well before
       // the job's: the console stays alive at its "press Enter to close"

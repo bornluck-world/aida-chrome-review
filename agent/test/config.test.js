@@ -14,7 +14,7 @@ test('relay stays off by default but the browser launcher can opt in through the
     delete process.env.AIDA_RELAY_ENABLED;
     assert.equal(DEFAULTS.relay.enabled, false);
     assert.equal(DEFAULTS.webShellMode, 'off');
-    assert.equal(DEFAULTS.visiblePowerShell, true);
+    assert.equal(DEFAULTS.visiblePowerShell, false);
     assert.equal(DEFAULTS.flowScriptDirectory, join(REPOSITORY_ROOT, 'aida-temp-script'));
     assert.equal(loadConfig({ home, configFile: join(home, 'config.json') }).relay.enabled, false);
 

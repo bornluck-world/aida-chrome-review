@@ -131,7 +131,7 @@ export function createFlow({ transport, jobs, config }) {
   async function start({
     mode = 'approve',
     instance = null,
-    visiblePowerShell = config.visiblePowerShell ?? true,
+    visiblePowerShell = config.visiblePowerShell ?? false,
   } = {}) {
     assertMode(mode);
     if (typeof visiblePowerShell !== 'boolean') {

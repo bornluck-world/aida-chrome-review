@@ -1,5 +1,6 @@
 import { MSG, PORT_CHAT, send } from '../lib/messages.js';
 import { getSettings, setSettings } from '../lib/storage.js';
+import { SITES } from '../lib/sites/index.js';
 
 const el = (id) => document.getElementById(id);
 const log = el('log');
@@ -595,6 +596,12 @@ let flowDetected = null;
  * to route a site at 19223c before starting that browser.
  */
 const INSTANCE_CHOICES = ['19222c', '19223c'];
+/**
+ * The only site Flow can drive today. The agent hard-binds ChatGPT, so this is
+ * a statement of that fact for the picker to render around, not a setting —
+ * changing it here would offer a site the run cannot bind.
+ */
+const FLOW_SITE = 'chatgpt';
 /** Entries rendered last time, so the history only auto-scrolls when it grows. */
 let flowHistoryCount = 0;
 // Matches the initial `active` / `hidden` state in index.html — see the note
@@ -1132,14 +1139,40 @@ async function refreshFlow() {
   }
 }
 
+/**
+ * The site picker in the Flow header.
+ *
+ * Built from the adapter table rather than from `/relay/sites`, so it is the
+ * same list whether or not the agent is up and the relay is enabled — and this
+ * control has to render before a run exists at all. Everything except ChatGPT
+ * is listed and disabled: the `aida_call` protocol is not ChatGPT-specific, but
+ * ChatGPT is the only leg proven end to end, and a dropdown that silently
+ * offers an unproven one is worse than a label.
+ */
+function renderFlowSites() {
+  const select = el('flowSite');
+  if (!select) return;
+  select.replaceChildren();
+  for (const site of Object.values(SITES)) {
+    const option = document.createElement('option');
+    option.value = site.id;
+    option.textContent = site.id === FLOW_SITE ? site.label : `${site.label} — not yet`;
+    option.disabled = site.id !== FLOW_SITE;
+    select.append(option);
+  }
+  select.value = FLOW_SITE;
+}
+
 async function loadFlowPolicy() {
   const res = await send(MSG.WHOAMI);
   if (!res.ok) return;
   el('flowScriptDirectory').textContent =
     `Scripts: ${res.data.flowScriptDirectory ?? './aida-temp-script'}`;
+  // `=== true`, not `!== false`: the default is hidden now, so an absent value
+  // has to read as unchecked rather than as the visible runner.
   el('flowVisiblePowerShell').checked = currentFlowRun && !currentFlowRun.endedAt
-    ? currentFlowRun.visiblePowerShell !== false
-    : res.data.visiblePowerShell !== false;
+    ? currentFlowRun.visiblePowerShell === true
+    : res.data.visiblePowerShell === true;
   const ranks = { off: 0, approve: 1, allowlist: 2, auto: 3 };
   const ceiling = Math.min(
     ranks[res.data.shellMode] ?? 0,
@@ -1282,6 +1315,7 @@ async function setView(view) {
     stopRelayPolling();
   }
   if (view === 'flow') {
+    renderFlowSites();
     await refreshFlow();
     await loadFlowPolicy();
     startFlowPolling();
