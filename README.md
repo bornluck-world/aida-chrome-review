@@ -493,8 +493,20 @@ output belonging to it, or a run that has not ended. The three share one
 scroller, so folding the history buys room for the cards above instead of
 stranding them off the bottom of the panel ([D46](SUMMARIZE.md#d46)).
 
-If the tab closes or moves to another conversation, Flow pauses with
-`conversation_unavailable`. Reopen the original conversation and click Resume.
+**Switching tabs does not pause Flow.** The monitor polls the bound tab by id,
+so looking at another tab, window, or application changes nothing. What pauses a
+run is that tab itself — closed (`tab_closed`), navigated off the site
+(`not_chatgpt_tab`), or moved to another chat (`conversation_changed`).
+
+From that pause, **Resume steers the bound tab back** to its conversation and
+brings it to the front ([D48](SUMMARIZE.md#d48)); you do not have to navigate
+there yourself. The exception is a tab that was *closed*, where there is nothing
+left to steer — then Resume falls back to the active tab, and it must be showing
+the bound conversation. Matching is on the conversation id and is exact: a
+different chat is refused with `conversation_changed` rather than resumed
+against the wrong transcript. Because the id is what identifies a conversation,
+a project rewriting `/c/<id>` into `/g/…/c/<id>` still matches.
+
 Whenever Flow injects its setup or a PowerShell result, it reactivates the
 bound tab and focuses that Chrome window first. Background polling does not
 steal focus.

@@ -36,6 +36,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D45](#d45) | Site routing is editable from the panel, live and persisted | 2026-07-31 |
 | [D46](#d46) | Flow cards fold instead of vanishing; long tasks are split into steps | 2026-08-01 |
 | [D47](#d47) | Flow defaults to Auto and a hidden window; the site is a picker | 2026-08-01 |
+| [D48](#d48) | Resume steers the bound tab back; the conversation id must match exactly | 2026-08-01 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -940,3 +941,39 @@ running agent keeps the old ones until restarted, and the conversation pattern
 lives in the extension bundle, so it needs an extension reload. Neither failure
 looks like a stale default — the checkbox simply stays ticked and Flow simply
 keeps refusing the tab.
+
+## D48
+### Resume steers the bound tab back; the conversation id must match exactly
+
+**Chosen:** resuming a run paused with `conversation_unavailable` passes the
+run's own `tabId` and `conversationId` to `webchat.bind`, which navigates that
+tab back to the conversation and activates it before reporting what it found.
+
+**Why:** the pause is caused by the bound tab moving, and the run already knows
+where it should be — so requiring the user to navigate there by hand was asking
+them to supply information the system had. It also made the recovery ambiguous:
+`bind` read whatever tab was active *at the moment of the click*, so Resume
+succeeded or failed based on where you happened to be looking.
+
+**What did not change: the gate.** Steering is an attempt, not an assertion. The
+tab's URL is re-read after the navigation and `flow.resume` still refuses on
+`bound.conversationId !== run.conversationId`. A signed-out session answering
+`/c/<id>` with the home page therefore fails rather than resuming against a
+conversation it cannot see.
+
+**Exact match, on the id and not the link.** The id is what identifies a
+conversation; the URL is not. A conversation inside a project is served at
+`/g/g-p-<project>-<slug>/c/<id>` ([D47](#d47)), so comparing links verbatim
+would reject the page the navigation had just successfully reached. There is no
+prefix or partial comparison anywhere in the path — a near-miss id is a miss.
+
+**Rejected:** letting `submit` repair the drift on the next send, which it can
+already do for a tab still on the site. It cannot recover a closed tab, so the
+gate would still have existed and there would have been two recovery paths
+instead of one.
+
+**Consequence:** Resume can now navigate a tab away from whatever the user put
+there, if they reused the bound tab for something else. It only ever happens on
+an explicit Resume — never on the poll — and the alternative was a run that
+could not be recovered without manual navigation. A closed tab still falls back
+to the active tab, because there is nothing left to steer.
