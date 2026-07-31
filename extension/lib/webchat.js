@@ -126,20 +126,69 @@ async function run(tabId, func, args) {
 /* ---------- bridge methods ---------- */
 
 /**
- * Bind Flow to the active ChatGPT conversation.
+ * Steer the bound tab back to the conversation a paused run belongs to.
+ *
+ * Returns the tab once it is showing that conversation, or null to mean "no
+ * bound tab to steer" — the caller then falls back to the active tab, which is
+ * the only thing left when the tab was closed outright.
+ *
+ * Identity is the **conversation id**, never the URL string. ChatGPT rewrites
+ * `/c/<id>` into `/g/g-p-<project>-<slug>/c/<id>` for a conversation that lives
+ * in a project, so comparing links verbatim would reject the very page it just
+ * navigated to. The id either matches exactly or this returns null; there is no
+ * partial or prefix match anywhere in here.
+ */
+async function returnToConversation(site, siteId, tabId, conversationId) {
+  if (tabId === null || tabId === undefined || !conversationId) return null;
+  let tab;
+  try {
+    tab = await chrome.tabs.get(tabId);
+  } catch {
+    return null;
+  }
+
+  if (conversationIdFrom(siteId, tab.url) !== conversationId) {
+    const url = resumeUrl(siteId, conversationId);
+    if (!url) return null;
+    await chrome.tabs.update(tab.id, { url });
+    await waitForComplete(tab.id);
+    tab = (await chrome.tabs.get(tab.id)) ?? tab;
+  }
+
+  // Re-read after the navigation rather than trusting that it landed: a
+  // signed-out session answers /c/<id> with the home page, which would
+  // otherwise resume a run against a conversation it cannot see.
+  if (conversationIdFrom(siteId, tab.url) !== conversationId) return null;
+  await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+  return tab;
+}
+
+/**
+ * Bind Flow to a ChatGPT conversation.
  *
  * Unlike relay discovery this never picks an arbitrary matching tab. Start is
  * a user gesture in the side panel, so the selected conversation is the
  * ChatGPT tab active in the last-focused window at that moment.
+ *
+ * Resume passes the run's own `tabId`/`conversationId` instead, which brings
+ * that tab back rather than demanding the user do it by hand. The active tab
+ * remains the fallback for the one case navigation cannot fix — the bound tab
+ * is gone.
  */
-export async function bind({ site: siteId, requireConversation = false }) {
+export async function bind({
+  site: siteId,
+  requireConversation = false,
+  tabId = null,
+  conversationId = null,
+}) {
   const site = getSite(siteId);
   if (!site) throw Object.assign(new Error(`Unknown site "${siteId}".`), { code: 'unknown_site' });
   await ensurePermission(site);
 
-  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  const returned = await returnToConversation(site, siteId, tabId, conversationId);
+  const [tab] = returned ? [returned] : await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   if (!tab || !new RegExp(site.urlPattern).test(tab.url ?? '')) {
-    throw Object.assign(new Error(`Make a ${site.label} conversation the active tab, then Start again.`), {
+    throw Object.assign(new Error(`Make a ${site.label} conversation the active tab, then try again.`), {
       code: 'not_chatgpt_tab',
     });
   }
@@ -149,17 +198,19 @@ export async function bind({ site: siteId, requireConversation = false }) {
       code: 'site_layout_changed',
     });
   }
-  const conversationId = conversationIdFrom(siteId, tab.url);
-  if (requireConversation && !conversationId) {
+  // Read back off the tab, never echoed from the `conversationId` argument:
+  // that one says where the caller wanted to be, and this says where it is.
+  const found = conversationIdFrom(siteId, tab.url);
+  if (requireConversation && !found) {
     throw Object.assign(
-      new Error(`Open a signed-in ${site.label} conversation with a conversation ID, then Start again.`),
+      new Error(`Open a signed-in ${site.label} conversation with a conversation ID, then try again.`),
       { code: 'conversation_required' },
     );
   }
   return {
     site: siteId,
     tabId: tab.id,
-    conversationId,
+    conversationId: found,
     before: await run(tab.id, pageSnapshot, [site.selectors]),
   };
 }

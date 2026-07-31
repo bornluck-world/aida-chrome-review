@@ -609,10 +609,19 @@ export function createFlow({ transport, jobs, config }) {
     }
 
     if (run.pauseReason === 'conversation_unavailable') {
+      // Hand back what the run was bound to. The extension steers that tab to
+      // the conversation and only then reports what it found, so the drifted
+      // and navigated-away cases fix themselves; a closed tab still falls
+      // through to the active one, because there is nothing left to steer.
       const bound = await transport.call(
         'webchat.bind',
-        { site: 'chatgpt', requireConversation: true },
-        { timeoutMs: 20_000, instance: run.instance || undefined },
+        {
+          site: 'chatgpt',
+          requireConversation: true,
+          tabId: run.tabId ?? null,
+          conversationId: run.conversationId ?? null,
+        },
+        { timeoutMs: 30_000, instance: run.instance || undefined },
       );
       if (!bound.conversationId) {
         throw Object.assign(

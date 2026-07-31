@@ -505,6 +505,48 @@ test('a closed bound conversation pauses instead of failing the flow', async () 
   flow.stop(run.id);
 });
 
+test('resume hands the extension the binding to steer back to', async () => {
+  const transport = fakeTransport();
+  let polls = 0;
+  transport.call = async function call(method, params, options) {
+    this.calls.push({ method, params, options });
+    if (method === 'webchat.bind') {
+      return { tabId: 5, conversationId: 'c1', before: { count: 0, text: '' } };
+    }
+    if (method === 'webchat.submit') {
+      return { before: { count: 0, text: '' }, conversationId: 'c1' };
+    }
+    if (method === 'webchat.poll') {
+      // Fail once so the run parks on conversation_unavailable, then behave,
+      // so resume is exercised rather than immediately re-pausing.
+      if (++polls === 1) throw Object.assign(new Error('gone'), { code: 'not_chatgpt_tab' });
+      return { conversationId: 'c1', started: false, text: '' };
+    }
+    throw new Error(method);
+  };
+  const flow = createFlow({
+    transport,
+    jobs: controlledJobs(),
+    config: { shellMode: 'approve', webShellMode: 'approve', flow: { pollIntervalMs: 5 } },
+  });
+
+  const run = await flow.start({ mode: 'approve' });
+  await waitFor(() => run.state === FLOW_STATE.PAUSED);
+  await flow.resume(run.id);
+
+  // Without these the extension can only look at whatever tab happens to be
+  // active, which is what made the user reopen the conversation by hand.
+  const rebind = transport.calls.filter((c) => c.method === 'webchat.bind').at(-1);
+  assert.equal(rebind.params.tabId, 5);
+  assert.equal(rebind.params.conversationId, 'c1');
+  assert.equal(rebind.params.requireConversation, true);
+  // The call now navigates and waits for a page load, so it cannot share the
+  // 20s budget of a plain read.
+  assert.ok(rebind.options.timeoutMs > 20_000, 'the rebind allows for a navigation');
+
+  flow.stop(run.id);
+});
+
 test('Flow refuses a ChatGPT tab without a conversation id', async () => {
   const transport = fakeTransport();
   transport.call = async (method) => {

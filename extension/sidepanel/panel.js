@@ -1072,7 +1072,7 @@ function renderFlow(run) {
     note.textContent = `Flow failed (${run.error.code}): ${run.error.message}`;
   } else if (run?.state === 'paused') {
     note.textContent = run.pauseReason === 'conversation_unavailable'
-      ? `Paused: ${run.error?.message ?? 'reopen the bound ChatGPT conversation'}, then Resume.`
+      ? `Paused: ${run.error?.message ?? 'the bound conversation is not open.'} Resume steers the bound tab back to it — reopen the conversation yourself only if that tab was closed.`
       : 'Paused. No call or buffered result will be sent until Resume.';
   } else if (run?.state === 'pausing') {
     note.textContent = 'Pausing after the current PowerShell process exits.';
