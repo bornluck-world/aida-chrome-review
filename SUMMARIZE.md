@@ -37,6 +37,8 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D46](#d46) | Flow cards fold instead of vanishing; long tasks are split into steps | 2026-08-01 |
 | [D47](#d47) | Flow defaults to Auto and a hidden window; the site is a picker | 2026-08-01 |
 | [D48](#d48) | Resume steers the bound tab back; the conversation id must match exactly | 2026-08-01 |
+| [D49](#d49) | Setup is automatic: sites install-granted, a known origin re-pairs | 2026-08-01 |
+| [D50](#d50) | Flow logs both halves of the wire, minus the conversation text | 2026-08-01 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -977,3 +979,85 @@ there, if they reused the bound tab for something else. It only ever happens on
 an explicit Resume — never on the poll — and the alternative was a run that
 could not be recovered without manual navigation. A closed tab still falls back
 to the active tab, because there is nothing left to steer.
+
+## D49
+### Setup is automatic: sites install-granted, a known origin re-pairs
+
+**Chosen:** the seven chat origins move from `optional_host_permissions` to
+`host_permissions`, and `POST /pair` skips both the code and the window for an
+origin already in `pairedOrigins`. The extension attempts that re-pair itself
+from the bridge's reconnect loop.
+
+**This reverses a decision, and the reversal is the point.** Site access was
+opt-in precisely because an install-time grant across seven signed-in chat
+sessions is a real blast radius. What changed is not the risk but the price:
+[D31](#d31) established that `chrome.permissions.request` raises a **native
+bubble no script can reach**, and a dismissed bubble resolves `false` rather
+than throwing. So the grant could never be automated — only clicked, per site,
+per profile, forever. Two sites (Grok, Perplexity) were never driven through a
+turn for exactly this reason.
+
+**The honest description:** installing AIDA now carries consent to read and
+modify pages on all seven origins with the user's logged-in sessions. That is
+[D7](#d7)'s cookie-jar authority, granted up front rather than per site.
+
+**Why the grant UI is deleted rather than left in place.** Neither call works on
+a required host: `permissions.request` handles only optional permissions, and
+`permissions.remove` refuses required ones. Buttons that silently no-op are
+worse than no buttons. The *check* stays — Chrome's own Site access control can
+still withhold a host, and that must fail loudly as `permission_not_granted`
+rather than as a mystery timeout, with a message naming `chrome://extensions`
+because that is now the only place it can be fixed.
+
+**Why a known origin needs no code.** The token is **one value shared by every
+client**, and the paired-origin list is per *extension* while the token is
+stored per *Chrome profile*. So a second browser running the same unpacked
+extension was never an untrusted party — it was a profile missing its copy of a
+string. The code answered a question nobody was asking, and answered it by
+making the user restart the agent for a fresh one, because the window had long
+since closed on a long-running agent.
+
+What this does **not** do is admit a new origin. A different extension cannot
+present a pinned one — Chrome sets `Origin`. A non-browser local process can
+forge the header, but that process can already read `.aida/token` off disk, so
+it gains nothing. The class that stays excluded is the one that matters:
+sandboxed-but-networked callers.
+
+**Why a missing code is refused quietly.** An unpaired extension retries the
+bridge every 30 seconds, and each retry probes `/pair`. A wrong code is worth a
+`pair_rejected` warning; an absent one is the extension introducing itself, and
+warning about it would produce a line every 30 seconds forever and bury the real
+rejections. It is still a refusal — `code_required`, 403 — and an empty code
+cannot consume the window, so the auto-attempt can never lock anyone out.
+
+**Consequence:** a fresh Chrome profile is now usable with nothing clicked at
+all — no code, no grants. The remaining manual step is the first pairing per
+`.aida` directory.
+
+## D50
+### Flow logs both halves of the wire, minus the conversation text
+
+**Chosen:** the agent logs `flow_wire` for every `webchat.*` call and its reply,
+tagged with run and call id; the extension logs the same exchange to the
+service-worker console. Each side writes to its own log.
+
+**Why both sides:** Flow's two halves run in different processes, and every
+failure in either presents identically — a run that stops advancing. One log
+cannot distinguish "the agent never sent it" from "the browser never answered".
+Two can, and a call present in one and absent in the other localises the break
+to the bridge itself.
+
+**Why not one combined stream:** the extension would have to ship its half back
+over the same bridge that is the suspect. A log that depends on the thing it is
+diagnosing is not a log.
+
+**Sizes, not content.** The params carry the setup prompt and the results carry
+the model's reply. Both are too big to read in a log and both end up in whatever
+the user pastes into an issue. `chars` answers the question a log can usefully
+answer — whether anything crossed at all.
+
+**Unchanged polls are dropped.** At a 1.5s interval, logging every poll buries
+everything else within a minute, which would have made the feature
+self-defeating. Transitions survive: the reply starting, growing, stopping. A
+poll that *fails* is always logged, because that is the entire story when a run
+goes silent.

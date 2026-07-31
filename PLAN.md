@@ -277,7 +277,9 @@ A localhost port that runs PowerShell is a real attack surface. Any page in any 
 1. **Bind to `127.0.0.1` explicitly.** Never `0.0.0.0` — that exposes the shell endpoint to the local network.
 2. **Bearer token on every meaningful route.** Generated at first launch, stored in the repository-local `.aida/token`, exchanged via a short pairing code. Compare with `crypto.timingSafeEqual` over hashes, so neither value nor length leaks.
    - ⚠️ **Known gap:** the file is written `0600`, but Windows does not honour POSIX modes — verified as `644` on NTFS. The practical boundary today is the gitignored repository-local `.aida` directory. Proper ACL restriction (`icacls`) is unimplemented; any local process running as the user can currently read the token.
-3. **Pairing flow.** The agent accepts `POST /pair` only within a short window after startup and only from a `chrome-extension://` origin. The user pastes or confirms the printed code. After pairing, the token lives in `chrome.storage.local`.
+3. **Pairing flow.** For an origin the agent has **not** seen, `POST /pair` is accepted only within a short window after startup, only from a `chrome-extension://` origin, and only with the printed single-use code. The successful origin is pinned. After pairing, the token lives in `chrome.storage.local`.
+   - An origin **already pinned** re-pairs with no code and no window ([D49](SUMMARIZE.md#d49)). The token is one value shared by every client, so a second Chrome profile running the same extension is a missing copy rather than a new trust decision. A different extension cannot present a pinned origin — Chrome sets it — and a local process that forges the header can already read the token off disk.
+   - A request with **no code at all** from an unknown origin is refused with `code_required` and logged at no level: it is the extension's own auto-attempt, repeating on every bridge reconnect, and warning about it would bury the real rejections.
 4. **CORS locked to two known origins** — `chrome-extension://<id>` and the portal's own loopback origin. Explicit allowlist; no wildcard, no reflected `Origin`. The portal is same-origin with the API, so it needs no CORS grant of its own; the entry exists only to make the allowlist explicit.
    - The portal's session cookie introduces **CSRF**, which a bearer-only API did not have. Require a CSRF token on state-changing routes, `SameSite=Strict` on the cookie, and keep the `Origin` check (§6.5) in front of both.
 5. **Reject cross-site requests.** Check `Origin` / `Sec-Fetch-Site` on every state-changing route so a random web page can't drive the agent even if it guesses the port. Non-simple `Content-Type: application/json` + a required auth header already blocks the simple-request path; this closes the rest.
@@ -425,7 +427,7 @@ aida-chrome/
 │       └── cdp-transport.test.js
 │
 ├── extension/                      # ── Chrome MV3 (unprivileged half)
-│   ├── manifest.json               # MV3; optional_host_permissions per chat site
+│   ├── manifest.json               # MV3; host_permissions per chat site (D49)
 │   ├── background.js               # service worker + chrome.alarms keepalive
 │   ├── ui.css                      # shared with the portal — one approval card, two shells
 │   ├── vendor/                     # third-party CSS, pinned and committed
@@ -992,7 +994,7 @@ It starts the agent **in its own visible PowerShell window** — deliberately, b
 
 Everything it does is re-runnable: it installs missing npm dependencies on the first run, enables relay runs for the agent started by these relay-oriented launchers, reuses an agent or a CDP port that is already live, reopens the same persistent profile, and treats an already-loaded extension as success. Manual `npm start` retains the off-by-default relay policy. Ordering is not arbitrary — dependencies first, agent before the extension, and extension after Chrome launches (`--load-extension` is ignored).
 
-**Startup opens no model sites and grants no site permissions.** Open the panel, choose **Models**, and click a model name to open only that site in the browser that owns it. Grant access separately when AIDA should be allowed to drive the page.
+**Startup opens no model sites.** Open the panel, choose **Models**, and click a model name to open only that site in the browser that owns it. Site access itself is granted at install ([D49](SUMMARIZE.md#d49)), so there is nothing to click first — opening a tab is now the only step.
 
 The rest of this section is what it automates, and what to do when a step fails.
 
@@ -1021,9 +1023,9 @@ Then, **per browser**, four things that are all easy to forget:
 1. **Load the extension** — `npm run chrome:load-ext` (add `CHROME_PORT=19223` for browser B). `--load-extension` is silently ignored on Chrome 150; the CDP `Extensions.loadUnpacked` command is the replacement, and its `path` must use forward slashes.
 2. **Clear Chrome's review prompt.** A freshly side-loaded unpacked extension gets a *"Chrome recommends you review this extension — Keep / Remove"* banner, and **the service worker will not start until it is cleared**. Nothing about this is visible from the extension's own surfaces.
 3. **Name the browser** — options page → *Browser name*. Distinct per browser (`19222c`, `19223c`). Without it both attach as `default` and the second silently replaces the first. See [D15](SUMMARIZE.md#d15).
-4. **Pair it** — options page, with the code the agent printed. The code is single-use and expires in 10 minutes; restart the agent for a fresh one. Both browsers can share the same token — the extension id is derived from the unpacked path, so they present the same origin.
+4. **Pair it** — options page, with the code the agent printed. The code is single-use and expires in 10 minutes; restart the agent for a fresh one. **This is needed once per `.aida` directory, not once per browser:** the extension id is derived from the unpacked path, so both browsers present the same origin, and the second one takes the token by itself ([D49](SUMMARIZE.md#d49)).
 
-Finally, open only the sites you need from **Models**. The site name opens or activates the tab; *Grant* is separate because `chrome.permissions.request` needs real user activation and opening a page is not consent to drive it.
+Finally, open only the sites you need from **Models**. The site name opens or activates the tab; access is already granted.
 
 ### 15.2 Confirming it is actually up
 
@@ -1123,7 +1125,9 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | A new adapter probes READY, then every turn times out | The site may not call it "Send" - **Grok and Perplexity both use "Submit"**, so `button[aria-label*="Send" i]` matches nothing while the composer is still found ([D29](SUMMARIZE.md#d29)). | `extension/lib/sites/index.js` |
 | A relayed answer looks truncated mid-thought | The site may have **no busy affordance at all** (DeepSeek has none - confirmed by sampling), so "not generating" is vacuously true and a mid-stream pause can settle as a finished answer. Turns that never see `generating` now hold longer ([D33](SUMMARIZE.md#d33)). | `agent/src/relay/relay.js` |
 | A site probes READY and still never answers | READY means **the composer was found**, nothing more. The usual cause is the account: signed out or over quota. The Models tab groups sites by whether they need one ([D30](SUMMARIZE.md#d30)) because the probe cannot see it. | - |
-| A permission grant silently does nothing | `chrome.permissions.request` raises a **native bubble CDP cannot click**, and a dismissed bubble resolves `false` rather than throwing. Grant from the panel's Models tab, where a click is real user activation ([D31](SUMMARIZE.md#d31)). | `extension/sidepanel/panel.js` |
+| ~~A permission grant silently does nothing~~ | Was: `chrome.permissions.request` raises a **native bubble CDP cannot click**, and a dismissed bubble resolves `false` rather than throwing ([D31](SUMMARIZE.md#d31)). **Removed by [D49](SUMMARIZE.md#d49)** — the sites are install-granted and nothing calls `request` any more. Kept because it is why: a bubble no script can reach is the reason the grant step had to go rather than be automated. | — |
+| Access is refused for a site the manifest requires | Chrome's per-extension **Site access** control can withhold a required host, and the extension **cannot request it back** — `permissions.request` only works on optional permissions. The panel shows `withheld`; the fix is in `chrome://extensions`, not in AIDA. | `extension/lib/webchat.js` |
+| Every reconnect logs `pair_rejected` | An unpaired extension auto-attempts `/pair` on each bridge retry. A missing code returns `code_required` **without a warning** for exactly this reason; if you see the warnings, something is sending a *wrong* code rather than none. | `agent/src/routes/pair.js` |
 | `grant-site.mjs` says granted, the probe says `permission_not_granted` | The helper used to map site ids to origins with a ternary chain that **fell through to DeepSeek's origin** for any unknown id, so a new site verified a different site's permission. Now reads `SITES[id].permission`. | `cdp/grant-site.mjs` |
 | Turn counter climbs with an **empty transcript** after using Stop then Resume | `stop()` parked the run in `PAUSED` while the turn was still polling, so `resume()` started a **second loop** over the same run; each cycle added another ([D20](SUMMARIZE.md#d20)). | `agent/src/relay/relay.js` |
 | After a pause/resume the peers are answering the **opening goal** again | The next prompt lived in a `loop()` local that reinitialised on restart ([D21](SUMMARIZE.md#d21)). Never errors — both peers just answer the older question. | `agent/src/relay/relay.js` |

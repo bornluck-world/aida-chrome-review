@@ -52,8 +52,15 @@ Then load the extension: **chrome://extensions** → enable Developer mode → *
 
 The code is single-use and expires in 10 minutes; restart the agent for a new one.
 
+**You do this once per `.aida` directory, not once per browser.** After an
+origin is pinned, any profile running that same extension takes the token by
+itself on its next bridge connection — no code, no window, nothing to click
+([D49](SUMMARIZE.md#d49)). The extension id comes from the unpacked path, so a
+second Chrome presents the same origin and is already trusted.
+
 **Using more than one browser** (the relay topology): install the extension in
-each, pair each, and give each a distinct **Browser name** on the options page.
+each and give each a distinct **Browser name** on the options page. Only the
+first needs pairing by hand.
 Requests are addressed to a named browser, so two browsers both called
 `default` collide. `GET /health` lists what is attached.
 
@@ -88,9 +95,8 @@ real reload rather than a no-op. If the reload fails the launcher stops, because
 the alternative is Chrome quietly running the previous build.
 
 No model sites open during startup. Click the AIDA toolbar icon, select
-**Models**, then click a model name to open only that site. **Grant** remains a
-separate action, so opening a page does not silently give AIDA permission to
-drive it.
+**Models**, then click a model name to open only that site. Access is already
+granted at install, so opening the tab is the only step.
 
 The individual steps, for when one of them fails:
 
@@ -141,7 +147,7 @@ the same site signed in twice.
 
 | `via` | Reaches | Notes |
 | --- | --- | --- |
-| `extension` (default) | tabs in the browser named by `instance` | needs pairing + a granted host permission per site |
+| `extension` (default) | tabs in the browser named by `instance` | needs pairing once per `.aida`; host permissions come with the install |
 | `cdp` | any instance, addressed by `port` | no extension, no permission prompt; needs `--remote-debugging-port` open |
 
 Routing is **per site**, because how a peer is reached is a property of where
@@ -276,17 +282,16 @@ stalled turn better than anything the probe reports:
 
 Each row also carries a **browser dropdown** — `19222c` or `19223c`, named for
 the CDP port each launcher owns — which re-points that site at a different
-Chrome. It sits *before* Grant deliberately: it decides which browser the
-permission is needed in, and granting in the wrong one is the failure this makes
-visible. The change routes immediately and is written back to `config.json`, so
+Chrome. The change routes immediately and is written back to `config.json`, so
 it survives a restart ([D45](SUMMARIZE.md#d45)). It is disabled for
 CDP-routed sites, which are addressed by port rather than by browser name.
 
-Each row has **Grant** / **Revoke**, and there is one **Grant all**. Do it from
-the panel rather than a script: `chrome.permissions.request` needs user
-activation, which a click there supplies and a script cannot fake. Permissions
-are deliberately **not** granted at install — an install-time grant across
-seven signed-in chat sites is exactly the blast radius worth keeping opt-in.
+There is no Grant button. All seven sites are **granted at install**
+([D49](SUMMARIZE.md#d49)) — installing AIDA carries consent to drive those
+logged-in sessions, which is the trade for never clicking through a permission
+bubble again. A row reads `withheld` only when Chrome's own **Site access**
+control is blocking it; the extension cannot request a required host back, so
+that one is fixed in `chrome://extensions`.
 
 READY is necessary, not sufficient: it means the composer was found, not that
 the *reply* selector returns the reply. Gemini probed READY while its `message`
@@ -493,6 +498,23 @@ output belonging to it, or a run that has not ended. The three share one
 scroller, so folding the history buys room for the cards above instead of
 stranding them off the bottom of the panel ([D46](SUMMARIZE.md#d46)).
 
+**Both halves of the exchange are logged** ([D50](SUMMARIZE.md#d50)). The agent
+writes `flow_wire` lines for every call it makes to the browser and every reply,
+tagged with the run and call id; the extension logs the same exchange to its
+service-worker console as `[aida] bridge <-` / `->`. When a run stops advancing,
+the two logs together say which side went quiet — and a call present in one and
+absent in the other means the bridge itself broke.
+
+```
+{"msg":"flow_wire","dir":"out","method":"webchat.submit","run":"a1f3","call":"step-3","chars":812}
+{"msg":"flow_wire","dir":"in","method":"webchat.submit","run":"a1f3","call":"step-3","ok":true,"ms":1840}
+```
+
+Sizes, codes and durations only — never the prompt or the reply. Unchanged
+polls are dropped, or a 1.5s poll would bury everything else within a minute;
+a poll that *fails* is always logged, because that is the whole story when a run
+goes silent.
+
 **Switching tabs does not pause Flow.** The monitor polls the bound tab by id,
 so looking at another tab, window, or application changes nothing. What pauses a
 run is that tab itself — closed (`tab_closed`), navigated off the site
@@ -655,11 +677,12 @@ This is a localhost port that will eventually run shell commands, so a few thing
 
 - Binds **`127.0.0.1`**, never `0.0.0.0`. Config rejects a non-loopback host at startup.
 - Every route except `/health` and `/pair` needs a bearer token (or a portal session plus its CSRF header).
-- Requests carrying an `Origin` must match a paired origin. Pairing **pins** one extension rather than opening the door to all.
+- Requests carrying an `Origin` must match a paired origin. Pairing **pins** one extension rather than opening the door to all. A pinned origin re-pairs without the code ([D49](SUMMARIZE.md#d49)) — the decision was made once, and a second profile is a missing token copy, not a new extension.
+- **Site access is granted at install** ([D49](SUMMARIZE.md#d49)). Installing AIDA carries consent to read and modify pages on all seven chat origins with your logged-in sessions. This was opt-in until the click-per-site cost outweighed it; it is a deliberate widening, not an oversight.
 - **Shell execution defaults to `off`.** `approve` shows the exact command and runs nothing until you click Run; `allowlist` runs matching patterns unattended; `auto` runs every valid command unattended. There is no blocklist — on a language with `Invoke-Expression`, a blocklist is decoration ([D4](SUMMARIZE.md#d4)).
 - **MCP execution is a separate flag** (`mcpShellMode`, default `off`) and is clamped so it can never be weaker than your local mode. Being comfortable with `allowlist` in your own side panel is not consent for an external model to run commands unattended.
 - **Web Flow execution is separately capped** by `webShellMode`, also default `off`, and by `shellMode`. The Flow UI can choose a stricter mode for one run but cannot raise either ceiling. ChatGPT cannot select or change the mode.
-- PowerShell jobs are visible by default and pause for Enter after completing. Visibility changes presentation only: approval, allowlist, timeout, output cap, process-tree Stop, and audit behavior remain enforced by the agent.
+- PowerShell jobs run **hidden by default** ([D47](SUMMARIZE.md#d47)); tick **Visible** for a run and each finished console waits at an Enter prompt. Visibility changes presentation only: approval, allowlist, timeout, output cap, process-tree Stop, and audit behavior remain enforced by the agent.
 - An unanswered approval **denies** after 5 minutes, and a client disconnect mid-approval denies too. Failing closed is the only safe default when nobody is watching.
 - Keys are read from the environment only. `GET /providers` is asserted never to return key material, and the extension holds the pairing token and nothing else.
 
