@@ -35,6 +35,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D44](#d44) | A Flow call runs *in* its script directory | 2026-07-31 |
 | [D45](#d45) | Site routing is editable from the panel, live and persisted | 2026-07-31 |
 | [D46](#d46) | Flow cards fold instead of vanishing; long tasks are split into steps | 2026-08-01 |
+| [D47](#d47) | Flow defaults to Auto and a hidden window; the site is a picker | 2026-08-01 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -900,3 +901,42 @@ border, down the panel. Both are in the trap table.
 **Consequence:** `::details-content` is Chrome 131+. On an older browser the
 rule is ignored and the history list overflows its card again — untidy, but the
 outer scroller still reaches it, so nothing becomes unreachable.
+
+## D47
+### Flow defaults to Auto and a hidden window; the site is a picker
+
+**Chosen:** the mode selector starts on **Auto**, `visiblePowerShell` defaults
+to **false**, the ChatGPT heading became a `<select>`, and a conversation is
+recognised inside a project or custom GPT.
+
+**Why Auto is a preselection and not a loosening of [D4](#d4):** the panel can
+only offer what the config ceiling already allows. `shellMode` and
+`webShellMode` still default to `off`; `loadFlowPolicy` disables every option
+above the ceiling and drops the selection back to Approve, and at `off` it
+disables Start entirely. So on a fresh checkout this preselection grants
+nothing — it is reachable only where the operator has already opted in through
+`config.json`. The red AUTO banner rides along with it, which is the point:
+the mode most worth warning about is the one now selected by default.
+
+The **API default stays `approve`**. A request that omits a mode is not the
+same as a user picking one in front of a banner that says what it means, and
+the most permissive mode is the wrong thing to infer from silence.
+
+**Why hidden by default:** the visible runner leaves each finished console on
+screen at a close prompt ([D41](#d41)). That is useful for one call and a pile
+of windows to dismiss for a chain of them, which is what Flow produces. Per-run
+opt-in survives; only the default flipped.
+
+**Why a picker for a single site:** the `aida_call` protocol is not
+ChatGPT-specific and every relay site already has an adapter, so the label was
+understating what the design supports. The other six are listed and **disabled**
+rather than hidden — offering an unproven leg silently would be worse than a
+label, and hiding them says nothing about the direction. The list is built from
+the adapter table rather than `/relay/sites`, so it renders identically whether
+or not the agent is up.
+
+**Consequence:** both default changes are read at startup ([D43](#d43)), so a
+running agent keeps the old ones until restarted, and the conversation pattern
+lives in the extension bundle, so it needs an extension reload. Neither failure
+looks like a stale default — the checkbox simply stays ticked and Flow simply
+keeps refusing the tab.

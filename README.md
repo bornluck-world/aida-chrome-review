@@ -424,6 +424,17 @@ started, so it is what you open the panel to check. Open a signed-in ChatGPT
 conversation whose URL contains `/c/<conversation-id>`, make that tab active,
 choose a mode, and click **Start**:
 
+A conversation inside a **project or a custom GPT** works the same way. Its URL
+carries the container in front of the conversation —
+`/g/g-p-<project>-<slug>/c/<conversation-id>` — and only the conversation id is
+kept, so Refresh and Start read it exactly as they do a top-level chat.
+
+The site is a **dropdown**, not a fixed label: the `aida_call` protocol is not
+ChatGPT-specific and every relay site already has an adapter. ChatGPT is the
+only leg proven end to end, so the others are listed and disabled rather than
+hidden — the control says where this is going without offering something that
+does not work yet.
+
 ```
 ChatGPT DOM → AIDA extension → authenticated localhost agent → PowerShell
             ← AIDA_RESULT submitted into the same ChatGPT conversation ←
@@ -448,6 +459,16 @@ that runs the task end to end. A whole-task script is the worst shape for this
 loop: the run is opaque until it finishes, a failure in the last stage throws
 away every stage before it, and the model gets one wall of output to diagnose
 from instead of a result it can act on ([D46](SUMMARIZE.md#d46)).
+
+**Defaults:** the mode selector starts on **Auto** and the PowerShell window
+starts **hidden** ([D47](SUMMARIZE.md#d47)). Auto is a preselection, not a
+grant: `shellMode` and `webShellMode` both default to `off`, and the panel
+disables every option above that ceiling and drops the selection back to
+Approve — with the shipped defaults, Start is disabled outright. Auto is
+reachable only because this checkout's `config.json` opts into it, and the red
+AUTO banner is on by default as a result. Hidden windows are the runner
+default because a Flow chain of visible ones leaves a console per call on the
+desktop; tick **Visible** to opt a run back in.
 
 Pause is a checkpoint, not OS process suspension:
 
