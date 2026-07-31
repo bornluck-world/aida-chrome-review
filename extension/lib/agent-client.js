@@ -86,6 +86,30 @@ export async function pair({ code, port }) {
   return data;
 }
 
+/**
+ * Take the token back without a code, when this origin is already pinned.
+ *
+ * The agent's paired-origin list is per *extension*, but the token is stored
+ * per *Chrome profile* — so a second browser running the same unpacked
+ * extension is already trusted and merely has no copy. That is the whole reason
+ * pairing used to be a per-profile chore ([D49](../../SUMMARIZE.md#d49)).
+ *
+ * Resolves false rather than throwing on every expected failure: no agent yet,
+ * or an origin the agent has never seen and which therefore does need the code
+ * typed once. This runs from the bridge's reconnect loop, so a throw here would
+ * be indistinguishable from the connection failures it already handles.
+ */
+export async function pairIfKnown() {
+  try {
+    const data = await request('/pair', { method: 'POST', body: {} });
+    if (!data?.token || !data.known) return false;
+    await setSettings({ token: data.token });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function unpair() {
   await clearToken();
 }

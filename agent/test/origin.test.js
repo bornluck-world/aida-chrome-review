@@ -86,6 +86,54 @@ test('pairing: wrong code is rejected and does not burn the window', async (t) =
   assert.equal(good.status, 200, 'a typo must not lock the user out');
 });
 
+/** The auto-attempt the extension makes on a profile with no token. */
+async function pairWithoutCode(agent, origin = EXT_ORIGIN) {
+  return agent.fetch('/pair', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin },
+    body: JSON.stringify({}),
+  });
+}
+
+test('pairing: an already-pinned origin re-pairs with no code', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  await pair(agent);
+
+  // A second Chrome profile running the same extension: same origin, no stored
+  // token. The trust decision was made once and the token is one shared value,
+  // so this is a missing copy rather than a new question (D49).
+  const res = await pairWithoutCode(agent);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.token, agent.token);
+  assert.equal(body.known, true, 'the caller can tell this was not a first pairing');
+});
+
+test('pairing: a known origin re-pairs even after the window has closed', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  await pair(agent);
+
+  // Burn the window, which is the state a long-running agent is always in.
+  // Requiring a restart to hand a token to an already-trusted extension was
+  // the whole cost of the old rule.
+  assert.equal((await pair(agent, OTHER_EXT_ORIGIN)).status, 410);
+  assert.equal((await pairWithoutCode(agent)).status, 200);
+});
+
+test('pairing: an unknown origin is still refused without a code', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const res = await pairWithoutCode(agent, OTHER_EXT_ORIGIN);
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).error, 'code_required');
+
+  // And the probe must not have burned the window for the real pairing.
+  assert.equal((await pair(agent)).status, 200, 'an auto-attempt cannot lock anyone out');
+});
+
 test('pairing: the code is single-use', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
