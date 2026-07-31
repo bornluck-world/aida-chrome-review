@@ -210,9 +210,19 @@
           <option value="auto">Auto</option>
         </select>
         <label for="flowVisiblePowerShell">PowerShell window</label>
-        <label class="flow-window-toggle">
+        <!--
+          The checkbox sits directly beside its own word. It used to carry the
+          whole sentence, which wrapped to three lines in a narrow panel and
+          left the box floating alone against a block of text. The sentence is
+          in the note below, where there is room for it.
+        -->
+        <label
+          class="flow-window-toggle"
+          aria-label="Visible: the window stays open after the script finishes, and Flow moves on without waiting"
+          data-balloon-pos="up"
+        >
           <input type="checkbox" id="flowVisiblePowerShell">
-          <span>Visible; window stays open, Flow continues</span>
+          <span>Visible</span>
         </label>
         <div class="flow-script-directory" id="flowScriptDirectory">
           Scripts: ./aida-temp-script
@@ -236,31 +246,55 @@
         desktop until you close it — it does not hold up the next step.
       </div>
 
-      <section class="flow-current" id="flowCurrent" hidden>
-        <div class="flow-current-head">
-          <strong>Current request</strong>
-          <span id="flowCallId"></span>
-        </div>
-        <pre id="flowCommand"></pre>
-        <div class="flow-purpose" id="flowPurpose" hidden></div>
-        <div class="flow-script-path" id="flowCurrentScript" hidden></div>
-        <div class="flow-approval" id="flowApproval" hidden>
-          <button type="button" id="flowApprove">Run</button>
-          <button type="button" class="secondary" id="flowDeny">Deny</button>
-        </div>
-      </section>
+      <!--
+        One scroll region for all three cards. Each card folds rather than
+        disappearing, so collapsing the history no longer strands the cards
+        above it: whatever does not fit scrolls here instead of being clipped
+        by the panel. Nothing inside carries a balloon tooltip, which is what
+        makes `overflow-x: hidden` safe on the container.
+      -->
+      <div class="flow-cards" id="flowCards">
+        <!--
+          These two used to be removed from the layout when empty, so the
+          controls above them jumped the moment a call arrived. They now hold
+          their place and are tinted while they hold live content.
+        -->
+        <details class="flow-card flow-current" id="flowCurrent" open>
+          <summary>
+            <strong>Current request</strong>
+            <span id="flowCallId">none</span>
+          </summary>
+          <div class="flow-card-body">
+            <pre id="flowCommand">(no request yet)</pre>
+            <div class="flow-purpose" id="flowPurpose" hidden></div>
+            <div class="flow-script-path" id="flowCurrentScript" hidden></div>
+            <div class="flow-approval" id="flowApproval" hidden>
+              <button type="button" id="flowApprove">Run</button>
+              <button type="button" class="secondary" id="flowDeny">Deny</button>
+            </div>
+          </div>
+        </details>
 
-      <section class="flow-output" id="flowOutputCard" hidden>
-        <div class="flow-current-head">
-          <strong>PowerShell output</strong>
-          <span id="flowOutputStatus"></span>
-        </div>
-        <pre id="flowOutput"></pre>
-        <div class="flow-script-path" id="flowResultScript" hidden></div>
-      </section>
+        <details class="flow-card flow-output" id="flowOutputCard" open>
+          <summary>
+            <strong>PowerShell output</strong>
+            <span id="flowOutputStatus"></span>
+          </summary>
+          <div class="flow-card-body">
+            <pre id="flowOutput">(no output yet)</pre>
+            <div class="flow-script-path" id="flowResultScript" hidden></div>
+          </div>
+        </details>
 
-      <div class="flow-history" id="flowHistory">
-        <div class="placeholder"><strong>No flow activity yet.</strong></div>
+        <details class="flow-card flow-history-card" id="flowHistoryCard" open>
+          <summary>
+            <strong>Flow history</strong>
+            <span id="flowHistoryMeta"></span>
+          </summary>
+          <div class="flow-card-body flow-history" id="flowHistory">
+            <div class="placeholder"><strong>No flow activity yet.</strong></div>
+          </div>
+        </details>
       </div>
     </section>
 

@@ -26,6 +26,22 @@ test('the side-panel Chat tab is replaced by Flow controls', () => {
   }
 });
 
+test('the Flow cards fold instead of vanishing, and the poll leaves them folded', () => {
+  // Each card is a <details>, so an empty one keeps its place in the layout
+  // rather than removing itself and shifting the controls above it.
+  for (const id of ['flowCurrent', 'flowOutputCard', 'flowHistoryCard']) {
+    assert.match(panelHtml, new RegExp(`<details[^>]*id="${id}"[^>]*open>`));
+    assert.match(panelJs, new RegExp(`el\\('${id}'\\)\\.classList\\.toggle\\('active'`));
+  }
+
+  // Visibility is no longer the signal, so the old hiding must be gone.
+  assert.doesNotMatch(panelJs, /(current|outputCard)\.hidden =/);
+
+  // Reasserting `open` on the 1s status poll would spring a card the user just
+  // collapsed. Nothing may write it.
+  assert.doesNotMatch(panelJs, /\.open = /);
+});
+
 test('Flow UI calls the agent and the extension exposes the bind method', () => {
   assert.match(panelJs, /MSG\.FLOW/);
   assert.match(panelJs, /\/decision/);

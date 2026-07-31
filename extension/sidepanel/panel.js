@@ -1027,15 +1027,16 @@ function renderFlow(run) {
     el('flowScriptDirectory').textContent = `Scripts: ${run.scriptDirectory}`;
   }
 
-  const current = el('flowCurrent');
-  current.hidden = !run?.currentCall;
-  if (run?.currentCall) {
-    el('flowCallId').textContent = run.currentCall.id;
-    el('flowCommand').textContent = run.currentCall.command;
-    const purpose = el('flowPurpose');
-    purpose.hidden = !run.currentCall.purpose;
-    purpose.textContent = run.currentCall.purpose ?? '';
-  }
+  // The cards fold instead of disappearing, so `active` is what marks the one
+  // worth looking at. Never touch `open` here: this runs on the 1s poll, and
+  // reasserting it would spring a card the user just collapsed.
+  const call = run?.currentCall ?? null;
+  el('flowCurrent').classList.toggle('active', Boolean(call));
+  el('flowCallId').textContent = call?.id ?? 'none';
+  el('flowCommand').textContent = call?.command ?? '(no request yet)';
+  const purpose = el('flowPurpose');
+  purpose.hidden = !call?.purpose;
+  purpose.textContent = call?.purpose ?? '';
   const currentScript = el('flowCurrentScript');
   currentScript.hidden = !run?.currentScriptPath;
   currentScript.textContent = run?.currentScriptPath
@@ -1044,9 +1045,8 @@ function renderFlow(run) {
   el('flowApproval').hidden = run?.state !== 'awaiting_approval';
 
   const output = run?.currentOutput || run?.lastResult?.output || '';
-  const outputCard = el('flowOutputCard');
-  outputCard.hidden = !output && !run?.lastResult;
-  el('flowOutput').textContent = output || '(no output)';
+  el('flowOutputCard').classList.toggle('active', Boolean(output) || Boolean(run?.lastResult));
+  el('flowOutput').textContent = output || (run?.lastResult ? '(no output)' : '(no output yet)');
   el('flowOutputStatus').textContent = run?.lastResult
     ? `${run.lastResult.status}${run.lastResult.exitCode === null || run.lastResult.exitCode === undefined
       ? ''
@@ -1080,22 +1080,31 @@ function renderFlow(run) {
   }
 
   const history = el('flowHistory');
+  const entries = run?.history ?? [];
+  // Green while the run is live. Unlike the two cards above it, history is
+  // never empty during a run, so tinting it on content would leave it green
+  // for good — what it reports is whether anything is still happening.
+  el('flowHistoryCard').classList.toggle('active', Boolean(run) && !run.endedAt);
+  el('flowHistoryMeta').textContent = entries.length
+    ? `${entries.length} event${entries.length === 1 ? '' : 's'}`
+    : '';
+
   // Stick to the bottom only when something new was recorded — a turn starting
   // or finishing. Scrolling on every render meant the 1s status poll yanked the
   // view down once a second, so reading back through a long run was impossible:
   // you scrolled up and were returned to the end before you could read a line.
-  const grew = (run?.history?.length ?? 0) > flowHistoryCount;
-  flowHistoryCount = run?.history?.length ?? 0;
+  const grew = entries.length > flowHistoryCount;
+  flowHistoryCount = entries.length;
 
   history.replaceChildren();
-  if (!run?.history?.length) {
+  if (!entries.length) {
     const empty = document.createElement('div');
     empty.className = 'placeholder';
     empty.textContent = 'No flow activity yet.';
     history.append(empty);
     return;
   }
-  for (const entry of run.history) {
+  for (const entry of entries) {
     const row = document.createElement('div');
     row.className = 'flow-event';
     const at = document.createElement('span');
@@ -1106,6 +1115,8 @@ function renderFlow(run) {
     row.append(at, text);
     history.append(row);
   }
+  // The list, not the card stack around it. Scrolling the stack would carry the
+  // current request and its Run button off the top on every new event.
   if (grew) history.scrollTop = history.scrollHeight;
 }
 
