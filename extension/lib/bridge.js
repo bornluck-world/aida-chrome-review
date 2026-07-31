@@ -1,5 +1,6 @@
 import { getSettings, agentBase } from './storage.js';
 import { getPageContext, activeTab, assertScriptable, listTabs, openUrl } from './page.js';
+import { pairIfKnown } from './agent-client.js';
 import * as webchat from './webchat.js';
 
 /**
@@ -44,6 +45,31 @@ const METHODS = {
 let running = false;
 let stop = null;
 
+/**
+ * The browser's half of the Flow wire log.
+ *
+ * The agent logs the same exchange as `flow_wire` on its side; these lines are
+ * the other end of it, so a run that stops advancing can be read from whichever
+ * end still has something to say. Match them on `method` plus the call id the
+ * agent prints — when the two logs disagree about whether a call arrived, the
+ * bridge is the thing that broke.
+ *
+ * Sizes, codes and durations only. The params carry the setup prompt and the
+ * results carry the model's reply, and neither belongs in a console someone
+ * screenshots.
+ */
+function wireFacts(payload) {
+  if (!payload || typeof payload !== 'object') return {};
+  return {
+    ...(typeof payload.prompt === 'string' ? { chars: payload.prompt.length } : {}),
+    ...(typeof payload.text === 'string' ? { chars: payload.text.length } : {}),
+    ...(payload.tabId != null ? { tabId: payload.tabId } : {}),
+    ...(payload.conversationId ? { conversationId: payload.conversationId } : {}),
+    ...(payload.started !== undefined ? { started: Boolean(payload.started) } : {}),
+    ...(payload.generating !== undefined ? { generating: Boolean(payload.generating) } : {}),
+  };
+}
+
 async function respond(base, token, id, payload) {
   await fetch(`${base}/bridge/response`, {
     method: 'POST',
@@ -54,16 +80,50 @@ async function respond(base, token, id, payload) {
   });
 }
 
+/**
+ * Last poll response actually logged.
+ *
+ * Polls arrive every 1.5s for the whole life of a run, so logging each one
+ * buries every other line within a minute. Only changes are worth a line — the
+ * reply starting, growing, stopping — which is the same rule the agent applies
+ * to its half.
+ */
+let lastPoll = null;
+
+function pollChanged(result) {
+  const now = `${Boolean(result?.started)}/${Boolean(result?.generating)}/${
+    typeof result?.text === 'string' ? result.text.length : 0}`;
+  const changed = now !== lastPoll;
+  lastPoll = now;
+  return changed;
+}
+
 async function handle(base, token, message) {
   const method = METHODS[message.method];
   if (!method) {
+    console.warn('[aida] bridge <- unknown_method', message.method);
     return respond(base, token, message.id, {
       error: { code: 'unknown_method', message: `No bridge method "${message.method}".` },
     });
   }
+  const at = Date.now();
+  const isPoll = message.method === 'webchat.poll';
+  if (!isPoll) console.info('[aida] bridge <-', message.method, wireFacts(message.params));
   try {
-    return await respond(base, token, message.id, { result: await method(message.params ?? {}) });
+    const result = await method(message.params ?? {});
+    if (!isPoll || pollChanged(result)) {
+      console.info('[aida] bridge ->', message.method, { ok: true, ms: Date.now() - at, ...wireFacts(result) });
+    }
+    return await respond(base, token, message.id, { result });
   } catch (err) {
+    // Always logged, polls included: a failing poll is the whole story when a
+    // Flow run silently stops advancing.
+    console.warn('[aida] bridge ->', message.method, {
+      ok: false,
+      ms: Date.now() - at,
+      code: err?.code ?? 'browser_error',
+      detail: err?.message ?? String(err),
+    });
     return respond(base, token, message.id, {
       error: { code: err?.code ?? 'browser_error', message: err?.message ?? String(err) },
     });
@@ -71,7 +131,16 @@ async function handle(base, token, message) {
 }
 
 async function connectOnce(signal) {
-  const { token, port, instance } = await getSettings();
+  let settings = await getSettings();
+  if (!settings.token) {
+    // A profile with no token, talking to an agent that already trusts this
+    // extension's origin — a second browser, or a wiped chrome.storage.local.
+    // Take the token rather than making the user type a code for a decision
+    // that was already made. An origin the agent has never seen still has to
+    // pair by hand, and this resolves false for it.
+    if (await pairIfKnown()) settings = await getSettings();
+  }
+  const { token, port, instance } = settings;
   if (!token) throw new Error('not_paired');
   const base = agentBase({ port });
 

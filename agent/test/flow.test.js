@@ -563,3 +563,86 @@ test('Flow refuses a ChatGPT tab without a conversation id', async () => {
   await assert.rejects(flow.start({ mode: 'approve' }), { code: 'conversation_required' });
   assert.deepEqual(flow.list(), []);
 });
+
+/**
+ * Capture the agent's own log lines while still letting the test runner write.
+ * Swallowing stdout entirely would take the TAP output with it.
+ */
+function captureLog() {
+  const lines = [];
+  const original = { out: process.stdout.write, err: process.stderr.write };
+  const tap = (stream, chunk) => {
+    const text = typeof chunk === 'string' ? chunk : chunk?.toString?.() ?? '';
+    for (const line of text.split('\n')) {
+      if (line.startsWith('{') && line.includes('flow_wire')) lines.push(JSON.parse(line));
+    }
+  };
+  process.stdout.write = function write(chunk, ...rest) {
+    tap(this, chunk);
+    return original.out.call(process.stdout, chunk, ...rest);
+  };
+  process.stderr.write = function write(chunk, ...rest) {
+    tap(this, chunk);
+    return original.err.call(process.stderr, chunk, ...rest);
+  };
+  return {
+    lines,
+    restore() {
+      process.stdout.write = original.out;
+      process.stderr.write = original.err;
+    },
+  };
+}
+
+test('the wire log records both directions and drops unchanged polls', async (t) => {
+  const transport = fakeTransport();
+  // Three identical quiet polls, then one that has something to say.
+  transport.polls.push(
+    { started: false, generating: false, text: '', conversationId: 'conversation-1' },
+    { started: false, generating: false, text: '', conversationId: 'conversation-1' },
+    { started: false, generating: false, text: '', conversationId: 'conversation-1' },
+    { started: true, generating: true, text: 'thinking', conversationId: 'conversation-1' },
+  );
+
+  const captured = captureLog();
+  t.after(() => captured.restore());
+
+  const flow = createFlow({
+    transport,
+    jobs: controlledJobs(),
+    config: { shellMode: 'approve', webShellMode: 'approve', flow: { pollIntervalMs: 5 } },
+  });
+  const run = await flow.start({ mode: 'approve', instance: '19222c' });
+  await waitFor(() => transport.calls.filter((c) => c.method === 'webchat.poll').length >= 4);
+  flow.stop(run.id);
+  captured.restore();
+
+  const wire = captured.lines.filter((l) => l.msg === 'flow_wire');
+
+  // Both halves of the setup submit, so a run that dies mid-handshake can be
+  // told apart from one whose prompt never left.
+  const submitOut = wire.find((l) => l.method === 'webchat.submit' && l.dir === 'out');
+  const submitIn = wire.find((l) => l.method === 'webchat.submit' && l.dir === 'in');
+  assert.ok(submitOut, 'the outbound submit is logged');
+  assert.ok(submitOut.chars > 0, 'with the size of what was sent, not its text');
+  assert.ok(submitIn?.ok, 'and its reply');
+  assert.equal(submitOut.run, run.id, 'tagged with the run, to match the extension log');
+  assert.equal(submitOut.instance, '19222c');
+
+  // The reason a wire log is bearable at a 1.5s poll: repeats are dropped.
+  const pollLines = wire.filter((l) => l.method === 'webchat.poll');
+  assert.ok(
+    pollLines.length <= 2,
+    `identical polls must not each get a line, got ${pollLines.length}`,
+  );
+  assert.ok(
+    pollLines.some((l) => l.generating === true),
+    'but a poll that changes state must be logged',
+  );
+
+  // Nothing may carry the prompt or the reply itself.
+  for (const line of wire) {
+    assert.equal(line.prompt, undefined);
+    assert.equal(line.text, undefined);
+  }
+});

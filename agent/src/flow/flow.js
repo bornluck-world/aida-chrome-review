@@ -44,6 +44,29 @@ const sleep = (ms) => new Promise((resolve) => {
   timer.unref?.();
 });
 
+/**
+ * What is worth keeping from a wire payload.
+ *
+ * Sizes and outcomes, never the prompt or the reply. Both are conversation
+ * text -- one of them is the model's own output -- and a log is the wrong place
+ * for it: too big to read, and it ends up in whatever the user pastes into an
+ * issue. `chars` answers the question a log can usefully answer, which is
+ * whether anything crossed at all.
+ */
+const wireOut = (params) => ({
+  ...(typeof params?.prompt === 'string' ? { chars: params.prompt.length } : {}),
+  ...(params?.tabId != null ? { tabId: params.tabId } : {}),
+  ...(params?.conversationId ? { want: params.conversationId } : {}),
+});
+
+const wireIn = (result) => ({
+  ...(typeof result?.text === 'string' ? { chars: result.text.length } : {}),
+  ...(result?.started !== undefined ? { started: Boolean(result.started) } : {}),
+  ...(result?.generating !== undefined ? { generating: Boolean(result.generating) } : {}),
+  ...(result?.conversationId ? { conversationId: result.conversationId } : {}),
+  ...(result?.tabId != null ? { tabId: result.tabId } : {}),
+});
+
 export function createFlow({ transport, jobs, config }) {
   const runs = new Map();
   const limits = { ...DEFAULTS, ...(config.flow ?? {}) };
@@ -105,6 +128,66 @@ export function createFlow({ transport, jobs, config }) {
     emit(run, { type: 'state', state });
   }
 
+  /**
+   * One agent→browser exchange, logged in both directions.
+   *
+   * Flow is the feature where the two halves run in different processes and
+   * every failure in either looks identical from the panel: a run that stops
+   * advancing. These lines carry the run and call id so they can be matched
+   * against the extension's own log of the same exchange — `[aida] bridge` in
+   * the service-worker console, same method, same call.
+   *
+   * Polls are the exception. At `pollIntervalMs` they would bury everything
+   * else within a minute, so an unchanged one is dropped. What is worth seeing
+   * is the transitions — the reply starting, growing, stopping — and that is
+   * exactly what survives.
+   */
+  async function wire(ctx, method, params, options) {
+    const at = Date.now();
+    const base = {
+      method,
+      run: ctx?.id ?? null,
+      call: ctx?.currentCall?.id ?? ctx?.pendingCall?.id ?? null,
+      instance: ctx?.instance ?? null,
+    };
+    const isPoll = method === 'webchat.poll';
+    if (!isPoll) log.info('flow_wire', { dir: 'out', ...base, ...wireOut(params) });
+    try {
+      const result = await transport.call(method, params, options);
+      if (!isPoll || pollChanged(ctx, result)) {
+        log.info('flow_wire', { dir: 'in', ...base, ok: true, ms: Date.now() - at, ...wireIn(result) });
+      }
+      return result;
+    } catch (err) {
+      // Always logged, polls included: a failing poll is the whole story when a
+      // run silently stops advancing.
+      log.warn('flow_wire', {
+        dir: 'in',
+        ...base,
+        ok: false,
+        ms: Date.now() - at,
+        code: err?.code ?? 'browser_error',
+        detail: err?.message ?? String(err),
+      });
+      throw err;
+    }
+  }
+
+  /** True when this poll says something the last logged one did not. */
+  function pollChanged(run, result) {
+    const now = {
+      started: Boolean(result?.started),
+      generating: Boolean(result?.generating),
+      chars: typeof result?.text === 'string' ? result.text.length : 0,
+    };
+    const last = run?.wireLastPoll ?? null;
+    if (run) run.wireLastPoll = now;
+    return !last ||
+      last.started !== now.started ||
+      last.generating !== now.generating ||
+      last.chars !== now.chars;
+  }
+
   function record(run, entry) {
     run.history.push({ at: Date.now(), ...entry });
     if (run.history.length > limits.maxHistory) run.history.shift();
@@ -146,7 +229,8 @@ export function createFlow({ transport, jobs, config }) {
       });
     }
 
-    const bound = await transport.call(
+    const bound = await wire(
+      { id: null, instance: instance || null },
       'webchat.bind',
       { site: 'chatgpt', requireConversation: true },
       { timeoutMs: 20_000, instance: instance || undefined },
@@ -182,6 +266,8 @@ export function createFlow({ transport, jobs, config }) {
       candidate: null,
       candidateEverGenerating: false,
       quietSince: null,
+      /** Last poll shape actually logged, so unchanged ones stay out of the log. */
+      wireLastPoll: null,
     };
     runs.set(run.id, run);
 
@@ -189,7 +275,8 @@ export function createFlow({ transport, jobs, config }) {
     // localhost API or bearer token, and it never receives either one.
     let submitted;
     try {
-      submitted = await transport.call(
+      submitted = await wire(
+        run,
         'webchat.submit',
         {
           site: 'chatgpt',
@@ -231,7 +318,8 @@ export function createFlow({ transport, jobs, config }) {
    * does, but creates no run and changes nothing.
    */
   async function detectConversation({ instance = null } = {}) {
-    const bound = await transport.call(
+    const bound = await wire(
+      { id: null, instance: instance || null },
       'webchat.bind',
       { site: 'chatgpt', requireConversation: false },
       { timeoutMs: 20_000, instance: instance || undefined },
@@ -272,7 +360,8 @@ export function createFlow({ transport, jobs, config }) {
     const result = run.pendingResult;
     let submitted;
     try {
-      submitted = await transport.call(
+      submitted = await wire(
+        run,
         'webchat.submit',
         {
           site: 'chatgpt',
@@ -494,7 +583,8 @@ export function createFlow({ transport, jobs, config }) {
       }
       let state;
       try {
-        state = await transport.call(
+        state = await wire(
+          run,
           'webchat.poll',
           { site: 'chatgpt', tabId: run.tabId, before: run.baseline },
           { timeoutMs: 20_000, instance: run.instance || undefined },
@@ -613,7 +703,8 @@ export function createFlow({ transport, jobs, config }) {
       // the conversation and only then reports what it found, so the drifted
       // and navigated-away cases fix themselves; a closed tab still falls
       // through to the active one, because there is nothing left to steer.
-      const bound = await transport.call(
+      const bound = await wire(
+        run,
         'webchat.bind',
         {
           site: 'chatgpt',
