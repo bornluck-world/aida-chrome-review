@@ -90,6 +90,7 @@ el('unpair').addEventListener('click', async () => {
 function explain(code) {
   switch (code) {
     case 'invalid_code': return 'That code was not accepted. Check the agent terminal.';
+    case 'code_required': return 'This agent has not seen this extension before — enter the code from its terminal.';
     case 'pairing_expired': return 'The pairing window has closed — restart the agent for a new code.';
     case 'pairing_used': return 'That code was already used. Restart the agent for a new one.';
     case 'origin_not_allowed': return 'The agent refused this extension’s origin.';
@@ -101,11 +102,13 @@ function explain(code) {
 /* ---------- web relay site permissions ---------- */
 
 /**
- * Site access is an *optional* permission, requested here on an explicit
- * click. `chrome.permissions.request` needs a user gesture, so this is the
- * only place it can happen — which is the right shape anyway: driving
- * someone's logged-in ChatGPT or Claude session should be a deliberate act,
- * not something an MCP peer can turn on remotely.
+ * Site access is granted at install, so this list reports rather than asks.
+ *
+ * The Grant/Revoke buttons are gone because neither call works on a required
+ * host permission: `permissions.request` only handles optional ones, and
+ * `permissions.remove` refuses required ones outright. Chrome's own Site access
+ * control in `chrome://extensions` is the real switch now, and a button that
+ * silently no-ops would be worse than no button.
  */
 const RELAY_SITES = [
   { id: 'chatgpt', label: 'ChatGPT', origin: 'https://chatgpt.com/*' },
@@ -136,23 +139,16 @@ async function renderSites() {
     name.style.cssText = 'flex:1;font-size:13px';
     name.textContent = site.label;
 
-    const btn = document.createElement('button');
-    btn.className = 'secondary';
-    btn.textContent = granted ? 'Revoke' : 'Grant';
-    btn.addEventListener('click', async () => {
-      try {
-        if (granted) await chrome.permissions.remove({ origins: [site.origin] });
-        else await chrome.permissions.request({ origins: [site.origin] });
-      } catch (err) {
-        el('site-msg').textContent = err?.message ?? String(err);
-        el('site-msg').className = 'msg bad';
-      }
-      renderSites();
-    });
+    const state = document.createElement('span');
+    state.style.cssText = 'font-size:12px;opacity:0.7';
+    state.textContent = granted ? 'granted' : 'withheld';
 
-    wrap.append(dot, name, btn);
+    wrap.append(dot, name, state);
     host.append(wrap);
   }
+
+  el('site-msg').textContent = 'Granted at install. To withhold one, use Site access in chrome://extensions.';
+  el('site-msg').className = 'msg';
 }
 
 getSettings().then(({ port, instance }) => {

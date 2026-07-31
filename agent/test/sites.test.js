@@ -75,10 +75,10 @@ test('a ChatGPT conversation is found inside a project or custom GPT too', () =>
   assert.equal(conversationIdFrom('chatgpt', 'https://chatgpt.com/g/g-p-abc-project'), null);
 });
 
-test('each adapter has a matching optional host permission', () => {
+test('each adapter has a matching host permission', () => {
   // Without the permission the adapter cannot run, and the failure surfaces
   // as permission_not_granted at relay time rather than at load.
-  const hosts = manifest.optional_host_permissions ?? [];
+  const hosts = manifest.host_permissions ?? [];
   const expectedHosts = {
     chatgpt: 'https://chatgpt.com/*',
     claude: 'https://claude.ai/*',
@@ -88,19 +88,39 @@ test('each adapter has a matching optional host permission', () => {
   for (const [id, host] of Object.entries(expectedHosts)) {
     assert.ok(hosts.includes(host), `manifest is missing the host permission for ${id}`);
   }
-  assert.equal(hosts.length, EXPECTED.length, 'no stray host permissions beyond the adapters');
+  // The agent's own origin, plus one per adapter, and nothing else.
+  assert.equal(hosts.length, EXPECTED.length + 1, 'no stray host permissions beyond the adapters');
+  assert.ok(hosts.includes('http://127.0.0.1/*'));
 });
 
-test('the options page offers a grant toggle for every adapter', () => {
+test('the options page reports access state for every adapter', () => {
   for (const id of EXPECTED) {
-    assert.match(optionsSource, new RegExp(`id: '${id}'`), `options page cannot grant access for ${id}`);
+    assert.match(optionsSource, new RegExp(`id: '${id}'`), `options page does not list ${id}`);
   }
 });
 
-test('site permissions are optional, never granted at install', () => {
-  const required = manifest.host_permissions ?? [];
-  assert.deepEqual(required, ['http://127.0.0.1/*'],
-    'driving a logged-in chat session must be opt-in, not implied by installing the extension');
+test('site permissions are granted at install, and nothing asks for them', () => {
+  // Reversed deliberately (D49). Installing AIDA now carries consent to drive
+  // all seven logged-in sessions; the alternative was a Grant click per site
+  // per profile, blocked by a native bubble CDP cannot reach (D31).
+  assert.equal(manifest.optional_host_permissions, undefined,
+    'nothing may be optional now — a half-optional set is the one state no UI explains');
+
+  // `permissions.request` does not work on required hosts, so any surviving
+  // *call* is a button that silently does nothing. Matched with the receiver
+  // and the paren so that prose about the API does not count as one.
+  const panelSource = readFileSync(join(root, 'extension', 'sidepanel', 'panel.js'), 'utf8');
+  for (const source of [panelSource, optionsSource]) {
+    assert.doesNotMatch(source, /chrome\.permissions\.request\(/);
+    assert.doesNotMatch(source, /chrome\.permissions\.remove\(/);
+  }
+
+  // The check itself must stay: Chrome's Site access control can still
+  // withhold a required host, and that has to fail loudly rather than as a
+  // mystery timeout.
+  const webchatSource = readFileSync(join(root, 'extension', 'lib', 'webchat.js'), 'utf8');
+  assert.match(webchatSource, /permissions\.contains/);
+  assert.match(webchatSource, /permission_not_granted/);
 });
 
 test('any two distinct adapters can be relay peers', async () => {

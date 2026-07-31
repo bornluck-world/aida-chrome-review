@@ -617,31 +617,6 @@ const relayApi = async (path = '', method = 'GET', body) => {
   return res.data;
 };
 
-/**
- * Grant or revoke a site's host permission from the panel.
- *
- * `chrome.permissions.request` needs user activation, which a click here
- * supplies — this is why the panel can do it at all and a script cannot.
- * Chrome may still raise a native confirmation bubble; if the user dismisses
- * it the promise resolves `false` rather than throwing, so a silent no-op has
- * to be reported as one.
- */
-async function setSiteAccess(site, grant) {
-  const origins = [site.permission];
-  if (!site.permission) return 'this site did not report an origin to request';
-  try {
-    if (grant) {
-      const ok = await chrome.permissions.request({ origins });
-      if (!ok) return 'Chrome dismissed the permission prompt — nothing changed';
-    } else {
-      await chrome.permissions.remove({ origins });
-    }
-    return null;
-  } catch (err) {
-    return err?.message ?? String(err);
-  }
-}
-
 function siteRow(site) {
   const row = document.createElement('div');
   row.className = 'model-row';
@@ -713,24 +688,18 @@ function siteRow(site) {
     await refreshRelaySites();
   });
 
-  const btn = document.createElement('button');
-  btn.className = 'secondary model-access';
-  btn.textContent = site.granted ? 'Revoke' : 'Grant';
-  btn.setAttribute('aria-label', site.granted
-    ? `Revoke AIDA's access to ${site.label}`
-    : `Let AIDA drive ${site.label}`);
-  btn.setAttribute('data-balloon-pos', 'left');
-  btn.addEventListener('click', async () => {
-    btn.disabled = true;
-    const problem = await setSiteAccess(site, !site.granted);
-    el('modelsMsg').textContent = problem
-      ? `${site.label}: ${problem}`
-      : `${site.label} ${site.granted ? 'revoked' : 'granted'}.`;
-    btn.disabled = false;
-    await refreshRelaySites();
-  });
+  // Access is install-granted, so there is no Grant button to offer. The row
+  // still reports the state, because Chrome's own Site access control can
+  // withhold a host — and when it has, the fix is there, not here.
+  const access = document.createElement('span');
+  access.className = 'model-access-state';
+  access.textContent = site.granted ? '' : 'withheld';
+  if (!site.granted) {
+    access.setAttribute('aria-label', `Access to ${site.label} is withheld — re-enable it under Site access in chrome://extensions`);
+    access.setAttribute('data-balloon-pos', 'left');
+  }
 
-  row.append(dot, name, state, where, btn);
+  row.append(dot, name, state, where, access);
   return row;
 }
 
@@ -1335,36 +1304,6 @@ el('relayBtn')?.addEventListener('click', () => setView('relay'));
 el('flowBtn')?.addEventListener('click', () => setView('flow'));
 el('modelsBtn')?.addEventListener('click', () => setView('models'));
 el('modelsRefresh')?.addEventListener('click', refreshRelaySites);
-
-/**
- * Grant every ungranted site in one request.
- *
- * One `chrome.permissions.request` with every origin, not a loop: each call
- * raises its own confirmation, and seven prompts in a row is the kind of thing
- * people click through without reading. It also keeps the whole thing inside
- * the single user activation this click provides — a loop of awaited requests
- * loses activation after the first and the rest silently fail.
- */
-el('modelsGrantAll')?.addEventListener('click', async () => {
-  const btn = el('modelsGrantAll');
-  const missing = relaySites.filter((s) => !s.granted && s.permission);
-  if (!missing.length) {
-    el('modelsMsg').textContent = 'Every site is already granted.';
-    return;
-  }
-  btn.disabled = true;
-  try {
-    const ok = await chrome.permissions.request({ origins: missing.map((s) => s.permission) });
-    el('modelsMsg').textContent = ok
-      ? `Granted ${missing.map((s) => s.label).join(', ')}.`
-      : 'Chrome dismissed the permission prompt — nothing changed.';
-  } catch (err) {
-    el('modelsMsg').textContent = err?.message ?? String(err);
-  } finally {
-    btn.disabled = false;
-    await refreshRelaySites();
-  }
-});
 
 el('relayRefresh')?.addEventListener('click', refreshRelaySites);
 

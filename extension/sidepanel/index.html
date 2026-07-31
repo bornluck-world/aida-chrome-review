@@ -163,7 +163,6 @@
           <strong>Web relay models</strong>
           <span class="models-caption">Driven through browser tabs. No API key is used.</span>
         </div>
-        <button type="button" class="icon-button" id="modelsGrantAll" aria-label="Grant every site's access" data-balloon-pos="left">Grant all</button>
         <button type="button" class="icon-button" id="modelsRefresh" aria-label="Re-probe adapters" data-balloon-pos="left">Refresh</button>
       </div>
       <!--
@@ -173,9 +172,9 @@
       -->
       <div class="models-list" id="relaySites"></div>
       <div class="models-note" id="modelsMsg">
-        Click a model name to open only that site. Grant access separately when
-        you want AIDA to drive it. READY means the composer was found — not
-        that the site will answer.
+        Click a model name to open only that site. Site access is granted at
+        install; "withheld" means Chrome's own Site access setting is blocking
+        it. READY means the composer was found — not that the site will answer.
       </div>
     </section>
 

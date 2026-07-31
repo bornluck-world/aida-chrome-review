@@ -25,9 +25,15 @@ import {
 async function ensurePermission(site) {
   const granted = await chrome.permissions.contains({ origins: [site.permission] });
   if (!granted) {
-    throw Object.assign(new Error(`Access to ${site.label} has not been granted.`), {
-      code: 'permission_not_granted',
-    });
+    // Still checked, even though the sites are install-granted: Chrome's own
+    // per-extension "Site access" control can withhold a required host, and the
+    // extension cannot request it back — `permissions.request` only works on
+    // optional ones. So the fix is in Chrome's UI, and the message has to say
+    // so rather than pointing at a Grant button that no longer exists.
+    throw Object.assign(
+      new Error(`Access to ${site.label} is withheld. Re-enable it under Site access in chrome://extensions.`),
+      { code: 'permission_not_granted' },
+    );
   }
 }
 

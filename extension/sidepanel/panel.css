@@ -430,7 +430,14 @@ body.panel {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.model-access { padding: 3px 8px; font-size: 10.5px; flex: none; }
+/* Replaces the Grant button. Empty in the normal case, so the row ends at the
+   browser dropdown and only a withheld site costs any width. */
+.model-access-state {
+  flex: none;
+  color: var(--bad);
+  font: 650 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.model-access-state:empty { display: none; }
 
 /* Which browser drives this site. flex: none so it keeps its width while the
    state text absorbs the slack — the panel is narrow and the name must stay

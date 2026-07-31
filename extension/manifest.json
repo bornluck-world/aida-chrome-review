@@ -12,7 +12,14 @@
     "alarms"
   ],
   "host_permissions": [
-    "http://127.0.0.1/*"
+    "http://127.0.0.1/*",
+    "https://chatgpt.com/*",
+    "https://claude.ai/*",
+    "https://gemini.google.com/*",
+    "https://chat.deepseek.com/*",
+    "https://www.kimi.com/*",
+    "https://grok.com/*",
+    "https://www.perplexity.ai/*"
   ],
   "background": {
     "service_worker": "background.js",
@@ -24,14 +31,5 @@
   "options_page": "options/index.html",
   "action": {
     "default_title": "Open AIDA"
-  },
-  "optional_host_permissions": [
-    "https://chatgpt.com/*",
-    "https://claude.ai/*",
-    "https://gemini.google.com/*",
-    "https://chat.deepseek.com/*",
-    "https://www.kimi.com/*",
-    "https://grok.com/*",
-    "https://www.perplexity.ai/*"
-  ]
+  }
 }
