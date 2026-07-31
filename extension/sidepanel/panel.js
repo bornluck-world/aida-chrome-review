@@ -602,8 +602,19 @@ const INSTANCE_CHOICES = ['19222c', '19223c'];
  * changing it here would offer a site the run cannot bind.
  */
 const FLOW_SITE = 'chatgpt';
-/** Entries rendered last time, so the history only auto-scrolls when it grows. */
+/**
+ * How much each transcript held last render, and which run it belonged to.
+ *
+ * Both histories are rewritten by a status poll — Flow's every second, the
+ * relay's every two — so "scroll to the bottom" has to be conditional or the
+ * poll drags the view down again before a line can be read. Growth is the
+ * signal; the run id is here so that *switching* runs still lands on the newest
+ * turn instead of wherever the previous run's count happened to leave it.
+ */
 let flowHistoryCount = 0;
+let flowHistoryRunId = null;
+let relayTranscriptCount = 0;
+let relayTranscriptRunId = null;
 // Matches the initial `active` / `hidden` state in index.html — see the note
 // on the tab strip there.
 let activeView = 'flow';
@@ -818,10 +829,20 @@ function renderRelayRun(run) {
   }
 
   const host = el('relayHistory');
+  // Same rule as the Flow history: stick to the bottom only when a turn was
+  // actually added. This used to scroll on every render, and the 2s poll made
+  // reading back through a long relay impossible — you scrolled up and were
+  // returned to the end before you could finish a turn. `record()` only ever
+  // pushes whole turns, so the count is a complete signal here.
+  const transcript = run?.transcript ?? [];
+  const grew = run?.id !== relayTranscriptRunId || transcript.length > relayTranscriptCount;
+  relayTranscriptRunId = run?.id ?? null;
+  relayTranscriptCount = transcript.length;
+
   host.replaceChildren();
   if (!run) return;
 
-  for (const entry of run.transcript ?? []) {
+  for (const entry of transcript) {
     const wrap = document.createElement('div');
     wrap.className = `relay-turn ${entry.role === 'operator' ? 'operator' : ''}`;
 
@@ -840,7 +861,7 @@ function renderRelayRun(run) {
 
     host.append(wrap);
   }
-  host.scrollTop = host.scrollHeight;
+  if (grew) host.scrollTop = host.scrollHeight;
 }
 
 async function refreshRelay() {
@@ -1069,7 +1090,10 @@ function renderFlow(run) {
   // or finishing. Scrolling on every render meant the 1s status poll yanked the
   // view down once a second, so reading back through a long run was impossible:
   // you scrolled up and were returned to the end before you could read a line.
-  const grew = entries.length > flowHistoryCount;
+  // A different run counts as new: its entry count is unrelated to the last
+  // one's, so without this a shorter run would open scrolled to nowhere.
+  const grew = run?.id !== flowHistoryRunId || entries.length > flowHistoryCount;
+  flowHistoryRunId = run?.id ?? null;
   flowHistoryCount = entries.length;
 
   history.replaceChildren();
