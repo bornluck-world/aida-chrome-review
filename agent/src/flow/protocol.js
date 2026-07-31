@@ -93,6 +93,12 @@ export function aidaResultPrompt(result) {
  * fine, and anything expecting an interactive prompt is not, because the host
  * runs `-NonInteractive`. Without being told, models emit one-liners chained
  * with `;` and occasionally wait for input that can never arrive.
+ *
+ * It also asks for one call per step on long work. Left alone a model will
+ * happily emit a single script for the entire task, which is the worst shape
+ * here: the run is opaque until it ends, a failure at the last stage discards
+ * everything before it, and the model gets one wall of output to diagnose from
+ * instead of a result it can act on between steps.
  */
 export function flowSetupPrompt({ scriptDirectory } = {}) {
   const where = scriptDirectory || './aida-temp-script';
@@ -113,5 +119,11 @@ export function flowSetupPrompt({ scriptDirectory } = {}) {
     `- ${where} is your workspace. Anything the script creates with a relative path -- output files, downloads, a scratch folder -- is written there. Keep work there unless the user names another location, and use an absolute path when they do.`,
     '- Write output to the standard streams (Write-Output, Write-Error). That output is what is returned to you.',
     '- Each call gets a fresh .ps1 named after its call id. Files you create do persist between calls; the script files themselves are not something to depend on.',
+    '',
+    'If the task is long-running or has several distinct stages, split it into steps:',
+    '- Emit one aida_call per step or sub-step, and wait for its result before deciding the next one.',
+    '- Do not write a single script that performs the whole task from start to finish.',
+    '- Prefer steps that finish in about a minute. One long script that fails loses all of its work and returns a single wall of output; a failed step loses only that step, and its output tells you what to change.',
+    '- State the remaining steps in your prose, so the plan stays visible while it runs.',
   ].join('\n');
 }

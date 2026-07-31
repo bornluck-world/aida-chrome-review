@@ -86,6 +86,18 @@ test('the setup prompt tells the model where its command actually runs', () => {
   assert.match(prompt, /only id, command, and purpose/);
 });
 
+test('the setup prompt asks for one call per step on long work', () => {
+  const prompt = flowSetupPrompt({ scriptDirectory: './aida-temp-script' });
+
+  // Without this a model emits one script for the whole task, which makes the
+  // run opaque until it ends and throws away every earlier stage when the last
+  // one fails.
+  assert.match(prompt, /long-running/i);
+  assert.match(prompt, /one aida_call per step/i);
+  assert.match(prompt, /wait for its result before deciding the next one/i);
+  assert.match(prompt, /not write a single script that performs the whole task/i);
+});
+
 test('the setup prompt falls back to the documented default directory', () => {
   assert.match(flowSetupPrompt(), /\.\/aida-temp-script/);
   assert.match(flowSetupPrompt({}), /\.\/aida-temp-script/);
