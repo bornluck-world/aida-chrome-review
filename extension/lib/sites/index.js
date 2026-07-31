@@ -25,8 +25,15 @@ export const SITES = {
     // Signed in, a conversation is /c/<uuid>. **Signed out there is no id at
     // all** — the URL stays on the root and every turn is a fresh context, so
     // resume is unavailable rather than broken. Verified live.
+    //
+    // A conversation inside a project or a custom GPT carries that container in
+    // front of it: /g/g-p-<project>-<slug>/c/<uuid>. Same conversation id, one
+    // extra segment — so a pattern anchored on `/c/` right after the host
+    // silently finds nothing there, and Flow refuses a tab that plainly shows a
+    // conversation. The prefix is optional, never captured, and `/c/<id>` on
+    // its own still reopens the conversation in its container.
     conversation: {
-      pattern: '^https://chatgpt\\.com/c/([0-9a-zA-Z-]+)',
+      pattern: '^https://chatgpt\\.com/(?:g/[^/]+/)?c/([0-9a-zA-Z-]+)',
       urlTemplate: 'https://chatgpt.com/c/{id}',
     },
     // Both established signed-in and current signed-out mobile-web shapes are

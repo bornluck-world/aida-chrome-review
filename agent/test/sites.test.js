@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { createRelay } from '../src/relay/relay.js';
-import { SITES } from '../../extension/lib/sites/index.js';
+import { SITES, conversationIdFrom } from '../../extension/lib/sites/index.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
@@ -49,6 +49,30 @@ test('ChatGPT supports the current mobile-web composer and transcript layout', (
   assert.match(SITES.chatgpt.selectors.composer, /mobile-composer-prompt/);
   assert.match(SITES.chatgpt.selectors.message, /data-message-role/);
   assert.match(SITES.chatgpt.selectors.text, /data-assistant-markdown/);
+});
+
+test('a ChatGPT conversation is found inside a project or custom GPT too', () => {
+  // Real URL shape: the project sits in front of the conversation, which is
+  // otherwise identical. A pattern anchored on /c/ right after the host finds
+  // nothing here, so Flow refuses a tab that visibly shows a conversation.
+  assert.equal(
+    conversationIdFrom(
+      'chatgpt',
+      'https://chatgpt.com/g/g-p-6a4215e40a488191886b1a7dc276a523-zte-pr-auditor/c/6a6c57df-2c28-83ec-97d1-b3b7b205b5dd',
+    ),
+    '6a6c57df-2c28-83ec-97d1-b3b7b205b5dd',
+  );
+
+  // The plain form still works, and the container is not part of the id.
+  assert.equal(
+    conversationIdFrom('chatgpt', 'https://chatgpt.com/c/6a6c57df-2c28-83ec-97d1-b3b7b205b5dd'),
+    '6a6c57df-2c28-83ec-97d1-b3b7b205b5dd',
+  );
+
+  // Signed out there is no id to have, and that must stay distinguishable
+  // from a failure to parse one.
+  assert.equal(conversationIdFrom('chatgpt', 'https://chatgpt.com/'), null);
+  assert.equal(conversationIdFrom('chatgpt', 'https://chatgpt.com/g/g-p-abc-project'), null);
 });
 
 test('each adapter has a matching optional host permission', () => {
