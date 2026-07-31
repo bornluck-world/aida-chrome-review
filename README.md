@@ -442,6 +442,13 @@ The page cannot set mode, cwd, timeout, or any other execution option. AIDA
 deduplicates call IDs, applies the configured policy, audits the exact command,
 and returns a machine-readable `aida_result` as the next user message.
 
+The setup instruction also asks for **one call per step on long work** — emit a
+step, read its result, then decide the next one — rather than a single script
+that runs the task end to end. A whole-task script is the worst shape for this
+loop: the run is opaque until it finishes, a failure in the last stage throws
+away every stage before it, and the model gets one wall of output to diagnose
+from instead of a result it can act on ([D46](SUMMARIZE.md#d46)).
+
 Pause is a checkpoint, not OS process suspension:
 
 - while waiting or awaiting approval, it pauses immediately;
@@ -456,6 +463,14 @@ next call. Changing the mode is the natural move after pausing on a call that
 looked wrong: carry on, but approve each one. The config ceiling still applies,
 so this can tighten a run but never loosen it beyond `shellMode`/`webShellMode`.
 Windows already on screen belong to calls that already ran and are left alone.
+
+**Current request**, **PowerShell output**, and **Flow history** are collapsible
+cards rather than panes that appear and disappear. Each keeps its place in the
+layout when empty, folds on click, and stays folded — the 1s status poll never
+reopens one. A card holding something live is tinted green: a call in flight,
+output belonging to it, or a run that has not ended. The three share one
+scroller, so folding the history buys room for the cards above instead of
+stranding them off the bottom of the panel ([D46](SUMMARIZE.md#d46)).
 
 If the tab closes or moves to another conversation, Flow pauses with
 `conversation_unavailable`. Reopen the original conversation and click Resume.

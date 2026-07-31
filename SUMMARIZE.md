@@ -34,6 +34,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D43](#d43) | `config.json` is a committed project file at the repository root | 2026-07-31 |
 | [D44](#d44) | A Flow call runs *in* its script directory | 2026-07-31 |
 | [D45](#d45) | Site routing is editable from the panel, live and persisted | 2026-07-31 |
+| [D46](#d46) | Flow cards fold instead of vanishing; long tasks are split into steps | 2026-08-01 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -852,3 +853,50 @@ column alignment.
 
 A failed write is reported, not swallowed: the routing is live either way, and
 the panel says explicitly that it will revert on restart.
+
+## D46
+### Flow cards fold instead of vanishing; long tasks are split into steps
+
+**Chosen:** *Current request*, *PowerShell output*, and *Flow history* are
+`<details>` cards that fold on click and keep their place when empty. The one
+holding live content is tinted green. Separately, the setup prompt now asks the
+model to emit one `aida_call` per step on long work.
+
+**Why fold rather than hide:** the two upper cards used to be `hidden` until
+they had content, so the controls above them moved under the cursor the moment
+a call arrived — the panel rearranged itself exactly when you were about to
+click Run or Pause. Presence was also doing two jobs at once: it said *where*
+the section was and *whether* anything was in it. Splitting them — position
+fixed, colour carrying the state — costs one CSS class and removes the jump.
+
+**Why the poll must not touch `open`:** `renderFlow` runs every second. Writing
+`open` there would spring a card the user had just collapsed, once per second,
+with no way to keep it shut. `active` is the only thing the poll sets, and the
+UI test asserts that nothing in `panel.js` assigns `.open`.
+
+**Two scrollers, not one.** The cards share an outer scroller so that folding
+the history buys room for the cards above instead of stranding them below the
+panel's bottom edge; the history list keeps its own so that sticking to the
+newest event does not drag the request card, and its Run button, off the top.
+A single scroller was tried first and failed on exactly that: the auto-scroll
+fires on the same event that mounts a call awaiting approval.
+
+**Why split long tasks:** a model left to itself writes one script for the whole
+job. That is the worst shape for a loop built on returning results — the run is
+opaque until it ends, a failure in the last stage discards every stage before
+it, and the model gets one wall of output to diagnose from instead of a result
+it can act on. Asking for steps is ours to do; how big a step is stays the
+model's call, since only it knows what the task decomposes into.
+
+**Two CSS traps, both silent.** The base stylesheet's `input { width: 100% }`
+applies to checkboxes: the box drew at 13px inside a 260px element, which is
+what put the checkbox and its own label at opposite ends of the row — it looked
+like a gap to tune, and no gap value would have fixed it. And Chrome slots
+everything after `<summary>` into `::details-content`, so the card body is that
+box's child rather than a flex item of the `<details>`; `flex: 1` and
+`overflow-y: auto` on it did nothing and the event list ran on past the card's
+border, down the panel. Both are in the trap table.
+
+**Consequence:** `::details-content` is Chrome 131+. On an older browser the
+rule is ignored and the history list overflows its card again — untidy, but the
+outer scroller still reaches it, so nothing becomes unreachable.

@@ -259,6 +259,13 @@ inline one-liner writes `;`-chained commands, one that assumes a terminal waits
 forever, and one that assumes the repository root scatters files across the
 checkout.
 
+The same prompt asks for **one call per step when the task is long-running**
+([D46](SUMMARIZE.md#d46)). Left alone a model emits a single script for the
+whole task, which defeats the loop this feature exists to run: nothing is
+observable until the script ends, one failure discards every completed stage
+with it, and the model cannot adapt between steps because it only ever sees one
+result. Step size is the model's decision; asking for it is ours.
+
 The relay controls are deliberately **out-of-band from the peers themselves**: you cannot click Stop inside a chat UI that is mid-generation on AIDA's behalf, so the controls live here and in the panel/portal instead.
 
 ---
@@ -1100,6 +1107,8 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | A spawned PowerShell window reports `The term 'X' is not recognized` | `Start-Process -ArgumentList` flattens its array into one command line and **strips embedded double quotes**, so `-Command '... = "X Y"'` reaches the child unquoted. Hand it `-EncodedCommand` (base64 UTF-16LE) instead - verbatim, no re-parsing. Note it is *non-terminating*, so later lines still run and a health check still passes: only the window shows it. | `cdp/start-aida.ps1` |
 | Clicking the extension icon does nothing at all | No popup is declared, `openPanelOnActionClick` was `false`, and there is no `action.onClicked` listener - so the icon has no behaviour to fall back on. The worker now asserts the panel behaviour on every start; the preference is persistent, so setting it only on install leaves existing profiles stuck. | `extension/background.js` |
 | The side panel scrolls sideways and nothing visible is too wide | A **tooltip's absolutely-positioned `::after` still counts toward its ancestors' `scrollWidth`**. balloon.css sets `white-space: nowrap`, so a one-sentence `aria-label` became a 177px line and widened the document while being invisible. Measured: `relayPing` 37px wide, `scrollWidth` 177. Cap the bubble (`white-space: normal; max-width`) rather than only hiding the overflow, or it is merely clipped instead. | `extension/ui.css` |
+| A checkbox and its own label sit at opposite ends of a row | The base stylesheet's `input { width: 100% }` applies to checkboxes too: the glyph still draws at 13px but its **box is the full column**, so the text beside it starts 250px away. Nothing in the flex rules is wrong and nothing looks stretched, which is why it reads as a gap problem. Reset `width: auto` on the box ([D46](SUMMARIZE.md#d46)). | `extension/sidepanel/panel.css` |
+| A list inside `<details>` ignores its height and runs on past the card's border | Chrome slots everything after `<summary>` into **`::details-content`**, so your body element is that box's child and not a flex item of the `<details>` — `flex: 1` and `min-height: 0` on it do nothing, and `overflow-y: auto` never clips because the element is as tall as its content. Give `::details-content` the flex column ([D46](SUMMARIZE.md#d46)). | `extension/sidepanel/panel.css` |
 | A Flow chain advances only when you press Enter in each PowerShell window | Flow awaited `awaitExit`, which resolves when the **console closes**, not when the command exits. The exit code and full output are final at `awaiting_close`; use `awaitCommandExit` ([D41](SUMMARIZE.md#d41)). | `agent/src/flow/flow.js` |
 | Pause is clicked, the Flow keeps running, and a PowerShell window opens per call | `transition()` guarded only TERMINAL, so the next progress state **overwrote `PAUSED`** — and the `if (run.state === PAUSED) return` below it could then never fire. The loop also checked for a pause only at the top of its iteration, then awaited a poll for seconds, which is exactly when the click lands ([D40](SUMMARIZE.md#d40)). | `agent/src/flow/flow.js` |
 | Config edit appears to do nothing | `config.json` is read at **startup only**. Restart the agent. | `agent/src/config.js` |
