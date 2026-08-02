@@ -458,6 +458,14 @@ The page cannot set mode, cwd, timeout, or any other execution option. AIDA
 deduplicates call IDs, applies the configured policy, audits the exact command,
 and returns a machine-readable `aida_result` as the next user message.
 
+It also tells the model that **a user constraint describes the artifact, not the
+script that builds it**. Ask for "100 buttons, no for loop" and the rule belongs
+to the HTML — the page gets 100 literal buttons, and the PowerShell writing it
+loops. Without that, a model applies the constraint to both and unrolls a loop
+it was never asked to remove, which on a large enough page trips the
+64,000-character `command_too_long` cap. Constraints that really are about the
+command ("no `Invoke-Expression`") still apply to it.
+
 The setup instruction also asks for **one call per step on long work** — emit a
 step, read its result, then decide the next one — rather than a single script
 that runs the task end to end. A whole-task script is the worst shape for this

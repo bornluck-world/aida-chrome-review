@@ -98,6 +98,32 @@ test('the setup prompt asks for one call per step on long work', () => {
   assert.match(prompt, /not write a single script that performs the whole task/i);
 });
 
+test('the setup prompt separates the artifact from the script that builds it', () => {
+  const prompt = flowSetupPrompt({ scriptDirectory: './aida-temp-script' });
+
+  // "100 buttons, no for loop" is a rule about the page. A model writing
+  // PowerShell that writes HTML has two artifacts and one instruction, and
+  // applies the constraint to both — unrolling a loop it was never asked to
+  // remove.
+  assert.match(prompt, /artifact they asked for, not the script that builds it/i);
+  assert.match(prompt, /no for loop/i);
+
+  // The example is asserted, not just the principle: stated abstractly this is
+  // the line that gets paraphrased away in a later edit and silently stops
+  // working, and nothing else in the suite would notice.
+  assert.match(prompt, /100 literal buttons/i);
+  assert.match(prompt, /may loop, and should/i);
+
+  // The opposite failure — ignoring a constraint that really is about the
+  // command — must stay covered, since those are the safety-shaped ones.
+  assert.match(prompt, /Invoke-Expression/);
+
+  // And the mechanical reason, so the rule is not purely stylistic. Matches the
+  // limit parseAidaCall actually enforces.
+  assert.match(prompt, /command_too_long/);
+  assert.match(prompt, /64,000/);
+});
+
 test('the setup prompt falls back to the documented default directory', () => {
   assert.match(flowSetupPrompt(), /\.\/aida-temp-script/);
   assert.match(flowSetupPrompt({}), /\.\/aida-temp-script/);

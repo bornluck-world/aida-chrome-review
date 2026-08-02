@@ -259,6 +259,15 @@ inline one-liner writes `;`-chained commands, one that assumes a terminal waits
 forever, and one that assumes the repository root scatters files across the
 checkout.
 
+It also separates **the artifact from the generator**. A model writing
+PowerShell that writes a file has two things in front of it and one set of
+instructions, so "100 buttons, no for loop" gets applied to the script as well
+as the page — 100 literal lines instead of a loop emitting 100 literal buttons.
+Both readings satisfy the words; only one satisfies the request, and the
+unrolled one can fail outright on the 64,000-character `command_too_long` cap.
+The example is in the prompt rather than the principle alone, because stated
+abstractly it is the kind of line that gets paraphrased into uselessness.
+
 The same prompt asks for **one call per step when the task is long-running**
 ([D46](SUMMARIZE.md#d46)). Left alone a model emits a single script for the
 whole task, which defeats the loop this feature exists to run: nothing is

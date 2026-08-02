@@ -99,6 +99,14 @@ export function aidaResultPrompt(result) {
  * here: the run is opaque until it ends, a failure at the last stage discards
  * everything before it, and the model gets one wall of output to diagnose from
  * instead of a result it can act on between steps.
+ *
+ * The last block separates the **artifact** from the **generator**. A model
+ * writing PowerShell that writes a file has two things in front of it and one
+ * set of instructions, so "100 buttons, no for loop" gets applied to the script
+ * as well as the page — 100 literal lines instead of a loop that emits 100
+ * literal buttons. Both readings satisfy the words; only one satisfies the
+ * request. The example is in the prompt deliberately: stated as a bare
+ * principle this is the kind of line that gets paraphrased into uselessness.
  */
 export function flowSetupPrompt({ scriptDirectory } = {}) {
   const where = scriptDirectory || './aida-temp-script';
@@ -125,5 +133,11 @@ export function flowSetupPrompt({ scriptDirectory } = {}) {
     '- Do not write a single script that performs the whole task from start to finish.',
     '- Prefer steps that finish in about a minute. One long script that fails loses all of its work and returns a single wall of output; a failed step loses only that step, and its output tells you what to change.',
     '- State the remaining steps in your prose, so the plan stays visible while it runs.',
+    '',
+    'A constraint from the user describes the artifact they asked for, not the script that builds it.',
+    '- "100 buttons, no for loop" is a rule about the HTML: the page must contain 100 literal buttons and no loop. The PowerShell that writes that page may loop, and should.',
+    '- Apply a constraint to the command itself only when the user is talking about the command -- "do not use Invoke-Expression", "keep the script short".',
+    '- Unrolling a loop into literal lines also risks command_too_long: a command over 64,000 characters is rejected outright.',
+    '- When the reading is genuinely ambiguous, say which one you used in your prose before the call.',
   ].join('\n');
 }
