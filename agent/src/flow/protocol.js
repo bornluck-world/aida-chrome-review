@@ -60,7 +60,13 @@ export function parseAidaCall(text) {
     throw new FlowProtocolError('invalid_command', 'command must be a non-empty string.');
   }
   if (payload.command.length > 64_000) {
-    throw new FlowProtocolError('command_too_long', 'command exceeds 64,000 characters.');
+    // The message is returned to the model as the call's result, so it is the
+    // only place a recovery is offered. "Too long" alone invites a retry that
+    // is too long again.
+    throw new FlowProtocolError(
+      'command_too_long',
+      'command exceeds 64,000 characters. Write the file across several calls: create it in the first, append the rest with Add-Content.',
+    );
   }
   if (payload.purpose !== undefined &&
       (typeof payload.purpose !== 'string' || payload.purpose.length > 2_000)) {
@@ -107,6 +113,14 @@ export function aidaResultPrompt(result) {
  * literal buttons. Both readings satisfy the words; only one satisfies the
  * request. The example is in the prompt deliberately: stated as a bare
  * principle this is the kind of line that gets paraphrased into uselessness.
+ *
+ * The last block covers the file that genuinely is too big for one command.
+ * The binding limit is not the 64,000-character cap here — it is the model's
+ * own per-reply output length, since the whole payload has to arrive inside one
+ * assistant message to be parsed. A reply truncated mid-JSON surfaces as
+ * `invalid_call_json`, which reads like a formatting mistake rather than a size
+ * one, so the prompt names the real constraint and the remedy: create in the
+ * first call, append in the rest.
  */
 export function flowSetupPrompt({ scriptDirectory } = {}) {
   const where = scriptDirectory || './aida-temp-script';
@@ -137,7 +151,11 @@ export function flowSetupPrompt({ scriptDirectory } = {}) {
     'A constraint from the user describes the artifact they asked for, not the script that builds it.',
     '- "100 buttons, no for loop" is a rule about the HTML: the page must contain 100 literal buttons and no loop. The PowerShell that writes that page may loop, and should.',
     '- Apply a constraint to the command itself only when the user is talking about the command -- "do not use Invoke-Expression", "keep the script short".',
-    '- Unrolling a loop into literal lines also risks command_too_long: a command over 64,000 characters is rejected outright.',
     '- When the reading is genuinely ambiguous, say which one you used in your prose before the call.',
+    '',
+    'A file too large for one command is written across several, never crammed into one:',
+    '- Content with any pattern -- repeated elements, sequences, generated markup -- is produced by a loop. That stays a short command however large the file gets.',
+    '- Irreducible content such as prose or a long plan is written in pieces: the first call creates the file, each later call appends with Add-Content. Report the final length when the file is complete.',
+    '- Size every call to fit comfortably inside one of your replies. A reply cut off mid-JSON arrives as invalid_call_json, and that is far more likely to stop you than the 64,000-character command_too_long cap.',
   ].join('\n');
 }

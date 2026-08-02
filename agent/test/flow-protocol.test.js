@@ -124,6 +124,42 @@ test('the setup prompt separates the artifact from the script that builds it', (
   assert.match(prompt, /64,000/);
 });
 
+test('the setup prompt says how to write a file bigger than one command', () => {
+  const prompt = flowSetupPrompt({ scriptDirectory: './aida-temp-script' });
+
+  // Rejecting the case is not an option — a long plan or document is ordinary
+  // work. It is written across calls instead.
+  assert.match(prompt, /too large for one command is written across several/i);
+  assert.match(prompt, /Add-Content/);
+  assert.match(prompt, /creates the file/i);
+
+  // The real ceiling is the model's own reply length, not AIDA's cap: the
+  // payload has to arrive inside one assistant message to parse at all. Naming
+  // the wrong limit would have the model sizing chunks against 64,000 and
+  // getting truncated replies it reads as a formatting mistake.
+  assert.match(prompt, /one of your replies/i);
+  assert.match(prompt, /invalid_call_json/);
+});
+
+test('command_too_long tells the model how to recover', () => {
+  // The message is handed back as the call's result, so it is the only place a
+  // remedy can be offered. "Too long" alone invites an equally long retry.
+  const oversized = JSON.stringify({ id: 'big-1', command: 'x'.repeat(64_001) });
+  assert.throws(
+    () => parseAidaCall(['```aida_call', oversized, '```'].join('\n')),
+    (err) => {
+      assert.equal(err.code, 'command_too_long');
+      assert.match(err.message, /Add-Content/);
+      assert.match(err.message, /across several calls/i);
+      return true;
+    },
+  );
+
+  // Still accepted right up to the cap — the limit did not move.
+  const atLimit = JSON.stringify({ id: 'big-2', command: 'x'.repeat(64_000) });
+  assert.equal(parseAidaCall(['```aida_call', atLimit, '```'].join('\n')).id, 'big-2');
+});
+
 test('the setup prompt falls back to the documented default directory', () => {
   assert.match(flowSetupPrompt(), /\.\/aida-temp-script/);
   assert.match(flowSetupPrompt({}), /\.\/aida-temp-script/);

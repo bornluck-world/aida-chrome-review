@@ -268,6 +268,15 @@ unrolled one can fail outright on the 64,000-character `command_too_long` cap.
 The example is in the prompt rather than the principle alone, because stated
 abstractly it is the kind of line that gets paraphrased into uselessness.
 
+A file too large for one command is **written across several** — create, then
+append. The limit that actually binds is not the 64,000-character cap but the
+model's own per-reply output length, since the payload must arrive inside one
+assistant message to parse; a truncated reply surfaces as `invalid_call_json`,
+which looks like a formatting fault rather than a size one. Raising the cap
+would therefore buy nothing. The `command_too_long` message carries the remedy
+because it is returned to the model as the call's result and is the only
+instruction it gets.
+
 The same prompt asks for **one call per step when the task is long-running**
 ([D46](SUMMARIZE.md#d46)). Left alone a model emits a single script for the
 whole task, which defeats the loop this feature exists to run: nothing is
