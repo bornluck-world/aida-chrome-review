@@ -118,46 +118,37 @@ test('the setup prompt separates the artifact from the script that builds it', (
   // command — must stay covered, since those are the safety-shaped ones.
   assert.match(prompt, /Invoke-Expression/);
 
-  // And the mechanical reason, so the rule is not purely stylistic. Matches the
-  // limit parseAidaCall actually enforces.
-  assert.match(prompt, /command_too_long/);
-  assert.match(prompt, /64,000/);
 });
 
-test('the setup prompt says how to write a file bigger than one command', () => {
+test('a long plan arrives in one call, uncapped', () => {
+  // The case this exists for: a plan or document that does not fit in 64,000
+  // characters is ordinary work, and AIDA refusing it made AIDA the obstacle.
+  // Well past the old cap and past the old 1mb body limit it travelled in.
+  for (const size of [64_001, 250_000, 2_000_000]) {
+    const payload = JSON.stringify({ id: `big-${size}`, command: 'x'.repeat(size) });
+    const call = parseAidaCall(['```aida_call', payload, '```'].join('\n'));
+    assert.equal(call.command.length, size, `a ${size}-character command must be accepted`);
+  }
+});
+
+test('the setup prompt says to use one call when it fits, and split only when it does not', () => {
   const prompt = flowSetupPrompt({ scriptDirectory: './aida-temp-script' });
 
-  // Rejecting the case is not an option — a long plan or document is ordinary
-  // work. It is written across calls instead.
-  assert.match(prompt, /too large for one command is written across several/i);
+  // Told only to split, a model splits everything and the removed cap buys
+  // nothing. "Do not split what fits" is the line that makes it usable.
+  assert.match(prompt, /no length limit on a command/i);
+  assert.match(prompt, /Do not split what fits/i);
+
+  // Splitting survives as the fallback, with the mechanics intact.
   assert.match(prompt, /Add-Content/);
   assert.match(prompt, /creates the file/i);
 
-  // The real ceiling is the model's own reply length, not AIDA's cap: the
-  // payload has to arrive inside one assistant message to parse at all. Naming
-  // the wrong limit would have the model sizing chunks against 64,000 and
-  // getting truncated replies it reads as a formatting mistake.
-  assert.match(prompt, /one of your replies/i);
+  // The only remaining ceiling is the model's own reply length. Naming it
+  // matters because it does not present as a size error — a truncated reply is
+  // invalid JSON, which invites reformatting instead of splitting.
+  assert.match(prompt, /your own reply length/i);
   assert.match(prompt, /invalid_call_json/);
-});
-
-test('command_too_long tells the model how to recover', () => {
-  // The message is handed back as the call's result, so it is the only place a
-  // remedy can be offered. "Too long" alone invites an equally long retry.
-  const oversized = JSON.stringify({ id: 'big-1', command: 'x'.repeat(64_001) });
-  assert.throws(
-    () => parseAidaCall(['```aida_call', oversized, '```'].join('\n')),
-    (err) => {
-      assert.equal(err.code, 'command_too_long');
-      assert.match(err.message, /Add-Content/);
-      assert.match(err.message, /across several calls/i);
-      return true;
-    },
-  );
-
-  // Still accepted right up to the cap — the limit did not move.
-  const atLimit = JSON.stringify({ id: 'big-2', command: 'x'.repeat(64_000) });
-  assert.equal(parseAidaCall(['```aida_call', atLimit, '```'].join('\n')).id, 'big-2');
+  assert.match(prompt, /split it rather than reformatting it/i);
 });
 
 test('the setup prompt falls back to the documented default directory', () => {

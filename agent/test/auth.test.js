@@ -100,3 +100,29 @@ test('logger redacts secrets but not error codes', async () => {
   assert.equal(redact({ api_key: 'x' }).api_key, '[redacted]');
   assert.match(redact({ note: 'bearer sk-abcdefghij is the key' }).note, /\[redacted\]/);
 });
+
+test('a body larger than any default limit is accepted', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  // A Flow reply carrying a long plan is one JSON body. Two limits used to sit
+  // in its way: the 1mb this replaces, and — the trap — body-parser's own
+  // 100kb, which applies whenever `limit` is *omitted* rather than set. So
+  // "removing" the option would have made the agent stricter, not laxer.
+  //
+  // /bridge/response is the route a poll result actually arrives on. An
+  // unmatched id settles nothing, so this exercises the parser without
+  // side effects.
+  const big = 'x'.repeat(3_000_000);
+  const res = await agent.fetch('/bridge/response', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${agent.token}`,
+    },
+    body: JSON.stringify({ id: 'no-such-request', result: { text: big } }),
+  });
+
+  assert.equal(res.status, 200, 'a 413 here surfaces as an opaque bridge failure');
+  assert.deepEqual(await res.json(), { ok: true, matched: false });
+});

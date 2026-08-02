@@ -263,19 +263,29 @@ It also separates **the artifact from the generator**. A model writing
 PowerShell that writes a file has two things in front of it and one set of
 instructions, so "100 buttons, no for loop" gets applied to the script as well
 as the page — 100 literal lines instead of a loop emitting 100 literal buttons.
-Both readings satisfy the words; only one satisfies the request, and the
-unrolled one can fail outright on the 64,000-character `command_too_long` cap.
-The example is in the prompt rather than the principle alone, because stated
-abstractly it is the kind of line that gets paraphrased into uselessness.
+Both readings satisfy the words; only one satisfies the request. The example is
+in the prompt rather than the principle alone, because stated abstractly it is
+the kind of line that gets paraphrased into uselessness.
 
-A file too large for one command is **written across several** — create, then
-append. The limit that actually binds is not the 64,000-character cap but the
-model's own per-reply output length, since the payload must arrive inside one
-assistant message to parse; a truncated reply surfaces as `invalid_call_json`,
-which looks like a formatting fault rather than a size one. Raising the cap
-would therefore buy nothing. The `command_too_long` message carries the remedy
-because it is returned to the model as the call's result and is the only
-instruction it gets.
+**A command has no length cap, and neither does the body it travels in.** The
+64,000-character limit and the 1mb `express.json` limit are both gone: a long
+plan or document arriving as one call is ordinary work, and refusing it made
+AIDA the obstacle. Note `express.json` needs its limit **passed explicitly** —
+omitting the option falls back to body-parser's own 100kb, which is stricter
+than what it replaced.
+
+The only limit left is the model's own per-reply output length, since the
+payload must arrive inside one assistant message to parse; a truncated reply
+surfaces as `invalid_call_json`, which looks like a formatting fault rather than
+a size one. The prompt therefore says to write in one call whenever it fits and
+gives create-then-append as the fallback — told only to split, a model splits
+everything and the removed cap buys nothing.
+
+**The cost, accepted deliberately:** `express.json` runs ahead of the auth
+middleware, so any local process can now make the agent buffer an arbitrarily
+large body — a memory-exhaustion foot-gun on the loopback port. Tolerated
+because the port is single-user and loopback-only (§6.1). If that stops being
+true, this is the first thing to put back.
 
 The same prompt asks for **one call per step when the task is long-running**
 ([D46](SUMMARIZE.md#d46)). Left alone a model emits a single script for the

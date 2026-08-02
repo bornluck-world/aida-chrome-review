@@ -59,15 +59,12 @@ export function parseAidaCall(text) {
   if (typeof payload.command !== 'string' || !payload.command.trim()) {
     throw new FlowProtocolError('invalid_command', 'command must be a non-empty string.');
   }
-  if (payload.command.length > 64_000) {
-    // The message is returned to the model as the call's result, so it is the
-    // only place a recovery is offered. "Too long" alone invites a retry that
-    // is too long again.
-    throw new FlowProtocolError(
-      'command_too_long',
-      'command exceeds 64,000 characters. Write the file across several calls: create it in the first, append the rest with Add-Content.',
-    );
-  }
+  // No length cap. A long plan or document arriving as one command is ordinary
+  // work, and refusing it made AIDA the thing standing in the way — the body it
+  // travels in is no longer capped either (server.js). What still bounds a call
+  // is the model's own per-reply output length, which is not ours to raise and
+  // shows up as `invalid_call_json` on a truncated reply rather than as a size
+  // error.
   if (payload.purpose !== undefined &&
       (typeof payload.purpose !== 'string' || payload.purpose.length > 2_000)) {
     throw new FlowProtocolError('invalid_purpose', 'purpose must be a string of at most 2,000 characters.');
@@ -114,13 +111,16 @@ export function aidaResultPrompt(result) {
  * request. The example is in the prompt deliberately: stated as a bare
  * principle this is the kind of line that gets paraphrased into uselessness.
  *
- * The last block covers the file that genuinely is too big for one command.
- * The binding limit is not the 64,000-character cap here — it is the model's
- * own per-reply output length, since the whole payload has to arrive inside one
- * assistant message to be parsed. A reply truncated mid-JSON surfaces as
- * `invalid_call_json`, which reads like a formatting mistake rather than a size
- * one, so the prompt names the real constraint and the remedy: create in the
- * first call, append in the rest.
+ * The last block covers the large file. AIDA no longer caps a command at all,
+ * so the only limit left is the model's own per-reply output length — the whole
+ * payload has to arrive inside one assistant message to be parsed. That one is
+ * not ours to raise, and it surfaces as `invalid_call_json` on a truncated
+ * reply, which reads like a formatting mistake rather than a size one. So the
+ * prompt names it, says to write in one call whenever it fits, and gives
+ * create-then-append as the fallback for when it does not.
+ *
+ * The ordering matters: told only to split, a model splits everything and the
+ * removed cap buys nothing.
  */
 export function flowSetupPrompt({ scriptDirectory } = {}) {
   const where = scriptDirectory || './aida-temp-script';
@@ -153,9 +153,10 @@ export function flowSetupPrompt({ scriptDirectory } = {}) {
     '- Apply a constraint to the command itself only when the user is talking about the command -- "do not use Invoke-Expression", "keep the script short".',
     '- When the reading is genuinely ambiguous, say which one you used in your prose before the call.',
     '',
-    'A file too large for one command is written across several, never crammed into one:',
-    '- Content with any pattern -- repeated elements, sequences, generated markup -- is produced by a loop. That stays a short command however large the file gets.',
-    '- Irreducible content such as prose or a long plan is written in pieces: the first call creates the file, each later call appends with Add-Content. Report the final length when the file is complete.',
-    '- Size every call to fit comfortably inside one of your replies. A reply cut off mid-JSON arrives as invalid_call_json, and that is far more likely to stop you than the 64,000-character command_too_long cap.',
+    'There is no length limit on a command. A long plan or document may be written in one call:',
+    '- Content with any pattern -- repeated elements, sequences, generated markup -- is still best produced by a loop. That stays a short command however large the file gets.',
+    '- Irreducible content such as prose or a long plan goes in one call whenever it fits in one reply. Do not split what fits.',
+    '- Split only when the content will not fit in a single reply of yours: the first call creates the file, each later call appends with Add-Content. Report the final length when it is complete.',
+    '- The limit that binds is your own reply length, not anything AIDA imposes. A reply cut off mid-JSON arrives as invalid_call_json -- if you see that on a large call, split it rather than reformatting it.',
   ].join('\n');
 }

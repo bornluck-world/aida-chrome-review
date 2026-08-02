@@ -465,16 +465,21 @@ loops. Without that, a model applies the constraint to both and unrolls a loop
 it was never asked to remove. Constraints that really are about the command
 ("no `Invoke-Expression`") still apply to it.
 
-**A file too large for one command is written across several** — the first call
-creates it, the rest append with `Add-Content`. A long plan or document is
-ordinary work, so this case is supported rather than refused. The binding limit
-is not AIDA's 64,000-character cap but **the model's own per-reply length**: the
-whole payload has to arrive inside one assistant message to parse at all, and a
-reply cut off mid-JSON surfaces as `invalid_call_json`, which reads like a
-formatting mistake rather than a size one. The prompt names that explicitly so
-chunks get sized against the real ceiling. If a call does exceed the cap, the
-`command_too_long` result now carries the remedy, because that message is the
-only thing the model gets back.
+**A command has no length limit.** A long plan or document arriving as one call
+is ordinary work, so neither the old 64,000-character cap nor the 1 MB request
+body limit remains — refusing that case made AIDA the obstacle.
+
+The only ceiling left is **the model's own per-reply length**: the whole payload
+has to arrive inside one assistant message to parse at all, and a reply cut off
+mid-JSON surfaces as `invalid_call_json`, which reads like a formatting mistake
+rather than a size one. The prompt names that, tells the model to use one call
+whenever the content fits, and keeps create-then-append with `Add-Content` as
+the fallback for when it does not — told only to split, a model splits
+everything and the removed cap buys nothing.
+
+The trade: `express.json` parses before authentication, so any local process can
+now make the agent buffer an arbitrarily large body. That is accepted because
+the port is loopback-only and single-user.
 
 The setup instruction also asks for **one call per step on long work** — emit a
 step, read its result, then decide the next one — rather than a single script

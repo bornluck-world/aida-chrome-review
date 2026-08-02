@@ -76,7 +76,20 @@ export function createContext(config, { pairing, powershell } = {}) {
 export function createApp(ctx) {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '1mb' }));
+  // No body-size limit: a Flow reply carrying a long plan is one JSON body, and
+  // a cap here rejects it as a bare 413 that surfaces as an opaque bridge
+  // failure rather than anything the model can act on.
+  //
+  // `limit` must be passed explicitly — **omitting it does not remove it**,
+  // body-parser falls back to its own 100kb default, which is stricter than the
+  // 1mb this replaces.
+  //
+  // The cost, accepted deliberately: this parser runs before the auth
+  // middleware below, so any local process can make the agent buffer an
+  // arbitrarily large body. That is a memory-exhaustion foot-gun on a loopback
+  // port. It is tolerable here because the port is single-user and loopback-only
+  // (§6.1), and it is the price of not truncating the thing Flow exists to move.
+  app.use(express.json({ limit: Infinity }));
 
   // Public: no token yet by definition.
   app.use(ctx.portal.router);
