@@ -1126,8 +1126,13 @@ function renderFlow(run) {
   // never empty during a run, so tinting it on content would leave it green
   // for good — what it reports is whether anything is still happening.
   el('flowHistoryCard').classList.toggle('active', Boolean(run) && !run.endedAt);
-  el('flowHistoryMeta').textContent = entries.length
-    ? `${entries.length} event${entries.length === 1 ? '' : 's'}`
+  // The agent's running total, not the length of the retained list. The list is
+  // trimmed to the last 100, so its length pins at 100 on a long run — the
+  // count stopped moving, and the growth check below stopped firing, so the
+  // history quietly stopped following new events too.
+  const total = run?.historyCount ?? entries.length;
+  el('flowHistoryMeta').textContent = total
+    ? `${total} event${total === 1 ? '' : 's'}${total > entries.length ? ` · last ${entries.length}` : ''}`
     : '';
 
   // Stick to the bottom only when something new was recorded — a turn starting
@@ -1136,9 +1141,9 @@ function renderFlow(run) {
   // you scrolled up and were returned to the end before you could read a line.
   // A different run counts as new: its entry count is unrelated to the last
   // one's, so without this a shorter run would open scrolled to nowhere.
-  const grew = run?.id !== flowHistoryRunId || entries.length > flowHistoryCount;
+  const grew = run?.id !== flowHistoryRunId || total > flowHistoryCount;
   flowHistoryRunId = run?.id ?? null;
-  flowHistoryCount = entries.length;
+  flowHistoryCount = total;
 
   history.replaceChildren();
   if (!entries.length) {

@@ -112,6 +112,7 @@ export function createFlow({ transport, jobs, config }) {
       startedAt: run.startedAt,
       endedAt: run.endedAt,
       history: run.history,
+      historyCount: run.historyCount,
     };
   }
 
@@ -206,6 +207,12 @@ export function createFlow({ transport, jobs, config }) {
 
   function record(run, entry) {
     run.history.push({ at: Date.now(), ...entry });
+    // Counted separately from the retained window. `history` is trimmed to
+    // maxHistory, so its length pins at the cap and stops being a measure of
+    // anything — a long run sat at "100 events" forever, and the panel's
+    // auto-scroll, which watches the same number for growth, stopped following
+    // new events at exactly the point a run got long enough to need it.
+    run.historyCount += 1;
     if (run.history.length > limits.maxHistory) run.history.shift();
     emit(run, { type: 'history', ...entry });
   }
@@ -276,6 +283,8 @@ export function createFlow({ transport, jobs, config }) {
       error: null,
       seenCallIds: new Set(),
       history: [],
+      /** Everything ever recorded, including entries trimmed out of `history`. */
+      historyCount: 0,
       events: new EventEmitter(),
       startedAt: Date.now(),
       endedAt: null,

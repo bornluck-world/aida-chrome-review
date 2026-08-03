@@ -416,10 +416,8 @@ peer the same prompt, because a half-answer is not something to hand a partner.
 
 A consequence worth knowing: since Stop decrements the turn and Resume
 increments it again, **the counter reads the same before and after a stop/resume
-cycle** — which looks like nothing happened. It is correct; the same turn really
-is being re-asked. The abandoned attempt is now written into the transcript so
-there is a visible trace of it. A Stop that lands *between* turns has nothing in
-flight to abandon, so it rolls nothing back and records nothing.
+cycle**. It is correct — the same turn really is being re-asked — but it does
+look like nothing happened.
 
 The two unwind the loop by different routes, and the difference used to matter
 a great deal. Pause is observed by the loop, which exits itself. Stop parks the
@@ -556,7 +554,13 @@ output belonging to it, or a run that has not ended.
 **Last request keeps the call on screen after it finishes.** It used to blank
 the instant a result arrived, which is exactly when you want to read the request
 and its output together. The green tint still means *running now* rather than
-*there is text here*. The three share one
+*there is text here*.
+
+The history card's **event count is the run's total**, not the length of the
+list below it. The list keeps the most recent 100 and shows `342 events · last
+100` once it is trimming — before, the count was the list's length, so it stuck
+at 100 and the history also stopped auto-scrolling to new events, since the same
+number was what told it something had arrived. The three share one
 scroller, so folding the history buys room for the cards above instead of
 stranding them off the bottom of the panel ([D46](SUMMARIZE.md#d46)).
 

@@ -634,15 +634,36 @@ test('the wire log records both directions and drops unchanged polls', async (t)
   assert.equal(submitOut.instance, '19222c');
 
   // The reason a wire log is bearable at a 1.5s poll: repeats are dropped.
+  //
+  // Asserted as a property rather than an exact count. The run keeps polling
+  // until it is stopped, and every genuine *change* of shape is meant to log —
+  // so a fixed ceiling here is a race against how many polls got in, which is
+  // what made this test fail about one run in three.
+  const pollCalls = transport.calls.filter((c) => c.method === 'webchat.poll').length;
   const pollLines = wire.filter((l) => l.method === 'webchat.poll');
+  assert.ok(pollCalls >= 4, `the run must actually have polled, got ${pollCalls}`);
   assert.ok(
-    pollLines.length <= 2,
-    `identical polls must not each get a line, got ${pollLines.length}`,
+    pollLines.length < pollCalls,
+    `identical polls must not each get a line: ${pollLines.length} lines for ${pollCalls} polls`,
   );
   assert.ok(
     pollLines.some((l) => l.generating === true),
     'but a poll that changes state must be logged',
   );
+
+  // The actual invariant: no two *consecutive* logged polls describe the same
+  // shape. A shape recurring later is a real transition and must be logged —
+  // the run goes quiet again once the scripted polls run out — so counting all
+  // lines of one shape is not the test, and asserting on it fails about a third
+  // of the time for a reason that has nothing to do with suppression.
+  const shape = (l) => `${l.started}/${l.generating}/${l.chars ?? 0}`;
+  for (let i = 1; i < pollLines.length; i += 1) {
+    assert.notEqual(
+      shape(pollLines[i]),
+      shape(pollLines[i - 1]),
+      `two consecutive poll lines say the same thing: ${shape(pollLines[i])}`,
+    );
+  }
 
   // Nothing may carry the prompt or the reply itself.
   for (const line of wire) {
@@ -827,6 +848,34 @@ test('the last request stays on screen after its result is delivered', async () 
   assert.equal(run.currentCall, null);
   assert.equal(run.lastCall.id, 'keep-1');
   assert.equal(flow.snapshot(run).lastCall.id, 'keep-1', 'and it survives into the snapshot');
+
+  flow.stop(run.id);
+});
+
+test('the event count keeps climbing past the retained history window', async () => {
+  const transport = fakeTransport();
+  const flow = createFlow({
+    transport,
+    jobs: controlledJobs(),
+    // A tiny window, so the trim happens after a handful of events rather than
+    // a hundred.
+    config: { shellMode: 'auto', webShellMode: 'auto', flow: { pollIntervalMs: 5, quietMs: 1, maxHistory: 3 } },
+  });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+
+  // Ordinary assistant replies each record one event.
+  for (let i = 0; i < 6; i += 1) {
+    transport.polls.push(pollWith(`just talking ${i}`), pollWith(`just talking ${i}`));
+  }
+  await waitFor(() => run.historyCount >= 7);
+
+  const snap = flow.snapshot(run);
+  // The retained list is capped — that part is intended.
+  assert.equal(snap.history.length, 3);
+  // The count is not. It pinned at the cap before, which froze the panel's
+  // "N events" *and* its auto-scroll, since both watched the same number.
+  assert.ok(snap.historyCount > snap.history.length, 'the total must outgrow the window');
+  assert.equal(snap.historyCount, run.historyCount);
 
   flow.stop(run.id);
 });
