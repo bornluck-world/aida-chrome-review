@@ -414,6 +414,13 @@ Stop interrupts the peer generating right now, and the interrupted turn is
 *discarded*, not relayed: its counter rolls back and resuming re-asks the same
 peer the same prompt, because a half-answer is not something to hand a partner.
 
+A consequence worth knowing: since Stop decrements the turn and Resume
+increments it again, **the counter reads the same before and after a stop/resume
+cycle** — which looks like nothing happened. It is correct; the same turn really
+is being re-asked. The abandoned attempt is now written into the transcript so
+there is a visible trace of it. A Stop that lands *between* turns has nothing in
+flight to abandon, so it rolls nothing back and records nothing.
+
 The two unwind the loop by different routes, and the difference used to matter
 a great deal. Pause is observed by the loop, which exits itself. Stop parks the
 run from the outside, so it now signals the in-flight turn to abandon itself and
@@ -540,11 +547,16 @@ looked wrong: carry on, but approve each one. The config ceiling still applies,
 so this can tighten a run but never loosen it beyond `shellMode`/`webShellMode`.
 Windows already on screen belong to calls that already ran and are left alone.
 
-**Current request**, **PowerShell output**, and **Flow history** are collapsible
+**Last request**, **PowerShell output**, and **Flow history** are collapsible
 cards rather than panes that appear and disappear. Each keeps its place in the
 layout when empty, folds on click, and stays folded — the 1s status poll never
 reopens one. A card holding something live is tinted green: a call in flight,
-output belonging to it, or a run that has not ended. The three share one
+output belonging to it, or a run that has not ended.
+
+**Last request keeps the call on screen after it finishes.** It used to blank
+the instant a result arrived, which is exactly when you want to read the request
+and its output together. The green tint still means *running now* rather than
+*there is text here*. The three share one
 scroller, so folding the history buys room for the cards above instead of
 stranding them off the bottom of the panel ([D46](SUMMARIZE.md#d46)).
 
