@@ -91,6 +91,11 @@ export function createFlow({ transport, jobs, config }) {
       tabId: run.tabId,
       conversationId: run.conversationId,
       currentCall: run.currentCall,
+      // Survives delivery, where `currentCall` is cleared. The panel shows this
+      // so the request stays on screen next to the output it produced — the
+      // card used to blank at exactly the moment its result arrived, which is
+      // when you most want to read the two together.
+      lastCall: run.lastCall,
       currentJobId: run.currentJobId,
       currentOutput: currentJob ? jobs.output(currentJob) : '',
       currentScriptPath: currentJob?.scriptPath ?? null,
@@ -285,6 +290,8 @@ export function createFlow({ transport, jobs, config }) {
        * moving on is the clearest possible signal it is done paging.
        */
       pendingParts: null,
+      /** The most recent accepted call, kept after `currentCall` is cleared. */
+      lastCall: null,
     };
     runs.set(run.id, run);
 
@@ -688,6 +695,7 @@ export function createFlow({ transport, jobs, config }) {
     // from re-sending stale output as if it belonged to the current call.
     run.pendingParts = null;
     run.currentCall = call;
+    run.lastCall = call;
     transition(run, FLOW_STATE.CALL_DETECTED);
     record(run, { type: 'call', callId: call.id, command: call.command, purpose: call.purpose });
     return runCurrentCall(run);

@@ -811,3 +811,22 @@ test('a stray part request does not destroy the chain being pulled', async () =>
 
   flow.stop(run.id);
 });
+
+test('the last request stays on screen after its result is delivered', async () => {
+  const { flow, jobs, transport } = partsFlow({ output: 'done' });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+
+  transport.polls.push(pollWith(callBlock('keep-1')), pollWith(callBlock('keep-1')));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  jobs.finish();
+  await waitFor(() => run.state === FLOW_STATE.WAITING_CHATGPT);
+
+  // currentCall is cleared on delivery — that is what blanked the card at
+  // exactly the moment its output arrived, when you most want to read the two
+  // together.
+  assert.equal(run.currentCall, null);
+  assert.equal(run.lastCall.id, 'keep-1');
+  assert.equal(flow.snapshot(run).lastCall.id, 'keep-1', 'and it survives into the snapshot');
+
+  flow.stop(run.id);
+});
