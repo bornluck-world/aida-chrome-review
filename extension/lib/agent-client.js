@@ -201,9 +201,16 @@ export async function* chat({ messages, system, provider, signal }) {
 
 /** Connection state for the UI, without throwing. */
 export async function status() {
-  const settings = await getSettings();
+  let settings = await getSettings();
   try {
     const info = await health(settings.port);
+    if (!settings.token) {
+      // Self-heal before reporting a problem. The bridge retries pairing on its
+      // own loop, but that can be 30 seconds away — long enough for a panel
+      // opened on a fresh profile to say "not paired" and sit there looking
+      // broken when the token was one request away.
+      if (await pairIfKnown()) settings = await getSettings();
+    }
     if (!settings.token) return { state: 'unpaired', agent: info, port: settings.port };
     try {
       await whoami();

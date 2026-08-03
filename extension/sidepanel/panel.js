@@ -523,17 +523,40 @@ async function loadProviders() {
 
 /* ---------- connection state ---------- */
 
+/**
+ * Re-check a connection that is not ready yet.
+ *
+ * `refresh()` used to run once, at panel load. Pair from the options page, or
+ * start the agent, and the panel went on saying "Not paired" until it was
+ * closed and reopened — the state was stale, not wrong, which is the harder
+ * kind to notice. Only runs while something is actually wrong, and stops the
+ * moment it is not.
+ */
+let statusRecheck = null;
+
+function scheduleStatusRecheck(ready) {
+  if (statusRecheck) clearTimeout(statusRecheck);
+  statusRecheck = ready ? null : setTimeout(refresh, 5_000);
+}
+
+// Instant on the common path: pair in the options tab, come back, it is right.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') refresh();
+});
+
 async function refresh() {
   const res = await send(MSG.STATUS);
   const dot = el('dot');
 
   if (!res.ok) {
     dot.className = 'dot bad';
+    scheduleStatusRecheck(false);
     return notice(`Extension error: ${res.error}`);
   }
 
   const { state, agent } = res.data;
   clearNotice();
+  scheduleStatusRecheck(state === 'ready');
 
   if (state === 'ready') {
     dot.className = 'dot ok';
@@ -792,6 +815,20 @@ function renderRelayLauncher() {
   source.textContent = opener
     ? `${opener.label ?? opener.id} on ${opener.instance ?? opener.via}`
     : 'Open granted chat tabs before starting a relay';
+  // Name the two peers in the tooltip rather than describing the form. "From"
+  // and "To" read as source and destination of the *message*, but the message
+  // is only the opener: the first peer answers, and its reply becomes the
+  // second peer's prompt. Which one speaks first is the thing that is easy to
+  // get backwards, so the tooltip says it in words.
+  const partnerSite = peers.find((site) => site.id === partner.value) ?? peers[0] ?? null;
+  start.setAttribute(
+    'aria-label',
+    opener && partnerSite
+      ? `Sends your message to ${opener.label ?? opener.id} (${opener.instance ?? opener.via}). Its reply is then sent to ${partnerSite.label ?? partnerSite.id} (${partnerSite.instance ?? partnerSite.via}), and they alternate from there.`
+      : 'Open and grant two chat sites before starting a relay.',
+  );
+  start.setAttribute('data-balloon-pos', 'up-right');
+
   const runActive = Boolean(relayRunId && currentRelayRun?.endedAt === null);
   sourceSelect.disabled = runActive || !opener;
   partner.disabled = runActive || !opener || peers.length === 0;
@@ -805,6 +842,9 @@ function renderRelayLauncher() {
   const grab = el('relayGrabLast');
   if (grab) grab.disabled = runActive || !relaySites.some((s) => s.ready);
 }
+
+// The tooltip names both peers, so it goes stale the moment either changes.
+el('relayPartner')?.addEventListener('change', renderRelayLauncher);
 
 el('relaySourceSelect')?.addEventListener('change', (event) => {
   selectedRelaySource = event.target.value;
@@ -1027,8 +1067,12 @@ function renderFlow(run) {
   // The cards fold instead of disappearing, so `active` is what marks the one
   // worth looking at. Never touch `open` here: this runs on the 1s poll, and
   // reasserting it would spring a card the user just collapsed.
-  const call = run?.currentCall ?? null;
-  el('flowCurrent').classList.toggle('active', Boolean(call));
+  // Falls back to the last call, which outlives delivery. The card used to
+  // blank the instant a result arrived — precisely when you want to read the
+  // request and its output together. `active` still tracks only the live one,
+  // so the tint means "running now", not "there is text here".
+  const call = run?.currentCall ?? run?.lastCall ?? null;
+  el('flowCurrent').classList.toggle('active', Boolean(run?.currentCall));
   el('flowCallId').textContent = call?.id ?? 'none';
   el('flowCommand').textContent = call?.command ?? '(no request yet)';
   const purpose = el('flowPurpose');
