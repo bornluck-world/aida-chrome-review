@@ -550,6 +550,54 @@ export async function pageSubmit(sel, prompt) {
     send.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0 }));
     send.dispatchEvent(new MouseEvent('mouseup', { ...init, buttons: 0 }));
     send.dispatchEvent(new MouseEvent('click', { ...init, buttons: 0 }));
+
+    // Clicking send is not the same as the message being accepted.
+    //
+    // A site refuses an over-long message by leaving it in the composer and
+    // showing its own error. Nothing about that is visible from here — the
+    // click reported success, so the caller marks the turn sent and waits for a
+    // reply that will never come. Flow has no turn timeout, so that is a silent
+    // hang forever.
+    //
+    // Two independent signals, either of which proves the send landed:
+    //   1. the composer no longer holds the prompt — every one of these sites
+    //      clears it on a successful send;
+    //   2. the transcript changed — a new message node, or the last one's text
+    //      differing from the baseline captured above.
+    //
+    // Requiring *both* to be absent before declaring failure is what keeps a
+    // site that someday stops clearing its composer from turning every good
+    // turn into a false failure.
+    const sendDeadline = Date.now() + 3000;
+    const head = prompt.slice(0, 20);
+    let landed = false;
+    while (Date.now() < sendDeadline) {
+      const composerText = composer.value ?? composer.innerText ?? composer.textContent ?? '';
+      if (!composerText.includes(head)) { landed = true; break; }
+      const now = document.querySelectorAll(sel.message);
+      if (now.length !== before.count || readReply(now[now.length - 1]) !== before.text) {
+        landed = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+
+    if (!landed) {
+      // Leave the tab clean. A refused message sitting in the composer would be
+      // prepended to whatever is typed next — including AIDA's own retry, which
+      // would then be the two messages concatenated.
+      if (composer.value !== undefined) {
+        const proto = composer.tagName === 'TEXTAREA'
+          ? window.HTMLTextAreaElement.prototype
+          : window.HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(composer, '');
+      } else {
+        composer.replaceChildren();
+      }
+      composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+      return { ok: false, error: 'send_rejected', before };
+    }
+
     return { ok: true, before };
   }
 

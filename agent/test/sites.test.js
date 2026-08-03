@@ -75,6 +75,26 @@ test('a ChatGPT conversation is found inside a project or custom GPT too', () =>
   assert.equal(conversationIdFrom('chatgpt', 'https://chatgpt.com/g/g-p-abc-project'), null);
 });
 
+test('pageSubmit verifies the send instead of trusting the click', () => {
+  // Clicking send is not the message being accepted. A site refuses an
+  // over-long message by leaving it in the composer, which used to report as
+  // success — and Flow has no turn timeout, so that is a silent hang forever.
+  const submit = sitesSource.slice(sitesSource.indexOf('export async function pageSubmit'));
+  const body = submit.slice(0, submit.indexOf('\nexport '));
+
+  assert.match(body, /send_rejected/, 'a refused send needs its own code');
+
+  // Two independent success signals. Requiring both to be absent is what stops
+  // a site that someday stops clearing its composer from turning every good
+  // turn into a false failure.
+  assert.match(body, /composerText\.includes\(head\)/, 'composer-cleared signal');
+  assert.match(body, /now\.length !== before\.count/, 'transcript-changed signal');
+
+  // The refused text must not be left behind, or it is prepended to whatever
+  // is typed next — including AIDA's own retry.
+  assert.match(body, /replaceChildren\(\)|call\(composer, ''\)/, 'the composer is cleared on refusal');
+});
+
 test('each adapter has a matching host permission', () => {
   // Without the permission the adapter cannot run, and the failure surfaces
   // as permission_not_granted at relay time rather than at load.

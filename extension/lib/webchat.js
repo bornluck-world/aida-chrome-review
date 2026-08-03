@@ -303,6 +303,15 @@ export async function submit({
   }
 
   const result = await run(tab.id, pageSubmit, [site.selectors, prompt]);
+  if (result?.error === 'send_rejected') {
+    // The site kept the message in the composer instead of sending it, which is
+    // how these UIs refuse one that is too long. pageSubmit has already cleared
+    // it, so the caller is free to send something smaller.
+    throw Object.assign(
+      new Error(`${site.label} refused the message — most likely too long (${prompt.length} characters).`),
+      { code: 'send_rejected', chars: prompt.length },
+    );
+  }
   if (!result?.ok) {
     throw Object.assign(new Error(result?.detail ?? result?.error ?? 'submit_failed'), {
       code: result?.error ?? 'submit_failed',
