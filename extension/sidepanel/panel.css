@@ -44,7 +44,7 @@ body.panel {
 
 .model {
   color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--mono);
   font-size: 10px;
   letter-spacing: 0.04em;
   overflow: hidden;
@@ -230,7 +230,7 @@ body.panel {
   border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--bg);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--mono);
   font-size: 12px;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -248,7 +248,7 @@ body.panel {
   padding: 8px 10px;
   border-radius: 7px;
   background: var(--bg);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--mono);
   font-size: 11.5px;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -435,7 +435,7 @@ body.panel {
 .model-access-state {
   flex: none;
   color: var(--bad);
-  font: 650 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 650 9.5px var(--mono);
 }
 .model-access-state:empty { display: none; }
 
@@ -449,7 +449,7 @@ body.panel {
   border-radius: 3px;
   background: var(--bg);
   color: var(--fg);
-  font: 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 10.5px var(--mono);
   padding: 2px 4px;
 }
 .model-instance:disabled { opacity: 0.45; }
@@ -487,7 +487,7 @@ body.panel {
 .provider-inline > summary:hover { color: var(--fg); }
 .provider-current {
   margin-left: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--mono);
   font-size: 10px;
   font-weight: 400;
   color: var(--fg);
@@ -728,7 +728,7 @@ body.panel {
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--muted);
-  font: 650 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 650 9.5px var(--mono);
   padding: 3px 6px;
 }
 .flow-state.running,
@@ -745,7 +745,7 @@ body.panel {
 .flow-detected {
   padding: 8px 14px 0;
   color: var(--muted);
-  font: 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 9.5px var(--mono);
   overflow-wrap: anywhere;
 }
 .flow-detected[hidden] { display: none; }
@@ -793,7 +793,7 @@ body.panel {
 .flow-script-directory {
   grid-column: 1 / -1;
   color: var(--muted);
-  font: 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 9.5px var(--mono);
   overflow-wrap: anywhere;
 }
 .flow-auto-warning {
@@ -855,7 +855,7 @@ body.panel {
 .flow-card > summary > span {
   overflow: hidden;
   color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--mono);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -875,20 +875,32 @@ body.panel {
   background: color-mix(in srgb, var(--ok) 13%, var(--field));
 }
 
+/* The command and its output. The font-family is explicit because a `<pre>`
+   without one does not inherit the panel's — the UA rule wins — so this fell
+   through to generic `monospace`, which is Courier New on Windows and hard to
+   read at 11px. */
 .flow-card pre {
   max-height: 180px;
   overflow: auto;
   margin: 0;
   color: var(--fg);
+  font-family: var(--mono);
   font-size: 11px;
   line-height: 1.45;
+  /* Wrap rather than scroll: 8,000 characters of output in a 345px panel is
+     unreadable behind a horizontal scrollbar. Tabs are a real width so indented
+     output keeps its shape, and ligatures are off because a code font turning
+     `->` into an arrow misrepresents the bytes that actually ran. */
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  font-variant-ligatures: none;
 }
 .flow-purpose { margin-top: 7px; color: var(--muted); font-size: 10.5px; }
 .flow-script-path {
   margin-top: 7px;
   color: var(--muted);
-  font: 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 9.5px var(--mono);
   overflow-wrap: anywhere;
 }
 .flow-script-path[hidden] { display: none; }
@@ -927,7 +939,7 @@ body.panel {
 }
 .flow-event-time {
   color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--mono);
 }
 
 @media (max-width: 400px) {

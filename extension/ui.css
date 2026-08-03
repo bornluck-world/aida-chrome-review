@@ -1,5 +1,22 @@
 :root {
   color-scheme: light dark;
+  /*
+    One monospace stack, since PowerShell output is the main thing rendered in
+    it. Naming faces rather than leaving it to generic `monospace`, which on
+    Windows resolves to Courier New — a thin, low-contrast face that is hard to
+    read at 11px. Cascadia Mono ships with Windows Terminal; Consolas is the
+    older fallback.
+
+    Measured, so the limits are on the record rather than assumed:
+    box-drawing glyphs are exactly one cell in *both* the old and new stacks,
+    so `┌──┬──┐` borders were never misaligned by the font. CJK is the part
+    that does not line up — 1.82 cells before, 1.86 after — because no font
+    here has full-width glyphs at exactly twice this Latin advance. A
+    mixed-script table therefore still drifts, and the only real fix is
+    bundling a font that contains both scripts (Sarasa Mono, Noto Sans Mono
+    CJK); neither is installed, and both cost megabytes in the package.
+  */
+  --mono: ui-monospace, "Cascadia Mono", SFMono-Regular, Menlo, Consolas, "MS Gothic", monospace;
   --bg: #fbfaf8;
   --fg: #1c1b19;
   --muted: #6b6862;
@@ -111,7 +128,7 @@ input {
 }
 
 input.code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--mono);
   letter-spacing: 0.18em;
   text-transform: uppercase;
   font-size: 16px;
@@ -140,7 +157,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 
 .detail { color: var(--muted); font-size: 12px; margin-top: 6px; }
 .detail code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--mono);
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 4px;

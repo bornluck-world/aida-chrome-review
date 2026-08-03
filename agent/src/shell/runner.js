@@ -49,6 +49,31 @@ const DEFAULT_MAX_OUTPUT = 256 * 1024;
 const UTF8_PREAMBLE =
   'try { $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch { }';
 
+/**
+ * Everything a shell whose output AIDA *captures* needs set.
+ *
+ * Beyond encoding, two things make captured output unreadable:
+ *
+ * `PlainText` turns off ANSI colour. PowerShell 7 renders `Format-Table`
+ * headers and error text with SGR escapes, and since it is writing to a pipe
+ * rather than a terminal nothing interprets them — a nine-column table arrived
+ * carrying twelve escape sequences interleaved with the data, and the model on
+ * the other end has to read around every one. Measured: 12 codes before, 0
+ * after. Guarded because `$PSStyle` does not exist before 7.2.
+ *
+ * The buffer width stops `Format-Table` wrapping at the 120 columns PowerShell
+ * assumes when there is no console. A wide table wrapped its trailing columns
+ * onto a second header block — `pageMenuOpened` split into `pageMenuOp` and
+ * `ened` — which is worse than a long line, because the panel and the model
+ * both wrap soft anyway. This is not applied to the visible host, whose console
+ * is a real window someone is looking at.
+ */
+const CAPTURE_PREAMBLE = [
+  UTF8_PREAMBLE,
+  "try { if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' } } catch { }",
+  'try { $Host.UI.RawUI.BufferSize = [Management.Automation.Host.Size]::new(500, 50) } catch { }',
+].join('\n');
+
 /** Single-quoted PowerShell literal — the only safe way to embed a path. */
 const psPath = (value) => `'${String(value).replaceAll("'", "''")}'`;
 
@@ -68,7 +93,7 @@ const psPath = (value) => `'${String(value).replaceAll("'", "''")}'`;
  * and a step whose last command failed is not a step that succeeded.
  */
 const scriptInvocation = (scriptPath) =>
-  `${UTF8_PREAMBLE}\n& ${psPath(scriptPath)}\nexit $LASTEXITCODE`;
+  `${CAPTURE_PREAMBLE}\n& ${psPath(scriptPath)}\nexit $LASTEXITCODE`;
 
 export function runCommand({
   bin,
@@ -89,7 +114,7 @@ export function runCommand({
 
   const args = scriptPath
     ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', scriptInvocation(scriptPath)]
-    : ['-NoProfile', '-NonInteractive', '-Command', `${UTF8_PREAMBLE}\n${command}`];
+    : ['-NoProfile', '-NonInteractive', '-Command', `${CAPTURE_PREAMBLE}\n${command}`];
   const child = spawn(bin, args, {
     cwd,
     env,
@@ -351,7 +376,7 @@ export function createVisiblePowerShellScripts({
   // it to the output file.
   const userArgs = scriptPath
     ? `@('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', ${psLiteral(encodedPowerShell(scriptInvocation(scriptPath)))})`
-    : `@('-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', ${psLiteral(encodedPowerShell(`${UTF8_PREAMBLE}\n${command}`))})`;
+    : `@('-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', ${psLiteral(encodedPowerShell(`${CAPTURE_PREAMBLE}\n${command}`))})`;
   const visibleScript = `
 $ErrorActionPreference = 'Continue'
 ${UTF8_PREAMBLE}

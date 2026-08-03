@@ -133,3 +133,46 @@ test('a multi-byte character split across chunks is not corrupted', async (t) =>
   assert.equal(out.length, 4000);
   assert.equal(out.replaceAll('中', ''), '', 'no replacement characters');
 });
+
+/** ESC [ … m — the SGR colour sequences PowerShell 7 writes by default. */
+const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
+
+test('captured output carries no ANSI colour escapes', async (t) => {
+  const ps = resolvePowerShell();
+  if (!ps) return t.skip('no PowerShell on this machine');
+
+  // PowerShell 7 colours Format-Table headers and error text with SGR escapes,
+  // and writes them even into a pipe where nothing will interpret them. They
+  // arrived in the panel and in aida_result as literal "[32;1m" noise wrapped
+  // around every cell.
+  const table = await collect({
+    bin: ps.bin,
+    command: 'Get-ChildItem . | Select-Object -First 2 Mode,Length,Name | Format-Table',
+  });
+  const failed = await collect({ bin: ps.bin, command: "Write-Output 'before'; throw 'boom'" });
+
+  assert.deepEqual((table.out + failed.out).match(ANSI) ?? [], []);
+  // …and the data itself is still there. Stripping colour must not strip text.
+  assert.match(table.out, /Name/);
+  assert.match(failed.out, /boom/);
+});
+
+test('a wide table is not wrapped into a second header block', async (t) => {
+  const ps = resolvePowerShell();
+  if (!ps) return t.skip('no PowerShell on this machine');
+
+  // Without a console PowerShell assumes 120 columns and folds the trailing
+  // columns onto another header — `pageMenuOpened` split into `pageMenuOp` and
+  // `ened`, which is far harder to read than a long line, since the panel and
+  // the model both soft-wrap anyway.
+  const { out } = await collect({
+    bin: ps.bin,
+    command: "[pscustomobject]@{ locale='zh-CN'; viewport='desktop'; bootStatus='ready';"
+      + " displayTheme='instafeel'; instafeelPageCount=18; instafeelCurrentPage='collaborator-pa05';"
+      + " pa05Fit='contain'; preservedAfterReturn=2; pageMenuOpened=$true } | Format-Table",
+  });
+
+  const rows = out.split('\n').filter((line) => line.trim());
+  assert.equal(rows.length, 3, `header, rule and one data row; got ${rows.length}`);
+  assert.match(rows[0], /pageMenuOpened/, 'the last column header must be intact');
+});
