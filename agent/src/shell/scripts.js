@@ -35,3 +35,29 @@ export function materializePowerShellScript(path, command) {
   writeFileSync(path, `\uFEFF${command}`, { encoding: 'utf8', flag: 'wx' });
   return path;
 }
+
+/**
+ * Where a call's full output is kept when it is too large to hand back in one
+ * message. Same naming as the script that produced it, so the two sit together
+ * and a run leaves a readable trail rather than a directory of `.ps1` files
+ * whose output vanished into a chat window.
+ */
+export function flowOutputPath(directory, callId, jobId, date = new Date()) {
+  const root = resolve(directory);
+  const suffix = String(jobId).replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) || 'job';
+  return join(root, `${timestamp(date)}-${safeStem(callId)}-${suffix}.output.txt`);
+}
+
+/**
+ * Write the complete output, whatever is sent back over the wire.
+ *
+ * Deliberately not `wx` like the script: an output file is derived from the run
+ * rather than authored by the model, so a rerun overwriting its own earlier
+ * output is correct, and failing the call over it would not be. No BOM \u2014 this
+ * is read by tooling and by the model, not executed.
+ */
+export function writeFlowOutput(path, output) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, output ?? '', { encoding: 'utf8' });
+  return path;
+}

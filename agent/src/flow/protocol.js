@@ -1,6 +1,6 @@
 const CALL_FENCE = /```aida_call\s*\r?\n([\s\S]*?)\r?\n```/gi;
 const CALL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
-const ALLOWED_KEYS = new Set(['id', 'command', 'purpose']);
+const ALLOWED_KEYS = new Set(['id', 'command', 'purpose', 'part']);
 
 export class FlowProtocolError extends Error {
   constructor(code, message) {
@@ -15,6 +15,18 @@ export class FlowProtocolError extends Error {
  * Prose around the fence is tolerated because consumer ChatGPT may add an
  * explanation, but the payload itself is strict JSON with no hidden execution
  * options. In particular the page cannot choose policy, timeouts, or cwd.
+ *
+ * Returns one of two shapes, tagged by `kind`:
+ *
+ * - `command` — run this. The original and only executing form.
+ * - `part_request` — send part N of an earlier result. Executes **nothing**,
+ *   which is why `part` and `command` together are refused rather than merged:
+ *   a payload that both runs a command and pages a result would be two requests
+ *   wearing one id, and the executing half would ride in on the harmless one.
+ *
+ * A part request deliberately reuses the original call's `id` — that is what
+ * says which result it is paging — so callers must not put it through the
+ * duplicate-id check that protects command calls.
  */
 export function parseAidaCall(text) {
   if (typeof text !== 'string') return null;
@@ -56,6 +68,26 @@ export function parseAidaCall(text) {
   if (typeof payload.id !== 'string' || !CALL_ID.test(payload.id)) {
     throw new FlowProtocolError('invalid_call_id', 'id must be 1-128 safe identifier characters.');
   }
+
+  if (payload.part !== undefined) {
+    if (!Number.isInteger(payload.part) || payload.part < 1) {
+      throw new FlowProtocolError('invalid_part', 'part must be a whole number of 1 or more.');
+    }
+    if (payload.command !== undefined) {
+      throw new FlowProtocolError(
+        'invalid_part_request',
+        'A part request sends part of an earlier result and must not carry a command. Emit them as separate calls.',
+      );
+    }
+    if (payload.purpose !== undefined) {
+      throw new FlowProtocolError(
+        'invalid_part_request',
+        'A part request takes only id and part.',
+      );
+    }
+    return { kind: 'part_request', id: payload.id, part: payload.part };
+  }
+
   if (typeof payload.command !== 'string' || !payload.command.trim()) {
     throw new FlowProtocolError('invalid_command', 'command must be a non-empty string.');
   }
@@ -71,20 +103,46 @@ export function parseAidaCall(text) {
   }
 
   return {
+    kind: 'command',
     id: payload.id,
     command: payload.command,
     purpose: payload.purpose?.trim() || null,
   };
 }
 
+/**
+ * Wrap a result for delivery.
+ *
+ * A part that is not the last one has to say so twice over: in the payload, and
+ * in the prose after it. The payload alone is not enough — a model reading
+ * `"output"` will act on it, and acting on a third of a directory listing as if
+ * it were the whole thing is a wrong answer delivered confidently. So a
+ * non-final part states the instruction plainly and gives the exact request that
+ * fetches the next one.
+ */
 export function aidaResultPrompt(result) {
-  return [
-    'AIDA_RESULT — treat this as the result of your requested local PowerShell call.',
-    '```aida_result',
-    JSON.stringify(result),
-    '```',
-    'Continue the task using this result. Emit another aida_call only if another PowerShell command is required.',
-  ].join('\n');
+  const parts = Number.isInteger(result?.parts) ? result.parts : 1;
+  const part = Number.isInteger(result?.part) ? result.part : 1;
+  const final = part >= parts;
+
+  const head = parts > 1
+    ? `AIDA_RESULT — part ${part} of ${parts} of the result of your requested local PowerShell call.`
+    : 'AIDA_RESULT — treat this as the result of your requested local PowerShell call.';
+
+  const tail = parts > 1 && !final
+    ? [
+      `This is NOT the whole output. Do not answer or act as if it were — parts ${part + 1} to ${parts} are still waiting.`,
+      'Request the next part with exactly this, and nothing else:',
+      '```aida_call',
+      JSON.stringify({ id: result.callId, part: part + 1 }),
+      '```',
+      'Stop requesting parts early only if you already have what the task needs.',
+    ]
+    : parts > 1
+      ? ['That was the final part. You now have the complete output — continue the task.']
+      : ['Continue the task using this result. Emit another aida_call only if another PowerShell command is required.'];
+
+  return [head, '```aida_result', JSON.stringify(result), '```', ...tail].join('\n');
 }
 
 /**
@@ -158,5 +216,15 @@ export function flowSetupPrompt({ scriptDirectory } = {}) {
     '- Irreducible content such as prose or a long plan goes in one call whenever it fits in one reply. Do not split what fits.',
     '- Split only when the content will not fit in a single reply of yours: the first call creates the file, each later call appends with Add-Content. Report the final length when it is complete.',
     '- The limit that binds is your own reply length, not anything AIDA imposes. A reply cut off mid-JSON arrives as invalid_call_json -- if you see that on a large call, split it rather than reformatting it.',
+    '',
+    'Output too large for one message comes back to you in parts, which you pull one at a time:',
+    '- A part carries "part" and "parts" -- for example part 1 of 7. Everything before the last part is incomplete output.',
+    '- Ask for the next one with a call carrying only id and part, where id is the ORIGINAL call id:',
+    '```aida_call',
+    '{"id":"the-original-call-id","part":2}',
+    '```',
+    '- A part request must not carry a command. If you also need to run something, emit that as its own separate call.',
+    '- Do not answer from a partial result. Keep requesting until the part you receive is the last one, unless you already have what the task needs -- stopping early is allowed and nothing more is sent.',
+    '- Every part also carries outputPath, the file holding the complete output. Reading that file with PowerShell is often faster than pulling every part, and it stays on disk either way.',
   ].join('\n');
 }

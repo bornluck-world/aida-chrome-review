@@ -15,6 +15,9 @@ test('relay stays off by default but the browser launcher can opt in through the
     assert.equal(DEFAULTS.relay.enabled, false);
     assert.equal(DEFAULTS.webShellMode, 'off');
     assert.equal(DEFAULTS.visiblePowerShell, false);
+    // Well under every site's composer limit on purpose: a part too small costs
+    // one extra round trip, a part too large costs a refused message.
+    assert.equal(DEFAULTS.flowResultMaxChars, 8_000);
     assert.equal(DEFAULTS.flowScriptDirectory, join(REPOSITORY_ROOT, 'aida-temp-script'));
     assert.equal(loadConfig({ home, configFile: join(home, 'config.json') }).relay.enabled, false);
 

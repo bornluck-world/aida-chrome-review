@@ -33,6 +33,13 @@ const DEFAULTS = {
   visiblePowerShell: false,
   // Flow materializes each approved call here before executing the .ps1.
   flowScriptDirectory: join(REPOSITORY_ROOT, 'aida-temp-script'),
+  // Characters of output per aida_result message. A result is typed into a chat
+  // composer, which has its own limit that we cannot read and that refuses the
+  // whole message when exceeded — so anything longer is delivered in parts the
+  // model pulls one at a time. Well under every site's limit on purpose: the
+  // cost of a part too small is one extra round trip, the cost of one too large
+  // is a refused message.
+  flowResultMaxChars: 8_000,
   // Minutes after startup during which /pair will accept a code.
   pairingWindowMinutes: 10,
   defaultProvider: null,
@@ -110,6 +117,11 @@ function validate(config) {
   }
   if (typeof config.flowScriptDirectory !== 'string' || !config.flowScriptDirectory.trim()) {
     problems.push('flowScriptDirectory must be a non-empty path');
+  }
+  if (!Number.isInteger(config.flowResultMaxChars) || config.flowResultMaxChars < 500) {
+    problems.push(
+      `flowResultMaxChars must be a whole number of at least 500, got ${JSON.stringify(config.flowResultMaxChars)}`,
+    );
   }
 
   if (problems.length) {

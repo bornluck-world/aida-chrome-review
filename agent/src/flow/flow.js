@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { effectiveMode } from '../shell/policy.js';
 import { STATE as JOB_STATE } from '../shell/jobs.js';
+import { flowOutputPath, writeFlowOutput } from '../shell/scripts.js';
 import { log } from '../logger.js';
 import { flowSetupPrompt, aidaResultPrompt, parseAidaCall } from './protocol.js';
 
@@ -24,6 +25,9 @@ const DEFAULTS = {
   pollIntervalMs: 1_500,
   quietMs: 1_200,
   maxHistory: 100,
+  // Mirrors config.flowResultMaxChars; kept here so a flow created without one
+  // still splits rather than sending a message the composer will refuse.
+  resultMaxChars: 8_000,
 };
 
 const TERMINAL = new Set([FLOW_STATE.STOPPED, FLOW_STATE.FAILED]);
@@ -69,7 +73,11 @@ const wireIn = (result) => ({
 
 export function createFlow({ transport, jobs, config }) {
   const runs = new Map();
-  const limits = { ...DEFAULTS, ...(config.flow ?? {}) };
+  const limits = {
+    ...DEFAULTS,
+    ...(config.flowResultMaxChars ? { resultMaxChars: config.flowResultMaxChars } : {}),
+    ...(config.flow ?? {}),
+  };
 
   function snapshot(run) {
     const currentJob = run.currentJobId ? jobs.get(run.currentJobId) : null;
@@ -90,6 +98,9 @@ export function createFlow({ transport, jobs, config }) {
       awaitingWindowClose: Boolean(currentJob?.awaitingWindowClose),
       pendingResult: Boolean(run.pendingResult),
       pendingCall: Boolean(run.pendingCall),
+      pendingParts: run.pendingParts
+        ? { callId: run.pendingParts.callId, sent: run.pendingParts.sent, parts: run.pendingParts.parts.length }
+        : null,
       lastResult: run.lastResult,
       pauseReason: run.pauseReason,
       error: run.error,
@@ -268,6 +279,12 @@ export function createFlow({ transport, jobs, config }) {
       quietSince: null,
       /** Last poll shape actually logged, so unchanged ones stay out of the log. */
       wireLastPoll: null,
+      /**
+       * The parted result currently being pulled: `{ callId, parts, sent }`.
+       * Only ever one — a new command call supersedes it, because the model
+       * moving on is the clearest possible signal it is done paging.
+       */
+      pendingParts: null,
     };
     runs.set(run.id, run);
 
@@ -349,6 +366,31 @@ export function createFlow({ transport, jobs, config }) {
     record(run, { type: 'paused', reason: run.pauseReason, error: run.error });
   }
 
+  /**
+   * Put one message in the conversation and record where the transcript stood.
+   *
+   * Shared by the result path and the part path so both update `baseline` the
+   * same way — a part sent without moving the baseline would leave the loop
+   * re-reading the message that requested it.
+   */
+  async function submitToConversation(run, prompt) {
+    const submitted = await wire(
+      run,
+      'webchat.submit',
+      {
+        site: 'chatgpt',
+        tabId: run.tabId,
+        prompt,
+        conversationId: run.conversationId,
+        focus: true,
+      },
+      { timeoutMs: 60_000, instance: run.instance || undefined },
+    );
+    run.baseline = submitted.before ?? run.baseline;
+    run.conversationId ??= submitted.conversationId ?? null;
+    return submitted;
+  }
+
   async function deliverResult(run) {
     while (run.state === FLOW_STATE.PAUSED || run.state === FLOW_STATE.PAUSING) {
       if (TERMINAL.has(run.state)) return;
@@ -358,35 +400,180 @@ export function createFlow({ transport, jobs, config }) {
 
     transition(run, FLOW_STATE.SENDING_RESULT);
     const result = run.pendingResult;
-    let submitted;
+
+    // Split before sending, not after a refusal: a message the composer rejects
+    // is a silent failure everywhere except the check added for it, and sizing
+    // the payload up front is the cheaper half of the fix.
+    // A rejection is AIDA talking, not command output: a short diagnostic that
+    // must arrive whole. Parting one is both absurd and destructive — it would
+    // replace the chain the model is still pulling with a two-part error
+    // message, which is exactly what a mistyped part request used to do.
+    let parts = result.status === 'rejected'
+      ? [result]
+      : splitResult(result, limits.resultMaxChars);
+    // Only ever *set* a chain here, never clear one. Chains end at their own
+    // last part, at the next command, or at stop().
+    if (parts.length > 1) run.pendingParts = { callId: result.callId, parts, sent: 0 };
+
     try {
-      submitted = await wire(
-        run,
-        'webchat.submit',
-        {
-          site: 'chatgpt',
-          tabId: run.tabId,
-          prompt: aidaResultPrompt(result),
-          conversationId: run.conversationId,
-          focus: true,
-        },
-        { timeoutMs: 60_000, instance: run.instance || undefined },
-      );
+      await submitToConversation(run, aidaResultPrompt(parts[0]));
     } catch (err) {
       if (CONVERSATION_ERRORS.has(err?.code)) {
         pauseForConversation(run, err);
         return;
       }
-      throw err;
+      if (err?.code !== 'send_rejected') throw err;
+
+      // Refused anyway. The configured size is a guess at someone else's limit,
+      // so halve it and try once more before giving up on carrying any output
+      // at all — one retry, because a shrinking loop against an unknown ceiling
+      // is a lot of turns to spend discovering the same thing.
+      record(run, { type: 'send_rejected', callId: result.callId, chars: err.chars ?? null });
+      parts = result.status === 'rejected'
+        ? [result]
+        : splitResult(result, Math.max(500, Math.floor(limits.resultMaxChars / 2)));
+      if (parts.length > 1) run.pendingParts = { callId: result.callId, parts, sent: 0 };
+      try {
+        await submitToConversation(run, aidaResultPrompt(parts[0]));
+      } catch (retryErr) {
+        if (CONVERSATION_ERRORS.has(retryErr?.code)) {
+          pauseForConversation(run, retryErr);
+          return;
+        }
+        if (retryErr?.code !== 'send_rejected') throw retryErr;
+        return deliverUndeliverable(run, result, retryErr);
+      }
     }
     if (TERMINAL.has(run.state)) return;
-    run.baseline = submitted.before ?? run.baseline;
-    run.conversationId ??= submitted.conversationId ?? null;
+    if (run.pendingParts) run.pendingParts.sent = 1;
     run.pendingResult = null;
     run.lastResult = result;
     run.currentCall = null;
     run.currentJobId = null;
-    record(run, { type: 'result_sent', callId: result.callId, status: result.status });
+    record(run, {
+      type: 'result_sent',
+      callId: result.callId,
+      status: result.status,
+      ...(parts.length > 1 ? { part: 1, parts: parts.length } : {}),
+    });
+    if (run.state === FLOW_STATE.PAUSING || run.state === FLOW_STATE.PAUSED) {
+      transition(run, FLOW_STATE.PAUSED);
+    } else {
+      transition(run, FLOW_STATE.WAITING_CHATGPT);
+    }
+  }
+
+  /**
+   * Last resort when even a halved part is refused.
+   *
+   * Sends a result carrying **no output at all** — just the verdict, the size,
+   * and where the full text is on disk. That is the smallest honest message
+   * that still lets the model continue: it knows the command ran, whether it
+   * succeeded, and how to read the output itself.
+   *
+   * If even that is refused the run pauses rather than fails. The work is done
+   * and the output is on disk; a failed run would throw away a recoverable
+   * situation, and Resume retries the delivery once the user has cleared
+   * whatever the conversation is unhappy about.
+   */
+  async function deliverUndeliverable(run, result, err) {
+    run.pendingParts = null;
+    const notice = {
+      callId: result.callId,
+      status: result.status,
+      exitCode: result.exitCode ?? null,
+      error: 'output_undeliverable',
+      output: '',
+      outputChars: typeof result.output === 'string' ? result.output.length : 0,
+      ...(result.outputPath ? { outputPath: result.outputPath } : {}),
+      ...(result.scriptPath ? { scriptPath: result.scriptPath } : {}),
+    };
+    try {
+      await submitToConversation(run, aidaResultPrompt(notice));
+    } catch (noticeErr) {
+      if (CONVERSATION_ERRORS.has(noticeErr?.code)) {
+        pauseForConversation(run, noticeErr);
+        return;
+      }
+      run.pauseReason = 'result_undeliverable';
+      run.error = {
+        code: 'result_undeliverable',
+        message: `The conversation refused the result of "${result.callId}" (${err?.message ?? 'message rejected'}). The full output is on disk; Resume to try again.`,
+      };
+      transition(run, FLOW_STATE.PAUSED);
+      record(run, { type: 'paused', reason: run.pauseReason, error: run.error });
+      return;
+    }
+    if (TERMINAL.has(run.state)) return;
+    run.pendingResult = null;
+    run.lastResult = notice;
+    run.currentCall = null;
+    run.currentJobId = null;
+    record(run, { type: 'result_sent', callId: result.callId, status: notice.status, outputOmitted: true });
+    transition(run, run.state === FLOW_STATE.PAUSING ? FLOW_STATE.PAUSED : FLOW_STATE.WAITING_CHATGPT);
+  }
+
+  /**
+   * Answer a part request.
+   *
+   * Anything that cannot be served is answered rather than ignored. A model that
+   * asks for a part and hears nothing back waits forever, and "waits forever" is
+   * the failure this whole feature exists to remove — so an unknown id, a stale
+   * chain or an out-of-range index all come back as a rejected result the model
+   * can read and recover from.
+   */
+  async function sendPart(run, request) {
+    const pending = run.pendingParts;
+    const reject = (error, detail) => {
+      run.pendingResult = { callId: request.id, status: 'rejected', error, output: detail };
+      record(run, { type: 'part_rejected', callId: request.id, part: request.part, reason: error });
+      return deliverResult(run);
+    };
+
+    if (!pending || pending.callId !== request.id) {
+      return reject(
+        'unknown_part',
+        `No parted result is waiting for call "${request.id}". Parts are only available for the result immediately before this request.`,
+      );
+    }
+    if (request.part < 1 || request.part > pending.parts.length) {
+      return reject(
+        'unknown_part',
+        `Call "${request.id}" has ${pending.parts.length} parts; part ${request.part} does not exist.`,
+      );
+    }
+
+    const part = pending.parts[request.part - 1];
+    transition(run, FLOW_STATE.SENDING_RESULT);
+    try {
+      await submitToConversation(run, aidaResultPrompt(part));
+    } catch (err) {
+      if (CONVERSATION_ERRORS.has(err?.code)) {
+        pauseForConversation(run, err);
+        return;
+      }
+      if (err?.code !== 'send_rejected') throw err;
+      // A part sized to fit was still refused, so the configured size is wrong
+      // for this conversation and re-sending the same chain would loop. Say so
+      // once and point at the file, which does not go through the composer.
+      record(run, { type: 'send_rejected', callId: request.id, part: request.part });
+      run.pendingParts = null;
+      return reject(
+        'part_undeliverable',
+        `Part ${request.part} was refused by the conversation as too long. Read the full output from outputPath instead: ${part.outputPath ?? '(not saved)'}`,
+      );
+    }
+    if (TERMINAL.has(run.state)) return;
+    pending.sent = Math.max(pending.sent, request.part);
+    record(run, {
+      type: 'part_sent',
+      callId: request.id,
+      part: request.part,
+      parts: pending.parts.length,
+    });
+    // The chain is done once the last part is out. Holding the array after that
+    // would let a much later request re-send stale output as if it were fresh.
+    if (request.part >= pending.parts.length) run.pendingParts = null;
     if (run.state === FLOW_STATE.PAUSING || run.state === FLOW_STATE.PAUSED) {
       transition(run, FLOW_STATE.PAUSED);
     } else {
@@ -420,6 +607,9 @@ export function createFlow({ transport, jobs, config }) {
     // still null while the console sits at its close prompt, and reporting a
     // null code would turn every successful visible command into an "error".
     const exitCode = job.commandExitCode ?? job.exitCode;
+    const outputPath = output.length > limits.resultMaxChars
+      ? spillOutput(run, job, output)
+      : null;
     return {
       callId: run.currentCall.id,
       status: exitCode === 0 ? 'ok' : 'error',
@@ -428,7 +618,57 @@ export function createFlow({ transport, jobs, config }) {
       truncated: Boolean(job.truncated),
       killed: Boolean(job.killed),
       scriptPath: job.scriptCreated ? job.scriptPath : null,
+      ...(outputPath ? { outputPath } : {}),
     };
+  }
+
+  /**
+   * Keep the whole output on disk before any of it is handed back.
+   *
+   * The chat window is a lossy channel — a part chain can be abandoned, a run
+   * stopped, a message refused — and the job buffer dies with the agent. The
+   * file is the copy that survives all three, and it gives the model a faster
+   * route than pulling every part: read it with PowerShell instead.
+   *
+   * A failure to write is not a failure of the call. The command already ran;
+   * refusing to report its result because a log file could not be created would
+   * turn a working call into a broken one.
+   */
+  function spillOutput(run, job, output) {
+    if (!run.scriptDirectory || !output) return null;
+    try {
+      const path = flowOutputPath(run.scriptDirectory, run.currentCall.id, job.id);
+      writeFlowOutput(path, output);
+      return path;
+    } catch (err) {
+      log.warn('flow_output_spill_failed', { id: run.id, message: err?.message ?? String(err) });
+      return null;
+    }
+  }
+
+  /**
+   * Split a result whose output will not fit in one message.
+   *
+   * Returns the parts to send, newest-first delivery being the caller's job.
+   * Only `output` is sliced — every part carries the full status, exit code and
+   * paths, so a model that stops pulling early still knows what happened rather
+   * than holding a fragment with no verdict attached.
+   */
+  function splitResult(result, maxChars) {
+    const output = typeof result.output === 'string' ? result.output : '';
+    if (output.length <= maxChars) return [{ ...result, part: 1, parts: 1 }];
+
+    const chunks = [];
+    for (let at = 0; at < output.length; at += maxChars) {
+      chunks.push(output.slice(at, at + maxChars));
+    }
+    return chunks.map((chunk, index) => ({
+      ...result,
+      output: chunk,
+      part: index + 1,
+      parts: chunks.length,
+      outputChars: output.length,
+    }));
   }
 
   async function executeCall(run, call) {
@@ -443,6 +683,10 @@ export function createFlow({ transport, jobs, config }) {
       return deliverResult(run);
     }
     run.seenCallIds.add(call.id);
+    // The model issued a new command, so it is finished with the previous
+    // result's parts. Dropping them here is what stops a much later part request
+    // from re-sending stale output as if it belonged to the current call.
+    run.pendingParts = null;
     run.currentCall = call;
     transition(run, FLOW_STATE.CALL_DETECTED);
     record(run, { type: 'call', callId: call.id, command: call.command, purpose: call.purpose });
@@ -554,6 +798,14 @@ export function createFlow({ transport, jobs, config }) {
     }
     if (!call) {
       record(run, { type: 'assistant_message', chars: text.length });
+      return;
+    }
+    // A part request runs nothing and reuses the original id on purpose, so it
+    // must bypass executeCall entirely — the duplicate-id guard there would
+    // answer every request after the first with `duplicate_call_id`.
+    if (call.kind === 'part_request') {
+      record(run, { type: 'part_requested', callId: call.id, part: call.part });
+      await sendPart(run, call);
       return;
     }
     await executeCall(run, call);
@@ -754,6 +1006,7 @@ export function createFlow({ transport, jobs, config }) {
     if (run.currentJobId) jobs.kill(run.currentJobId);
     run.pendingResult = null;
     run.pendingCall = null;
+    run.pendingParts = null;
     run.currentCall = null;
     run.currentJobId = null;
     run.pauseReason = null;

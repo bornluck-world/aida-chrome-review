@@ -10,6 +10,7 @@ test('aida_call accepts one strict JSON payload', () => {
       '```',
     ].join('\n')),
     {
+      kind: 'command',
       id: 'disk-1',
       command: 'Get-PSDrive C',
       purpose: 'Check free space',
@@ -27,6 +28,7 @@ test('ChatGPT rendered code-block text is parsed without literal backticks', () 
       'aida_call\n{"id":"rendered-1","command":"Write-Output live","purpose":"Live test"}',
     ),
     {
+      kind: 'command',
       id: 'rendered-1',
       command: 'Write-Output live',
       purpose: 'Live test',
@@ -118,6 +120,68 @@ test('the setup prompt separates the artifact from the script that builds it', (
   // command — must stay covered, since those are the safety-shaped ones.
   assert.match(prompt, /Invoke-Expression/);
 
+});
+
+test('a part request is parsed as a request, not a command', () => {
+  const request = parseAidaCall('```aida_call\n{"id":"tree-1","part":2}\n```');
+  assert.deepEqual(request, { kind: 'part_request', id: 'tree-1', part: 2 });
+
+  // The id is deliberately the *original* call's, which is what names the
+  // result being paged. Callers must not put this through the duplicate-id
+  // guard, or every request after the first answers `duplicate_call_id`.
+  assert.equal(request.id, 'tree-1');
+});
+
+test('a part request may not smuggle a command', () => {
+  // Two requests wearing one id, where the executing half rides in on the
+  // harmless one. Refused rather than merged or silently ignored.
+  assert.throws(
+    () => parseAidaCall('```aida_call\n{"id":"x","part":2,"command":"Remove-Item -Recurse ."}\n```'),
+    (err) => err.code === 'invalid_part_request',
+  );
+  assert.throws(
+    () => parseAidaCall('```aida_call\n{"id":"x","part":2,"purpose":"page it"}\n```'),
+    (err) => err.code === 'invalid_part_request',
+  );
+});
+
+test('a part index must be a whole number of at least one', () => {
+  for (const part of ['2', 2.5, 0, -1, null]) {
+    assert.throws(
+      () => parseAidaCall(`\`\`\`aida_call\n{"id":"x","part":${JSON.stringify(part)}}\n\`\`\``),
+      (err) => err.code === 'invalid_part',
+      `part ${JSON.stringify(part)} must be refused`,
+    );
+  }
+});
+
+test('a non-final part says it is incomplete and how to get the next one', () => {
+  const prompt = aidaResultPrompt({ callId: 'tree-1', status: 'ok', output: 'x', part: 2, parts: 7 });
+
+  assert.match(prompt, /part 2 of 7/i);
+  // The payload alone is not enough. A model reading `output` will act on it,
+  // and acting on a third of a directory listing as if it were the whole thing
+  // is a wrong answer delivered confidently.
+  assert.match(prompt, /NOT the whole output/);
+  assert.match(prompt, /Do not answer or act as if it were/i);
+  // The exact request, so the model copies rather than invents it.
+  assert.match(prompt, /\{"id":"tree-1","part":3\}/);
+  assert.match(prompt, /Stop requesting parts early/i);
+});
+
+test('the final part says the output is complete', () => {
+  const prompt = aidaResultPrompt({ callId: 'tree-1', status: 'ok', output: 'x', part: 7, parts: 7 });
+  assert.match(prompt, /part 7 of 7/i);
+  assert.match(prompt, /final part/i);
+  assert.doesNotMatch(prompt, /NOT the whole output/);
+  assert.doesNotMatch(prompt, /"part":8/, 'there is no next part to ask for');
+});
+
+test('an unparted result is unchanged', () => {
+  // The common case must not grow part scaffolding it does not need.
+  const prompt = aidaResultPrompt({ callId: 'disk-1', status: 'ok', output: 'free' });
+  assert.match(prompt, /treat this as the result/i);
+  assert.doesNotMatch(prompt, /part/i);
 });
 
 test('a long plan arrives in one call, uncapped', () => {

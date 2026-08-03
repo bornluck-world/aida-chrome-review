@@ -617,7 +617,11 @@ test('the wire log records both directions and drops unchanged polls', async (t)
   flow.stop(run.id);
   captured.restore();
 
-  const wire = captured.lines.filter((l) => l.msg === 'flow_wire');
+  // Scoped to this run's id. An earlier test's loop can still be draining a
+  // poll when this one starts capturing, and counting its lines here would make
+  // the poll-suppression assertion fail for a reason that has nothing to do
+  // with suppression.
+  const wire = captured.lines.filter((l) => l.msg === 'flow_wire' && l.run === run.id);
 
   // Both halves of the setup submit, so a run that dies mid-handshake can be
   // told apart from one whose prompt never left.
@@ -645,4 +649,165 @@ test('the wire log records both directions and drops unchanged polls', async (t)
     assert.equal(line.prompt, undefined);
     assert.equal(line.text, undefined);
   }
+});
+
+/** Drive a run to the point where `text` has been consumed as an assistant reply. */
+function pollWith(text) {
+  return {
+    started: true,
+    generating: false,
+    text,
+    before: { count: 2, text },
+    conversationId: 'conversation-1',
+  };
+}
+
+const callBlock = (id, command = 'Get-ChildItem -Recurse') =>
+  ['```aida_call', `{"id":"${id}","command":"${command}","purpose":"test"}`, '```'].join('\n');
+
+const partRequest = (id, part) =>
+  ['```aida_call', `{"id":"${id}","part":${part}}`, '```'].join('\n');
+
+function partsFlow({ output, transport = fakeTransport(), maxChars = 100 } = {}) {
+  const jobs = controlledJobs();
+  jobs.output = () => output;
+  const flow = createFlow({
+    transport,
+    jobs,
+    config: {
+      shellMode: 'auto',
+      webShellMode: 'auto',
+      flow: { pollIntervalMs: 5, quietMs: 1, resultMaxChars: maxChars },
+    },
+  });
+  return { flow, jobs, transport };
+}
+
+const submits = (transport) =>
+  transport.calls.filter((c) => c.method === 'webchat.submit').map((c) => c.params.prompt);
+
+test('an oversized result is sent one part at a time, pulled by the model', async () => {
+  // 350 characters at 100 per part = 4 parts. The folder-tree case in miniature.
+  const output = 'T'.repeat(350);
+  const { flow, jobs, transport } = partsFlow({ output });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+
+  transport.polls.push(pollWith(callBlock('tree-1')), pollWith(callBlock('tree-1')));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  jobs.finish();
+
+  // Only part 1 goes out. The rest wait to be asked for — that is the whole
+  // point of pulling rather than pushing.
+  await waitFor(() => submits(transport).length === 2);
+  const first = submits(transport)[1];
+  assert.match(first, /part 1 of 4/i);
+  assert.match(first, /NOT the whole output/);
+  assert.equal(run.pendingParts.parts.length, 4);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(submits(transport).length, 2, 'nothing is pushed unasked');
+
+  // The model asks for part 2, then 3, then 4.
+  for (const part of [2, 3, 4]) {
+    transport.polls.push(pollWith(partRequest('tree-1', part)), pollWith(partRequest('tree-1', part)));
+    await waitFor(() => submits(transport).length === part + 1);
+    assert.match(submits(transport)[part], new RegExp(`part ${part} of 4`, 'i'));
+  }
+
+  // The last part closes the chain, so a later request cannot re-send it.
+  assert.match(submits(transport)[4], /final part/i);
+  assert.equal(run.pendingParts, null);
+
+  flow.stop(run.id);
+});
+
+test('a part request for a chain that is gone is answered, not ignored', async () => {
+  // Silence here is the failure the whole feature exists to remove: a model
+  // that asks and hears nothing waits forever.
+  const { flow, transport } = partsFlow({ output: 'small' });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+
+  transport.polls.push(pollWith(partRequest('never-ran', 2)), pollWith(partRequest('never-ran', 2)));
+  await waitFor(() => submits(transport).length === 2);
+
+  assert.match(submits(transport)[1], /"error":"unknown_part"/);
+  assert.match(submits(transport)[1], /No parted result is waiting/);
+  flow.stop(run.id);
+});
+
+test('a new command drops the parts of the previous result', async () => {
+  const { flow, jobs, transport } = partsFlow({ output: 'T'.repeat(350) });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+
+  transport.polls.push(pollWith(callBlock('tree-1')), pollWith(callBlock('tree-1')));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  jobs.finish();
+  await waitFor(() => run.pendingParts?.parts.length === 4);
+
+  // The model moved on. Holding the old chain would let a later part request
+  // re-send stale output as if it belonged to the new call.
+  transport.polls.push(pollWith(callBlock('other-1')), pollWith(callBlock('other-1')));
+  await waitFor(() => run.currentCall?.id === 'other-1');
+  assert.equal(run.pendingParts, null);
+
+  flow.stop(run.id);
+});
+
+test('a refused result is retried smaller, then sent without output — never hung', async () => {
+  const transport = fakeTransport();
+  const rejections = { count: 0 };
+  const inner = transport.call.bind(transport);
+  transport.call = async function call(method, params, options) {
+    if (method === 'webchat.submit' && params.prompt.includes('aida_result')) {
+      // Refuse the first two result messages, whatever size they are: the
+      // composer's real limit is not something we can read.
+      if (rejections.count++ < 2) {
+        this.calls.push({ method, params, options });
+        throw Object.assign(new Error('refused'), { code: 'send_rejected', chars: params.prompt.length });
+      }
+    }
+    return inner(method, params, options);
+  };
+
+  const { flow, jobs } = partsFlow({ output: 'T'.repeat(350), transport });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+  transport.polls.push(pollWith(callBlock('tree-1')), pollWith(callBlock('tree-1')));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  jobs.finish();
+
+  await waitFor(() => run.state === FLOW_STATE.WAITING_CHATGPT && run.lastResult);
+
+  // Attempt 1 at the configured size, attempt 2 at half, then the no-output
+  // notice. The run carries on rather than failing or hanging.
+  assert.equal(rejections.count, 3);
+  assert.notEqual(run.state, FLOW_STATE.FAILED);
+  const last = submits(transport).at(-1);
+  assert.match(last, /"error":"output_undeliverable"/);
+  assert.match(last, /"outputChars":350/);
+  assert.ok(run.history.some((e) => e.type === 'send_rejected'), 'the refusal is recorded');
+
+  flow.stop(run.id);
+});
+
+test('a stray part request does not destroy the chain being pulled', async () => {
+  // Rejection notices travel the same delivery path as results. Clearing the
+  // chain there would let one confused message throw away output the model is
+  // still legitimately paging through.
+  const { flow, jobs, transport } = partsFlow({ output: 'T'.repeat(350) });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+
+  transport.polls.push(pollWith(callBlock('tree-1')), pollWith(callBlock('tree-1')));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  jobs.finish();
+  await waitFor(() => run.pendingParts?.parts.length === 4);
+
+  // A typo'd id, mid-chain.
+  transport.polls.push(pollWith(partRequest('tree-l', 2)), pollWith(partRequest('tree-l', 2)));
+  await waitFor(() => submits(transport).some((p) => p.includes('unknown_part')));
+  assert.equal(run.pendingParts?.callId, 'tree-1', 'the real chain survives');
+
+  // And it still serves the part that was actually asked for.
+  transport.polls.push(pollWith(partRequest('tree-1', 2)), pollWith(partRequest('tree-1', 2)));
+  await waitFor(() => submits(transport).some((p) => /part 2 of 4/i.test(p)));
+
+  flow.stop(run.id);
 });
