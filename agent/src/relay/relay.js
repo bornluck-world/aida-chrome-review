@@ -322,17 +322,6 @@ export function createRelay({ bridge, config }) {
         // The turn was abandoned, so its prompt was never answered. Roll the
         // counter back and leave `pending` alone: resume re-asks the same peer
         // the same thing rather than passing a baton nobody earned.
-        //
-        // Recorded, because rolling back and then re-incrementing on resume
-        // leaves the turn counter reading exactly what it read before — so a
-        // stop/resume cycle looked like nothing had happened at all. The count
-        // is honest; what was missing was any sign of the abandoned attempt.
-        record(run, {
-          role: 'operator',
-          site: null,
-          text: `Turn ${run.turn} was stopped mid-answer. Resume re-asks ${run.baton} the same prompt.`,
-          turn: run.turn,
-        });
         run.turn = Math.max(0, run.turn - 1);
         run.stopping = false;
         run.state = RUN.PAUSED;
