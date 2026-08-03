@@ -72,7 +72,11 @@ test('the setup prompt tells the model where its command actually runs', () => {
   // Each of these changes what the model may safely emit. The command becomes a
   // .ps1 run with -File and -NonInteractive, so one-liner chaining is
   // unnecessary and anything waiting on input can never return.
-  assert.match(prompt, /-File/);
+  // "as a script file", not "-File": the runner invokes the file behind a UTF-8
+  // preamble, because -File leaves output on the ANSI code page. What the model
+  // needs to know is unchanged — it is a file, not an inline one-liner.
+  assert.match(prompt, /script file/i);
+  assert.doesNotMatch(prompt, /-File/, 'the prompt must not name a flag that is not used');
   assert.match(prompt, /[Mm]ulti-line/);
   assert.match(prompt, /-NonInteractive/);
   assert.match(prompt, /Read-Host/);

@@ -150,10 +150,15 @@ export function aidaResultPrompt(result) {
  *
  * Takes the script directory so the model is told where its command actually
  * ends up. That is not decoration: the command is written to a `.ps1` and run
- * with `-File`, which changes what is safe to write — a multi-line script is
- * fine, and anything expecting an interactive prompt is not, because the host
- * runs `-NonInteractive`. Without being told, models emit one-liners chained
- * with `;` and occasionally wait for input that can never arrive.
+ * as a script file, which changes what is safe to write — a multi-line script
+ * is fine, and anything expecting an interactive prompt is not, because the
+ * host runs `-NonInteractive`. Without being told, models emit one-liners
+ * chained with `;` and occasionally wait for input that can never arrive.
+ *
+ * "As a script file" rather than "with -File": the runner invokes the file
+ * behind a UTF-8 preamble, because `-File` leaves output on the ANSI code page
+ * and mangles anything non-ASCII. Nothing the model needs to know changes, and
+ * the wording no longer claims a flag that is not used.
  *
  * It also asks for one call per step on long work. Left alone a model will
  * happily emit a single script for the entire task, which is the worst shape
@@ -193,7 +198,7 @@ export function flowSetupPrompt({ scriptDirectory } = {}) {
     'If PowerShell is not needed, answer normally and do not emit an aida_call block.',
     '',
     `Each approved command is saved as its own .ps1 file under ${where} and executed with`,
-    `PowerShell -File, using ${where} as the working directory. So:`,
+    `PowerShell as a script file, using ${where} as the working directory. So:`,
     '- Multi-line scripts are fine. Use real newlines in the command string rather than chaining with ";".',
     '- The script runs -NonInteractive: never use Read-Host, pause, or anything that waits for input.',
     `- ${where} is your workspace. Anything the script creates with a relative path -- output files, downloads, a scratch folder -- is written there. Keep work there unless the user names another location, and use an absolute path when they do.`,

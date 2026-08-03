@@ -688,11 +688,32 @@ Set it to `false` for the original hidden runner. Flow also exposes this as a
 per-run checkbox.
 
 Every approved Flow call is saved as a uniquely named `.ps1` under
-`./aida-temp-script` before it runs. PowerShell executes that file with
-`-File`, and the Flow panel and `aida_result` show its path. Scripts are kept
-for inspection and the directory is gitignored. Change `flowScriptDirectory`
-to use another location; relative paths resolve from the repository root.
-Denied calls never create a file.
+`./aida-temp-script` before it runs, and the Flow panel and `aida_result` show
+its path. Scripts are kept for inspection and the directory is gitignored.
+Change `flowScriptDirectory` to use another location; relative paths resolve
+from the repository root. Denied calls never create a file.
+
+**Output is UTF-8.** .NET defaults `Console.OutputEncoding` to the machine's
+ANSI code page whenever stdout is redirected — which it always is here — so
+PowerShell was encoding its output for a console nobody was looking at.
+Measured: `中文字 · café · 🚀` came back as `??? � caf� � ??`. Note the two
+halves of that: `café` was mangled bytes, recoverable in principle, but `中文字`
+came back as literal `?` because the encoder replaced what it could not
+represent. The characters were destroyed before Node saw them, which is why the
+fix has to run *inside* the shell rather than in how AIDA decodes.
+
+Each invocation is now prefixed with a preamble setting `[Console]::OutputEncoding`
+and `$OutputEncoding` to UTF-8; the second is what makes native commands
+(`cmd`, `git`) round-trip too. The script file itself is untouched — a preamble
+inside it would break any script starting with `param()` or `#Requires`, which
+must be a file's first statement — so the file is **invoked** rather than passed
+to `-File`. That invocation propagates `$LASTEXITCODE`, without which an
+explicit `exit 7` arrives as 1.
+
+One deliberate difference from `-File`: a script whose last statement is a
+*native* command that failed now reports that command's exit code, where
+`-File` reported 0. Flow derives ok/error from the exit code, and a step whose
+last command failed is not a step that succeeded.
 
 **That directory is also the working directory**, so a relative path in a
 model-authored command writes there rather than into the repository root

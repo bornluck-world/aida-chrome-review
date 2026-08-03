@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { StringDecoder } from 'node:string_decoder';
 import {
   existsSync,
   mkdtempSync,
@@ -24,6 +25,51 @@ import { join } from 'node:path';
 const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_OUTPUT = 256 * 1024;
 
+/**
+ * Make the child emit UTF-8.
+ *
+ * .NET defaults `Console.OutputEncoding` to the machine's ANSI/OEM code page
+ * when stdout is **redirected**, which is always the case here — so PowerShell
+ * encodes its output for a console nobody is looking at. Measured on both hosts
+ * before this existed: `中文字 · café · 🚀` came back as `??? � caf� � ??`.
+ *
+ * Note the two failure modes are not the same. `café` survived as mangled bytes
+ * and could in principle be re-decoded; `中文字` came back as literal `?` — the
+ * encoder replaced what it could not represent, destroying the characters
+ * before Node ever saw them. That is why this has to be fixed *in the child*
+ * and cannot be patched by decoding differently on our side.
+ *
+ * `$OutputEncoding` is the separate setting governing what PowerShell sends
+ * *to* native commands, and it is what makes `cmd /c echo …` round-trip too.
+ *
+ * Wrapped in try/catch because assigning `[Console]::OutputEncoding` can throw
+ * when there is no console handle at all, and a shell that cannot set its
+ * encoding must still run the command.
+ */
+const UTF8_PREAMBLE =
+  'try { $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch { }';
+
+/** Single-quoted PowerShell literal — the only safe way to embed a path. */
+const psPath = (value) => `'${String(value).replaceAll("'", "''")}'`;
+
+/**
+ * Run a materialized script with the encoding preamble in front of it.
+ *
+ * `-File` cannot be used once a preamble is needed, and the preamble cannot go
+ * *inside* the script: `param()`, `#Requires` and `[CmdletBinding()]` must be
+ * the first statement in a file, so prepending would break any script that uses
+ * them — and the file is meant to be exactly what the user approved.
+ *
+ * `exit $LASTEXITCODE` restores what `-File` does for a script that calls
+ * `exit N`; without it an explicit exit code is flattened to 1. The one place
+ * this differs from `-File` is a script whose last statement is a *native*
+ * command that failed: `-File` reports 0 and this reports the native code.
+ * That is the more useful answer — Flow derives ok/error from the exit code,
+ * and a step whose last command failed is not a step that succeeded.
+ */
+const scriptInvocation = (scriptPath) =>
+  `${UTF8_PREAMBLE}\n& ${psPath(scriptPath)}\nexit $LASTEXITCODE`;
+
 export function runCommand({
   bin,
   command,
@@ -42,8 +88,8 @@ export function runCommand({
   const started = Date.now();
 
   const args = scriptPath
-    ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath]
-    : ['-NoProfile', '-NonInteractive', '-Command', command];
+    ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', scriptInvocation(scriptPath)]
+    : ['-NoProfile', '-NonInteractive', '-Command', `${UTF8_PREAMBLE}\n${command}`];
   const child = spawn(bin, args, {
     cwd,
     env,
@@ -63,6 +109,13 @@ export function runCommand({
   }, timeoutMs);
   timer.unref?.();
 
+  // One decoder per stream, not a per-chunk `toString`. A pipe splits wherever
+  // it likes, so a multi-byte character can straddle two chunks — decoding each
+  // in isolation turns exactly those characters into U+FFFD, at random, only on
+  // output large enough to be chunked. The decoder holds the partial sequence
+  // until the rest of it arrives.
+  const decoders = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') };
+
   const onChunk = (streamName) => (chunk) => {
     if (truncated) return;
     const remaining = maxOutputBytes - bytes;
@@ -77,7 +130,8 @@ export function runCommand({
     }
     const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
     bytes += slice.length;
-    emitter.emit('event', { type: streamName, text: slice.toString('utf8') });
+    const text = decoders[streamName].write(slice);
+    if (text) emitter.emit('event', { type: streamName, text });
   };
 
   child.stdout.on('data', onChunk('stdout'));
@@ -158,6 +212,11 @@ function runVisibleCommand({
   let commandFinished = false;
   let commandExitCode = null;
 
+  // Same reason as the piped runner: the file is read at a byte offset that
+  // lands wherever the writer happened to flush, so a multi-byte character can
+  // straddle two reads.
+  const decoder = new StringDecoder('utf8');
+
   const emitChunk = (chunk, streamName = 'stdout') => {
     if (!chunk.length || truncated) return;
     const remaining = maxOutputBytes - bytes;
@@ -167,7 +226,8 @@ function runVisibleCommand({
     }
     const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
     bytes += slice.length;
-    emitter.emit('event', { type: streamName, text: slice.toString('utf8') });
+    const text = decoder.write(slice);
+    if (text) emitter.emit('event', { type: streamName, text });
     if (slice.length < chunk.length) truncateAndKill();
   };
 
@@ -285,11 +345,16 @@ export function createVisiblePowerShellScripts({
   resultPath,
   scriptPath = null,
 }) {
+  // The inner process needs the same UTF-8 preamble as the hidden runner, for
+  // the same reason: its stdout is a pipe into the host below, so .NET picks
+  // the ANSI code page and mangles anything non-ASCII before the host can write
+  // it to the output file.
   const userArgs = scriptPath
-    ? `@('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ${psLiteral(scriptPath)})`
-    : `@('-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', ${psLiteral(encodedPowerShell(command))})`;
+    ? `@('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', ${psLiteral(encodedPowerShell(scriptInvocation(scriptPath)))})`
+    : `@('-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', ${psLiteral(encodedPowerShell(`${UTF8_PREAMBLE}\n${command}`))})`;
   const visibleScript = `
 $ErrorActionPreference = 'Continue'
+${UTF8_PREAMBLE}
 $utf8 = [Text.UTF8Encoding]::new($false)
 $outputPath = ${psLiteral(outputPath)}
 $resultPath = ${psLiteral(resultPath)}
