@@ -39,6 +39,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D48](#d48) | Resume steers the bound tab back; the conversation id must match exactly | 2026-08-01 |
 | [D49](#d49) | Setup is automatic: sites install-granted, a known origin re-pairs | 2026-08-01 |
 | [D50](#d50) | Flow logs both halves of the wire, minus the conversation text | 2026-08-01 |
+| [D51](#d51) | Oversized results are pulled in parts; a refused send is caught | 2026-08-03 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -1061,3 +1062,59 @@ everything else within a minute, which would have made the feature
 self-defeating. Transitions survive: the reply starting, growing, stopping. A
 poll that *fails* is always logged, because that is the entire story when a run
 goes silent.
+
+## D51
+### Oversized results are pulled in parts; a refused send is caught
+
+**Chosen:** output over `flowResultMaxChars` (8,000) is split; AIDA sends part 1
+and the model **requests** each next part with `{"id":"<original>","part":n}`.
+`pageSubmit` confirms a send actually landed instead of trusting the click.
+
+**The bug underneath.** Removing the inbound caps ([D49](#d49) era) left the
+outbound direction exposed: a result is typed into a chat composer, which has a
+limit we cannot read. A site refuses an over-long message by leaving it in the
+composer — and `pageSubmit` returned `ok` on the click, so the turn counted as
+sent. Flow has no turn timeout, so the run polled for a reply that would never
+arrive, forever. Silent, and reachable with one `Get-ChildItem -Recurse`.
+
+**Pull, not push.** AIDA could have sent all parts in sequence. Pulling is
+better for a reason that only shows up at scale: 500 KB of directory tree is
+~60 parts, and pushing spends a model turn on every one whether or not it is
+needed. Pulling lets the model stop the moment it has enough, and stopping early
+is free — it simply does not ask again.
+
+**A part request executes nothing**, and `part` together with `command` is
+refused rather than merged. Merging would let two requests share one id with the
+executing half riding in on the harmless one. It also reuses the *original*
+call's id deliberately — that is what names the result being paged — so it must
+bypass the duplicate-id guard, which would otherwise answer every request after
+the first with `duplicate_call_id`.
+
+**The full output is written to disk first.** The chat window is a lossy
+channel: a chain can be abandoned, a run stopped, a message refused. Every part
+carries `outputPath`, and reading that file is usually faster than pulling every
+part. A failure to write it is not a failure of the call — the command already
+ran, and refusing to report its result because a log file could not be created
+would turn a working call into a broken one.
+
+**Two signals to confirm a send**, not one: the composer no longer holding the
+prompt, or the transcript having changed. Failure is declared only when *both*
+are absent, so a site that someday stops clearing its composer cannot turn every
+successful turn into a false failure. This was the one risk that could not be
+settled from unit tests, and requiring both is what removed the need to settle
+it by sending a live message.
+
+**Rejections are never parted.** They travel the same delivery path as results,
+and that path sets the chain — so a mistyped part request produced a two-part
+error message that *replaced* the chain the model was still pulling. A rejection
+is AIDA talking, not command output. Found by a test written for the opposite
+reason.
+
+**Recovery ladder, never a failure:** retry at half size, then send the verdict
+with no output attached, then pause with `result_undeliverable`. The command has
+already run and its output is on disk, so failing the run would throw away a
+recoverable situation.
+
+**Consequence:** `flowResultMaxChars` is a guess at someone else's limit. Set
+low on purpose — a part too small costs one extra round trip, a part too large
+costs a refused message and the recovery ladder.

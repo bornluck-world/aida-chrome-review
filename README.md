@@ -469,6 +469,33 @@ it was never asked to remove. Constraints that really are about the command
 is ordinary work, so neither the old 64,000-character cap nor the 1 MB request
 body limit remains — refusing that case made AIDA the obstacle.
 
+**Output too large for one message comes back in parts, pulled one at a time**
+([D51](SUMMARIZE.md#d51)). A result travels the other way — AIDA types it into
+ChatGPT's composer, which has its own limit. Anything over
+`flowResultMaxChars` (default 8,000) is split; AIDA sends **part 1 only**, and
+ChatGPT asks for each next one:
+
+````text
+```aida_call
+{"id":"tree-1","part":2}
+```
+````
+
+`id` is the original call's id. A part request carries no `command` — it
+executes nothing, and one that tries to smuggle a command is refused rather than
+merged. Every part carries `outputPath`, the file holding the **complete**
+output, so the model can read it with PowerShell instead of pulling every part,
+and nothing is lost if the chain is abandoned. Stopping early is allowed: the
+model just stops asking.
+
+**A refused send is no longer a silent hang.** `pageSubmit` used to report
+success the moment it clicked send, so a message the site rejected as too long
+left Flow polling for a reply that would never come — forever, since Flow has no
+turn timeout. It now confirms the send landed (composer cleared, or the
+transcript changed), clears the leftover text, and reports `send_rejected`. Flow
+retries at half the part size, then sends the verdict with no output attached,
+then pauses with `result_undeliverable`. The run never fails and never hangs.
+
 The only ceiling left is **the model's own per-reply length**: the whole payload
 has to arrive inside one assistant message to parse at all, and a reply cut off
 mid-JSON surfaces as `invalid_call_json`, which reads like a formatting mistake

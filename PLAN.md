@@ -281,6 +281,22 @@ a size one. The prompt therefore says to write in one call whenever it fits and
 gives create-then-append as the fallback — told only to split, a model splits
 everything and the removed cap buys nothing.
 
+**The reverse direction has a limit we cannot read.** A result is typed into a
+chat composer, and the site refuses an over-long message by leaving it there.
+So output over `flowResultMaxChars` (default 8,000) is **delivered in parts the
+model pulls** ([D51](SUMMARIZE.md#d51)): AIDA sends part 1, ChatGPT asks for the
+next with `{"id":"<original>","part":2}`, and so on. A part request carries no
+`command` and executes nothing. The complete output is written to
+`outputPath` in the script directory before any of it is sent, so a chain that
+is abandoned loses nothing.
+
+`pageSubmit` now confirms a send landed rather than trusting the click — two
+independent signals, composer-cleared or transcript-changed, so a site that
+stops clearing its composer cannot turn every good turn into a false failure.
+A refusal clears the composer and surfaces as `send_rejected`; Flow retries at
+half size, then sends the verdict without output, then pauses. It never fails
+and never hangs.
+
 **The cost, accepted deliberately:** `express.json` runs ahead of the auth
 middleware, so any local process can now make the agent buffer an arbitrarily
 large body — a memory-exhaustion foot-gun on the loopback port. Tolerated
@@ -1137,6 +1153,8 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | A spawned PowerShell window reports `The term 'X' is not recognized` | `Start-Process -ArgumentList` flattens its array into one command line and **strips embedded double quotes**, so `-Command '... = "X Y"'` reaches the child unquoted. Hand it `-EncodedCommand` (base64 UTF-16LE) instead - verbatim, no re-parsing. Note it is *non-terminating*, so later lines still run and a health check still passes: only the window shows it. | `cdp/start-aida.ps1` |
 | Clicking the extension icon does nothing at all | No popup is declared, `openPanelOnActionClick` was `false`, and there is no `action.onClicked` listener - so the icon has no behaviour to fall back on. The worker now asserts the panel behaviour on every start; the preference is persistent, so setting it only on install leaves existing profiles stuck. | `extension/background.js` |
 | The side panel scrolls sideways and nothing visible is too wide | A **tooltip's absolutely-positioned `::after` still counts toward its ancestors' `scrollWidth`**. balloon.css sets `white-space: nowrap`, so a one-sentence `aria-label` became a 177px line and widened the document while being invisible. Measured: `relayPing` 37px wide, `scrollWidth` 177. Cap the bubble (`white-space: normal; max-width`) rather than only hiding the overflow, or it is merely clipped instead. | `extension/ui.css` |
+| A Flow run goes quiet after a large result and never advances again | The site **refused the message for being too long** and left it in the composer. `pageSubmit` returned `ok` on the click, so the turn counted as sent — and Flow has no turn timeout, so it polls forever. Now caught as `send_rejected` ([D51](SUMMARIZE.md#d51)). | `extension/lib/sites/index.js` |
+| A mistyped part request destroys the chain being pulled | The rejection notice went out through the same delivery path as a result, and that path *set* `pendingParts` — so a two-part error message replaced the real chain. Rejections are AIDA talking, not command output, and are never parted ([D51](SUMMARIZE.md#d51)). | `agent/src/flow/flow.js` |
 | Resume works or refuses depending on which tab you were looking at | `webchat.bind` reads `chrome.tabs.query({ active: true })`, so before [D48](SUMMARIZE.md#d48) a resume was gated on the foreground tab at the instant of the click rather than on the run's own binding. Pass `tabId`/`conversationId` and it steers instead of asking. | `extension/lib/webchat.js` |
 | Flow refuses a tab that is plainly showing a ChatGPT conversation | The conversation is inside a **project or custom GPT**, so the URL is `/g/g-p-<project>-<slug>/c/<uuid>` and a pattern anchored on `/c/` right after the host matches nothing. Same id, one extra segment ([D47](SUMMARIZE.md#d47)). | `extension/lib/sites/index.js` |
 | A checkbox and its own label sit at opposite ends of a row | The base stylesheet's `input { width: 100% }` applies to checkboxes too: the glyph still draws at 13px but its **box is the full column**, so the text beside it starts 250px away. Nothing in the flex rules is wrong and nothing looks stretched, which is why it reads as a gap problem. Reset `width: auto` on the box ([D46](SUMMARIZE.md#d46)). | `extension/sidepanel/panel.css` |
