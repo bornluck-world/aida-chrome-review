@@ -260,3 +260,38 @@ test('the relay endpoint requires a token even when enabled', async (t) => {
   });
   assert.equal(res.status, 401);
 });
+
+test('a stopped turn leaves a trace, since the counter comes back to where it was', async () => {
+  // A peer that keeps generating, so Stop reliably lands *mid-turn*. Landing
+  // between turns is a different path entirely: there is nothing in flight to
+  // abandon, so nothing is rolled back and nothing is recorded.
+  const neverSettles = {
+    call(method, params) {
+      if (method === 'webchat.submit') return Promise.resolve({ site: params.site, before: 0 });
+      if (method === 'webchat.stop') return Promise.resolve({ stopped: true });
+      return Promise.resolve({ generating: true, started: true, text: 'thinking…' });
+    },
+  };
+  const relay = createRelay({ bridge: neverSettles, config: {} });
+  const run = relay.start({ peers: ['a', 'b'], goal: 'x', limits: { ...FAST, maxTurns: 20 } });
+  await new Promise((r) => setTimeout(r, 40));
+
+  const before = relay.snapshot(relay.get(run.id)).turn;
+  await relay.stop(run.id);
+  const stopped = relay.snapshot(relay.get(run.id));
+
+  // Rolled back so resume re-asks the same peer the same prompt (D20). The
+  // consequence is that resume puts the number straight back, so across a
+  // stop/resume cycle the count never moves — which read as "nothing
+  // happened". The transcript is what shows the abandoned attempt.
+  assert.equal(stopped.turn, before - 1);
+  const note = stopped.transcript.at(-1);
+  assert.equal(note.role, 'operator');
+  assert.match(note.text, /stopped mid-answer/i);
+  assert.match(note.text, /re-asks/i);
+
+  assert.equal(relay.resume(run.id), true);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(relay.snapshot(relay.get(run.id)).turn, before, 'back to the same turn, as designed');
+  relay.stop(run.id);
+});
