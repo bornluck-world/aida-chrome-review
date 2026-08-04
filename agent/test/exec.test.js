@@ -162,6 +162,26 @@ test('timeout kills a command that overruns', noShell, async (t) => {
   const { body } = await exec(agent, 'Start-Sleep -Seconds 60');
   const done = await waitFor(agent, body.id, (j) => j.state === 'done', 20_000);
   assert.equal(done.killed, true);
+
+  // `killed` alone cannot say why. It is equally true when the user stops the
+  // job and when the output cap is hit, so a caller reporting to a model has to
+  // be able to tell a time limit from a fault in the script — those call for
+  // opposite next moves.
+  assert.equal(done.timedOut, true, 'the timeout must be distinguishable from any other kill');
+  assert.equal(done.timeoutMs, 800);
+});
+
+test('a job stopped by the user is not reported as a timeout', noShell, async (t) => {
+  const agent = await startTestAgent({ shellMode: 'allowlist', allowlist: ['Start-Sleep'] }, { powershell: ps });
+  t.after(() => agent.close());
+
+  const { body } = await exec(agent, 'Start-Sleep -Seconds 60');
+  await new Promise((r) => setTimeout(r, 400));
+  await agent.fetch(`/exec/${body.id}/kill`, { method: 'POST', headers: auth(agent) });
+
+  const done = await waitFor(agent, body.id, (j) => j.state === 'done', 15_000);
+  assert.equal(done.killed, true);
+  assert.equal(done.timedOut, false, 'a deliberate stop is not the clock running out');
 });
 
 test('every decision and outcome reaches the audit log', noShell, async (t) => {

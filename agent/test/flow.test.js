@@ -1046,3 +1046,32 @@ test('a failed submit parks at once — a send is never retried behind the user'
 
   flow.stop(run.id);
 });
+
+test('a command stopped at the time limit is reported as a timeout, not a failure', async () => {
+  // End to end from the job to the message: the model must be told the clock
+  // ran out, or it debugs a script that was never wrong.
+  const { flow, jobs, transport } = partsFlow({ output: 'Restoring packages...', maxChars: 8000 });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+
+  transport.polls.push(pollWith(callBlock('build-1')), pollWith(callBlock('build-1')));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+
+  const job = jobs.created.length && jobs.get('job-1');
+  job.timedOut = true;
+  job.timeoutMs = 300_000;
+  job.commandExitCode = 1;
+  jobs.finish();
+
+  await waitFor(() => submits(transport).length === 2);
+  const sent = submits(transport)[1];
+  assert.match(sent, /"error":"timeout"/, 'the payload names it');
+  assert.match(sent, /"timeoutMs":300000/);
+  assert.match(sent, /did NOT finish/, 'and so does the prose');
+  assert.match(sent, /Do not re-send the same command/);
+
+  // The panel reads this row rather than the exit code, for the same reason.
+  const finished = run.history.find((entry) => entry.type === 'job_finished');
+  assert.equal(finished.timedOut, true);
+
+  flow.stop(run.id);
+});

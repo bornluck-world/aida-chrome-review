@@ -392,7 +392,10 @@ export function createFlow({ transport, jobs, config }) {
         {
           site: 'chatgpt',
           tabId: run.tabId,
-          prompt: flowSetupPrompt({ scriptDirectory: run.scriptDirectory }),
+          prompt: flowSetupPrompt({
+            scriptDirectory: run.scriptDirectory,
+            commandTimeoutMs: config.commandTimeoutMs,
+          }),
           conversationId: run.conversationId,
           focus: true,
         },
@@ -722,6 +725,12 @@ export function createFlow({ transport, jobs, config }) {
       output,
       truncated: Boolean(job.truncated),
       killed: Boolean(job.killed),
+      // Named, because otherwise it arrives as a non-zero exit with partial
+      // output — which is what a *broken script* looks like. The model then
+      // rewrites a command that was never wrong and hits the same wall again.
+      // `killed` cannot carry this: it is equally true for a user stop and for
+      // the output cap.
+      ...(job.timedOut ? { error: 'timeout', timeoutMs: job.timeoutMs ?? null } : {}),
       scriptPath: job.scriptCreated ? job.scriptPath : null,
       ...(outputPath ? { outputPath } : {}),
     };
@@ -881,6 +890,7 @@ export function createFlow({ transport, jobs, config }) {
       callId: call.id,
       exitCode: job.commandExitCode ?? job.exitCode,
       killed: job.killed,
+      timedOut: Boolean(job.timedOut),
       windowOpen: Boolean(job.awaitingWindowClose),
     });
     if (run.state === FLOW_STATE.PAUSING || run.state === FLOW_STATE.PAUSED) {

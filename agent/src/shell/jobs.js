@@ -49,6 +49,8 @@ export function createJobs({ config, policy, audit, powershell }) {
       signal: job.signal,
       truncated: job.truncated,
       killed: job.killed,
+      timedOut: job.timedOut,
+      timeoutMs: job.timeoutMs,
       ms: job.ms,
       createdAt: job.createdAt,
       approvalPaused: job.approvalPaused,
@@ -92,6 +94,8 @@ export function createJobs({ config, policy, audit, powershell }) {
       signal: null,
       truncated: false,
       killed: false,
+      timedOut: false,
+      timeoutMs: null,
       ms: null,
       createdAt: Date.now(),
       finishedAt: null,
@@ -209,6 +213,15 @@ export function createJobs({ config, policy, audit, powershell }) {
 
     job.handle.emitter.on('event', (event) => {
       if (event.type === 'truncated') job.truncated = true;
+      // The runner announces the timeout and *then* kills the tree, so this is
+      // set before the exit it causes. Without it the kill is indistinguishable
+      // from any other non-zero exit: `killed` is also true when the user
+      // stopped the job or the output cap was hit, and a caller reporting to a
+      // model has to say which one happened or the model debugs the wrong thing.
+      if (event.type === 'timeout') {
+        job.timedOut = true;
+        job.timeoutMs = event.ms;
+      }
       if (event.type === 'awaiting_close') {
         job.awaitingWindowClose = true;
         job.commandExitCode = event.exitCode;

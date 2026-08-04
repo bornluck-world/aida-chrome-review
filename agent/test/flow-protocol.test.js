@@ -223,3 +223,45 @@ test('the setup prompt falls back to the documented default directory', () => {
   assert.match(flowSetupPrompt(), /\.\/aida-temp-script/);
   assert.match(flowSetupPrompt({}), /\.\/aida-temp-script/);
 });
+
+test('a timeout is spelled out, not left as a non-zero exit code', () => {
+  // On the wire a timeout is an error status with partial output — exactly
+  // what a broken script looks like. Left to the payload, a model reads it as a
+  // bug, "fixes" a command that was never wrong, and spends the whole limit
+  // again reaching the same place.
+  const prompt = aidaResultPrompt({
+    callId: 'build-1',
+    status: 'error',
+    exitCode: 1,
+    error: 'timeout',
+    timeoutMs: 300_000,
+    output: 'Restoring packages...',
+  });
+
+  assert.match(prompt, /did NOT finish/);
+  assert.match(prompt, /300 seconds/);
+  assert.match(prompt, /Do not re-send the same command/);
+  assert.match(prompt, /split the work into steps/i);
+
+  // Before "continue the task", which is the wrong first instruction to read
+  // when the command never completed.
+  assert.ok(
+    prompt.indexOf('did NOT finish') < prompt.indexOf('Continue the task'),
+    'the notice must come before the generic tail',
+  );
+});
+
+test('an ordinary result says nothing about timeouts', () => {
+  const prompt = aidaResultPrompt({ callId: 'ok-1', status: 'ok', exitCode: 0, output: 'done' });
+  assert.doesNotMatch(prompt, /did NOT finish/);
+  assert.match(prompt, /Continue the task/);
+});
+
+test('the setup prompt names the limit a command is stopped at', () => {
+  // The model cannot see config.json, so a ceiling it is never told about is
+  // one it can only discover by hitting it.
+  const prompt = flowSetupPrompt({ scriptDirectory: 'C:\work', commandTimeoutMs: 300_000 });
+  assert.match(prompt, /stopped after 300 seconds/);
+  assert.match(prompt, /"error":"timeout"/);
+  assert.match(prompt, /ceiling, not a target/);
+});

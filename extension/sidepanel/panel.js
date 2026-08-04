@@ -967,8 +967,12 @@ function flowHistoryLabel(entry) {
           ? `PowerShell started · ${entry.scriptPath}`
           : 'PowerShell script failed to save';
     case 'job_finished':
-      return `PowerShell exited ${entry.exitCode ?? 'without a code'}${
-        entry.windowOpen ? ' · window left open' : ''}`;
+      // A timeout is a non-zero exit like any other on the wire, and reading it
+      // as "the script failed" sends you debugging the wrong thing.
+      return entry.timedOut
+        ? 'PowerShell stopped at the time limit'
+        : `PowerShell exited ${entry.exitCode ?? 'without a code'}${
+          entry.windowOpen ? ' · window left open' : ''}`;
     case 'result_sent': return `Result returned to ChatGPT (${entry.status})`;
     case 'assistant_message': return 'ChatGPT replied without a PowerShell call';
     case 'protocol_error': return `Protocol rejected: ${entry.code}`;

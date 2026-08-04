@@ -125,6 +125,22 @@ export function aidaResultPrompt(result) {
   const part = Number.isInteger(result?.part) ? result.part : 1;
   const final = part >= parts;
 
+  // A timeout has to be spelled out, not left to the payload.
+  //
+  // On the wire it is a non-zero exit code with partial output, which is
+  // exactly what a broken script looks like — so a model reads it as a bug,
+  // "fixes" a command that was never wrong, and hits the same wall again. The
+  // setup prompt says this too, but that message is far up a long conversation
+  // by the time it matters; this one arrives attached to the event.
+  const timedOut = result?.error === 'timeout';
+  const seconds = Number.isInteger(result?.timeoutMs) ? Math.round(result.timeoutMs / 1000) : null;
+  const notice = timedOut
+    ? [
+      `The command did NOT finish. AIDA stopped it after ${seconds ? `${seconds} seconds` : 'the time limit'}, and the output above is only what it had produced by then.`,
+      'This is a time limit, not necessarily a fault in the script. Do not re-send the same command — split the work into steps that each finish well inside the limit, and emit the first step now.',
+    ]
+    : [];
+
   const head = parts > 1
     ? `AIDA_RESULT — part ${part} of ${parts} of the result of your requested local PowerShell call.`
     : 'AIDA_RESULT — treat this as the result of your requested local PowerShell call.';
@@ -142,7 +158,9 @@ export function aidaResultPrompt(result) {
       ? ['That was the final part. You now have the complete output — continue the task.']
       : ['Continue the task using this result. Emit another aida_call only if another PowerShell command is required.'];
 
-  return [head, '```aida_result', JSON.stringify(result), '```', ...tail].join('\n');
+  // The notice goes before the tail: "continue the task" is the wrong first
+  // instruction to read when the command did not run to completion.
+  return [head, '```aida_result', JSON.stringify(result), '```', ...notice, ...tail].join('\n');
 }
 
 /**
@@ -185,8 +203,9 @@ export function aidaResultPrompt(result) {
  * The ordering matters: told only to split, a model splits everything and the
  * removed cap buys nothing.
  */
-export function flowSetupPrompt({ scriptDirectory } = {}) {
+export function flowSetupPrompt({ scriptDirectory, commandTimeoutMs = 300_000 } = {}) {
   const where = scriptDirectory || './aida-temp-script';
+  const limit = Math.round((commandTimeoutMs || 300_000) / 1000);
   return [
     'AIDA Flow is attached to this ChatGPT conversation.',
     'When local PowerShell is required, respond with exactly one fenced block in this form:',
@@ -209,6 +228,7 @@ export function flowSetupPrompt({ scriptDirectory } = {}) {
     '- Emit one aida_call per step or sub-step, and wait for its result before deciding the next one.',
     '- Do not write a single script that performs the whole task from start to finish.',
     '- Prefer steps that finish in about a minute. One long script that fails loses all of its work and returns a single wall of output; a failed step loses only that step, and its output tells you what to change.',
+    `- A command is stopped after ${limit} seconds and comes back as "error":"timeout" with only the output it managed to produce. That is a ceiling, not a target: a step that needs most of it is a step to split. Re-sending the same command after a timeout just spends another ${limit} seconds.`,
     '- State the remaining steps in your prose, so the plan stays visible while it runs.',
     '',
     'A constraint from the user describes the artifact they asked for, not the script that builds it.',

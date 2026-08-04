@@ -41,6 +41,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D50](#d50) | Flow logs both halves of the wire, minus the conversation text | 2026-08-01 |
 | [D51](#d51) | Oversized results are pulled in parts; a refused send is caught | 2026-08-03 |
 | [D52](#d52) | A read may be retried and a write may not; an unreadable page is an error | 2026-08-04 |
+| [D53](#d53) | A command gets five minutes, and a timeout says so | 2026-08-04 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -1178,3 +1179,47 @@ that is itself behind an editor is left exactly where it is.
 **Consequence:** the run state alone no longer tells the whole story — a run can
 be `waiting_chatgpt` while degraded. The history says which, with one row per
 outage rather than one per failing poll, and the panel labels both.
+
+## D53
+### A command gets five minutes, and a timeout says so
+
+**Chosen:** `commandTimeoutMs` is **300 s**, validated at startup, and a command
+killed by it comes back as `error: "timeout"` — in the payload, in the prose
+beside it, and named in advance by the setup prompt.
+
+**Two minutes was sized for the wrong job.** It is a reasonable ceiling for a
+shell tool answering a chat turn, where a model is blocked waiting. Flow runs
+the same runner for work nobody is watching, and ordinary steps — an install, a
+build, a large copy — run past two minutes without anything being wrong.
+
+**The report was the worse half of the bug.** On the wire a timeout is a
+non-zero exit code with partial output, which is precisely what a script that
+crashed part-way looks like. So the model diagnosed its own code, rewrote a
+command that was never wrong, and spent the entire limit again arriving at the
+same place. Raising the limit alone would only have moved that treadmill from
+two minutes to five.
+
+**`killed` could not carry it.** It is set for a user stop and for the output
+cap as well, so a caller cannot tell "the clock ran out" from "you asked me to
+stop" — and those call for opposite next moves. The runner already emitted a
+`timeout` event before killing the tree; nothing was listening. The job now
+records it, which is enough for every layer above.
+
+**Said three times, deliberately.** The payload carries `error` and `timeoutMs`
+for anything parsing it; the prose after the block tells the model not to
+re-send the same command and to split instead, because that is the wrong instinct
+to leave to inference; and the setup prompt names the limit up front, since a
+ceiling the model is never told about is one it can only find by hitting it. The
+prose matters most — the setup prompt is far up a long conversation by the time
+it is relevant, while the notice arrives attached to the event.
+
+**Validated because the failure is silent and total.** A string or a float
+reaches `setTimeout` as NaN and fires on the next tick, so every command would
+be killed the instant it started — which looks like broken PowerShell, and the
+runner is the last place anyone would look. The runner's own fallback moved with
+the default so the two cannot disagree.
+
+**Consequence:** the ceiling now applies to local exec and the MCP shell tool
+too, so an external agent's turn can block for five minutes rather than two. If
+that becomes a problem the split is a `timeoutMs` option on `jobs.create` and a
+separate Flow setting — not a smaller global.
