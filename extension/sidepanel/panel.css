@@ -851,13 +851,23 @@ body.panel {
   list-style: none;
 }
 .flow-card > summary::-webkit-details-marker { display: none; }
-.flow-card > summary strong { flex: 1; min-width: 0; }
+/* The label is fixed and the value absorbs the row. The other way round — the
+   label growing — meant a long call id squeezed "Last request" until it wrapped
+   onto two lines, which is the one part of the row that has a known width and
+   should never move. */
+.flow-card > summary strong { flex: none; white-space: nowrap; }
 .flow-card > summary > span {
+  flex: 1;
   overflow: hidden;
   color: var(--muted);
   font-family: var(--mono);
+  text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* Without this the ellipsis never appears: a flex item's automatic minimum
+     size is its content, so a long call id refuses to shrink and pushes the
+     disclosure arrow out of the row instead of being cut off. */
+  min-width: 0;
 }
 .flow-card > summary::after {
   color: var(--muted);

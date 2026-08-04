@@ -7,6 +7,7 @@ const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', impor
 const bridgeJs = readFileSync(new URL('../../extension/lib/bridge.js', import.meta.url), 'utf8');
 const webchatJs = readFileSync(new URL('../../extension/lib/webchat.js', import.meta.url), 'utf8');
 const uiCss = readFileSync(new URL('../../extension/ui.css', import.meta.url), 'utf8');
+const panelCss = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
 
 test('the side-panel Chat tab is replaced by Flow controls', () => {
   assert.match(panelHtml, /id="flowBtn"[^>]*>Flow</);
@@ -41,6 +42,25 @@ test('the Flow cards fold instead of vanishing, and the poll leaves them folded'
   // Reasserting `open` on the 1s status poll would spring a card the user just
   // collapsed. Nothing may write it.
   assert.doesNotMatch(panelJs, /\.open = /);
+});
+
+test('a tooltip is attached only to text that is actually cut off', () => {
+  // Unconditionally is worse than not at all. A bubble repeating text already
+  // fully on screen is noise, and each one is an absolutely-positioned ::after
+  // that still counts toward the panel's scrollWidth — which is what gave it a
+  // horizontal scrollbar once already.
+  assert.match(panelJs, /function tooltipWhenClipped\(/);
+  assert.match(panelJs, /scrollWidth > node\.clientWidth/, 'measured, not guessed from length');
+  assert.match(panelJs, /removeAttribute\('aria-label'\)/, 'and removed again when it fits');
+
+  // The two model-authored strings that routinely outgrow their row.
+  assert.match(panelJs, /tooltipWhenClipped\(el\('flowCallId'\)/);
+  assert.match(panelJs, /tooltipWhenClipped\(el\('flowBinding'\)/);
+
+  // The value must be free to shrink, or it pushes the disclosure arrow out
+  // instead of ellipsising; the label must not, or a long id wraps it.
+  assert.match(panelCss, /summary > span \{[^}]*min-width: 0/s);
+  assert.match(panelCss, /summary strong \{ flex: none/);
 });
 
 test('ANSI output is rendered as nodes, never as markup', () => {

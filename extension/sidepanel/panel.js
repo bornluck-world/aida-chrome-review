@@ -1149,6 +1149,29 @@ function renderAnsi(host, text) {
   push(text.slice(at));
 }
 
+/**
+ * Give ellipsised text a tooltip carrying the whole value — but only while it
+ * is actually cut off.
+ *
+ * Unconditionally is worse than not at all: a bubble that repeats text already
+ * fully on screen is noise, and every one of them is an absolutely-positioned
+ * `::after` that still counts toward the panel's `scrollWidth`, which is what
+ * gave it a horizontal scrollbar once already.
+ *
+ * Measured rather than guessed from length, because whether a string fits
+ * depends on the font and the panel width, both of which change.
+ */
+function tooltipWhenClipped(node, full, position = 'left') {
+  if (!node) return;
+  if (full && node.scrollWidth > node.clientWidth + 1) {
+    node.setAttribute('aria-label', full);
+    node.setAttribute('data-balloon-pos', position);
+  } else {
+    node.removeAttribute('aria-label');
+    node.removeAttribute('data-balloon-pos');
+  }
+}
+
 function renderFlow(run) {
   currentFlowRun = run;
   flowRunId = run?.id ?? null;
@@ -1174,9 +1197,13 @@ function renderFlow(run) {
   el('flowResume').disabled = !live || run.state !== 'paused';
   el('flowStop').disabled = !live;
 
-  el('flowBinding').textContent = run
+  const binding = run
     ? `${run.instance ?? 'default'} · ${run.conversationId ?? 'conversation pending'}`
     : 'No conversation bound';
+  el('flowBinding').textContent = binding;
+  // The conversation id is what Refresh compares against, so seeing all of it
+  // matters when a run refuses to resume.
+  tooltipWhenClipped(el('flowBinding'), run ? binding : '', 'down-left');
   renderFlowDetected();
 
   if (run?.scriptDirectory) {
@@ -1193,6 +1220,10 @@ function renderFlow(run) {
   const call = run?.currentCall ?? run?.lastCall ?? null;
   el('flowCurrent').classList.toggle('active', Boolean(run?.currentCall));
   el('flowCallId').textContent = call?.id ?? 'none';
+  // Call ids are model-authored and routinely longer than the row — the id is
+  // also what a part request has to quote back, so it has to be readable in
+  // full somewhere.
+  tooltipWhenClipped(el('flowCallId'), call?.id ?? '');
   el('flowCommand').textContent = call?.command ?? '(no request yet)';
   const purpose = el('flowPurpose');
   purpose.hidden = !call?.purpose;
