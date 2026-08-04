@@ -1160,13 +1160,14 @@ function renderAnsi(host, text) {
  * the clipped node and the tooltip is attached to a `host` above it that does
  * not clip.
  *
- * `down-right` — below the row, pinned to its right edge, where the value it
- * describes sits. The card stack is a scroll container that also hides
- * horizontal overflow, so the bubble has to stay inside it on both axes:
- * `up` is clipped at the top edge and `down` centres a 200px bubble in a 345px
- * panel. Note `down-right` is *not* a balloon.css built-in — this build ships
- * only up/down/left/right — so ui.css defines it; a compound value it does not
- * know half-applies and lands the bubble somewhere arbitrary without erroring.
+ * `down`, not `up`: the card stack is a scroll container, so a bubble placed
+ * above the row is clipped at its top edge. Below stays inside.
+ *
+ * Plain `down` is also a balloon.css built-in, which matters more than it
+ * sounds — this build ships only up/down/left/right, and a compound value it
+ * does not know (`down-left`, `down-right`) still matches the `^="down"` prefix
+ * rules. A bubble appears, with an arrow, in the wrong place, and nothing
+ * errors. `ui.css` defines the two compound variants that are used elsewhere.
  *
  * Only while clipped, because a bubble repeating text already fully on screen
  * is noise — and every one is an absolutely-positioned pseudo-element that
@@ -1174,7 +1175,7 @@ function renderAnsi(host, text) {
  * horizontal scrollbar once already. Measured rather than guessed from length,
  * since what fits depends on the font and the panel width.
  */
-function setTooltip(host, full, clipped, position = 'down-right') {
+function setTooltip(host, full, clipped, position = 'down') {
   if (!host) return;
   if (clipped && full) {
     host.setAttribute('aria-label', full);

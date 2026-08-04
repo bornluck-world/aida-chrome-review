@@ -126,19 +126,22 @@
 }
 
 /*
-  `down-right`: below the element, pinned to its right edge.
+  `up-right` / `down-right`: above or below the element, pinned to its right
+  edge. Used where a centred bubble would run off the panel — the Start relay
+  button sits hard against the right, so `up` would centre 200px of bubble on it
+  and lose half of that to `overflow-x: hidden`.
 
-  balloon.css 1.2.0 ships only up / down / left / right. A compound value like
-  `down-right` therefore half-works — it matches the `^="down"` prefix rules, so
-  it gets `top: 100%` and an arrow and looks plausible, but misses the exact
-  `="down"` rules that place it horizontally and settle it on hover. That is a
-  quiet failure: the tooltip appears, in the wrong place, with no clue that the
-  value was never supported.
+  These exist because balloon.css 1.2.0 ships only up / down / left / right, and
+  a compound value it does not know **half-works**: it matches the `^="up"` /
+  `^="down"` prefix rules, so it gets its offset and an arrow and looks
+  plausible, but misses the exact-match rules that place it horizontally and
+  settle it on hover. The tooltip appears, in the wrong place, with nothing to
+  say the value was never supported. A test asserts every position in use is
+  defined either here or by balloon.css — it caught `up-right` having been
+  broken from the day it was written.
 
-  It is worth adding rather than substituting `down`, because neither built-in
-  fits a full-width row in a 345px panel: `down` centres the bubble, and `right`
-  puts it off the panel entirely. Only the horizontal anchoring and the hover
-  transform are needed here — the prefix rules already supply the rest.
+  Only the horizontal anchoring and the hover transform are needed; the prefix
+  rules supply the rest.
 */
 [aria-label][data-balloon-pos="down-right"]::after,
 [aria-label][data-balloon-pos="up-right"]::after { left: auto; right: 0; }
