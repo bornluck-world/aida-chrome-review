@@ -120,6 +120,7 @@ export function createFlow({ transport, jobs, config }) {
     return {
       id: run.id,
       state: run.state,
+      stateSince: run.stateSince,
       mode: run.mode,
       visiblePowerShell: run.visiblePowerShell,
       scriptDirectory: run.scriptDirectory,
@@ -177,6 +178,11 @@ export function createFlow({ transport, jobs, config }) {
     if (!force && PAUSE_HOLDS.has(run.state) && !PAUSE_HOLDS.has(state) && !TERMINAL.has(state)) {
       return;
     }
+    // Only on a real change. Several paths re-assert the state they are already
+    // in (PAUSING → PAUSED lands on PAUSED from more than one caller), and
+    // restarting the clock there would show a run that has been waiting an hour
+    // as having waited two seconds — which is the exact question this answers.
+    if (state !== run.state) run.stateSince = Date.now();
     run.state = state;
     emit(run, { type: 'state', state });
   }
@@ -340,6 +346,17 @@ export function createFlow({ transport, jobs, config }) {
     const run = {
       id: randomUUID(),
       state: FLOW_STATE.IDLE,
+      /**
+       * When the run entered its current state.
+       *
+       * Flow has no turn timeout on purpose — you may want to type in the
+       * conversation yourself, and a run that waits an hour for you is working
+       * exactly as intended. The cost is that "idle because the model asked a
+       * question" and "idle because something broke" look identical in the
+       * panel. This is what tells them apart, without imposing a deadline on
+       * either.
+       */
+      stateSince: Date.now(),
       mode,
       visiblePowerShell,
       scriptDirectory: config.flowScriptDirectory,

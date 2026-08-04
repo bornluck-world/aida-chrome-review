@@ -199,7 +199,18 @@
             </select>
             <strong>→ PowerShell</strong>
           </div>
-          <span class="flow-caption" id="flowBinding">No conversation bound</span>
+          <!--
+            The elapsed time sits directly under the state pill rather than
+            inside it. Inside was the obvious place — the two read as one fact —
+            but measured at the real 345px it widened the pill enough to push
+            the title into it, and the title was already overlapping in the
+            longest state. Here it has a column of its own and nothing competes
+            for it.
+          -->
+          <div class="flow-sub">
+            <span class="flow-caption" id="flowBinding">No conversation bound</span>
+            <span class="flow-elapsed" id="flowElapsed" hidden></span>
+          </div>
         </div>
         <span class="flow-state" id="flowState">idle</span>
         <!--

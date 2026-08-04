@@ -699,12 +699,28 @@ body.panel {
   padding: 12px 14px 9px;
   border-bottom: 1px solid var(--line);
 }
-.flow-head > div { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
+/* `overflow: hidden` because the title otherwise paints *underneath* the state
+   pill instead of being clipped by it — measured at 345px: 4px of overlap in
+   `awaiting_approval` before anything was added to that row. Nothing looks
+   broken in the box model, which is why it survived; it only shows as two
+   words sharing the same pixels. */
+.flow-head > div { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; overflow: hidden; }
 .flow-head strong { font-size: 12px; }
 /* Reads as a heading with one word made selectable, so the select is sized to
    its content and shares the heading's type rather than looking like a form
    field that wandered into the header. */
-.flow-title { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+/* `flex-wrap` so the break happens *between* the picker and the label rather
+   than inside the label. At 345px the row has 151px, the picker wants 90 and
+   the label 76: they cannot share a line, and every way of forcing them to
+   clipped one of the two. Wrapped, each gets a line of its own and nothing is
+   cut. */
+.flow-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px; min-width: 0; }
+/* The fixed half of the heading, so it does not give way. Measured at 345px in
+   `waiting_chatgpt`, the widest common state: the row has 151px, the select was
+   taking its full 60% (90px) and leaving 55px for a word needing 62 — so
+   "PowerShell" wrapped and was then clipped to "PowerShe". Pinning it here
+   costs the select 4px of its own padding and fits both on one line. */
+.flow-title strong { flex: none; white-space: nowrap; }
 .flow-title select {
   width: auto;
   max-width: 60%;
@@ -717,6 +733,10 @@ body.panel {
   font-weight: 700;
   padding: 1px 3px;
 }
+/* Binding on the left, elapsed pinned right. `min-width: 0` on the row so the
+   binding is what gives way — the duration is four characters and losing them
+   to an ellipsis would leave nothing. */
+.flow-sub { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .flow-caption {
   overflow: hidden;
   color: var(--muted);
@@ -739,6 +759,15 @@ body.panel {
 .flow-state.awaiting_approval { color: var(--warn); border-color: var(--warn); }
 .flow-state.failed,
 .flow-state.stopped { color: var(--bad); border-color: var(--bad); }
+/* Sits under the pill it qualifies, in the pill's own typeface so the two read
+   as a pair despite being on different rows. */
+.flow-elapsed {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font: 650 9.5px var(--mono);
+}
+.flow-elapsed[hidden] { display: none; }
 
 /* Result of the head's Refresh — kept out of .flow-caption and .flow-note
    because both are rewritten by the 1s status poll. */

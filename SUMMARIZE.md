@@ -42,6 +42,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D51](#d51) | Oversized results are pulled in parts; a refused send is caught | 2026-08-03 |
 | [D52](#d52) | A read may be retried and a write may not; an unreadable page is an error | 2026-08-04 |
 | [D53](#d53) | A command gets five minutes, and a timeout says so | 2026-08-04 |
+| [D54](#d54) | The panel shows how long, because Flow will not impose how long | 2026-08-04 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -1223,3 +1224,40 @@ the default so the two cannot disagree.
 too, so an external agent's turn can block for five minutes rather than two. If
 that becomes a problem the split is a `timeoutMs` option on `jobs.create` and a
 separate Flow setting — not a smaller global.
+
+## D54
+### The panel shows how long, because Flow will not impose how long
+
+**Chosen:** the Flow header shows how long the run has held its current state.
+No timeout is added, and none is implied.
+
+**Flow having no turn timeout is deliberate**, and worth restating because it
+looks like an omission. A run that waits an hour for you to answer the model is
+working exactly as intended — the conversation is yours, and Flow polls it
+rather than owning it. The cost is that the panel could not tell you which kind
+of quiet it was in: waiting on a question, or broken. A deadline would answer
+that by taking the freedom away. A number answers it and leaves the judgement
+where it belongs.
+
+**Time in *state*, not time since the run started.** The state is what the
+question is about — "it has said `waiting_chatgpt` for 40 minutes" is the useful
+fact, and total run time is a tooltip away. Several paths re-assert the state
+they are already in, so the clock only restarts on a real change; restarting it
+on a repeat would show an hour-old wait as two seconds old, which is precisely
+the reading this exists to prevent.
+
+**It hides when the run ends.** A frozen number reads as a running one.
+
+**Where it went is the whole story.** Inside the state pill was the obvious
+place — the state and its duration are one fact and belong together. Measured at
+the real 345px, that widened the pill enough to push the title underneath it,
+and revealed that the title was *already* overlapping in the longest state
+(`awaiting_approval`, 4px) with nothing looking wrong in the box model: a flex
+child that overflows paints outside its own box rather than being clipped by its
+neighbours. So `overflow: hidden` on the container, `flex-wrap` on the title so
+the break lands between the picker and the label rather than inside the label,
+and the duration moved to the row below where nothing competes for the space.
+
+**Consequence:** the pill's width no longer depends on how long a run has been
+going, which is what made the layout stable. And the measurement is the point —
+every version of this looked fine in the DOM.

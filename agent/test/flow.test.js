@@ -1075,3 +1075,33 @@ test('a command stopped at the time limit is reported as a timeout, not a failur
 
   flow.stop(run.id);
 });
+
+test('the clock restarts on a real state change and not on a repeated one', async () => {
+  // Flow has no turn timeout on purpose, so "how long has this been like this"
+  // is the only thing separating a run waiting on the user from a run that
+  // broke. It has to measure the state it names.
+  const { flow, jobs, transport } = partsFlow({ output: 'done' });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+
+  const waiting = run.stateSince;
+  assert.ok(waiting, 'a run knows when it entered its state');
+  await new Promise((r) => setTimeout(r, 25));
+
+  transport.polls.push(pollWith(callBlock('clock-1')), pollWith(callBlock('clock-1')));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  assert.ok(run.stateSince > waiting, 'entering a new state restarts it');
+
+  // PAUSING → PAUSED is reached from more than one caller, and several paths
+  // re-assert the state they are already in. Restarting the clock there would
+  // show an hour-old wait as two seconds old.
+  jobs.finish();
+  await waitFor(() => run.state === FLOW_STATE.WAITING_CHATGPT);
+  const idle = run.stateSince;
+  await new Promise((r) => setTimeout(r, 25));
+  transport.polls.push(pollWith('just prose, no call'), pollWith('just prose, no call'));
+  await waitFor(() => run.history.some((e) => e.type === 'assistant_message'));
+  assert.equal(run.stateSince, idle, 'staying put must not look like arriving');
+
+  assert.equal(flow.snapshot(run).stateSince, run.stateSince, 'and the panel is told');
+  flow.stop(run.id);
+});

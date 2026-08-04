@@ -1198,6 +1198,19 @@ function setTooltip(host, full, clipped, position = 'down') {
 
 const isClipped = (node) => Boolean(node) && node.scrollWidth > node.clientWidth + 1;
 
+/**
+ * Compact enough to sit inside the state pill, which is 9.5px and already near
+ * the right edge of a 345px panel. Four characters at the outside: `12s`,
+ * `47m`, `3h05`.
+ */
+function shortDuration(ms) {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}`;
+}
+
 function renderFlow(run) {
   currentFlowRun = run;
   flowRunId = run?.id ?? null;
@@ -1206,6 +1219,28 @@ function renderFlow(run) {
   state.className = `flow-state ${run?.state ?? ''}`;
 
   const live = Boolean(run) && !run.endedAt;
+
+  // How long this state has held, refreshed by the same 1s poll that draws
+  // everything else — no second timer, and nothing to leak when the panel
+  // closes. Hidden once the run ends: a frozen number invites being read as
+  // still counting.
+  const elapsed = el('flowElapsed');
+  elapsed.hidden = !live || !run.stateSince;
+  if (!elapsed.hidden) {
+    elapsed.textContent = shortDuration(Date.now() - run.stateSince);
+    // The pair the panel cannot show at once: how long this step has taken, and
+    // how long the whole run has been going.
+    setTooltip(
+      state,
+      `In ${run.state} for ${shortDuration(Date.now() - run.stateSince)} · run started ${
+        shortDuration(Date.now() - run.startedAt)} ago`,
+      true,
+      'down-right',
+    );
+  } else {
+    setTooltip(state, '', false);
+  }
+
   const paused = run?.state === 'paused';
   el('flowStart').disabled = live;
   // Editable while paused: nothing is in flight, so a new mode applies cleanly

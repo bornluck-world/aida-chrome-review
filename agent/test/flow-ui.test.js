@@ -85,6 +85,30 @@ test('a tooltip is attached only to text that is actually cut off', () => {
   assert.match(panelHtml, /class="flow-caret"/);
 });
 
+test('the state pill says how long it has said it', () => {
+  // Flow has no turn timeout by design — waiting an hour for the user to answer
+  // the model is correct behaviour — so the panel cannot express "stuck" as a
+  // state. It expresses it as a number instead, and leaves the judgement to the
+  // person reading it.
+  assert.match(panelHtml, /id="flowElapsed"/);
+  assert.match(panelJs, /function shortDuration\(/);
+  assert.match(panelJs, /Date\.now\(\) - run\.stateSince/);
+
+  // Under the pill, not inside it. Inside was the obvious place — the two read
+  // as one fact — but measured at the real 345px it widened the pill enough to
+  // push the title into it, and the title was already overlapping in the
+  // longest state. The row it lives on now has nothing else competing for the
+  // space, and the pill's width no longer depends on how long a run has been
+  // going.
+  assert.match(panelHtml, /<div class="flow-sub">[\s\S]*id="flowElapsed"/);
+  assert.match(panelCss, /\.flow-head > div \{[^}]*overflow: hidden/,
+    'the head must clip its title rather than paint it under the pill');
+
+  // Nothing to freeze at the end of a run: a stopped number reads as a running
+  // one.
+  assert.match(panelJs, /elapsed\.hidden = !live/);
+});
+
 test('every balloon position used is one that actually exists', () => {
   // balloon.css 1.2.0 ships only up/down/left/right. A compound value like
   // `down-left` half-works: it matches the `^="down"` prefix rules, so a bubble
