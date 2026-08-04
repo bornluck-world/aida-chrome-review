@@ -43,6 +43,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D52](#d52) | A read may be retried and a write may not; an unreadable page is an error | 2026-08-04 |
 | [D53](#d53) | A command gets five minutes, and a timeout says so | 2026-08-04 |
 | [D54](#d54) | The panel shows how long, because Flow will not impose how long | 2026-08-04 |
+| [D55](#d55) | A rejection says nothing ran; the parser stops blaming the JSON | 2026-08-04 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -1261,3 +1262,56 @@ and the duration moved to the row below where nothing competes for the space.
 **Consequence:** the pill's width no longer depends on how long a run has been
 going, which is what made the layout stable. And the measurement is the point —
 every version of this looked fine in the DOM.
+
+## D55
+### A rejection says nothing ran; the parser stops blaming the JSON
+
+**Chosen:** a rejected call gets its own framing — `AIDA_REJECTED — your last
+aida_call was NOT run` — and the parser takes the first *balanced* JSON object
+after the marker instead of everything to the end of the message.
+
+**A rejection was wearing a result's clothes.** It travelled the same delivery
+path, so it arrived headed "treat this as the result of your requested local
+PowerShell call" and tailed "Continue the task using this result. Emit another
+aida_call only if another PowerShell command is required." Every word of that is
+wrong about a call that never ran, and the last sentence reads as permission to
+move on. The step is then silently skipped — and it bites hardest exactly where
+it is most expensive, because the commonest rejection is a reply cut off
+mid-JSON, which means the command was long and is now gone from both sides.
+
+**There is nothing for AIDA to retry, and that is not the gap.** The parse
+throws before a command string exists: no job, no `.ps1`, `seenCallIds`
+untouched. Only the model can re-issue it. So the fix is not a retry mechanism,
+it is telling the model the truth — nothing ran, do not report it as done, send
+it again.
+
+**`invalid_call_json` was almost never about the JSON.** Three causes, all ours:
+
+- The payload was *everything after the marker*, so a single sentence of
+  explanation after the block — which models write constantly — was swallowed
+  into it.
+- A reply truncated by the model's own output limit was reported as malformed
+  syntax, sending it to look for a mistake it would not find while the real
+  problem was length.
+- The setup prompt asked for "real newlines in the command string". A real line
+  break inside a JSON string is invalid JSON: the instruction produced the
+  error.
+
+Scanning for the matching brace separates all three. An object that never closes
+is a truncated reply and says so, including what to do about it. One that closes
+and will not parse is a genuine syntax error, and names the newline as the usual
+cause. Anything after the closing brace is prose and is ignored. Strings are
+tracked, so a brace inside a PowerShell block cannot end the scan early.
+
+**Silence on a misplaced call was a deadlock.** The marker must be at the start
+of the message, and that guard stays — rendered transcript text is how a model
+*discusses* a command as readily as how it issues one, and a marker honoured
+anywhere would make "here is what you could run" executable. But answering a
+misplaced call with silence left the model waiting for a result forever while
+the run sat in `waiting_chatgpt` looking healthy. It is now refused by name, and
+only when the payload parses *and* carries an `id` — so a sentence mentioning
+`aida_call` is still ignored, and nothing new executes.
+
+**Consequence:** the framing distinction is now load-bearing. Anything that
+reaches the model as `status: "rejected"` must be something that did not run;
+anything that ran, even badly, is a result.

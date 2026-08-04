@@ -265,3 +265,89 @@ test('the setup prompt names the limit a command is stopped at', () => {
   assert.match(prompt, /"error":"timeout"/);
   assert.match(prompt, /ceiling, not a target/);
 });
+
+test('a sentence after the block no longer poisons the payload', () => {
+  // The commonest shape a model actually emits, and it used to be fatal: the
+  // payload was "everything after the marker", so one line of explanation was
+  // swallowed into it and the whole call was rejected as bad JSON.
+  assert.deepEqual(
+    parseAidaCall([
+      'aida_call',
+      '{"id":"tail-1","command":"Get-Date"}',
+      'This will print the current date.',
+    ].join('\n')),
+    { kind: 'command', id: 'tail-1', command: 'Get-Date', purpose: null },
+  );
+});
+
+test('a brace inside the command does not end the payload early', () => {
+  const call = parseAidaCall(
+    'aida_call\n{"id":"brace-1","command":"Get-Process | ForEach-Object { $_.Name }"}',
+  );
+  assert.equal(call.command, 'Get-Process | ForEach-Object { $_.Name }');
+});
+
+test('a reply cut off mid-JSON says so, instead of blaming the JSON', () => {
+  // This is what a model hitting its own output limit produces, and it is the
+  // single commonest rejection. "must be valid JSON" sends it looking for a
+  // syntax error it will not find, and it re-sends the same oversized command.
+  assert.throws(
+    () => parseAidaCall('aida_call\n{"id":"cut-1","command":"Set-Content big.txt \'aaaa'),
+    (err) => err.code === 'invalid_call_json' && /cut off/.test(err.message)
+      && /length limit/.test(err.message) && /Add-Content/.test(err.message),
+  );
+});
+
+test('a real line break inside a string is named as the likely cause', () => {
+  // Directly invited by the setup prompt until this was fixed: it said to use
+  // "real newlines in the command string", which is invalid JSON.
+  assert.throws(
+    () => parseAidaCall('aida_call\n{"id":"nl-1","command":"Write-Output a\nWrite-Output b"}'),
+    (err) => err.code === 'invalid_call_json' && /line break/.test(err.message)
+      && /\\n/.test(err.message),
+  );
+});
+
+test('a call that is not at the start of the message is refused, not ignored', () => {
+  // Silence here is a deadlock: the model believes it issued a call and waits
+  // for a result forever, while the run sits in waiting_chatgpt looking fine.
+  assert.throws(
+    () => parseAidaCall('Here is the command:\naida_call\n{"id":"late-1","command":"Get-Date"}'),
+    (err) => err.code === 'call_not_first' && /NOT run/.test(err.message),
+  );
+
+  // But the guard it protects is untouched: a message merely discussing a call
+  // must never execute, and must not raise either — mid-line text is prose.
+  assert.equal(parseAidaCall('Discussion of an aida_call\n{"id":"x","command":"Get-Date"}'), null);
+  assert.equal(parseAidaCall('I will emit an aida_call\nshortly.'), null);
+});
+
+test('a rejection is not dressed up as a result', () => {
+  // It travelled the result path, so the header said "treat this as the result
+  // of your requested call" and the tail said "continue the task" — about a
+  // call that never ran. The model takes that as permission to move on, and the
+  // step is silently skipped.
+  const prompt = aidaResultPrompt({
+    callId: null,
+    status: 'rejected',
+    error: 'invalid_call_json',
+    output: 'The aida_call payload is cut off.',
+  });
+
+  assert.match(prompt, /AIDA_REJECTED/);
+  assert.match(prompt, /was NOT run/);
+  assert.match(prompt, /Nothing was executed/);
+  assert.match(prompt, /Do not continue as if this step had happened/);
+  assert.match(prompt, /emit it again/);
+  assert.doesNotMatch(prompt, /treat this as the result/);
+  assert.doesNotMatch(prompt, /Continue the task using this result/);
+});
+
+test('the setup prompt does not ask for real newlines inside JSON', () => {
+  // The prompt used to say "use real newlines in the command string", which is
+  // invalid JSON — so the instruction itself produced invalid_call_json.
+  const prompt = flowSetupPrompt({ scriptDirectory: 'C:\work' });
+  assert.doesNotMatch(prompt, /real newlines/);
+  assert.match(prompt, /line break as \\n inside the JSON string/);
+  assert.match(prompt, /nothing else/, 'and says the block must stand alone');
+});

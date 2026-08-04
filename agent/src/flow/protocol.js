@@ -10,6 +10,81 @@ export class FlowProtocolError extends Error {
 }
 
 /**
+ * Take the first complete JSON object out of a string, and say if it is cut off.
+ *
+ * The payload used to be "everything after the marker to the end of the
+ * message", which made two ordinary things fatal. A sentence of prose *after*
+ * the block — which models write constantly — was swallowed into the payload
+ * and broke the parse. And a reply truncated by the model's own output limit
+ * was reported as though the JSON were malformed, which is the least useful
+ * thing to tell someone whose real problem is that their command is too long.
+ *
+ * Scanning for the matching brace separates the two: an object that never
+ * closes is a truncated reply, and one that closes but will not parse is a
+ * genuine syntax error. Strings are tracked so a brace inside a PowerShell
+ * command cannot end the scan early.
+ */
+/**
+ * A call payload that is in the message but not where a call may be issued.
+ *
+ * Silence was the old answer, and silence is a deadlock: the model believes it
+ * has issued a call and waits for a result that will never come, while the run
+ * sits in `waiting_chatgpt` looking healthy. That is the exact failure this
+ * whole area exists to remove.
+ *
+ * Refusing by name costs one message and ends the wait. It is deliberately hard
+ * to trigger — the payload has to parse *and* carry an `id`, so a sentence that
+ * merely mentions `aida_call` is still ignored, and nothing here executes.
+ */
+function misplacedCall(text) {
+  const marker = text.match(/(?:^|\n)[ \t]*(?:```)?aida_call[ \t]*\r?\n/i);
+  if (!marker) return null;
+  const object = firstJsonObject(text.slice(marker.index + marker[0].length));
+  if (!object.found || !object.complete) return null;
+  let payload;
+  try {
+    payload = JSON.parse(object.raw);
+  } catch {
+    return null;
+  }
+  if (!payload || typeof payload !== 'object' || typeof payload.id !== 'string') return null;
+  throw new FlowProtocolError(
+    'call_not_first',
+    'An aida_call block was found, but not at the start of your message, so it was NOT run. Send the call as a message containing nothing but the block — put any explanation in a separate message before it.',
+  );
+}
+
+function firstJsonObject(text) {
+  const start = text.indexOf('{');
+  if (start === -1) return { found: false };
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i += 1) {
+    const char = text[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (inString && char === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (char === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+    if (char === '{') depth += 1;
+    else if (char === '}' && --depth === 0) {
+      return { found: true, complete: true, raw: text.slice(start, i + 1) };
+    }
+  }
+  return { found: true, complete: false, raw: text.slice(start) };
+}
+
+/**
  * Parse the only page-authored instruction AIDA accepts.
  *
  * Prose around the fence is tolerated because consumer ChatGPT may add an
@@ -42,20 +117,38 @@ export function parseAidaCall(text) {
   //   {"id":"...", ...}
   //
   // Keep this shape just as strict as the source-markdown form: the language
-  // label must be first, optional UI text may only be "Copy code", and the
-  // remainder must parse as exactly one JSON object.
-  let raw = matches[0]?.[1] ?? null;
-  if (raw === null) {
+  // label must be first, optional UI text may only be "Copy code".
+  //
+  // The **start** anchor is a guard, not an accident. Rendered text is how a
+  // model discusses a command as easily as how it issues one, and a marker
+  // accepted anywhere in a message would make "here is what you could run"
+  // executable. It stays anchored; a call payload found further in is refused
+  // by name below rather than run, and rather than ignored in silence.
+  let body = matches[0]?.[1] ?? null;
+  if (body === null) {
     const rendered = text.trim().match(/^aida_call\s*\r?\n(?:Copy code\s*\r?\n)?([\s\S]+)$/i);
-    if (!rendered) return null;
-    raw = rendered[1];
+    if (!rendered) return misplacedCall(text);
+    body = rendered[1];
+  }
+
+  const object = firstJsonObject(body);
+  // A marker with no object after it is prose that mentioned the word.
+  if (!object.found) return null;
+  if (!object.complete) {
+    throw new FlowProtocolError(
+      'invalid_call_json',
+      'The aida_call payload is cut off — it ends before the JSON object closes, which means your reply hit its own length limit. Do not resend it unchanged: shorten the command, or write the content in several calls (create the file first, then append with Add-Content).',
+    );
   }
 
   let payload;
   try {
-    payload = JSON.parse(raw);
+    payload = JSON.parse(object.raw);
   } catch {
-    throw new FlowProtocolError('invalid_call_json', 'The aida_call payload must be valid JSON.');
+    throw new FlowProtocolError(
+      'invalid_call_json',
+      'The aida_call payload is not valid JSON. The usual cause is a real line break inside a string — every newline in "command" must be written as \\n, and every backslash and double quote must be escaped.',
+    );
   }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new FlowProtocolError('invalid_call', 'The aida_call payload must be a JSON object.');
@@ -141,11 +234,28 @@ export function aidaResultPrompt(result) {
     ]
     : [];
 
-  const head = parts > 1
-    ? `AIDA_RESULT — part ${part} of ${parts} of the result of your requested local PowerShell call.`
-    : 'AIDA_RESULT — treat this as the result of your requested local PowerShell call.';
+  // A rejection is not a result, and it must not wear a result's clothes.
+  //
+  // It travelled the same path as one: the header said "treat this as the
+  // result of your requested call" and the tail said "continue the task",
+  // about a call that never ran. A model reading that has been told the step
+  // is behind it — so it moves on, and the work is silently skipped. Which
+  // work, nobody knows: the commonest rejection is a reply cut off mid-JSON,
+  // so the command was long, and it is gone from both sides.
+  const rejected = result?.status === 'rejected';
 
-  const tail = parts > 1 && !final
+  const head = rejected
+    ? 'AIDA_REJECTED — your last aida_call was NOT run. Nothing was executed and there is no output.'
+    : parts > 1
+      ? `AIDA_RESULT — part ${part} of ${parts} of the result of your requested local PowerShell call.`
+      : 'AIDA_RESULT — treat this as the result of your requested local PowerShell call.';
+
+  const tail = rejected
+    ? [
+      'Do not continue as if this step had happened, and do not report it as done.',
+      'Read the "error" and "output" fields above, correct the call, and emit it again now.',
+    ]
+    : parts > 1 && !final
     ? [
       `This is NOT the whole output. Do not answer or act as if it were — parts ${part + 1} to ${parts} are still waiting.`,
       'Request the next part with exactly this, and nothing else:',
@@ -213,12 +323,13 @@ export function flowSetupPrompt({ scriptDirectory, commandTimeoutMs = 300_000 } 
     '{"id":"unique-call-id","command":"Write-Output hello","purpose":"Why this command is needed"}',
     '```',
     'Use a new id for every call. The payload must be strict JSON and may contain only id, command, and purpose.',
+    'Send the block as a message containing nothing else. A block that is not at the start of your message is not run — put any explanation in a separate message before it.',
     'Do not claim the command ran. Wait for the AIDA_RESULT message, then continue the task.',
     'If PowerShell is not needed, answer normally and do not emit an aida_call block.',
     '',
     `Each approved command is saved as its own .ps1 file under ${where} and executed with`,
     `PowerShell as a script file, using ${where} as the working directory. So:`,
-    '- Multi-line scripts are fine. Use real newlines in the command string rather than chaining with ";".',
+    '- Multi-line scripts are fine, and are better than chaining with ";". Write each line break as \\n inside the JSON string: a real line break inside a JSON string is invalid JSON and the whole call is rejected. Backslashes and double quotes must be escaped too.',
     '- The script runs -NonInteractive: never use Read-Host, pause, or anything that waits for input.',
     `- ${where} is your workspace. Anything the script creates with a relative path -- output files, downloads, a scratch folder -- is written there. Keep work there unless the user names another location, and use an absolute path when they do.`,
     '- Write output to the standard streams (Write-Output, Write-Error). That output is what is returned to you.',
