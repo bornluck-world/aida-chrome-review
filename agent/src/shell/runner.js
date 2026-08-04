@@ -22,7 +22,8 @@ import { join } from 'node:path';
  * `-NonInteractive` makes a prompt fail fast instead of hanging forever.
  */
 
-const DEFAULT_TIMEOUT_MS = 120_000;
+/** Fallback for `config.commandTimeoutMs`; kept equal to it so the two cannot disagree. */
+const DEFAULT_TIMEOUT_MS = 300_000;
 const DEFAULT_MAX_OUTPUT = 256 * 1024;
 
 /**

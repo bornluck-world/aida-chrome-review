@@ -1028,8 +1028,8 @@ unmet.
 
 | # | What blocks a long run | State |
 | --- | --- | --- |
-| 1 | `commandTimeoutMs` is **120 s** and applies to Flow jobs — a longer step is killed mid-work, visible console and all | **Open** |
-| 2 | The kill is reported as `exitCode 1` with partial output. Nothing says "timed out", so the model diagnoses a script bug, rewrites, and is killed again at the same mark | **Open** |
+| 1 | `commandTimeoutMs` was **120 s** and applies to Flow jobs — a longer step was killed mid-work, visible console and all. Now **300 s**, and validated, because a mistyped value reaches `setTimeout` as NaN and kills every command on its first tick | **Done** |
+| 2 | The kill is reported as `exitCode 1` with partial output. Nothing says "timed out", so the model diagnoses a script bug, rewrites, and is killed again at the same mark — five minutes later instead of two | **Open** |
 | 3 | A poll that cannot read the page returns `undefined`, which the loop reads as "no reply yet" — silent, forever, unlogged | **Done** |
 | 4 | One missed poll parks the run in `PAUSED` until a human clicks Resume; an MV3 worker restart is enough to trigger it | **Done** |
 | 5 | Flow has no turn timeout by design, so "idle because the model asked a question" and "idle because it broke" look identical. Wants an elapsed-time indicator, not a timeout | **Open** |

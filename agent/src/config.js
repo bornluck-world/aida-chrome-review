@@ -24,7 +24,18 @@ const DEFAULTS = {
   // D4 web relay — experimental, off by default (§14.1).
   relay: { enabled: false },
   workingDir: null,
-  commandTimeoutMs: 120_000,
+  // How long a command may run before the whole process tree is killed.
+  //
+  // Two minutes was sized for a shell tool answering a chat turn. Flow uses the
+  // same runner for work nobody is watching, where two minutes is short enough
+  // to be hit by ordinary steps — an install, a build, a large copy — and the
+  // kill is reported as a non-zero exit with partial output, so the model reads
+  // it as a broken script and rewrites a command that was never wrong.
+  //
+  // Five minutes is still a ceiling, not a licence: the setup prompt asks for
+  // steps of about a minute, and a step that needs longer than five is one that
+  // should have been split.
+  commandTimeoutMs: 300_000,
   maxOutputBytes: 262_144,
   // Run through the hidden pipe runner. The visible runner opens a console per
   // job and leaves each finished one on screen at a close prompt, which a Flow
@@ -114,6 +125,15 @@ function validate(config) {
   }
   if (typeof config.visiblePowerShell !== 'boolean') {
     problems.push(`visiblePowerShell must be true or false, got ${JSON.stringify(config.visiblePowerShell)}`);
+  }
+  // Validated because it is a knob people reach for, and the failure is silent
+  // and total: a string or a float reaches `setTimeout` as NaN, which fires on
+  // the next tick — so every command would be killed the instant it started,
+  // looking like a broken PowerShell rather than a mistyped config.
+  if (!Number.isInteger(config.commandTimeoutMs) || config.commandTimeoutMs < 1_000) {
+    problems.push(
+      `commandTimeoutMs must be a whole number of milliseconds, at least 1000, got ${JSON.stringify(config.commandTimeoutMs)}`,
+    );
   }
   if (typeof config.flowScriptDirectory !== 'string' || !config.flowScriptDirectory.trim()) {
     problems.push('flowScriptDirectory must be a non-empty path');

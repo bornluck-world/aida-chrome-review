@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -103,5 +103,28 @@ test('default AIDA_HOME is the gitignored repository-local .aida directory', () 
   } finally {
     if (previous === undefined) delete process.env.AIDA_HOME;
     else process.env.AIDA_HOME = previous;
+  }
+});
+
+test('a mistyped command timeout is refused at startup, not at the first command', () => {
+  // The failure mode this guards is silent and total: a string or a float
+  // reaches `setTimeout` as NaN and fires on the next tick, so every command is
+  // killed the instant it starts. That looks like broken PowerShell, not a
+  // mistyped config, and the runner is the last place anyone would look.
+  const home = mkdtempSync(join(tmpdir(), 'aida-config-timeout-test-'));
+  const configFile = join(home, 'config.json');
+
+  try {
+    writeFileSync(configFile, JSON.stringify({ commandTimeoutMs: '5min' }));
+    assert.throws(() => loadConfig({ home, configFile }), /commandTimeoutMs/);
+
+    writeFileSync(configFile, JSON.stringify({ commandTimeoutMs: 600_000 }));
+    assert.equal(loadConfig({ home, configFile }).commandTimeoutMs, 600_000);
+
+    // Five minutes: long enough for an install or a build, still a ceiling
+    // rather than a licence — the setup prompt asks for steps of about a minute.
+    assert.equal(DEFAULTS.commandTimeoutMs, 300_000);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });
