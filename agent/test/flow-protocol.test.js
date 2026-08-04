@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aidaResultPrompt, flowSetupPrompt, parseAidaCall } from '../src/flow/protocol.js';
+import { aidaResultPrompt, flowSetupPrompt, parseAidaCall, payloadIncomplete } from '../src/flow/protocol.js';
 
 test('aida_call accepts one strict JSON payload', () => {
   assert.deepEqual(
@@ -378,4 +378,27 @@ test('a single remaining part is not announced as a range', () => {
 
   const many = aidaResultPrompt({ callId: 'x', status: 'ok', output: 'a', part: 2, parts: 7 });
   assert.match(many, /parts 3 to 7 are still waiting/);
+});
+
+test('a payload still arriving is told apart from one that was truncated', () => {
+  // The distinction the settle logic rests on. An unclosed object usually means
+  // the page is still writing the message, not that the reply was cut short —
+  // verified against the real call 137, a complete 20,660-character command
+  // that was refused as "cut off" because AIDA read half of it.
+  const head = 'aida_call\n{"id":"x","command":"Set-Content a.txt \'aaa';
+  assert.equal(payloadIncomplete(head), true);
+
+  // Closed, so nothing is outstanding — including with prose after it.
+  assert.equal(payloadIncomplete('aida_call\n{"id":"x","command":"Get-Date"}'), false);
+  assert.equal(payloadIncomplete('aida_call\n{"id":"x","command":"Get-Date"}\nDone.'), false);
+
+  // A brace inside the command must not read as the end of the object.
+  assert.equal(
+    payloadIncomplete('aida_call\n{"id":"x","command":"ForEach-Object { $_.Name }"'),
+    true,
+  );
+
+  // Ordinary prose has nothing outstanding either, or every reply would hold.
+  assert.equal(payloadIncomplete('No PowerShell needed here.'), false);
+  assert.equal(payloadIncomplete('I will emit an aida_call\nshortly.'), false);
 });

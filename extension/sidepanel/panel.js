@@ -975,6 +975,10 @@ function flowHistoryLabel(entry) {
           entry.windowOpen ? ' · window left open' : ''}`;
     case 'result_sent': return `Result returned to ChatGPT (${entry.status})`;
     case 'assistant_message': return 'ChatGPT replied without a PowerShell call';
+    // The turn is being held because the call's JSON has not closed yet. Named,
+    // because a held turn otherwise looks exactly like a run that went quiet.
+    case 'call_incomplete': return `Waiting for the rest of a call (${entry.chars} chars so far)`;
+    case 'reread': return `Message had grown — re-read at ${entry.now} chars`;
     case 'protocol_error': return `Protocol rejected: ${entry.code}`;
     case 'call_rejected': return `Call rejected: ${entry.reason}`;
     case 'mode_changed': return `Execution mode ${entry.from} → ${entry.to}`;

@@ -5,7 +5,7 @@ import { STATE as JOB_STATE } from '../shell/jobs.js';
 import { flowOutputPath, writeFlowOutput } from '../shell/scripts.js';
 import { stripAnsi } from '../shell/ansi.js';
 import { log } from '../logger.js';
-import { flowSetupPrompt, aidaResultPrompt, parseAidaCall } from './protocol.js';
+import { flowSetupPrompt, aidaResultPrompt, parseAidaCall, payloadIncomplete } from './protocol.js';
 
 export const FLOW_STATE = {
   IDLE: 'idle',
@@ -35,6 +35,10 @@ const DEFAULTS = {
   // extension's own reconnect backs off to 30s as well, so anything under a
   // minute would give up while the browser is on its way back.
   transientGraceMs: 60_000,
+  // How long an `aida_call` whose JSON has not closed may stay unchanged before
+  // it is finally treated as a truncated reply rather than one still arriving.
+  // Long on purpose: settling early costs a valid call, waiting costs seconds.
+  incompleteQuietMs: 20_000,
 };
 
 const TERMINAL = new Set([FLOW_STATE.STOPPED, FLOW_STATE.FAILED]);
@@ -380,6 +384,8 @@ export function createFlow({ transport, jobs, config }) {
       endedAt: null,
       candidate: null,
       candidateEverGenerating: false,
+      /** Whether this candidate's incomplete-payload hold has been recorded. */
+      candidateHeld: false,
       quietSince: null,
       /** Last poll shape actually logged, so unchanged ones stay out of the log. */
       wireLastPoll: null,
@@ -917,11 +923,51 @@ export function createFlow({ transport, jobs, config }) {
     await deliverResult(run);
   }
 
-  async function consumeAssistant(run, text) {
+  /**
+   * Look at the message once more before refusing it.
+   *
+   * A refusal is delivered by *sending a message*, and sending re-baselines the
+   * run past everything currently on screen. So a message that had grown since
+   * it was settled — the rest of a call that was still streaming — is not just
+   * missed, it becomes unreachable: valid, present in the transcript, and
+   * permanently behind the baseline. That is how call 137 disappeared.
+   *
+   * Polled against the baseline the run held *before* the settle, so the same
+   * message reads as new and comes back in full. Best effort by design: a
+   * failure here must not turn a refusal into a failed run, and the refusal
+   * that follows is still correct — just about older text.
+   */
+  async function regrown(run, settled, priorBaseline) {
+    if (!priorBaseline) return null;
+    let state;
+    try {
+      state = await wire(
+        run,
+        'webchat.poll',
+        { site: 'chatgpt', tabId: run.tabId, before: priorBaseline },
+        { timeoutMs: 20_000, instance: run.instance || undefined },
+      );
+    } catch {
+      return null;
+    }
+    const text = typeof state?.text === 'string' ? state.text : '';
+    if (!state?.started || text.length <= settled.length) return null;
+    run.baseline = state.before ?? run.baseline;
+    return text;
+  }
+
+  async function consumeAssistant(run, text, priorBaseline = null) {
     let call;
     try {
       call = parseAidaCall(text);
     } catch (err) {
+      // `priorBaseline` is passed only on the first attempt, so this can happen
+      // at most once — a message that is still wrong when re-read is refused.
+      const fuller = await regrown(run, text, priorBaseline);
+      if (fuller) {
+        record(run, { type: 'reread', was: text.length, now: fuller.length });
+        return consumeAssistant(run, fuller);
+      }
       record(run, { type: 'protocol_error', code: err.code, message: err.message });
       run.pendingResult = {
         callId: null,
@@ -1011,24 +1057,54 @@ export function createFlow({ transport, jobs, config }) {
       if (state.text !== run.candidate) {
         run.candidate = state.text;
         run.quietSince = Date.now();
+        run.candidateHeld = false;
         continue;
       }
       run.quietSince ??= Date.now();
-      const quietRequired = run.candidateEverGenerating ? limits.quietMs : limits.quietMs * 3;
-      if (Date.now() - run.quietSince < quietRequired) continue;
+
+      // An `aida_call` whose JSON has not closed means the message is still
+      // being written far more often than it means the reply was truncated.
+      //
+      // The ordinary window is `quietMs` (1.2s) against a poll every 1.5s —
+      // one poll of stillness. A 20,000 character call streams for many
+      // seconds, and one pause in rendering inside that stream is enough to
+      // settle the turn on half a message. Call 137 was refused that way: a
+      // complete, valid command, read in half, answered with "your reply hit
+      // its own length limit", and then buried when the refusal re-baselined
+      // past the finished text.
+      //
+      // So an unclosed payload raises the bar rather than removing it. Waiting
+      // costs seconds; settling early costs the call.
+      const incomplete = payloadIncomplete(state.text);
+      const quietRequired = incomplete
+        ? limits.incompleteQuietMs
+        : run.candidateEverGenerating ? limits.quietMs : limits.quietMs * 3;
+      if (Date.now() - run.quietSince < quietRequired) {
+        // Once per candidate. A held turn otherwise looks identical to a run
+        // that has simply gone quiet, which is the thing hardest to diagnose.
+        if (incomplete && !run.candidateHeld) {
+          run.candidateHeld = true;
+          record(run, { type: 'call_incomplete', chars: state.text.length });
+        }
+        continue;
+      }
 
       // Re-checked here because the poll and the quiet window are seconds of
       // awaiting during which a pause can land. The check at the top of the
       // iteration is too early to see it, and this is the last point before
       // the run would commit to executing something.
+      // Kept so a refusal can look at the message again before answering it.
+      // Advancing the baseline is what makes a settle irreversible.
+      const settledFrom = run.baseline;
       run.baseline = state.before ?? {
         count: run.baseline?.count ?? 0,
         text: state.text,
       };
       run.candidate = null;
       run.candidateEverGenerating = false;
+      run.candidateHeld = false;
       run.quietSince = null;
-      await consumeAssistant(run, state.text);
+      await consumeAssistant(run, state.text, settledFrom);
     }
   }
 

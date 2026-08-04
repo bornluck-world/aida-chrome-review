@@ -25,6 +25,30 @@ export class FlowProtocolError extends Error {
  * command cannot end the scan early.
  */
 /**
+ * Does this message hold an `aida_call` whose payload has not finished arriving?
+ *
+ * A reply is read from the page while the page is still writing it, and the
+ * poll settles a turn after a short window of unchanged text. On a 20,000
+ * character call that window is one poll of stillness in a stream lasting many
+ * seconds, and a single pause in rendering settles the turn on half a message.
+ * Verified against the real thing: call 137 was a complete, valid 20,660
+ * character command that parses cleanly today, and it was refused as "cut off"
+ * because AIDA read half of it.
+ *
+ * An unclosed object is therefore not proof of a truncated *reply* — it is
+ * evidence the reply is still being written. The caller waits instead of
+ * answering, and only treats it as truncation once the text has stopped
+ * growing for far longer than an ordinary settle.
+ */
+export function payloadIncomplete(text) {
+  if (typeof text !== 'string') return false;
+  const marker = text.match(/(?:^|\n)[ \t]*(?:```)?aida_call[ \t]*\r?\n/i);
+  if (!marker) return false;
+  const object = firstJsonObject(text.slice(marker.index + marker[0].length));
+  return object.found && !object.complete;
+}
+
+/**
  * A call payload that is in the message but not where a call may be issued.
  *
  * Silence was the old answer, and silence is a deadlock: the model believes it

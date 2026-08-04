@@ -1105,3 +1105,93 @@ test('the clock restarts on a real state change and not on a repeated one', asyn
   assert.equal(flow.snapshot(run).stateSince, run.stateSince, 'and the panel is told');
   flow.stop(run.id);
 });
+
+/** A poll frame that looks like a finished-rendering assistant message. */
+const settledPoll = (text) => ({
+  started: true,
+  generating: false,
+  text,
+  before: { count: 2, text },
+  conversationId: 'conversation-1',
+});
+
+// The real shape: a long command whose JSON has not closed yet because the page
+// is still writing it. Call 137 was 20,660 characters of valid command refused
+// as "cut off" for exactly this reason.
+const HALF_CALL = 'aida_call\n{"id":"big-1","command":"Set-Content page.html \'<div>aaaa';
+const WHOLE_CALL = 'aida_call\n{"id":"big-1","command":"Set-Content page.html x","purpose":"write"}';
+
+test('a call still being written is waited out, not refused as truncated', async () => {
+  const { flow, transport } = partsFlow({ output: 'ok', maxChars: 8000 });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+
+  // Six polls of the same half-written payload. Under the ordinary 1.2s window
+  // this settles on the second one and answers "your reply hit its own length
+  // limit" about a command that was still arriving.
+  for (let i = 0; i < 6; i += 1) transport.polls.push(settledPoll(HALF_CALL));
+  await waitFor(() => run.history.some((e) => e.type === 'call_incomplete'));
+  await waitFor(() => transport.polls.length === 0);
+
+  assert.equal(submits(transport).length, 1, 'only the setup prompt — nothing was refused');
+  assert.equal(
+    run.history.filter((e) => e.type === 'call_incomplete').length, 1,
+    'held once per candidate, not once per poll',
+  );
+  assert.equal(run.history.filter((e) => e.type === 'protocol_error').length, 0);
+
+  // The rest arrives and the call runs as if nothing had happened.
+  transport.polls.push(settledPoll(WHOLE_CALL), settledPoll(WHOLE_CALL));
+  await waitFor(() => run.currentCall?.id === 'big-1');
+  assert.equal(run.state, FLOW_STATE.RUNNING);
+
+  flow.stop(run.id);
+});
+
+test('a refusal re-reads the message before it buries it', async () => {
+  // Sending a refusal re-baselines the run past everything on screen, so a
+  // message that grew after being settled becomes unreachable — valid, present
+  // in the transcript, and permanently behind the baseline. That is how call
+  // 137 disappeared: refused, then buried by its own refusal.
+  const transport = fakeTransport();
+  let polls = 0;
+  transport.call = async function call(method, params, options) {
+    this.calls.push({ method, params, options });
+    if (method === 'webchat.bind') {
+      return { tabId: 5, conversationId: 'conversation-1', before: { count: 0, text: '' } };
+    }
+    if (method === 'webchat.submit') {
+      return { before: { count: 0, text: '' }, conversationId: 'conversation-1' };
+    }
+    if (method === 'webchat.poll') {
+      // Settle on the half-written payload, then finish writing it before the
+      // refusal can go out.
+      polls += 1;
+      return settledPoll(polls <= 2 ? HALF_CALL : WHOLE_CALL);
+    }
+    throw new Error(method);
+  };
+
+  const jobs = controlledJobs();
+  const flow = createFlow({
+    transport,
+    jobs,
+    config: {
+      shellMode: 'auto',
+      webShellMode: 'auto',
+      // Deliberately impatient, to force the settle this guards against.
+      flow: { pollIntervalMs: 5, quietMs: 1, incompleteQuietMs: 1 },
+    },
+  });
+
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+  await waitFor(() => run.currentCall?.id === 'big-1');
+
+  assert.equal(jobs.created.length, 1, 'the completed call runs');
+  assert.equal(jobs.created[0].command, 'Set-Content page.html x');
+  assert.ok(run.history.some((e) => e.type === 'reread'), 'and says it looked again');
+  // The refusal must never have been sent: only the setup prompt went out.
+  assert.equal(submits(transport).length, 1);
+  assert.equal(run.history.filter((e) => e.type === 'protocol_error').length, 0);
+
+  flow.stop(run.id);
+});

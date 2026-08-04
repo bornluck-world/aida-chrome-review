@@ -44,6 +44,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D53](#d53) | A command gets five minutes, and a timeout says so | 2026-08-04 |
 | [D54](#d54) | The panel shows how long, because Flow will not impose how long | 2026-08-04 |
 | [D55](#d55) | A rejection says nothing ran; the parser stops blaming the JSON | 2026-08-04 |
+| [D56](#d56) | An unclosed payload means "still writing", not "truncated" | 2026-08-04 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -1315,3 +1316,51 @@ only when the payload parses *and* carries an `id` — so a sentence mentioning
 **Consequence:** the framing distinction is now load-bearing. Anything that
 reaches the model as `status: "rejected"` must be something that did not run;
 anything that ran, even badly, is a result.
+
+## D56
+### An unclosed payload means "still writing", not "truncated"
+
+**Chosen:** an `aida_call` whose JSON has not closed raises the settle bar to
+`incompleteQuietMs` (20s) instead of being answered, and a refusal re-reads the
+message before its own delivery buries it.
+
+**The evidence that forced this.** Call 137 was refused as "the payload is cut
+off — your reply hit its own length limit". It was not. Pulled out of the tab
+with the selectors `pagePoll` uses and run through the real parser: 21,875
+characters, a complete and valid 20,660-character command that parses cleanly.
+The reply was never truncated. **The read was.**
+
+**One poll of stillness is the whole margin.** The loop settles a turn after
+`quietMs` — 1,200ms — of unchanged text, polling every 1,500ms. That is a single
+poll. A 20,000-character command streams for many seconds, and one pause in
+rendering inside that stream settles the turn on half a message. This is D33
+wearing different clothes: a mid-stream pause reads as a finished answer.
+
+**And the refusal buried the evidence.** Delivering a rejection means *sending a
+message*, and `submitToConversation` re-baselines the run to the transcript as
+it stands — by then including the finished call. So the complete, valid command
+was still on screen and permanently behind the baseline. Refused, then made
+unreachable by its own refusal. That is why there is no `.ps1` for 137 while
+every neighbouring id has one.
+
+**The fix uses the evidence already computed.** `firstJsonObject` knows whether
+the object closed; an open one is far more often a message still arriving than a
+reply cut short. So it holds instead of answering. Bounded at 20s of *unchanged*
+text, because a genuinely truncated reply must still be refused rather than
+waited on forever — waiting costs seconds, settling early costs the call.
+
+**Re-reading is the general guard.** Before any refusal goes out, the message is
+polled again against the baseline the run held *before* the settle, so the same
+message reads as new and comes back whole. If it grew, the fuller text is
+consumed instead and the refusal never happens. Best effort by design: a failed
+re-read must not turn a refusal into a failed run. It is passed only on the
+first attempt, so it cannot recurse.
+
+**What this corrects.** The model split 137 into 8a/8b after being told its
+reply was too long. That worked, but the diagnosis was false and the split was
+never necessary — a rejection that is confidently wrong is worse than one that
+is vague, because it is acted on.
+
+**Consequence:** turns holding for an incomplete payload are visible
+(`call_incomplete`, recorded once per candidate) rather than looking like a run
+that has gone quiet.
