@@ -1153,22 +1153,34 @@ function renderAnsi(host, text) {
  * Give ellipsised text a tooltip carrying the whole value — but only while it
  * is actually cut off.
  *
- * Unconditionally is worse than not at all: a bubble that repeats text already
- * fully on screen is noise, and every one of them is an absolutely-positioned
- * `::after` that still counts toward the panel's `scrollWidth`, which is what
- * gave it a horizontal scrollbar once already.
+ * The tooltip cannot live on the element it describes. Ellipsising *requires*
+ * `overflow: hidden`, and that clips the element's own `::after` — which is
+ * exactly what balloon.css renders the bubble as. Attribute set, bubble
+ * invisible, nothing in the DOM to suggest why. So the measurement happens on
+ * the clipped node and the tooltip is attached to a `host` above it that does
+ * not clip.
  *
- * Measured rather than guessed from length, because whether a string fits
- * depends on the font and the panel width, both of which change.
+ * `down-right` for the same reason one level up. The card stack is a scroll
+ * container that also hides horizontal overflow, so the bubble has to stay
+ * inside it on both axes: above the row is clipped at the top edge, and
+ * `down-left` anchors the bubble's right edge to the row's left, sending a
+ * 200px bubble off the left of a 345px panel — it rendered as a sliver.
+ * Anchoring left and extending right keeps it in.
+ *
+ * Only while clipped, because a bubble repeating text already fully on screen
+ * is noise — and every one is an absolutely-positioned pseudo-element that
+ * still counts toward the panel's `scrollWidth`, which is what gave it a
+ * horizontal scrollbar once already. Measured rather than guessed from length,
+ * since what fits depends on the font and the panel width.
  */
-function tooltipWhenClipped(node, full, position = 'left') {
-  if (!node) return;
+function tooltipWhenClipped(node, host, full, position = 'down-right') {
+  if (!node || !host) return;
   if (full && node.scrollWidth > node.clientWidth + 1) {
-    node.setAttribute('aria-label', full);
-    node.setAttribute('data-balloon-pos', position);
+    host.setAttribute('aria-label', full);
+    host.setAttribute('data-balloon-pos', position);
   } else {
-    node.removeAttribute('aria-label');
-    node.removeAttribute('data-balloon-pos');
+    host.removeAttribute('aria-label');
+    host.removeAttribute('data-balloon-pos');
   }
 }
 
@@ -1203,7 +1215,7 @@ function renderFlow(run) {
   el('flowBinding').textContent = binding;
   // The conversation id is what Refresh compares against, so seeing all of it
   // matters when a run refuses to resume.
-  tooltipWhenClipped(el('flowBinding'), run ? binding : '', 'down-left');
+  tooltipWhenClipped(el('flowBinding'), el('flowHeadText'), run ? binding : '');
   renderFlowDetected();
 
   if (run?.scriptDirectory) {
@@ -1222,8 +1234,14 @@ function renderFlow(run) {
   el('flowCallId').textContent = call?.id ?? 'none';
   // Call ids are model-authored and routinely longer than the row — the id is
   // also what a part request has to quote back, so it has to be readable in
-  // full somewhere.
-  tooltipWhenClipped(el('flowCallId'), call?.id ?? '');
+  // full somewhere. Hosted on the summary, which does not clip; the label is
+  // included so the row's accessible name stays complete rather than being
+  // replaced by a bare id.
+  tooltipWhenClipped(
+    el('flowCallId'),
+    el('flowCallId').closest('summary'),
+    call?.id ? `Last request: ${call.id}` : '',
+  );
   el('flowCommand').textContent = call?.command ?? '(no request yet)';
   const purpose = el('flowPurpose');
   purpose.hidden = !call?.purpose;

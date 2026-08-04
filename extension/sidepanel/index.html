@@ -180,7 +180,12 @@
 
     <section class="flow-panel" id="flowPanel">
       <div class="flow-head">
-        <div>
+        <!--
+          `flowHeadText` hosts the binding tooltip. It cannot go on the caption
+          itself: that element ellipsises, which needs `overflow: hidden`, which
+          clips the very pseudo-element balloon.css draws the bubble as.
+        -->
+        <div id="flowHeadText">
           <!--
             A picker rather than a label, because the leg AIDA drives is a
             choice the design already anticipates — every relay site has an
@@ -281,6 +286,7 @@
           <summary>
             <strong>Last request</strong>
             <span id="flowCallId">none</span>
+            <span class="flow-caret" aria-hidden="true"></span>
           </summary>
           <div class="flow-card-body">
             <pre id="flowCommand">(no request yet)</pre>
@@ -297,6 +303,7 @@
           <summary>
             <strong>PowerShell output</strong>
             <span id="flowOutputStatus"></span>
+            <span class="flow-caret" aria-hidden="true"></span>
           </summary>
           <div class="flow-card-body">
             <pre id="flowOutput">(no output yet)</pre>
@@ -308,6 +315,7 @@
           <summary>
             <strong>Flow history</strong>
             <span id="flowHistoryMeta"></span>
+            <span class="flow-caret" aria-hidden="true"></span>
           </summary>
           <div class="flow-card-body flow-history" id="flowHistory">
             <div class="placeholder"><strong>No flow activity yet.</strong></div>

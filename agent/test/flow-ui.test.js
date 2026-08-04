@@ -54,13 +54,27 @@ test('a tooltip is attached only to text that is actually cut off', () => {
   assert.match(panelJs, /removeAttribute\('aria-label'\)/, 'and removed again when it fits');
 
   // The two model-authored strings that routinely outgrow their row.
-  assert.match(panelJs, /tooltipWhenClipped\(el\('flowCallId'\)/);
-  assert.match(panelJs, /tooltipWhenClipped\(el\('flowBinding'\)/);
+  assert.match(panelJs, /tooltipWhenClipped\(\s*el\('flowCallId'\)/);
+  assert.match(panelJs, /tooltipWhenClipped\(\s*el\('flowBinding'\)/);
 
   // The value must be free to shrink, or it pushes the disclosure arrow out
   // instead of ellipsising; the label must not, or a long id wraps it.
   assert.match(panelCss, /summary > span \{[^}]*min-width: 0/s);
   assert.match(panelCss, /summary strong \{ flex: none/);
+
+  // The tooltip cannot sit on the element it describes: ellipsising needs
+  // `overflow: hidden`, which clips the very pseudo-element balloon.css draws
+  // the bubble as. Hence a separate host.
+  assert.match(panelJs, /closest\('summary'\)/);
+  assert.match(panelHtml, /id="flowHeadText"/);
+
+  // And the summary must own neither pseudo-element, or `content` wins over
+  // balloon's and the bubble renders as a small box holding the caret. This is
+  // invisible in the DOM — the attributes are all correct — so it needs pinning
+  // here rather than being left to be rediscovered.
+  assert.doesNotMatch(panelCss, /\.flow-card > summary::(after|before)\s*\{/);
+  assert.match(panelCss, /\.flow-caret::before \{ content/);
+  assert.match(panelHtml, /class="flow-caret"/);
 });
 
 test('ANSI output is rendered as nodes, never as markup', () => {

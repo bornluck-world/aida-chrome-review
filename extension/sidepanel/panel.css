@@ -869,12 +869,14 @@ body.panel {
      disclosure arrow out of the row instead of being cut off. */
   min-width: 0;
 }
-.flow-card > summary::after {
-  color: var(--muted);
-  content: '\25B8';
-  font-size: 9px;
-}
-.flow-card[open] > summary::after { content: '\25BE'; }
+/* The caret is its own element rather than `summary::after`.
+   balloon.css draws its bubble as `::after` and its tail as `::before`, so a
+   summary that owns either cannot also host a tooltip — `content` simply wins
+   and the bubble renders as a 9px box containing the arrow. Both pseudo
+   elements on the summary are left free for it. */
+.flow-caret { flex: none; color: var(--muted); font-size: 9px; line-height: 1; }
+.flow-caret::before { content: '\25B8'; }
+.flow-card[open] .flow-caret::before { content: '\25BE'; }
 .flow-card-body { padding: 0 9px 9px; }
 
 /* Tinted while the card holds something live — a call in flight, output from
