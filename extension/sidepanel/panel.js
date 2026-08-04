@@ -1160,12 +1160,13 @@ function renderAnsi(host, text) {
  * the clipped node and the tooltip is attached to a `host` above it that does
  * not clip.
  *
- * `down-right` for the same reason one level up. The card stack is a scroll
- * container that also hides horizontal overflow, so the bubble has to stay
- * inside it on both axes: above the row is clipped at the top edge, and
- * `down-left` anchors the bubble's right edge to the row's left, sending a
- * 200px bubble off the left of a 345px panel — it rendered as a sliver.
- * Anchoring left and extending right keeps it in.
+ * `down-right` — below the row, pinned to its right edge, where the value it
+ * describes sits. The card stack is a scroll container that also hides
+ * horizontal overflow, so the bubble has to stay inside it on both axes:
+ * `up` is clipped at the top edge and `down` centres a 200px bubble in a 345px
+ * panel. Note `down-right` is *not* a balloon.css built-in — this build ships
+ * only up/down/left/right — so ui.css defines it; a compound value it does not
+ * know half-applies and lands the bubble somewhere arbitrary without erroring.
  *
  * Only while clipped, because a bubble repeating text already fully on screen
  * is noise — and every one is an absolutely-positioned pseudo-element that

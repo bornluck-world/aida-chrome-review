@@ -125,6 +125,32 @@
   text-align: left;
 }
 
+/*
+  `down-right`: below the element, pinned to its right edge.
+
+  balloon.css 1.2.0 ships only up / down / left / right. A compound value like
+  `down-right` therefore half-works — it matches the `^="down"` prefix rules, so
+  it gets `top: 100%` and an arrow and looks plausible, but misses the exact
+  `="down"` rules that place it horizontally and settle it on hover. That is a
+  quiet failure: the tooltip appears, in the wrong place, with no clue that the
+  value was never supported.
+
+  It is worth adding rather than substituting `down`, because neither built-in
+  fits a full-width row in a 345px panel: `down` centres the bubble, and `right`
+  puts it off the panel entirely. Only the horizontal anchoring and the hover
+  transform are needed here — the prefix rules already supply the rest.
+*/
+[aria-label][data-balloon-pos="down-right"]::after,
+[aria-label][data-balloon-pos="up-right"]::after { left: auto; right: 0; }
+[aria-label][data-balloon-pos="down-right"]::before,
+[aria-label][data-balloon-pos="up-right"]::before { left: auto; right: 14px; }
+[aria-label][data-balloon-pos="down-right"]:hover::after,
+[aria-label][data-balloon-pos="down-right"]:hover::before,
+[aria-label][data-balloon-pos="up-right"]:hover::after,
+[aria-label][data-balloon-pos="up-right"]:hover::before {
+  transform: translate(0, 0);
+}
+
 * { box-sizing: border-box; }
 
 body {

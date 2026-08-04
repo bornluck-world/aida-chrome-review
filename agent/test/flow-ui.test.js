@@ -77,6 +77,31 @@ test('a tooltip is attached only to text that is actually cut off', () => {
   assert.match(panelHtml, /class="flow-caret"/);
 });
 
+test('every balloon position used is one that actually exists', () => {
+  // balloon.css 1.2.0 ships only up/down/left/right. A compound value like
+  // `down-left` half-works: it matches the `^="down"` prefix rules, so a bubble
+  // appears with an arrow and looks plausible, while missing the exact-match
+  // rules that place it and settle it on hover. Nothing errors and nothing in
+  // the DOM says the value was never supported.
+  const balloon = readFileSync(new URL('../../extension/vendor/balloon.min.css', import.meta.url), 'utf8');
+  const builtIn = new Set([...balloon.matchAll(/data-balloon-pos\s*=\s*"([^"]+)"/g)].map((m) => m[1]));
+  const added = new Set([...uiCss.matchAll(/data-balloon-pos="([^"]+)"/g)].map((m) => m[1]));
+
+  const used = new Set([
+    ...[...panelHtml.matchAll(/data-balloon-pos="([^"]+)"/g)].map((m) => m[1]),
+    ...[...panelJs.matchAll(/data-balloon-pos',\s*'([^']+)'/g)].map((m) => m[1]),
+    ...[...panelJs.matchAll(/position = '([^']+)'/g)].map((m) => m[1]),
+  ]);
+
+  assert.ok(used.size > 0, 'the panel should use some tooltips');
+  for (const pos of used) {
+    assert.ok(
+      builtIn.has(pos) || added.has(pos),
+      `data-balloon-pos="${pos}" is defined neither by balloon.css nor by ui.css`,
+    );
+  }
+});
+
 test('ANSI output is rendered as nodes, never as markup', () => {
   // This is command output: model-authored, run against the local machine, and
   // echoing whatever a file or a web page happened to contain. Parsing it as
