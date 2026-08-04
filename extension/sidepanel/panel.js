@@ -1174,15 +1174,50 @@ function renderAnsi(host, text) {
  * horizontal scrollbar once already. Measured rather than guessed from length,
  * since what fits depends on the font and the panel width.
  */
-function tooltipWhenClipped(node, host, full, position = 'down-right') {
-  if (!node || !host) return;
-  if (full && node.scrollWidth > node.clientWidth + 1) {
+function setTooltip(host, full, clipped, position = 'down-right') {
+  if (!host) return;
+  if (clipped && full) {
     host.setAttribute('aria-label', full);
     host.setAttribute('data-balloon-pos', position);
   } else {
     host.removeAttribute('aria-label');
     host.removeAttribute('data-balloon-pos');
   }
+}
+
+const isClipped = (node) => Boolean(node) && node.scrollWidth > node.clientWidth + 1;
+
+/**
+ * Truncate from the *front*, keeping the end of the value against the right.
+ *
+ * `text-overflow: ellipsis` can only clip the tail, so a long call id filled
+ * the row starting right after the label and showed its opening characters —
+ * which are the part every id has in common. What distinguishes one call from
+ * the next is the end: the step name and the counter.
+ *
+ * Done here rather than with the `direction: rtl` trick, which reorders neutral
+ * characters at the string's edges — and ids may end in `.`, `-`, `:` or `_`,
+ * which would jump to the wrong side. Binary search costs about seven layout
+ * reads for a 128-character id, once a second.
+ *
+ * Returns whether anything was removed, since after this the text fits by
+ * construction and measuring it again would always say "not clipped".
+ */
+function clipStart(node, full) {
+  if (!node) return false;
+  node.textContent = full;
+  if (!isClipped(node)) return false;
+
+  let keepFrom = 0;
+  let hi = full.length;
+  while (keepFrom < hi) {
+    const mid = Math.floor((keepFrom + hi) / 2);
+    node.textContent = `…${full.slice(mid)}`;
+    if (isClipped(node)) keepFrom = mid + 1;
+    else hi = mid;
+  }
+  node.textContent = `…${full.slice(keepFrom)}`;
+  return true;
 }
 
 function renderFlow(run) {
@@ -1216,7 +1251,7 @@ function renderFlow(run) {
   el('flowBinding').textContent = binding;
   // The conversation id is what Refresh compares against, so seeing all of it
   // matters when a run refuses to resume.
-  tooltipWhenClipped(el('flowBinding'), el('flowHeadText'), run ? binding : '');
+  setTooltip(el('flowHeadText'), run ? binding : '', isClipped(el('flowBinding')));
   renderFlowDetected();
 
   if (run?.scriptDirectory) {
@@ -1232,16 +1267,16 @@ function renderFlow(run) {
   // so the tint means "running now", not "there is text here".
   const call = run?.currentCall ?? run?.lastCall ?? null;
   el('flowCurrent').classList.toggle('active', Boolean(run?.currentCall));
-  el('flowCallId').textContent = call?.id ?? 'none';
-  // Call ids are model-authored and routinely longer than the row — the id is
-  // also what a part request has to quote back, so it has to be readable in
-  // full somewhere. Hosted on the summary, which does not clip; the label is
-  // included so the row's accessible name stays complete rather than being
-  // replaced by a bare id.
-  tooltipWhenClipped(
-    el('flowCallId'),
+  // Call ids are model-authored and routinely longer than the row. The whole id
+  // is what a part request has to quote back, so it has to be readable
+  // somewhere — hence the tooltip, hosted on the summary because that does not
+  // clip. The label is included so the row's accessible name stays complete
+  // rather than being replaced by a bare id.
+  const clippedId = clipStart(el('flowCallId'), call?.id ?? 'none');
+  setTooltip(
     el('flowCallId').closest('summary'),
     call?.id ? `Last request: ${call.id}` : '',
+    clippedId,
   );
   el('flowCommand').textContent = call?.command ?? '(no request yet)';
   const purpose = el('flowPurpose');
