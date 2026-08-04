@@ -857,17 +857,24 @@ body.panel {
    should never move. */
 .flow-card > summary strong { flex: none; white-space: nowrap; }
 .flow-card > summary > span {
-  flex: 1;
+  /* Pushed against the caret by the auto margin, and capped so it never grows
+     back across the row to meet the label. Stretching it to fill instead meant
+     a long id began immediately after "Last request", which reads as the id
+     belonging to the label rather than sitting in its own column.
+
+     Truncation stays at the tail: the id is read from its start, and the whole
+     value is in the tooltip. `min-width: 0` is what lets it shrink at all — a
+     flex item's automatic minimum is its content, so without it a long id
+     pushes the caret out of the row instead of being cut off. */
+  flex: 0 1 auto;
+  margin-left: auto;
+  max-width: 60%;
+  min-width: 0;
   overflow: hidden;
   color: var(--muted);
   font-family: var(--mono);
-  text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
-  /* Without this the ellipsis never appears: a flex item's automatic minimum
-     size is its content, so a long call id refuses to shrink and pushes the
-     disclosure arrow out of the row instead of being cut off. */
-  min-width: 0;
 }
 /* The caret is its own element rather than `summary::after`.
    balloon.css draws its bubble as `::after` and its tail as `::before`, so a

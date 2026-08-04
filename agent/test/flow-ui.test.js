@@ -53,20 +53,17 @@ test('a tooltip is attached only to text that is actually cut off', () => {
   assert.match(panelJs, /scrollWidth > node\.clientWidth/, 'measured, not guessed from length');
   assert.match(panelJs, /removeAttribute\('aria-label'\)/, 'and removed again when it fits');
 
-  // The call id is truncated from the front, so the end — the part that tells
-  // one call from another — stays against the right edge. CSS can only clip a
-  // tail, which showed the opening characters every id shares.
-  assert.match(panelJs, /function clipStart\(/);
-  assert.match(panelJs, /clipStart\(el\('flowCallId'\)/);
-  assert.match(panelJs, /`…\$\{full\.slice/, 'the ellipsis goes at the front');
-
   // The two model-authored strings that routinely outgrow their row.
   assert.match(panelJs, /setTooltip\(\s*el\('flowCallId'\)\.closest\('summary'\)/);
   assert.match(panelJs, /setTooltip\(el\('flowHeadText'\)/);
 
-  // After front-truncation the text fits by construction, so the tooltip has to
-  // key off whether anything was removed rather than re-measuring.
-  assert.match(panelJs, /const clippedId = clipStart/);
+  // The value column is pushed to the caret by an auto margin and capped, so a
+  // long id keeps its own column instead of growing back to meet the label and
+  // reading as part of it. Truncation stays at the tail — the id is read from
+  // its start.
+  assert.match(panelCss, /summary > span \{[^}]*margin-left: auto/s);
+  assert.match(panelCss, /summary > span \{[^}]*max-width: 60%/s);
+  assert.match(panelCss, /summary > span \{[^}]*text-overflow: ellipsis/s);
 
   // The value must be free to shrink, or it pushes the disclosure arrow out
   // instead of ellipsising; the label must not, or a long id wraps it.
