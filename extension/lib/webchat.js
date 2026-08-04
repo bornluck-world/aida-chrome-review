@@ -107,8 +107,25 @@ function waitForComplete(tabId, timeoutMs = 20_000) {
   });
 }
 
+/**
+ * Run a page function in the tab and hand back what it returned.
+ *
+ * `executeScript` resolves with **one entry per frame it actually injected
+ * into**, so an empty array means it injected into none — a discarded tab, a
+ * crashed renderer, an error page. That is not the same as a function that ran
+ * and returned nothing, and the two must not collapse into one value.
+ *
+ * They used to. This read `result?.result`, so "the page could not be reached"
+ * arrived at the caller as `undefined`, and `poll` spread it into its response:
+ * `started` came back missing, the Flow loop read that as "no reply yet", and
+ * the run polled a dead tab forever. Nothing was logged either — the wire log
+ * suppresses unchanged polls, and every one of those polls was identical.
+ *
+ * So: no injection is an error, and a genuine `undefined` return still passes
+ * through untouched.
+ */
 async function run(tabId, func, args) {
-  const [result] = await chrome.scripting.executeScript({
+  const [injection] = await chrome.scripting.executeScript({
     target: { tabId },
     func,
     args,
@@ -126,7 +143,13 @@ async function run(tabId, func, args) {
     // transport bug rather than a world bug.
     world: 'MAIN',
   });
-  return result?.result;
+  if (!injection) {
+    throw Object.assign(
+      new Error('The page could not be read — the tab is discarded, crashed, or showing an error page.'),
+      { code: 'page_unreachable' },
+    );
+  }
+  return injection.result;
 }
 
 /* ---------- bridge methods ---------- */
@@ -279,9 +302,23 @@ export async function submit({
   // `focus:true` when it is about to type a setup/result message, because the
   // bound conversation may no longer be the foreground tab and rich-text
   // composers reject input without real focus.
-  await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
-  if (focus && tab.windowId !== undefined) {
-    await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+  //
+  // But `focus` raises the *window*, and that is the operating system's focus,
+  // not the document's. Doing it unconditionally means a Flow run yanks Chrome
+  // in front of whatever the user is working in, once per call, for as long as
+  // the run lasts — and it buys nothing when the tab is already the one on
+  // screen. `composer.focus()` inside the page sets `document.activeElement`
+  // whether or not Chrome is the foreground application.
+  //
+  // So the window is raised only when this call had to change which tab is
+  // showing. Chrome sitting behind other applications with the conversation on
+  // top of its own window is left exactly where it is.
+  const active = (await chrome.tabs.get(tab.id).catch(() => null))?.active ?? tab.active;
+  if (!active) {
+    await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+    if (focus && tab.windowId !== undefined) {
+      await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    }
   }
 
   const state = await run(tab.id, pageProbe, [site.selectors]);
@@ -346,10 +383,22 @@ export async function poll({ site: siteId, before = 0, tabId = null }) {
   const tab = await findTab(site, tabId);
   if (!tab) throw Object.assign(new Error(`The ${site.label} tab was closed.`), { code: 'tab_closed' });
 
+  // Checked here as well as in `run`, because this is the call site where a
+  // missing answer is indistinguishable from a real one: spread an empty value
+  // into this object and the caller sees a well-formed poll saying "nothing has
+  // happened yet", which is the most expensive possible way to be wrong.
+  const state = await run(tab.id, pagePoll, [site.selectors, before]);
+  if (!state || typeof state !== 'object') {
+    throw Object.assign(
+      new Error(`The ${site.label} page returned no state — it is not answering.`),
+      { code: 'page_unreachable' },
+    );
+  }
+
   return {
     site: siteId,
     conversationId: conversationIdFrom(siteId, tab.url),
-    ...(await run(tab.id, pagePoll, [site.selectors, before])),
+    ...state,
   };
 }
 

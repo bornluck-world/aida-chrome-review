@@ -40,6 +40,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D49](#d49) | Setup is automatic: sites install-granted, a known origin re-pairs | 2026-08-01 |
 | [D50](#d50) | Flow logs both halves of the wire, minus the conversation text | 2026-08-01 |
 | [D51](#d51) | Oversized results are pulled in parts; a refused send is caught | 2026-08-03 |
+| [D52](#d52) | A read may be retried and a write may not; an unreadable page is an error | 2026-08-04 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -1118,3 +1119,62 @@ recoverable situation.
 **Consequence:** `flowResultMaxChars` is a guess at someone else's limit. Set
 low on purpose — a part too small costs one extra round trip, a part too large
 costs a refused message and the recovery ladder.
+
+## D52
+### A read may be retried and a write may not; an unreadable page is an error
+
+**Chosen:** a poll that fails transiently is sat through for `transientGraceMs`
+(60 s) before the run parks, and a page that cannot be read raises
+`page_unreachable` instead of answering with nothing.
+
+**The goal is unattended long-running work**, and the audit behind [§14.6](PLAN.md)
+found six obstacles to it. These are two of them; the two that make a run stop
+without saying so.
+
+**`undefined` was being read as "no reply yet".** `chrome.scripting.executeScript`
+resolves with one entry per frame it injected into — an empty array means it
+reached none, which is a discarded tab or a dead renderer. The extension read
+`result?.result` and spread it into the poll response, so the caller received a
+well-formed poll saying nothing had happened. The Flow loop believed it. And
+because the wire log drops unchanged polls, the *most* broken state produced the
+*quietest* log: thousands of identical polls against a page that was never
+coming back. No injection is now an error, checked both in the injector and
+again at the poll, which is the one call site where a missing answer is
+indistinguishable from a real one.
+
+**Parking on the first failure was the wrong default for a run nobody is
+watching.** `browser_timeout` meant "the conversation is unavailable" — true for
+a closed tab, wrong for an MV3 worker restart, which is ordinary on a run that
+lasts hours. Chrome floors the keepalive alarm at 30 s and the extension's
+reconnect backs off to 30 s, so a gap longer than the 20 s bridge timeout is
+routine rather than exceptional. A blip now costs a history row instead of the
+rest of the night.
+
+**The retry is for reads. It must never reach a write.** A poll repeated costs a
+round trip; a `webchat.submit` repeated puts the message in the conversation
+twice, and that is a trap this project has already hit from the other end — the
+CDP transport retrying a call whose *answer* was lost, not its send
+([PLAN.md](PLAN.md) §16). So `TRANSIENT_POLL_ERRORS` is consulted in the
+poll path alone, every submit path still parks on its first failure with the
+result buffered for Resume, and a test asserts the grace window never touches a
+send. The two sets deliberately overlap — the ordering of the checks is what
+separates them.
+
+**A pause, never a failure.** When the grace does run out the run parks rather
+than fails: pausing keeps the binding and Resume re-steers the tab, while
+failing is terminal and would strand an hour of work over a tab the user can fix
+in two seconds. Resume also clears the window — carried over, an exhausted one
+would re-park on the first poll and the retry it was resumed to make would never
+happen.
+
+**Window focus is the operating system's; the composer only wants the
+document's.** Flow set `focus: true` on every send, which raised the whole
+browser window — so a long run dragged Chrome in front of the user's work once
+per call. `composer.focus()` sets `document.activeElement` on the active tab of
+any window, focused or not, so the window is now raised only when the call had
+to change which tab is showing. A conversation sitting on top of a Chrome window
+that is itself behind an editor is left exactly where it is.
+
+**Consequence:** the run state alone no longer tells the whole story — a run can
+be `waiting_chatgpt` while degraded. The history says which, with one row per
+outage rather than one per failing poll, and the panel labels both.

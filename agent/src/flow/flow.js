@@ -29,6 +29,12 @@ const DEFAULTS = {
   // Mirrors config.flowResultMaxChars; kept here so a flow created without one
   // still splits rather than sending a message the composer will refuse.
   resultMaxChars: 8_000,
+  // How long a *reading* failure may persist before the run parks. Sized for
+  // the worst honest case rather than the typical one: an MV3 worker that dies
+  // mid-run comes back on a keepalive alarm Chrome floors at 30s, and the
+  // extension's own reconnect backs off to 30s as well, so anything under a
+  // minute would give up while the browser is on its way back.
+  transientGraceMs: 60_000,
 };
 
 const TERMINAL = new Set([FLOW_STATE.STOPPED, FLOW_STATE.FAILED]);
@@ -42,6 +48,35 @@ const CONVERSATION_ERRORS = new Set([
   'browser_not_connected',
   'instance_not_connected',
   'browser_timeout',
+  'page_unreachable',
+]);
+
+/**
+ * Failures a **poll** may sit through rather than park on.
+ *
+ * A long run is mostly waiting, and waiting is where the browser half is least
+ * stable: MV3 kills the worker, the bridge reconnects on an alarm floored at
+ * 30s, Chrome discards a background tab and re-injects into it on the next
+ * touch. Every one of those is over in seconds — but one missed poll used to
+ * park the run in PAUSED until a human noticed and clicked Resume, which on an
+ * unattended run means the whole thing stopped and nothing said so.
+ *
+ * The retry is safe here and **only** here. A poll is a read: repeating it
+ * costs a round trip. `webchat.submit` is not — retrying one that may already
+ * have landed sends the message twice, which is a trap this project has hit
+ * before (PLAN §16, "Peer receives the same prompt twice"). So the submit paths
+ * keep pausing on the first failure, and this set is consulted in the poll path
+ * alone.
+ *
+ * Codes that mean a human has to act — the tab was closed, the conversation
+ * changed underneath us — are deliberately absent: no amount of waiting fixes
+ * them, and waiting a minute to say so is strictly worse.
+ */
+const TRANSIENT_POLL_ERRORS = new Set([
+  'browser_timeout',
+  'browser_not_connected',
+  'instance_not_connected',
+  'page_unreachable',
 ]);
 
 const sleep = (ms) => new Promise((resolve) => {
@@ -206,6 +241,43 @@ export function createFlow({ transport, jobs, config }) {
       last.chars !== now.chars;
   }
 
+  /**
+   * Decide what a failed poll means: keep waiting, or stop waiting.
+   *
+   * Returns `null` to say "sit through it", or the error to act on. A
+   * transient code inside the grace window is sat through; the same code still
+   * failing at the end of it is returned decorated with how long it lasted, so
+   * the pause names the outage rather than only the last symptom of it.
+   */
+  function tolerate(run, err) {
+    if (!TRANSIENT_POLL_ERRORS.has(err?.code)) return err;
+
+    const trouble = (run.pollTrouble ??= { since: Date.now(), count: 0 });
+    trouble.count += 1;
+    const held = Date.now() - trouble.since;
+    if (held < limits.transientGraceMs) {
+      // Once, not per poll. `browser_not_connected` fails instantly, so a minute
+      // of it is forty attempts and forty identical history rows would bury the
+      // run's actual events.
+      if (trouble.count === 1) {
+        record(run, { type: 'poll_degraded', code: err.code, message: err?.message ?? String(err) });
+      }
+      return null;
+    }
+    return Object.assign(
+      new Error(`${err?.message ?? err} — still failing after ${trouble.count} polls over ${Math.round(held / 1000)}s.`),
+      { code: err.code },
+    );
+  }
+
+  /** A poll answered again. Say so, once, and forget the outage. */
+  function pollRecovered(run) {
+    if (!run.pollTrouble) return;
+    const { count, since } = run.pollTrouble;
+    run.pollTrouble = null;
+    record(run, { type: 'poll_recovered', polls: count, ms: Date.now() - since });
+  }
+
   function record(run, entry) {
     run.history.push({ at: Date.now(), ...entry });
     // Counted separately from the retained window. `history` is trimmed to
@@ -294,6 +366,11 @@ export function createFlow({ transport, jobs, config }) {
       quietSince: null,
       /** Last poll shape actually logged, so unchanged ones stay out of the log. */
       wireLastPoll: null,
+      /**
+       * The run of consecutive failing polls being sat through, if any:
+       * `{ since, count }`. Null whenever the browser is answering.
+       */
+      pollTrouble: null,
       /**
        * The parted result currently being pulled: `{ callId, parts, sent }`.
        * Only ever one — a new command call supersedes it, because the model
@@ -874,12 +951,18 @@ export function createFlow({ transport, jobs, config }) {
           { timeoutMs: 20_000, instance: run.instance || undefined },
         );
       } catch (err) {
-        if (CONVERSATION_ERRORS.has(err?.code)) {
-          pauseForConversation(run, err);
+        // Transient first: `browser_timeout` and friends are in both sets, and
+        // in the poll path the grace window wins. The submit paths consult
+        // CONVERSATION_ERRORS directly and keep parking on the first failure.
+        const fatal = tolerate(run, err);
+        if (!fatal) continue;
+        if (CONVERSATION_ERRORS.has(fatal.code)) {
+          pauseForConversation(run, fatal);
           continue;
         }
-        throw err;
+        throw fatal;
       }
+      pollRecovered(run);
 
       if (run.conversationId && state.conversationId !== run.conversationId) {
         pauseForConversation(
@@ -1014,6 +1097,10 @@ export function createFlow({ transport, jobs, config }) {
     }
 
     run.pauseReason = null;
+    // Start the grace window again. Carried over, a run that paused on an
+    // exhausted one would re-pause on its first failing poll — the retry it was
+    // resumed to make would never happen.
+    run.pollTrouble = null;
     // `force`: leaving a pause is the one move that is allowed to cross it,
     // and it is deliberate because the user asked for it.
     const job = run.currentJobId ? jobs.get(run.currentJobId) : null;

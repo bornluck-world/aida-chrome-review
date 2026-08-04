@@ -976,6 +976,12 @@ function flowHistoryLabel(entry) {
     case 'mode_changed': return `Execution mode ${entry.from} → ${entry.to}`;
     case 'window_changed':
       return `PowerShell window ${entry.to ? 'visible' : 'hidden'} from the next call`;
+    // The browser stopped answering and the run is sitting it out rather than
+    // parking. Worth a row: the run looks idle for up to a minute either way,
+    // and these two say which kind of idle it is.
+    case 'poll_degraded': return `Browser not answering (${entry.code}) — waiting`;
+    case 'poll_recovered':
+      return `Browser answering again after ${Math.round((entry.ms ?? 0) / 1000)}s`;
     case 'pause_requested': return 'Pause requested';
     case 'paused': return `Paused: ${entry.reason}`;
     case 'resumed': return 'Resumed';

@@ -1018,6 +1018,44 @@ Cheap now, expensive to retrofit:
 3. **Per-peer capability scoping as the shape of tool registration**, not a filter bolted on later
 4. **Selectors isolated from day one** if Phase 7 happens at all
 
+### 14.6 Long-running Flow tasks
+
+Flow was built for a call that finishes in a minute. A task that runs for an
+hour meets a different set of limits, and an audit of every timer between the
+ChatGPT tab and the PowerShell process found six things standing in the way.
+Recorded here as one list, because fixing any of them alone leaves the goal
+unmet.
+
+| # | What blocks a long run | State |
+| --- | --- | --- |
+| 1 | `commandTimeoutMs` is **120 s** and applies to Flow jobs — a longer step is killed mid-work, visible console and all | **Open** |
+| 2 | The kill is reported as `exitCode 1` with partial output. Nothing says "timed out", so the model diagnoses a script bug, rewrites, and is killed again at the same mark | **Open** |
+| 3 | A poll that cannot read the page returns `undefined`, which the loop reads as "no reply yet" — silent, forever, unlogged | **Done** |
+| 4 | One missed poll parks the run in `PAUSED` until a human clicks Resume; an MV3 worker restart is enough to trigger it | **Done** |
+| 5 | Flow has no turn timeout by design, so "idle because the model asked a question" and "idle because it broke" look identical. Wants an elapsed-time indicator, not a timeout | **Open** |
+| 6 | `focus: true` raised the whole browser window on every send | **Done** |
+
+**Ordering matters.** 1 without 2 only moves the treadmill to the ten-minute
+mark: the model still cannot tell a timeout from a failure, so it still retries
+the command that cannot finish. And 3 without 4 converts a silent hang into a
+run that parks on the first blip, which for an unattended overnight task is the
+same outcome reached faster.
+
+**The retry in 4 is for reads only.** A poll may be repeated because it costs a
+round trip; `webchat.submit` may not, because a send that may already have
+landed puts the message in the conversation twice — §16 has the scar. So the
+grace window lives in the poll path alone, and every submit path still parks on
+its first failure with the result buffered for Resume.
+
+**Working while Chrome is in the background** is a requirement, not a nicety: a
+long run is one you leave alone. The tab being active *in its own window* is
+what the page needs — `composer.focus()` sets `document.activeElement` whether
+or not Chrome is the foreground application — so the window is now raised only
+when the call had to change which tab is showing. Unverified and worth
+measuring: a **fully occluded** window has its tabs marked hidden, and Chrome
+throttles hidden-tab timers, which `pageSubmit` uses for its 50–300 ms settle
+loops. Behind another window is not the same as minimised, and only the second
+is expected to be a problem.
 
 ---
 
@@ -1161,6 +1199,9 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | A multi-byte character is corrupted at random, only in long output | `chunk.toString('utf8')` per chunk. A pipe splits wherever it likes, so a 3-byte character straddling two chunks is decoded as two broken halves — invisible on short output, which is what makes it look intermittent. Use a `StringDecoder`, which holds the partial sequence. | `agent/src/shell/runner.js` |
 | A balloon tooltip appears, in the wrong place | The position value is one **balloon.css does not have**. This build ships only `up`/`down`/`left`/`right`; a compound like `down-left` still matches the `^="down"` prefix rules, so a bubble with an arrow appears and looks plausible while missing the exact-match rules that place it and settle it on hover. Nothing errors. `ui.css` defines `down-right`/`up-right`, and a test now checks every position in use exists — it caught `up-right` having been broken since the day it was added. | `extension/ui.css` |
 | A balloon tooltip is attached but never appears | Two causes, both invisible from the DOM — every attribute is correct. **`overflow: hidden` clips the element's own `::after`**, and that is what balloon.css draws the bubble as, so anything ellipsised cannot also host its own tooltip. And an element that already defines `::after` (a disclosure caret, say) **wins on `content`**, so the bubble renders as a small box holding the caret. Host the tooltip on a non-clipping ancestor, and leave both pseudo-elements free. | `extension/sidepanel/panel.css` |
+| A Flow run polls a dead tab forever, and the log says nothing at all | `chrome.scripting.executeScript` resolves with **one entry per frame it injected into**, so an empty array means it reached none — discarded tab, crashed renderer, error page. Read as `result?.result` that arrives as `undefined`, and spreading it into the poll response produces a well-formed answer meaning "nothing has happened yet". The wire log then suppresses it as an unchanged poll, so the *most* broken state is the *quietest* one. No injection is now `page_unreachable` ([D52](SUMMARIZE.md#d52)). | `extension/lib/webchat.js` |
+| An unattended Flow run is found stopped, paused, hours of work left undone | A single failed poll parked it. `browser_timeout` and friends were treated as "the conversation is unavailable", which is true for a tab that was closed and wrong for an MV3 worker that restarted — the keepalive alarm is floored at 30s and the reconnect backs off to 30s, so a gap longer than the 20s bridge timeout is routine. Reads are now sat through for a minute before parking; **writes are not**, because a repeated submit double-sends ([D52](SUMMARIZE.md#d52)). | `agent/src/flow/flow.js` |
+| Chrome jumps in front of whatever you are working in, once per Flow call | `webchat.submit` raised the *window* whenever `focus` was set, and Flow sets it on every send. Window focus is the operating system's; the composer only needs the document's, which `composer.focus()` gives it on the active tab of any window. Raise the window only when the tab actually had to be changed. | `extension/lib/webchat.js` |
 | A Flow run goes quiet after a large result and never advances again | The site **refused the message for being too long** and left it in the composer. `pageSubmit` returned `ok` on the click, so the turn counted as sent — and Flow has no turn timeout, so it polls forever. Now caught as `send_rejected` ([D51](SUMMARIZE.md#d51)). | `extension/lib/sites/index.js` |
 | A mistyped part request destroys the chain being pulled | The rejection notice went out through the same delivery path as a result, and that path *set* `pendingParts` — so a two-part error message replaced the real chain. Rejections are AIDA talking, not command output, and are never parted ([D51](SUMMARIZE.md#d51)). | `agent/src/flow/flow.js` |
 | Resume works or refuses depending on which tab you were looking at | `webchat.bind` reads `chrome.tabs.query({ active: true })`, so before [D48](SUMMARIZE.md#d48) a resume was gated on the foreground tab at the instant of the click rather than on the run's own binding. Pass `tabId`/`conversationId` and it steers instead of asking. | `extension/lib/webchat.js` |

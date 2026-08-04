@@ -903,3 +903,146 @@ test('the model receives stripped output while the panel keeps the colour', asyn
 
   flow.stop(run.id);
 });
+
+/**
+ * Build a run whose polls fail on demand.
+ *
+ * `fail` returns a code to throw, or null to answer normally. Everything else
+ * behaves, so the test is only ever exercising the read path.
+ */
+function flakyPollFlow({ fail, transientGraceMs }) {
+  const transport = fakeTransport();
+  let polls = 0;
+  transport.call = async function call(method, params, options) {
+    this.calls.push({ method, params, options });
+    if (method === 'webchat.bind') {
+      return { tabId: 5, conversationId: 'c1', before: { count: 0, text: '' } };
+    }
+    if (method === 'webchat.submit') {
+      return { before: { count: 0, text: '' }, conversationId: 'c1' };
+    }
+    if (method === 'webchat.poll') {
+      const code = fail(++polls);
+      if (code) throw Object.assign(new Error('the browser is not answering'), { code });
+      return { conversationId: 'c1', started: false, text: '' };
+    }
+    throw new Error(method);
+  };
+  const flow = createFlow({
+    transport,
+    jobs: controlledJobs(),
+    config: {
+      shellMode: 'approve',
+      webShellMode: 'approve',
+      flow: { pollIntervalMs: 5, transientGraceMs },
+    },
+  });
+  return { flow, transport };
+}
+
+const ofType = (run, type) => run.history.filter((entry) => entry.type === type);
+
+test('a browser that stops answering for a moment is sat through, not parked', async () => {
+  // The shape of an MV3 worker restart, which is the ordinary case on a long
+  // run: the bridge is gone for a few seconds and comes back by itself. Parking
+  // there means an unattended run stops for the rest of the night over a blip
+  // that fixed itself in three seconds.
+  const { flow } = flakyPollFlow({
+    fail: (n) => (n <= 3 ? 'browser_not_connected' : null),
+    transientGraceMs: 5_000,
+  });
+  const run = await flow.start({ mode: 'approve' });
+  await waitFor(() => ofType(run, 'poll_recovered').length === 1);
+
+  assert.equal(run.state, FLOW_STATE.WAITING_CHATGPT);
+  assert.equal(run.pauseReason, null, 'a blip must not park the run');
+  assert.equal(run.error, null);
+
+  // One row per outage, not one per failing poll: `browser_not_connected`
+  // fails instantly, so a minute of it is dozens of attempts and dozens of
+  // identical rows would bury the run's real events.
+  const degraded = ofType(run, 'poll_degraded');
+  assert.equal(degraded.length, 1);
+  assert.equal(degraded[0].code, 'browser_not_connected');
+
+  flow.stop(run.id);
+});
+
+test('a browser that never comes back parks the run — it does not fail it', async () => {
+  // The far end of the same window. Pausing is recoverable and keeps the
+  // binding; failing is terminal, and the run would be unresumable over a tab
+  // the user can fix in two seconds.
+  const { flow } = flakyPollFlow({ fail: () => 'page_unreachable', transientGraceMs: 20 });
+  const run = await flow.start({ mode: 'approve' });
+  await waitFor(() => run.state === FLOW_STATE.PAUSED);
+
+  assert.notEqual(run.state, FLOW_STATE.FAILED);
+  assert.equal(run.pauseReason, 'conversation_unavailable');
+  assert.equal(run.error.code, 'page_unreachable');
+  // The pause names the outage, not just the last symptom of it.
+  assert.match(run.error.message, /still failing after \d+ polls over \d+s/);
+
+  // Resume must start a fresh window. Carried over, an exhausted one would
+  // re-park on the very first poll and the retry it was resumed to make would
+  // never happen — a second degraded row is what proves the counter reset.
+  await flow.resume(run.id);
+  await waitFor(() => ofType(run, 'poll_degraded').length === 2);
+
+  flow.stop(run.id);
+});
+
+test('a failed submit parks at once — a send is never retried behind the user', async () => {
+  // The boundary that makes the retry above safe. A poll is a read; a submit is
+  // not, and repeating one that may already have landed puts the message in the
+  // conversation twice (PLAN §16, "Peer receives the same prompt twice"). So
+  // the grace window must not reach this path.
+  const transport = fakeTransport();
+  let sends = 0;
+  transport.call = async function call(method, params, options) {
+    this.calls.push({ method, params, options });
+    if (method === 'webchat.bind') {
+      return { tabId: 5, conversationId: 'conversation-1', before: { count: 0, text: '' } };
+    }
+    if (method === 'webchat.submit') {
+      // The setup prompt lands; the result of the first call does not.
+      if (++sends === 1) return { before: { count: 0, text: '' }, conversationId: 'conversation-1' };
+      throw Object.assign(new Error('the browser did not respond in time'), { code: 'browser_timeout' });
+    }
+    if (method === 'webchat.poll') {
+      return this.polls.shift() ?? {
+        started: false,
+        generating: false,
+        text: '',
+        conversationId: 'conversation-1',
+      };
+    }
+    throw new Error(method);
+  };
+  const jobs = controlledJobs();
+  const flow = createFlow({
+    transport,
+    jobs,
+    config: {
+      shellMode: 'auto',
+      webShellMode: 'auto',
+      // Generous on purpose: even with a full minute of grace available, the
+      // submit must not take any of it.
+      flow: { pollIntervalMs: 5, quietMs: 1, transientGraceMs: 60_000 },
+    },
+  });
+
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+  transport.polls.push(pollWith(callBlock('send-1')), pollWith(callBlock('send-1')));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  jobs.finish();
+
+  await waitFor(() => run.state === FLOW_STATE.PAUSED);
+  assert.equal(run.pauseReason, 'conversation_unavailable');
+  assert.equal(run.error.code, 'browser_timeout');
+  assert.equal(sends, 2, 'the refused send must not be repeated');
+  // Still buffered, so Resume delivers it once the browser is back.
+  assert.ok(run.pendingResult, 'the result is kept for the resume');
+  assert.equal(ofType(run, 'poll_degraded').length, 0, 'the grace window is for polls only');
+
+  flow.stop(run.id);
+});
