@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { effectiveMode } from '../shell/policy.js';
 import { STATE as JOB_STATE } from '../shell/jobs.js';
 import { flowOutputPath, writeFlowOutput } from '../shell/scripts.js';
+import { stripAnsi } from '../shell/ansi.js';
 import { log } from '../logger.js';
 import { flowSetupPrompt, aidaResultPrompt, parseAidaCall } from './protocol.js';
 
@@ -420,13 +421,22 @@ export function createFlow({ transport, jobs, config }) {
     // Split before sending, not after a refusal: a message the composer rejects
     // is a silent failure everywhere except the check added for it, and sizing
     // the payload up front is the cheaper half of the fix.
+    // Colour is for the panel, which renders it. Strip before splitting, not
+    // after: parts are sized against what actually crosses the wire, and escape
+    // sequences would otherwise eat into a budget the model never sees the
+    // benefit of. `run.lastResult` keeps the raw text, so the panel still has
+    // its colour.
+    const wire = typeof result.output === 'string'
+      ? { ...result, output: stripAnsi(result.output) }
+      : result;
+
     // A rejection is AIDA talking, not command output: a short diagnostic that
     // must arrive whole. Parting one is both absurd and destructive — it would
     // replace the chain the model is still pulling with a two-part error
     // message, which is exactly what a mistyped part request used to do.
-    let parts = result.status === 'rejected'
-      ? [result]
-      : splitResult(result, limits.resultMaxChars);
+    let parts = wire.status === 'rejected'
+      ? [wire]
+      : splitResult(wire, limits.resultMaxChars);
     // Only ever *set* a chain here, never clear one. Chains end at their own
     // last part, at the next command, or at stop().
     if (parts.length > 1) run.pendingParts = { callId: result.callId, parts, sent: 0 };
@@ -445,9 +455,9 @@ export function createFlow({ transport, jobs, config }) {
       // at all — one retry, because a shrinking loop against an unknown ceiling
       // is a lot of turns to spend discovering the same thing.
       record(run, { type: 'send_rejected', callId: result.callId, chars: err.chars ?? null });
-      parts = result.status === 'rejected'
-        ? [result]
-        : splitResult(result, Math.max(500, Math.floor(limits.resultMaxChars / 2)));
+      parts = wire.status === 'rejected'
+        ? [wire]
+        : splitResult(wire, Math.max(500, Math.floor(limits.resultMaxChars / 2)));
       if (parts.length > 1) run.pendingParts = { callId: result.callId, parts, sent: 0 };
       try {
         await submitToConversation(run, aidaResultPrompt(parts[0]));
@@ -500,7 +510,9 @@ export function createFlow({ transport, jobs, config }) {
       exitCode: result.exitCode ?? null,
       error: 'output_undeliverable',
       output: '',
-      outputChars: typeof result.output === 'string' ? result.output.length : 0,
+      // The size the model would have received, so stripped: quoting a count
+      // that includes escape sequences would overstate what it is missing.
+      outputChars: stripAnsi(result.output ?? '').length,
       ...(result.outputPath ? { outputPath: result.outputPath } : {}),
       ...(result.scriptPath ? { scriptPath: result.scriptPath } : {}),
     };
@@ -654,7 +666,10 @@ export function createFlow({ transport, jobs, config }) {
     if (!run.scriptDirectory || !output) return null;
     try {
       const path = flowOutputPath(run.scriptDirectory, run.currentCall.id, job.id);
-      writeFlowOutput(path, output);
+      // Stripped: this file exists to be read back with Get-Content, by the
+      // model or by a person in an editor. Escape sequences would arrive as
+      // gibberish in both.
+      writeFlowOutput(path, stripAnsi(output));
       return path;
     } catch (err) {
       log.warn('flow_output_spill_failed', { id: run.id, message: err?.message ?? String(err) });

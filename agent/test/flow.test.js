@@ -879,3 +879,27 @@ test('the event count keeps climbing past the retained history window', async ()
 
   flow.stop(run.id);
 });
+
+test('the model receives stripped output while the panel keeps the colour', async () => {
+  const ESC = String.fromCharCode(27);
+  const coloured = `${ESC}[32;1mMode  Name${ESC}[0m\n${ESC}[31;1mException: boom${ESC}[0m`;
+  const { flow, jobs, transport } = partsFlow({ output: coloured, maxChars: 8000 });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+
+  transport.polls.push(pollWith(callBlock('colour-1')), pollWith(callBlock('colour-1')));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  jobs.finish();
+  await waitFor(() => submits(transport).length === 2);
+
+  // Escapes are noise the model has to read around, and they eat into the
+  // per-message budget for nothing.
+  const sent = submits(transport)[1];
+  assert.doesNotMatch(sent, new RegExp(ESC), 'no escape may reach ChatGPT');
+  assert.match(sent, /Mode  Name/);
+  assert.match(sent, /Exception: boom/);
+
+  // The panel renders colour, so the run keeps the raw text for it.
+  assert.ok(run.lastResult.output.includes(ESC), 'the panel still has its colour');
+
+  flow.stop(run.id);
+});

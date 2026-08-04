@@ -6,6 +6,7 @@ const panelHtml = readFileSync(new URL('../../extension/sidepanel/index.html', i
 const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
 const bridgeJs = readFileSync(new URL('../../extension/lib/bridge.js', import.meta.url), 'utf8');
 const webchatJs = readFileSync(new URL('../../extension/lib/webchat.js', import.meta.url), 'utf8');
+const uiCss = readFileSync(new URL('../../extension/ui.css', import.meta.url), 'utf8');
 
 test('the side-panel Chat tab is replaced by Flow controls', () => {
   assert.match(panelHtml, /id="flowBtn"[^>]*>Flow</);
@@ -40,6 +41,31 @@ test('the Flow cards fold instead of vanishing, and the poll leaves them folded'
   // Reasserting `open` on the 1s status poll would spring a card the user just
   // collapsed. Nothing may write it.
   assert.doesNotMatch(panelJs, /\.open = /);
+});
+
+test('ANSI output is rendered as nodes, never as markup', () => {
+  // This is command output: model-authored, run against the local machine, and
+  // echoing whatever a file or a web page happened to contain. Parsing it as
+  // markup inside the extension's own origin is the one thing that must not
+  // happen, so the renderer builds nodes and the whole panel stays free of
+  // innerHTML — which makes it impossible rather than merely unlikely.
+  const renderer = panelJs.slice(panelJs.indexOf('function renderAnsi('));
+  const body = renderer.slice(0, renderer.indexOf('\nfunction '));
+
+  assert.ok(body.length > 0, 'renderAnsi must exist');
+  assert.match(panelJs, /renderAnsi\(el\('flowOutput'\)/, 'the output card uses it');
+  assert.match(body, /createElement\('span'\)/);
+  assert.match(body, /textContent = clean/);
+  // Scoped to the renderer: elsewhere the panel assigns innerHTML only string
+  // literals ('', 'Loading tabs…'), which carry nothing. Here the input is
+  // command output, so the rule is absolute.
+  assert.doesNotMatch(body, /innerHTML/);
+
+  // Colour comes from themed variables, so it stays legible on both schemes —
+  // a terminal palette assumes a black background.
+  assert.match(panelJs, /var\(--ansi-/);
+  assert.match(uiCss, /--ansi-red:/);
+  assert.match(uiCss, /prefers-color-scheme: dark[\s\S]*--ansi-red:/);
 });
 
 test('no polled list scrolls itself on every render', () => {

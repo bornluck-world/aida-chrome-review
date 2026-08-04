@@ -26,6 +26,29 @@
   --warn: #8a5a12;
   --bad: #8c3230;
   --field: #fff;
+
+  /*
+    Terminal colours for rendered PowerShell output.
+    Darkened from the wire values for a light background — a terminal's palette
+    assumes black behind it, and 90%-bright yellow on near-white is unreadable.
+    The dark-scheme block below restores the brighter set.
+  */
+  --ansi-black: #2b2926;
+  --ansi-red: #a02c28;
+  --ansi-green: #2f6b3f;
+  --ansi-yellow: #7a5c12;
+  --ansi-blue: #2a4d8f;
+  --ansi-magenta: #7b3072;
+  --ansi-cyan: #1f6168;
+  --ansi-white: #6b6862;
+  --ansi-bright-black: #8a857d;
+  --ansi-bright-red: #c8433c;
+  --ansi-bright-green: #3f8a52;
+  --ansi-bright-yellow: #9a7616;
+  --ansi-bright-blue: #3a63b0;
+  --ansi-bright-magenta: #9c4090;
+  --ansi-bright-cyan: #2b7f88;
+  --ansi-bright-white: #1c1b19;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -39,6 +62,23 @@
     --warn: #d9a441;
     --bad: #e0776f;
     --field: #232120;
+
+    --ansi-black: #4a463f;
+    --ansi-red: #e0776f;
+    --ansi-green: #7fbf90;
+    --ansi-yellow: #d9a441;
+    --ansi-blue: #7aa2e0;
+    --ansi-magenta: #c98bc0;
+    --ansi-cyan: #6fc3cc;
+    --ansi-white: #cfcabf;
+    --ansi-bright-black: #6f6a61;
+    --ansi-bright-red: #f0938b;
+    --ansi-bright-green: #9ad6a9;
+    --ansi-bright-yellow: #ecc069;
+    --ansi-bright-blue: #9cbcf0;
+    --ansi-bright-magenta: #dda6d5;
+    --ansi-bright-cyan: #8fd8e0;
+    --ansi-bright-white: #eceae6;
   }
 }
 

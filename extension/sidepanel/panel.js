@@ -1030,6 +1030,125 @@ function renderFlowDetected() {
     : `Active tab ${flowDetected.conversationId}`;
 }
 
+/**
+ * Render PowerShell output with its ANSI colour.
+ *
+ * PowerShell 7 colours table headers green and errors red, and the agent now
+ * captures those escapes rather than suppressing them — they are stripped on
+ * the way to the model, which cannot use them, and kept for here, which can.
+ *
+ * Built out of `createElement` and `textContent`, never `innerHTML`. This is
+ * command output: model-authored, run against the local machine, and echoing
+ * whatever a file or a web page happened to contain. Parsing it as markup
+ * inside the extension's own origin is the one thing that must not happen, and
+ * building nodes by hand makes that impossible rather than merely unlikely.
+ *
+ * Anything that is not a colour — cursor moves, erases, private modes — is
+ * dropped rather than rendered, since there is no cursor here to move.
+ */
+const SGR = new RegExp(`${String.fromCharCode(27)}\\[([0-9;]*)m`, 'g');
+const OTHER_ESCAPES = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, 'g');
+const ANSI_BASE = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'];
+
+/** SGR parameters folded into the classes and inline colours for one run of text. */
+function sgrStyle(params, current) {
+  const next = { ...current };
+  const codes = params.split(';').filter(Boolean).map(Number);
+  if (!codes.length) codes.push(0);
+
+  for (let i = 0; i < codes.length; i += 1) {
+    const code = codes[i];
+    if (code === 0) { Object.keys(next).forEach((k) => delete next[k]); continue; }
+    if (code === 1) { next.bold = true; continue; }
+    if (code === 2) { next.dim = true; continue; }
+    if (code === 3) { next.italic = true; continue; }
+    if (code === 4) { next.underline = true; continue; }
+    if (code === 22) { delete next.bold; delete next.dim; continue; }
+    if (code === 23) { delete next.italic; continue; }
+    if (code === 24) { delete next.underline; continue; }
+    if (code === 39) { delete next.fg; continue; }
+    if (code === 49) { delete next.bg; continue; }
+    if (code >= 30 && code <= 37) { next.fg = ANSI_BASE[code - 30]; continue; }
+    if (code >= 90 && code <= 97) { next.fg = `bright-${ANSI_BASE[code - 90]}`; continue; }
+    if (code >= 40 && code <= 47) { next.bg = ANSI_BASE[code - 40]; continue; }
+    if (code >= 100 && code <= 107) { next.bg = `bright-${ANSI_BASE[code - 100]}`; continue; }
+    // 256-colour and true-colour, which PowerShell uses for error positions.
+    if ((code === 38 || code === 48) && codes[i + 1] === 5) {
+      const slot = code === 38 ? 'fg' : 'bg';
+      next[slot] = { xterm: codes[i + 2] };
+      i += 2;
+      continue;
+    }
+    if ((code === 38 || code === 48) && codes[i + 1] === 2) {
+      const slot = code === 38 ? 'fg' : 'bg';
+      next[slot] = { rgb: [codes[i + 2] ?? 0, codes[i + 3] ?? 0, codes[i + 4] ?? 0] };
+      i += 4;
+    }
+  }
+  return next;
+}
+
+/** An xterm-256 index as a CSS colour, using the cube and grey ramp directly. */
+function xterm(index) {
+  if (index < 16) {
+    const name = ANSI_BASE[index % 8];
+    return `var(--ansi-${index < 8 ? name : `bright-${name}`})`;
+  }
+  if (index >= 232) {
+    const level = 8 + (index - 232) * 10;
+    return `rgb(${level} ${level} ${level})`;
+  }
+  const n = index - 16;
+  const step = (v) => (v === 0 ? 0 : 55 + v * 40);
+  return `rgb(${step(Math.floor(n / 36))} ${step(Math.floor(n / 6) % 6)} ${step(n % 6)})`;
+}
+
+const cssColour = (value) => {
+  if (typeof value === 'string') return `var(--ansi-${value})`;
+  if (value?.xterm !== undefined) return xterm(value.xterm);
+  if (value?.rgb) return `rgb(${value.rgb.join(' ')})`;
+  return null;
+};
+
+function renderAnsi(host, text) {
+  host.replaceChildren();
+  if (!text.includes(String.fromCharCode(27))) {
+    host.textContent = text;
+    return;
+  }
+
+  let style = {};
+  let at = 0;
+  SGR.lastIndex = 0;
+  const push = (chunk) => {
+    if (!chunk) return;
+    const clean = chunk.replace(OTHER_ESCAPES, '');
+    if (!clean) return;
+    const fg = cssColour(style.fg);
+    const bg = cssColour(style.bg);
+    if (!fg && !bg && !style.bold && !style.dim && !style.italic && !style.underline) {
+      host.append(document.createTextNode(clean));
+      return;
+    }
+    const span = document.createElement('span');
+    span.textContent = clean;
+    if (fg) span.style.color = fg;
+    if (bg) span.style.backgroundColor = bg;
+    if (style.bold) span.style.fontWeight = '700';
+    if (style.dim) span.style.opacity = '0.7';
+    if (style.italic) span.style.fontStyle = 'italic';
+    if (style.underline) span.style.textDecoration = 'underline';
+    host.append(span);
+  };
+
+  for (let match = SGR.exec(text); match; match = SGR.exec(text)) {
+    push(text.slice(at, match.index));
+    style = sgrStyle(match[1], style);
+    at = match.index + match[0].length;
+  }
+  push(text.slice(at));
+}
+
 function renderFlow(run) {
   currentFlowRun = run;
   flowRunId = run?.id ?? null;
@@ -1087,7 +1206,7 @@ function renderFlow(run) {
 
   const output = run?.currentOutput || run?.lastResult?.output || '';
   el('flowOutputCard').classList.toggle('active', Boolean(output) || Boolean(run?.lastResult));
-  el('flowOutput').textContent = output || (run?.lastResult ? '(no output)' : '(no output yet)');
+  renderAnsi(el('flowOutput'), output || (run?.lastResult ? '(no output)' : '(no output yet)'));
   el('flowOutputStatus').textContent = run?.lastResult
     ? `${run.lastResult.status}${run.lastResult.exitCode === null || run.lastResult.exitCode === undefined
       ? ''

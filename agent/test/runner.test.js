@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createVisiblePowerShellScripts, runCommand } from '../src/shell/runner.js';
 import { resolvePowerShell } from '../src/shell/resolve.js';
+import { stripAnsi } from '../src/shell/ansi.js';
 
 const decode = (value) => Buffer.from(value, 'base64').toString('utf16le');
 
@@ -137,24 +138,21 @@ test('a multi-byte character split across chunks is not corrupted', async (t) =>
 /** ESC [ … m — the SGR colour sequences PowerShell 7 writes by default. */
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 
-test('captured output carries no ANSI colour escapes', async (t) => {
+test('colour is captured rather than suppressed at the source', async (t) => {
   const ps = resolvePowerShell();
-  if (!ps) return t.skip('no PowerShell on this machine');
+  if (!ps || (ps.major ?? 0) < 7) return t.skip('PowerShell 7+ renders no colour to suppress');
 
-  // PowerShell 7 colours Format-Table headers and error text with SGR escapes,
-  // and writes them even into a pipe where nothing will interpret them. They
-  // arrived in the panel and in aida_result as literal "[32;1m" noise wrapped
-  // around every cell.
-  const table = await collect({
-    bin: ps.bin,
-    command: 'Get-ChildItem . | Select-Object -First 2 Mode,Length,Name | Format-Table',
-  });
+  // The runner deliberately asks for ANSI. Turning it off here with PlainText
+  // is simpler and was the first fix, but colour cannot be recovered once the
+  // source has dropped it — and the panel can render it. Stripping happens at
+  // the edges that cannot: the aida_result the model reads (flow.test.js) and
+  // the spilled output file.
   const failed = await collect({ bin: ps.bin, command: "Write-Output 'before'; throw 'boom'" });
 
-  assert.deepEqual((table.out + failed.out).match(ANSI) ?? [], []);
-  // …and the data itself is still there. Stripping colour must not strip text.
-  assert.match(table.out, /Name/);
+  assert.ok((failed.out.match(ANSI) ?? []).length > 0, 'error text should still carry colour');
+  // The text itself is intact either way — colour must never replace content.
   assert.match(failed.out, /boom/);
+  assert.match(stripAnsi(failed.out), /boom/);
 });
 
 test('a wide table is not wrapped into a second header block', async (t) => {
@@ -172,7 +170,10 @@ test('a wide table is not wrapped into a second header block', async (t) => {
       + " pa05Fit='contain'; preservedAfterReturn=2; pageMenuOpened=$true } | Format-Table",
   });
 
-  const rows = out.split('\n').filter((line) => line.trim());
+  // Stripped first: the header now carries colour, and an assertion on the raw
+  // text would be testing where the escapes happen to fall rather than the
+  // wrapping this is about.
+  const rows = stripAnsi(out).split('\n').filter((line) => line.trim());
   assert.equal(rows.length, 3, `header, rule and one data row; got ${rows.length}`);
   assert.match(rows[0], /pageMenuOpened/, 'the last column header must be intact');
 });

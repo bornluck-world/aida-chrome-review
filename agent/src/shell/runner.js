@@ -54,12 +54,13 @@ const UTF8_PREAMBLE =
  *
  * Beyond encoding, two things make captured output unreadable:
  *
- * `PlainText` turns off ANSI colour. PowerShell 7 renders `Format-Table`
- * headers and error text with SGR escapes, and since it is writing to a pipe
- * rather than a terminal nothing interprets them — a nine-column table arrived
- * carrying twelve escape sequences interleaved with the data, and the model on
- * the other end has to read around every one. Measured: 12 codes before, 0
- * after. Guarded because `$PSStyle` does not exist before 7.2.
+ * `ANSI` keeps PowerShell 7's colour on. It would be simpler to turn it off
+ * here with `PlainText`, and that is what this did first — but colour is
+ * genuinely useful in the panel, which can render it, and once suppressed at
+ * the source it cannot be recovered. So it is captured and stripped at the
+ * edges that cannot use it: the `aida_result` the model reads, and the spilled
+ * output file. Guarded because `$PSStyle` does not exist before 7.2, where
+ * there is no colour to ask for anyway.
  *
  * The buffer width stops `Format-Table` wrapping at the 120 columns PowerShell
  * assumes when there is no console. A wide table wrapped its trailing columns
@@ -70,7 +71,7 @@ const UTF8_PREAMBLE =
  */
 const CAPTURE_PREAMBLE = [
   UTF8_PREAMBLE,
-  "try { if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' } } catch { }",
+  "try { if ($PSStyle) { $PSStyle.OutputRendering = 'ANSI' } } catch { }",
   'try { $Host.UI.RawUI.BufferSize = [Management.Automation.Host.Size]::new(500, 50) } catch { }',
 ].join('\n');
 

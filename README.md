@@ -715,16 +715,26 @@ One deliberate difference from `-File`: a script whose last statement is a
 `-File` reported 0. Flow derives ok/error from the exit code, and a step whose
 last command failed is not a step that succeeded.
 
-**Colour is off and tables are not wrapped.** PowerShell 7 renders `Format-Table`
-headers and error text with ANSI escapes and writes them into the pipe even
-though nothing there will interpret them, so a nine-column table arrived with
-`[32;1m` sequences wrapped around every cell — in the panel and in the
-`aida_result` the model has to read. `$PSStyle.OutputRendering = 'PlainText'`
-turns that off (12 escapes before, 0 after). The buffer width is widened for
-the same reason: without a console PowerShell assumes 120 columns and folds the
-trailing ones onto a second header block, splitting `pageMenuOpened` into
-`pageMenuOp` and `ened`. Neither applies to a *visible* window, whose console is
-a real one someone is looking at.
+**Colour is kept for the panel and stripped for the model.** PowerShell 7
+renders `Format-Table` headers and error text with ANSI escapes and writes them
+into the pipe even though nothing there will interpret them. Suppressing them at
+the source with `$PSStyle.OutputRendering = 'PlainText'` is simpler, and was the
+first fix — but colour cannot be recovered once dropped, and the panel can
+render it. So the escapes are captured and removed at the two edges that cannot
+use them: the `aida_result` the model reads, and the spilled output file. The
+panel parses SGR into styled spans, themed so a terminal palette stays legible
+on a light background.
+
+Nothing is parsed as markup. The renderer builds nodes with `createElement` and
+`textContent` — this is model-authored output that has run against the local
+machine and may echo the contents of any file or page, so treating it as HTML
+inside the extension's own origin is the one thing that must not happen.
+
+Tables are also no longer wrapped: without a console PowerShell assumes 120
+columns and folds the trailing ones onto a second header block, splitting
+`pageMenuOpened` into `pageMenuOp` and `ened`. Neither this nor the colour
+capture applies to a *visible* window, whose console is a real one someone is
+looking at.
 
 **That directory is also the working directory**, so a relative path in a
 model-authored command writes there rather than into the repository root
