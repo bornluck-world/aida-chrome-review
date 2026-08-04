@@ -257,12 +257,23 @@ export function aidaResultPrompt(result) {
     ]
     : parts > 1 && !final
     ? [
-      `This is NOT the whole output. Do not answer or act as if it were — parts ${part + 1} to ${parts} are still waiting.`,
-      'Request the next part with exactly this, and nothing else:',
+      `This is NOT the whole output. Do not answer or act as if it were — ${
+        parts - part === 1 ? `part ${parts} is` : `parts ${part + 1} to ${parts} are`} still waiting.`,
+      'Send exactly this, as your entire next message:',
       '```aida_call',
       JSON.stringify({ id: result.callId, part: part + 1 }),
       '```',
-      'Stop requesting parts early only if you already have what the task needs.',
+      // The last line of the block, which is the line a model weights most, and
+      // it used to open with the word "Stop": "Stop requesting parts early only
+      // if you already have what the task needs." The intent was permission to
+      // stop; the plain reading of the first two words is an order to. Observed
+      // live — ChatGPT went silent mid-chain and the run waited on a request it
+      // was never going to send.
+      //
+      // So the imperative is now the behaviour that is actually wanted, the
+      // exception is subordinate to it, and silence is ruled out explicitly:
+      // stopping early is allowed, disappearing is not.
+      'Do not stop here. Keep requesting until the part you receive says it is the final one. If you genuinely have everything the task needs already, say so in your reply instead of going quiet.',
     ]
     : parts > 1
       ? ['That was the final part. You now have the complete output — continue the task.']

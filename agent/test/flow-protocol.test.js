@@ -170,7 +170,9 @@ test('a non-final part says it is incomplete and how to get the next one', () =>
   assert.match(prompt, /Do not answer or act as if it were/i);
   // The exact request, so the model copies rather than invents it.
   assert.match(prompt, /\{"id":"tree-1","part":3\}/);
-  assert.match(prompt, /Stop requesting parts early/i);
+  // Stopping early is still permitted — see the last-line test below for why
+  // the permission may not be phrased as an imperative to stop.
+  assert.match(prompt, /have everything the task needs already/i);
 });
 
 test('the final part says the output is complete', () => {
@@ -350,4 +352,30 @@ test('the setup prompt does not ask for real newlines inside JSON', () => {
   assert.doesNotMatch(prompt, /real newlines/);
   assert.match(prompt, /line break as \\n inside the JSON string/);
   assert.match(prompt, /nothing else/, 'and says the block must stand alone');
+});
+
+test('the last line of a part tells the model to keep going, not to stop', () => {
+  // It used to read "Stop requesting parts early only if you already have what
+  // the task needs." The intent was permission; the first two words are an
+  // order. It was also the final line of the block, which is the line a model
+  // weights most — and ChatGPT went silent mid-chain on it, leaving the run
+  // waiting for a request that was never coming.
+  const lines = aidaResultPrompt({ callId: 'x', status: 'ok', output: 'a', part: 6, parts: 7 })
+    .trim().split(/\r?\n/);
+  const last = lines[lines.length - 1];
+
+  assert.doesNotMatch(last, /^Stop/);
+  assert.match(last, /Do not stop here/);
+  assert.match(last, /Keep requesting/);
+  // Stopping early stays allowed — it is disappearing that is ruled out.
+  assert.match(last, /say so in your reply instead of going quiet/);
+});
+
+test('a single remaining part is not announced as a range', () => {
+  const one = aidaResultPrompt({ callId: 'x', status: 'ok', output: 'a', part: 6, parts: 7 });
+  assert.match(one, /part 7 is still waiting/);
+  assert.doesNotMatch(one, /parts 7 to 7/);
+
+  const many = aidaResultPrompt({ callId: 'x', status: 'ok', output: 'a', part: 2, parts: 7 });
+  assert.match(many, /parts 3 to 7 are still waiting/);
 });
