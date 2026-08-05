@@ -793,7 +793,6 @@ body.panel {
 /* Settings, not state: never tinted. `active` on the cards below means "there
    is something live in here", and a preference is never live — colouring this
    one would make the signal meaningless everywhere else. */
-.flow-policy-card { margin-top: 10px; }
 /* Carries the AUTO warning while the card is collapsed. The banner itself is
    inside the fold, and a red digest on the one line that is always visible is
    what keeps "runs without approval" from being foldable away. */
@@ -880,6 +879,15 @@ body.panel {
   border-radius: 4px;
   background: var(--field);
 }
+/* The first card under the head, so it needs the gap the others get from the
+   card above them — 14px rather than 10, matching the side gutters, because the
+   head's border is a firmer divider than a card edge.
+
+   It has to sit *after* `.flow-card`: both selectors are one class, so source
+   order decides, and the `margin` shorthand above resets the top to 0. Declared
+   beside `.flow-policy` first, it measured as a 0px gap with `margin-top`
+   computing to `0px` — correct in the rule, absent on screen. */
+.flow-policy-card { margin-top: 14px; }
 .flow-card > summary {
   display: flex;
   align-items: center;
