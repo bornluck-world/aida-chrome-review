@@ -258,6 +258,22 @@
           <input type="checkbox" id="flowVisiblePowerShell">
           <span>Visible</span>
         </label>
+        <label for="flowKeepAwake">Keep awake</label>
+        <!--
+          On by default: a run is unattended work, and a machine that sleeps
+          through it strands the run mid-chain rather than pausing it. The hold
+          lasts the run, not the agent — a localhost service that may be idle
+          for days is no reason for a machine to refuse to sleep — and it is
+          `system` only, so the screen is still free to turn off.
+        -->
+        <label
+          class="flow-window-toggle"
+          aria-label="Stop the machine sleeping until this run ends. The screen may still turn off."
+          data-balloon-pos="up"
+        >
+          <input type="checkbox" id="flowKeepAwake">
+          <span>While running</span>
+        </label>
         <div class="flow-script-directory" id="flowScriptDirectory">
           Scripts: ./aida-temp-script
         </div>

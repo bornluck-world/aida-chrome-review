@@ -977,6 +977,8 @@ function flowHistoryLabel(entry) {
     case 'assistant_message': return 'ChatGPT replied without a PowerShell call';
     // The turn is being held because the call's JSON has not closed yet. Named,
     // because a held turn otherwise looks exactly like a run that went quiet.
+    case 'keep_awake': return `Holding the machine awake (${entry.level})`;
+    case 'keep_awake_unavailable': return `Could not hold the machine awake: ${entry.code}`;
     case 'call_incomplete': return `Waiting for the rest of a call (${entry.chars} chars so far)`;
     case 'reread': return `Message had grown — re-read at ${entry.now} chars`;
     case 'protocol_error': return `Protocol rejected: ${entry.code}`;
@@ -1251,11 +1253,16 @@ function renderFlow(run) {
   // from the next call. Resume is what commits it.
   el('flowMode').disabled = live && !paused;
   el('flowVisiblePowerShell').disabled = live && !paused;
+  // Unlike the others this is not editable on resume: the hold is taken when
+  // the run starts and renewed from the loop, so there is no point in the run
+  // where changing it would mean anything useful.
+  el('flowKeepAwake').disabled = live;
   // Only track the run's own values when they are not being edited, or the 1s
   // poll would overwrite the choice out from under the user mid-change.
   if (live && !paused && typeof run.visiblePowerShell === 'boolean') {
     el('flowVisiblePowerShell').checked = run.visiblePowerShell;
   }
+  if (live && typeof run.keepAwake === 'boolean') el('flowKeepAwake').checked = run.keepAwake;
   if (live && !paused && run.mode) el('flowMode').value = run.mode;
   el('flowPause').disabled = !live ||
     ['paused', 'pausing', 'stopped', 'failed'].includes(run.state);
@@ -1436,6 +1443,11 @@ async function loadFlowPolicy() {
   el('flowVisiblePowerShell').checked = currentFlowRun && !currentFlowRun.endedAt
     ? currentFlowRun.visiblePowerShell === true
     : res.data.visiblePowerShell === true;
+  // Same rule, so the box shows the default the agent would actually apply
+  // rather than a copy of it that drifts the first time the default changes.
+  el('flowKeepAwake').checked = currentFlowRun && !currentFlowRun.endedAt
+    ? currentFlowRun.keepAwake === true
+    : res.data.flowKeepAwake === true;
   const ranks = { off: 0, approve: 1, allowlist: 2, auto: 3 };
   const ceiling = Math.min(
     ranks[res.data.shellMode] ?? 0,
@@ -1499,6 +1511,7 @@ el('flowStart')?.addEventListener('click', async () => {
       mode: el('flowMode').value,
       instance: localInstance,
       visiblePowerShell: el('flowVisiblePowerShell').checked,
+      keepAwake: el('flowKeepAwake').checked,
     });
     renderFlow(run);
   } catch (err) {

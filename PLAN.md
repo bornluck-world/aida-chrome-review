@@ -1034,6 +1034,7 @@ unmet.
 | 4 | One missed poll parks the run in `PAUSED` until a human clicks Resume; an MV3 worker restart is enough to trigger it | **Done** |
 | 5 | Flow has no turn timeout by design, so "idle because the model asked a question" and "idle because it broke" looked identical. The panel now shows how long the run has held its current state — an indicator, not a deadline | **Done** |
 | 6 | `focus: true` raised the whole browser window on every send | **Done** |
+| 7 | The machine sleeping mid-run does not pause it, it strands it. A run now holds `chrome.power` at `system` level for its own lifetime | **Done** |
 
 **Ordering matters.** 1 without 2 only moves the treadmill to the ten-minute
 mark: the model still cannot tell a timeout from a failure, so it still retries

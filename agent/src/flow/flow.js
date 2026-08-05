@@ -39,7 +39,22 @@ const DEFAULTS = {
   // it is finally treated as a truncated reply rather than one still arriving.
   // Long on purpose: settling early costs a valid call, waiting costs seconds.
   incompleteQuietMs: 20_000,
+  // How often a held keep-awake is renewed. Well inside the extension's 5
+  // minute expiry, so a missed refresh or two costs nothing — and so the hold
+  // lapses on its own if this process dies without releasing it.
+  keepAwakeRefreshMs: 60_000,
 };
+
+/**
+ * The only keep-awake level requested.
+ *
+ * `system` keeps the machine up, which is what an unattended run needs.
+ * `display` would also keep the screen lit, and whether Chrome throttles a
+ * background tab hard enough to break a turn once the monitor sleeps has not
+ * been measured. Until it has, asking for it would be guessing with someone
+ * else's laptop.
+ */
+const KEEP_AWAKE_LEVEL = 'system';
 
 const TERMINAL = new Set([FLOW_STATE.STOPPED, FLOW_STATE.FAILED]);
 /** States that mean "the user has asked this run to stop advancing". */
@@ -127,6 +142,7 @@ export function createFlow({ transport, jobs, config }) {
       stateSince: run.stateSince,
       mode: run.mode,
       visiblePowerShell: run.visiblePowerShell,
+      keepAwake: run.keepAwake,
       scriptDirectory: run.scriptDirectory,
       instance: run.instance,
       tabId: run.tabId,
@@ -281,6 +297,46 @@ export function createFlow({ transport, jobs, config }) {
   }
 
   /** A poll answered again. Say so, once, and forget the outage. */
+  /**
+   * Take, renew or drop the machine's keep-awake hold for this run.
+   *
+   * Best effort in every direction. A browser that cannot hold the hold is a
+   * reason to log and carry on, never a reason to fail a run that is otherwise
+   * working — the worst case is the machine sleeps, which is what happens today
+   * anyway. Releasing is fire-and-forget for the same reason, and the hold
+   * expires on its own if this process dies before it can let go.
+   */
+  async function setKeepAwake(run, hold) {
+    if (!run.keepAwake) return;
+    try {
+      await transport.call(
+        'power.keepAwake',
+        { level: hold ? KEEP_AWAKE_LEVEL : null },
+        { timeoutMs: 8_000, instance: run.instance || undefined },
+      );
+      run.keepAwakeAt = hold ? Date.now() : null;
+      if (hold && !run.keepAwakeHeld) {
+        run.keepAwakeHeld = true;
+        record(run, { type: 'keep_awake', level: KEEP_AWAKE_LEVEL });
+      }
+      if (!hold) run.keepAwakeHeld = false;
+    } catch (err) {
+      log.warn('flow_keep_awake_failed', {
+        id: run.id,
+        hold,
+        code: err?.code ?? 'browser_error',
+        message: err?.message ?? String(err),
+      });
+      // Stop trying after a refusal on the way in. Retrying every minute for
+      // the length of a run would bury the log to no purpose — the browser
+      // said no once and will keep saying it.
+      if (hold && !run.keepAwakeHeld) {
+        run.keepAwake = false;
+        record(run, { type: 'keep_awake_unavailable', code: err?.code ?? 'browser_error' });
+      }
+    }
+  }
+
   function pollRecovered(run) {
     if (!run.pollTrouble) return;
     const { count, since } = run.pollTrouble;
@@ -321,11 +377,17 @@ export function createFlow({ transport, jobs, config }) {
     mode = 'approve',
     instance = null,
     visiblePowerShell = config.visiblePowerShell ?? false,
+    keepAwake = config.flowKeepAwake ?? false,
   } = {}) {
     assertMode(mode);
     if (typeof visiblePowerShell !== 'boolean') {
       throw Object.assign(new Error('visiblePowerShell must be true or false'), {
         code: 'invalid_visible_powershell',
+      });
+    }
+    if (typeof keepAwake !== 'boolean') {
+      throw Object.assign(new Error('keepAwake must be true or false'), {
+        code: 'invalid_keep_awake',
       });
     }
     const live = [...runs.values()].find((run) => !TERMINAL.has(run.state));
@@ -363,6 +425,11 @@ export function createFlow({ transport, jobs, config }) {
       stateSince: Date.now(),
       mode,
       visiblePowerShell,
+      /** Whether this run asks the browser to keep the machine awake. */
+      keepAwake,
+      /** When the hold was last renewed, so the loop can refresh it. */
+      keepAwakeAt: null,
+      keepAwakeHeld: false,
       scriptDirectory: config.flowScriptDirectory,
       instance: instance || null,
       tabId: bound.tabId,
@@ -435,9 +502,14 @@ export function createFlow({ transport, jobs, config }) {
       type: 'started',
       mode,
       visiblePowerShell,
+      keepAwake,
       scriptDirectory: run.scriptDirectory,
       conversationId: run.conversationId,
     });
+    // After the run exists and its first message is out, so a failure to start
+    // never leaves a hold behind. Not awaited: the machine's sleep timer is not
+    // worth delaying the first poll for.
+    setKeepAwake(run, true);
     loop(run).catch((err) => fail(run, err));
     return run;
   }
@@ -472,6 +544,7 @@ export function createFlow({ transport, jobs, config }) {
 
   function fail(run, err) {
     if (TERMINAL.has(run.state)) return;
+    setKeepAwake(run, false);
     run.error = { code: err?.code ?? 'flow_failed', message: err?.message ?? String(err) };
     run.endedAt = Date.now();
     transition(run, FLOW_STATE.FAILED);
@@ -996,6 +1069,13 @@ export function createFlow({ transport, jobs, config }) {
   async function loop(run) {
     for (;;) {
       if (TERMINAL.has(run.state)) return;
+      // Renewed here rather than on a timer of its own, and above the pause
+      // check on purpose: a pause is someone stepping away from the desk, which
+      // is exactly when the machine must not go to sleep underneath the run.
+      if (run.keepAwake && run.keepAwakeAt &&
+          Date.now() - run.keepAwakeAt >= limits.keepAwakeRefreshMs) {
+        await setKeepAwake(run, true);
+      }
       if (run.state === FLOW_STATE.PAUSED || run.state === FLOW_STATE.PAUSING) {
         await sleep(100);
         continue;
@@ -1225,6 +1305,7 @@ export function createFlow({ transport, jobs, config }) {
     const run = runs.get(id);
     if (!run) return null;
     if (TERMINAL.has(run.state)) return run;
+    setKeepAwake(run, false);
     if (run.currentJobId) jobs.kill(run.currentJobId);
     run.pendingResult = null;
     run.pendingCall = null;

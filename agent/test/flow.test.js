@@ -36,6 +36,7 @@ function fakeTransport() {
           conversationId: 'conversation-1',
         };
       }
+      if (method === 'power.keepAwake') return { level: params?.level ?? null };
       if (method === 'webchat.poll') {
         const next = polls.shift() ?? {
           started: false,
@@ -1194,4 +1195,86 @@ test('a refusal re-reads the message before it buries it', async () => {
   assert.equal(run.history.filter((e) => e.type === 'protocol_error').length, 0);
 
   flow.stop(run.id);
+});
+
+const powerCalls = (transport) =>
+  transport.calls.filter((c) => c.method === 'power.keepAwake').map((c) => c.params.level);
+
+test('a run holds the machine awake and lets go when it ends', async () => {
+  // Scoped to the run, never to the agent: a localhost service that may sit
+  // idle for days is no reason for a machine to refuse to sleep.
+  const { flow, transport } = partsFlow({ output: 'ok' });
+  const run = await flow.start({ mode: 'auto', instance: '19222c', keepAwake: true });
+  await waitFor(() => powerCalls(transport).length === 1);
+
+  // `system` only. `display` would keep the screen lit as well, and whether
+  // Chrome throttles a hidden tab enough to break a turn is not yet measured.
+  assert.deepEqual(powerCalls(transport), ['system']);
+  assert.equal(flow.snapshot(run).keepAwake, true);
+  assert.ok(run.history.some((e) => e.type === 'keep_awake'));
+
+  flow.stop(run.id);
+  await waitFor(() => powerCalls(transport).length === 2);
+  assert.deepEqual(powerCalls(transport), ['system', null], 'stopping lets the machine sleep');
+});
+
+test('a run that did not ask never touches the machine', async () => {
+  const { flow, transport } = partsFlow({ output: 'ok' });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+  await new Promise((r) => setTimeout(r, 40));
+
+  assert.deepEqual(powerCalls(transport), [], 'off unless asked for');
+  flow.stop(run.id);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.deepEqual(powerCalls(transport), []);
+});
+
+test('a browser that will not hold the machine awake does not fail the run', async () => {
+  // The worst case is that the machine sleeps, which is what happens today
+  // anyway. Failing a working run over it would be trading a real outcome for
+  // a hypothetical one.
+  const transport = fakeTransport();
+  const inner = transport.call.bind(transport);
+  transport.call = async function call(method, params, options) {
+    if (method === 'power.keepAwake') {
+      this.calls.push({ method, params, options });
+      throw Object.assign(new Error('no power permission'), { code: 'power_unavailable' });
+    }
+    return inner(method, params, options);
+  };
+
+  const jobs = controlledJobs();
+  const flow = createFlow({
+    transport,
+    jobs,
+    config: {
+      shellMode: 'auto',
+      webShellMode: 'auto',
+      flow: { pollIntervalMs: 5, quietMs: 1, keepAwakeRefreshMs: 10 },
+    },
+  });
+
+  const run = await flow.start({ mode: 'auto', instance: '19222c', keepAwake: true });
+  await waitFor(() => run.history.some((e) => e.type === 'keep_awake_unavailable'));
+
+  // The run carries on doing its actual job.
+  transport.polls.push(pollWith(callBlock('awake-1')), pollWith(callBlock('awake-1')));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  assert.notEqual(run.state, FLOW_STATE.FAILED);
+
+  // And it stops asking. Retrying every minute for the length of a run would
+  // bury the log to no purpose — the browser said no once.
+  const asked = powerCalls(transport).length;
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(powerCalls(transport).length, asked, 'a refusal is not retried forever');
+
+  flow.stop(run.id);
+});
+
+test('keepAwake must be a boolean, like every other run switch', async () => {
+  const { flow } = partsFlow({ output: 'ok' });
+  await assert.rejects(
+    flow.start({ mode: 'auto', instance: '19222c', keepAwake: 'yes' }),
+    (err) => err.code === 'invalid_keep_awake',
+  );
 });

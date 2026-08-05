@@ -15,6 +15,7 @@ export function flowRoutes(ctx) {
         mode: req.body?.mode ?? 'approve',
         instance,
         visiblePowerShell: req.body?.visiblePowerShell ?? ctx.config.visiblePowerShell,
+        keepAwake: req.body?.keepAwake ?? ctx.config.flowKeepAwake,
       });
       res.status(201).json(ctx.flow.snapshot(run));
     } catch (err) {

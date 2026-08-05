@@ -45,6 +45,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D54](#d54) | The panel shows how long, because Flow will not impose how long | 2026-08-04 |
 | [D55](#d55) | A rejection says nothing ran; the parser stops blaming the JSON | 2026-08-04 |
 | [D56](#d56) | An unclosed payload means "still writing", not "truncated" | 2026-08-04 |
+| [D57](#d57) | A run holds the machine awake, and the hold expires on its own | 2026-08-06 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -1364,3 +1365,54 @@ is vague, because it is acted on.
 **Consequence:** turns holding for an incomplete payload are visible
 (`call_incomplete`, recorded once per candidate) rather than looking like a run
 that has gone quiet.
+
+## D57
+### A run holds the machine awake, and the hold expires on its own
+
+**Chosen:** a Flow run takes `chrome.power.requestKeepAwake('system')` for its
+own lifetime, on by default, released when the run ends and expiring by itself
+if it is not renewed.
+
+**Sleep does not pause a run, it strands one.** Everything else in this area has
+been spent stopping a run dying quietly mid-chain; a machine that suspends at
+2am undoes all of it. That is why this ends up **on** by default rather than
+opt-in like the rest of the switches — the default that matches what a Flow run
+*is* beats the default that matches the house style.
+
+**`chrome.power`, not `SetThreadExecutionState`.** Chrome owns an API for
+exactly this and the browser is the thing that must stay awake. The Windows
+route needs a native addon Node cannot load, or a PowerShell process held alive
+for the whole run — a second process, its own lifecycle, its own way to leak.
+
+**`system`, not `display`.** Keeping the machine up is what the run needs;
+keeping the screen lit all night is a far more intrusive thing to do to
+someone's hardware. Whether Chrome throttles a hidden tab hard enough to break
+`pageSubmit`'s 50–300ms settle loops once the monitor sleeps is **not measured**
+— until it is, requesting `display` would be guessing with someone else's
+laptop. If a turn is ever seen failing with the screen off, that measurement is
+the thing to do, not the flag.
+
+**Scoped to the run, never to the agent.** The agent is a localhost service that
+may be idle for days. "The agent is running" is not a reason for a machine to
+refuse to sleep; "a run is in flight" is.
+
+**The hold expires, and that is the point.** The worst failure here is not a
+broken run — it is a laptop that will not sleep for days because the thing that
+asked is long gone. The agent can be killed outright, and then nothing is left
+to release. So the hold carries a five-minute expiry, the run renews it once a
+minute from the loop it already has, and the extension drops any hold nobody
+refreshed on the same keepalive alarm that revives the bridge. An agent that
+dies releases the machine by doing nothing.
+
+**Stored, not held in a variable.** MV3 kills the worker constantly, and a hold
+that lapsed on the next termination would be a run that sleeps at 3am with
+nothing to explain it. Storage is also what makes the expiry survivable.
+
+**A refusal is not a failure.** If the browser will not take the hold the run
+carries on — the worst case is the machine sleeps, which is what happened before
+any of this existed. It also stops asking after the first refusal, rather than
+retrying every minute for the length of a run.
+
+**Renewed above the pause check**, deliberately: a pause is someone stepping
+away from the desk, which is exactly when the machine must not sleep underneath
+the run.

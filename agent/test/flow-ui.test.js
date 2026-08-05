@@ -180,3 +180,27 @@ test('Flow UI calls the agent and the extension exposes the bind method', () => 
   assert.match(webchatJs, /requireConversation/);
   assert.match(webchatJs, /chrome\.windows\.update\(tab\.windowId, \{ focused: true \}/);
 });
+
+test('the keep-awake hold is declared, held per run, and expires by itself', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../../extension/manifest.json', import.meta.url), 'utf8'));
+  const powerJs = readFileSync(new URL('../../extension/lib/power.js', import.meta.url), 'utf8');
+  const backgroundJs = readFileSync(new URL('../../extension/background.js', import.meta.url), 'utf8');
+
+  assert.ok(manifest.permissions.includes('power'), 'the API needs declaring to exist');
+
+  // `system` only. `display` keeps the screen lit too, and whether Chrome
+  // throttles a hidden tab enough to break a turn has not been measured — until
+  // it has, asking for it would be guessing with someone else's laptop.
+  assert.doesNotMatch(powerJs, /requestKeepAwake\('display'\)/);
+  assert.match(panelHtml, /id="flowKeepAwake"/);
+
+  // The hold outlives the worker that took it, so it has to be stored — and it
+  // has to expire, or an agent killed outright leaves a machine awake forever.
+  assert.match(powerJs, /chrome\.storage\.local\.set/);
+  assert.match(powerJs, /HOLD_TTL_MS/);
+  assert.match(powerJs, /releaseKeepAwake\(\)/);
+
+  // Re-asserted by the same pair that revives the bridge, for the same reason.
+  assert.match(backgroundJs, /restoreKeepAwake/);
+  assert.match(backgroundJs, /KEEPALIVE_ALARM[\s\S]{0,200}restoreKeepAwake/);
+});

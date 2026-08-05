@@ -42,6 +42,15 @@ const DEFAULTS = {
   // chain turns into a pile of windows to dismiss. Opt in per run from the
   // panel, or set this to true to make it the default again.
   visiblePowerShell: false,
+  // Hold the machine awake for the length of a Flow run.
+  //
+  // On. A Flow run is unattended work by definition, and a machine that sleeps
+  // through it does not pause the run — it strands it mid-chain, which is the
+  // failure this whole area has been spent removing. The side effect is real
+  // but it is bounded three ways: only while a run is live, only `system` (the
+  // screen may still sleep), and the browser drops the hold by itself if this
+  // process dies without releasing it.
+  flowKeepAwake: true,
   // Flow materializes each approved call here before executing the .ps1.
   flowScriptDirectory: join(REPOSITORY_ROOT, 'aida-temp-script'),
   // Characters of output per aida_result message. A result is typed into a chat
@@ -122,6 +131,9 @@ function validate(config) {
   }
   if (typeof config.providers !== 'object' || config.providers === null) {
     problems.push('providers must be an object');
+  }
+  if (typeof config.flowKeepAwake !== 'boolean') {
+    problems.push(`flowKeepAwake must be true or false, got ${JSON.stringify(config.flowKeepAwake)}`);
   }
   if (typeof config.visiblePowerShell !== 'boolean') {
     problems.push(`visiblePowerShell must be true or false, got ${JSON.stringify(config.visiblePowerShell)}`);

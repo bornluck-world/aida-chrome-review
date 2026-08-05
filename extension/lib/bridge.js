@@ -2,6 +2,7 @@ import { getSettings, agentBase } from './storage.js';
 import { getPageContext, activeTab, assertScriptable, listTabs, openUrl } from './page.js';
 import { pairIfKnown } from './agent-client.js';
 import * as webchat from './webchat.js';
+import { keepAwake } from './power.js';
 
 /**
  * Extension half of the agent→extension bridge.
@@ -40,6 +41,7 @@ const METHODS = {
   'webchat.submit': (p) => webchat.submit(p),
   'webchat.poll': (p) => webchat.poll(p),
   'webchat.stop': (p) => webchat.stop(p),
+  'power.keepAwake': (p) => keepAwake(p),
 };
 
 let running = false;

@@ -1,6 +1,7 @@
 import { MSG, PORT_CHAT } from './lib/messages.js';
 import * as agent from './lib/agent-client.js';
 import { startBridge, stopBridge } from './lib/bridge.js';
+import { restoreKeepAwake } from './lib/power.js';
 import { getPageContext, activeTab, assertScriptable, listTabs, getMultiPageContext } from './lib/page.js';
 
 /**
@@ -26,6 +27,11 @@ const KEEPALIVE_ALARM = 'aida-bridge-keepalive';
 
 function ensureBridge() {
   startBridge();
+  // Same pair of triggers as the bridge, for the same reason: a worker that
+  // came back from the dead holds no keep-awake request, and the only record
+  // that one was wanted is in storage. This also drops a hold nobody has
+  // refreshed, which is what releases the machine when the agent is killed.
+  restoreKeepAwake().catch((err) => console.warn('[aida] keepAwake restore', err));
   // Chrome enforces a 30s floor on alarm periods.
   chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
 }
@@ -55,7 +61,9 @@ ensureBridge();
 ensurePanelOpensOnIconClick();
 chrome.runtime.onStartup?.addListener(ensureBridge);
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === KEEPALIVE_ALARM) startBridge();
+  if (alarm.name !== KEEPALIVE_ALARM) return;
+  startBridge();
+  restoreKeepAwake().catch((err) => console.warn('[aida] keepAwake restore', err));
 });
 
 chrome.runtime.onInstalled.addListener(() => {
