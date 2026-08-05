@@ -229,7 +229,20 @@
 
       <div class="flow-detected" id="flowDetected" hidden></div>
 
-      <div class="flow-policy">
+      <!--
+        Folds like the cards below it. These are settings you choose before a
+        run and rarely touch again, so once one is going they are three rows of
+        vertical space spent on answers you already know — but they must stay
+        one click away, and the summary carries the digest so collapsing them
+        loses nothing.
+      -->
+      <details class="flow-card flow-policy-card" id="flowPolicyCard" open>
+        <summary>
+          <strong>Settings</strong>
+          <span id="flowPolicySummary">auto</span>
+          <span class="flow-caret" aria-hidden="true"></span>
+        </summary>
+        <div class="flow-policy">
         <label for="flowMode">Execution mode</label>
         <!--
           Auto is the panel's default. It is only ever reachable when the
@@ -277,10 +290,18 @@
         <div class="flow-script-directory" id="flowScriptDirectory">
           Scripts: ./aida-temp-script
         </div>
+        <!--
+          Inside the fold with the setting it belongs to. A warning that can be
+          collapsed out of sight would normally be no warning at all, so the
+          summary carries the state instead: `#flowPolicySummary` is tinted red
+          while the mode is auto, and that line is visible whether the card is
+          open or shut.
+        -->
         <div class="flow-auto-warning" id="flowAutoWarning" hidden>
           AUTO — ChatGPT commands run without approval
         </div>
-      </div>
+        </div>
+      </details>
 
       <div class="flow-controls">
         <button type="button" id="flowStart">Start</button>

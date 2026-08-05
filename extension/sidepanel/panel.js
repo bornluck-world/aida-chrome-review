@@ -1263,6 +1263,7 @@ function renderFlow(run) {
     el('flowVisiblePowerShell').checked = run.visiblePowerShell;
   }
   if (live && typeof run.keepAwake === 'boolean') el('flowKeepAwake').checked = run.keepAwake;
+  updateFlowPolicySummary();
   if (live && !paused && run.mode) el('flowMode').value = run.mode;
   el('flowPause').disabled = !live ||
     ['paused', 'pausing', 'stopped', 'failed'].includes(run.state);
@@ -1470,6 +1471,27 @@ async function loadFlowPolicy() {
 
 function updateFlowAutoWarning() {
   el('flowAutoWarning').hidden = el('flowMode').value !== 'auto';
+  updateFlowPolicySummary();
+}
+
+/**
+ * What the settings say, in one line, so folding them away costs nothing.
+ *
+ * Read from the controls rather than from the run, because these are editable
+ * before a run exists and the summary has to be right then too — that is the
+ * moment they are actually being chosen.
+ */
+function updateFlowPolicySummary() {
+  const mode = el('flowMode').value;
+  const bits = [mode, el('flowVisiblePowerShell').checked ? 'visible' : 'hidden'];
+  if (el('flowKeepAwake').checked) bits.push('awake');
+
+  const summary = el('flowPolicySummary');
+  summary.textContent = bits.join(' · ');
+  // The AUTO banner lives inside the fold, so this line is what carries the
+  // warning when the card is shut — "commands run without approval" is not
+  // something to hide behind a disclosure triangle.
+  summary.classList.toggle('is-auto', mode === 'auto');
 }
 
 function startFlowPolling() {
@@ -1483,6 +1505,10 @@ function stopFlowPolling() {
 }
 
 el('flowMode')?.addEventListener('change', updateFlowAutoWarning);
+// The two checkboxes ride in the same digest, so the summary has to follow them
+// as well — otherwise folding the card away shows a stale answer.
+el('flowVisiblePowerShell')?.addEventListener('change', updateFlowPolicySummary);
+el('flowKeepAwake')?.addEventListener('change', updateFlowPolicySummary);
 
 el('flowRefresh')?.addEventListener('click', async () => {
   const button = el('flowRefresh');
@@ -1502,6 +1528,25 @@ el('flowRefresh')?.addEventListener('click', async () => {
   }
 });
 
+/**
+ * Fold the settings away once a run owns them, unfold when it gives them back.
+ *
+ * The **only** place in this panel that writes `open`, and it is reached from a
+ * button click and nowhere else. The 1s status poll must never touch it: a card
+ * reasserted every second is a card the user cannot close, and that is exactly
+ * the bug that made these cards `<details>` in the first place. Between clicks
+ * the fold belongs entirely to the user.
+ *
+ * Start and Resume hand the settings to the run — they are read-only from then
+ * on, so a panel showing three disabled controls is spending space on answers
+ * you can already read in the summary. Pause and Stop hand them back, and are
+ * the moments you might actually want to change one.
+ */
+function setPolicyOpen(open) {
+  const card = el('flowPolicyCard');
+  if (card) card.open = open;
+}
+
 el('flowStart')?.addEventListener('click', async () => {
   const button = el('flowStart');
   button.disabled = true;
@@ -1513,6 +1558,9 @@ el('flowStart')?.addEventListener('click', async () => {
       visiblePowerShell: el('flowVisiblePowerShell').checked,
       keepAwake: el('flowKeepAwake').checked,
     });
+    // After the call succeeds, never before: a start that fails leaves the
+    // settings on screen, which is where the fix for the failure usually is.
+    setPolicyOpen(false);
     renderFlow(run);
   } catch (err) {
     el('flowNote').textContent = `Could not start Flow: ${err.message}`;
@@ -1539,6 +1587,9 @@ for (const [id, action] of [
       : {};
     try {
       renderFlow(await flowApi(`/${flowRunId}/${action}`, 'POST', body));
+      // Resume takes the settings back under the run's control; pause and stop
+      // return them. Same rule as Start — only after the call landed.
+      setPolicyOpen(action !== 'resume');
     } catch (err) {
       el('flowNote').textContent = `${action} failed: ${err.message}`;
     }

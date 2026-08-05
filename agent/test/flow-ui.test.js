@@ -40,8 +40,18 @@ test('the Flow cards fold instead of vanishing, and the poll leaves them folded'
   assert.doesNotMatch(panelJs, /(current|outputCard)\.hidden =/);
 
   // Reasserting `open` on the 1s status poll would spring a card the user just
-  // collapsed. Nothing may write it.
-  assert.doesNotMatch(panelJs, /\.open = /);
+  // collapsed — the bug that made these cards <details> to begin with. The poll
+  // path may never write it.
+  const render = panelJs.slice(panelJs.indexOf('function renderFlow('));
+  assert.doesNotMatch(render.slice(0, render.indexOf('\nfunction ')), /\.open = /);
+
+  // Exactly one writer, reached from button clicks only. Start and Resume hand
+  // the settings to the run; Pause and Stop give them back. Between clicks the
+  // fold belongs to the user.
+  assert.equal((panelJs.match(/\.open = /g) ?? []).length, 1, 'one place writes `open`');
+  assert.match(panelJs, /function setPolicyOpen\(/);
+  assert.match(panelJs, /setPolicyOpen\(false\);\s+renderFlow\(run\)/, 'Start collapses');
+  assert.match(panelJs, /setPolicyOpen\(action !== 'resume'\)/, 'Resume collapses, pause\/stop open');
 });
 
 test('a tooltip is attached only to text that is actually cut off', () => {

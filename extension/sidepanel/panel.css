@@ -781,13 +781,23 @@ body.panel {
 .flow-detected.bad { color: var(--bad); }
 .flow-detected.warn { color: var(--warn); }
 
+/* The card wrapper owns the horizontal margin now, so the grid inside keeps
+   only the padding that separates it from the summary above. */
 .flow-policy {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 5px 8px;
-  padding: 10px 14px;
+  padding: 2px 9px 9px;
 }
+/* Settings, not state: never tinted. `active` on the cards below means "there
+   is something live in here", and a preference is never live — colouring this
+   one would make the signal meaningless everywhere else. */
+.flow-policy-card { margin-top: 10px; }
+/* Carries the AUTO warning while the card is collapsed. The banner itself is
+   inside the fold, and a red digest on the one line that is always visible is
+   what keeps "runs without approval" from being foldable away. */
+.flow-policy-card > summary > span.is-auto { color: var(--bad); font-weight: 650; }
 .flow-policy label { color: var(--muted); font-size: 10.5px; }
 .flow-policy select {
   min-height: 30px;
