@@ -29,13 +29,12 @@ export const FLOW_MODES = new Set(['approve', 'allowlist', 'auto']);
  * only greyed out in the panel. Relaying a wrong-settled turn hands a peer some
  * truncated text; doing it here runs a command on this machine.
  *
- * **DeepSeek is verified at the adapter, not yet end to end.** Measured on the
- * live page: composer, send control and transcript all resolve, the transcript
- * selector matches assistant replies only (so AIDA cannot read its own result
- * back), and the conversation id pattern matches `/a/chat/s/<id>`. What has not
- * been done is a full call → run → result chain.
+ * **DeepSeek is proven end to end**: bind → setup prompt → `aida_call` →
+ * approval → PowerShell → result → the model reading that result back. Getting
+ * there needed the unfenced payload form, because DeepSeek truncates a rendered
+ * code block in the DOM — see UNFENCED_SITES in protocol.js.
  *
- * The gap that matters is that DeepSeek reports **no generating signal at all**
+ * The remaining sharp edge is that DeepSeek reports **no generating signal at all**
  * — sampled through a full reply: no stop control, no `aria-busy`, and
  * `.ds-loading` present only for ~400ms before the first token. So a turn there
  * settles on silence alone, held by `quietMs * 3` plus the incomplete-payload

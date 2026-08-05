@@ -348,15 +348,37 @@ export function aidaResultPrompt(result) {
  * The ordering matters: told only to split, a model splits everything and the
  * removed cap buys nothing.
  */
+/**
+ * Sites whose rendered code blocks do not carry the whole code.
+ *
+ * DeepSeek truncates a fenced block in the DOM. Proven with an A/B inside one
+ * message: the same JSON in a ```json fence rendered as
+ * `{"id":"probe-1","command":"Get` — 30 characters — while the plain-prose copy
+ * beside it arrived complete. Nothing recovers the rest; the entire
+ * `.md-code-block`, banner included, is 46 characters. So on these sites the
+ * call is asked for **unfenced**, which the rendered branch of `parseAidaCall`
+ * already accepts and which was measured landing whole at 111 characters.
+ *
+ * This is a rendering limit, not a model one — the model wrote the full JSON
+ * both times.
+ */
+const UNFENCED_SITES = new Set(['DeepSeek']);
+
 export function flowSetupPrompt({ scriptDirectory, commandTimeoutMs = 300_000, siteLabel = 'ChatGPT' } = {}) {
   const where = scriptDirectory || './aida-temp-script';
   const limit = Math.round((commandTimeoutMs || 300_000) / 1000);
+  const unfenced = UNFENCED_SITES.has(siteLabel);
+  // The block AIDA asks for, and the one it shows in every example below.
+  const open = unfenced ? 'aida_call' : '```aida_call';
+  const close = unfenced ? '' : '```';
   return [
     `AIDA Flow is attached to this ${siteLabel} conversation.`,
-    'When local PowerShell is required, respond with exactly one fenced block in this form:',
-    '```aida_call',
+    unfenced
+      ? 'When local PowerShell is required, respond with exactly this shape — the word aida_call on its own line, then one line of JSON. Do NOT put it in a code block or use backticks: this site truncates code blocks and the call would arrive cut off.'
+      : 'When local PowerShell is required, respond with exactly one fenced block in this form:',
+    open,
     '{"id":"unique-call-id","command":"Write-Output hello","purpose":"Why this command is needed"}',
-    '```',
+    ...(close ? [close] : []),
     'Use a new id for every call. The payload must be strict JSON and may contain only id, command, and purpose.',
     'Send the block as a message containing nothing else. A block that is not at the start of your message is not run — put any explanation in a separate message before it.',
     'Do not claim the command ran. Wait for the AIDA_RESULT message, then continue the task.',
@@ -391,9 +413,9 @@ export function flowSetupPrompt({ scriptDirectory, commandTimeoutMs = 300_000, s
     'Output too large for one message comes back to you in parts, which you pull one at a time:',
     '- A part carries "part" and "parts" -- for example part 1 of 7. Everything before the last part is incomplete output.',
     '- Ask for the next one with a call carrying only id and part, where id is the ORIGINAL call id:',
-    '```aida_call',
+    open,
     '{"id":"the-original-call-id","part":2}',
-    '```',
+    ...(close ? [close] : []),
     '- A part request must not carry a command. If you also need to run something, emit that as its own separate call.',
     '- Do not answer from a partial result. Keep requesting until the part you receive is the last one, unless you already have what the task needs -- stopping early is allowed and nothing more is sent.',
     '- Every part also carries outputPath, the file holding the complete output. Reading that file with PowerShell is often faster than pulling every part, and it stays on disk either way.',

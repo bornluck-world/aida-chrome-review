@@ -46,6 +46,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D55](#d55) | A rejection says nothing ran; the parser stops blaming the JSON | 2026-08-04 |
 | [D56](#d56) | An unclosed payload means "still writing", not "truncated" | 2026-08-04 |
 | [D57](#d57) | A run holds the machine awake, and the hold expires on its own | 2026-08-06 |
+| [D58](#d58) | Flow drives DeepSeek, unfenced, because its code blocks are truncated | 2026-08-06 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -1416,3 +1417,48 @@ retrying every minute for the length of a run.
 **Renewed above the pause check**, deliberately: a pause is someone stepping
 away from the desk, which is exactly when the machine must not sleep underneath
 the run.
+
+## D58
+### Flow drives DeepSeek, unfenced, because its code blocks are truncated
+
+**Chosen:** Flow is site-aware — every wire call carries the run's own site —
+and DeepSeek is asked for its `aida_call` as plain text rather than in a code
+fence.
+
+**The finding that decided the shape.** DeepSeek truncates a rendered code block
+in the DOM. Proven with an A/B inside a single message: the same JSON in a
+```json fence rendered as `{"id":"probe-1","command":"Get` — 30 characters —
+while the plain-prose copy beside it arrived complete. The whole
+`.md-code-block`, Copy/Download banner included, was 46 characters, so no
+selector recovers the rest. Unfenced, the same call landed whole at 111
+characters and parses unchanged: `parseAidaCall`'s rendered branch was already
+written for backtick-less transcript text.
+
+It is worth naming what this looked like before it was understood. Three
+successive replies each cut off a few characters into the block, each shorter
+than the last, with the model reasoning correctly in its own prose — *"I need to
+check if the issue is with the JSON formatting rather than length, since my last
+call was very short"*. Everything pointed at the model. Nothing was wrong with
+the model.
+
+**And the rejection made it worse.** AIDA told it "your reply hit its own length
+limit", which was false, so it kept shrinking a payload that was never too long
+— the same lesson as [D55](#d55), arriving from the other direction: a
+confidently wrong diagnosis is acted on.
+
+**DeepSeek has no generating signal at all**, sampled through a full reply: no
+stop control, no `aria-busy`, `.ds-loading` present only for ~400ms before the
+first token. The trap is that using it would hurt — wiring `.ds-loading` up as
+`generating` sets `candidateEverGenerating` and *shortens* the required quiet
+from `quietMs * 3` to `quietMs` for the whole rest of the stream. Left unmatched
+deliberately.
+
+**FLOW_SITES is enforced in the agent**, not merely greyed out in the panel. A
+wrong-settled turn in the relay hands a peer some truncated text; here it runs a
+command on this machine, so a site is allowed only after being driven end to end
+— bind, setup prompt, call, approval, PowerShell, result, and the model reading
+that result back.
+
+**One run at a time stands.** Two models sharing one script directory, one
+approval queue and one PowerShell host is a different feature, not a bigger
+version of this one.

@@ -402,3 +402,36 @@ test('a payload still arriving is told apart from one that was truncated', () =>
   assert.equal(payloadIncomplete('No PowerShell needed here.'), false);
   assert.equal(payloadIncomplete('I will emit an aida_call\nshortly.'), false);
 });
+
+test('a site that truncates code blocks is asked for an unfenced call', () => {
+  // Measured on the live page: the same JSON inside a ```json fence rendered as
+  // `{"id":"probe-1","command":"Get` — 30 characters — while the plain-prose
+  // copy in the same message arrived whole. The entire .md-code-block, banner
+  // included, was 46 characters, so nothing recovers the rest. Unfenced, the
+  // call landed complete at 111 characters and parses.
+  const deep = flowSetupPrompt({ scriptDirectory: 'C:\work', siteLabel: 'DeepSeek' });
+  assert.doesNotMatch(deep, /```/, 'not one backtick may reach a site that truncates them');
+  assert.match(deep, /Do NOT put it in a code block/);
+  assert.match(deep, /aida_call\n\{"id":"unique-call-id"/);
+  // The part-request example has to use the same form, or paging breaks where
+  // the first call worked.
+  assert.match(deep, /aida_call\n\{"id":"the-original-call-id","part":2\}/);
+
+  // ChatGPT is unchanged: its blocks render in full and a fence is the clearer
+  // instruction there.
+  const gpt = flowSetupPrompt({ scriptDirectory: 'C:\work', siteLabel: 'ChatGPT' });
+  assert.match(gpt, /```aida_call\n\{"id":"unique-call-id"/);
+  assert.match(gpt, /```aida_call\n\{"id":"the-original-call-id","part":2\}/);
+});
+
+test('the unfenced form parses exactly as the fenced one does', () => {
+  // The shape read off the live DeepSeek page, verbatim.
+  const live = 'aida_call\n{"id":"plain-1","command":"Get-Date -Format o","purpose":"prove a plain-text block survives the DOM"}';
+  assert.equal(payloadIncomplete(live), false);
+  assert.deepEqual(parseAidaCall(live), {
+    kind: 'command',
+    id: 'plain-1',
+    command: 'Get-Date -Format o',
+    purpose: 'prove a plain-text block survives the DOM',
+  });
+});
