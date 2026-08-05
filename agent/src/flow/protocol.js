@@ -361,6 +361,11 @@ export function aidaResultPrompt(result) {
  *
  * This is a rendering limit, not a model one — the model wrote the full JSON
  * both times.
+ *
+ * Unfenced is not a downgrade in capacity. Measured on the live site at 111,
+ * 3,073, 7,577 and 20,079 characters: every one arrived whole with its closing
+ * brace, and the largest parsed to a 19,199-character command — the same scale
+ * as the ChatGPT call that the parted-result work was built around.
  */
 const UNFENCED_SITES = new Set(['DeepSeek']);
 

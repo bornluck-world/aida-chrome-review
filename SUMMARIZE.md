@@ -1446,6 +1446,14 @@ limit", which was false, so it kept shrinking a payload that was never too long
 — the same lesson as [D55](#d55), arriving from the other direction: a
 confidently wrong diagnosis is acted on.
 
+**Unfenced is not a smaller pipe.** Measured across four sizes — 111, 3,073,
+7,577 and 20,079 characters — every plain-text payload arrived complete with its
+closing brace, and the largest parsed to a 19,199-character command. So the
+workaround costs nothing in capacity; DeepSeek carries the same scale of call as
+ChatGPT. The one failure in that series was the model writing
+`Write-Output "line 119"` with unescaped inner quotes, which is a formatting
+mistake the rejection already names.
+
 **DeepSeek has no generating signal at all**, sampled through a full reply: no
 stop control, no `aria-busy`, `.ds-loading` present only for ~400ms before the
 first token. The trap is that using it would hurt — wiring `.ds-loading` up as
