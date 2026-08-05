@@ -56,7 +56,7 @@ test('Flow routes bind, pause, resume, and stop through the named extension', as
   });
   assert.equal(startedResponse.status, 201);
   const started = await startedResponse.json();
-  assert.equal(started.state, 'waiting_chatgpt');
+  assert.equal(started.state, 'waiting_reply');
   assert.equal(started.instance, 'main');
   assert.equal(started.visiblePowerShell, true);
   assert.equal(started.scriptDirectory, agent.ctx.config.flowScriptDirectory);
@@ -77,7 +77,7 @@ test('Flow routes bind, pause, resume, and stop through the named extension', as
     headers: auth(agent),
     body: '{}',
   });
-  assert.equal((await resumed.json()).state, 'waiting_chatgpt');
+  assert.equal((await resumed.json()).state, 'waiting_reply');
 
   const stopped = await agent.fetch(`/flow/${started.id}/stop`, {
     method: 'POST',

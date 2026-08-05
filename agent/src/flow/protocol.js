@@ -348,11 +348,11 @@ export function aidaResultPrompt(result) {
  * The ordering matters: told only to split, a model splits everything and the
  * removed cap buys nothing.
  */
-export function flowSetupPrompt({ scriptDirectory, commandTimeoutMs = 300_000 } = {}) {
+export function flowSetupPrompt({ scriptDirectory, commandTimeoutMs = 300_000, siteLabel = 'ChatGPT' } = {}) {
   const where = scriptDirectory || './aida-temp-script';
   const limit = Math.round((commandTimeoutMs || 300_000) / 1000);
   return [
-    'AIDA Flow is attached to this ChatGPT conversation.',
+    `AIDA Flow is attached to this ${siteLabel} conversation.`,
     'When local PowerShell is required, respond with exactly one fenced block in this form:',
     '```aida_call',
     '{"id":"unique-call-id","command":"Write-Output hello","purpose":"Why this command is needed"}',

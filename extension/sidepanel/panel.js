@@ -624,7 +624,16 @@ const INSTANCE_CHOICES = ['19222c', '19223c'];
  * a statement of that fact for the picker to render around, not a setting —
  * changing it here would offer a site the run cannot bind.
  */
-const FLOW_SITE = 'chatgpt';
+/**
+ * Sites Flow may be pointed at, mirroring FLOW_SITES in the agent.
+ *
+ * Two copies, because the panel renders this control before it has spoken to
+ * the agent at all. The agent's list is the one that decides — it refuses an
+ * unlisted site with `invalid_flow_site` — so a drift here shows up as a
+ * refused Start rather than as a run somewhere unproven.
+ */
+const FLOW_SITES = new Set(['chatgpt', 'deepseek']);
+const FLOW_SITE_DEFAULT = 'chatgpt';
 /**
  * How much each transcript held last render, and which run it belonged to.
  *
@@ -1257,6 +1266,10 @@ function renderFlow(run) {
   // the run starts and renewed from the loop, so there is no point in the run
   // where changing it would mean anything useful.
   el('flowKeepAwake').disabled = live;
+  // The site is the run's binding, not a preference: it cannot change without
+  // rebinding to a different conversation.
+  el('flowSite').disabled = live;
+  if (live && run.site) el('flowSite').value = run.site;
   // Only track the run's own values when they are not being edited, or the 1s
   // poll would overwrite the choice out from under the user mid-change.
   if (live && !paused && typeof run.visiblePowerShell === 'boolean') {
@@ -1424,14 +1437,17 @@ function renderFlowSites() {
   const select = el('flowSite');
   if (!select) return;
   select.replaceChildren();
+  const chosen = select.value;
   for (const site of Object.values(SITES)) {
     const option = document.createElement('option');
     option.value = site.id;
-    option.textContent = site.id === FLOW_SITE ? site.label : `${site.label} — not yet`;
-    option.disabled = site.id !== FLOW_SITE;
+    const proven = FLOW_SITES.has(site.id);
+    option.textContent = proven ? site.label : `${site.label} — not yet`;
+    option.disabled = !proven;
     select.append(option);
   }
-  select.value = FLOW_SITE;
+  // Keep the user's pick across re-renders; the poll rebuilds this list.
+  select.value = FLOW_SITES.has(chosen) ? chosen : FLOW_SITE_DEFAULT;
 }
 
 async function loadFlowPolicy() {
@@ -1516,7 +1532,7 @@ el('flowRefresh')?.addEventListener('click', async () => {
   button.disabled = true;
   button.textContent = 'Reading…';
   try {
-    flowDetected = await flowApi('/conversation', 'POST', { instance: localInstance });
+    flowDetected = await flowApi('/conversation', 'POST', { site: el('flowSite').value, instance: localInstance });
   } catch (err) {
     // Every failure here names something the user can act on — wrong tab, no
     // permission, no browser attached — so it is shown rather than collapsed.
@@ -1553,6 +1569,7 @@ el('flowStart')?.addEventListener('click', async () => {
   el('flowNote').textContent = 'Binding the active ChatGPT conversation…';
   try {
     const run = await flowApi('/start', 'POST', {
+      site: el('flowSite').value,
       mode: el('flowMode').value,
       instance: localInstance,
       visiblePowerShell: el('flowVisiblePowerShell').checked,

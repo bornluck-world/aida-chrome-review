@@ -214,3 +214,33 @@ test('the keep-awake hold is declared, held per run, and expires by itself', () 
   assert.match(backgroundJs, /restoreKeepAwake/);
   assert.match(backgroundJs, /KEEPALIVE_ALARM[\s\S]{0,200}restoreKeepAwake/);
 });
+
+test('the Flow site picker offers only sites Flow is allowed to drive', () => {
+  const flowJs = readFileSync(new URL('../src/flow/flow.js', import.meta.url), 'utf8');
+
+  // Two copies of the list, because the panel renders the control before it has
+  // spoken to the agent. They must name the same sites, or Start refuses a
+  // choice the panel just offered.
+  const inAgent = flowJs.match(/FLOW_SITES = new Set\(\[([^\]]+)\]\)/)?.[1];
+  const inPanel = panelJs.match(/FLOW_SITES = new Set\(\[([^\]]+)\]\)/)?.[1];
+  assert.ok(inAgent && inPanel, 'both halves declare the list');
+  assert.deepEqual(
+    inPanel.match(/'([a-z]+)'/g).sort(),
+    inAgent.match(/'([a-z]+)'/g).sort(),
+    'the panel and the agent must offer the same sites',
+  );
+  assert.match(inAgent, /deepseek/);
+
+  // The picker sends the choice, and locks once a run owns it — the site is the
+  // run's binding, not a preference that can change under it.
+  assert.match(panelJs, /site: el\('flowSite'\)\.value/);
+  assert.match(panelJs, /el\('flowSite'\)\.disabled = live/);
+
+  // Nothing may hardcode a site on the wire: bind, submit and poll have to
+  // agree or the run binds one tab and drives another.
+  assert.doesNotMatch(flowJs, /site: 'chatgpt'/);
+
+  // The state a user reads is site-neutral now that ChatGPT is not the only one.
+  assert.doesNotMatch(flowJs, /waiting_chatgpt/);
+  assert.match(panelCss, /\.flow-state\.waiting_reply/);
+});

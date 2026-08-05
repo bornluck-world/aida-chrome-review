@@ -9,7 +9,7 @@ import { flowSetupPrompt, aidaResultPrompt, parseAidaCall, payloadIncomplete } f
 
 export const FLOW_STATE = {
   IDLE: 'idle',
-  WAITING_CHATGPT: 'waiting_chatgpt',
+  WAITING_REPLY: 'waiting_reply',
   CALL_DETECTED: 'call_detected',
   AWAITING_APPROVAL: 'awaiting_approval',
   RUNNING: 'running',
@@ -21,6 +21,29 @@ export const FLOW_STATE = {
 };
 
 export const FLOW_MODES = new Set(['approve', 'allowlist', 'auto']);
+
+/**
+ * Sites Flow may be pointed at.
+ *
+ * Deliberately narrower than the relay's list, and enforced here rather than
+ * only greyed out in the panel. Relaying a wrong-settled turn hands a peer some
+ * truncated text; doing it here runs a command on this machine.
+ *
+ * **DeepSeek is verified at the adapter, not yet end to end.** Measured on the
+ * live page: composer, send control and transcript all resolve, the transcript
+ * selector matches assistant replies only (so AIDA cannot read its own result
+ * back), and the conversation id pattern matches `/a/chat/s/<id>`. What has not
+ * been done is a full call → run → result chain.
+ *
+ * The gap that matters is that DeepSeek reports **no generating signal at all**
+ * — sampled through a full reply: no stop control, no `aria-busy`, and
+ * `.ds-loading` present only for ~400ms before the first token. So a turn there
+ * settles on silence alone, held by `quietMs * 3` plus the incomplete-payload
+ * hold. Do not wire `.ds-loading` up as `generating` to "fix" this: it would
+ * set `candidateEverGenerating` and *shorten* the required quiet to `quietMs`
+ * for the whole rest of the stream, which is strictly worse.
+ */
+export const FLOW_SITES = new Set(['chatgpt', 'deepseek']);
 
 const DEFAULTS = {
   pollIntervalMs: 1_500,
@@ -138,6 +161,8 @@ export function createFlow({ transport, jobs, config }) {
     const currentJob = run.currentJobId ? jobs.get(run.currentJobId) : null;
     return {
       id: run.id,
+      site: run.site,
+      siteLabel: run.siteLabel,
       state: run.state,
       stateSince: run.stateSince,
       mode: run.mode,
@@ -374,6 +399,7 @@ export function createFlow({ transport, jobs, config }) {
   }
 
   async function start({
+    site = 'chatgpt',
     mode = 'approve',
     instance = null,
     visiblePowerShell = config.visiblePowerShell ?? false,
@@ -384,6 +410,12 @@ export function createFlow({ transport, jobs, config }) {
       throw Object.assign(new Error('visiblePowerShell must be true or false'), {
         code: 'invalid_visible_powershell',
       });
+    }
+    if (!FLOW_SITES.has(site)) {
+      throw Object.assign(
+        new Error(`Flow cannot drive "${site}". Proven sites: ${[...FLOW_SITES].join(', ')}.`),
+        { code: 'invalid_flow_site' },
+      );
     }
     if (typeof keepAwake !== 'boolean') {
       throw Object.assign(new Error('keepAwake must be true or false'), {
@@ -400,17 +432,21 @@ export function createFlow({ transport, jobs, config }) {
     const bound = await wire(
       { id: null, instance: instance || null },
       'webchat.bind',
-      { site: 'chatgpt', requireConversation: true },
+      { site, requireConversation: true },
       { timeoutMs: 20_000, instance: instance || undefined },
     );
     if (!bound.conversationId) {
       throw Object.assign(
-        new Error('Flow requires a signed-in ChatGPT conversation with a /c/<conversation-id> URL.'),
+        new Error(`Flow requires a signed-in ${bound.site ?? site} conversation whose URL carries a conversation id.`),
         { code: 'conversation_required' },
       );
     }
     const run = {
       id: randomUUID(),
+      /** Which chat site this run drives. Every wire call carries it. */
+      site,
+      /** Its display name, read back from the page rather than assumed. */
+      siteLabel: bound.label ?? site,
       state: FLOW_STATE.IDLE,
       /**
        * When the run entered its current state.
@@ -480,11 +516,12 @@ export function createFlow({ transport, jobs, config }) {
         run,
         'webchat.submit',
         {
-          site: 'chatgpt',
+          site: run.site,
           tabId: run.tabId,
           prompt: flowSetupPrompt({
             scriptDirectory: run.scriptDirectory,
             commandTimeoutMs: config.commandTimeoutMs,
+            siteLabel: run.siteLabel,
           }),
           conversationId: run.conversationId,
           focus: true,
@@ -497,7 +534,7 @@ export function createFlow({ transport, jobs, config }) {
     }
     run.baseline = submitted.before ?? run.baseline;
     run.conversationId ??= submitted.conversationId ?? null;
-    transition(run, FLOW_STATE.WAITING_CHATGPT);
+    transition(run, FLOW_STATE.WAITING_REPLY);
     record(run, {
       type: 'started',
       mode,
@@ -526,15 +563,15 @@ export function createFlow({ transport, jobs, config }) {
    * Read-only: it probes the page and reads the tab URL, exactly as start()
    * does, but creates no run and changes nothing.
    */
-  async function detectConversation({ instance = null } = {}) {
+  async function detectConversation({ site = 'chatgpt', instance = null } = {}) {
     const bound = await wire(
       { id: null, instance: instance || null },
       'webchat.bind',
-      { site: 'chatgpt', requireConversation: false },
+      { site, requireConversation: false },
       { timeoutMs: 20_000, instance: instance || undefined },
     );
     return {
-      site: bound.site ?? 'chatgpt',
+      site: bound.site ?? site,
       tabId: bound.tabId ?? null,
       conversationId: bound.conversationId ?? null,
       instance: instance || null,
@@ -571,7 +608,7 @@ export function createFlow({ transport, jobs, config }) {
       run,
       'webchat.submit',
       {
-        site: 'chatgpt',
+        site: run.site,
         tabId: run.tabId,
         prompt,
         conversationId: run.conversationId,
@@ -661,7 +698,7 @@ export function createFlow({ transport, jobs, config }) {
     if (run.state === FLOW_STATE.PAUSING || run.state === FLOW_STATE.PAUSED) {
       transition(run, FLOW_STATE.PAUSED);
     } else {
-      transition(run, FLOW_STATE.WAITING_CHATGPT);
+      transition(run, FLOW_STATE.WAITING_REPLY);
     }
   }
 
@@ -714,7 +751,7 @@ export function createFlow({ transport, jobs, config }) {
     run.currentCall = null;
     run.currentJobId = null;
     record(run, { type: 'result_sent', callId: result.callId, status: notice.status, outputOmitted: true });
-    transition(run, run.state === FLOW_STATE.PAUSING ? FLOW_STATE.PAUSED : FLOW_STATE.WAITING_CHATGPT);
+    transition(run, run.state === FLOW_STATE.PAUSING ? FLOW_STATE.PAUSED : FLOW_STATE.WAITING_REPLY);
   }
 
   /**
@@ -781,7 +818,7 @@ export function createFlow({ transport, jobs, config }) {
     if (run.state === FLOW_STATE.PAUSING || run.state === FLOW_STATE.PAUSED) {
       transition(run, FLOW_STATE.PAUSED);
     } else {
-      transition(run, FLOW_STATE.WAITING_CHATGPT);
+      transition(run, FLOW_STATE.WAITING_REPLY);
     }
   }
 
@@ -1017,7 +1054,7 @@ export function createFlow({ transport, jobs, config }) {
       state = await wire(
         run,
         'webchat.poll',
-        { site: 'chatgpt', tabId: run.tabId, before: priorBaseline },
+        { site: run.site, tabId: run.tabId, before: priorBaseline },
         { timeoutMs: 20_000, instance: run.instance || undefined },
       );
     } catch {
@@ -1100,7 +1137,7 @@ export function createFlow({ transport, jobs, config }) {
         state = await wire(
           run,
           'webchat.poll',
-          { site: 'chatgpt', tabId: run.tabId, before: run.baseline },
+          { site: run.site, tabId: run.tabId, before: run.baseline },
           { timeoutMs: 20_000, instance: run.instance || undefined },
         );
       } catch (err) {
@@ -1257,7 +1294,7 @@ export function createFlow({ transport, jobs, config }) {
         run,
         'webchat.bind',
         {
-          site: 'chatgpt',
+          site: run.site,
           requireConversation: true,
           tabId: run.tabId ?? null,
           conversationId: run.conversationId ?? null,
@@ -1295,7 +1332,7 @@ export function createFlow({ transport, jobs, config }) {
     } else if (run.pendingCall) {
       transition(run, FLOW_STATE.CALL_DETECTED, { force: true });
     } else {
-      transition(run, FLOW_STATE.WAITING_CHATGPT, { force: true });
+      transition(run, FLOW_STATE.WAITING_REPLY, { force: true });
     }
     record(run, { type: 'resumed' });
     return run;

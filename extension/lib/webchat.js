@@ -238,6 +238,10 @@ export async function bind({
   }
   return {
     site: siteId,
+    // The display name, so the agent can address the model by the name on the
+    // page rather than keeping its own copy of the site table — the options
+    // page kept one of those and it drifted the first time a site was added.
+    label: site.label,
     tabId: tab.id,
     conversationId: found,
     before: await run(tab.id, pageSnapshot, [site.selectors]),

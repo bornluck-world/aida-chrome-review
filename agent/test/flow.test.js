@@ -796,7 +796,7 @@ test('a refused result is retried smaller, then sent without output — never hu
   await waitFor(() => run.state === FLOW_STATE.RUNNING);
   jobs.finish();
 
-  await waitFor(() => run.state === FLOW_STATE.WAITING_CHATGPT && run.lastResult);
+  await waitFor(() => run.state === FLOW_STATE.WAITING_REPLY && run.lastResult);
 
   // Attempt 1 at the configured size, attempt 2 at half, then the no-output
   // notice. The run carries on rather than failing or hanging.
@@ -841,7 +841,7 @@ test('the last request stays on screen after its result is delivered', async () 
   transport.polls.push(pollWith(callBlock('keep-1')), pollWith(callBlock('keep-1')));
   await waitFor(() => run.state === FLOW_STATE.RUNNING);
   jobs.finish();
-  await waitFor(() => run.state === FLOW_STATE.WAITING_CHATGPT);
+  await waitFor(() => run.state === FLOW_STATE.WAITING_REPLY);
 
   // currentCall is cleared on delivery — that is what blanked the card at
   // exactly the moment its output arrived, when you most want to read the two
@@ -955,7 +955,7 @@ test('a browser that stops answering for a moment is sat through, not parked', a
   const run = await flow.start({ mode: 'approve' });
   await waitFor(() => ofType(run, 'poll_recovered').length === 1);
 
-  assert.equal(run.state, FLOW_STATE.WAITING_CHATGPT);
+  assert.equal(run.state, FLOW_STATE.WAITING_REPLY);
   assert.equal(run.pauseReason, null, 'a blip must not park the run');
   assert.equal(run.error, null);
 
@@ -1096,7 +1096,7 @@ test('the clock restarts on a real state change and not on a repeated one', asyn
   // re-assert the state they are already in. Restarting the clock there would
   // show an hour-old wait as two seconds old.
   jobs.finish();
-  await waitFor(() => run.state === FLOW_STATE.WAITING_CHATGPT);
+  await waitFor(() => run.state === FLOW_STATE.WAITING_REPLY);
   const idle = run.stateSince;
   await new Promise((r) => setTimeout(r, 25));
   transport.polls.push(pollWith('just prose, no call'), pollWith('just prose, no call'));
@@ -1277,4 +1277,75 @@ test('keepAwake must be a boolean, like every other run switch', async () => {
     flow.start({ mode: 'auto', instance: '19222c', keepAwake: 'yes' }),
     (err) => err.code === 'invalid_keep_awake',
   );
+});
+
+const sitesUsed = (transport) =>
+  [...new Set(transport.calls.filter((c) => c.params?.site).map((c) => c.params.site))];
+
+test('every wire call carries the run own site, not a hardcoded one', async () => {
+  const { flow, jobs, transport } = partsFlow({ output: 'ok' });
+  const run = await flow.start({ site: 'deepseek', mode: 'auto', instance: '19222c' });
+
+  transport.polls.push(pollWith(callBlock('ds-1')), pollWith(callBlock('ds-1')));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  jobs.finish();
+  await waitFor(() => submits(transport).length === 2);
+
+  // bind, submit and poll all have to agree, or the run binds one tab and
+  // drives another.
+  assert.deepEqual(sitesUsed(transport), ['deepseek']);
+  assert.equal(flow.snapshot(run).site, 'deepseek');
+  flow.stop(run.id);
+});
+
+test('the setup prompt greets the site it is actually attached to', async () => {
+  const transport = fakeTransport();
+  transport.call = async function call(method, params, options) {
+    this.calls.push({ method, params, options });
+    if (method === 'webchat.bind') {
+      // The label comes off the page, so the agent keeps no site table of its
+      // own to drift.
+      return { site: 'deepseek', label: 'DeepSeek', tabId: 5, conversationId: 'c1', before: { count: 0, text: '' } };
+    }
+    if (method === 'webchat.submit') return { before: { count: 0, text: '' }, conversationId: 'c1' };
+    if (method === 'power.keepAwake') return { level: params?.level ?? null };
+    return { started: false, generating: false, text: '', conversationId: 'c1' };
+  };
+  const flow = createFlow({
+    transport,
+    jobs: controlledJobs(),
+    config: { shellMode: 'auto', webShellMode: 'auto', flow: { pollIntervalMs: 5 } },
+  });
+
+  const run = await flow.start({ site: 'deepseek', mode: 'auto' });
+  const setup = transport.calls.find((c) => c.method === 'webchat.submit').params.prompt;
+  assert.match(setup, /attached to this DeepSeek conversation/);
+  assert.doesNotMatch(setup, /attached to this ChatGPT/);
+  flow.stop(run.id);
+});
+
+test('Flow refuses a site it has never been driven against', async () => {
+  // Enforced in the agent, not only greyed out in the panel: a wrong-settled
+  // turn here runs a command on this machine rather than relaying some text.
+  const { flow } = partsFlow({ output: 'ok' });
+  for (const site of ['gemini', 'claude', 'kimi', 'nonsense']) {
+    await assert.rejects(
+      flow.start({ site, mode: 'auto', instance: '19222c' }),
+      (err) => err.code === 'invalid_flow_site',
+      `${site} must be refused until it is proven`,
+    );
+  }
+  assert.deepEqual(flow.list(), [], 'a refused site leaves no run behind');
+});
+
+test('a second run is refused whatever site it names', async () => {
+  // One at a time. Two models issuing commands into one script directory, one
+  // approval queue and one PowerShell host is a different feature.
+  const { flow } = partsFlow({ output: 'ok' });
+  const run = await flow.start({ site: 'chatgpt', mode: 'auto', instance: '19222c' });
+  await assert.rejects(
+    flow.start({ site: 'deepseek', mode: 'auto', instance: '19222c' }),
+    (err) => err.code === 'flow_already_active',
+  );
+  flow.stop(run.id);
 });

@@ -12,6 +12,7 @@ export function flowRoutes(ctx) {
         ? req.body.instance.trim().slice(0, 64)
         : null;
       const run = await ctx.flow.start({
+        site: req.body?.site ?? 'chatgpt',
         mode: req.body?.mode ?? 'approve',
         instance,
         visiblePowerShell: req.body?.visiblePowerShell ?? ctx.config.visiblePowerShell,
@@ -43,7 +44,7 @@ export function flowRoutes(ctx) {
       ? req.body.instance.trim().slice(0, 64)
       : null;
     try {
-      res.json(await ctx.flow.detectConversation({ instance }));
+      res.json(await ctx.flow.detectConversation({ site: req.body?.site ?? 'chatgpt', instance }));
     } catch (err) {
       const status = err.code === 'unknown_site' ? 400
         : err.code === 'permission_not_granted' ? 403

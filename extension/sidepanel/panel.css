@@ -716,7 +716,7 @@ body.panel {
    cut. */
 .flow-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px; min-width: 0; }
 /* The fixed half of the heading, so it does not give way. Measured at 345px in
-   `waiting_chatgpt`, the widest common state: the row has 151px, the select was
+   `waiting_reply`, the widest common state: the row has 151px, the select was
    taking its full 60% (90px) and leaving 55px for a word needing 62 — so
    "PowerShell" wrapped and was then clipped to "PowerShe". Pinning it here
    costs the select 4px of its own padding and fits both on one line. */
@@ -752,7 +752,7 @@ body.panel {
   padding: 3px 6px;
 }
 .flow-state.running,
-.flow-state.waiting_chatgpt,
+.flow-state.waiting_reply,
 .flow-state.sending_result { color: var(--ok); border-color: var(--ok); }
 .flow-state.paused,
 .flow-state.pausing,
