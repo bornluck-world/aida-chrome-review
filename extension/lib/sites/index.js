@@ -568,7 +568,28 @@ export async function pageSubmit(sel, prompt) {
     // Requiring *both* to be absent before declaring failure is what keeps a
     // site that someday stops clearing its composer from turning every good
     // turn into a false failure.
-    const sendDeadline = Date.now() + 3000;
+    //
+    // **15 seconds, not 3.** Three was sized against ChatGPT and Claude, and it
+    // reported a false `send_rejected` the first time Flow sent a setup prompt
+    // to Gemini — the 5,011-character message had *already landed*, verified in
+    // the transcript, while the caller was told it was refused. That is the
+    // expensive direction: `send_rejected` makes Flow re-split and resend, so
+    // the conversation gets the message twice and the run reports a failure
+    // that did not happen.
+    //
+    // Two measurements set the number. On a live Gemini turn the composer
+    // cleared 266ms after the click but the transcript did not change until
+    // 6,780ms — already past the old window on its own. And every timer in
+    // here is clamped: Chrome throttles `setTimeout` in a backgrounded tab to
+    // roughly one tick a second, measured at 4 ticks in 3s against a requested
+    // 50ms interval, so the old window bought about three samples rather than
+    // thirty. A backgrounded tab is the normal case for a long unattended run,
+    // not the exception.
+    //
+    // The cost of the larger window falls only on a genuine refusal, which is
+    // rare, already an error path, and measured against turns that take
+    // minutes.
+    const sendDeadline = Date.now() + 15_000;
     const head = prompt.slice(0, 20);
     let landed = false;
     while (Date.now() < sendDeadline) {

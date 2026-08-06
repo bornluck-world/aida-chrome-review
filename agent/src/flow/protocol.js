@@ -349,41 +349,78 @@ export function aidaResultPrompt(result) {
  * removed cap buys nothing.
  */
 /**
- * Sites whose rendered code blocks do not carry the whole code.
+ * How each site is asked to write a call, because the transcript DOM is not the
+ * markdown the model wrote and every site damages it differently.
  *
- * DeepSeek truncates a fenced block in the DOM. Proven with an A/B inside one
- * message: the same JSON in a ```json fence rendered as
+ * Three forms, one per failure mode, all of which `parseAidaCall` already
+ * accepts — `firstJsonObject` scans forward to the first `{`, so a rendered
+ * code-block label between the marker and the payload is skipped rather than
+ * needing its own rule.
+ *
+ * **fenced** (ChatGPT, the default) — ```aida_call. Its blocks render in full
+ * and keep their language tag, so the marker and the payload travel together.
+ *
+ * **unfenced** (DeepSeek) — the marker and the JSON both as plain text.
+ * DeepSeek truncates a fenced block in the DOM: proven with an A/B inside one
+ * message, the same JSON in a ```json fence rendered as
  * `{"id":"probe-1","command":"Get` — 30 characters — while the plain-prose copy
- * beside it arrived complete. Nothing recovers the rest; the entire
- * `.md-code-block`, banner included, is 46 characters. So on these sites the
- * call is asked for **unfenced**, which the rendered branch of `parseAidaCall`
- * already accepts and which was measured landing whole at 111 characters.
+ * beside it arrived complete. The entire `.md-code-block`, banner included, is
+ * 46 characters, so nothing recovers the rest. Unfenced costs no capacity:
+ * measured at 111, 3,073, 7,577 and 20,079 characters, every payload arrived
+ * whole and the largest parsed to a 19,199-character command.
  *
- * This is a rendering limit, not a model one — the model wrote the full JSON
- * both times.
+ * **marked** (Gemini) — the marker as plain text, the payload in a ```json
+ * block. Gemini needs *both halves* split across the two, because it damages
+ * each one in the opposite way:
  *
- * Unfenced is not a downgrade in capacity. Measured on the live site at 111,
- * 3,073, 7,577 and 20,079 characters: every one arrived whole with its closing
- * brace, and the largest parsed to a 19,199-character command — the same scale
- * as the ChatGPT call that the parted-result work was built around.
+ * - A fence loses its language tag. ```aida_call arrives as `Code snippet`,
+ *   ```json arrives as `JSON`. Put the marker in the fence and there is no
+ *   marker left — which reads as a reply containing no call at all, so the run
+ *   waits and the model waits.
+ * - Plain prose is markdown-processed, and that *rewrites the command*. Live,
+ *   Gemini emitted `Write-Output "…$(PSVersionTable.PSVersion)∣Date:(Get-Date)"`
+ *   — the pipe had become U+2223 DIVIDES. A command mangled that way is worse
+ *   than one that fails to parse, because it can still run.
+ *
+ * Split across the two, each half lands in the form that survives: the marker
+ * as prose (nothing to mangle in `aida_call`), the JSON in a block (verbatim,
+ * pipe intact). Verified live — `aida_call\n\nJSON\n{…}` parses unchanged.
  */
-const UNFENCED_SITES = new Set(['DeepSeek']);
+const CALL_FORMS = new Map([
+  ['DeepSeek', {
+    open: ['aida_call'],
+    close: [],
+    how: 'the word aida_call on its own line, then one line of JSON. Do NOT put it in a code block or use backticks: this site truncates code blocks and the call would arrive cut off.',
+  }],
+  ['Gemini', {
+    open: ['aida_call', '```json'],
+    close: ['```'],
+    how: 'the word aida_call on its own line as ordinary text, then the JSON in a json code block. Both halves matter: the word must NOT be inside the block, because this site replaces a block\'s language tag with its own label and the word would be lost; and the JSON must be inside one, because this site reformats ordinary text and would rewrite characters in your command.',
+  }],
+]);
+
+const FENCED_FORM = {
+  open: ['```aida_call'],
+  close: ['```'],
+  how: null,
+};
 
 export function flowSetupPrompt({ scriptDirectory, commandTimeoutMs = 300_000, siteLabel = 'ChatGPT' } = {}) {
   const where = scriptDirectory || './aida-temp-script';
   const limit = Math.round((commandTimeoutMs || 300_000) / 1000);
-  const unfenced = UNFENCED_SITES.has(siteLabel);
-  // The block AIDA asks for, and the one it shows in every example below.
-  const open = unfenced ? 'aida_call' : '```aida_call';
-  const close = unfenced ? '' : '```';
+  // The shape this site is asked for, and why. Naming the actual reason costs
+  // one clause and is the difference between an instruction a model follows and
+  // one it decides it knows better than.
+  const form = CALL_FORMS.get(siteLabel) ?? FENCED_FORM;
+  const { open, close } = form;
   return [
     `AIDA Flow is attached to this ${siteLabel} conversation.`,
-    unfenced
-      ? 'When local PowerShell is required, respond with exactly this shape — the word aida_call on its own line, then one line of JSON. Do NOT put it in a code block or use backticks: this site truncates code blocks and the call would arrive cut off.'
+    form.how
+      ? `When local PowerShell is required, respond with exactly this shape — ${form.how}`
       : 'When local PowerShell is required, respond with exactly one fenced block in this form:',
-    open,
+    ...open,
     '{"id":"unique-call-id","command":"Write-Output hello","purpose":"Why this command is needed"}',
-    ...(close ? [close] : []),
+    ...close,
     'Use a new id for every call. The payload must be strict JSON and may contain only id, command, and purpose.',
     'Send the block as a message containing nothing else. A block that is not at the start of your message is not run — put any explanation in a separate message before it.',
     'Do not claim the command ran. Wait for the AIDA_RESULT message, then continue the task.',
@@ -418,9 +455,9 @@ export function flowSetupPrompt({ scriptDirectory, commandTimeoutMs = 300_000, s
     'Output too large for one message comes back to you in parts, which you pull one at a time:',
     '- A part carries "part" and "parts" -- for example part 1 of 7. Everything before the last part is incomplete output.',
     '- Ask for the next one with a call carrying only id and part, where id is the ORIGINAL call id:',
-    open,
+    ...open,
     '{"id":"the-original-call-id","part":2}',
-    ...(close ? [close] : []),
+    ...close,
     '- A part request must not carry a command. If you also need to run something, emit that as its own separate call.',
     '- Do not answer from a partial result. Keep requesting until the part you receive is the last one, unless you already have what the task needs -- stopping early is allowed and nothing more is sent.',
     '- Every part also carries outputPath, the file holding the complete output. Reading that file with PowerShell is often faster than pulling every part, and it stays on disk either way.',

@@ -230,6 +230,7 @@ test('the Flow site picker offers only sites Flow is allowed to drive', () => {
     'the panel and the agent must offer the same sites',
   );
   assert.match(inAgent, /deepseek/);
+  assert.match(inAgent, /gemini/);
 
   // The picker sends the choice, and locks once a run owns it — the site is the
   // run's binding, not a preference that can change under it.

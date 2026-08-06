@@ -1470,3 +1470,142 @@ that result back.
 **One run at a time stands.** Two models sharing one script directory, one
 approval queue and one PowerShell host is a different feature, not a bigger
 version of this one.
+
+## D59
+### Flow drives Gemini — marker outside the block, payload inside it
+
+**Chosen:** `gemini` joins `chatgpt` and `deepseek` in `FLOW_SITES`, and the
+two-way `UNFENCED_SITES` flag becomes a three-way `CALL_FORMS` map, because
+Gemini needs a shape neither of the others uses: the word `aida_call` as plain
+text, then the JSON in a ```json block.
+
+**Unfenced was the wrong answer for Gemini, and the live run is what proved it.**
+The reasoning below about the lost language tag is correct and still stands —
+but it only rules out putting the *marker* in a fence. Sending the payload as
+prose instead loses the other half, because Gemini markdown-processes ordinary
+text and that **rewrites the command**. Asked for a one-line call, it produced:
+
+    Write-Output "PowerShell Version: $(PSVersionTable.PSVersion)∣Date:(Get-Date)"
+
+where the `|` had become U+2223 DIVIDES. That is the worst failure in this
+document so far: not a call that fails to parse, but a *silently altered command
+that can still run*. Everything measured before — that the payload arrived
+whole, at 9,344 characters, parsing to a 9,131-character command — was true and
+still missed it, because none of those probes contained a character markdown
+cares about.
+
+Split across the two forms, each half lands where it survives: the marker as
+prose, which has nothing to mangle, and the JSON in a block, which is verbatim.
+Verified live end to end — Gemini emitted
+`Get-ChildItem -File | Sort-Object -Property Length -Descending | Select-Object -First 3`
+with both pipes intact, it ran at exit code 0, and Gemini answered from the real
+output. No parser change was needed: `firstJsonObject` scans to the first `{`,
+so Gemini's `JSON` label is skipped exactly as ChatGPT's `Copy code` is.
+
+**Gemini does not truncate code blocks.** The A/B that convicted DeepSeek
+acquits Gemini: the same JSON in a fence rendered *complete*, closing brace and
+all, and a 1,255-character JSON block elsewhere in the transcript measured
+`innerText.length === textContent.length` with `scrollHeight === clientHeight`.
+Nothing is clipped.
+
+What it does instead is **replace the language tag with its own label**. A
+```aida_call fence arrives through `innerText` as:
+
+    Code snippet
+    {"id":"probe-ab-1","command":"Get-ChildItem …"}
+
+exactly as a ```json fence arrives as `JSON`. The marker `parseAidaCall` anchors
+on is not in the text at all.
+
+**That failure is worse than DeepSeek's, because it is silent.** A truncated
+payload is refused by name and the model is told to retry. A missing marker is
+indistinguishable from a reply that contained no call, so the run waits and the
+model waits — the deadlock this whole area exists to remove. There is no fixing
+it at the parser: the label *replaces* the tag, so accepting "Code snippet" as a
+marker would make every code block any model writes executable.
+
+**Capacity is fine.** A payload measured 9,344 characters and parsed to a
+9,131-character, 144-line command.
+
+**Gemini is slow, and its text lands late and in bulk.** A one-line reply was
+observed taking about four minutes, with the message node empty for the first
+three and the text appearing in one jump near the end. Text-stability alone
+would have settled that turn dozens of times before a single character existed.
+What saves it is that `stop` is an honest generating signal here — mounted
+throughout, gone on completion, with the response footer buttons appearing at
+the same moment. This is the mirror of DeepSeek: there, no signal and only
+quiet; here, a signal that must be trusted *over* quiet.
+
+**Its composer only works inside an existing conversation.** On a fresh `/app`
+the send control renders, reports enabled and takes the full pointer sequence
+without sending anything — verified twice, composer still holding the text and
+the URL still on `/app`. So a Gemini run binds a `/app/<id>` URL; `newChat` is
+not a route into one.
+
+**A diagnosis that was measured and then withdrawn.** Mid-investigation the
+evidence looked conclusive for a different cause: the Gemini tab reported
+`document.hidden`, `requestAnimationFrame` produced **0 frames in 3 seconds**,
+Gemini's reveal is an `.animating` span, and replies were freezing part-rendered
+with `stop` mounted for 25 minutes. The story fit perfectly. The control killed
+it — a **brand-new, empty Chrome window in the same browser also reported
+hidden with 0 rAF frames**, so hidden-ness is this environment's permanent state
+rather than anything the probe caused, and ChatGPT and DeepSeek have been
+driven to completion under it for weeks. The turns were slow, not stalled; they
+settled when waited out. [D55](#d55) again, caught before it was acted on this
+time: the cheap control is what separates a cause from a coincidence.
+
+**The busy guard no longer trusts the site to admit it is busy.** `submit`
+refused to type only when `state.generating` was true, which is a signal the
+site chooses whether to render — permanently false on DeepSeek, so every submit
+sailed through and a result could be typed into the middle of a reply. It now
+also takes two `pageSnapshot` reads 900ms apart and treats changed text as busy.
+Growing text is the one signal every site has, because it is the reply itself
+rather than a control. It is a second check, not a replacement: it cannot see
+the gap between submit and first token, which is exactly what `generating`
+covers on the sites that have it.
+
+**The send-confirmation window was three seconds, and Gemini broke it.** The
+very first Flow start against Gemini returned `send_rejected` for the 5,011
+character setup prompt — which had *already landed*, confirmed in the
+transcript while the caller was being told it was refused. That is the
+expensive direction of the error: `send_rejected` makes Flow re-split and
+resend, so the conversation gets the message twice and the run fails for
+something that did not happen.
+
+Two measurements set the replacement. On a live Gemini turn the composer
+cleared 266ms after the click but the transcript did not change until 6,780ms —
+past the old window on its own. And every loop in `pageSubmit` is timer-driven:
+Chrome clamps `setTimeout` in a backgrounded tab to roughly one tick a second,
+measured at 4 ticks in 3s against a requested 50ms interval, so three seconds
+bought about three samples rather than thirty. A backgrounded tab is the normal
+case for a long unattended run. The window is now 15s, and the cost of that
+falls only on a genuine refusal.
+
+**Proven end to end through the real path**, agent and extension rather than
+CDP: bind → `siteLabel: "Gemini"` read off the page → setup prompt delivered
+with no false rejection → `waiting_reply` held for the six minutes Gemini spent
+generating, without settling on the empty message node → reply read back at 142
+characters, matching the DOM exactly. The `aida_call` → approval → PowerShell →
+result leg has not been driven on Gemini yet.
+
+**Two browsers answered to one bridge id, and the agent interleaved them.** The
+first live attempts failed at random with `tab_closed` and `not_chatgpt_tab`,
+alternating call by call — six identical `webchat.bind` requests a second apart
+returned the Gemini tab, an error, the Gemini tab, an error. The automation
+Chrome's stored instance was the legacy name `main`, which `RENAMED_INSTANCES`
+aliases to `19222c`, the same id the everyday Chrome uses. Both connected, each
+replaced the other roughly once a second — visible in the log as
+`bridge_attached`/`bridge_detached` with `clients: 1` on *both* lines — and
+wire calls round-robined between browsers. `tab_closed` was the second browser
+being asked about a tab id that only exists in the first.
+
+Naming the automation profile `19223c` separated them and every symptom went
+with it. The product gap is real though: the agent accepts two browsers claiming
+one instance and silently interleaves them, which produces failures that look
+like a broken adapter rather than a collision.
+
+**Gemini answers in seconds, not minutes.** The four- and six-minute turns
+recorded earlier were the split bridge and a conversation that had been left
+with a stuck stream, not Gemini's speed. On a healthy conversation the setup
+prompt was acknowledged in 9 and 11 seconds. So a Gemini turn that has not moved
+in a minute is stuck and should be treated as such, rather than waited out.

@@ -620,11 +620,6 @@ let flowDetected = null;
  */
 const INSTANCE_CHOICES = ['19222c', '19223c'];
 /**
- * The only site Flow can drive today. The agent hard-binds ChatGPT, so this is
- * a statement of that fact for the picker to render around, not a setting —
- * changing it here would offer a site the run cannot bind.
- */
-/**
  * Sites Flow may be pointed at, mirroring FLOW_SITES in the agent.
  *
  * Two copies, because the panel renders this control before it has spoken to
@@ -632,7 +627,7 @@ const INSTANCE_CHOICES = ['19222c', '19223c'];
  * unlisted site with `invalid_flow_site` — so a drift here shows up as a
  * refused Start rather than as a run somewhere unproven.
  */
-const FLOW_SITES = new Set(['chatgpt', 'deepseek']);
+const FLOW_SITES = new Set(['chatgpt', 'deepseek', 'gemini']);
 const FLOW_SITE_DEFAULT = 'chatgpt';
 /**
  * How much each transcript held last render, and which run it belonged to.

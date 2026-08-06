@@ -1324,11 +1324,43 @@ test('the setup prompt greets the site it is actually attached to', async () => 
   flow.stop(run.id);
 });
 
+test('a Gemini run is driven end to end as Gemini, and reads the shape Gemini renders', async () => {
+  const transport = fakeTransport();
+  const inner = transport.call;
+  // The label rides back from the page rather than from a table in the agent,
+  // and it is what selects the call form.
+  transport.call = async (method, params, options) => {
+    const result = await inner(method, params, options);
+    return method === 'webchat.bind' ? { ...result, label: 'Gemini' } : result;
+  };
+  const { flow, jobs } = partsFlow({ output: 'ok', transport });
+  const run = await flow.start({ site: 'gemini', mode: 'auto', instance: '19222c' });
+
+  // Verbatim off the live page: marker as prose, payload in a block that Gemini
+  // labels "JSON". Both halves are load-bearing — the marker cannot go in the
+  // block (the tag is replaced) and the JSON cannot come out of it (prose is
+  // markdown-processed, which rewrote a pipe to U+2223 in a real command).
+  const call = 'aida_call\n\nJSON\n{"id":"gem-1","command":"Get-ChildItem | Select-Object -First 2","purpose":"p"}\n';
+  transport.polls.push(pollWith(call), pollWith(call));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  assert.equal(jobs.created[0].command, 'Get-ChildItem | Select-Object -First 2', 'the pipe survives');
+  jobs.finish();
+  await waitFor(() => submits(transport).length === 2);
+
+  assert.deepEqual(sitesUsed(transport), ['gemini']);
+  assert.equal(flow.snapshot(run).site, 'gemini');
+
+  const setup = submits(transport)[0];
+  assert.match(setup, /attached to this Gemini conversation/);
+  assert.match(setup, /aida_call\n```json\n\{"id":"unique-call-id"/);
+  flow.stop(run.id);
+});
+
 test('Flow refuses a site it has never been driven against', async () => {
   // Enforced in the agent, not only greyed out in the panel: a wrong-settled
   // turn here runs a command on this machine rather than relaying some text.
   const { flow } = partsFlow({ output: 'ok' });
-  for (const site of ['gemini', 'claude', 'kimi', 'nonsense']) {
+  for (const site of ['claude', 'kimi', 'grok', 'perplexity', 'nonsense']) {
     await assert.rejects(
       flow.start({ site, mode: 'auto', instance: '19222c' }),
       (err) => err.code === 'invalid_flow_site',

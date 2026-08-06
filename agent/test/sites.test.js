@@ -93,6 +93,18 @@ test('pageSubmit verifies the send instead of trusting the click', () => {
   // The refused text must not be left behind, or it is prepended to whatever
   // is typed next — including AIDA's own retry.
   assert.match(body, /replaceChildren\(\)|call\(composer, ''\)/, 'the composer is cleared on refusal');
+
+  // The window has to be wide enough for the slowest site, because the failure
+  // is not symmetric: too long merely delays a rare error path, while too short
+  // reports a message that already landed as refused — and `send_rejected`
+  // makes Flow re-split and resend, so the conversation gets it twice.
+  //
+  // Sized from two live Gemini measurements: the transcript took 6,780ms to
+  // change on a short message, and Chrome clamps setTimeout in a backgrounded
+  // tab to about one tick a second, so the wall-clock budget buys far fewer
+  // samples than the 100ms interval suggests.
+  const window = Number(body.match(/const sendDeadline = Date\.now\(\) \+ ([\d_]+)/)?.[1].replace(/_/g, ''));
+  assert.ok(window >= 10_000, `the send-confirmation window must outlast a slow site, got ${window}ms`);
 });
 
 test('each adapter has a matching host permission', () => {

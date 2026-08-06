@@ -41,8 +41,25 @@ export const FLOW_MODES = new Set(['approve', 'allowlist', 'auto']);
  * hold. Do not wire `.ds-loading` up as `generating` to "fix" this: it would
  * set `candidateEverGenerating` and *shorten* the required quiet to `quietMs`
  * for the whole rest of the stream, which is strictly worse.
+ *
+ * **Gemini** needs the unfenced form too, but for the opposite failure — it
+ * renders code blocks completely and then replaces the language tag with its
+ * own label ("Code snippet"), so a fenced call arrives with no marker at all.
+ * See UNFENCED_SITES in protocol.js. Two other measured facts shape a run here:
+ *
+ * - It is *slow*, and its text lands late and in bulk rather than streaming in.
+ *   A one-line reply was observed taking around four minutes, with the message
+ *   node empty for the first three. Text-stability alone would settle that turn
+ *   many times over before a single character existed; what saves it is that
+ *   `stop` is an honest generating signal — mounted throughout, gone on
+ *   completion, with the response footer appearing at the same moment.
+ * - **Its composer only works inside an existing conversation.** On a fresh
+ *   /app the send control renders, reports enabled, and takes the pointer
+ *   sequence without sending anything — verified twice, composer still holding
+ *   the text and the URL still on /app. So bind Flow to a /app/<id> URL. This
+ *   is why `newChat` is not a route into a Gemini run.
  */
-export const FLOW_SITES = new Set(['chatgpt', 'deepseek']);
+export const FLOW_SITES = new Set(['chatgpt', 'deepseek', 'gemini']);
 
 const DEFAULTS = {
   pollIntervalMs: 1_500,

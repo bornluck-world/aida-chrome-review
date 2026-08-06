@@ -424,6 +424,56 @@ test('a site that truncates code blocks is asked for an unfenced call', () => {
   assert.match(gpt, /```aida_call\n\{"id":"the-original-call-id","part":2\}/);
 });
 
+test('Gemini is asked to split the marker out of the block, not to drop the block', () => {
+  // Gemini damages both forms, in opposite directions, so it gets neither of
+  // the other two shapes. A fence loses its language tag — ```aida_call renders
+  // as "Code snippet" — leaving no marker, which reads as a reply with no call
+  // in it. And plain prose is markdown-processed, which *rewrites the command*:
+  // live, Gemini emitted a pipe as U+2223 DIVIDES inside `Write-Output`. A
+  // mangled command is worse than an unparseable one, because it can still run.
+  const gem = flowSetupPrompt({ scriptDirectory: 'C:\work', siteLabel: 'Gemini' });
+
+  // Marker outside the block, payload inside it.
+  assert.match(gem, /aida_call\n```json\n\{"id":"unique-call-id"[^\n]*\n```/);
+  assert.match(gem, /aida_call\n```json\n\{"id":"the-original-call-id","part":2\}\n```/);
+  assert.match(gem, /must NOT be inside the block/);
+  assert.match(gem, /must be inside one/);
+  assert.doesNotMatch(gem, /truncates/, "DeepSeek's reason is not Gemini's");
+
+  // The other two forms are unchanged, and each keeps its own reason.
+  const deep = flowSetupPrompt({ scriptDirectory: 'C:\work', siteLabel: 'DeepSeek' });
+  assert.match(deep, /truncates code blocks/);
+  assert.doesNotMatch(deep, /```/, 'not one backtick may reach a site that truncates them');
+
+  const gpt = flowSetupPrompt({ scriptDirectory: 'C:\work', siteLabel: 'ChatGPT' });
+  assert.match(gpt, /```aida_call\n\{"id":"unique-call-id"/);
+});
+
+test('the shape Gemini actually renders parses, and the shape it must not send does not', () => {
+  // Read verbatim off the live page: marker as prose, payload in a json block,
+  // which Gemini labels "JSON". The pipe is the point — it survives here and
+  // was rewritten to U+2223 when the same command was sent as prose.
+  const live = 'aida_call\n\nJSON\n{"id":"probe-fence-1","command":"Get-ChildItem | Select-Object -First 2","purpose":"fence probe"}\n';
+  assert.equal(payloadIncomplete(live), false);
+  const call = parseAidaCall(live);
+  assert.equal(call.kind, 'command');
+  assert.equal(call.id, 'probe-fence-1');
+  assert.equal(call.command, 'Get-ChildItem | Select-Object -First 2');
+
+  // No parser rule was added for the label: firstJsonObject scans to the first
+  // brace, so "JSON" and "Copy code" are skipped the same way. Keep it that way
+  // — a rule per site's label would be a rule per site.
+  assert.equal(
+    parseAidaCall('aida_call\nCode snippet\n{"id":"c-1","command":"Get-Date","purpose":"x"}').id,
+    'c-1',
+  );
+
+  // And the shape with the marker swallowed by the fence stays inert. There is
+  // nothing left to anchor on, and inventing an anchor would make every code
+  // block any model writes executable.
+  assert.equal(parseAidaCall('Code snippet\n{"id":"probe-ab-1","command":"Get-ChildItem","purpose":"x"}'), null);
+});
+
 test('the unfenced form parses exactly as the fenced one does', () => {
   // The shape read off the live DeepSeek page, verbatim.
   const live = 'aida_call\n{"id":"plain-1","command":"Get-Date -Format o","purpose":"prove a plain-text block survives the DOM"}';

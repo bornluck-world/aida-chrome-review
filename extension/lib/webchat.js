@@ -260,6 +260,43 @@ export async function probe({ site: siteId }) {
   return { site: siteId, tabId: tab.id, ready: Boolean(state?.ok), ...state };
 }
 
+/**
+ * How long to watch a settled-looking transcript before believing it.
+ *
+ * Long enough that a stream cannot hide inside it — these UIs paint tokens far
+ * faster than this — and short enough to disappear against a turn measured in
+ * minutes. It is spent once per submit, not once per poll.
+ */
+const WRITE_SAMPLE_MS = 900;
+
+/**
+ * Is the page still writing, decided without asking it whether it is?
+ *
+ * The `generating` check above is only as good as the site's own affordance,
+ * and that affordance is optional. DeepSeek has none at all — fingerprinted
+ * through a whole streaming reply: no stop control, no `aria-busy`, nothing —
+ * so `state.generating` is permanently false there and the guard above waves
+ * every submit through. Typing into a conversation mid-reply interrupts it, and
+ * on Flow the thing being typed is a command result, so the model loses the
+ * answer it was in the middle of giving and the run continues as if nothing
+ * happened.
+ *
+ * Growing text is the one busy signal every site has, because it is the reply
+ * itself rather than a control the site chose to render. Two snapshots a beat
+ * apart: if the last message changed, something is writing it.
+ *
+ * This is a *second* check, not a replacement. It cannot see the gap between
+ * submit and first token — a reply that has been requested but has not started
+ * looks identical to a finished one — which is exactly the window `generating`
+ * covers on the sites that have it.
+ */
+async function stillWriting(tabId, site) {
+  const first = await run(tabId, pageSnapshot, [site.selectors]);
+  await new Promise((resolve) => setTimeout(resolve, WRITE_SAMPLE_MS));
+  const second = await run(tabId, pageSnapshot, [site.selectors]);
+  return second.count !== first.count || second.text !== first.text;
+}
+
 export async function submit({
   site: siteId,
   prompt,
@@ -340,6 +377,9 @@ export async function submit({
     );
   }
   if (state.generating) {
+    throw Object.assign(new Error(`${site.label} is still generating.`), { code: 'busy' });
+  }
+  if (await stillWriting(tab.id, site)) {
     throw Object.assign(new Error(`${site.label} is still generating.`), { code: 'busy' });
   }
 

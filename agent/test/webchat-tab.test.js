@@ -99,6 +99,55 @@ test('a tab already on top is typed into without touching the window', async () 
   assert.deepEqual(stub.activated, [], 'and the tab was already active');
 });
 
+test('a site with no busy control is still not typed into mid-reply', async () => {
+  // The guard above this one asks the page whether it is generating, and that
+  // answer is only as good as the affordance the site chose to render. DeepSeek
+  // has none — no stop control, no aria-busy, nothing, fingerprinted across a
+  // whole streaming reply — so `generating` is permanently false there and every
+  // submit sailed through. On Flow the thing being typed is a command result,
+  // so the model loses the reply it was halfway through and the run carries on
+  // as though it had been read.
+  //
+  // Growing text is the signal every site has, because it is the reply itself.
+  let snapshots = 0;
+  chromeStub({
+    tab: { id: 7, url: 'https://chat.deepseek.com/a/chat/s/abc', windowId: 1, active: true },
+    inject: async ({ func }) => {
+      // Exactly what DeepSeek reports: never generating, whatever is happening.
+      if (func.name === 'pageProbe') return [{ result: { ok: true, generating: false } }];
+      if (func.name === 'pageSnapshot') {
+        snapshots += 1;
+        return [{ result: { count: 3, text: 'a reply still arriv'.slice(0, 12 + snapshots) } }];
+      }
+      return [{ result: { ok: true } }];
+    },
+  });
+
+  await assert.rejects(
+    () => submit({ site: 'deepseek', tabId: 7, prompt: 'AIDA_RESULT …' }),
+    (err) => err.code === 'busy',
+  );
+  assert.equal(snapshots, 2, 'the decision is made by comparing two reads, not one');
+});
+
+test('a transcript that has stopped moving is typed into', async () => {
+  // The other half, and the one that matters more: this check must not turn a
+  // settled conversation into a permanent refusal. Identical snapshots mean
+  // nothing is being written.
+  const stub = chromeStub({
+    tab: { id: 7, url: 'https://chat.deepseek.com/a/chat/s/abc', windowId: 1, active: true },
+    inject: async ({ func }) => {
+      if (func.name === 'pageProbe') return [{ result: { ok: true, generating: false } }];
+      if (func.name === 'pageSnapshot') return [{ result: { count: 3, text: 'settled' } }];
+      return [{ result: { ok: true, before: { count: 3, text: 'settled' } } }];
+    },
+  });
+
+  const result = await submit({ site: 'deepseek', tabId: 7, prompt: 'AIDA_RESULT …' });
+  assert.equal(result.site, 'deepseek', 'a quiet page accepts the message');
+  assert.deepEqual(stub.focused, []);
+});
+
 test('a tab buried in its window is brought forward before typing', async () => {
   // The case the focus flag exists for: a background tab cannot take focus, so
   // the composer stays empty, the send control never renders, and the turn dies
