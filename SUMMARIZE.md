@@ -1609,3 +1609,22 @@ recorded earlier were the split bridge and a conversation that had been left
 with a stuck stream, not Gemini's speed. On a healthy conversation the setup
 prompt was acknowledged in 9 and 11 seconds. So a Gemini turn that has not moved
 in a minute is stuck and should be treated as such, rather than waited out.
+
+**Chaining verified, including a self-correction.** A two-step task drove
+call → result → next call without intervention: `Set-Content` wrote
+`chain-probe.txt`, the result went back, and Gemini emitted
+`(Get-Content -Path 'chain-probe.txt' -Raw).Length` on its own. The file on
+disk holds `gemini chain test` at 19 bytes and Gemini reported 19. Approval to
+next-call-pending was about 13 seconds.
+
+The interesting entry is the one in the middle. Gemini's *first* attempt at
+step 1 put prose ahead of the call, which raised `call_not_first`, and AIDA
+answered with a rejection rather than silence. Gemini re-sent the call alone —
+its own id for the retry — and the chain continued.
+
+That guard only worked because of the code-block fix. `misplacedCall` refuses by
+name only when the payload parses and carries an `id`; under the unfenced form
+the same message would have arrived markdown-mangled, failed to parse, returned
+null, and deadlocked both sides. Getting the payload into a block did not just
+protect the command text — it is what let the protocol errors be *reported* at
+all on this site.
