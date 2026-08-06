@@ -1628,3 +1628,20 @@ the same message would have arrived markdown-mangled, failed to parse, returned
 null, and deadlocked both sides. Getting the payload into a block did not just
 protect the command text — it is what let the protocol errors be *reported* at
 all on this site.
+
+**Parted results verified on Gemini.** A 29,012-byte output split into 4 parts
+at the 8,000-character default, and Gemini pulled every one of them:
+`result_sent part 1 of 4`, then `part_requested`/`part_sent` for 2, 3 and 4,
+then `pendingParts` cleared on the last one. About 55 seconds for the whole
+chain.
+
+The task was chosen so a partial answer could not fake a complete one — it asked
+for the text of line 520, which exists only in the final part. Gemini answered
+`Line 520 : the quick brown fox jumps over the lazy dog`, matching PowerShell
+run directly. The spilled `outputPath` file holds all 520 lines with the first
+and last intact, so nothing was dropped at a part boundary.
+
+Notable that the part-request payload uses the same marker-outside-the-block
+form as a command call and needed no separate handling: a part request is
+`{"id":"<original>","part":N}` in a ```json block, and `parseAidaCall` routes it
+by `kind` without the duplicate-id check that protects commands.
