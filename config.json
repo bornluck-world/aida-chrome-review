@@ -10,11 +10,11 @@
       },
       "gemini": {
         "via": "extension",
-        "instance": "19222c"
+        "instance": "19223c"
       },
       "deepseek": {
         "via": "extension",
-        "instance": "19222c"
+        "instance": "19223c"
       },
       "kimi": {
         "via": "extension",
@@ -30,7 +30,7 @@
       },
       "claude": {
         "via": "extension",
-        "instance": "19222c"
+        "instance": "19223c"
       }
     }
   }
