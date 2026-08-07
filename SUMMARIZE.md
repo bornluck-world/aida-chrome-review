@@ -1645,3 +1645,77 @@ Notable that the part-request payload uses the same marker-outside-the-block
 form as a command call and needed no separate handling: a part request is
 `{"id":"<original>","part":N}` in a ```json block, and `parseAidaCall` routes it
 by `kind` without the duplicate-id check that protects commands.
+
+## D60
+### The long part chains were self-inflicted; the composer was never the limit
+
+**Chosen:** a result is offered to the conversation **whole** first. Only if the
+site actually refuses it does AIDA try a file attachment (ChatGPT), and only if
+that is unavailable or refused does it fall back to the numbered part chain.
+
+**The measurement that reframed the problem.** Parting used to happen
+pre-emptively at `flowResultMaxChars` — 8,000 characters — whether or not the
+conversation would have taken the whole thing. That is what produced the chains:
+a 256KB output became 33 parts, so 33 messages from AIDA and 32 replies asking
+for the next one, inside the conversation the actual task was trying to use.
+
+The 8,000 was a guess at someone else's limit, and it was wrong by more than an
+order of magnitude. Measured live:
+
+| message | site | outcome |
+|---|---|---|
+| 30,648 chars | ChatGPT | accepted, 3.3s |
+| 205,992 chars | ChatGPT | accepted, 7.6s |
+| 30,597 chars | Gemini | accepted, 2.6s |
+
+205,992 characters is essentially the whole `maxOutputBytes` cap of 262,144, so
+**a result cannot be made large enough to refuse without exceeding the job's own
+output limit first**. Both models answered correctly from the inline result —
+ChatGPT quoted line 3500 of 3500. The four-part Gemini chain recorded in
+[D59](#d59) was not evidence of a composer limit; it was the pre-split, and
+nothing else.
+
+**So the file is a safety net, not a route.** It is reached only after a real
+`send_rejected`, which is the site giving a real answer rather than us guessing
+at its limit. That also means the earlier plan for this work — a size threshold
+deciding between inline and attachment — would have been wrong: it would have
+uploaded a file on every large result to avoid a refusal that does not happen.
+
+**Attaching is proven, separately, because the ladder cannot reach it.** The
+shipped `pageAttach` was driven against the live ChatGPT composer with a
+166,914-character, 3,000-line file carrying a sentinel on line 1875. It attached
+in 6.3s and ChatGPT answered `Line 1875 : PINEAPPLE-SENTINEL-42 …` — which it
+could only produce by reading the attachment, not by seeing that one existed.
+
+**The readiness signal is two things, and sampling is what found the second.**
+The file tile appears **195ms** after the input is set, while the upload is
+still in flight, and the send control stays disabled until **4,504ms**. Keying
+readiness on the tile alone would have fired the send at 200ms into a disabled
+button and produced a message claiming an attachment it did not have — the same
+class of bug as a click that reports success and sends nothing ([D51](#d51)).
+`pageAttach` requires the tile naming *this* file **and** the send control
+enabled again.
+
+**A structural bug the live run caught immediately.** `attach` was first
+declared as a sibling of `selectors` on the adapter, but every page function is
+handed `site.selectors` — so `pageAttach` returned `attach_unsupported` for a
+site that attaches perfectly well. Unit tests would not have found it; the first
+live call did, in 16ms. It now lives inside `selectors`, with a test asserting
+it is not on the site object.
+
+**`aidaResultPrompt` was site-blind.** Its part-request example was a hardcoded
+```aida_call fence on every site, while the setup prompt beside it was already
+site-aware — so it told DeepSeek to send a block it truncates and Gemini to send
+one whose language tag it replaces. It now renders through `CALL_FORMS`. This
+matters more now, not less: the chain is the last rung, so when it is reached at
+all it is because everything else has already failed.
+
+**The switch is the user's.** `flowResultAsFile` defaults on, with a per-run
+override and a panel checkbox beside Keep awake. Off means a refused result is
+paged back in parts instead. The box labels itself "Not on <site>" when the
+bound site cannot attach, because a control that silently means nothing is worse
+than one that admits it.
+
+**Not verified live:** the part chain as a *fallback*, because nothing in normal
+operation refuses a message any more. It is covered by unit tests, and it was
+proven live under the old pre-splitting behaviour in [D59](#d59).

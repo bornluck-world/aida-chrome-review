@@ -215,6 +215,27 @@ test('the keep-awake hold is declared, held per run, and expires by itself', () 
   assert.match(backgroundJs, /KEEPALIVE_ALARM[\s\S]{0,200}restoreKeepAwake/);
 });
 
+test('the long-output switch reaches the agent, and admits when it cannot help', () => {
+  const configJs = readFileSync(new URL('../src/config.js', import.meta.url), 'utf8');
+  const serverJs = readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  const flowRoutes = readFileSync(new URL('../src/routes/flow.js', import.meta.url), 'utf8');
+
+  // The whole chain, because a control that does not reach the agent is a
+  // control that lies: markup, the value sent at Start, the route default, the
+  // config default, and the value the panel reads back to seed the box.
+  assert.match(panelHtml, /id="flowResultAsFile"/);
+  assert.match(panelJs, /resultAsFile: el\('flowResultAsFile'\)\.checked/);
+  assert.match(flowRoutes, /resultAsFile: req\.body\?\.resultAsFile \?\? ctx\.config\.flowResultAsFile/);
+  assert.match(configJs, /flowResultAsFile: true/, 'on by default');
+  assert.match(serverJs, /flowResultAsFile: ctx\.config\.flowResultAsFile/, 'the panel can read the default');
+
+  // Only ChatGPT can take a file. On the other two the box would otherwise sit
+  // there looking armed while a refused result is paged back in parts anyway —
+  // a control that silently means nothing is worse than one that admits it.
+  assert.match(panelJs, /run\.canAttach === false/);
+  assert.match(panelJs, /flowResultAsFileLabel/);
+});
+
 test('the Flow site picker offers only sites Flow is allowed to drive', () => {
   const flowJs = readFileSync(new URL('../src/flow/flow.js', import.meta.url), 'utf8');
 

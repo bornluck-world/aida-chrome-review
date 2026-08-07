@@ -424,6 +424,56 @@ test('a site that truncates code blocks is asked for an unfenced call', () => {
   assert.match(gpt, /```aida_call\n\{"id":"the-original-call-id","part":2\}/);
 });
 
+test('the part-request example is written in each site\'s own call form', () => {
+  // It was a hardcoded ```aida_call fence on every site, while the setup prompt
+  // beside it was already site-aware — so the example told DeepSeek to send a
+  // block it truncates, and Gemini to send one whose language tag it replaces.
+  // Gemini's part chain passed live only because the model followed the setup
+  // prompt instead of this instruction, which is luck rather than design.
+  const parted = { callId: 'tree-1', status: 'ok', output: 'x', part: 1, parts: 4 };
+  // Only the example is under test. The `aida_result` fence around the payload
+  // is a separate thing, it travels in the other direction — AIDA's messages
+  // arrive as *user* turns, which render intact on all three — and it has been
+  // proven live on every site.
+  const example = (label) => {
+    const text = aidaResultPrompt(parted, label ? { siteLabel: label } : undefined);
+    return text.slice(text.indexOf('Send exactly this, as your entire next message:'));
+  };
+
+  assert.match(example('ChatGPT'), /```aida_call\n\{"id":"tree-1","part":2\}\n```/);
+
+  const deep = example('DeepSeek');
+  assert.doesNotMatch(deep, /```/, 'not one backtick may reach a site that truncates them');
+  assert.match(deep, /aida_call\n\{"id":"tree-1","part":2\}/);
+
+  assert.match(example('Gemini'), /aida_call\n```json\n\{"id":"tree-1","part":2\}\n```/);
+
+  // An unknown label falls back to the fence rather than to nothing.
+  assert.match(example(null), /```aida_call/);
+});
+
+test('a result delivered as a file says so, and says nothing was lost', () => {
+  // The output field carries only a head-and-tail preview here. Left unexplained
+  // the ellipsis reads as truncation, and a model starts working around a loss
+  // that did not happen.
+  const attached = aidaResultPrompt({
+    callId: 'tree-1',
+    status: 'ok',
+    exitCode: 0,
+    output: 'first\n...\nlast',
+    outputChars: 29012,
+    outputLines: 520,
+    attachedAs: 'tree-1.txt',
+  }, { siteLabel: 'ChatGPT' });
+
+  assert.match(attached, /ATTACHED to this one as tree-1\.txt/);
+  assert.match(attached, /all 29012 characters of it, 520 lines/);
+  assert.match(attached, /Nothing was lost and nothing was truncated/);
+  // It is not a part, so it must not carry the "keep requesting" instruction.
+  assert.doesNotMatch(attached, /part \d+ of/i);
+  assert.doesNotMatch(attached, /Keep requesting/);
+});
+
 test('Gemini is asked to split the marker out of the block, not to drop the block', () => {
   // Gemini damages both forms, in opposite directions, so it gets neither of
   // the other two shapes. A fence loses its language tag — ```aida_call renders

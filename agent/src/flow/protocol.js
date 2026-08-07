@@ -237,10 +237,19 @@ export function parseAidaCall(text) {
  * non-final part states the instruction plainly and gives the exact request that
  * fetches the next one.
  */
-export function aidaResultPrompt(result) {
+export function aidaResultPrompt(result, { siteLabel = 'ChatGPT' } = {}) {
   const parts = Number.isInteger(result?.parts) ? result.parts : 1;
   const part = Number.isInteger(result?.part) ? result.part : 1;
   const final = part >= parts;
+  // The part-request example has to be written in *this* site's call form.
+  //
+  // It was a hardcoded ```aida_call fence, on every site, while the setup
+  // prompt beside it was already site-aware. On DeepSeek that block is
+  // truncated in the DOM and on Gemini its language tag is replaced, so the
+  // example told two of the three sites to send something unreadable. Gemini's
+  // part chain passed live only because the model followed the setup prompt
+  // instead of this instruction — which is luck, not a design.
+  const form = CALL_FORMS.get(siteLabel) ?? FENCED_FORM;
 
   // A timeout has to be spelled out, not left to the payload.
   //
@@ -268,25 +277,40 @@ export function aidaResultPrompt(result) {
   // so the command was long, and it is gone from both sides.
   const rejected = result?.status === 'rejected';
 
+  // The output was too long for a message, so it is attached instead. The
+  // `output` field still carries a head-and-tail preview — say so plainly, or a
+  // model reads the ellipsis as truncated output and starts working around a
+  // loss that did not happen.
+  const attached = typeof result?.attachedAs === 'string' ? result.attachedAs : null;
+
   const head = rejected
     ? 'AIDA_REJECTED — your last aida_call was NOT run. Nothing was executed and there is no output.'
-    : parts > 1
-      ? `AIDA_RESULT — part ${part} of ${parts} of the result of your requested local PowerShell call.`
-      : 'AIDA_RESULT — treat this as the result of your requested local PowerShell call.';
+    : attached
+      ? `AIDA_RESULT — the complete output was too long for a message, so it is ATTACHED to this one as ${attached}.`
+      : parts > 1
+        ? `AIDA_RESULT — part ${part} of ${parts} of the result of your requested local PowerShell call.`
+        : 'AIDA_RESULT — treat this as the result of your requested local PowerShell call.';
 
   const tail = rejected
     ? [
       'Do not continue as if this step had happened, and do not report it as done.',
       'Read the "error" and "output" fields above, correct the call, and emit it again now.',
     ]
+    : attached
+    ? [
+      `Read the attached file ${attached} for the complete output — all ${result.outputChars} characters of it${
+        Number.isInteger(result.outputLines) ? `, ${result.outputLines} lines` : ''}.`,
+      'The "output" field above is only the first and last few lines, so that you can see what arrived without opening the file. Nothing was lost and nothing was truncated.',
+      'Continue the task using the attachment. Emit another aida_call only if another PowerShell command is required.',
+    ]
     : parts > 1 && !final
     ? [
       `This is NOT the whole output. Do not answer or act as if it were — ${
         parts - part === 1 ? `part ${parts} is` : `parts ${part + 1} to ${parts} are`} still waiting.`,
       'Send exactly this, as your entire next message:',
-      '```aida_call',
+      ...form.open,
       JSON.stringify({ id: result.callId, part: part + 1 }),
-      '```',
+      ...form.close,
       // The last line of the block, which is the line a model weights most, and
       // it used to open with the word "Stop": "Stop requesting parts early only
       // if you already have what the task needs." The intent was permission to

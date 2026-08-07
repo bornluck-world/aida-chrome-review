@@ -95,6 +95,16 @@ const DEFAULTS = {
  */
 const KEEP_AWAKE_LEVEL = 'system';
 
+/**
+ * Lines of output kept in the message when the rest goes into an attachment.
+ *
+ * Head and tail both, because the two answer different questions: the head says
+ * what the command produced, the tail says how it ended. Twenty of each is
+ * enough to read a verdict off without opening the file, and small enough that
+ * it cannot be the reason a message is refused.
+ */
+const PREVIEW_LINES = 20;
+
 const TERMINAL = new Set([FLOW_STATE.STOPPED, FLOW_STATE.FAILED]);
 /** States that mean "the user has asked this run to stop advancing". */
 const PAUSE_HOLDS = new Set([FLOW_STATE.PAUSING, FLOW_STATE.PAUSED]);
@@ -184,6 +194,9 @@ export function createFlow({ transport, jobs, config }) {
       mode: run.mode,
       visiblePowerShell: run.visiblePowerShell,
       keepAwake: run.keepAwake,
+      resultAsFile: run.resultAsFile,
+      /** Whether the option can actually do anything on this run's site. */
+      canAttach: run.canAttach,
       scriptDirectory: run.scriptDirectory,
       instance: run.instance,
       tabId: run.tabId,
@@ -420,6 +433,7 @@ export function createFlow({ transport, jobs, config }) {
     instance = null,
     visiblePowerShell = config.visiblePowerShell ?? false,
     keepAwake = config.flowKeepAwake ?? false,
+    resultAsFile = config.flowResultAsFile ?? true,
   } = {}) {
     assertMode(mode);
     if (typeof visiblePowerShell !== 'boolean') {
@@ -436,6 +450,11 @@ export function createFlow({ transport, jobs, config }) {
     if (typeof keepAwake !== 'boolean') {
       throw Object.assign(new Error('keepAwake must be true or false'), {
         code: 'invalid_keep_awake',
+      });
+    }
+    if (typeof resultAsFile !== 'boolean') {
+      throw Object.assign(new Error('resultAsFile must be true or false'), {
+        code: 'invalid_result_as_file',
       });
     }
     const live = [...runs.values()].find((run) => !TERMINAL.has(run.state));
@@ -482,6 +501,18 @@ export function createFlow({ transport, jobs, config }) {
       /** When the hold was last renewed, so the loop can refresh it. */
       keepAwakeAt: null,
       keepAwakeHeld: false,
+      /**
+       * Whether a result the conversation refuses may be sent as a file instead.
+       *
+       * Only ever reached *after* a refusal, so leaving it on costs nothing on a
+       * result that fits — which is almost all of them.
+       */
+      resultAsFile,
+      /**
+       * Whether this site can take a file at all, answered by the adapter via
+       * the bind rather than by a list kept here. Two lists is one to forget.
+       */
+      canAttach: Boolean(bound.canAttach),
       scriptDirectory: config.flowScriptDirectory,
       instance: instance || null,
       tabId: bound.tabId,
@@ -556,6 +587,7 @@ export function createFlow({ transport, jobs, config }) {
       mode,
       visiblePowerShell,
       keepAwake,
+      resultAsFile: run.resultAsFile && run.canAttach,
       scriptDirectory: run.scriptDirectory,
       conversationId: run.conversationId,
     });
@@ -619,7 +651,7 @@ export function createFlow({ transport, jobs, config }) {
    * same way — a part sent without moving the baseline would leave the loop
    * re-reading the message that requested it.
    */
-  async function submitToConversation(run, prompt) {
+  async function submitToConversation(run, prompt, { attachment = null } = {}) {
     const submitted = await wire(
       run,
       'webchat.submit',
@@ -627,10 +659,15 @@ export function createFlow({ transport, jobs, config }) {
         site: run.site,
         tabId: run.tabId,
         prompt,
+        ...(attachment ? { attachment } : {}),
         conversationId: run.conversationId,
         focus: true,
       },
-      { timeoutMs: 60_000, instance: run.instance || undefined },
+      // Longer when a file rides along: the upload is server-side and the
+      // extension waits for the site to confirm it before typing anything.
+      // Measured at 4.5s for 28,491 characters on an idle tab, and a
+      // backgrounded tab is slower still.
+      { timeoutMs: attachment ? 150_000 : 60_000, instance: run.instance || undefined },
     );
     run.baseline = submitted.before ?? run.baseline;
     run.conversationId ??= submitted.conversationId ?? null;
@@ -659,64 +696,125 @@ export function createFlow({ transport, jobs, config }) {
       ? { ...result, output: stripAnsi(result.output) }
       : result;
 
-    // A rejection is AIDA talking, not command output: a short diagnostic that
-    // must arrive whole. Parting one is both absurd and destructive — it would
-    // replace the chain the model is still pulling with a two-part error
-    // message, which is exactly what a mistyped part request used to do.
-    let parts = wire.status === 'rejected'
-      ? [wire]
-      : splitResult(wire, limits.resultMaxChars);
-    // Only ever *set* a chain here, never clear one. Chains end at their own
-    // last part, at the next command, or at stop().
-    if (parts.length > 1) run.pendingParts = { callId: result.callId, parts, sent: 0 };
-
+    // Step 1: the whole thing, in the composer.
+    //
+    // It used to be pre-split at `resultMaxChars` whether or not the
+    // conversation would have taken it whole, and that is what produced the
+    // chains this ladder exists to avoid: at 8,000 characters a 256KB output is
+    // 33 parts, so 33 messages from AIDA and 32 replies asking for the next.
+    // The size limit belongs to the site and we do not know it, so stop
+    // guessing and let the site answer — `send_rejected` is a real answer, and
+    // it is cheap, because it is only reached by messages that were too big
+    // anyway.
     try {
-      await submitToConversation(run, aidaResultPrompt(parts[0]));
+      await submitToConversation(run, aidaResultPrompt(wire, { siteLabel: run.siteLabel }));
+      return settleDelivered(run, result, {});
     } catch (err) {
       if (CONVERSATION_ERRORS.has(err?.code)) {
         pauseForConversation(run, err);
         return;
       }
       if (err?.code !== 'send_rejected') throw err;
-
-      // Refused anyway. The configured size is a guess at someone else's limit,
-      // so halve it and try once more before giving up on carrying any output
-      // at all — one retry, because a shrinking loop against an unknown ceiling
-      // is a lot of turns to spend discovering the same thing.
       record(run, { type: 'send_rejected', callId: result.callId, chars: err.chars ?? null });
-      parts = wire.status === 'rejected'
-        ? [wire]
-        : splitResult(wire, Math.max(500, Math.floor(limits.resultMaxChars / 2)));
-      if (parts.length > 1) run.pendingParts = { callId: result.callId, parts, sent: 0 };
+    }
+
+    // Step 2: too long for the composer, so stop using the composer for it.
+    //
+    // A file is not subject to whatever the message limit is, the model reads it
+    // directly, and it costs one message instead of a chain. Only offered where
+    // the adapter says the site can take one — `canAttach` comes back from the
+    // bind rather than from a list kept here.
+    if (run.resultAsFile && run.canAttach && wire.status !== 'rejected' && wire.output) {
       try {
-        await submitToConversation(run, aidaResultPrompt(parts[0]));
-      } catch (retryErr) {
-        if (CONVERSATION_ERRORS.has(retryErr?.code)) {
-          pauseForConversation(run, retryErr);
+        await submitToConversation(run, aidaResultPrompt(asFileResult(wire), { siteLabel: run.siteLabel }), {
+          attachment: {
+            name: attachmentName(result.callId),
+            text: wire.output,
+            mime: 'text/plain',
+          },
+        });
+        return settleDelivered(run, result, { attached: true, chars: wire.output.length });
+      } catch (err) {
+        if (CONVERSATION_ERRORS.has(err?.code)) {
+          pauseForConversation(run, err);
           return;
         }
-        if (retryErr?.code !== 'send_rejected') throw retryErr;
-        return deliverUndeliverable(run, result, retryErr);
+        if (err?.code !== 'attach_failed' && err?.code !== 'send_rejected') throw err;
+        // Not fatal, and deliberately not the end of the road: the output still
+        // has to reach the model somehow, and the part chain below still works.
+        record(run, { type: 'attach_failed', callId: result.callId, reason: err.detail ?? err.code });
       }
+    }
+
+    // Step 3: no file, so back to paging it through the composer.
+    //
+    // A rejection is AIDA talking, not command output: a short diagnostic that
+    // must arrive whole. Parting one is both absurd and destructive — it would
+    // replace the chain the model is still pulling with a two-part error
+    // message, which is exactly what a mistyped part request used to do.
+    const parts = wire.status === 'rejected'
+      ? [wire]
+      : splitResult(wire, limits.resultMaxChars);
+    // Only ever *set* a chain here, never clear one. Chains end at their own
+    // last part, at the next command, or at stop().
+    if (parts.length > 1) run.pendingParts = { callId: result.callId, parts, sent: 0 };
+    try {
+      await submitToConversation(run, aidaResultPrompt(parts[0], { siteLabel: run.siteLabel }));
+    } catch (err) {
+      if (CONVERSATION_ERRORS.has(err?.code)) {
+        pauseForConversation(run, err);
+        return;
+      }
+      if (err?.code !== 'send_rejected') throw err;
+      run.pendingParts = null;
+      return deliverUndeliverable(run, result, err);
     }
     if (TERMINAL.has(run.state)) return;
     if (run.pendingParts) run.pendingParts.sent = 1;
+    return settleDelivered(run, result, parts.length > 1 ? { part: 1, parts: parts.length } : {});
+  }
+
+  /** The bookkeeping every successful delivery does, whichever rung sent it. */
+  function settleDelivered(run, result, extra) {
+    if (TERMINAL.has(run.state)) return;
     run.pendingResult = null;
     run.lastResult = result;
     run.currentCall = null;
     run.currentJobId = null;
-    record(run, {
-      type: 'result_sent',
-      callId: result.callId,
-      status: result.status,
-      ...(parts.length > 1 ? { part: 1, parts: parts.length } : {}),
-    });
+    record(run, { type: 'result_sent', callId: result.callId, status: result.status, ...extra });
     if (run.state === FLOW_STATE.PAUSING || run.state === FLOW_STATE.PAUSED) {
       transition(run, FLOW_STATE.PAUSED);
     } else {
       transition(run, FLOW_STATE.WAITING_REPLY);
     }
   }
+
+  /**
+   * The same result with its output moved out of the message and into the file.
+   *
+   * A short preview stays inline on purpose. The model can then tell what it is
+   * looking at — and often answer — without opening the attachment at all, and
+   * a result whose output is entirely elsewhere reads like a result that failed.
+   */
+  function asFileResult(wire) {
+    const lines = wire.output.split('\n');
+    const preview = lines.length <= PREVIEW_LINES * 2
+      ? wire.output
+      : [
+        ...lines.slice(0, PREVIEW_LINES),
+        `... ${lines.length - PREVIEW_LINES * 2} more lines in the attached file ...`,
+        ...lines.slice(-PREVIEW_LINES),
+      ].join('\n');
+    return {
+      ...wire,
+      output: preview,
+      outputChars: wire.output.length,
+      outputLines: lines.length,
+      attachedAs: attachmentName(wire.callId),
+    };
+  }
+
+  const attachmentName = (callId) => `${String(callId ?? 'aida-result').replace(/[^\w.-]+/g, '-')}.txt`;
 
   /**
    * Last resort when even a halved part is refused.
@@ -746,7 +844,7 @@ export function createFlow({ transport, jobs, config }) {
       ...(result.scriptPath ? { scriptPath: result.scriptPath } : {}),
     };
     try {
-      await submitToConversation(run, aidaResultPrompt(notice));
+      await submitToConversation(run, aidaResultPrompt(notice, { siteLabel: run.siteLabel }));
     } catch (noticeErr) {
       if (CONVERSATION_ERRORS.has(noticeErr?.code)) {
         pauseForConversation(run, noticeErr);
@@ -803,7 +901,7 @@ export function createFlow({ transport, jobs, config }) {
     const part = pending.parts[request.part - 1];
     transition(run, FLOW_STATE.SENDING_RESULT);
     try {
-      await submitToConversation(run, aidaResultPrompt(part));
+      await submitToConversation(run, aidaResultPrompt(part, { siteLabel: run.siteLabel }));
     } catch (err) {
       if (CONVERSATION_ERRORS.has(err?.code)) {
         pauseForConversation(run, err);

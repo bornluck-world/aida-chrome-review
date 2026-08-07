@@ -53,12 +53,28 @@ const DEFAULTS = {
   flowKeepAwake: true,
   // Flow materializes each approved call here before executing the .ps1.
   flowScriptDirectory: join(REPOSITORY_ROOT, 'aida-temp-script'),
-  // Characters of output per aida_result message. A result is typed into a chat
-  // composer, which has its own limit that we cannot read and that refuses the
-  // whole message when exceeded — so anything longer is delivered in parts the
-  // model pulls one at a time. Well under every site's limit on purpose: the
-  // cost of a part too small is one extra round trip, the cost of one too large
-  // is a refused message.
+  // When a result is too long for the composer, hand it over as an attached
+  // file instead of paging it through the conversation.
+  //
+  // On, and only ever reached *after* the site has actually refused the
+  // message, so it costs nothing on a result that fits — which is nearly all of
+  // them. Sites that cannot take a file ignore this and keep the part chain;
+  // the adapter answers that question, not this setting.
+  //
+  // The alternative it replaces is the reason it exists: at
+  // `flowResultMaxChars` a 256KB output is 33 parts, so 33 messages from AIDA
+  // and 32 replies asking for the next one, all inside the conversation the
+  // actual task is trying to use.
+  flowResultAsFile: true,
+  // Characters of output per aida_result message, once a result has to be
+  // parted at all.
+  //
+  // No longer a pre-emptive split: a result is offered to the composer whole
+  // first, because the composer's real limit is unknown and far larger than
+  // this, and pre-splitting is what manufactured the long chains. This is the
+  // size used only after the site refuses the whole thing and a file is either
+  // unavailable or refused too. Well under every site's limit on purpose: a
+  // part too small costs one extra round trip, one too large costs a refusal.
   flowResultMaxChars: 8_000,
   // Minutes after startup during which /pair will accept a code.
   pairingWindowMinutes: 10,
@@ -134,6 +150,9 @@ function validate(config) {
   }
   if (typeof config.flowKeepAwake !== 'boolean') {
     problems.push(`flowKeepAwake must be true or false, got ${JSON.stringify(config.flowKeepAwake)}`);
+  }
+  if (typeof config.flowResultAsFile !== 'boolean') {
+    problems.push(`flowResultAsFile must be true or false, got ${JSON.stringify(config.flowResultAsFile)}`);
   }
   if (typeof config.visiblePowerShell !== 'boolean') {
     problems.push(`visiblePowerShell must be true or false, got ${JSON.stringify(config.visiblePowerShell)}`);

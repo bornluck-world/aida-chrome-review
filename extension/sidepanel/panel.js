@@ -977,8 +977,19 @@ function flowHistoryLabel(entry) {
         ? 'PowerShell stopped at the time limit'
         : `PowerShell exited ${entry.exitCode ?? 'without a code'}${
           entry.windowOpen ? ' · window left open' : ''}`;
-    case 'result_sent': return `Result returned to ChatGPT (${entry.status})`;
-    case 'assistant_message': return 'ChatGPT replied without a PowerShell call';
+    // "ChatGPT" here was wrong the moment Flow gained a second site.
+    case 'result_sent':
+      return entry.attached
+        ? `Result attached as a file (${entry.status}, ${entry.chars} chars)`
+        : entry.parts
+          ? `Result returned as part 1 of ${entry.parts} (${entry.status})`
+          : `Result returned to the conversation (${entry.status})`;
+    case 'assistant_message': return 'The model replied without a PowerShell call';
+    // Both rungs of the long-result ladder. Worth a row each: they are the only
+    // signal that a result took the slow path, and why.
+    case 'send_rejected':
+      return `Conversation refused the result${entry.chars ? ` (${entry.chars} chars)` : ''} — trying another way`;
+    case 'attach_failed': return `Could not attach the output as a file (${entry.reason}) — sending it in parts`;
     // The turn is being held because the call's JSON has not closed yet. Named,
     // because a held turn otherwise looks exactly like a run that went quiet.
     case 'keep_awake': return `Holding the machine awake (${entry.level})`;
@@ -1271,6 +1282,16 @@ function renderFlow(run) {
     el('flowVisiblePowerShell').checked = run.visiblePowerShell;
   }
   if (live && typeof run.keepAwake === 'boolean') el('flowKeepAwake').checked = run.keepAwake;
+  if (live && typeof run.resultAsFile === 'boolean') el('flowResultAsFile').checked = run.resultAsFile;
+  // Say when the switch cannot do anything rather than leaving it looking
+  // armed. Only ChatGPT takes a file; on DeepSeek or Gemini a refused result is
+  // paged back in parts whatever this box says, and a control that silently
+  // means nothing is worse than one that admits it.
+  if (live && run.canAttach === false) {
+    el('flowResultAsFileLabel').textContent = `Not on ${run.siteLabel ?? run.site}`;
+  } else {
+    el('flowResultAsFileLabel').textContent = 'As a file';
+  }
   updateFlowPolicySummary();
   if (live && !paused && run.mode) el('flowMode').value = run.mode;
   el('flowPause').disabled = !live ||
@@ -1460,6 +1481,9 @@ async function loadFlowPolicy() {
   el('flowKeepAwake').checked = currentFlowRun && !currentFlowRun.endedAt
     ? currentFlowRun.keepAwake === true
     : res.data.flowKeepAwake === true;
+  el('flowResultAsFile').checked = currentFlowRun && !currentFlowRun.endedAt
+    ? currentFlowRun.resultAsFile === true
+    : res.data.flowResultAsFile === true;
   const ranks = { off: 0, approve: 1, allowlist: 2, auto: 3 };
   const ceiling = Math.min(
     ranks[res.data.shellMode] ?? 0,
@@ -1496,6 +1520,9 @@ function updateFlowPolicySummary() {
   const mode = el('flowMode').value;
   const bits = [mode, el('flowVisiblePowerShell').checked ? 'visible' : 'hidden'];
   if (el('flowKeepAwake').checked) bits.push('awake');
+  // Only worth a word when it is off, because on is the default and the digest
+  // is for what differs from it. Off is the one that costs a long chain.
+  if (!el('flowResultAsFile').checked) bits.push('parts');
 
   const summary = el('flowPolicySummary');
   summary.textContent = bits.join(' · ');
@@ -1520,6 +1547,7 @@ el('flowMode')?.addEventListener('change', updateFlowAutoWarning);
 // as well — otherwise folding the card away shows a stale answer.
 el('flowVisiblePowerShell')?.addEventListener('change', updateFlowPolicySummary);
 el('flowKeepAwake')?.addEventListener('change', updateFlowPolicySummary);
+el('flowResultAsFile')?.addEventListener('change', updateFlowPolicySummary);
 
 el('flowRefresh')?.addEventListener('click', async () => {
   const button = el('flowRefresh');
@@ -1569,6 +1597,7 @@ el('flowStart')?.addEventListener('click', async () => {
       instance: localInstance,
       visiblePowerShell: el('flowVisiblePowerShell').checked,
       keepAwake: el('flowKeepAwake').checked,
+      resultAsFile: el('flowResultAsFile').checked,
     });
     // After the call succeeds, never before: a start that fails leaves the
     // settings on screen, which is where the fix for the failure usually is.

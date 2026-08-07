@@ -287,6 +287,22 @@
           <input type="checkbox" id="flowKeepAwake">
           <span>While running</span>
         </label>
+        <label for="flowResultAsFile">Long output</label>
+        <!--
+          On by default, and cheap because it is only reached after the site has
+          actually refused the message. Off means a refused result is paged back
+          through the conversation instead, which for a large one is dozens of
+          messages. Only ChatGPT can take a file; the label says so when the
+          bound site cannot.
+        -->
+        <label
+          class="flow-window-toggle"
+          aria-label="When the conversation refuses a long result, attach it as a file instead of sending it in numbered parts"
+          data-balloon-pos="up"
+        >
+          <input type="checkbox" id="flowResultAsFile">
+          <span id="flowResultAsFileLabel">As a file</span>
+        </label>
         <div class="flow-script-directory" id="flowScriptDirectory">
           Scripts: ./aida-temp-script
         </div>

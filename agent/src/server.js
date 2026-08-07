@@ -109,6 +109,7 @@ export function createApp(ctx) {
       webShellMode: ctx.config.webShellMode,
       visiblePowerShell: ctx.config.visiblePowerShell,
       flowKeepAwake: ctx.config.flowKeepAwake,
+      flowResultAsFile: ctx.config.flowResultAsFile,
       flowScriptDirectory: ctx.config.flowScriptDirectory,
     });
   });

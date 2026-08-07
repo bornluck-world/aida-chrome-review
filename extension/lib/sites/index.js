@@ -59,6 +59,23 @@ export const SITES = {
       // "ChatGPT said:" in its innerText. Read only the answer body. `.markdown`
       // retains support for the established signed-in transcript.
       text: '[data-assistant-markdown], .markdown',
+      // The only site here that can be handed a file instead of a wall of
+      // pasted text. Inside `selectors`, because that object is what every page
+      // function is given — a sibling of it would be invisible to `pageAttach`.
+      //
+      // `#upload-files` is the general input: `multiple`, and with **no
+      // `accept` restriction**. The other two file inputs on the page are
+      // `image/*` only and would silently reject a .txt.
+      //
+      // `tile` is how an attachment is recognised once it lands. Matched on
+      // ChatGPT's own Tailwind group name rather than the presentational
+      // classes inside it — `truncate font-semibold` describes how the filename
+      // looks, `group/file-tile` describes what the thing is.
+      attach: {
+        input: 'input#upload-files',
+        tile: '[class*="group/file-tile"]',
+        remove: 'button[aria-label^="Remove file"]',
+      },
     },
   },
 
@@ -393,6 +410,62 @@ export function pageSnapshot(sel) {
     count: messages.length,
     text: readReply(latest),
   };
+}
+
+/**
+ * Hand the composer a file, and do not return until the site has really taken it.
+ *
+ * An `<input type=file>` cannot be filled by assigning to `.value`, but its
+ * `.files` accepts a `FileList`, and `DataTransfer` is the only way to build
+ * one. The input being hidden does not matter — React's `onChange` fires on a
+ * dispatched `change` either way.
+ *
+ * **The wait is the whole point of this function.** Measured live at 28,491
+ * characters: the file tile appears after **195ms** while the upload is still in
+ * flight, and the send control stays disabled until **4,504ms**. So the tile
+ * alone is not readiness — keying on it would fire the send at 200ms, into a
+ * disabled button, and the message would arrive with no file attached while the
+ * caller reported success. That is the failure this codebase keeps re-learning:
+ * an action confirmed by dispatching it rather than by observing its effect.
+ *
+ * Both signals are required: the tile naming *this* file exists, and the send
+ * control is enabled again. Matching the name matters — a tile left over from
+ * an earlier attachment would otherwise pass for this one.
+ */
+export async function pageAttach(sel, file) {
+  if (!sel.attach) return { ok: false, error: 'attach_unsupported' };
+  const input = document.querySelector(sel.attach.input);
+  if (!input) return { ok: false, error: 'attach_input_not_found' };
+
+  // Clear anything already staged. A leftover tile would satisfy the name check
+  // below on a retry, and would ride along on the message either way.
+  for (const button of document.querySelectorAll(sel.attach.remove)) button.click();
+
+  const staged = new File([file.text], file.name, { type: file.mime || 'text/plain' });
+  const transfer = new DataTransfer();
+  transfer.items.add(staged);
+  input.files = transfer.files;
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+
+  // Generous, and wall-clock rather than a count of polls: the upload is
+  // server-side, it scales with the file, and Chrome clamps setTimeout in a
+  // backgrounded tab to roughly one tick a second — which is the normal case
+  // for a long unattended run, not the exception.
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    const tile = [...document.querySelectorAll(sel.attach.tile)]
+      .some((el) => (el.textContent || '').includes(file.name));
+    const send = document.querySelector(sel.send);
+    const ready = send && !send.disabled && send.getAttribute('aria-disabled') !== 'true';
+    if (tile && ready) return { ok: true, name: file.name, chars: file.text.length };
+    await new Promise((r) => setTimeout(r, 250));
+  }
+
+  // Leave nothing staged. A half-uploaded file still rides along on whatever is
+  // sent next, and the caller is about to fall back to sending the output as
+  // text — which would then arrive twice.
+  for (const button of document.querySelectorAll(sel.attach.remove)) button.click();
+  return { ok: false, error: 'attach_timeout' };
 }
 
 /**

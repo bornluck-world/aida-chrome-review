@@ -690,6 +690,34 @@ const callBlock = (id, command = 'Get-ChildItem -Recurse') =>
 const partRequest = (id, part) =>
   ['```aida_call', `{"id":"${id}","part":${part}}`, '```'].join('\n');
 
+/**
+ * A transport whose composer has a size limit, like a real one.
+ *
+ * Parting is no longer pre-emptive — a result is offered to the conversation
+ * whole first, and only parted once the site actually refuses it. So a fake
+ * that accepts everything can no longer reach the part chain at all, and a test
+ * that wants to exercise paging has to model the thing that causes it.
+ */
+function refusingTransport(limit) {
+  const transport = fakeTransport();
+  const inner = transport.call;
+  transport.call = async (method, params, options) => {
+    // Results only. The setup prompt is nearly 5,000 characters and goes out
+    // before any of this matters — refusing it would fail the start instead of
+    // exercising the ladder.
+    const isResult = method === 'webchat.submit' && params.prompt?.includes('aida_result');
+    if (isResult && params.prompt.length > limit && !params.attachment) {
+      transport.calls.push({ method, params, options });
+      throw Object.assign(new Error('too long'), {
+        code: 'send_rejected',
+        chars: params.prompt.length,
+      });
+    }
+    return inner(method, params, options);
+  };
+  return transport;
+}
+
 function partsFlow({ output, transport = fakeTransport(), maxChars = 100 } = {}) {
   const jobs = controlledJobs();
   jobs.output = () => output;
@@ -709,9 +737,12 @@ const submits = (transport) =>
   transport.calls.filter((c) => c.method === 'webchat.submit').map((c) => c.params.prompt);
 
 test('an oversized result is sent one part at a time, pulled by the model', async () => {
-  // 350 characters at 100 per part = 4 parts. The folder-tree case in miniature.
-  const output = 'T'.repeat(350);
-  const { flow, jobs, transport } = partsFlow({ output });
+  // 3,500 characters at 1,000 per part = 4 parts. The folder-tree case in
+  // miniature, sized so the whole result is over the composer's limit while a
+  // single part is under it — which is the situation paging exists for.
+  const output = 'T'.repeat(3_500);
+  const transport = refusingTransport(2_000);
+  const { flow, jobs } = partsFlow({ output, transport, maxChars: 1_000 });
   const run = await flow.start({ mode: 'auto', instance: '19222c' });
 
   transport.polls.push(pollWith(callBlock('tree-1')), pollWith(callBlock('tree-1')));
@@ -720,23 +751,22 @@ test('an oversized result is sent one part at a time, pulled by the model', asyn
 
   // Only part 1 goes out. The rest wait to be asked for — that is the whole
   // point of pulling rather than pushing.
-  await waitFor(() => submits(transport).length === 2);
-  const first = submits(transport)[1];
-  assert.match(first, /part 1 of 4/i);
+  await waitFor(() => submits(transport).some((p) => /part 1 of 4/i.test(p)));
+  const first = submits(transport).find((p) => /part 1 of 4/i.test(p));
   assert.match(first, /NOT the whole output/);
   assert.equal(run.pendingParts.parts.length, 4);
+  const settled = submits(transport).length;
   await new Promise((r) => setTimeout(r, 60));
-  assert.equal(submits(transport).length, 2, 'nothing is pushed unasked');
+  assert.equal(submits(transport).length, settled, 'nothing is pushed unasked');
 
   // The model asks for part 2, then 3, then 4.
   for (const part of [2, 3, 4]) {
     transport.polls.push(pollWith(partRequest('tree-1', part)), pollWith(partRequest('tree-1', part)));
-    await waitFor(() => submits(transport).length === part + 1);
-    assert.match(submits(transport)[part], new RegExp(`part ${part} of 4`, 'i'));
+    await waitFor(() => submits(transport).some((p) => new RegExp(`part ${part} of 4`, 'i').test(p)));
   }
 
   // The last part closes the chain, so a later request cannot re-send it.
-  assert.match(submits(transport)[4], /final part/i);
+  assert.ok(submits(transport).some((p) => /final part/i.test(p)));
   assert.equal(run.pendingParts, null);
 
   flow.stop(run.id);
@@ -757,7 +787,8 @@ test('a part request for a chain that is gone is answered, not ignored', async (
 });
 
 test('a new command drops the parts of the previous result', async () => {
-  const { flow, jobs, transport } = partsFlow({ output: 'T'.repeat(350) });
+  const transport = refusingTransport(2_000);
+  const { flow, jobs } = partsFlow({ output: 'T'.repeat(3_500), transport, maxChars: 1_000 });
   const run = await flow.start({ mode: 'auto', instance: '19222c' });
 
   transport.polls.push(pollWith(callBlock('tree-1')), pollWith(callBlock('tree-1')));
@@ -798,8 +829,12 @@ test('a refused result is retried smaller, then sent without output — never hu
 
   await waitFor(() => run.state === FLOW_STATE.WAITING_REPLY && run.lastResult);
 
-  // Attempt 1 at the configured size, attempt 2 at half, then the no-output
-  // notice. The run carries on rather than failing or hanging.
+  // Three rungs: the whole result, then part 1 of the chain, then the
+  // no-output notice. The middle rung used to be the same result at half the
+  // part size — dropped, because a file covers the case it was guessing at and
+  // a shrinking loop against an unknown ceiling is a lot of turns to spend
+  // learning the same thing twice. The run carries on rather than failing or
+  // hanging, which is the property that matters here.
   assert.equal(rejections.count, 3);
   assert.notEqual(run.state, FLOW_STATE.FAILED);
   const last = submits(transport).at(-1);
@@ -810,11 +845,145 @@ test('a refused result is retried smaller, then sent without output — never hu
   flow.stop(run.id);
 });
 
+/** A refusing transport whose bound site says it can take a file. */
+function attachingTransport(limit) {
+  const transport = refusingTransport(limit);
+  const inner = transport.call;
+  transport.call = async (method, params, options) => {
+    const result = await inner(method, params, options);
+    return method === 'webchat.bind' ? { ...result, label: 'ChatGPT', canAttach: true } : result;
+  };
+  return transport;
+}
+
+const attachmentsIn = (transport) =>
+  transport.calls.filter((c) => c.method === 'webchat.submit' && c.params.attachment)
+    .map((c) => c.params.attachment);
+
+test('a result the conversation refuses is attached as a file, not paged', async () => {
+  // The whole reason this rung exists. At 8,000 characters a 256KB output is 33
+  // parts, so 33 messages from AIDA and 32 replies asking for the next one, all
+  // inside the conversation the actual task is trying to use. One file replaces
+  // the lot.
+  const transport = attachingTransport(2_000);
+  const { flow, jobs } = partsFlow({ output: 'T'.repeat(3_500), transport, maxChars: 1_000 });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+
+  transport.polls.push(pollWith(callBlock('tree-1')), pollWith(callBlock('tree-1')));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  jobs.finish();
+  await waitFor(() => attachmentsIn(transport).length === 1);
+
+  const [file] = attachmentsIn(transport);
+  assert.equal(file.name, 'tree-1.txt');
+  assert.equal(file.text.length, 3_500, 'the file carries the whole output, not a slice');
+
+  // No chain, and the model is told plainly where the output is. A preview of
+  // the output stays in the message so the reply is readable on its own.
+  assert.equal(run.pendingParts, null, 'a file means there is nothing to page');
+  const sent = submits(transport).at(-1);
+  assert.match(sent, /ATTACHED to this one as tree-1\.txt/);
+  assert.match(sent, /"outputChars":3500/);
+  assert.match(sent, /Nothing was lost and nothing was truncated/);
+
+  flow.stop(run.id);
+});
+
+test('an attachment the site will not take falls back to the part chain', async () => {
+  // The fallback is the whole reason attaching is allowed to be attempted at
+  // all. Losing the output because an upload failed would be a worse failure
+  // than the chain this replaced.
+  const transport = attachingTransport(2_000);
+  const inner = transport.call;
+  transport.call = async (method, params, options) => {
+    if (method === 'webchat.submit' && params.attachment) {
+      transport.calls.push({ method, params, options });
+      throw Object.assign(new Error('nope'), { code: 'attach_failed', detail: 'attach_timeout' });
+    }
+    return inner(method, params, options);
+  };
+  const { flow, jobs } = partsFlow({ output: 'T'.repeat(3_500), transport, maxChars: 1_000 });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+
+  transport.polls.push(pollWith(callBlock('tree-1')), pollWith(callBlock('tree-1')));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  jobs.finish();
+  await waitFor(() => submits(transport).some((p) => /part 1 of 4/i.test(p)));
+
+  assert.equal(run.pendingParts?.parts.length, 4, 'the chain is there to fall back to');
+  assert.ok(
+    run.history.some((e) => e.type === 'attach_failed' && e.reason === 'attach_timeout'),
+    'and the reason is on the record rather than swallowed',
+  );
+  flow.stop(run.id);
+});
+
+test('a run with the option off pages instead of attaching', async () => {
+  const transport = attachingTransport(2_000);
+  const { flow, jobs } = partsFlow({ output: 'T'.repeat(3_500), transport, maxChars: 1_000 });
+  const run = await flow.start({ mode: 'auto', instance: '19222c', resultAsFile: false });
+
+  transport.polls.push(pollWith(callBlock('tree-1')), pollWith(callBlock('tree-1')));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  jobs.finish();
+  await waitFor(() => submits(transport).some((p) => /part 1 of 4/i.test(p)));
+
+  assert.deepEqual(attachmentsIn(transport), [], 'the switch is the switch');
+  flow.stop(run.id);
+});
+
+test('a site that cannot take a file pages, whatever the option says', async () => {
+  // DeepSeek and Gemini. The adapter answers this, not the setting — a second
+  // list in the agent would be a second thing to forget to update.
+  const transport = refusingTransport(2_000);
+  const { flow, jobs } = partsFlow({ output: 'T'.repeat(3_500), transport, maxChars: 1_000 });
+  const run = await flow.start({ mode: 'auto', instance: '19222c', resultAsFile: true });
+
+  transport.polls.push(pollWith(callBlock('tree-1')), pollWith(callBlock('tree-1')));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  jobs.finish();
+  await waitFor(() => submits(transport).some((p) => /part 1 of 4/i.test(p)));
+
+  assert.equal(run.canAttach, false);
+  assert.deepEqual(attachmentsIn(transport), []);
+  flow.stop(run.id);
+});
+
+test('resultAsFile must be a boolean, like every other run switch', async () => {
+  const { flow } = partsFlow({ output: 'ok' });
+  await assert.rejects(
+    flow.start({ mode: 'auto', instance: '19222c', resultAsFile: 'yes' }),
+    (err) => err.code === 'invalid_result_as_file',
+  );
+});
+
+test('a result that fits is sent whole, and never parted for the sake of it', async () => {
+  // The change that removed the chains: parting used to happen at
+  // `resultMaxChars` whether or not the conversation would have taken the whole
+  // thing, and the composer's real limit is far larger than that guess.
+  const transport = attachingTransport(100_000);
+  const { flow, jobs } = partsFlow({ output: 'T'.repeat(3_500), transport, maxChars: 1_000 });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+
+  transport.polls.push(pollWith(callBlock('tree-1')), pollWith(callBlock('tree-1')));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  jobs.finish();
+  await waitFor(() => run.state === FLOW_STATE.WAITING_REPLY && run.lastResult);
+
+  const sent = submits(transport).at(-1);
+  assert.doesNotMatch(sent, /part 1 of/i, 'nothing was parted');
+  assert.match(sent, /T{3500}/, 'the whole output went in one message');
+  assert.deepEqual(attachmentsIn(transport), [], 'and no file was needed');
+  assert.equal(run.pendingParts, null);
+  flow.stop(run.id);
+});
+
 test('a stray part request does not destroy the chain being pulled', async () => {
   // Rejection notices travel the same delivery path as results. Clearing the
   // chain there would let one confused message throw away output the model is
   // still legitimately paging through.
-  const { flow, jobs, transport } = partsFlow({ output: 'T'.repeat(350) });
+  const transport = refusingTransport(2_000);
+  const { flow, jobs } = partsFlow({ output: 'T'.repeat(3_500), transport, maxChars: 1_000 });
   const run = await flow.start({ mode: 'auto', instance: '19222c' });
 
   transport.polls.push(pollWith(callBlock('tree-1')), pollWith(callBlock('tree-1')));

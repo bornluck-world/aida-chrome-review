@@ -107,6 +107,48 @@ test('pageSubmit verifies the send instead of trusting the click', () => {
   assert.ok(window >= 10_000, `the send-confirmation window must outlast a slow site, got ${window}ms`);
 });
 
+test('pageAttach confirms the upload landed before reporting success', () => {
+  // Measured on the live ChatGPT composer at 28,491 characters: the file tile
+  // appears after 195ms while the upload is still in flight, and the send
+  // control stays disabled until 4,504ms. So the tile alone is not readiness —
+  // keying on it would fire the send at 200ms into a disabled button, and the
+  // message would arrive with no file while the caller reported success. That
+  // is the same class of bug as a click that sends nothing (D51).
+  const attach = sitesSource.slice(sitesSource.indexOf('export async function pageAttach'));
+  const body = attach.slice(0, attach.indexOf('\nexport '));
+
+  assert.match(body, /new DataTransfer\(\)/, 'a FileList can only be built this way');
+  assert.match(body, /dispatchEvent\(new Event\('change'/, 'React never sees a bare .files assignment');
+
+  // Both signals, not either: the tile naming *this* file, and send enabled.
+  assert.match(body, /textContent[^\n]*includes\(file\.name\)/, 'the tile must name this file');
+  assert.match(body, /aria-disabled/, 'and the send control must be enabled again');
+
+  assert.match(body, /attach_timeout/, 'a failure is named so the caller can fall back');
+  // A half-uploaded file rides along on whatever is sent next, and the caller
+  // is about to send the same output as text.
+  assert.ok(
+    (body.match(/attach\.remove/g) ?? []).length >= 2,
+    'anything staged is cleared both before attaching and on failure',
+  );
+});
+
+test('only ChatGPT declares it can take a file', () => {
+  // DeepSeek and Gemini keep the part chain. The adapter is the only honest
+  // source for this — a second list in the agent would be a second thing to
+  // forget to update, which is exactly how the options page drifted before.
+  // Inside `selectors`, because that object is what every page function is
+  // handed. Declared as a sibling of it instead, `pageAttach` never sees it and
+  // returns attach_unsupported for a site that can perfectly well attach —
+  // which is exactly what the first live run did.
+  assert.ok(SITES.chatgpt.selectors.attach, 'ChatGPT can attach');
+  assert.equal(SITES.chatgpt.selectors.attach.input, 'input#upload-files');
+  assert.equal(SITES.chatgpt.attach, undefined, 'and not on the site object, where nothing reads it');
+  for (const id of EXPECTED.filter((s) => s !== 'chatgpt')) {
+    assert.equal(SITES[id].selectors.attach, undefined, `${id} must not claim it can attach`);
+  }
+});
+
 test('each adapter has a matching host permission', () => {
   // Without the permission the adapter cannot run, and the failure surfaces
   // as permission_not_granted at relay time rather than at load.

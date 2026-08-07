@@ -3,6 +3,7 @@ import {
   getSite,
   pageProbe,
   pageSubmit,
+  pageAttach,
   pagePoll,
   pageStop,
   pageSnapshot,
@@ -242,6 +243,10 @@ export async function bind({
     // page rather than keeping its own copy of the site table — the options
     // page kept one of those and it drifted the first time a site was added.
     label: site.label,
+    // Whether this site can be handed a file. Travels with the label for the
+    // same reason: the adapter is the only honest source, and a second list in
+    // the agent would be a second thing to forget to update.
+    canAttach: Boolean(site.selectors.attach),
     tabId: tab.id,
     conversationId: found,
     before: await run(tab.id, pageSnapshot, [site.selectors]),
@@ -300,6 +305,7 @@ async function stillWriting(tabId, site) {
 export async function submit({
   site: siteId,
   prompt,
+  attachment = null,
   newChat = false,
   conversationId = null,
   tabId = null,
@@ -381,6 +387,24 @@ export async function submit({
   }
   if (await stillWriting(tab.id, site)) {
     throw Object.assign(new Error(`${site.label} is still generating.`), { code: 'busy' });
+  }
+
+  // Attach before typing, so the two are one operation. Doing it afterwards
+  // would leave a window where the message is composed and the file is not
+  // there yet, and the site's own send-enabled state is exactly what pageAttach
+  // waits on — it has to settle before pageSubmit starts racing the same
+  // control.
+  //
+  // A failure here is coded and thrown rather than swallowed: the caller sends
+  // the output as text instead, and it can only make that choice if it is told.
+  if (attachment) {
+    const attached = await run(tab.id, pageAttach, [site.selectors, attachment]);
+    if (!attached?.ok) {
+      throw Object.assign(
+        new Error(`${site.label} did not accept the attachment (${attached?.error ?? 'attach_failed'}).`),
+        { code: 'attach_failed', detail: attached?.error ?? null },
+      );
+    }
   }
 
   const result = await run(tab.id, pageSubmit, [site.selectors, prompt]);
