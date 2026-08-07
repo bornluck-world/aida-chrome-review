@@ -1719,3 +1719,19 @@ than one that admits it.
 **Not verified live:** the part chain as a *fallback*, because nothing in normal
 operation refuses a message any more. It is covered by unit tests, and it was
 proven live under the old pre-splitting behaviour in [D59](#d59).
+
+**A chrome://inspect shortcut on the Setup page**, in the Browser name row —
+the row about which browser answers to which CDP port. That is the row you are
+on when a browser is not answering to the name typed there, and chrome://inspect
+is where you confirm which ports are actually listening. It exists because of
+the instance collision above: the symptom was intermittent `tab_closed`, and the
+diagnosis needed a look at what was really attached.
+
+It is a **button, not a link, and that is not a style choice**: Chrome refuses to
+navigate to a `chrome://` URL from page content, so an `<a href>` would look
+clickable and do nothing at all. `chrome.tabs.create` is allowed from an
+extension page and is the only route; the `tabs` permission was already held.
+Verified by clicking it live and watching the tab open. A fallback line reveals
+the URL to copy if Chrome ever refuses anyway, rather than failing silently —
+and it is styled `bad`, because `.msg.warn` does not exist in `ui.css` and would
+have rendered as unstyled body text.

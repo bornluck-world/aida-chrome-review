@@ -81,6 +81,26 @@ el('save-instance').addEventListener('click', async () => {
   say(`This browser is now "${instance}".`, 'ok');
 });
 
+/**
+ * Jump to chrome://inspect, where the remote-debugging targets are listed.
+ *
+ * `chrome.tabs.create` rather than a link: Chrome will not navigate to a
+ * chrome:// URL from page content, so an anchor would look clickable and do
+ * nothing at all. The extension API is allowed to, and this page has `tabs`.
+ *
+ * If it is ever refused anyway, show the URL to copy rather than failing
+ * silently — the whole point of the button is to save someone typing it.
+ */
+el('open-inspect').addEventListener('click', async () => {
+  const url = 'chrome://inspect/#remote-debugging';
+  try {
+    await chrome.tabs.create({ url });
+  } catch {
+    el('inspect-fallback').hidden = false;
+    say(`Could not open ${url} — copy it into the address bar.`, 'bad');
+  }
+});
+
 el('unpair').addEventListener('click', async () => {
   await send(MSG.UNPAIR);
   say('Token forgotten. Restart the agent to pair again.', 'ok');

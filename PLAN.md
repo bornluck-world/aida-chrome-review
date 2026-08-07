@@ -959,9 +959,9 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 - [x] Claude — all four selectors, driven end to end; conversation id pinned and held
 - [x] Pause from the side panel — `running → pausing`, in-flight turn finishes ([D13](SUMMARIZE.md#d13))
 - [~] ChatGPT — composer, send, injection, and `message` verified **signed out**; `stop` and conversation-id resume still need a *signed-in* session
-- [x] Gemini — all four selectors driven end to end **signed out**, and its conversation id pins and holds (`/app/<hex>`). `message` was wrong and had to be rewritten ([D25](SUMMARIZE.md#d25)); the other three guesses were correct
+- [x] Gemini — all four selectors driven end to end **signed out**, and its conversation id pins and holds (`/app/<hex>`). `message` was wrong and had to be rewritten ([D25](SUMMARIZE.md#d25)); the other three guesses were correct. Now also driven end to end by **Flow**, signed in, including chaining and parted results ([D59](SUMMARIZE.md#d59)) — its `stop` is an honest generating signal, unlike Claude's
 - [x] `chatgpt → gemini` in a **single browser**, 4 turns, ~40s, clean — two peers may share one instance
-- [~] DeepSeek — signed in; `composer`, `send`, `message` and the conversation pattern verified through a live relay turn. `send` and `message` both had to be rewritten ([D26](SUMMARIZE.md#d26)). **`stop` is unverified and suspected absent**, which would leave `generating` permanently false
+- [x] DeepSeek — signed in; `composer`, `send`, `message` and the conversation pattern verified through a live relay turn, and since driven end to end by Flow. `send` and `message` both had to be rewritten ([D26](SUMMARIZE.md#d26)). **`stop` is confirmed absent, not merely unverified** — fingerprinted across a whole streaming reply ([D58](SUMMARIZE.md#d58)) — so `generating` is permanently false and the turn settles on quiet alone
 - [x] Kimi - signed in and verified end to end by `kimi <-> deepseek`, 4 clean turns with conversations pinned. Needed two fixes in shared code, not just selectors ([D28](SUMMARIZE.md#d28)), plus a `text` selector to keep its reasoning out of the relayed reply. `stop` still unverified
 - [ ] Grok, Perplexity - adapters added from a live survey; **both label send "Submit", not "Send"** ([D29](SUMMARIZE.md#d29)). Neither has been driven through a turn: their host permissions cannot be granted from CDP, so `stop` and the conversation patterns are unconfirmed
 
@@ -972,7 +972,7 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 3. **Add coverage for what live relay runs caught.** Each of these was a real failure with no test: a turn settling on empty text; a broadcast reaching two browsers; `instance_required` when several are attached; conversation id pinned and reused across turns.
 4. **Re-run the full two-browser relay with signed-in ChatGPT.**
 5. **Verify ChatGPT's signed-in `stop` selector.** `/c/<id>` binding is now verified by Flow.
-6. **Verify or delete DeepSeek.** Only a live turn tells you an adapter is right.
+6. ~~**Verify or delete DeepSeek.**~~ Done — verified, and now a Flow site.
 7. **D3** `ask_chatgpt` MCP tool — adapters exist; blocked on the `claude` CLI.
 8. **D1** marker protocol + tolerant parser — blocked on the `claude` CLI.
 
@@ -1052,11 +1052,25 @@ its first failure with the result buffered for Resume.
 long run is one you leave alone. The tab being active *in its own window* is
 what the page needs — `composer.focus()` sets `document.activeElement` whether
 or not Chrome is the foreground application — so the window is now raised only
-when the call had to change which tab is showing. Unverified and worth
-measuring: a **fully occluded** window has its tabs marked hidden, and Chrome
-throttles hidden-tab timers, which `pageSubmit` uses for its 50–300 ms settle
-loops. Behind another window is not the same as minimised, and only the second
-is expected to be a problem.
+when the call had to change which tab is showing.
+
+**The hidden-tab throttling above is no longer a guess — it is measured, and it
+bit.** An occluded window has its tabs marked hidden, and in that state Chrome
+gives a page **0 `requestAnimationFrame` frames in 3 seconds** and clamps
+`setTimeout` to roughly **one tick a second** (4 ticks in 3s against a requested
+50ms interval). Every loop in `pageSubmit` is timer-driven, so its budgets buy
+about a thirtieth of the samples they appear to. That is what produced a false
+`send_rejected` on a 5,011-character setup prompt that had already landed: the
+confirmation window was 3s, which bought three polls, and Gemini's transcript
+does not change until 6,780ms. The window is now 15s, and the whole class of
+"how many polls does this budget buy" question has to be asked in ticks, not
+milliseconds, for any code that may run in a background tab.
+
+One correction worth keeping, because the wrong version was briefly convincing:
+hidden-ness does **not** by itself break a run. Every page in the automation
+browser reports hidden — including a brand-new empty window — and ChatGPT and
+DeepSeek have been driven to completion under exactly that condition for weeks.
+Hidden costs *sampling resolution*, not correctness.
 
 ---
 
@@ -1226,6 +1240,13 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | The prompt appears in the composer two or three times over, and is never sent | `execCommand('insertText')` emits its **own** `input` event; dispatching a synthetic one as well makes editors that honour both insert twice, and the selection-replace does not clear the model, so turns accumulate ([D28](SUMMARIZE.md#d28)). | `extension/lib/sites/index.js` |
 | Send is clicked, reports success, and nothing is sent | The click landed **before the editor's model caught up** with the DOM. Sites whose send button only appears once there is text hide this by accident; Kimi's is always mounted, so the poll fired instantly ([D28](SUMMARIZE.md#d28)). | `extension/lib/sites/index.js` |
 | A new adapter probes READY, then every turn times out | The site may not call it "Send" - **Grok and Perplexity both use "Submit"**, so `button[aria-label*="Send" i]` matches nothing while the composer is still found ([D29](SUMMARIZE.md#d29)). | `extension/lib/sites/index.js` |
+| One Flow call works, the next fails `tab_closed`, the one after works again | **Two browsers answered to the same bridge instance id.** The automation profile's stored name was the legacy `main`, which `RENAMED_INSTANCES` aliases to `19222c` — the same id the everyday Chrome uses. Both connect, each replaces the other about once a second, and wire calls round-robin between them: `tab_closed` is the *other* browser being asked about a tab id that only exists in the first, and `not_chatgpt_tab` is its active tab not being the conversation. Tell-tale in the log: `bridge_attached`/`bridge_detached` alternating with `clients: 1` on **both** lines. Six identical binds a second apart returned tab, error, tab, error. | `extension/lib/storage.js` |
+| A result that plainly landed is reported `send_rejected`, and the conversation gets it twice | The post-click confirmation window was **3 seconds**, and every loop in `pageSubmit` is timer-driven. In a backgrounded tab Chrome clamps `setTimeout` to about **one tick a second**, so 3s bought three polls, not thirty — and Gemini's transcript does not change until 6,780ms. `send_rejected` then makes Flow re-split and resend. Sizing any of these budgets means counting *ticks*, not milliseconds. Now 15s ([D60](SUMMARIZE.md#d60)). | `extension/lib/sites/index.js` |
+| A large Flow result costs dozens of messages, and the conversation is unusable | **Self-inflicted.** Parting happened pre-emptively at `flowResultMaxChars` (8,000) whether or not the site would have taken the whole thing — 33 parts for a 256KB output. The 8,000 was a guess at someone else's limit and was wrong by more than an order of magnitude: ChatGPT accepted **205,992 characters** in one message, Gemini 30,597. Offer it whole and let the site answer ([D60](SUMMARIZE.md#d60)). | `agent/src/flow/flow.js` |
+| Gemini emits an `aida_call` and AIDA sees no call at all | Its rendered code block **replaces the language tag with a label** — ```aida_call arrives through `innerText` as `Code snippet`, ```json as `JSON`. The marker is simply not in the text, so it reads as a reply containing no call: silence on both sides. Not truncation — the payload is complete ([D59](SUMMARIZE.md#d59)). | `agent/src/flow/protocol.js` |
+| A Gemini command runs but does the wrong thing, and the JSON looked fine | Gemini **markdown-processes plain prose**, and that rewrites the command. Observed live: `Write-Output "…$(PSVersionTable.PSVersion)∣Date:(Get-Date)"` — the pipe had become U+2223 DIVIDES. Worse than a parse failure, because it still runs. The marker must be prose (nothing to mangle) and the payload must be in a block (verbatim) — neither form alone is safe on that site ([D59](SUMMARIZE.md#d59)). | `agent/src/flow/protocol.js` |
+| A site that can obviously attach a file reports `attach_unsupported` | The `attach` block was declared as a **sibling of `selectors`**, but every page function is handed `site.selectors` — so `pageAttach` never saw it. Sixteen milliseconds into the first live call. Unit tests do not catch a structural mistake in the object they also read. | `extension/lib/sites/index.js` |
+| A message says the output is attached, and no file is there | The file tile appears **195ms** after the input is set, while the upload is still in flight; the send control stays disabled until **4,504ms**. Keying readiness on the tile alone fires the send into a disabled button. Require the tile naming *this* file **and** send enabled again ([D60](SUMMARIZE.md#d60)). | `extension/lib/sites/index.js` |
 | Every `aida_call` from DeepSeek arrives cut off a few characters in | **DeepSeek truncates rendered code blocks in the DOM.** Not the model, not a length limit, not the streaming: proven with an A/B inside one message — the same JSON in a ```json fence rendered as `{"id":"probe-1","command":"Get` (30 chars) while the plain-prose copy beside it arrived whole. The entire `.md-code-block` including its Copy/Download banner was 46 characters, so nothing recovers the rest. The model reasoned about it in its own prose ("my last call was very short") and kept trying. Ask that site for the call **unfenced** — `parseAidaCall`'s rendered branch already accepts it, and it lands complete. | `agent/src/flow/protocol.js` |
 | A DeepSeek turn settles half-way through the reply | The site has **no busy affordance whatsoever**. Sampled through a full generation: no stop control, no `aria-busy`, send never disabled, and `.ds-loading` present only for ~400ms *before the first token*. So `generating` is permanently false and a turn settles on silence alone. The trap is the fix: wiring `.ds-loading` up as `generating` sets `candidateEverGenerating` and **shortens** the required quiet from `quietMs * 3` to `quietMs` for the rest of the stream — the obvious use of the discovery makes settling strictly worse. Measured mid-stream pauses of ~600ms against a 3,600ms window. | `extension/lib/sites/index.js` |
 | A relayed answer looks truncated mid-thought | The site may have **no busy affordance at all** (DeepSeek has none - confirmed by sampling), so "not generating" is vacuously true and a mid-stream pause can settle as a finished answer. Turns that never see `generating` now hold longer ([D33](SUMMARIZE.md#d33)). | `agent/src/relay/relay.js` |

@@ -67,6 +67,24 @@
             <strong>19223c</strong> for <code>start-aida-19223.ps1</code>. Two
             browsers sharing a name silently replace each other on the bridge.
           </div>
+          <!--
+            A button rather than a link, because a link here cannot work:
+            Chrome refuses to navigate to a chrome:// URL from page content, so
+            an <a href> would look clickable and do nothing. `chrome.tabs.create`
+            is allowed from an extension page and is the only route.
+
+            Here rather than anywhere else because this is the row about the CDP
+            port, and chrome://inspect is where you confirm which ports are
+            actually listening — the first thing worth checking when a browser
+            is not answering to the name typed above.
+          -->
+          <div class="detail" style="margin-top:6px">
+            <button class="secondary" id="open-inspect">Open chrome://inspect</button>
+            <span id="inspect-fallback" hidden>
+              Chrome blocked that. Copy this into the address bar:
+              <code>chrome://inspect/#remote-debugging</code>
+            </span>
+          </div>
         </div>
         <div style="align-self:end">
           <button class="secondary" id="save-instance">Save</button>
