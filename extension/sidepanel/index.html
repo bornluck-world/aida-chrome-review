@@ -189,9 +189,12 @@
           <!--
             A picker rather than a label, because the leg AIDA drives is a
             choice the design already anticipates — every relay site has an
-            adapter, and Flow's protocol is not ChatGPT-specific. Only ChatGPT
-            is proven end to end, so the rest are listed and disabled: the
-            control says what is coming without pretending it works yet.
+            adapter, and Flow's protocol is not ChatGPT-specific. ChatGPT,
+            DeepSeek and Gemini are each proven end to end and selectable; the
+            rest are listed and disabled, so the control says what is coming
+            without pretending it works yet. The options are filled in by
+            `panel.js` from FLOW_SITES — the one below is only a placeholder for
+            the first paint.
           -->
           <div class="flow-title">
             <select id="flowSite" aria-label="Which chat site drives Flow">

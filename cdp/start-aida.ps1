@@ -222,6 +222,13 @@ if ($loadFailed) {
 }
 Ok "extension $verb ($extId)"
 
+# Land on Setup rather than a blank new tab. Chrome has to be started before
+# the extension exists, so the id is only knowable here - which is why this is
+# a separate step and not a `-Url` on the launch above. Never fatal: the
+# environment is already up, and a convenience tab is not worth failing it.
+& node (Join-Path $Cdp 'open-options.mjs') $extId 2>&1 |
+    ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray }
+
 # -------------------------------------------------------------- 4. verify
 Step 4 "Checking the agent and browser connection..."
 # Poll rather than sleep-then-look. A reloaded worker reattaches its bridge a
