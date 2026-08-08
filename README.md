@@ -4,10 +4,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 A local Node/Express **agent** holds the provider keys and (later) runs PowerShell; a Chrome MV3 **extension** is the UI and the page-context surface. The extension can't spawn processes, which is why the agent exists.
 
+- **[INSTRUCTION.md](INSTRUCTION.md) — start here if you have never run AIDA.** Pin, pair, and get one command running in about five minutes.
 - [PLAN.md](PLAN.md) — architecture, the 15 supported cases, build order. Open questions and unbuilt work.
 - [SUMMARIZE.md](SUMMARIZE.md) — decisions already made, with rationale.
 
-**Status:** Phases 0–4 complete, plus the D4 web relay and ChatGPT → PowerShell Flow.
+**Status:** Phases 0–4 complete, plus the D4 web relay and Flow on three sites.
 
 | | |
 | --- | --- |
@@ -16,20 +17,32 @@ A local Node/Express **agent** holds the provider keys and (later) runs PowerShe
 | ✅ **Two front-ends** | extension side panel (page context) + local web portal |
 | ✅ **MCP server** | stdio + Streamable HTTP, per-peer tool scoping, fail-closed approval |
 | ✅ **Web relay (D4)** | `chatgpt web ⇄ aida ⇄ claude web`, across two Chrome instances, with relay controls in the side panel |
-| ✅ **ChatGPT Flow** | ChatGPT Web emits strict `aida_call` JSON → AIDA runs PowerShell → returns `aida_result` |
+| ✅ **Flow** | a chat site emits strict `aida_call` JSON → AIDA runs PowerShell → returns `aida_result`. Proven end to end on **ChatGPT, DeepSeek and Gemini** |
 | ⏳ **Delegation, orchestration** | Phases 5–6, blocked on the `codex` / `claude` CLIs |
 
-Verification on 2026-07-30 has **139 tests total and 139 passing** — the whole suite is green, including the `exec.test.js` process-control cases that previously timed out. Flow protocol, rendered-code parsing, conversation-ID gating, focus restoration, UI wiring, policy, paused approvals, result buffering, conversation-loss, and repository-local state coverage passes, as does the regression test for a pause being overwritten by the next progress state ([D40](SUMMARIZE.md#d40)).
+**257 tests, all passing.** Flow protocol and per-site call forms, rendered-code
+parsing, the result-delivery ladder, conversation-ID gating, the attachment
+path, focus restoration, UI wiring, policy, paused approvals, result buffering,
+and conversation-loss recovery.
 
-Flow is also verified live against signed-in ChatGPT: the conversation emitted
-`live-focus-20260730b`, AIDA ran
-`Write-Output AIDA_FLOW_LIVE_OK; Get-Date -Format o` with exit 0, brought the
-hidden conversation back to the foreground, and injected the exact result into
-that same conversation.
+Flow is verified **live**, not only in tests. On ChatGPT a conversation emitted a
+call, AIDA ran it and injected the result back into the same chat; the same full
+cycle is proven on DeepSeek and on Gemini, including chaining one call to the
+next and pulling an oversized result back in numbered parts. What each site
+needed to get there — and what each one silently breaks — is
+[D58](SUMMARIZE.md#d58), [D59](SUMMARIZE.md#d59) and [D60](SUMMARIZE.md#d60).
 
 Handover notes, including the environment setup that is easy to get wrong, are in [PLAN.md §15](PLAN.md) and the trap list in §16.
 
 ## Run it
+
+**First time, or if you just want it working:** double-click
+**`start-aida-19222.bat`** and follow [INSTRUCTION.md](INSTRUCTION.md). It
+starts the agent, launches Chrome with CDP, loads the extension, and lands on
+the Setup page. The `.bat` exists so a fresh Windows install does not have to
+change its PowerShell execution policy to try AIDA out.
+
+**The agent on its own**, which is what the rest of this section describes:
 
 ```sh
 npm install
@@ -426,13 +439,13 @@ waits for it to unwind before reporting — without that wait, a quick resume
 started a *second* loop over the same run, and the turn counter climbed with
 nothing being recorded.
 
-## ChatGPT → PowerShell Flow
+## Chat site → PowerShell Flow
 
 The side panel's **Flow** tab replaces the old provider-chat navigation, and is
 the first tab and the default view — it is the one that keeps running once
-started, so it is what you open the panel to check. Open a signed-in ChatGPT
-conversation whose URL contains `/c/<conversation-id>`, make that tab active,
-choose a mode, and click **Start**:
+started, so it is what you open the panel to check. Open a signed-in
+conversation whose URL carries a conversation id, make that tab active, choose a
+mode, and click **Start**:
 
 A conversation inside a **project or a custom GPT** works the same way. Its URL
 carries the container in front of the conversation —
@@ -440,10 +453,22 @@ carries the container in front of the conversation —
 kept, so Refresh and Start read it exactly as they do a top-level chat.
 
 The site is a **dropdown**, not a fixed label: the `aida_call` protocol is not
-ChatGPT-specific and every relay site already has an adapter. ChatGPT is the
-only leg proven end to end, so the others are listed and disabled rather than
-hidden — the control says where this is going without offering something that
-does not work yet.
+ChatGPT-specific and every relay site already has an adapter. **ChatGPT,
+DeepSeek and Gemini** are each proven end to end and selectable; the rest are
+listed and disabled rather than hidden, so the control says where this is going
+without offering something that does not work yet. A site is only added after a
+live run — bind, setup prompt, call, approval, PowerShell, result, and the model
+reading that result back — because a wrong-settled turn here runs a command on
+this machine rather than relaying some text.
+
+**Each site is asked for the call in the form that survives its own renderer**,
+which is not a cosmetic difference. ChatGPT takes a ```aida_call fence. DeepSeek
+truncates a rendered code block, so it is asked for plain text
+([D58](SUMMARIZE.md#d58)). Gemini does the opposite in both directions — it
+replaces a block's language tag with its own label, losing the marker, *and*
+markdown-processes plain prose, which rewrote a pipe into U+2223 inside a real
+command — so it gets the marker as prose and the payload in a block
+([D59](SUMMARIZE.md#d59)).
 
 ```
 ChatGPT DOM → AIDA extension → authenticated localhost agent → PowerShell
@@ -474,11 +499,22 @@ it was never asked to remove. Constraints that really are about the command
 is ordinary work, so neither the old 64,000-character cap nor the 1 MB request
 body limit remains — refusing that case made AIDA the obstacle.
 
-**Output too large for one message comes back in parts, pulled one at a time**
-([D51](SUMMARIZE.md#d51)). A result travels the other way — AIDA types it into
-ChatGPT's composer, which has its own limit. Anything over
-`flowResultMaxChars` (default 8,000) is split; AIDA sends **part 1 only**, and
-ChatGPT asks for each next one:
+**A long result is offered whole, and only broken up if the site says no**
+([D60](SUMMARIZE.md#d60)). It used to be pre-split at `flowResultMaxChars`
+(8,000) whether or not the composer would have taken it, which is what produced
+the long chains — 33 parts for a 256KB output, so 33 messages from AIDA and 32
+replies asking for the next one. That 8,000 was a guess at someone else's limit
+and it was wrong by more than an order of magnitude: measured live, **ChatGPT
+accepted 205,992 characters in one message** and Gemini 30,597.
+
+So the ladder is now, in order:
+
+1. **The whole result, in the composer.** Almost always the end of it.
+2. **As an attached file**, if the site refuses and can take one. Only ChatGPT
+   can; the extension asks the adapter rather than keeping its own list. One
+   message instead of a chain, and the model reads the file directly.
+3. **Numbered parts**, pulled one at a time — the original mechanism, now the
+   last rung and the only one available on DeepSeek and Gemini.
 
 ````text
 ```aida_call
@@ -493,13 +529,25 @@ output, so the model can read it with PowerShell instead of pulling every part,
 and nothing is lost if the chain is abandoned. Stopping early is allowed: the
 model just stops asking.
 
+`flowResultAsFile` (default on) is the switch for rung 2, with a per-run
+override and a checkbox in the Flow policy card. Turning it off means a refused
+result goes straight to parts.
+
 **A refused send is no longer a silent hang.** `pageSubmit` used to report
 success the moment it clicked send, so a message the site rejected as too long
 left Flow polling for a reply that would never come — forever, since Flow has no
 turn timeout. It now confirms the send landed (composer cleared, or the
-transcript changed), clears the leftover text, and reports `send_rejected`. Flow
-retries at half the part size, then sends the verdict with no output attached,
-then pauses with `result_undeliverable`. The run never fails and never hangs.
+transcript changed), clears the leftover text, and reports `send_rejected` —
+which is now a *useful* answer rather than only an error, because it is what
+selects the next rung of the ladder above. If every rung is refused, AIDA sends
+the verdict with no output attached, then pauses with `result_undeliverable`.
+The run never fails and never hangs.
+
+The confirmation window is **15 seconds**, not the 3 it started at. Every loop
+in `pageSubmit` is timer-driven, and Chrome clamps `setTimeout` in a
+backgrounded tab to roughly one tick a second — so 3s bought three polls, not
+thirty, and reported a 5,011-character message as refused when it had already
+landed ([D60](SUMMARIZE.md#d60)).
 
 The only ceiling left is **the model's own per-reply length**: the whole payload
 has to arrive inside one assistant message to parse at all, and a reply cut off
@@ -668,9 +716,22 @@ than silently reverting you to defaults.
   "webShellMode": "off",
   "visiblePowerShell": true,
   "flowScriptDirectory": "./aida-temp-script",
+  "commandTimeoutMs": 300000,
+  "flowKeepAwake": true,
+  "flowResultAsFile": true,
+  "flowResultMaxChars": 8000,
   "pairingWindowMinutes": 10
 }
 ```
+
+The four Flow settings, since none of them is obvious from its name:
+
+| | |
+| --- | --- |
+| `commandTimeoutMs` | how long a single command may run before it is killed — 5 minutes. Validated, because a string or a float reaches `setTimeout` as `NaN` and kills every command on its first tick |
+| `flowKeepAwake` | hold the machine awake for the length of a run. On: an unattended run that sleeps is not paused, it is stranded. `system` level only, so the screen may still turn off, and the browser drops the hold by itself if the agent dies |
+| `flowResultAsFile` | when the conversation refuses a long result, attach it as a file instead of paging it back in numbered parts. Only ChatGPT can take one |
+| `flowResultMaxChars` | size of a part, used **only** after a result has been refused whole and a file was unavailable. Not a pre-emptive split — see [D60](SUMMARIZE.md#d60) |
 
 `visiblePowerShell: true` opens every `/exec`, MCP, provider-tool, and Flow
 command in its own normal PowerShell window. Output is still captured by AIDA,
@@ -679,7 +740,7 @@ window**. The execution timeout no longer runs during that close pause.
 
 **Flow does not wait for that keypress** ([D41](SUMMARIZE.md#d41)). The command's
 exit code and its complete output are both known the moment the command exits,
-so the result goes back to ChatGPT immediately and the next step starts while
+so the result goes back to the conversation immediately and the next step starts while
 the finished window sits on the desktop for you to read. Several may accumulate;
 close them whenever you like. `/exec`, MCP, and provider tools still wait for
 the window, because there is a caller holding a request open on the other end.
@@ -799,6 +860,11 @@ Known gap: the token file is written `0600`, which Windows does not enforce (ver
 ## Layout
 
 ```
-agent/        Node + Express — keys, shell, MCP (privileged)
-extension/    Chrome MV3 — UI and page context (unprivileged)
+agent/                    Node + Express — keys, shell, MCP (privileged)
+extension/                Chrome MV3 — UI and page context (unprivileged)
+cdp/                      launchers and live-verification scripts
+aida-temp-script/         every approved Flow command, as a .ps1 with its output
+start-aida-19222.bat      double-clickable start — the main browser
+start-aida-19223.bat      the same for a second browser (relay only)
+INSTRUCTION.md            first run, start to finish
 ```

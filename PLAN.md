@@ -7,6 +7,8 @@ AI assistant that lives in Chrome and can reach the local machine.
 > **Working document, written for handover.** Open questions and unbuilt work live here. Settled decisions move to [SUMMARIZE.md](SUMMARIZE.md) with their rationale and are removed from this file — so anything still here is either a question or a thing to build.
 >
 > **Picking this up cold?** Read in this order: §0 (state of play), §15 (how to get a working environment — this is the part that costs a day if you improvise), §14.2 (what's left, per phase), §10 (open questions), then §16 (traps that have already bitten, with symptoms).
+>
+> **Just want it running?** [INSTRUCTION.md](INSTRUCTION.md) is the five-minute path and assumes nothing. This file is why each of those steps exists.
 
 ---
 
@@ -281,14 +283,25 @@ a size one. The prompt therefore says to write in one call whenever it fits and
 gives create-then-append as the fallback — told only to split, a model splits
 everything and the removed cap buys nothing.
 
-**The reverse direction has a limit we cannot read.** A result is typed into a
-chat composer, and the site refuses an over-long message by leaving it there.
-So output over `flowResultMaxChars` (default 8,000) is **delivered in parts the
-model pulls** ([D51](SUMMARIZE.md#d51)): AIDA sends part 1, ChatGPT asks for the
-next with `{"id":"<original>","part":2}`, and so on. A part request carries no
-`command` and executes nothing. The complete output is written to
-`outputPath` in the script directory before any of it is sent, so a chain that
-is abandoned loses nothing.
+**The reverse direction has a limit we cannot read — so stop guessing at it.**
+A result is typed into a chat composer, and the site refuses an over-long
+message by leaving it there. AIDA used to pre-split at `flowResultMaxChars`
+(8,000) to stay under a limit it had never measured; measured, ChatGPT accepts
+**205,992 characters** in one message and Gemini 30,597, so the pre-split was
+manufacturing 33-part chains for nothing ([D60](SUMMARIZE.md#d60)).
+
+The result is now offered **whole**, and the site's own refusal picks what
+happens next:
+
+1. whole, in the composer — almost always the end of it;
+2. **as an attached file** if the site refuses and can take one (ChatGPT only,
+   answered by the adapter rather than a list in the agent);
+3. **numbered parts the model pulls** ([D51](SUMMARIZE.md#d51)) — AIDA sends
+   part 1, the model asks for the next with `{"id":"<original>","part":2}`. A
+   part request carries no `command` and executes nothing.
+
+The complete output is written to `outputPath` in the script directory before
+any of it is sent, so an abandoned chain loses nothing.
 
 `pageSubmit` now confirms a send landed rather than trusting the click — two
 independent signals, composer-cleared or transcript-changed, so a site that
@@ -604,7 +617,7 @@ Slots after M4, since it reuses the shell runner and its policy gate:
 
 ## 13. Supported cases
 
-**15 cases across 4 families.** They look like a lot of surface area, but they're ~5 mechanisms wearing different hats: side-panel chat, MCP server, process spawn, broker state machine, DOM bridge. Most of the engineering is shared.
+**16 cases across 4 families.** They look like a lot of surface area, but they're ~5 mechanisms wearing different hats: side-panel chat, MCP server, process spawn, broker state machine, DOM bridge. Most of the engineering is shared.
 
 ### 13.1 Index
 
@@ -625,6 +638,7 @@ Slots after M4, since it reuses the shell runner and its policy gate:
 | **D2** | Same flow via OpenAI API | `openai-compat` adapter | ✅ M3 (chat-only; tools unmapped) |
 | **D3** | Claude → AIDA → ChatGPT web | DOM bridge (outbound) | M10 — blocked, no `claude` CLI |
 | **D4** | Claude web ⇄ AIDA ⇄ ChatGPT web | DOM bridge (both peers) | ✅ M10 — verified live |
+| **D5** | Chat site → AIDA → PowerShell (**Flow**) | DOM bridge + shell | ✅ verified live on ChatGPT, DeepSeek, Gemini |
 
 ### 13.2 Family A — AIDA standalone
 
@@ -670,6 +684,12 @@ No MCP. The transport is the DOM: a content script reads a chat UI's responses a
 | **D1** | ChatGPT web | Must prompt ChatGPT into emitting a marker block, then parse it — it drifts |
 | **D3** | Claude (MCP client) | None of the above — AIDA drives, so it knows what it sent and only reads the reply |
 | **D4** | Either, alternating | Two DOM surfaces to maintain instead of one |
+
+**D5 is what actually shipped**, and it was not on the original list. It is D1's
+shape — a chat site driving something local — with PowerShell in place of a CLI
+that does not exist yet, which is exactly why it was buildable when D1 and D3
+were not. It needs no local CLI, no marker convention beyond one JSON block, and
+the peer is a site AIDA already had an adapter for.
 
 **D3 is the least fragile**: no marker convention, no tolerant parser, and Claude Desktop works because it's the *caller*. It was nevertheless **not** built first — D4 was, because D4 needs no local CLI and D3 does ([D11](SUMMARIZE.md#d11)).
 
@@ -1086,6 +1106,20 @@ This is the part that costs a day if you improvise. Every step below exists beca
 powershell -ExecutionPolicy Bypass -File start-aida-19222.ps1
 powershell -ExecutionPolicy Bypass -File start-aida-19223.ps1
 ```
+
+Or double-click **`start-aida-19222.bat`** / **`start-aida-19223.bat`**, which
+are the same thing with the bypass already applied. They exist for someone who
+has never used the repo: a fresh Windows install refuses to run an unsigned
+`.ps1` at all, and "change your machine's execution policy" is a poor first
+instruction for a tool whose whole purpose is running local commands. They also
+`pause` on failure, because from Explorer the window closes before an error can
+be read. **[INSTRUCTION.md](INSTRUCTION.md)** is the five-minute path for a new
+user; this section is the one that explains why each step is there.
+
+The launcher finishes on the extension's **Setup** page rather than a blank tab.
+That has to be a separate step after `load-extension.mjs`, not a `-Url` on the
+Chrome launch, because the extension id — and so the page's URL — does not exist
+until the extension is loaded (`cdp/open-options.mjs`).
 
 It starts the agent **in its own visible PowerShell window** — deliberately, because the agent log is the only place several failures show up at all (a peer stalling, a submit falling through to the Enter fallback, a bridge that never reattached), and a hidden window means learning about them minutes later via a turn timeout. The window also stays open if the agent dies, so the error is readable.
 

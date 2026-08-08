@@ -1603,6 +1603,22 @@ Naming the automation profile `19223c` separated them and every symptom went
 with it. The product gap is real though: the agent accepts two browsers claiming
 one instance and silently interleaves them, which produces failures that look
 like a broken adapter rather than a collision.
+**A chrome://inspect shortcut on the Setup page**, in the Browser name row —
+the row about which browser answers to which CDP port. That is the row you are
+on when a browser is not answering to the name typed there, and chrome://inspect
+is where you confirm which ports are actually listening. It exists because of
+the instance collision above: the symptom was intermittent `tab_closed`, and the
+diagnosis needed a look at what was really attached.
+
+It is a **button, not a link, and that is not a style choice**: Chrome refuses to
+navigate to a `chrome://` URL from page content, so an `<a href>` would look
+clickable and do nothing at all. `chrome.tabs.create` is allowed from an
+extension page and is the only route; the `tabs` permission was already held.
+Verified by clicking it live and watching the tab open. A fallback line reveals
+the URL to copy if Chrome ever refuses anyway, rather than failing silently —
+and it is styled `bad`, because `.msg.warn` does not exist in `ui.css` and would
+have rendered as unstyled body text.
+
 
 **Gemini answers in seconds, not minutes.** The four- and six-minute turns
 recorded earlier were the split bridge and a conversation that had been left
@@ -1720,18 +1736,39 @@ than one that admits it.
 operation refuses a message any more. It is covered by unit tests, and it was
 proven live under the old pre-splitting behaviour in [D59](#d59).
 
-**A chrome://inspect shortcut on the Setup page**, in the Browser name row —
-the row about which browser answers to which CDP port. That is the row you are
-on when a browser is not answering to the name typed there, and chrome://inspect
-is where you confirm which ports are actually listening. It exists because of
-the instance collision above: the symptom was intermittent `tab_closed`, and the
-diagnosis needed a look at what was really attached.
+## D61
+### A first run should not begin by changing a machine's security settings
 
-It is a **button, not a link, and that is not a style choice**: Chrome refuses to
-navigate to a `chrome://` URL from page content, so an `<a href>` would look
-clickable and do nothing at all. `chrome.tabs.create` is allowed from an
-extension page and is the only route; the `tabs` permission was already held.
-Verified by clicking it live and watching the tab open. A fallback line reveals
-the URL to copy if Chrome ever refuses anyway, rather than failing silently —
-and it is styled `bad`, because `.msg.warn` does not exist in `ui.css` and would
-have rendered as unstyled body text.
+**Chosen:** `start-aida-19222.bat` and `start-aida-19223.bat` wrap the existing
+`.ps1` launchers with `-ExecutionPolicy Bypass`; the launcher finishes on the
+extension's Setup page instead of a blank tab; and `INSTRUCTION.md` is the
+five-minute path from nothing to one command running.
+
+**Why a `.bat` at all.** A fresh Windows install refuses to run an unsigned
+`.ps1`, and the usual answer is to tell someone to change their machine's
+execution policy. That is a poor first instruction from *any* tool and a
+genuinely bad one from this tool, whose entire purpose is running local
+commands — the first thing it would teach is to lower a protection in order to
+try software you have not evaluated yet. `-ExecutionPolicy Bypass` on one
+process changes nothing about the machine. Both files `pause` on failure,
+because launched from Explorer the window closes before the error can be read.
+
+**Landing on Setup has to be a separate step, and that is not obvious.** Chrome
+must be started *before* the extension is loaded — `--load-extension` was
+removed and `Extensions.loadUnpacked` only works against a running browser — so
+the extension id, and therefore the Setup URL, does not exist at launch time.
+That is why Chrome is started on `chrome://newtab/` and navigated afterwards by
+`cdp/open-options.mjs`, which reuses that blank tab rather than opening a second
+one. It is never fatal: the agent and browser are already up by the time it
+runs, and failing a working environment over a convenience tab would be absurd.
+
+**What the guide spends its words on.** Two steps carry their reasons, because
+both are where a first run dies without saying anything. Opening ChatGPT from
+**Models** rather than typing the address puts the tab in the browser AIDA is
+attached to — a tab in the everyday Chrome is invisible to it. And sending one
+message before Start is what gives the conversation a `/c/<id>`; a brand-new
+chat has no id, and Flow refuses to bind one. Everything else is a click.
+
+The symptom table at the end covers the three failures already known to cost the
+most time: the ten-minute pairing window, Chrome's Keep/Remove review prompt
+holding the worker inactive, and two browsers answering to one name.
