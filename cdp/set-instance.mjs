@@ -74,11 +74,46 @@ try {
   ({ targetId: pageTargetId } = await session.send('Target.createTarget', {
     url: `chrome-extension://${extensionId}/options/index.html`,
   }));
-  const { sessionId } = await session.send('Target.attachToTarget', {
-    targetId: pageTargetId,
-    flatten: true,
-  });
-  await sleep(700);
+  // Wait for the page to *be* an extension page, rather than sleeping and
+  // hoping. A freshly created target is about:blank for a moment, and
+  // evaluating then fails on `chrome.storage` being undefined — which reads
+  // like a permissions problem and is only a race.
+  //
+  // Re-attach on every attempt. Evaluating against the about:blank context
+  // pins the session to it, so a polling loop that reuses one session keeps
+  // asking the page that has already been navigated away from and never sees
+  // the extension APIs arrive. That failure looks exactly like the extension
+  // being broken.
+  const attachFresh = async () => {
+    const { sessionId } = await session.send('Target.attachToTarget', {
+      targetId: pageTargetId,
+      flatten: true,
+    });
+    return sessionId;
+  };
+
+  const ready = Date.now() + 20_000;
+  let sessionId = null;
+  while (Date.now() < ready) {
+    await sleep(400);
+    const { targetInfos } = await session.send('Target.getTargets');
+    const page = targetInfos.find((t) => t.targetId === pageTargetId);
+    if (!page?.url.startsWith('chrome-extension://')) continue;
+
+    const candidate = await attachFresh();
+    const probe = await session
+      .send(
+        'Runtime.evaluate',
+        { expression: 'typeof chrome !== "undefined" && !!chrome.storage?.local', returnByValue: true },
+        candidate,
+      )
+      .catch(() => null);
+    if (probe?.result?.value === true) {
+      sessionId = candidate;
+      break;
+    }
+  }
+  if (!sessionId) throw new Error('the options page never bound chrome.storage');
 
   const { result, exceptionDetails } = await session.send(
     'Runtime.evaluate',
