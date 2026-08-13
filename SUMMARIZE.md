@@ -47,6 +47,10 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D56](#d56) | An unclosed payload means "still writing", not "truncated" | 2026-08-04 |
 | [D57](#d57) | A run holds the machine awake, and the hold expires on its own | 2026-08-06 |
 | [D58](#d58) | Flow drives DeepSeek, unfenced, because its code blocks are truncated | 2026-08-06 |
+| [D59](#d59) | Flow drives Gemini — marker outside the block, payload inside it | 2026-08-12 |
+| [D60](#d60) | The long part chains were self-inflicted; the composer was never the limit | 2026-08-12 |
+| [D61](#d61) | A first run should not begin by changing a machine's security settings | 2026-08-13 |
+| [D62](#d62) | A browser can run headless, and the thing that nearly stopped it was one word | 2026-08-13 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -1772,3 +1776,70 @@ chat has no id, and Flow refuses to bind one. Everything else is a click.
 The symptom table at the end covers the three failures already known to cost the
 most time: the ten-minute pairing window, Chrome's Keep/Remove review prompt
 holding the worker inactive, and two browsers answering to one name.
+
+---
+
+## D62
+### A browser can run headless, and the thing that nearly stopped it was one word
+
+**Chosen:** `-Headless` on `cdp/start-aida.ps1` and `cdp/start-chrome-cdp.ps1`
+runs a browser with no window. Opt-in, and deliberately absent from the two
+double-clickable launchers — the first thing a new user does is sign in, and
+they have to see the browser they are signing into. A visible browser's side
+panel stays the place you watch and control everything from.
+
+**Most of it already existed.** The bridge has addressed browsers by name since
+[D15](#d15) and Flow already threads `run.instance` through every call, so a
+second browser was never the new idea. A browser *nobody can look at* was.
+
+**The gate was measured first, not assumed.** `--load-extension` has been dead
+since Chrome 150, so `Extensions.loadUnpacked` was the only way in and nothing
+said it worked headless. `cdp/verify-headless.mjs` answers it: on Chrome 151 the
+extension loads, the worker starts, and `power`, `sidePanel`, `tabs`, `alarms`,
+`scripting` and `storage` are all present. Had that failed, the fallback was the
+CDP transport — which drives the same page functions with no extension at all,
+at the cost of attachment and `webchat.bind`.
+
+**What did fail was the web.** Headless on a fresh profile was served
+Cloudflare's "Just a moment…" and never got past it. The control is what made it
+diagnosable: the identical run, headed, on an identically empty profile, loaded
+ChatGPT fine — so this was headless-specific and not a cookie problem. Setting
+`--user-agent` to Chrome's own string, minus the word "Headless", was the single
+change that fixed it. Same machine, same profile, same account, same automation
+the user already runs in the open. It is therefore a requirement of headless
+mode rather than an option, and it is derived from the binary so it cannot drift
+into advertising a version that is not running.
+
+**That fix then breaks the obvious way to detect headlessness.** The override
+reaches the extension worker too, so `navigator.userAgent` reads as ordinary
+Chrome in precisely the case worth detecting. Nothing inside the browser can
+tell. The launcher writes the flag into extension storage instead
+(`cdp/set-instance.mjs`), and writes it on **every** start including headed —
+profiles are reused, so one headless run would otherwise leave a visible browser
+labelled hidden for good. It arrives on the bridge stream and comes back out as
+`browserDetails` on `/health`.
+
+**Naming stops being optional.** The instance name is set on the options page,
+which a windowless browser cannot show, so a headless browser would attach as
+the default `19222c` and replace the browser already holding it — the [D15](#d15)
+collision, which presents as intermittent `tab_closed` and never as anything
+about naming. `set-instance.mjs` writes it over CDP. It drives an extension
+*page*, not the service worker, because the worker cannot deliver
+`chrome.runtime.sendMessage` to its own listener: the value would be set and the
+stream never reconnected.
+
+**Flow was pinned to the panel's own browser.** `instance: localInstance` on
+both start and detect, which is fine until a browser has no window — a headless
+instance can never open a panel of its own, so it would have been unreachable
+from the only UI that exists. Flow now has a **Browser** setting, filled from
+`/health` so an unattached browser is never offered, and headless ones are
+labelled as such.
+
+**Two CDP races worth remembering, because the fix for the first causes the
+second.** A worker target exists a moment before its extension APIs bind, so an
+immediate evaluate reports `chrome.runtime` as undefined and the extension as
+broken. Poll instead — but polling `Runtime.evaluate` on one session pins that
+session to the `about:blank` context a freshly created target starts in, so
+every later attempt interrogates a document the target has already left, and the
+loop times out having never seen the APIs arrive. Wait for the target's URL to
+be an extension URL, and re-attach per attempt.

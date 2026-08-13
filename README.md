@@ -247,6 +247,57 @@ The two standard launchers pass `-NoKill`, so they do not close normal Chrome
 windows or the other AIDA browser. The lower-level launcher still supports the
 old kill-first behavior when explicitly run without `-NoKill`.
 
+### Running a browser headless
+
+A browser can run with no window, so a long Flow run stops competing with
+whatever else you are doing. It is opt-in and deliberately **not** offered by
+the two double-clickable launchers — those stay headed, because a first-time
+user has to see the browser they are signing in to. Call the shared script:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File cdp\start-aida.ps1 `
+    -Port 19223 -Slot 19223c -ProfileName Isolated `
+    -Headless -Instance 19223c -NoKill -NoAgent
+```
+
+**Sign in headed first.** 2FA and CAPTCHAs need a window, and a headless browser
+has nowhere to show them. Run the same command without `-Headless`, sign in,
+close it, then relaunch headless — the profile persists, so this is once per
+profile. A fresh headless profile reaches ChatGPT fine and is simply *anonymous*,
+which fails later and less obviously than a login error would.
+
+`-Instance` matters headless. The name is normally set on the options page,
+which a windowless browser cannot show, so without it the browser attaches as
+the default `19222c` and silently replaces the browser that already holds that
+name ([D15](SUMMARIZE.md#d15)). Keep the name the same headed or headless — the
+mode travels separately, and `config.json`'s routing is by name.
+
+What `-Headless` adds, all measured rather than assumed (`node
+cdp/verify-headless.mjs` re-runs the checks):
+
+| Flag | Why |
+|---|---|
+| `--headless=new` | The old headless cannot load extensions at all |
+| `--user-agent=...` | **Not optional.** Headless on a fresh profile was served Cloudflare's "Just a moment…" and never got past it; the identical headed run on an identically empty profile loaded fine. Chrome's own UA minus the word "Headless" was the single change that fixed it. Derived from the binary, so it cannot advertise a version that is not running |
+| `--window-size=1280,900` | Headless picks a small viewport and the site adapters were written against the desktop composer |
+| `--disable-background-timer-throttling` | A hidden tab measured 0 rAF frames in 3s with `setTimeout` clamped to ~1 tick/second ([§14.6](PLAN.md)). The chat SPA still has to process its own streamed reply |
+| `--disable-renderer-backgrounding` | Same |
+| `--disable-backgrounding-occluded-windows` | Same |
+
+You watch a headless browser from the **side panel in a visible one**: `/health`
+reports each attached browser and whether it has a window, the Models tab shows
+where each site lives, and Flow's **Browser** setting picks which browser runs
+the conversation. Keep at least one browser headed — with none, there is no
+panel anywhere and only the HTTP API is left.
+
+`Extensions.loadUnpacked` does work under `--headless=new` (Chrome 151): the
+worker starts and `power`, `sidePanel`, `tabs`, `alarms`, `scripting` and
+`storage` are all present. Two races are worth knowing if you write your own
+CDP tooling against it — a worker target exists a moment before its extension
+APIs bind, and evaluating against a just-created target pins your session to
+`about:blank`, so a polling loop keeps questioning a document the target has
+already left.
+
 ## Web relay (D4)
 
 Two chat UIs talking to each other, with AIDA holding the baton in between.
