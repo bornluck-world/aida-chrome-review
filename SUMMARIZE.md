@@ -1835,6 +1835,32 @@ from the only UI that exists. Flow now has a **Browser** setting, filled from
 `/health` so an unattached browser is never offered, and headless ones are
 labelled as such.
 
+**The gate: a run carried to the end of its task, headed and headless.** Both
+passed, driving the real Start button rather than the API, with Gemini on
+`19223c` building a small web page in six steps under `auto`:
+
+| | Headed | Headless |
+| --- | --- | --- |
+| Reached the model's own `DONE` | yes | yes |
+| Wall clock | 2.7 min | 2.0 min |
+| Commands executed | 6 | 7 |
+| Worst gap between events | 10s | 15s |
+
+No stall in either, and the page was written both times. Two honest caveats:
+these runs are minutes, not hours, so they are weaker evidence about throttling
+than a genuinely long job would be; and Gemini prefixed prose before the block
+often enough to earn four `call_not_first` refusals headed and five headless —
+identical friction in both, so not a headless trait. It self-corrected every
+time.
+
+**What the first two attempts actually proved was that the harness was wrong.**
+Sending the task two seconds after Start typed over the setup prompt in the same
+composer, and the model then said it had never heard of `aida_call` — which
+reads exactly like Flow failing to send its instructions. Then reading only the
+site's *model*-turn selector made a delivered user message look like a missing
+one. The setup prompt lands in both modes; pressing Start and touching nothing
+is what showed it.
+
 **Two CDP races worth remembering, because the fix for the first causes the
 second.** A worker target exists a moment before its extension APIs bind, so an
 immediate evaluate reports `chrome.runtime` as undefined and the extension as
