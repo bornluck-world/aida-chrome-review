@@ -1,6 +1,17 @@
-import { ProviderError, textEvent, doneEvent } from './base.js';
-import { DEFAULT_MODEL, modelPath, modelStatus } from './model-store.js';
+import { ProviderError, textEvent, thinkingEvent, doneEvent } from './base.js';
+import { DEFAULT_MODEL, catalogEntry, modelPath, modelStatus } from './model-store.js';
 import { log } from '../logger.js';
+
+/**
+ * The one local model currently in memory, across every local provider.
+ *
+ * Three catalogued models is ~1.5GB of weights if they all stay resident, and
+ * switching between them in the picker is exactly the thing someone will do
+ * while deciding which to keep. So loading one evicts the last: a person can
+ * only chat with one at a time, and holding the others costs memory for a
+ * conversation nobody is having.
+ */
+let resident = null; // { dispose: () => Promise<void>, name: string }
 
 /**
  * A model running inside this process — no network, no key, no vendor.
@@ -19,10 +30,37 @@ import { log } from '../logger.js';
  *     loads on first use and is then held, and disposing is an explicit act.
  */
 export function createLocalProvider({ name, config }) {
-  const file = config.file ?? DEFAULT_MODEL.file;
+  const entry = catalogEntry(config);
+  const file = config.file ?? entry?.file ?? DEFAULT_MODEL.file;
   const path = modelPath(file);
-  const label = config.model ?? DEFAULT_MODEL.label;
-  const expectedBytes = config.bytes ?? (config.file ? null : DEFAULT_MODEL.bytes);
+  const label = config.model ?? entry?.label ?? DEFAULT_MODEL.label;
+  // Only trust a size we actually measured. A hand-configured file has none,
+  // and inventing one would turn the truncation check into a false failure on
+  // a perfectly good model.
+  const expectedBytes = config.bytes ?? entry?.bytes ?? null;
+  const url = config.url ?? entry?.url ?? null;
+
+  /**
+   * What this model is and what it is for, for the picker.
+   *
+   * `released` is the GGUF repository's publication date — the one that can be
+   * verified — and `strengths` are the model card's own claims rather than
+   * anything measured here. Both are labelled as such in the panel; a strength
+   * tag that reads as a benchmark result would be a small lie.
+   */
+  const meta = entry
+    ? {
+      catalog: entry.id,
+      params: entry.params,
+      quant: entry.quant,
+      contextTokens: entry.contextTokens,
+      released: entry.released,
+      strengths: entry.strengths,
+      repo: entry.repo,
+      note: entry.note,
+      ...(config.meta ?? {}),
+    }
+    : (config.meta ?? null);
 
   let loading = null; // Promise<{ llama, model, context, session }>
   let loaded = null;
@@ -58,6 +96,14 @@ export function createLocalProvider({ name, config }) {
         );
       }
 
+      // Evict whatever else is loaded first. Switching models in the picker
+      // must not stack 1.5GB of weights nobody is talking to.
+      if (resident && resident.name !== name) {
+        log.info('local_model_evicted', { provider: resident.name, forName: name });
+        await resident.dispose().catch(() => {});
+        resident = null;
+      }
+
       const { getLlama, LlamaChatSession } = await import('node-llama-cpp');
       const started = Date.now();
       const llama = await getLlama();
@@ -69,10 +115,12 @@ export function createLocalProvider({ name, config }) {
 
       log.info('local_model_loaded', {
         provider: name,
+        model: label,
         gpu: llama.gpu || 'cpu',
         ms: Date.now() - started,
       });
       loaded = { llama, model, context, session };
+      resident = { name, dispose };
       return loaded;
     })().catch((err) => {
       // Let the next attempt try again — the usual cause is a file that was
@@ -119,25 +167,43 @@ export function createLocalProvider({ name, config }) {
         resolveChunk = null;
       };
 
-      // `prompt` is callback-based, so it is bridged into an async iterator
-      // rather than buffered — the whole point here is that text reaches the
-      // panel while it is being produced.
+      // `onResponseChunk`, not `onTextChunk`, and that distinction is the
+      // whole reason a reasoning model works here at all.
+      //
+      // node-llama-cpp splits a reply into segments, and `onTextChunk` is
+      // given only the plain ones. Qwen3.5 thinks before it answers, so every
+      // chunk it produced was a `thought` segment and the callback fired zero
+      // times: the model streamed 302 chunks and AIDA reported an empty reply.
+      // Measured, not guessed.
+      //
+      // Thoughts go out as `thinking` events, which the contract already
+      // defines and the panel already renders in a collapsible block.
       const running = session
         .prompt(messages.at(-1).content, {
-          maxTokens: maxTokens ?? config.maxTokens ?? 512,
+          // The catalog's value before the generic default: a reasoning model
+          // that runs out mid-thought answers with nothing at all.
+          maxTokens: maxTokens ?? config.maxTokens ?? entry?.maxTokens ?? 512,
           ...(config.temperature === undefined ? {} : { temperature: config.temperature }),
           signal,
-          onTextChunk(text) {
-            chunks.push(text);
+          onResponseChunk(chunk) {
+            const text = chunk?.text;
+            if (!text) return;
+            chunks.push(
+              chunk.type === 'segment' && chunk.segmentType === 'thought'
+                ? thinkingEvent(text)
+                : textEvent(text),
+            );
             wake();
           },
         })
         .catch((err) => { failure = err; })
         .finally(() => { finished = true; wake(); });
 
+      // Already-shaped events now, so the queue carries thinking and text
+      // without having to remember which was which.
       for (;;) {
         if (chunks.length) {
-          yield textEvent(chunks.shift());
+          yield chunks.shift();
           continue;
         }
         if (finished) break;
@@ -152,6 +218,19 @@ export function createLocalProvider({ name, config }) {
           yield doneEvent('aborted', null);
           return;
         }
+
+        // Drop the model so the next turn reloads it.
+        //
+        // Observed: a Vulkan device loss killed the GPU context, and every
+        // later turn then failed instantly with "Eval has failed" — the
+        // process stayed poisoned until the agent was restarted. Holding a
+        // model that has already failed to evaluate buys nothing; reloading
+        // costs a few seconds and usually works.
+        log.warn('local_generation_failed', {
+          provider: name,
+          message: String(failure?.message ?? failure),
+        });
+        await dispose().catch(() => {});
         throw new ProviderError('local_generation_failed', String(failure?.message ?? failure));
       }
       yield doneEvent('end_turn', null);
@@ -170,6 +249,7 @@ export function createLocalProvider({ name, config }) {
   }
 
   async function dispose() {
+    if (resident?.name === name) resident = null;
     if (!loaded) return;
     const { context, model } = loaded;
     loaded = null;
@@ -182,8 +262,10 @@ export function createLocalProvider({ name, config }) {
     name,
     type: 'local',
     model: label,
+    meta,
     modelPath: path,
     modelFile: file,
+    modelUrl: url,
     expectedBytes,
     // A 230M model handed tool definitions describes commands in prose instead
     // of calling them — the same failure the openai-compat adapter documents.

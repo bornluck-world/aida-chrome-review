@@ -104,6 +104,7 @@ export function providerRoutes(ctx) {
     // UI would show a download that is no longer running forever.
     downloadModel({
       file: provider.modelFile,
+      url: provider.modelUrl ?? undefined,
       expectedBytes: provider.expectedBytes,
       onProgress: ({ received, total }) => {
         if (!active) return;

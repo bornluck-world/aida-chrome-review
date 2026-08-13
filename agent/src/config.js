@@ -1,8 +1,11 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-export const REPOSITORY_ROOT = fileURLToPath(new URL('../../', import.meta.url));
+import { REPOSITORY_ROOT } from './paths.js';
+import { MODEL_CATALOG, DEFAULT_MODEL_ID } from './providers/model-store.js';
+
+// Re-exported: this was defined here, and plenty already imports it from here.
+export { REPOSITORY_ROOT };
 
 const DEFAULTS = {
   port: 8787,
@@ -91,8 +94,7 @@ export function aidaHome() {
   // so tokens and audit logs stay local without being scattered into the OS
   // profile. AIDA_HOME remains the explicit override for packaged/deployed
   // installations that need a different location.
-  return process.env.AIDA_HOME ||
-    join(fileURLToPath(new URL('../../', import.meta.url)), '.aida');
+  return process.env.AIDA_HOME || join(REPOSITORY_ROOT, '.aida');
 }
 
 /**
@@ -244,13 +246,17 @@ export function loadConfig({ home = aidaHome(), configFile = configPath() } = {}
     config.defaultProvider ??= 'anthropic';
   }
 
-  // The other zero-config path: no key anywhere. Offer the local model rather
-  // than nothing, so Chat has something to be. It costs nothing until used —
-  // the adapter loads lazily and reports itself unusable until its weights are
-  // downloaded, which is a state the Chat tab knows how to fix.
+  // The other zero-config path: no key anywhere. Offer the catalogued local
+  // models rather than nothing, so Chat has something to be. All three cost
+  // nothing until used — each loads lazily, only one is ever resident, and an
+  // undownloaded one reports itself unusable, which is a state the Chat tab
+  // knows how to fix. Listing them all is what makes the choice visible;
+  // a single entry would hide two models behind a config edit.
   if (Object.keys(config.providers).length === 0) {
-    config.providers = { local: { type: 'local' } };
-    config.defaultProvider ??= 'local';
+    config.providers = Object.fromEntries(
+      Object.keys(MODEL_CATALOG).map((id) => [id, { type: 'local', catalog: id }]),
+    );
+    config.defaultProvider ??= DEFAULT_MODEL_ID;
   }
 
   return config;

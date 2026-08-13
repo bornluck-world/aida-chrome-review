@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRegistry } from '../src/providers/index.js';
 import { createLocalProvider } from '../src/providers/local.js';
-import { modelPath, modelStatus, DEFAULT_MODEL } from '../src/providers/model-store.js';
+import { modelPath, modelStatus, DEFAULT_MODEL, MODEL_CATALOG } from '../src/providers/model-store.js';
 
 /**
  * The local provider, tested without loading a model.
@@ -131,9 +131,11 @@ test('model status separates absent from incomplete', async () => {
   });
 });
 
-test('with no key and no config, Chat still has a provider to offer', async () => {
+test('with no key and no config, Chat offers every catalogued model', async () => {
   // The alternative is a Chat tab that can only say "no provider configured",
-  // which is a worse first run than one offering a model it can fetch.
+  // which is a worse first run than one offering models it can fetch. All of
+  // them are listed rather than one, because a choice hidden behind a config
+  // edit is not a choice.
   const { loadConfig } = await import('../src/config.js');
   const previousKey = process.env.ANTHROPIC_API_KEY;
   const previousConfig = process.env.AIDA_CONFIG;
@@ -141,11 +143,65 @@ test('with no key and no config, Chat still has a provider to offer', async () =
   process.env.AIDA_CONFIG = join(tmpdir(), 'aida-no-such-config.json');
   try {
     const config = loadConfig();
-    assert.deepEqual(config.providers, { local: { type: 'local' } });
-    assert.equal(config.defaultProvider, 'local');
+    assert.deepEqual(Object.keys(config.providers), Object.keys(MODEL_CATALOG));
+    for (const [id, entry] of Object.entries(config.providers)) {
+      assert.deepEqual(entry, { type: 'local', catalog: id });
+    }
+    assert.equal(config.defaultProvider, 'lfm2.5-230m', 'the smallest leads');
   } finally {
     if (previousKey !== undefined) process.env.ANTHROPIC_API_KEY = previousKey;
     if (previousConfig === undefined) delete process.env.AIDA_CONFIG;
     else process.env.AIDA_CONFIG = previousConfig;
   }
+});
+
+test('every catalogued model carries the metadata the picker shows', () => {
+  // Each of these is a fact that was looked up rather than recalled, and each
+  // is one an absent value would quietly turn into "undefined" on screen.
+  for (const [id, model] of Object.entries(MODEL_CATALOG)) {
+    assert.equal(model.id, id, `${id}: id matches its key`);
+    assert.match(model.url, /^https:\/\/huggingface\.co\/.+\.gguf$/, `${id}: real download URL`);
+    assert.ok(model.file.endsWith('.gguf'), `${id}: names a .gguf`);
+    assert.ok(Number.isInteger(model.bytes) && model.bytes > 1_000_000, `${id}: measured size`);
+    assert.ok(Number.isInteger(model.contextTokens) && model.contextTokens > 0, `${id}: context`);
+    assert.match(model.released, /^\d{4}-\d{2}-\d{2}$/, `${id}: ISO release date`);
+    assert.ok(Array.isArray(model.strengths) && model.strengths.length, `${id}: strength tags`);
+    assert.ok(model.params && model.quant, `${id}: params and quant`);
+  }
+});
+
+test('a catalogued provider reports its metadata to the panel', async () => {
+  await withModelsDir(async () => {
+    const registry = createRegistry({
+      providers: { 'qwen3.5-0.8b': { type: 'local', catalog: 'qwen3.5-0.8b' } },
+    });
+    const [entry] = registry.list();
+    assert.equal(entry.model, 'Qwen3.5-0.8B');
+    assert.equal(entry.meta.contextTokens, 262_144);
+    assert.equal(entry.meta.released, '2026-03-01');
+    assert.deepEqual(entry.meta.strengths, ['thinks first', 'long context', 'multilingual']);
+    assert.equal(entry.expectedBytes, 639_029_504);
+  });
+});
+
+test('metadata is never invented for a provider that did not state it', async () => {
+  // An API provider has no catalog. Filling in a context window or a release
+  // date on its behalf would put a made-up number in the UI, which is worse
+  // than an empty row.
+  const registry = createRegistry({
+    providers: { gw: { type: 'openai-compat', baseUrl: 'http://127.0.0.1:1/v1' } },
+  });
+  assert.equal(registry.list()[0].meta, undefined);
+
+  // …but config may state it, and then it is shown.
+  const described = createRegistry({
+    providers: {
+      gw: {
+        type: 'openai-compat',
+        baseUrl: 'http://127.0.0.1:1/v1',
+        meta: { contextTokens: 32_000, strengths: ['self-hosted'] },
+      },
+    },
+  });
+  assert.equal(described.list()[0].meta.contextTokens, 32_000);
 });

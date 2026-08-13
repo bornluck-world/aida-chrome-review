@@ -3,7 +3,7 @@ import { mkdir, rename, rm, stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { isAbsolute, join, basename } from 'node:path';
-import { REPOSITORY_ROOT } from '../config.js';
+import { REPOSITORY_ROOT } from '../paths.js';
 
 /**
  * Where local model weights live, and how they get there.
@@ -19,14 +19,93 @@ import { REPOSITORY_ROOT } from '../config.js';
  * state and is small enough to inspect by hand.
  */
 
-/** The model this was built for. Small enough to prove the path end to end. */
-export const DEFAULT_MODEL = {
-  file: 'LFM2.5-230M-Q6_K.gguf',
-  url: 'https://huggingface.co/LiquidAI/LFM2.5-230M-GGUF/resolve/main/LFM2.5-230M-Q6_K.gguf',
-  label: 'LFM2.5-230M (Q6_K)',
-  /** Measured, and only ever used to report progress and catch a truncated file. */
-  bytes: 190_983_008,
+/**
+ * The models AIDA knows how to fetch and what they are good for.
+ *
+ * Every number here was read from the source rather than remembered:
+ * `bytes` from a HEAD against the download URL, `released` from the Hugging
+ * Face API's repo creation date, `contextTokens` from the model card or the
+ * GGUF header itself. That matters because all three are the kind of fact that
+ * is easy to state confidently and wrong — an invented `bytes` turns the
+ * truncation check into a permanent false failure.
+ *
+ * `released` is when the **GGUF repository** was published, not when the
+ * weights were first announced. It is the date that can be verified, and the
+ * UI labels it as such rather than implying more than it knows.
+ *
+ * `strengths` are the model's own claims from its card, not benchmarks run
+ * here. They are a hint for choosing, and are labelled "claimed" in the panel.
+ */
+export const MODEL_CATALOG = {
+  'lfm2.5-230m': {
+    id: 'lfm2.5-230m',
+    file: 'LFM2.5-230M-Q6_K.gguf',
+    url: 'https://huggingface.co/LiquidAI/LFM2.5-230M-GGUF/resolve/main/LFM2.5-230M-Q6_K.gguf',
+    label: 'LFM2.5-230M',
+    repo: 'LiquidAI/LFM2.5-230M-GGUF',
+    bytes: 190_983_008,
+    params: '230M',
+    quant: 'Q6_K',
+    // Read from the GGUF header (`lfm2.context_length`), not the card.
+    contextTokens: 128_000,
+    released: '2026-06-11',
+    strengths: ['smallest', 'fastest to load'],
+    // Measured here: coherent on simple prompts, confidently wrong on facts.
+    note: 'Tiny. Good for proving the path and for trivial prompts.',
+  },
+  'minicpm5-1b': {
+    id: 'minicpm5-1b',
+    file: 'MiniCPM5-1B-Q4_K_M.gguf',
+    url: 'https://huggingface.co/openbmb/MiniCPM5-1B-GGUF/resolve/main/MiniCPM5-1B-Q4_K_M.gguf',
+    label: 'MiniCPM5-1B',
+    repo: 'openbmb/MiniCPM5-1B-GGUF',
+    bytes: 688_065_920,
+    params: '1.08B',
+    quant: 'Q4_K_M',
+    contextTokens: 131_072,
+    released: '2026-05-24',
+    strengths: ['tool use', 'code', 'reasoning'],
+    note: 'Largest of the three. Its card claims 1B-class SOTA on tool use and code.',
+  },
+  'qwen3.5-0.8b': {
+    id: 'qwen3.5-0.8b',
+    file: 'Qwen3.5-0.8B-Q6_K.gguf',
+    url: 'https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q6_K.gguf',
+    label: 'Qwen3.5-0.8B',
+    repo: 'unsloth/Qwen3.5-0.8B-GGUF',
+    bytes: 639_029_504,
+    params: '0.8B',
+    quant: 'Q6_K',
+    contextTokens: 262_144,
+    released: '2026-03-01',
+    strengths: ['thinks first', 'long context', 'multilingual'],
+    /**
+     * It reasons before answering, and that is not a detail.
+     *
+     * Measured: asked to say one word, it produced 302 chunks — every one of
+     * them inside a thought segment — before any visible text. At the 512-token
+     * default it never got as far as answering, so the reply was empty. The
+     * thinking is streamed to the panel as `thinking` events; this just gives
+     * it room to finish and say something.
+     */
+    maxTokens: 4_096,
+    note: 'Reasons at length before answering — measured here still thinking after 2,000 tokens on a one-word question, so it may spend the whole budget and reply with nothing. The most demanding of the three, and the least predictable.',
+  },
 };
+
+export const DEFAULT_MODEL_ID = 'lfm2.5-230m';
+
+/** The catalog entry a provider config points at, by `catalog` id or `file`. */
+export function catalogEntry(config = {}) {
+  if (config.catalog) return MODEL_CATALOG[config.catalog] ?? null;
+  if (config.file) {
+    return Object.values(MODEL_CATALOG).find((m) => m.file === config.file) ?? null;
+  }
+  return MODEL_CATALOG[DEFAULT_MODEL_ID];
+}
+
+/** Kept for callers that just want the default model's file and URL. */
+export const DEFAULT_MODEL = MODEL_CATALOG[DEFAULT_MODEL_ID];
 
 export function modelsDirectory() {
   return process.env.AIDA_MODELS_DIR || join(REPOSITORY_ROOT, 'models');

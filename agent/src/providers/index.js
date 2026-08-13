@@ -28,7 +28,13 @@ export function createRegistry(config) {
     }
     try {
       const apiKey = process.env[keyEnvVar(name, entry.type)] ?? null;
-      providers.set(name, factory({ name, config: entry, apiKey }));
+      const provider = factory({ name, config: entry, apiKey });
+      // Any provider may describe itself in config — context window, release
+      // date, what it is good at. The local adapter fills this from the
+      // catalog; an API provider has no such catalog, and guessing on its
+      // behalf would put invented numbers in the UI.
+      if (!provider.meta && entry.meta) provider.meta = entry.meta;
+      providers.set(name, provider);
     } catch (err) {
       broken.set(name, { code: err.code ?? 'invalid_config', detail: err.message });
     }
@@ -69,6 +75,12 @@ export function createRegistry(config) {
           model: p.model,
           ok: true,
           isDefault: p.name === defaultName,
+          // What the model is and what it claims to be for: context window,
+          // publication date, strength tags. Populated from the catalog for a
+          // known local model, and from `meta` on the config entry for
+          // anything else — this is never invented for a provider that did not
+          // state it.
+          ...(p.meta ? { meta: p.meta } : {}),
           // A local provider is configured long before it is usable — the
           // weights are a separate, large, downloadable thing. The file it
           // wants travels with it so the route can report whether it is there.

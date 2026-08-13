@@ -738,29 +738,60 @@ For anything else, `config.json`:
 
 `type: "local"` loads a GGUF with
 [node-llama-cpp](https://github.com/withcatai/node-llama-cpp) in the agent
-process. No key, no network, no second service to start — and nothing to
-configure, because it defaults to LiquidAI's `LFM2.5-230M-Q6_K`.
+process. No key, no network, no second service to start.
 
-**With no key and no `providers` block at all, this is what you get**, so Chat
-has something to be on a first run rather than an empty picker.
+Three models are catalogued. **With no key and no `providers` block, all three
+are offered**, so Chat has something to be on a first run rather than an empty
+picker:
+
+| `catalog` | Params | Context | Quant | Published | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `lfm2.5-230m` | 230M | 128k | Q6_K | 2026-06-11 | 182MB. Fastest, and the weakest — it will tell you a GGUF is a video format |
+| `minicpm5-1b` | 1.08B | 131k | Q4_K_M | 2026-05-24 | 656MB. Thinks briefly, then answers. The most useful of the three here |
+| `qwen3.5-0.8b` | 0.8B | 262k | Q6_K | 2026-03-01 | 609MB. Reasons at length; see the warning below |
+
+Every number above was read from the source, not recalled: sizes from a `HEAD`
+against the download URL, dates from the Hugging Face API, context windows from
+the model card or the GGUF header. `strengths` shown in the panel are the model
+card's own claims and are labelled as such — nothing here is a benchmark run by
+AIDA.
+
+Pick one with `{ "type": "local", "catalog": "minicpm5-1b" }`, or point `file`
+at your own `.gguf`. Only one model is ever resident: loading a second evicts
+the first, because three sets of weights is ~1.5GB for a conversation you can
+only have one of.
+
+**Reasoning models stream their thinking.** MiniCPM5 and Qwen3.5 both think
+before answering, and node-llama-cpp reports those as *segments* rather than
+text — so an adapter reading only plain text sees an empty reply. Thoughts are
+emitted as `thinking` events, which the panel already renders in a collapsible
+block. Qwen3.5 in particular can spend a large budget reasoning: asked to say
+one word it was still thinking after 2,000 tokens and answered with nothing.
+Its `maxTokens` default is raised to 4,096 for that reason, and it is still the
+least predictable of the three.
 
 The weights are a separate thing from the configuration. `models/` is
-gitignored and starts empty; the Chat tab shows the model as *Not downloaded*
+gitignored and starts empty; the Chat tab shows a model as *Not downloaded*
 with its size and a **Download** button, and `GET /providers` reports the same
 state as `weights`. The transfer belongs to the agent rather than to the request
-that started it, so closing the side panel does not cancel 182MB. It writes to
-`<name>.part` and renames only on success — a truncated file left under the real
-name looks ready and then fails deep inside the GGUF parser.
+that started it, so closing the side panel does not cancel hundreds of
+megabytes. It writes to `<name>.part` and renames only on success — a truncated
+file left under the real name looks ready and then fails deep inside the GGUF
+parser.
 
 Measured on this machine: Vulkan picked up automatically, ~4s from cold to first
 token, and **0.06s** on the next turn, because the model is loaded once and
 held. Set `contextSize`, `maxTokens` or `temperature` on the entry to override
-the defaults, or `file` to point at a different `.gguf`.
+the defaults.
 
-Two limits worth knowing. It is a **230M** model: fast, and weak — it will
-cheerfully tell you a GGUF is a multimedia format. And `supportsTools` is false,
-so `/chat` never offers it the shell tool — a model this size handed tool
-definitions describes commands in prose instead of calling them.
+`supportsTools` is false for every local model, so `/chat` never offers them the
+shell tool — a model this size handed tool definitions describes commands in
+prose instead of calling them.
+
+> **A GPU device loss poisons the process.** Seen once with Qwen3.5 on Vulkan:
+> after `ErrorDeviceLost`, every later turn failed instantly with "Eval has
+> failed" until the agent was restarted. A failed generation now disposes the
+> model so the next turn reloads it, which recovers without a restart.
 
 `openai-compat` speaks the common `/v1/chat/completions` SSE shape, so one adapter covers self-hosted gateways, local runtimes, internal proxies, and any vendor shipping a compatible endpoint — **DeepSeek and Gemini both work through it with no new code**:
 

@@ -569,10 +569,66 @@ async function loadProviders() {
     label.append(chk, span);
     listEl.append(label);
 
+    // What the model is, before you commit to downloading several hundred
+    // megabytes of it.
+    if (item.meta) listEl.append(metaRow(item.meta));
     // A local provider is configured long before it can answer, so it carries
     // its own state: the weights are a separate, large, downloadable thing.
     if (item.weights) listEl.append(weightsRow(name, item.weights));
   }
+}
+
+/** 262144 → "262k". Exact token counts are noise at this size. */
+function tokens(n) {
+  if (!n) return null;
+  return n >= 1000 ? `${Math.round(n / 1000)}k ctx` : `${n} ctx`;
+}
+
+/**
+ * A provider's facts: size, context window, quantisation, publication date,
+ * and what its card claims it is good at.
+ *
+ * The strength tags are the model's own claims, not measurements taken here,
+ * and the title says so — a tag that reads as a benchmark result would be a
+ * small lie told in a confident font.
+ */
+function metaRow(meta) {
+  const row = document.createElement('div');
+  row.className = 'meta-row';
+
+  const facts = [
+    meta.params,
+    tokens(meta.contextTokens),
+    meta.quant,
+    meta.released,
+  ].filter(Boolean);
+
+  if (facts.length) {
+    const line = document.createElement('span');
+    line.className = 'meta-facts';
+    line.textContent = facts.join(' · ');
+    if (meta.released) {
+      line.title = `Published ${meta.released}${meta.repo ? ` — ${meta.repo}` : ''}`;
+    }
+    row.append(line);
+  }
+
+  for (const tag of meta.strengths ?? []) {
+    const chip = document.createElement('span');
+    chip.className = 'meta-tag';
+    chip.textContent = tag;
+    chip.title = 'Claimed by the model card, not measured here';
+    row.append(chip);
+  }
+
+  if (meta.note) {
+    const note = document.createElement('span');
+    note.className = 'meta-note';
+    note.textContent = meta.note;
+    row.append(note);
+  }
+
+  return row;
 }
 
 const MB = (bytes) => `${(bytes / 1_048_576).toFixed(0)}MB`;

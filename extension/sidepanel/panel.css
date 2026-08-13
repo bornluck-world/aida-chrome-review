@@ -524,6 +524,28 @@ body.panel {
 .provider-inline[open] > summary { border-bottom: 1px solid var(--line); }
 .provider-inline .popover-body { padding: 8px 10px; }
 
+/* A provider's facts and claimed strengths, indented under its own row so the
+   list still reads as a list of providers rather than of paragraphs. */
+.meta-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding: 0 2px 4px 24px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.meta-facts { font-family: var(--mono); }
+.meta-tag {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 7px;
+  /* Deliberately not coloured like a status: these are the model card's own
+     claims, and a green pill would read as something AIDA had verified. */
+  color: var(--muted);
+}
+.meta-note { flex-basis: 100%; line-height: 1.4; }
+
 /* The local model's weights, under the provider they belong to. Indented to
    the radio's text so it reads as that provider's detail rather than as
    another entry in the list. */
