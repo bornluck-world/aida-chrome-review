@@ -985,6 +985,28 @@ body.panel {
   font-variant-ligatures: none;
 }
 .flow-purpose { margin-top: 7px; color: var(--muted); font-size: 10.5px; }
+
+/* The model's plan. `list-style` and the padding are set explicitly because the
+   reset strips both, so a bare <ul> renders as unmarked, unindented lines that
+   read as prose rather than as a list. */
+.flow-todo {
+  margin: 7px 0 0;
+  padding-left: 16px;
+  list-style: disc outside;
+  color: var(--fg);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+.flow-todo[hidden] { display: none; }
+.flow-todo li { overflow-wrap: anywhere; }
+.flow-todo li::marker { color: var(--muted); }
+/* Struck through *and* muted. The line alone is easy to miss at 10.5px, and on
+   a long plan the point is to see what is left at a glance rather than to read
+   every finished step again. */
+.flow-todo li.is-done {
+  color: var(--muted);
+  text-decoration: line-through;
+}
 .flow-script-path {
   margin-top: 7px;
   color: var(--muted);

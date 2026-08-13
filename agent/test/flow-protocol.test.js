@@ -14,6 +14,9 @@ test('aida_call accepts one strict JSON payload', () => {
       id: 'disk-1',
       command: 'Get-PSDrive C',
       purpose: 'Check free space',
+      // Absent is the normal case for a one-off command, and reports as null
+      // rather than being missing so callers have one shape to handle.
+      toDoList: null,
     },
   );
 });
@@ -32,9 +35,65 @@ test('ChatGPT rendered code-block text is parsed without literal backticks', () 
       id: 'rendered-1',
       command: 'Write-Output live',
       purpose: 'Live test',
+      toDoList: null,
     },
   );
   assert.equal(parseAidaCall('Discussion of an aida_call\n{"id":"x","command":"Get-Date"}'), null);
+});
+
+test('aida_call carries the model\'s plan when it sends one', () => {
+  const call = parseAidaCall([
+    '```aida_call',
+    '{"id":"plan-1","command":"Get-Date","toDoList":[',
+    '{"task":"  Read the config  ","isDone":true},',
+    '{"task":"Write the report","isDone":false}]}',
+    '```',
+  ].join('\n'));
+
+  assert.deepEqual(call.toDoList, [
+    // Trimmed like `purpose` is — leading space would indent one bullet and
+    // not its neighbours, which reads as a rendering bug.
+    { task: 'Read the config', isDone: true },
+    { task: 'Write the report', isDone: false },
+  ]);
+});
+
+test('a malformed plan is refused by name rather than half-rendered', () => {
+  // Every one of these would otherwise reach the panel. A missing `isDone` is
+  // the dangerous one: falsy reads as "not done", so a finished step would
+  // silently show as outstanding.
+  const bad = [
+    '{"id":"x","command":"Get-Date","toDoList":"read the config"}',
+    '{"id":"x","command":"Get-Date","toDoList":[{"task":"a"}]}',
+    '{"id":"x","command":"Get-Date","toDoList":[{"task":"a","isDone":"yes"}]}',
+    '{"id":"x","command":"Get-Date","toDoList":[{"task":"","isDone":false}]}',
+    '{"id":"x","command":"Get-Date","toDoList":[{"isDone":false}]}',
+    `{"id":"x","command":"Get-Date","toDoList":[{"task":"${'a'.repeat(501)}","isDone":false}]}`,
+  ];
+  for (const payload of bad) {
+    assert.throws(
+      () => parseAidaCall(`\`\`\`aida_call\n${payload}\n\`\`\``),
+      { code: 'invalid_todo_list' },
+      `should have been refused: ${payload.slice(0, 60)}`,
+    );
+  }
+});
+
+test('a plan longer than the cap is refused rather than rendered', () => {
+  const items = Array.from({ length: 101 }, (_, i) => `{"task":"step ${i}","isDone":false}`);
+  assert.throws(
+    () => parseAidaCall(`\`\`\`aida_call\n{"id":"x","command":"Get-Date","toDoList":[${items.join(',')}]}\n\`\`\``),
+    { code: 'invalid_todo_list' },
+  );
+});
+
+test('a part request carries no plan', () => {
+  // Same rule as `purpose`: a part request takes only id and part. Letting a
+  // plan ride along would let a paging call quietly rewrite the one on screen.
+  assert.throws(
+    () => parseAidaCall('```aida_call\n{"id":"x","part":2,"toDoList":[{"task":"a","isDone":false}]}\n```'),
+    { code: 'invalid_part_request' },
+  );
 });
 
 test('aida_call rejects extra authority and multiple calls', () => {
@@ -89,7 +148,10 @@ test('the setup prompt tells the model where its command actually runs', () => {
 
   // The protocol itself must survive the additions.
   assert.match(prompt, /```aida_call/);
-  assert.match(prompt, /only id, command, and purpose/);
+  assert.match(prompt, /only id, command, purpose, and toDoList/);
+  // The shape is shown, not just described — a model copies the example far
+  // more reliably than it follows a sentence about the example.
+  assert.match(prompt, /"toDoList":\[\{"task":/);
 });
 
 test('the setup prompt asks for one call per step on long work', () => {
@@ -278,7 +340,7 @@ test('a sentence after the block no longer poisons the payload', () => {
       '{"id":"tail-1","command":"Get-Date"}',
       'This will print the current date.',
     ].join('\n')),
-    { kind: 'command', id: 'tail-1', command: 'Get-Date', purpose: null },
+    { kind: 'command', id: 'tail-1', command: 'Get-Date', purpose: null, toDoList: null },
   );
 });
 
@@ -533,5 +595,6 @@ test('the unfenced form parses exactly as the fenced one does', () => {
     id: 'plain-1',
     command: 'Get-Date -Format o',
     purpose: 'prove a plain-text block survives the DOM',
+    toDoList: null,
   });
 });

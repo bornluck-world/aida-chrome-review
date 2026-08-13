@@ -1,6 +1,57 @@
 const CALL_FENCE = /```aida_call\s*\r?\n([\s\S]*?)\r?\n```/gi;
 const CALL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
-const ALLOWED_KEYS = new Set(['id', 'command', 'purpose', 'part']);
+const ALLOWED_KEYS = new Set(['id', 'command', 'purpose', 'part', 'toDoList']);
+
+/**
+ * Bounds on `toDoList`.
+ *
+ * Generous enough that no real plan hits them, tight enough that the panel
+ * cannot be handed a thousand-line list to render. A model that mistakes the
+ * field for somewhere to paste a document gets a refusal it can act on rather
+ * than a side panel it has quietly ruined.
+ */
+const TODO_MAX_ITEMS = 100;
+const TODO_MAX_TASK = 500;
+
+/**
+ * Validate the optional plan attached to a call.
+ *
+ * Optional throughout: absent is the normal case for a one-off command, and
+ * must never cost the model its call. Returns null when there is nothing to
+ * show, so callers can treat "no plan" as one value rather than three.
+ */
+function parseToDoList(value) {
+  if (value === undefined || value === null) return null;
+  if (!Array.isArray(value)) {
+    throw new FlowProtocolError('invalid_todo_list', 'toDoList must be an array of {"task","isDone"} objects.');
+  }
+  if (value.length > TODO_MAX_ITEMS) {
+    throw new FlowProtocolError(
+      'invalid_todo_list',
+      `toDoList may hold at most ${TODO_MAX_ITEMS} items; this one has ${value.length}.`,
+    );
+  }
+  return value.map((item, index) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new FlowProtocolError('invalid_todo_list', `toDoList[${index}] must be an object.`);
+    }
+    if (typeof item.task !== 'string' || !item.task.trim()) {
+      throw new FlowProtocolError('invalid_todo_list', `toDoList[${index}].task must be a non-empty string.`);
+    }
+    if (item.task.length > TODO_MAX_TASK) {
+      throw new FlowProtocolError(
+        'invalid_todo_list',
+        `toDoList[${index}].task must be at most ${TODO_MAX_TASK} characters.`,
+      );
+    }
+    // Strict. A missing or string "false" would render as done and quietly
+    // misreport progress, which is worse than refusing the call.
+    if (typeof item.isDone !== 'boolean') {
+      throw new FlowProtocolError('invalid_todo_list', `toDoList[${index}].isDone must be true or false.`);
+    }
+    return { task: item.task.trim(), isDone: item.isDone };
+  });
+}
 
 export class FlowProtocolError extends Error {
   constructor(code, message) {
@@ -196,7 +247,7 @@ export function parseAidaCall(text) {
         'A part request sends part of an earlier result and must not carry a command. Emit them as separate calls.',
       );
     }
-    if (payload.purpose !== undefined) {
+    if (payload.purpose !== undefined || payload.toDoList !== undefined) {
       throw new FlowProtocolError(
         'invalid_part_request',
         'A part request takes only id and part.',
@@ -224,6 +275,7 @@ export function parseAidaCall(text) {
     id: payload.id,
     command: payload.command,
     purpose: payload.purpose?.trim() || null,
+    toDoList: parseToDoList(payload.toDoList),
   };
 }
 
@@ -443,9 +495,9 @@ export function flowSetupPrompt({ scriptDirectory, commandTimeoutMs = 300_000, s
       ? `When local PowerShell is required, respond with exactly this shape — ${form.how}`
       : 'When local PowerShell is required, respond with exactly one fenced block in this form:',
     ...open,
-    '{"id":"unique-call-id","command":"Write-Output hello","purpose":"Why this command is needed"}',
+    '{"id":"unique-call-id","command":"Write-Output hello","purpose":"Why this command is needed","toDoList":[{"task":"What this step does","isDone":false}]}',
     ...close,
-    'Use a new id for every call. The payload must be strict JSON and may contain only id, command, and purpose.',
+    'Use a new id for every call. The payload must be strict JSON and may contain only id, command, purpose, and toDoList.',
     'Send the block as a message containing nothing else. A block that is not at the start of your message is not run — put any explanation in a separate message before it.',
     'Do not claim the command ran. Wait for the AIDA_RESULT message, then continue the task.',
     'If PowerShell is not needed, answer normally and do not emit an aida_call block.',
@@ -463,7 +515,8 @@ export function flowSetupPrompt({ scriptDirectory, commandTimeoutMs = 300_000, s
     '- Do not write a single script that performs the whole task from start to finish.',
     '- Prefer steps that finish in about a minute. One long script that fails loses all of its work and returns a single wall of output; a failed step loses only that step, and its output tells you what to change.',
     `- A command is stopped after ${limit} seconds and comes back as "error":"timeout" with only the output it managed to produce. That is a ceiling, not a target: a step that needs most of it is a step to split. Re-sending the same command after a timeout just spends another ${limit} seconds.`,
-    '- State the remaining steps in your prose, so the plan stays visible while it runs.',
+    '- Carry the plan in toDoList so it stays visible while the run works through it. Send every step, not just the current one, and send the whole list again on each call with isDone updated -- the list you send replaces the one before it. Omit toDoList entirely for a one-off command that is not part of a plan.',
+    '- toDoList is optional and nothing is refused for lacking it, but on multi-step work it is the only place the plan is readable outside this conversation.',
     '',
     'A constraint from the user describes the artifact they asked for, not the script that builds it.',
     '- "100 buttons, no for loop" is a rule about the HTML: the page must contain 100 literal buttons and no loop. The PowerShell that writes that page may loop, and should.',

@@ -786,6 +786,37 @@ test('a part request for a chain that is gone is answered, not ignored', async (
   flow.stop(run.id);
 });
 
+test('the plan survives a call that does not carry one', async () => {
+  // A one-off command in the middle of a plan is legitimate, and the setup
+  // prompt allows it. Reading the plan off `lastCall` would blank the panel
+  // every time that happened, so the run holds it instead — an omitted list
+  // means "no change", not "the plan is over".
+  const { flow, jobs, transport } = partsFlow({ output: 'ok' });
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+
+  const withPlan = [
+    '```aida_call',
+    '{"id":"plan-1","command":"Get-Date","purpose":"p","toDoList":['
+      + '{"task":"first","isDone":true},{"task":"second","isDone":false}]}',
+    '```',
+  ].join('\n');
+  transport.polls.push(pollWith(withPlan), pollWith(withPlan));
+  await waitFor(() => run.state === FLOW_STATE.RUNNING);
+  jobs.finish();
+  await waitFor(() => flow.snapshot(run).toDoList?.length === 2);
+
+  // The next call carries no toDoList at all.
+  transport.polls.push(pollWith(callBlock('bare-1')), pollWith(callBlock('bare-1')));
+  await waitFor(() => run.lastCall?.id === 'bare-1');
+
+  assert.deepEqual(flow.snapshot(run).toDoList, [
+    { task: 'first', isDone: true },
+    { task: 'second', isDone: false },
+  ], 'the plan is still on screen after a call that omitted it');
+  assert.equal(run.lastCall.toDoList, null, 'and the call itself carried none');
+  flow.stop(run.id);
+});
+
 test('a new command drops the parts of the previous result', async () => {
   const transport = refusingTransport(2_000);
   const { flow, jobs } = partsFlow({ output: 'T'.repeat(3_500), transport, maxChars: 1_000 });

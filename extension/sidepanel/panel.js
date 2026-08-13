@@ -1307,6 +1307,34 @@ function shortDuration(ms) {
   return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}`;
 }
 
+/**
+ * The model's plan, ticked items struck through.
+ *
+ * Built with `createElement` and `textContent`, never `innerHTML`: every one of
+ * these strings was written by a model on a chat site and arrived over the
+ * bridge, so it is untrusted text in a page that holds the pairing token. The
+ * same rule the peer-output path follows (see `pageSubmit` in
+ * `lib/sites/index.js`).
+ */
+function renderFlowToDo(items) {
+  const list = el('flowTodo');
+  if (!list) return;
+
+  if (!items?.length) {
+    list.hidden = true;
+    list.replaceChildren();
+    return;
+  }
+
+  list.replaceChildren(...items.map((item) => {
+    const li = document.createElement('li');
+    li.textContent = item.task;
+    li.classList.toggle('is-done', Boolean(item.isDone));
+    return li;
+  }));
+  list.hidden = false;
+}
+
 function renderFlow(run) {
   currentFlowRun = run;
   flowRunId = run?.id ?? null;
@@ -1414,6 +1442,7 @@ function renderFlow(run) {
   const purpose = el('flowPurpose');
   purpose.hidden = !call?.purpose;
   purpose.textContent = call?.purpose ?? '';
+  renderFlowToDo(run?.toDoList);
   const currentScript = el('flowCurrentScript');
   currentScript.hidden = !run?.currentScriptPath;
   currentScript.textContent = run?.currentScriptPath

@@ -298,6 +298,19 @@
           <option value="allowlist">Allowlist</option>
           <option value="auto" selected>Auto</option>
         </select>
+        <!--
+          Directly under the control it is about. It was at the foot of the
+          fold, four settings away, where it read as a banner about the card
+          rather than about this one dropdown.
+
+          Inside the fold is still fine: a warning that can be collapsed out of
+          sight would normally be no warning at all, so the summary carries the
+          state instead — `#flowPolicySummary` is tinted red while the mode is
+          auto, and that line shows whether the card is open or shut.
+        -->
+        <div class="flow-auto-warning" id="flowAutoWarning" hidden>
+          AUTO — ChatGPT commands run without approval
+        </div>
         <label for="flowVisiblePowerShell">PowerShell window</label>
         <!--
           The checkbox sits directly beside its own word. It used to carry the
@@ -348,16 +361,6 @@
         <div class="flow-script-directory" id="flowScriptDirectory">
           Scripts: ./aida-temp-script
         </div>
-        <!--
-          Inside the fold with the setting it belongs to. A warning that can be
-          collapsed out of sight would normally be no warning at all, so the
-          summary carries the state instead: `#flowPolicySummary` is tinted red
-          while the mode is auto, and that line is visible whether the card is
-          open or shut.
-        -->
-        <div class="flow-auto-warning" id="flowAutoWarning" hidden>
-          AUTO — ChatGPT commands run without approval
-        </div>
         </div>
       </details>
 
@@ -368,6 +371,13 @@
         <button type="button" class="secondary" id="flowStop" disabled>Stop</button>
       </div>
 
+      <!--
+        Under the controls, and outside the Settings fold on purpose: this is
+        not static help. `renderFlow` rewrites it every poll with the run's own
+        state — paused, pausing, failed, waiting on a PowerShell window — and
+        every Flow error lands here. Inside a card that collapses when a run
+        starts, all of that could be folded out of sight.
+      -->
       <div class="flow-note" id="flowNote">
         Open a signed-in ChatGPT conversation with a conversation ID, make it
         the active tab, then Start. Pause lets a running command finish but
@@ -397,6 +407,13 @@
           <div class="flow-card-body">
             <pre id="flowCommand">(no request yet)</pre>
             <div class="flow-purpose" id="flowPurpose" hidden></div>
+            <!--
+              The model's plan, when it sends one. A real <ul> rather than
+              styled divs: it is a list, and screen readers should be told how
+              many items are in it. Filled from `run.toDoList`, which outlives
+              a call that omits it.
+            -->
+            <ul class="flow-todo" id="flowTodo" hidden></ul>
             <div class="flow-script-path" id="flowCurrentScript" hidden></div>
             <div class="flow-approval" id="flowApproval" hidden>
               <button type="button" id="flowApprove">Run</button>

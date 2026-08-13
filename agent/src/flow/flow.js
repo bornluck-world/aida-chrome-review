@@ -207,6 +207,9 @@ export function createFlow({ transport, jobs, config }) {
       // card used to blank at exactly the moment its result arrived, which is
       // when you most want to read the two together.
       lastCall: run.lastCall,
+      // The plan, carried separately from the call that last set it so it
+      // survives calls that omit it.
+      toDoList: run.toDoList,
       currentJobId: run.currentJobId,
       currentOutput: currentJob ? jobs.output(currentJob) : '',
       currentScriptPath: currentJob?.scriptPath ?? null,
@@ -552,6 +555,17 @@ export function createFlow({ transport, jobs, config }) {
       pendingParts: null,
       /** The most recent accepted call, kept after `currentCall` is cleared. */
       lastCall: null,
+      /**
+       * The model's plan, as last sent on a call: `[{ task, isDone }]`.
+       *
+       * Held on the run rather than read off `lastCall`, because a call may
+       * legitimately omit it — a one-off command in the middle of a plan — and
+       * reading it from the call would blank the plan on screen every time
+       * that happened. A list that is sent replaces this one wholesale, which
+       * is what the setup prompt asks for: a shorter list means the model
+       * dropped steps, not that they finished.
+       */
+      toDoList: null,
     };
     runs.set(run.id, run);
 
@@ -1053,6 +1067,9 @@ export function createFlow({ transport, jobs, config }) {
     run.pendingParts = null;
     run.currentCall = call;
     run.lastCall = call;
+    // Only when the call carried one. An omitted list means "no change", not
+    // "the plan is finished" — see the field's note on the run.
+    if (call.toDoList?.length) run.toDoList = call.toDoList;
     transition(run, FLOW_STATE.CALL_DETECTED);
     record(run, { type: 'call', callId: call.id, command: call.command, purpose: call.purpose });
     return runCurrentCall(run);
