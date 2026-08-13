@@ -30,10 +30,20 @@ function turn(role, text = '') {
   return { wrap, bubble };
 }
 
-/** Reasoning goes in a collapsed block so it never buries the answer. */
+/**
+ * Reasoning gets its own block: open while it is being written, folded once
+ * the answer starts.
+ *
+ * It used to be collapsed from the start, which was right when the only
+ * providers were fast API models. A local reasoning model changes that — Qwen
+ * and MiniCPM both think before they say anything, measured here at twenty
+ * seconds and hundreds of chunks before the first visible word. Collapsed, all
+ * of that reads as a hung request. Open, you can watch it work.
+ */
 function thinkingBlock(wrap) {
   const details = document.createElement('details');
   details.className = 'thinking';
+  details.open = true;
   const summary = document.createElement('summary');
   summary.textContent = 'Thinking…';
   const body = document.createElement('div');
@@ -187,6 +197,10 @@ function ask(text) {
     switch (event.type) {
       case 'text': {
         const t = target();
+        // The model has stopped reasoning and started answering, so fold the
+        // reasoning away — it stays one click from view, and the answer is
+        // what the person is waiting for.
+        if (think?.details.open) think.details.open = false;
         answer += event.text;
         t.bubble.textContent = answer;
         scroll();
@@ -194,6 +208,9 @@ function ask(text) {
       }
 
       case 'thinking':
+        // Open while it is being written. A local reasoning model can think
+        // for twenty seconds before its first visible word, and a collapsed
+        // block during that time is indistinguishable from a hung request.
         think ??= thinkingBlock(target().wrap);
         think.body.textContent += event.text;
         scroll();

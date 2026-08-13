@@ -184,6 +184,30 @@ test('a catalogued provider reports its metadata to the panel', async () => {
   });
 });
 
+test('the NPU detector does not match the word "Input"', async () => {
+  // It did. `\/NPU\/i` matches "I-npu-t", so every machine with a USB input
+  // device reported an NPU — three of them, on the box this was written on.
+  const { NPU_PATTERN } = await import('../src/providers/accelerators.js');
+
+  for (const name of ['USB Input Device', 'HID-compliant mouse', 'Input Controller']) {
+    assert.equal(NPU_PATTERN.test(name), false, `${name} is not an NPU`);
+  }
+  for (const name of ['Intel(R) AI Boost', 'Qualcomm Hexagon NPU', 'Apple Neural Engine', 'NPU Device']) {
+    assert.equal(NPU_PATTERN.test(name), true, `${name} is an NPU`);
+  }
+});
+
+test('an NPU is reported as present but never as usable', async () => {
+  // llama.cpp's own type is `metal | cuda | vulkan | false` — there is no NPU
+  // backend to select. Reporting one as usable would promise acceleration no
+  // code path here can deliver.
+  const { acceleratorsNow, accelerators } = await import('../src/providers/accelerators.js');
+  const info = await accelerators();
+  assert.equal(info.npu.usable, false);
+  if (info.npu.present) assert.match(info.npu.why, /no NPU backend/i);
+  assert.equal(acceleratorsNow(), info, 'the probe is cached, not repeated');
+});
+
 test('metadata is never invented for a provider that did not state it', async () => {
   // An API provider has no catalog. Filling in a context window or a release
   // date on its behalf would put a made-up number in the UI, which is worse

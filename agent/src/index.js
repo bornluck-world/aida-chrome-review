@@ -1,5 +1,6 @@
 import { loadConfig } from './config.js';
 import { createApp, createContext, VERSION } from './server.js';
+import { reportAccelerators } from './providers/accelerators.js';
 import { log } from './logger.js';
 
 function banner(ctx) {
@@ -44,6 +45,17 @@ function main() {
   const server = app.listen(config.port, config.host, () => {
     banner(ctx);
     log.info('listening', { host: config.host, port: config.port });
+
+    // After the banner and not awaited: enumerating compute devices costs
+    // about half a second, and nothing should wait on it to start pairing or
+    // to run a Flow turn. The line arrives a moment later, under the banner.
+    reportAccelerators()
+      .then((info) => log.info('accelerators', {
+        selected: info.selected,
+        backends: info.backends,
+        npu: info.npu.present ? info.npu.name : null,
+      }))
+      .catch(() => {});
   });
 
   server.on('error', (err) => {

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { acceleratorsNow } from '../providers/accelerators.js';
 
 /**
  * Unauthenticated by design (§5) — it's the "is the agent up" probe the
@@ -27,6 +28,11 @@ export function healthRoutes(ctx) {
       // The same browsers with their mode. A separate field so `browsers` keeps
       // the plain-array shape the panel and the launchers already read.
       browserDetails: ctx.bridge.instanceDetails(),
+      // What a local model would run on. Whatever the background probe has
+      // learned so far — `null` for the first second after startup rather than
+      // making an unauthenticated caller wait on a device enumeration. Says
+      // nothing sensitive: device names, not configuration.
+      accelerators: acceleratorsNow(),
     });
   });
 

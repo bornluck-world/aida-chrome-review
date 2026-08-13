@@ -53,10 +53,15 @@ test('the Flow cards fold instead of vanishing, and the poll leaves them folded'
   const render = panelJs.slice(panelJs.indexOf('function renderFlow('));
   assert.doesNotMatch(render.slice(0, render.indexOf('\nfunction ')), /\.open = /);
 
-  // Exactly one writer, reached from button clicks only. Start and Resume hand
-  // the settings to the run; Pause and Stop give them back. Between clicks the
-  // fold belongs to the user.
-  assert.equal((panelJs.match(/\.open = /g) ?? []).length, 1, 'one place writes `open`');
+  // Exactly one writer *for this card*, reached from button clicks only. Start
+  // and Resume hand the settings to the run; Pause and Stop give them back.
+  // Between clicks the fold belongs to the user.
+  //
+  // Scoped to `card.open`, which only `setPolicyOpen` uses. It used to count
+  // every `.open =` in the file, which quietly made this a test about the
+  // whole panel: the chat transcript's thinking block folds itself when the
+  // answer starts, and that tripped a Flow assertion it has nothing to do with.
+  assert.equal((panelJs.match(/\bcard\.open = /g) ?? []).length, 1, 'one place writes the policy card\'s `open`');
   assert.match(panelJs, /function setPolicyOpen\(/);
   assert.match(panelJs, /setPolicyOpen\(false\);\s+renderFlow\(run\)/, 'Start collapses');
   assert.match(panelJs, /setPolicyOpen\(action !== 'resume'\)/, 'Resume collapses, pause\/stop open');
