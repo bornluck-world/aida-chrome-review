@@ -22,6 +22,24 @@ export const SITES = {
     // Usable signed out, though the free quota runs out mid-session and then
     // stalls (PLAN traps). Signed out there is also no conversation id.
     login: 'optional',
+    /**
+     * Whether this site keeps generating when its tab is not the active one.
+     *
+     * Opt-in per site, and only after measuring, because the two proven sites
+     * disagree. Same harness, same decoy tab, one prompt each: ChatGPT
+     * completed its reply in 18s from a background tab; Gemini sat at
+     * `generating: true` with empty text for 120 seconds and never finished,
+     * then completed the moment its tab came forward.
+     *
+     * This is not Chrome throttling — the Gemini measurement was in a headless
+     * browser launched with `--disable-background-timer-throttling` and
+     * `--disable-renderer-backgrounding`. It is the site's own response to
+     * being backgrounded, which no launch flag reaches.
+     *
+     * Absent means "unproven", and unproven means AIDA keeps the tab in front.
+     * Getting this wrong costs a run that hangs forever with no error.
+     */
+    repliesInBackground: true,
     // Signed in, a conversation is /c/<uuid>. **Signed out there is no id at
     // all** — the URL stays on the root and every turn is a fresh context, so
     // resume is unavailable rather than broken. Verified live.

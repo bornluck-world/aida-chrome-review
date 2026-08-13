@@ -15,23 +15,39 @@ import { poll, submit } from '../../extension/lib/webchat.js';
 function chromeStub({
   tab = { id: 7, url: 'https://chatgpt.com/c/abc', windowId: 1, active: true },
   inject = async () => [{ result: { ok: true, before: { count: 0, text: '' } } }],
+  // The tab the user is actually on, when it is not the chat tab. Without a
+  // second tab in the window there is nothing to hand the foreground back to.
+  foreground = 99,
+  // What the launcher recorded about this browser (see cdp/set-instance.mjs).
+  headless = false,
 } = {}) {
   const focused = [];
   const activated = [];
   const state = { ...tab };
+  let front = state.active ? state.id : foreground;
 
   globalThis.chrome = {
     permissions: { contains: async () => true },
+    storage: { local: { get: async () => ({ headless }) } },
     tabs: {
       get: async (id) => {
         if (id !== state.id) throw new Error(`No tab with id ${id}`);
         return { ...state };
       },
-      query: async () => [{ ...state }],
+      query: async (q = {}) => {
+        // Answer the question actually asked. "Which tab is active in this
+        // window" is not "the chat tab", and conflating the two would make a
+        // broken restore look like a working one.
+        if (q.active && front !== state.id) {
+          return [{ id: front, windowId: state.windowId, active: true }];
+        }
+        return [{ ...state }];
+      },
       update: async (id, props) => {
         if (props.active) {
           activated.push(id);
-          state.active = true;
+          front = id;
+          state.active = id === state.id;
         }
         return { ...state };
       },
@@ -46,7 +62,7 @@ function chromeStub({
     scripting: { executeScript: inject },
   };
 
-  return { focused, activated, state };
+  return { focused, activated, state, get front() { return front; } };
 }
 
 test('a page that cannot be read is an error, not a quiet "no reply yet"', async () => {
@@ -158,6 +174,72 @@ test('a tab buried in its window is brought forward before typing', async () => 
 
   await submit({ site: 'chatgpt', tabId: 7, prompt: 'hi', focus: true });
 
-  assert.deepEqual(stub.activated, [7]);
+  assert.deepEqual(stub.activated, [7, 99], 'taken to type, then handed back');
   assert.deepEqual(stub.focused, [1]);
+});
+
+test('the tab the user was on is put back in front afterwards', async () => {
+  // Focus is needed for the instant of typing and nothing else — polling for
+  // the reply needs none. A run sends every few minutes for hours, and without
+  // this each send permanently keeps whatever tab the user had switched to.
+  const stub = chromeStub({
+    tab: { id: 7, url: 'https://chatgpt.com/c/abc', windowId: 1, active: false },
+    foreground: 42,
+  });
+
+  await submit({ site: 'chatgpt', tabId: 7, prompt: 'hi', focus: true });
+
+  assert.deepEqual(stub.activated, [7, 42]);
+  assert.equal(stub.front, 42, 'the user is left looking at what they were looking at');
+});
+
+test('a site that stalls in the background keeps the foreground', async () => {
+  // The measurement this whole flag exists for. Same harness, one prompt each:
+  // ChatGPT finished its reply in 18s from a background tab; Gemini sat at
+  // `generating` with empty text for 120s and only finished once its tab came
+  // forward. Handing the tab back on Gemini would hang every single turn —
+  // strictly worse than taking the tab in the first place.
+  const stub = chromeStub({
+    tab: { id: 7, url: 'https://gemini.google.com/app/abc', windowId: 1, active: false },
+    foreground: 42,
+  });
+
+  await submit({ site: 'gemini', tabId: 7, prompt: 'hi', focus: true });
+
+  assert.deepEqual(stub.activated, [7], 'taken, and deliberately kept');
+  assert.equal(stub.front, 7);
+});
+
+test('a headless browser has no foreground worth handing back', async () => {
+  // Nobody is looking at it, so the switch would be cost with no benefit.
+  const stub = chromeStub({
+    tab: { id: 7, url: 'https://chatgpt.com/c/abc', windowId: 1, active: false },
+    foreground: 42,
+    headless: true,
+  });
+
+  await submit({ site: 'chatgpt', tabId: 7, prompt: 'hi', focus: true });
+
+  assert.deepEqual(stub.activated, [7]);
+  assert.equal(stub.front, 7);
+});
+
+test('a submit that fails still hands the foreground back', async () => {
+  // It has already taken the tab by the time anything can go wrong, and
+  // keeping it *because* the send failed is the worst version of this.
+  const stub = chromeStub({
+    tab: { id: 7, url: 'https://chatgpt.com/c/abc', windowId: 1, active: false },
+    foreground: 42,
+    inject: async ({ func }) => {
+      if (func.name === 'pageProbe') return [{ result: { ok: true, generating: false } }];
+      if (func.name === 'pageSnapshot') return [{ result: { count: 0, text: '' } }];
+      return [{ result: { ok: false, error: 'send_rejected' } }];
+    },
+  });
+
+  await assert.rejects(
+    () => submit({ site: 'chatgpt', tabId: 7, prompt: 'x'.repeat(50), focus: true }),
+    (err) => err.code === 'send_rejected',
+  );
+  assert.equal(stub.front, 42);
 });

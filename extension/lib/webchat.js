@@ -10,6 +10,7 @@ import {
   conversationIdFrom,
   resumeUrl,
 } from './sites/index.js';
+import { getSettings } from './storage.js';
 
 /**
  * Web-chat driving, extension side (D4).
@@ -361,86 +362,127 @@ export async function submit({
   // showing. Chrome sitting behind other applications with the conversation on
   // top of its own window is left exactly where it is.
   const active = (await chrome.tabs.get(tab.id).catch(() => null))?.active ?? tab.active;
+  let restoreTabId = null;
   if (!active) {
+    // Note what the user was looking at before taking the foreground.
+    // Scoped to this window: `lastFocusedWindow` would name a tab in whichever
+    // window Chrome last focused, which is not necessarily the one being taken
+    // over.
+    const [previous] = await chrome.tabs
+      .query({ active: true, windowId: tab.windowId })
+      .catch(() => []);
+    restoreTabId = previous?.id ?? null;
     await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
     if (focus && tab.windowId !== undefined) {
       await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
     }
   }
 
-  const state = await run(tab.id, pageProbe, [site.selectors]);
-  if (state?.loggedOut) {
-    throw Object.assign(new Error(`${site.label} requires you to sign in before it can relay.`), {
-      code: 'login_required',
-    });
-  }
-  if (!state?.ok) {
-    // Loud, specific failure. A quietly-wrong selector otherwise becomes a
-    // relay that hangs forever instead of a broken adapter you can fix.
-    throw Object.assign(
-      new Error(`${site.label} page layout not recognised — the site adapter needs updating.`),
-      { code: 'site_layout_changed' },
-    );
-  }
-  if (state.generating) {
-    throw Object.assign(new Error(`${site.label} is still generating.`), { code: 'busy' });
-  }
-  if (await stillWriting(tab.id, site)) {
-    throw Object.assign(new Error(`${site.label} is still generating.`), { code: 'busy' });
-  }
+  /**
+   * Give the foreground back once the message is away.
+   *
+   * Only where the site is known to keep generating in a background tab, and
+   * only in a browser someone is looking at. Both halves are load-bearing:
+   *
+   * - **Per site**, because they differ. Measured with one prompt each and the
+   *   same decoy tab: ChatGPT finished its reply in 18s backgrounded, Gemini
+   *   sat at `generating` with empty text for 120s and only finished when its
+   *   tab came forward. Restoring on Gemini would hang every turn — strictly
+   *   worse than stealing the tab. Unproven sites keep the old behaviour.
+   * - **Headed only**, because there is nobody to take the foreground from in
+   *   a headless browser, so the switch would be cost without benefit.
+   *
+   * Never throws. Failing to hand a tab back must not turn a delivered message
+   * into a failed one, and the tab may legitimately have been closed.
+   */
+  const restore = async () => {
+    if (restoreTabId === null) return;
+    const id = restoreTabId;
+    restoreTabId = null;
+    if (!site.repliesInBackground) return;
+    const { headless } = await getSettings().catch(() => ({ headless: false }));
+    if (headless) return;
+    await chrome.tabs.update(id, { active: true }).catch(() => {});
+  };
 
-  // Attach before typing, so the two are one operation. Doing it afterwards
-  // would leave a window where the message is composed and the file is not
-  // there yet, and the site's own send-enabled state is exactly what pageAttach
-  // waits on — it has to settle before pageSubmit starts racing the same
-  // control.
-  //
-  // A failure here is coded and thrown rather than swallowed: the caller sends
-  // the output as text instead, and it can only make that choice if it is told.
-  if (attachment) {
-    const attached = await run(tab.id, pageAttach, [site.selectors, attachment]);
-    if (!attached?.ok) {
+  try {
+    const state = await run(tab.id, pageProbe, [site.selectors]);
+    if (state?.loggedOut) {
+      throw Object.assign(new Error(`${site.label} requires you to sign in before it can relay.`), {
+        code: 'login_required',
+      });
+    }
+    if (!state?.ok) {
+      // Loud, specific failure. A quietly-wrong selector otherwise becomes a
+      // relay that hangs forever instead of a broken adapter you can fix.
       throw Object.assign(
-        new Error(`${site.label} did not accept the attachment (${attached?.error ?? 'attach_failed'}).`),
-        { code: 'attach_failed', detail: attached?.error ?? null },
+        new Error(`${site.label} page layout not recognised — the site adapter needs updating.`),
+        { code: 'site_layout_changed' },
       );
     }
-  }
+    if (state.generating) {
+      throw Object.assign(new Error(`${site.label} is still generating.`), { code: 'busy' });
+    }
+    if (await stillWriting(tab.id, site)) {
+      throw Object.assign(new Error(`${site.label} is still generating.`), { code: 'busy' });
+    }
 
-  const result = await run(tab.id, pageSubmit, [site.selectors, prompt]);
-  if (result?.error === 'send_rejected') {
-    // The site kept the message in the composer instead of sending it, which is
-    // how these UIs refuse one that is too long. pageSubmit has already cleared
-    // it, so the caller is free to send something smaller.
-    throw Object.assign(
-      new Error(`${site.label} refused the message — most likely too long (${prompt.length} characters).`),
-      { code: 'send_rejected', chars: prompt.length },
-    );
+    // Attach before typing, so the two are one operation. Doing it afterwards
+    // would leave a window where the message is composed and the file is not
+    // there yet, and the site's own send-enabled state is exactly what
+    // pageAttach waits on — it has to settle before pageSubmit starts racing
+    // the same control.
+    //
+    // A failure here is coded and thrown rather than swallowed: the caller
+    // sends the output as text instead, and it can only make that choice if it
+    // is told.
+    if (attachment) {
+      const attached = await run(tab.id, pageAttach, [site.selectors, attachment]);
+      if (!attached?.ok) {
+        throw Object.assign(
+          new Error(`${site.label} did not accept the attachment (${attached?.error ?? 'attach_failed'}).`),
+          { code: 'attach_failed', detail: attached?.error ?? null },
+        );
+      }
+    }
+
+    const result = await run(tab.id, pageSubmit, [site.selectors, prompt]);
+    if (result?.error === 'send_rejected') {
+      // The site kept the message in the composer instead of sending it, which
+      // is how these UIs refuse one that is too long. pageSubmit has already
+      // cleared it, so the caller is free to send something smaller.
+      throw Object.assign(
+        new Error(`${site.label} refused the message — most likely too long (${prompt.length} characters).`),
+        { code: 'send_rejected', chars: prompt.length },
+      );
+    }
+    if (!result?.ok) {
+      throw Object.assign(new Error(result?.detail ?? result?.error ?? 'submit_failed'), {
+        code: result?.error ?? 'submit_failed',
+      });
+    }
+    if (result.warning) {
+      // pageSubmit reached its Enter fallback, which rich-text editors ignore —
+      // so the prompt was probably never sent. The CDP transport logs this; the
+      // extension path used to drop it silently, and the only symptom was a
+      // turn timeout five minutes later with nothing to explain it.
+      console.warn('[aida] webchat.submit', siteId, result.warning);
+    }
+    return {
+      site: siteId,
+      tabId: tab.id,
+      before: result.before,
+      // Carried back to the agent, not just console.warn'd here — a browser
+      // console nobody has open is not a diagnostic.
+      warning: result.warning ?? null,
+      // Read after the send: on a fresh chat the id does not exist until the
+      // first message navigates the SPA, so this is often still null here and
+      // gets picked up by the first poll instead.
+      conversationId: conversationIdFrom(siteId, (await chrome.tabs.get(tab.id))?.url),
+    };
+  } finally {
+    await restore();
   }
-  if (!result?.ok) {
-    throw Object.assign(new Error(result?.detail ?? result?.error ?? 'submit_failed'), {
-      code: result?.error ?? 'submit_failed',
-    });
-  }
-  if (result.warning) {
-    // pageSubmit reached its Enter fallback, which rich-text editors ignore —
-    // so the prompt was probably never sent. The CDP transport logs this; the
-    // extension path used to drop it silently, and the only symptom was a turn
-    // timeout five minutes later with nothing to explain it.
-    console.warn('[aida] webchat.submit', siteId, result.warning);
-  }
-  return {
-    site: siteId,
-    tabId: tab.id,
-    before: result.before,
-    // Carried back to the agent, not just console.warn'd here — a browser
-    // console nobody has open is not a diagnostic.
-    warning: result.warning ?? null,
-    // Read after the send: on a fresh chat the id does not exist until the
-    // first message navigates the SPA, so this is often still null here and
-    // gets picked up by the first poll instead.
-    conversationId: conversationIdFrom(siteId, (await chrome.tabs.get(tab.id))?.url),
-  };
 }
 
 export async function poll({ site: siteId, before = 0, tabId = null }) {

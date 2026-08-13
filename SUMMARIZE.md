@@ -51,6 +51,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D60](#d60) | The long part chains were self-inflicted; the composer was never the limit | 2026-08-12 |
 | [D61](#d61) | A first run should not begin by changing a machine's security settings | 2026-08-13 |
 | [D62](#d62) | A browser can run headless, and the thing that nearly stopped it was one word | 2026-08-13 |
+| [D63](#d63) | The tab is borrowed for the send and handed straight back — where the site allows it | 2026-08-14 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -1869,3 +1870,52 @@ session to the `about:blank` context a freshly created target starts in, so
 every later attempt interrogates a document the target has already left, and the
 loop times out having never seen the APIs arrive. Wait for the target's URL to
 be an extension URL, and re-attach per attempt.
+
+---
+
+## D63
+### The tab is borrowed for the send and handed straight back — where the site allows it
+
+**Chosen:** after typing, `webchat.submit` returns the foreground to whatever
+tab the user was on. Gated on a per-site `repliesInBackground` flag, and only in
+a browser with a window.
+
+**The problem.** Typing genuinely needs focus — a background tab cannot take
+it, the composer stays empty, and the turn dies on a timeout ([D-traps](PLAN.md)).
+So AIDA activates the conversation before every send. It then *kept* it, which
+on a run making a call every few minutes for hours means every tab the user
+switches to is silently discarded.
+
+**Why it cannot simply always hand the tab back.** The two proven sites disagree
+about working in the background, and the difference is total. Same harness, same
+decoy tab, one prompt each, tab switching driven through `chrome.tabs` because
+`Target.activateTarget` proved unreliable here:
+
+| | Reply from a background tab |
+| --- | --- |
+| ChatGPT | complete in **18s** |
+| Gemini | `generating: true` with empty text for **120s**, never finished — and finished the moment its tab came forward |
+
+So handing the tab back on Gemini would hang every turn: strictly worse than
+taking the tab. The flag is opt-in per site and absent means "unproven", which
+keeps the old behaviour. Getting it wrong costs a run that waits forever with no
+error, which is why it is measured rather than assumed.
+
+**This is not Chrome throttling.** The Gemini measurement was in a headless
+browser launched with `--disable-background-timer-throttling` and
+`--disable-renderer-backgrounding`. It is the site's own reaction to being
+backgrounded, and no launch flag reaches it.
+
+**Headless is excluded** because there is nobody to take the foreground from, so
+the switch would be cost with no benefit.
+
+**Live result**, ChatGPT with a decoy tab in front: three commands and `DONE` in
+one minute, with the active tab sampled every six seconds — `example.com` in 19
+of 20 samples, and the single ChatGPT sample catching the borrow mid-send.
+
+**Two measurement traps met on the way**, both of which produced confident
+nonsense. `document.visibilityState` read over CDP contradicted itself here —
+the active tab reporting `hidden` while two inactive ones reported `visible` —
+so the tab state was measured by behaviour instead. And `Target.activateTarget`
+does not reliably change which tab a window shows; `chrome.tabs.update` does,
+because it is what Chrome itself uses.
