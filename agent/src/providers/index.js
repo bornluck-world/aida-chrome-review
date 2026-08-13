@@ -1,10 +1,12 @@
 import { createAnthropicProvider } from './anthropic.js';
 import { createOpenAICompatProvider } from './openai-compat.js';
+import { createLocalProvider } from './local.js';
 import { ProviderError, keyEnvVar } from './base.js';
 
 const FACTORIES = {
   anthropic: createAnthropicProvider,
   'openai-compat': createOpenAICompatProvider,
+  local: createLocalProvider,
 };
 
 /**
@@ -54,6 +56,10 @@ export function createRegistry(config) {
       }
       return provider;
     },
+    /** Every configured provider object, for callers that need more than `list()`. */
+    all() {
+      return [...providers.values()];
+    },
     /** Safe to send to a client: names, types, models — never key material. */
     list() {
       return [
@@ -63,6 +69,12 @@ export function createRegistry(config) {
           model: p.model,
           ok: true,
           isDefault: p.name === defaultName,
+          // A local provider is configured long before it is usable — the
+          // weights are a separate, large, downloadable thing. The file it
+          // wants travels with it so the route can report whether it is there.
+          ...(p.type === 'local'
+            ? { modelFile: p.modelFile, expectedBytes: p.expectedBytes }
+            : {}),
         })),
         ...[...broken.entries()].map(([name, why]) => ({
           name,

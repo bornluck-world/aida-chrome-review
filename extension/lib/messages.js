@@ -12,6 +12,9 @@ export const MSG = {
   WHOAMI: 'aida/whoami',
   PROVIDERS: 'aida/providers',
   TEST_PROVIDER: 'aida/testProvider',
+  // Local model weights. Starts the transfer; progress is read back through
+  // PROVIDERS, since the agent owns the download and outlives the panel.
+  DOWNLOAD_MODEL: 'aida/downloadModel',
   EXEC_DECISION: 'aida/execDecision',
   EXEC_KILL: 'aida/execKill',
   PAGE_CONTEXT: 'aida/pageContext',

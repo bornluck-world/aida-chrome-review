@@ -328,7 +328,18 @@ body.panel {
   font-size: 12px;
   cursor: pointer;
 }
-.popover-item input[type="checkbox"] { cursor: pointer; }
+.popover-item input[type="checkbox"],
+.popover-item input[type="radio"] { cursor: pointer; }
+/* Same trap the Flow toggles hit: the base stylesheet stretches every `input`
+   to 100%, so a 13px radio sat in a full-width box and its own label was
+   pushed to the far end of the row. Only the checkbox case had been fixed —
+   the provider list uses radios, and was invisible until Chat got a tab. */
+.popover-item input[type="checkbox"],
+.popover-item input[type="radio"] {
+  width: auto;
+  flex: 0 0 auto;
+  margin: 0;
+}
 .popover-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .popover-foot {
@@ -512,6 +523,22 @@ body.panel {
 }
 .provider-inline[open] > summary { border-bottom: 1px solid var(--line); }
 .provider-inline .popover-body { padding: 8px 10px; }
+
+/* The local model's weights, under the provider they belong to. Indented to
+   the radio's text so it reads as that provider's detail rather than as
+   another entry in the list. */
+.weights-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 0 2px 6px 24px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.weights-state { min-width: 0; overflow-wrap: anywhere; }
+.weights-error { color: var(--bad); overflow-wrap: anywhere; }
+.weights-row button { margin-left: auto; font-size: 10.5px; padding: 3px 8px; }
 
 .relay-head {
   display: flex;

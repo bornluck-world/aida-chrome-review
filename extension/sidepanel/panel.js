@@ -525,17 +525,21 @@ async function loadProviders() {
   }
 
   listEl.innerHTML = '';
+  // `/providers` returns an **array**. This read it as an object keyed by
+  // provider name, so `Object.keys` handed back array indices: every provider
+  // was listed as "0", and selecting one stored "0" as the chosen provider —
+  // a name the agent would reject. It went unseen because the Chat tab that
+  // shows this list had no button and could not be opened.
   const configured = res.data.providers;
-  const pKeys = Object.keys(configured);
-  defaultProvider = res.data.defaultProvider ?? defaultProvider;
+  defaultProvider = configured.find((p) => p.isDefault)?.name ?? defaultProvider;
 
-  if (pKeys.length === 0) {
+  if (configured.length === 0) {
     listEl.textContent = 'No providers configured.';
     return;
   }
 
-  for (const name of pKeys) {
-    const item = configured[name];
+  for (const item of configured) {
+    const name = item.name;
     const label = document.createElement('label');
     label.className = 'popover-item';
     const chk = document.createElement('input');
@@ -543,9 +547,14 @@ async function loadProviders() {
     chk.name = 'activeProvider';
     chk.value = name;
     chk.checked = name === (selectedProvider ?? defaultProvider);
+    // A provider the agent could not construct cannot answer a turn, so it is
+    // shown with its reason rather than offered as a choice.
+    chk.disabled = item.ok === false;
 
     const span = document.createElement('span');
-    span.textContent = `${name} (${item.model ?? item.type})`;
+    span.textContent = item.ok === false
+      ? `${name} — ${item.error ?? 'unavailable'}`
+      : `${name} (${item.model ?? item.type})`;
 
     chk.addEventListener('change', async () => {
       if (!chk.checked) return;
@@ -559,7 +568,91 @@ async function loadProviders() {
 
     label.append(chk, span);
     listEl.append(label);
+
+    // A local provider is configured long before it can answer, so it carries
+    // its own state: the weights are a separate, large, downloadable thing.
+    if (item.weights) listEl.append(weightsRow(name, item.weights));
   }
+}
+
+const MB = (bytes) => `${(bytes / 1_048_576).toFixed(0)}MB`;
+
+/**
+ * The local model's weights: present, arriving, or downloadable.
+ *
+ * Lives under its provider in the picker rather than in a card of its own —
+ * it is a property of that one provider, and a section elsewhere would be a
+ * setting a navigation away from the thing it changes.
+ */
+function weightsRow(name, weights) {
+  const row = document.createElement('div');
+  row.className = 'weights-row';
+
+  const state = document.createElement('span');
+  state.className = 'weights-state';
+  row.append(state);
+
+  if (weights.downloading) {
+    const percent = weights.total
+      ? Math.floor((weights.received / weights.total) * 100)
+      : 0;
+    state.textContent = `Downloading ${percent}% (${MB(weights.received)} of ${MB(weights.total)})`;
+    // Poll while it runs. The agent owns the transfer, so this is only a view
+    // of it — closing the panel does not stop anything.
+    scheduleWeightsPoll();
+    return row;
+  }
+
+  if (weights.complete) {
+    state.textContent = `Model ready · ${MB(weights.bytes)}`;
+    return row;
+  }
+
+  state.textContent = weights.present
+    ? `Incomplete file · ${MB(weights.bytes)} of ${MB(weights.expectedBytes ?? 0)}`
+    : `Not downloaded · ${MB(weights.expectedBytes ?? 0)}`;
+
+  if (weights.error) {
+    const failed = document.createElement('span');
+    failed.className = 'weights-error';
+    failed.textContent = `${weights.error.code}: ${weights.error.message}`;
+    row.append(failed);
+  }
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'secondary';
+  button.textContent = weights.present ? 'Re-download' : 'Download';
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    state.textContent = 'Starting…';
+    const res = await send(MSG.DOWNLOAD_MODEL, { name });
+    if (!res.ok) {
+      state.textContent = `Could not start: ${res.error}`;
+      button.disabled = false;
+      return;
+    }
+    scheduleWeightsPoll();
+  });
+  row.append(button);
+  return row;
+}
+
+/**
+ * Re-read the provider list while a download runs.
+ *
+ * One timer, cancelled and re-armed by each render, so switching tabs or
+ * re-rendering cannot leave two polls racing. It stops on its own: the next
+ * render only re-arms it while `downloading` is still true.
+ */
+let weightsPoll = null;
+
+function scheduleWeightsPoll() {
+  if (weightsPoll) clearTimeout(weightsPoll);
+  weightsPoll = setTimeout(() => {
+    weightsPoll = null;
+    if (activeView === 'chat') loadProviders();
+  }, 1_000);
 }
 
 /* ---------- connection state ---------- */
@@ -1774,6 +1867,7 @@ async function setView(view) {
     ['relayBtn', 'relay'],
     ['flowBtn', 'flow'],
     ['modelsBtn', 'models'],
+    ['chatBtn', 'chat'],
   ]) {
     const selected = name === view;
     el(id).classList.toggle('active', selected);
@@ -1809,6 +1903,7 @@ async function setView(view) {
 el('relayBtn')?.addEventListener('click', () => setView('relay'));
 el('flowBtn')?.addEventListener('click', () => setView('flow'));
 el('modelsBtn')?.addEventListener('click', () => setView('models'));
+el('chatBtn')?.addEventListener('click', () => setView('chat'));
 el('modelsRefresh')?.addEventListener('click', refreshRelaySites);
 
 el('relayRefresh')?.addEventListener('click', refreshRelaySites);

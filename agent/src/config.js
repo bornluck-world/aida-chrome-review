@@ -244,6 +244,15 @@ export function loadConfig({ home = aidaHome(), configFile = configPath() } = {}
     config.defaultProvider ??= 'anthropic';
   }
 
+  // The other zero-config path: no key anywhere. Offer the local model rather
+  // than nothing, so Chat has something to be. It costs nothing until used —
+  // the adapter loads lazily and reports itself unusable until its weights are
+  // downloaded, which is a state the Chat tab knows how to fix.
+  if (Object.keys(config.providers).length === 0) {
+    config.providers = { local: { type: 'local' } };
+    config.defaultProvider ??= 'local';
+  }
+
   return config;
 }
 

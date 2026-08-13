@@ -122,6 +122,17 @@ export async function providers() {
   return request('/providers');
 }
 
+/**
+ * Start fetching a local provider's weights.
+ *
+ * Returns as soon as the transfer starts. Progress is read by polling
+ * `providers()`, because the agent owns the download rather than the request —
+ * closing the side panel must not cancel 182MB of transfer.
+ */
+export async function downloadProviderModel(name) {
+  return request(`/providers/${encodeURIComponent(name)}/download`, { method: 'POST' });
+}
+
 export async function testProvider(name) {
   return request(`/providers/${encodeURIComponent(name)}/test`, { method: 'POST' });
 }

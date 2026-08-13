@@ -12,4 +12,7 @@ dist/
 .aida/
 aida-temp-script/
 cdp/profiles/
+# Local model weights. Hundreds of megabytes, downloaded on demand, and
+# reproducible from the URL in the provider config — nothing here is authored.
+models/
 cdp/.chrome-debug-profile/

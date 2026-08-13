@@ -728,10 +728,39 @@ For anything else, `config.json`:
   "defaultProvider": "anthropic",
   "providers": {
     "anthropic": { "type": "anthropic", "model": "claude-opus-5" },
-    "local": { "type": "openai-compat", "baseUrl": "http://127.0.0.1:11434/v1", "model": "llama3" }
+    "local": { "type": "local" },
+    "ollama": { "type": "openai-compat", "baseUrl": "http://127.0.0.1:11434/v1", "model": "llama3" }
   }
 }
 ```
+
+### `local` — a model inside the agent
+
+`type: "local"` loads a GGUF with
+[node-llama-cpp](https://github.com/withcatai/node-llama-cpp) in the agent
+process. No key, no network, no second service to start — and nothing to
+configure, because it defaults to LiquidAI's `LFM2.5-230M-Q6_K`.
+
+**With no key and no `providers` block at all, this is what you get**, so Chat
+has something to be on a first run rather than an empty picker.
+
+The weights are a separate thing from the configuration. `models/` is
+gitignored and starts empty; the Chat tab shows the model as *Not downloaded*
+with its size and a **Download** button, and `GET /providers` reports the same
+state as `weights`. The transfer belongs to the agent rather than to the request
+that started it, so closing the side panel does not cancel 182MB. It writes to
+`<name>.part` and renames only on success — a truncated file left under the real
+name looks ready and then fails deep inside the GGUF parser.
+
+Measured on this machine: Vulkan picked up automatically, ~4s from cold to first
+token, and **0.06s** on the next turn, because the model is loaded once and
+held. Set `contextSize`, `maxTokens` or `temperature` on the entry to override
+the defaults, or `file` to point at a different `.gguf`.
+
+Two limits worth knowing. It is a **230M** model: fast, and weak — it will
+cheerfully tell you a GGUF is a multimedia format. And `supportsTools` is false,
+so `/chat` never offers it the shell tool — a model this size handed tool
+definitions describes commands in prose instead of calling them.
 
 `openai-compat` speaks the common `/v1/chat/completions` SSE shape, so one adapter covers self-hosted gateways, local runtimes, internal proxies, and any vendor shipping a compatible endpoint — **DeepSeek and Gemini both work through it with no new code**:
 
@@ -915,6 +944,7 @@ agent/                    Node + Express — keys, shell, MCP (privileged)
 extension/                Chrome MV3 — UI and page context (unprivileged)
 cdp/                      launchers and live-verification scripts
 aida-temp-script/         every approved Flow command, as a .ps1 with its output
+models/                   local GGUF weights — gitignored, downloaded on demand
 start-aida-19222.bat      double-clickable start — the main browser
 start-aida-19223.bat      the same for a second browser (relay only)
 INSTRUCTION.md            first run, start to finish

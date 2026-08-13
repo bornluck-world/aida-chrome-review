@@ -79,6 +79,7 @@ const handlers = {
   [MSG.WHOAMI]: () => agent.whoami(),
   [MSG.PROVIDERS]: () => agent.providers(),
   [MSG.TEST_PROVIDER]: ({ name }) => agent.testProvider(name),
+  [MSG.DOWNLOAD_MODEL]: ({ name }) => agent.downloadProviderModel(name),
   [MSG.EXEC_DECISION]: ({ jobId, approved }) => agent.execDecision({ jobId, approved }),
   [MSG.EXEC_KILL]: ({ jobId }) => agent.execKill({ jobId }),
   [MSG.PAGE_CONTEXT]: async () => {

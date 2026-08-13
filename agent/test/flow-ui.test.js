@@ -9,9 +9,17 @@ const webchatJs = readFileSync(new URL('../../extension/lib/webchat.js', import.
 const uiCss = readFileSync(new URL('../../extension/ui.css', import.meta.url), 'utf8');
 const panelCss = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
 
-test('the side-panel Chat tab is replaced by Flow controls', () => {
+test('the side panel offers Flow and Chat side by side', () => {
+  // This used to assert Chat had been *replaced* by Flow. It had not been:
+  // `chatPanel`, the composer, the provider picker and `setView('chat')` all
+  // survived — only the tab button was removed, which left a complete feature
+  // with no door. Chat is a tab again, and now has a local provider behind it.
   assert.match(panelHtml, /id="flowBtn"[^>]*>Flow</);
-  assert.doesNotMatch(panelHtml, /id="chatBtn"/);
+  assert.match(panelHtml, /id="chatBtn"[^>]*>Chat</);
+  // Reachable, not merely present: without these the button renders and the
+  // underline never moves, which is the state this test failed to catch.
+  assert.match(panelJs, /el\('chatBtn'\)\?\.addEventListener\('click', \(\) => setView\('chat'\)\)/);
+  assert.match(panelJs, /\['chatBtn', 'chat'\]/);
   for (const id of [
     'flowStart',
     'flowPause',
