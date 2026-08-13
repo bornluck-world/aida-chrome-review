@@ -20,23 +20,28 @@
           <span class="model" id="model">Connecting</span>
         </div>
       </div>
-      <!--
-        Flow leads: it is the tab that runs on its own once started, so it is
-        the one you open the panel to check. The initial `active` / `hidden`
-        state below matches `activeView` in panel.js — they are two halves of
-        one decision, and disagreeing shows the wrong panel until the script
-        runs.
-      -->
-      <nav class="workspace-tabs" aria-label="AIDA workspace">
-        <button class="workspace-tab active" id="flowBtn" type="button" aria-selected="true">Flow</button>
-        <button class="workspace-tab" id="relayBtn" type="button" aria-selected="false">Relay</button>
-        <button class="workspace-tab" id="modelsBtn" type="button" aria-selected="false">Models</button>
-      </nav>
       <div class="bar-right">
         <button class="toolbar-button" id="openSidePanelBtn" aria-label="Dock to Side Panel" data-balloon-pos="left">Dock</button>
         <button class="toolbar-button" id="setup" aria-label="Open setup" data-balloon-pos="left">Setup</button>
       </div>
     </header>
+
+    <!--
+      The tabs sit under the bar rather than inside it: at panel width the bar
+      already carries the status dot, the model name and two buttons, and a
+      third group in the same row leaves the tabs too narrow to read. Their own
+      strip also lets the active underline run the full height of the row.
+
+      Flow leads: it is the tab that runs on its own once started, so it is the
+      one you open the panel to check. The initial `active` / `hidden` state
+      below matches `activeView` in panel.js — they are two halves of one
+      decision, and disagreeing shows the wrong panel until the script runs.
+    -->
+    <nav class="workspace-tabs" aria-label="AIDA workspace">
+      <button class="workspace-tab active" id="flowBtn" type="button" aria-selected="true">Flow</button>
+      <button class="workspace-tab" id="relayBtn" type="button" aria-selected="false">Relay</button>
+      <button class="workspace-tab" id="modelsBtn" type="button" aria-selected="false">Models</button>
+    </nav>
 
     <div class="modal-popover" id="tabPickerModal" hidden>
       <div class="popover-head">

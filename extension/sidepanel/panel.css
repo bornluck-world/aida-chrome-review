@@ -13,21 +13,33 @@ body.panel {
   overflow-x: hidden;
 }
 
+/*
+  No border here: the tab strip directly below carries the rule that separates
+  the chrome from the workspace, and two stacked lines read as a seam.
+*/
 .bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 56px;
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--line);
+  min-height: 46px;
+  padding: 7px 14px;
   flex: none;
 }
 
 .bar-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .bar strong { font-size: 13px; font-weight: 700; letter-spacing: 0.08em; }
-.product-mark { display: flex; flex-direction: column; min-width: 0; }
-.workspace-tabs { display: flex; align-self: stretch; margin-left: auto; }
+/*
+  Name and model on one line. `baseline` rather than `center` so the 10px model
+  text sits on the same footing as the 13px wordmark instead of floating.
+*/
+.product-mark { display: flex; flex-direction: row; align-items: baseline; gap: 7px; min-width: 0; }
+.workspace-tabs {
+  display: flex;
+  flex: none;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+}
 .workspace-tab {
   border: 0;
   border-bottom: 2px solid transparent;
@@ -36,7 +48,7 @@ body.panel {
   color: var(--muted);
   font-size: 11px;
   font-weight: 650;
-  padding: 0 9px;
+  padding: 7px 11px;
 }
 .workspace-tab:hover,
 .workspace-tab:focus-visible { color: var(--fg); outline: none; }
@@ -47,6 +59,9 @@ body.panel {
   font-family: var(--mono);
   font-size: 10px;
   letter-spacing: 0.04em;
+  /* Beside the wordmark now, so it needs `min-width:0` for the ellipsis to
+     apply — a flex item's default `auto` minimum refuses to shrink. */
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -261,7 +276,7 @@ body.panel {
 .tool-status[data-kind='bad'] { color: var(--bad); }
 
 /* ---------- Popover modals & attachment bar ---------- */
-.bar-right { display: flex; align-items: center; gap: 4px; }
+.bar-right { display: flex; flex-direction: row; align-items: center; gap: 4px; flex: none; }
 
 .modal-popover {
   position: absolute;
@@ -1009,7 +1024,11 @@ body.panel {
 }
 
 @media (max-width: 400px) {
-  .bar { align-items: flex-start; }
+  /*
+    `align-items: flex-start` used to live here for the stacked wordmark; the
+    mark is one line now, so centring holds at every width. The model name
+    ellipses to make room before the buttons are ever pushed to a second row.
+  */
   .bar-right { flex-wrap: wrap; justify-content: flex-end; }
   .composer-hint { display: none; }
   .composer-actions { align-items: flex-end; }
