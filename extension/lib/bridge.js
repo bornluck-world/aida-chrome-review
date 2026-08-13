@@ -142,14 +142,24 @@ async function connectOnce(signal) {
     // pair by hand, and this resolves false for it.
     if (await pairIfKnown()) settings = await getSettings();
   }
-  const { token, port, instance } = settings;
+  const { token, port, instance, headless } = settings;
   if (!token) throw new Error('not_paired');
   const base = agentBase({ port });
 
   // Identify which browser this is. The agent addresses requests by instance
   // rather than broadcasting — with two browsers attached, a broadcast
   // webchat.submit would have both of them send the prompt.
-  const res = await fetch(`${base}/bridge/stream?instance=${encodeURIComponent(instance)}`, {
+  //
+  // Whether this browser has a window travels with the name, so the panel can
+  // label an instance it cannot see.
+  //
+  // Written by the launcher (cdp/set-instance.mjs) rather than sniffed here.
+  // `navigator.userAgent` looks like the obvious source and is not: headless
+  // has to be launched with a `--user-agent` override or Cloudflare turns it
+  // away, and that override applies to the extension worker too — measured, the
+  // worker reports a plain `Chrome/151` UA in exactly the case we most need to
+  // detect. The launcher is the only party that reliably knows.
+  const res = await fetch(`${base}/bridge/stream?instance=${encodeURIComponent(instance)}&headless=${headless ? '1' : '0'}`, {
     headers: { authorization: `Bearer ${token}`, accept: 'text/event-stream' },
     signal,
   });

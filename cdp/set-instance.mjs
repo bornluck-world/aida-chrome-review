@@ -1,0 +1,134 @@
+/**
+ * Tell this browser its name, and whether it has a window.
+ *
+ * **The name** is what routes a request: the agent can have several extensions
+ * connected at once and `bridge.call(..., { instance })` picks one by name.
+ * Normally you set it in the options UI. A headless browser has no window to
+ * show that UI in, so it would attach under the default `19222c` and quietly
+ * replace whatever real browser already holds that name — a collision this
+ * project has hit before, and one that presents as intermittent `tab_closed`
+ * rather than as anything to do with naming.
+ *
+ * **The mode** is written here because nothing inside the browser can be
+ * trusted to work it out. Headless needs a `--user-agent` override to get past
+ * Cloudflare, and that override reaches the extension worker too, so the UA
+ * reads as ordinary Chrome exactly when it matters. The launcher knows; the
+ * page does not.
+ *
+ * Write it on *every* launch, headed included. Profiles are reused, so a single
+ * headless run would otherwise leave the flag set and mislabel the browser
+ * forever after.
+ *
+ * Driven from an extension *page* rather than the service worker, because the
+ * worker cannot deliver `chrome.runtime.sendMessage` to its own listener — the
+ * restart would set the value and never reconnect the stream. A page target
+ * needs no window, so this works headless.
+ *
+ * Usage:
+ *   node cdp/set-instance.mjs [name] [--headless|--headed] [--id <extensionId>]
+ *   CHROME_PORT=19223 node cdp/set-instance.mjs 19223h --headless
+ *
+ * With no name, only the mode is written and the existing name is left alone.
+ */
+
+import { CdpSession, browserSocketUrl } from './cdp.mjs';
+
+const argv = process.argv.slice(2);
+const HEADLESS = argv.includes('--headless');
+const HEADED = argv.includes('--headed');
+const idAt = argv.indexOf('--id');
+const WANT_ID = idAt >= 0 ? argv[idAt + 1] : null;
+const NAME = argv.find((a, i) => !a.startsWith('--') && argv[i - 1] !== '--id') ?? null;
+
+if (!NAME && !HEADLESS && !HEADED) {
+  console.error('usage: set-instance.mjs [name] [--headless|--headed] [--id <extensionId>]');
+  process.exit(1);
+}
+
+// Only touch what was asked for: a launcher that names the browser but says
+// nothing about the mode should not silently declare it headed.
+const patch = {
+  ...(NAME ? { instance: NAME } : {}),
+  ...(HEADLESS || HEADED ? { headless: HEADLESS } : {}),
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const session = await CdpSession.connect(await browserSocketUrl());
+let pageTargetId = null;
+
+try {
+  const { targetInfos } = await session.send('Target.getTargets');
+  const worker = targetInfos.find(
+    (t) =>
+      t.type === 'service_worker' &&
+      t.url.startsWith('chrome-extension://') &&
+      (!WANT_ID || t.url.includes(WANT_ID)),
+  );
+  if (!worker) throw new Error('no extension service worker found - load the extension first');
+
+  const extensionId = worker.url.slice('chrome-extension://'.length).split('/')[0];
+
+  // The options page is a convenient host: it is already part of the extension,
+  // so it has `chrome.storage` and can message the worker. It is never shown.
+  ({ targetId: pageTargetId } = await session.send('Target.createTarget', {
+    url: `chrome-extension://${extensionId}/options/index.html`,
+  }));
+  const { sessionId } = await session.send('Target.attachToTarget', {
+    targetId: pageTargetId,
+    flatten: true,
+  });
+  await sleep(700);
+
+  const { result, exceptionDetails } = await session.send(
+    'Runtime.evaluate',
+    {
+      expression: `(async () => {
+        await chrome.storage.local.set(${JSON.stringify(patch)});
+        // Both values are sent when the bridge stream opens, so a change only
+        // takes effect on a fresh one. The keepalive alarm will not force it:
+        // startBridge() no-ops while a stream is already running.
+        const reply = await chrome.runtime.sendMessage({ type: 'aida/restartBridge', payload: {} });
+        const stored = await chrome.storage.local.get(['instance', 'headless']);
+        return JSON.stringify({
+          // A missing value here is not "unset in the extension": the default
+          // lives in getSettings(), not in storage, so a browser that has
+          // never been renamed stores nothing and still has a working name.
+          // (No backticks in this string — it is inside a template literal.)
+          instance: stored.instance ?? null,
+          headless: Boolean(stored.headless),
+          restarted: reply?.ok !== false,
+        });
+      })()`,
+      returnByValue: true,
+      awaitPromise: true,
+    },
+    sessionId,
+  );
+
+  if (exceptionDetails) {
+    throw new Error(exceptionDetails.exception?.description ?? 'could not set the instance name');
+  }
+
+  const outcome = JSON.parse(result.value);
+  if (NAME && outcome.instance !== NAME) {
+    throw new Error(`storage still says "${outcome.instance}" after the write`);
+  }
+  if ((HEADLESS || HEADED) && outcome.headless !== HEADLESS) {
+    throw new Error(`storage still says headless=${outcome.headless} after the write`);
+  }
+
+  console.log(`instance: ${outcome.instance ?? 'unset (the extension default applies)'} (${extensionId})`);
+  console.log(`  mode    ${outcome.headless ? 'headless' : 'headed'}`);
+  console.log(`  bridge  ${outcome.restarted ? 'restarted' : 'restart not confirmed - it will reconnect on the next alarm'}`);
+} catch (err) {
+  console.error(`could not set the instance name: ${err.message}`);
+  process.exitCode = 1;
+} finally {
+  // Leave no stray target behind. A page nobody can see is still a target the
+  // relay's tab search has to walk past.
+  if (pageTargetId) {
+    await session.send('Target.closeTarget', { targetId: pageTargetId }).catch(() => {});
+  }
+  session.close();
+}

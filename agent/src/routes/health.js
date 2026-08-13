@@ -24,6 +24,9 @@ export function healthRoutes(ctx) {
       // all. `browsers` is the live one.
       frontends: ctx.pairedOrigins().length,
       browsers: ctx.bridge.instances(),
+      // The same browsers with their mode. A separate field so `browsers` keeps
+      // the plain-array shape the panel and the launchers already read.
+      browserDetails: ctx.bridge.instanceDetails(),
     });
   });
 

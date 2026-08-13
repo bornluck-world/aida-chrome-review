@@ -26,6 +26,21 @@ const DEFAULTS = {
    * collision this field exists to prevent.
    */
   instance: '19222c',
+  /**
+   * Whether this browser is running without a window.
+   *
+   * Reported to the agent when the bridge connects, so the side panel in a
+   * visible browser can label an instance nobody can look at. Written by the
+   * launcher through `cdp/set-instance.mjs` on every start, headed or headless,
+   * because a profile is reused: one headless launch would otherwise leave the
+   * flag set for every later headed run.
+   *
+   * Not sniffed from `navigator.userAgent`. Headless needs a `--user-agent`
+   * override to get past Cloudflare at all, and that override reaches the
+   * extension worker too — the UA reads as ordinary Chrome in precisely the
+   * case this flag exists to describe.
+   */
+  headless: false,
 };
 
 /**

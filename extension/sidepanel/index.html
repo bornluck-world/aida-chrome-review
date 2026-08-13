@@ -273,6 +273,18 @@
           <span class="flow-caret" aria-hidden="true"></span>
         </summary>
         <div class="flow-policy">
+        <label for="flowInstance">Browser</label>
+        <!--
+          Which browser runs the conversation. It used to be hardwired to the
+          one showing this panel, which is fine until a browser has no window:
+          a headless instance can never open a panel of its own, so if the
+          panel could only drive its own browser there would be no way to
+          reach it at all. Filled in by `panel.js` from /health, so a browser
+          that is not attached is not offered.
+        -->
+        <select id="flowInstance" aria-label="Which browser runs the Flow conversation">
+          <option value="" selected>This browser</option>
+        </select>
         <label for="flowMode">Execution mode</label>
         <!--
           Auto is the panel's default. It is only ever reachable when the

@@ -29,15 +29,25 @@ export function createBridge() {
   // would make both of them send the prompt.
   const clients = new Map();
   const pending = new Map(); // requestId → {resolve, reject, timer}
+  // instance name → what that browser told us about itself when it attached.
+  // Kept beside `clients` rather than on the stream so a caller can ask about a
+  // browser without holding its writer.
+  const traits = new Map();
 
-  function attach(stream, { instance = 'default' } = {}) {
+  function attach(stream, { instance = 'default', headless = false } = {}) {
     // Last connection wins. A reconnecting worker must replace its own stale
     // entry, or the instance name would be permanently bound to a dead stream.
     clients.get(instance)?.close?.();
     clients.set(instance, stream);
-    log.info('bridge_attached', { instance, clients: clients.size });
+    traits.set(instance, { headless: Boolean(headless) });
+    log.info('bridge_attached', { instance, headless: Boolean(headless), clients: clients.size });
     return () => {
-      if (clients.get(instance) === stream) clients.delete(instance);
+      if (clients.get(instance) === stream) {
+        clients.delete(instance);
+        // Only drop the traits alongside the writer they describe. A reconnect
+        // that has already replaced this entry must keep its own.
+        traits.delete(instance);
+      }
       log.info('bridge_detached', { instance, clients: clients.size });
     };
   }
@@ -121,6 +131,18 @@ export function createBridge() {
     settle,
     /** Which browsers are attached right now — surfaced by /health and the panel. */
     instances: () => [...clients.keys()],
+    /**
+     * The same list with what each browser said about itself.
+     *
+     * Separate from `instances()` because that one is a plain array of names
+     * that /health has always returned and the panel already reads; changing
+     * its shape would break both for the sake of one extra field.
+     */
+    instanceDetails: () =>
+      [...clients.keys()].map((instance) => ({
+        instance,
+        headless: Boolean(traits.get(instance)?.headless),
+      })),
     has: (instance) => clients.has(instance),
     get connected() {
       return clients.size > 0;

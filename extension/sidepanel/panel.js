@@ -380,6 +380,47 @@ let attachedTabsContext = [];
 let selectedProvider = null;
 let defaultProvider = null;
 let localInstance = null;
+/** Browsers attached to the agent right now: [{ instance, headless }]. */
+let attachedBrowsers = [];
+
+/**
+ * Offer every attached browser as a place to run Flow.
+ *
+ * Flow used to be pinned to `localInstance` — the browser showing this panel.
+ * That is fine until a browser has no window: a headless instance can never
+ * open a panel of its own, so a panel that can only drive its own browser
+ * leaves it unreachable. The empty value means "this one", so the common case
+ * needs no choice and an unattached browser is never offered.
+ */
+function renderFlowInstances() {
+  const select = el('flowInstance');
+  if (!select) return;
+
+  const chosen = select.value;
+  select.replaceChildren();
+
+  const here = new Option(
+    localInstance ? `This browser (${localInstance})` : 'This browser',
+    '',
+  );
+  select.append(here);
+
+  for (const { instance, headless } of attachedBrowsers) {
+    if (instance === localInstance) continue;
+    // Say which ones you cannot go and look at, because that changes what you
+    // do when a run misbehaves — there is no tab to click over to.
+    select.append(new Option(headless ? `${instance} (headless)` : instance, instance));
+  }
+
+  // Keep a choice that is still on offer; fall back to this browser rather than
+  // silently retargeting a run at whatever happens to be first in the list.
+  select.value = [...select.options].some((o) => o.value === chosen) ? chosen : '';
+}
+
+/** The browser Flow should talk to: the explicit choice, else this one. */
+function flowInstance() {
+  return el('flowInstance')?.value || localInstance;
+}
 
 function renderProviderLabel() {
   const name = selectedProvider ?? defaultProvider ?? 'No provider';
@@ -561,6 +602,11 @@ async function refresh() {
   if (state === 'ready') {
     dot.className = 'dot ok';
     defaultProvider = agent.defaultProvider ?? null;
+    // Older agents report `browsers` only. Fall back rather than emptying the
+    // dropdown, which would look like nothing is attached.
+    attachedBrowsers = agent.browserDetails
+      ?? (agent.browsers ?? []).map((instance) => ({ instance, headless: false }));
+    renderFlowInstances();
     renderProviderLabel();
     if (!agent.providers) {
       notice('No AI provider configured. Set ANTHROPIC_API_KEY and restart the agent.');
@@ -1305,6 +1351,9 @@ function renderFlow(run) {
   // rebinding to a different conversation.
   el('flowSite').disabled = live;
   if (live && run.site) el('flowSite').value = run.site;
+  // Same rule as the site: the browser is the run's binding, not a preference.
+  el('flowInstance').disabled = live;
+  if (live && run.instance) el('flowInstance').value = run.instance === localInstance ? '' : run.instance;
   // Only track the run's own values when they are not being edited, or the 1s
   // poll would overwrite the choice out from under the user mid-change.
   if (live && !paused && typeof run.visiblePowerShell === 'boolean') {
@@ -1584,7 +1633,7 @@ el('flowRefresh')?.addEventListener('click', async () => {
   button.disabled = true;
   button.textContent = 'Reading…';
   try {
-    flowDetected = await flowApi('/conversation', 'POST', { site: el('flowSite').value, instance: localInstance });
+    flowDetected = await flowApi('/conversation', 'POST', { site: el('flowSite').value, instance: flowInstance() });
   } catch (err) {
     // Every failure here names something the user can act on — wrong tab, no
     // permission, no browser attached — so it is shown rather than collapsed.
@@ -1623,7 +1672,7 @@ el('flowStart')?.addEventListener('click', async () => {
     const run = await flowApi('/start', 'POST', {
       site: el('flowSite').value,
       mode: el('flowMode').value,
-      instance: localInstance,
+      instance: flowInstance(),
       visiblePowerShell: el('flowVisiblePowerShell').checked,
       keepAwake: el('flowKeepAwake').checked,
       resultAsFile: el('flowResultAsFile').checked,

@@ -20,6 +20,13 @@
 
 .PARAMETER Slot
     Suffix for the profile copy directory.
+
+.PARAMETER Headless
+    Run with no window, for unattended background work. Off by default.
+
+    Sign in to the profile headed at least once first: 2FA and CAPTCHAs need a
+    window, and a headless browser has nowhere to show them. The profile is
+    reused, so this is a one-time cost.
 #>
 
 param (
@@ -28,7 +35,8 @@ param (
     [string]$Url = "chrome://extensions",
     [switch]$NoExtension,
     [switch]$NoKill,
-    [string]$Slot = ""
+    [string]$Slot = "",
+    [switch]$Headless
 )
 
 $ChromeUserData = "$env:LOCALAPPDATA\Google\Chrome\User Data"
@@ -215,6 +223,40 @@ foreach ($targetProfile in $SelectedProfiles) {
         "--profile-directory=`"Default`""
     )
 
+    # Headless. Measured with cdp/verify-headless.mjs on Chrome 151, not assumed:
+    # Extensions.loadUnpacked works, the service worker starts, and chrome.power
+    # / sidePanel / tabs / alarms / scripting / storage are all present.
+    if ($Headless) {
+        # Chrome's own UA, minus the word "Headless".
+        #
+        # This is not cosmetic and not optional. On a fresh profile, headless
+        # was served Cloudflare's "Just a moment..." and never got past it,
+        # while the identical headed run on an identically empty profile loaded
+        # chatgpt.com fine. Setting the UA was the single change that fixed it.
+        # Same machine, same profile, same account, same automation - the word
+        # "Headless" was the whole difference.
+        #
+        # Derived from the binary rather than hardcoded, so it does not go stale
+        # and start advertising a Chrome version that is not the one running.
+        $ChromeMajor = (Get-Item $ChromePath).VersionInfo.ProductVersion.Split('.')[0]
+        $HeadedUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$ChromeMajor.0.0.0 Safari/537.36"
+
+        $ArgList += @(
+            # `new`, not the old headless: the old one cannot load extensions at all.
+            "--headless=new",
+            # Headless picks a small default viewport and every site adapter was
+            # written against the desktop composer. Narrow is a different DOM.
+            "--window-size=1280,900",
+            # A hidden tab was measured on this project at 0 rAF frames in 3s
+            # with setTimeout clamped to ~1 tick/second. The chat SPA still has
+            # to process its own streamed reply, so it must not be throttled.
+            "--disable-background-timer-throttling",
+            "--disable-renderer-backgrounding",
+            "--disable-backgrounding-occluded-windows",
+            "--user-agent=`"$HeadedUa`""
+        )
+    }
+
     # --load-extension no longer works. Chrome removed it (verified silently
     # ignored on Chrome 150 — the extension simply never appears, with no error),
     # and --disable-features=DisableLoadExtensionCommandLineSwitch does not bring
@@ -227,8 +269,12 @@ foreach ($targetProfile in $SelectedProfiles) {
 
     if ($Url) { $ArgList += $Url }
 
-    Write-Host "[3/4] Launching Chrome ($resolvedName) on Port $currentPort..." -ForegroundColor Yellow
+    $modeLabel = if ($Headless) { " [headless]" } else { "" }
+    Write-Host "[3/4] Launching Chrome ($resolvedName) on Port $currentPort$modeLabel..." -ForegroundColor Yellow
     Write-Host "      Profile: $resolvedName -> $TargetProfileDir" -ForegroundColor Cyan
+    if ($Headless) {
+        Write-Host "      No window will appear. Sign in headed first if this profile is new." -ForegroundColor Cyan
+    }
     Start-Process $ChromePath -ArgumentList $ArgList
 
     Write-Host "[4/4] Verifying CDP connection on port $currentPort..." -ForegroundColor Yellow

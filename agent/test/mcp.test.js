@@ -55,6 +55,45 @@ test('bridge resolves when the extension answers', async () => {
   assert.deepEqual(await pending, [{ id: 1, title: 'x' }]);
 });
 
+test('the bridge remembers which browsers have no window', () => {
+  // The panel has to label an instance nobody can look at, and the browser
+  // cannot tell: headless needs a --user-agent override to get past Cloudflare
+  // and the override reaches the extension worker, so its UA reads as ordinary
+  // Chrome. The launcher writes the flag and it arrives on attach.
+  const bridge = createBridge();
+  bridge.attach({ send: () => true, close: () => {} }, { instance: '19222c' });
+  bridge.attach({ send: () => true, close: () => {} }, { instance: '19223h', headless: true });
+
+  assert.deepEqual(bridge.instances(), ['19222c', '19223h'], 'the plain list keeps its shape');
+  assert.deepEqual(bridge.instanceDetails(), [
+    { instance: '19222c', headless: false },
+    { instance: '19223h', headless: true },
+  ]);
+});
+
+test('a browser relaunched with a window stops being reported headless', () => {
+  // Profiles are reused, so the flag has to follow the newest connection. A
+  // stale `true` would have the panel calling a visible browser hidden.
+  const bridge = createBridge();
+  bridge.attach({ send: () => true, close: () => {} }, { instance: '19223c', headless: true });
+  bridge.attach({ send: () => true, close: () => {} }, { instance: '19223c', headless: false });
+
+  assert.deepEqual(bridge.instanceDetails(), [{ instance: '19223c', headless: false }]);
+});
+
+test('detaching one browser leaves the other browser\'s mode alone', () => {
+  const bridge = createBridge();
+  const headed = { send: () => true, close: () => {} };
+  bridge.attach(headed, { instance: '19222c' });
+  const detachHeadless = bridge.attach(
+    { send: () => true, close: () => {} },
+    { instance: '19223h', headless: true },
+  );
+
+  detachHeadless();
+  assert.deepEqual(bridge.instanceDetails(), [{ instance: '19222c', headless: false }]);
+});
+
 test('bridge surfaces an extension-side error as an error, not a hang', async () => {
   const bridge = createBridge();
   const sent = [];

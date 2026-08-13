@@ -50,11 +50,30 @@
     browser launchers pass this switch; manual agent startup remains off by
     default.
 
+.PARAMETER Headless
+    Run Chrome with no window, for background work. Off by default, and not
+    offered by the two double-clickable launchers - those stay headed, because
+    a first-time user needs to see the browser they are signing in to.
+
+    Sign in to the profile headed once before using this: 2FA and CAPTCHAs need
+    a window. The profile persists, so it is a one-time cost.
+
+.PARAMETER Instance
+    Bridge name for this browser, e.g. '19223h'. Only needed headless, where the
+    options page cannot be reached to set it - and needed there, because two
+    browsers attaching under the same default name is a collision this project
+    has already hit once.
+
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File start-aida-19222.ps1
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File start-aida-19223.ps1
+
+.EXAMPLE
+    # A hidden second browser, watched from the first one's side panel.
+    powershell -ExecutionPolicy Bypass -File cdp\start-aida.ps1 `
+        -Port 19223 -Slot 19223c -Headless -Instance 19223h -NoKill -EnableRelay
 #>
 
 param(
@@ -64,7 +83,9 @@ param(
     [string]$Slot = "",
     [switch]$NoKill,
     [switch]$NoAgent,
-    [switch]$EnableRelay
+    [switch]$EnableRelay,
+    [switch]$Headless,
+    [string]$Instance = ""
 )
 
 $ErrorActionPreference = 'Stop'
@@ -192,6 +213,7 @@ if (Test-Endpoint "http://127.0.0.1:$Port/json/version" 1 0) {
     if ($ProfileName) { $launch += @('-Profile', $ProfileName) }
     if ($Slot)        { $launch += @('-Slot', $Slot) }
     if ($NoKill)      { $launch += '-NoKill' }
+    if ($Headless)    { $launch += '-Headless' }
     & powershell @launch
     if (-not (Test-Endpoint "http://127.0.0.1:$Port/json/version")) {
         Write-Error "Chrome did not expose CDP on $Port"; exit 1
@@ -222,12 +244,38 @@ if ($loadFailed) {
 }
 Ok "extension $verb ($extId)"
 
+# Tell the extension its name and whether it has a window.
+#
+# Every launch, headed included, and that is the point: profiles are reused, so
+# one headless run would leave the flag set and the panel would keep calling a
+# visible browser hidden. The mode is always written; the name only when asked
+# for, so the options page stays the place you set it by hand.
+#
+# Fatal only when a name was requested. Headed, this is a labelling nicety and
+# not worth failing a working environment over; with -Instance it is the thing
+# that stops two browsers answering to one name.
+$nameArgs = @()
+if ($Instance) { $nameArgs += $Instance }
+$nameArgs += $(if ($Headless) { '--headless' } else { '--headed' })
+
+& node (Join-Path $Cdp 'set-instance.mjs') @nameArgs 2>&1 |
+    ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray }
+if ($LASTEXITCODE -ne 0 -and $Instance) {
+    Write-Error "could not name this browser '$Instance' - it would attach under the default name and collide"
+    exit 1
+}
+
 # Land on Setup rather than a blank new tab. Chrome has to be started before
 # the extension exists, so the id is only knowable here - which is why this is
 # a separate step and not a `-Url` on the launch above. Never fatal: the
 # environment is already up, and a convenience tab is not worth failing it.
-& node (Join-Path $Cdp 'open-options.mjs') $extId 2>&1 |
-    ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray }
+#
+# Skipped headless: there is no window to show it in, and the tab would sit
+# there as a target for the rest of the session for nobody to read.
+if (-not $Headless) {
+    & node (Join-Path $Cdp 'open-options.mjs') $extId 2>&1 |
+        ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray }
+}
 
 # -------------------------------------------------------------- 4. verify
 Step 4 "Checking the agent and browser connection..."

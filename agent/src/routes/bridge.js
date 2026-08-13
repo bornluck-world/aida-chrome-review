@@ -17,9 +17,15 @@ export function bridgeRoutes(ctx) {
       ? req.query.instance.trim().slice(0, 64)
       : 'default';
 
+    // Whether that browser has a window. It cannot work this out for itself —
+    // headless needs a --user-agent override to get past Cloudflare and the
+    // override reaches the extension worker — so the launcher writes it into
+    // the extension's storage and it arrives here.
+    const headless = req.query.headless === '1' || req.query.headless === 'true';
+
     const stream = openStream(req, res, { heartbeatMs: 10_000 });
-    const detach = ctx.bridge.attach(stream, { instance });
-    stream.send({ type: 'ready', instance });
+    const detach = ctx.bridge.attach(stream, { instance, headless });
+    stream.send({ type: 'ready', instance, headless });
     req.on('close', detach);
   });
 
