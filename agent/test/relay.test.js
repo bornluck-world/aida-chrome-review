@@ -196,6 +196,33 @@ test('stop clicks the generating peer\'s own stop control', async () => {
   assert.equal(relay.get(run.id).state, RUN.PAUSED, 'stop parks the run, it does not kill it');
 });
 
+test('a snapshot says which kind of pause parked the run', async () => {
+  // Both controls land on PAUSED, so `state` alone cannot tell the panel
+  // whether Resume will re-ask this peer or move on to the other one. The
+  // buttons read as duplicates of each other until this flag distinguishes
+  // them.
+  const paused = createRelay({ bridge: fakeBridge(), config: {} });
+  const a = paused.start({ peers: ['a', 'b'], goal: 'x', limits: { ...FAST, maxTurns: 6 } });
+  await new Promise((r) => setTimeout(r, 40));
+  paused.pause(a.id);
+  const afterPause = await settled(paused, a.id);
+  assert.equal(afterPause.state, RUN.PAUSED);
+  assert.equal(afterPause.interrupted, false, 'Pause banks the turn');
+
+  const retried = createRelay({ bridge: fakeBridge(), config: {} });
+  const b = retried.start({ peers: ['a', 'b'], goal: 'x', limits: { ...FAST, maxTurns: 20 } });
+  await new Promise((r) => setTimeout(r, 30));
+  await retried.stop(b.id);
+  const afterRetry = retried.snapshot(retried.get(b.id));
+  assert.equal(afterRetry.state, RUN.PAUSED);
+  assert.equal(afterRetry.interrupted, true, 'Retry drops the turn');
+
+  // Spent on resume: it described how the run was parked, and leaving it set
+  // would mislabel the next pause as an interruption.
+  retried.resume(b.id);
+  assert.equal(retried.snapshot(retried.get(b.id)).interrupted, false);
+});
+
 test('a bridge failure fails the run instead of hanging', async () => {
   const bridge = {
     call: () => Promise.reject(Object.assign(new Error('no tab'), { code: 'tab_closed' })),

@@ -154,6 +154,19 @@
   transform: translate(0, 0);
 }
 
+/*
+  The mirror, for an element hard against the *left* edge — Pause, first in the
+  relay controls, where a centred bubble loses its left half instead of its
+  right. Same reasoning as above, same three rules: anchor the bubble, anchor
+  the arrow, settle both on hover.
+*/
+[aria-label][data-balloon-pos="up-left"]::after { left: 0; right: auto; }
+[aria-label][data-balloon-pos="up-left"]::before { left: 14px; right: auto; }
+[aria-label][data-balloon-pos="up-left"]:hover::after,
+[aria-label][data-balloon-pos="up-left"]:hover::before {
+  transform: translate(0, 0);
+}
+
 * { box-sizing: border-box; }
 
 body {

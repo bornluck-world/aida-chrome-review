@@ -141,17 +141,39 @@
         </details>
       </form>
 
+      <!--
+        "Retry" rather than "Stop": Pause and Stop both halted the relay and
+        both left it at `paused`, so the pair read as the same button twice.
+        What actually separates them is the fate of the turn in flight — Pause
+        banks it, Retry throws it away and re-asks — and Retry is the only one
+        of the two words that says so.
+      -->
       <div class="relay-controls">
-        <button type="button" class="secondary" id="relayPause" disabled>Pause</button>
-        <button type="button" class="secondary" id="relayResume" disabled>Resume</button>
-        <button type="button" class="secondary" id="relayStop" disabled>Stop</button>
-        <button type="button" class="secondary" id="relayEnd" disabled>End</button>
+        <button type="button" class="secondary" id="relayPause" disabled
+          aria-label="Halt at the turn boundary. The reply being written now still finishes and is kept."
+          data-balloon-pos="up-left" data-balloon-length="medium">Pause</button>
+        <button type="button" class="secondary" id="relayResume" disabled
+          aria-label="Carry on from where the relay was parked."
+          data-balloon-pos="up" data-balloon-length="medium">Resume</button>
+        <button type="button" class="secondary" id="relayRetry" disabled
+          aria-label="Interrupt the peer writing now and throw its half-answer away. Resume then re-asks it the same prompt."
+          data-balloon-pos="up" data-balloon-length="medium">Retry</button>
+        <button type="button" class="secondary" id="relayEnd" disabled
+          aria-label="Close the relay for good. Nothing can be resumed afterwards."
+          data-balloon-pos="up-right" data-balloon-length="medium">End</button>
       </div>
 
-      <div class="relay-hint" id="relayHint">
-        Pause takes effect at the turn boundary — the turn in flight finishes.
-        Stop interrupts the peer generating right now.
+      <!--
+        Two hint lines, because they have different owners and lifetimes. This
+        one is written on every poll from the run's own state, and names the
+        peer Resume will speak to next. #relayHint below is the transient
+        message line — "Grabbed 1,204 chars", errors — and a 2s poll writing
+        run state into it would wipe those before they could be read.
+      -->
+      <div class="relay-hint" id="relayControlHint">
+        Pause finishes the turn in flight. Retry drops it. End closes the relay.
       </div>
+      <div class="relay-hint" id="relayHint"></div>
 
       <div class="relay-history" id="relayHistory"></div>
     </section>

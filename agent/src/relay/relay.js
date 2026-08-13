@@ -51,6 +51,12 @@ export function createRelay({ bridge, config }) {
     return {
       id: run.id,
       state: run.state,
+      // Pause and Retry both park the run at PAUSED, and the panel polls this
+      // snapshot rather than the event stream — so without this flag the two
+      // are indistinguishable on screen, which is exactly how they read to
+      // someone using them. True means the last turn was dropped and `baton`
+      // still points at the peer that owes an answer.
+      interrupted: run.interrupted,
       peers: run.peers,
       turn: run.turn,
       maxTurns: run.limits.maxTurns,
@@ -95,6 +101,9 @@ export function createRelay({ bridge, config }) {
       // One loop per run, and a stop that the in-flight turn can observe.
       looping: false,
       stopping: false,
+      // Whether the run was parked by Retry (turn dropped) rather than Pause
+      // (turn completed). Reported in the snapshot so the panel can say which.
+      interrupted: false,
       // site → conversation id, so every turn resumes the same chat.
       // Seeded from the request, which is what lets a run continue an
       // existing conversation rather than always opening a new one.
@@ -324,6 +333,7 @@ export function createRelay({ bridge, config }) {
         // the same thing rather than passing a baton nobody earned.
         run.turn = Math.max(0, run.turn - 1);
         run.stopping = false;
+        run.interrupted = true;
         run.state = RUN.PAUSED;
         run.pausedAt = Date.now();
         emit(run, { type: 'paused', turn: run.turn });
@@ -360,6 +370,7 @@ export function createRelay({ bridge, config }) {
     const run = runs.get(id);
     if (!run || run.state !== RUN.RUNNING) return false;
     run.state = RUN.PAUSING;
+    run.interrupted = false;
     run.pausedAt = Date.now();
     emit(run, { type: 'pausing' });
     return true;
@@ -374,6 +385,9 @@ export function createRelay({ bridge, config }) {
     if (run.looping) return false;
     run.pausedMs += Date.now() - (run.pausedAt ?? Date.now());
     run.steer = steer || null;
+    // The flag described how the run was parked; once it is moving again it
+    // would only mislabel the next pause.
+    run.interrupted = false;
     run.state = RUN.RUNNING;
     emit(run, { type: 'resumed', steer: run.steer });
     loop(run);
@@ -388,6 +402,7 @@ export function createRelay({ bridge, config }) {
     // Tell the turn in flight to abandon itself, then click the peer's own
     // stop control. The turn notices on its next poll.
     run.stopping = true;
+    run.interrupted = true;
     run.state = RUN.PAUSED;
     try {
       await bridge.call('webchat.stop', { site }, { timeoutMs: 10_000 });

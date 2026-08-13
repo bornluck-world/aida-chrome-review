@@ -662,7 +662,14 @@ body.panel {
   gap: 6px;
   padding: 0 14px 8px;
 }
-.relay-controls button { font-size: 11.5px; padding: 4px 10px; }
+/*
+  Equal shares of the row. Four peers of one control group should read as one
+  control group, and sized to their labels they did not: "Pause" and "Resume"
+  came out visibly wider than "End", which made the shorter ones look like
+  afterthoughts. `min-width: 0` lets a narrow panel shrink them evenly rather
+  than pushing the last one out of view.
+*/
+.relay-controls button { flex: 1; min-width: 0; font-size: 11.5px; padding: 4px 6px; }
 
 .relay-hint {
   padding: 0 14px 8px;

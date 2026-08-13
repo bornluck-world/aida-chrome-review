@@ -855,22 +855,51 @@ el('relaySourceSelect')?.addEventListener('change', (event) => {
   renderRelayLauncher();
 });
 
+/** A site id as the operator sees it in the dropdowns, not as `chatgpt`. */
+function relaySiteLabel(id) {
+  if (!id) return 'the next peer';
+  return relaySites.find((site) => site.id === id)?.label ?? id;
+}
+
+/**
+ * What the controls will do from here, in one sentence.
+ *
+ * `paused` covers two different situations and the state chip alone cannot
+ * tell them apart, so this names the consequence instead: after Pause the
+ * baton has moved on and Resume speaks to the *other* peer; after Retry the
+ * baton never moved and Resume re-asks the same one. Naming the peer is what
+ * makes the difference legible without explaining the mechanism.
+ */
+function relayControlHint(run) {
+  if (!run) return 'Pause finishes the turn in flight. Retry drops it. End closes the relay.';
+  const peer = relaySiteLabel(run.baton);
+
+  if (run.state === 'failed' && run.error) return `Relay failed (${run.error.code}): ${run.error.message}`;
+  if (run.endedAt) return `Relay ended (${run.stopReason ?? 'user'}) after ${run.turn} turns. Start a new one to run again.`;
+  if (run.state === 'pausing') return `Pausing — letting ${peer} finish this turn first.`;
+  if (run.state === 'paused' && run.interrupted) {
+    return `Turn dropped. Resume re-asks ${peer} the same prompt.`;
+  }
+  if (run.state === 'paused') return `Paused after turn ${run.turn}. Resume continues with ${peer}.`;
+  return `Pause stops after this turn. Retry drops the reply ${peer} is writing now.`;
+}
+
 function renderRelayRun(run) {
   currentRelayRun = run;
   const state = el('relayState');
-  state.textContent = run ? run.state : 'idle';
+  // The chip says which kind of pause it is; the two used to be one word.
+  const label = run ? (run.state === 'paused' && run.interrupted ? 'interrupted' : run.state) : 'idle';
+  state.textContent = label;
   state.className = `relay-state ${run?.state ?? ''}`;
 
   const live = Boolean(run) && !run.endedAt;
   el('relayPause').disabled = !live || run.state !== 'running';
   el('relayResume').disabled = !live || run.state !== 'paused';
-  el('relayStop').disabled = !live;
+  el('relayRetry').disabled = !live;
   el('relayEnd').disabled = !live;
   el('relayTurnCount').textContent = String(run?.turn ?? 0);
   renderRelayLauncher();
-  if (run?.state === 'failed' && run.error) {
-    el('relayHint').textContent = `Relay failed (${run.error.code}): ${run.error.message}`;
-  }
+  el('relayControlHint').textContent = relayControlHint(run);
 
   const host = el('relayHistory');
   // Same rule as the Flow history: stick to the bottom only when a turn was
@@ -1842,7 +1871,9 @@ el('relayGrabLast')?.addEventListener('click', async () => {
 for (const [id, path] of [
   ['relayPause', 'pause'],
   ['relayResume', 'resume'],
-  ['relayStop', 'stop'],
+  // The button is Retry; the route stays `stop` — it is the peer's generation
+  // that gets stopped, and renaming a wire path to match a label is churn.
+  ['relayRetry', 'stop'],
   ['relayEnd', 'end'],
 ]) {
   el(id)?.addEventListener('click', async () => {
