@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { downloadModel, modelStatus } from '../providers/model-store.js';
-import { persistProviderDevice } from '../config.js';
+import { persistProviderDevice, persistProviderModel } from '../config.js';
 import { log } from '../logger.js';
 
 /**
@@ -157,6 +157,50 @@ export function providerRoutes(ctx) {
     } catch (err) {
       res.status(400).json({ error: err.code ?? 'invalid_device', detail: err.message });
     }
+  });
+
+  /**
+   * Choose which model a hosted provider talks to — effective immediately.
+   *
+   * No restart and no reload: unlike a local model, there is nothing resident
+   * to evict. The same endpoint serves every model it offers, so the switch is
+   * one field on the next request body. The adapter validates the name against
+   * the shortlist it published, so a model the panel had no business asking
+   * for is refused there rather than trusted here.
+   */
+  router.post('/providers/:name/model', (req, res) => {
+    let provider;
+    try {
+      provider = ctx.providers.resolve(req.params.name);
+    } catch (err) {
+      return res.status(404).json({ error: err.code, detail: err.message });
+    }
+    if (typeof provider.setModel !== 'function') {
+      return res.status(400).json({
+        error: 'model_not_switchable',
+        detail: `${provider.name} serves one model.`,
+      });
+    }
+
+    let result;
+    try {
+      result = provider.setModel(req.body?.model);
+    } catch (err) {
+      return res.status(400).json({ error: err.code ?? 'invalid_model', detail: err.message });
+    }
+
+    // Persisted so it survives a restart. Best effort, as with the device
+    // switch: a read-only config must not turn a working switch into an
+    // error, but the caller is told which of the two happened.
+    let persisted = true;
+    try {
+      persistProviderModel({ provider: provider.name, model: result.model, catalog: provider.name });
+    } catch (err) {
+      persisted = false;
+      log.warn('provider_model_not_persisted', { provider: provider.name, message: err?.message });
+    }
+    log.info('provider_model_chosen', { provider: provider.name, model: result.model, persisted });
+    res.json({ ...result, persisted });
   });
 
   /**

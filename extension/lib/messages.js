@@ -20,6 +20,9 @@ export const MSG = {
   LOAD_MODEL: 'aida/loadModel',
   UNLOAD_MODEL: 'aida/unloadModel',
   SET_DEVICE: 'aida/setDevice',
+  // Which model a hosted provider talks to, chosen from the shortlist it
+  // publishes. Persisted by the agent; applied when it next starts.
+  SET_PROVIDER_MODEL: 'aida/setProviderModel',
   EXEC_DECISION: 'aida/execDecision',
   EXEC_KILL: 'aida/execKill',
   PAGE_CONTEXT: 'aida/pageContext',

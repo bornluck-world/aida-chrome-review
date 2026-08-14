@@ -336,7 +336,13 @@ function ask(text) {
   port.onDisconnect.addListener(finish);
   port.postMessage({
     type: 'start',
-    payload: { messages: [...messages], provider: selectedProvider ?? undefined },
+    payload: {
+      messages: [...messages],
+      provider: selectedProvider ?? undefined,
+      // Exactly what the Instructions box shows. Empty means send none rather
+      // than send an empty string the agent would have to special-case.
+      system: instructions.trim() || undefined,
+    },
   });
 }
 
@@ -491,13 +497,10 @@ function flowInstance() {
 }
 
 function renderProviderLabel() {
+  // The wordmark is the only place the choice is shown now that Chat has no
+  // picker of its own — it is visible from every tab, which the picker was not.
   const name = selectedProvider ?? defaultProvider ?? 'No provider';
   el('model').textContent = name;
-  // The picker now lives inside Chat, collapsed, so the summary has to carry
-  // the current selection — otherwise choosing a provider gives no feedback
-  // without expanding the thing you just used.
-  const current = el('providerCurrent');
-  if (current) current.textContent = name;
 }
 
 function updateAttachmentUI() {
@@ -582,17 +585,123 @@ el('confirmTabSelection')?.addEventListener('click', async () => {
 });
 
 // Provider picker
+/**
+ * One provider, rendered into whichever Models list asked for it.
+ *
+ * These rows carry no radio any more. Which model answers is chosen in Chat,
+ * beside the composer that uses it, and this list is where a model is
+ * inspected, downloaded, loaded and configured. Two places to make the same
+ * choice meant two controls that could disagree on screen; one place to make
+ * it and one place to describe it is the split that survived.
+ */
+function providerRow(listEl, item) {
+  const name = item.name;
+  const label = document.createElement('div');
+  label.className = 'popover-item';
+
+  const span = document.createElement('span');
+  if (item.ok === false) {
+    // `detail` over `error` when there is one: the code says a provider is
+    // broken, the detail says which environment variable would fix it. The
+    // agent prefixes the detail with the provider's own name, which would read
+    // as "agnes — agnes: set …" once this adds the name too.
+    const why = (item.detail ?? item.error ?? 'unavailable').replace(new RegExp(`^${name}:\\s*`), '');
+    span.textContent = `${name} — ${why}`;
+    // The whole value of this row is an instruction, and an instruction cut
+    // off at the panel edge is not one.
+    label.classList.add('is-unavailable');
+  } else {
+    span.textContent = `${name} (${item.model ?? item.type})`;
+  }
+
+  label.append(span);
+  listEl.append(label);
+  // A hosted model's facts come from the shortlist entry rather than from
+  // `meta`, which only a local provider has.
+  if (item.ok !== false && item.type !== 'local') {
+    const chosen = item.models?.find((m) => (m.id ?? m) === item.model);
+    if (chosen && typeof chosen === 'object') listEl.append(apiMetaRow(chosen));
+  }
+
+  // A router serves hundreds of models, so which one it is asking for is the
+  // setting that matters — shown only when there is genuinely a choice.
+  if (item.models?.length > 1) listEl.append(modelPicker(name, item));
+  // What the model is, before you commit to downloading several hundred
+  // megabytes of it.
+  if (item.meta) listEl.append(metaRow(item.meta));
+  // A local provider is configured long before it can answer, so it carries
+  // its own state: the weights are a separate, large, downloadable thing.
+  if (item.weights) listEl.append(weightsRow(name, item));
+}
+
+/**
+ * A hosted model's facts, from the shortlist its provider published.
+ *
+ * Deliberately narrower than `metaRow`: everything shown here was read from
+ * the vendor's own `/models` endpoint, and a price carries the date it was
+ * read because a price goes stale in a way a context window does not.
+ */
+function apiMetaRow(model) {
+  const row = document.createElement('div');
+  row.className = 'meta-row';
+
+  const facts = [model.vendor, tokens(model.contextTokens)].filter(Boolean);
+  if (model.pricePerM) {
+    facts.push(`$${model.pricePerM.in}/$${model.pricePerM.out} per M`);
+  }
+  if (facts.length) {
+    const line = document.createElement('span');
+    line.className = 'meta-facts';
+    line.textContent = facts.join(' · ');
+    if (model.pricedAt) line.title = `Prices read from the vendor's API on ${model.pricedAt}`;
+    row.append(line);
+  }
+
+  for (const tag of model.strengths ?? []) {
+    const chip = document.createElement('span');
+    chip.className = 'meta-tag';
+    chip.textContent = tag;
+    row.append(chip);
+  }
+
+  if (!facts.length && !model.strengths?.length) {
+    const none = document.createElement('span');
+    none.className = 'meta-note';
+    none.textContent = 'No context window or price published.';
+    row.append(none);
+  }
+
+  return row;
+}
+
+/** Local models run in the agent; everything else is somebody's API. */
+const isLocal = (item) => item.type === 'local';
+
 async function loadProviders() {
-  const listEl = el('providerList');
-  listEl.innerHTML = 'Loading providers…';
+  // Whichever of these exist right now — the Models lists only once that view
+  // has been built, and the Chat picker whenever Chat has been opened.
+  const lists = [
+    { el: el('localModels'), keep: isLocal, empty: 'No local models configured.' },
+    {
+      el: el('apiModels'),
+      keep: (item) => !isLocal(item),
+      empty: 'No API providers configured. Set a key in the agent’s environment and restart it.',
+    },
+  ].filter((list) => list.el);
+
+  // Only on the first paint. This runs once a second while a model loads or
+  // downloads, and blanking a populated list every tick makes the rows flicker
+  // and throws away focus mid-interaction.
+  for (const list of lists) {
+    if (!list.el.childElementCount) list.el.textContent = 'Loading providers…';
+  }
 
   const res = await send(MSG.PROVIDERS);
   if (!res.ok || !res.data?.providers) {
-    listEl.textContent = 'Could not load providers.';
+    for (const list of lists) list.el.textContent = 'Could not load providers.';
     return;
   }
 
-  listEl.innerHTML = '';
   // `/providers` returns an **array**. This read it as an object keyed by
   // provider name, so `Object.keys` handed back array indices: every provider
   // was listed as "0", and selecting one stored "0" as the chosen provider —
@@ -600,50 +709,218 @@ async function loadProviders() {
   // shows this list had no button and could not be opened.
   const configured = res.data.providers;
   defaultProvider = configured.find((p) => p.isDefault)?.name ?? defaultProvider;
+  providerCache = configured;
 
-  if (configured.length === 0) {
-    listEl.textContent = 'No providers configured.';
-    return;
+  for (const list of lists) {
+    list.el.innerHTML = '';
+    const mine = configured.filter(list.keep);
+    if (mine.length === 0) {
+      list.el.textContent = list.empty;
+      continue;
+    }
+    for (const item of mine) providerRow(list.el, item);
   }
 
-  for (const item of configured) {
-    const name = item.name;
-    const label = document.createElement('label');
-    label.className = 'popover-item';
-    const chk = document.createElement('input');
-    chk.type = 'radio';
-    chk.name = 'activeProvider';
-    chk.value = name;
-    chk.checked = name === (selectedProvider ?? defaultProvider);
-    // A provider the agent could not construct cannot answer a turn, so it is
-    // shown with its reason rather than offered as a choice.
-    chk.disabled = item.ok === false;
+  renderChatModels(configured);
+}
 
-    const span = document.createElement('span');
-    span.textContent = item.ok === false
-      ? `${name} — ${item.error ?? 'unavailable'}`
-      : `${name} (${item.model ?? item.type})`;
+/* ---------- Chat: which model answers ---------- */
 
-    chk.addEventListener('change', async () => {
-      if (!chk.checked) return;
-      selectedProvider = name;
-      await setSettings({ selectedProvider });
-      renderProviderLabel();
-      // Collapse the picker instead of switching view: it is already inside
-      // Chat, so there is nowhere left to navigate to.
-      el('providerInline')?.removeAttribute('open');
-    });
+/**
+ * The last provider list read from the agent, so the Chat picker can be
+ * rebuilt without another round trip.
+ */
+let providerCache = [];
 
-    label.append(chk, span);
-    listEl.append(label);
-
-    // What the model is, before you commit to downloading several hundred
-    // megabytes of it.
-    if (item.meta) listEl.append(metaRow(item.meta));
-    // A local provider is configured long before it can answer, so it carries
-    // its own state: the weights are a separate, large, downloadable thing.
-    if (item.weights) listEl.append(weightsRow(name, item));
+/**
+ * Every model that could answer, local and hosted alike, as one flat list.
+ *
+ * Named `type · vendor · model` so the option itself says where it runs and
+ * who made it — the distinction that decides whether a turn costs money and
+ * whether anything leaves the machine.
+ */
+function chatChoices(providers) {
+  const choices = [];
+  for (const item of providers) {
+    if (item.ok === false) continue;
+    if (item.type === 'local') {
+      choices.push({
+        provider: item.name,
+        model: item.model,
+        label: ['local', item.meta?.vendor, item.model ?? item.name].filter(Boolean).join(' · '),
+      });
+      continue;
+    }
+    // A hosted provider contributes one option per model it offers, so
+    // switching model and switching provider are the same gesture.
+    const models = item.models?.length ? item.models : [{ id: item.model }];
+    for (const entry of models) {
+      const id = entry.id ?? entry;
+      choices.push({
+        provider: item.name,
+        model: id,
+        label: ['api', entry.vendor ?? item.name, id].filter(Boolean).join(' · '),
+      });
+    }
   }
+  return choices;
+}
+
+/** `provider::model` — one value the <select> can carry for both halves. */
+const choiceKey = (choice) => `${choice.provider}::${choice.model}`;
+
+function currentChoiceKey(providers) {
+  const name = selectedProvider ?? defaultProvider;
+  const item = providers.find((p) => p.name === name && p.ok !== false);
+  // Fall back to the default provider — LFM locally — rather than to whatever
+  // happens to be first, so an unreachable saved choice degrades predictably.
+  const usable = item ?? providers.find((p) => p.name === defaultProvider && p.ok !== false)
+    ?? providers.find((p) => p.ok !== false);
+  return usable ? choiceKey({ provider: usable.name, model: usable.model }) : null;
+}
+
+function renderChatModels(providers) {
+  const select = el('chatModel');
+  if (!select) return;
+
+  const choices = chatChoices(providers);
+  const current = currentChoiceKey(providers);
+  select.innerHTML = '';
+  for (const choice of choices) {
+    const option = new Option(choice.label, choiceKey(choice));
+    option.selected = choiceKey(choice) === current;
+    select.append(option);
+  }
+  appliedChoice = current;
+  syncChatModelButtons();
+}
+
+/** What is actually in force, against which a pending change is measured. */
+let appliedChoice = null;
+
+function syncChatModelButtons() {
+  const select = el('chatModel');
+  const changed = Boolean(select?.value) && select.value !== appliedChoice;
+  el('chatModelApply').disabled = !changed;
+  el('chatModelCancel').disabled = !changed;
+}
+
+async function applyChatModel() {
+  const select = el('chatModel');
+  const [provider, model] = select.value.split('::');
+  el('chatModelApply').disabled = true;
+  el('chatModelCancel').disabled = true;
+
+  // A hosted provider may need to be pointed at a different model first; a
+  // local one is its own model and has nothing to switch.
+  const item = providerCache.find((p) => p.name === provider);
+  if (item && item.type !== 'local' && item.model !== model) {
+    const res = await send(MSG.SET_PROVIDER_MODEL, { name: provider, model });
+    if (!res.ok) {
+      notice(`Could not switch model: ${res.error}`);
+      syncChatModelButtons();
+      return;
+    }
+    item.model = model;
+  }
+
+  selectedProvider = provider;
+  await setSettings({ selectedProvider });
+  appliedChoice = select.value;
+  renderProviderLabel();
+  syncChatModelButtons();
+}
+
+el('chatModel')?.addEventListener('change', syncChatModelButtons);
+el('chatModelApply')?.addEventListener('click', applyChatModel);
+el('chatModelCancel')?.addEventListener('click', () => {
+  const select = el('chatModel');
+  if (appliedChoice) select.value = appliedChoice;
+  syncChatModelButtons();
+});
+
+/* ---------- Chat: the instructions the model is given ---------- */
+
+/**
+ * The default system prompt.
+ *
+ * Short on purpose: the smallest model here is 230M, and every sentence of
+ * preamble is context it does not spend on the question. Skills append their
+ * own text after this, server-side.
+ */
+const DEFAULT_INSTRUCTIONS =
+  'You are AIDA, a concise assistant running on the user\'s own machine. '
+  + 'Answer directly. If a tool is available and the question is about this machine, '
+  + 'call the tool and answer from what it returns rather than guessing.';
+
+let instructions = DEFAULT_INSTRUCTIONS;
+
+function renderInstructions() {
+  const box = el('instructionsText');
+  if (!box) return;
+  box.value = instructions;
+  const custom = instructions.trim() !== DEFAULT_INSTRUCTIONS.trim();
+  el('instructionsState').textContent = custom ? 'edited' : 'default';
+  el('instructionsHint').textContent = `${instructions.trim().length} characters sent before every message`;
+}
+
+el('instructionsText')?.addEventListener('input', async () => {
+  instructions = el('instructionsText').value;
+  el('instructionsState').textContent =
+    instructions.trim() === DEFAULT_INSTRUCTIONS.trim() ? 'default' : 'edited';
+  el('instructionsHint').textContent = `${instructions.trim().length} characters sent before every message`;
+  await setSettings({ instructions });
+});
+
+el('instructionsReset')?.addEventListener('click', async () => {
+  instructions = DEFAULT_INSTRUCTIONS;
+  renderInstructions();
+  await setSettings({ instructions });
+});
+
+/**
+ * Which model a hosted provider talks to, effective on the next message.
+ *
+ * Nothing is resident to evict the way a local model's weights are, so there
+ * is no loading state to show here — the switch is a field on the next request
+ * body and the row simply re-renders with the new name.
+ */
+function modelPicker(name, item) {
+  const row = document.createElement('div');
+  row.className = 'weights-row';
+
+  const select = document.createElement('select');
+  select.className = 'device-select model-select';
+  select.setAttribute('aria-label', `Which model ${name} should use`);
+  for (const entry of item.models) {
+    const id = entry.id ?? entry;
+    const option = new Option(id, id);
+    option.selected = id === item.model;
+    select.append(option);
+  }
+
+  // Blank until there is something to report. The facts about the chosen
+  // model are already on the line above; repeating the context window here
+  // just printed "1049k ctx" twice.
+  const note = document.createElement('span');
+  note.className = 'weights-state';
+
+  select.addEventListener('change', async () => {
+    select.disabled = true;
+    const res = await send(MSG.SET_PROVIDER_MODEL, { name, model: select.value });
+    select.disabled = false;
+    if (!res.ok) {
+      note.textContent = `Could not switch: ${res.error}`;
+      return;
+    }
+    // The provider's own name line carries the model too, so re-read rather
+    // than patching one label and leaving the other stale.
+    if (res.data?.persisted === false) note.textContent = 'In use now · could not save for next start';
+    loadProviders();
+  });
+
+  row.append(select, note);
+  return row;
 }
 
 /** 262144 → "262k". Exact token counts are noise at this size. */
@@ -847,19 +1124,26 @@ function loadButton(name, item, busy) {
 }
 
 /**
- * Re-read the provider list while a download runs.
+ * Re-read the provider list while a download or a load runs.
  *
  * One timer, cancelled and re-armed by each render, so switching tabs or
  * re-rendering cannot leave two polls racing. It stops on its own: the next
- * render only re-arms it while `downloading` is still true.
+ * render only re-arms it while the work is still in flight.
+ *
+ * The view test was `activeView === 'chat'`, from when Chat was the only place
+ * a provider row appeared. Once the rows moved to Models the tick did nothing
+ * there, so pressing Load flipped the button to "Loading…" and left it that
+ * way for good — the model finished loading seconds later and the panel never
+ * asked again.
  */
 let weightsPoll = null;
+const PROVIDER_VIEWS = new Set(['chat', 'models']);
 
 function scheduleWeightsPoll() {
   if (weightsPoll) clearTimeout(weightsPoll);
   weightsPoll = setTimeout(() => {
     weightsPoll = null;
-    if (activeView === 'chat') loadProviders();
+    if (PROVIDER_VIEWS.has(activeView)) loadProviders();
   }, 1_000);
 }
 
@@ -930,6 +1214,10 @@ async function refresh() {
 getSettings().then((settings) => {
   selectedProvider = settings.selectedProvider;
   localInstance = settings.instance;
+  // An empty string is a deliberate "send no instructions"; only an absent
+  // setting falls back to the default text.
+  instructions = settings.instructions ?? DEFAULT_INSTRUCTIONS;
+  renderInstructions();
   renderProviderLabel();
   refresh();
   setView(activeView);
@@ -990,8 +1278,10 @@ let flowHistoryRunId = null;
 let relayTranscriptCount = 0;
 let relayTranscriptRunId = null;
 // Matches the initial `active` / `hidden` state in index.html — see the note
-// on the tab strip there.
+// on the tab strip there. `modelsSource` does the same for the Models view's
+// own strip, where Relay is the tab that needs nothing installed.
 let activeView = 'flow';
+let modelsSource = 'relay';
 let currentRelayRun = null;
 let selectedRelaySource = null;
 const MAX_RELAY_TURNS = 2_147_483_646;
@@ -2108,11 +2398,35 @@ async function setView(view) {
   if (view === 'chat') await loadProviders();
 }
 
+/**
+ * Which source the Models view is showing: relay sites, local weights, or
+ * hosted APIs. Purely a view switch — the data behind all three was already
+ * fetched when the view opened, so this stays instant.
+ */
+function setModelsSource(source) {
+  modelsSource = source;
+  for (const [id, name] of [
+    ['modelsRelayBtn', 'relay'],
+    ['modelsLocalBtn', 'local'],
+    ['modelsApiBtn', 'api'],
+  ]) {
+    const selected = name === source;
+    el(id)?.classList.toggle('active', selected);
+    el(id)?.setAttribute('aria-selected', String(selected));
+  }
+  el('modelsRelaySource').hidden = source !== 'relay';
+  el('modelsLocalSource').hidden = source !== 'local';
+  el('modelsApiSource').hidden = source !== 'api';
+}
+
 el('relayBtn')?.addEventListener('click', () => setView('relay'));
 el('flowBtn')?.addEventListener('click', () => setView('flow'));
 el('modelsBtn')?.addEventListener('click', () => setView('models'));
 el('chatBtn')?.addEventListener('click', () => setView('chat'));
 el('modelsRefresh')?.addEventListener('click', refreshRelaySites);
+el('modelsRelayBtn')?.addEventListener('click', () => setModelsSource('relay'));
+el('modelsLocalBtn')?.addEventListener('click', () => setModelsSource('local'));
+el('modelsApiBtn')?.addEventListener('click', () => setModelsSource('api'));
 
 el('relayRefresh')?.addEventListener('click', refreshRelaySites);
 

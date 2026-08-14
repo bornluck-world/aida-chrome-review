@@ -1,0 +1,61 @@
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { aidaHome } from '../config.js';
+import { keyEnvVar } from './base.js';
+
+/**
+ * Where a provider's API key comes from.
+ *
+ * Two sources, in order:
+ *   1. the environment — `ANTHROPIC_API_KEY`, or `AIDA_PROVIDER_<NAME>_KEY`
+ *   2. a file in the state directory, one key per provider
+ *
+ * The environment wins, because it is the more deliberate of the two: someone
+ * exporting a variable for one run means it for that run, and a file left on
+ * disk months ago should not quietly override them.
+ *
+ * `config.json` remains off limits for key material either way. It is a
+ * project file — meant to be read, diffed and committed — while `.aida/` is
+ * gitignored and already holds the bearer token, so a key here is exactly as
+ * local as that already is.
+ */
+const KEY_DIR = 'keys';
+
+/**
+ * Keys live in `.aida/keys/<name>` rather than `.aida/<name>` for one reason:
+ * `.aida/` already contains `token`, `paired.json` and `audit.log`, and a
+ * provider named after any of those would overwrite it. A subdirectory makes
+ * that collision impossible instead of merely unlikely.
+ */
+export function keyFile(name, home = aidaHome()) {
+  return join(home, KEY_DIR, name);
+}
+
+export function providerKey(name, type, { home = aidaHome() } = {}) {
+  const fromEnv = process.env[keyEnvVar(name, type)];
+  if (fromEnv?.trim()) return fromEnv.trim();
+
+  try {
+    // Trimmed: an editor that adds a trailing newline must not produce a key
+    // that fails authentication for a reason nobody can see.
+    return readFileSync(keyFile(name, home), 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Write a key for `name`, readable only by this user. */
+export function saveProviderKey(name, key, { home = aidaHome() } = {}) {
+  const dir = join(home, KEY_DIR);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // Mode on the open rather than after it, so the file is never briefly
+  // world-readable — the same care `token.js` takes with the bearer token.
+  writeFileSync(keyFile(name, home), `${key.trim()}\n`, { mode: 0o600, flag: 'w' });
+  return keyFile(name, home);
+}
+
+/** Both places a key could be, for an error message that says what to do. */
+export function keySources(name, type, home = aidaHome()) {
+  return { env: keyEnvVar(name, type), file: keyFile(name, home) };
+}

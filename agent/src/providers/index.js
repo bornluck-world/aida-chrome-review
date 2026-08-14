@@ -1,7 +1,9 @@
 import { createAnthropicProvider } from './anthropic.js';
 import { createOpenAICompatProvider } from './openai-compat.js';
 import { createLocalProvider } from './local.js';
-import { ProviderError, keyEnvVar } from './base.js';
+import { ProviderError } from './base.js';
+import { resolveApiEntry } from './api-catalog.js';
+import { providerKey } from './keys.js';
 
 const FACTORIES = {
   anthropic: createAnthropicProvider,
@@ -27,8 +29,13 @@ export function createRegistry(config) {
       continue;
     }
     try {
-      const apiKey = process.env[keyEnvVar(name, entry.type)] ?? null;
-      const provider = factory({ name, config: entry, apiKey });
+      // Environment first, then `.aida/keys/<name>` — never config.json.
+      const apiKey = providerKey(name, entry.type);
+      // A known hosted endpoint carries its own base URL and default model, so
+      // the config entry only has to name it. An entry that names nothing
+      // recognised passes through untouched.
+      const resolved = entry.type === 'openai-compat' ? resolveApiEntry(name, entry) : entry;
+      const provider = factory({ name, config: resolved, apiKey });
       // Any provider may describe itself in config — context window, release
       // date, what it is good at. The local adapter fills this from the
       // catalog; an API provider has no such catalog, and guessing on its
@@ -75,6 +82,9 @@ export function createRegistry(config) {
           model: p.model,
           ok: true,
           isDefault: p.name === defaultName,
+          // The shortlist a hosted provider offers, so the panel can present a
+          // choice instead of a fixed name. Absent for anything with one model.
+          ...(p.models?.length ? { models: p.models } : {}),
           // What the model is and what it claims to be for: context window,
           // publication date, strength tags. Populated from the catalog for a
           // known local model, and from `meta` on the config entry for

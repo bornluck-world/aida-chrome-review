@@ -51,6 +51,9 @@ export function createLocalProvider({ name, config }) {
   const meta = entry
     ? {
       catalog: entry.id,
+      // Who published the weights, taken from the repository path rather than
+      // stated twice. The Chat picker names a model "local · liquidai · …".
+      vendor: entry.repo?.split('/')[0]?.toLowerCase() ?? null,
       params: entry.params,
       quant: entry.quant,
       contextTokens: entry.contextTokens,

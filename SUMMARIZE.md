@@ -55,6 +55,10 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D64](#d64) | Chat had no door, and now has a model of its own behind it | 2026-08-14 |
 | [D65](#d65) | Skills: one folder, per-surface scoping, and a request for tools that is never a grant | 2026-08-14 |
 | [D66](#d66) | "Busy" usually means stuck, so reload once before believing it | 2026-08-14 |
+| [D67](#d67) | Two hosted vendors, no adapter — a preset is three facts, not code | 2026-08-15 |
+| [D68](#d68) | Keys move to `.aida/keys/`, and the environment still wins | 2026-08-15 |
+| [D69](#d69) | One place to choose a model, one place to describe it | 2026-08-15 |
+| [D70](#d70) | The system prompt is shown because it is sent | 2026-08-15 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -2046,3 +2050,121 @@ carries on. That test found a second bug — `waitForComplete` allows a fixed 1.
 for the SPA, nowhere near enough for ChatGPT after a reload, so the retry landed
 on a page with no composer and returned `site_layout_changed`: a broken-adapter
 error for a page that was still booting. The reload now polls for the composer.
+
+## D67
+### Two hosted vendors, no adapter — a preset is three facts, not code
+
+**Chosen:** OpenRouter and Agnes are entries in `API_CATALOG`
+([api-catalog.js](agent/src/providers/api-catalog.js)), not new adapters. A
+config entry is one line naming the preset.
+
+**Why.** Both speak `POST /v1/chat/completions` with a Bearer key — the dialect
+`openai-compat.js` was written for. What they actually need is a base URL, a
+default model and the name of a key variable. Writing an adapter per vendor
+would duplicate an SSE parser three times so that three constants could differ.
+
+**What a preset may not claim.** No context window, price or release date is
+invented. `MODEL_CATALOG`'s numbers are measured off files on disk; a hosted
+endpoint's are measured by asking it. OpenRouter's `GET /models` gave the
+1.05M windows and the per-million prices, so those are in the catalogue **with
+`pricedAt`** — a price has a shelf life a context window does not. Agnes
+publishes neither, so its row says "No context window or price published"
+rather than showing a guess.
+
+**Switching model needs no restart.** The adapter held its model in a `const`
+captured at startup, which is the only reason a restart was ever required —
+nothing is resident for a hosted provider the way weights are for a local one.
+It is a `let` with a `setModel`, and the returned object exposes `model` as a
+**getter**: as a plain property, `/providers` would have kept reporting the
+startup value after a successful switch, showing one model in the panel while
+messages went to another. Verified live on one running agent — asked its own
+family name, the answer changed from "GPT-5" to "Gemini" across a switch.
+
+**The shortlist is a contract.** OpenRouter serves 411 text models; three are
+offered, and `setModel` refuses anything else so the panel cannot ask for a
+name it was never shown. A provider with no shortlist — a self-hosted gateway —
+accepts any name, because what it serves is its own business.
+
+Measured on the way in: Agnes returns `reasoning_content`, a field this adapter
+dropped. A model that thinks before answering looked like one that stalled —
+the same failure the local Qwen adapter had, for the same reason.
+
+## D68
+### Keys move to `.aida/keys/`, and the environment still wins
+
+**Chosen:** a provider key may live in `.aida/keys/<name>`, read as a fallback
+after the environment variable.
+
+**Why the subdirectory.** `.aida/` already holds `token`, `paired.json` and
+`audit.log`. A provider named `token` writing straight into `.aida/` would
+overwrite the bearer token and lock the extension out of its own agent. A
+subdirectory makes that impossible rather than merely unlikely, and there is a
+test asserting `keyFile('token')` lands in `keys/`.
+
+**Why the environment still wins.** It is the more deliberate of the two:
+exporting a variable for one run means it for that run, and a file written
+months ago should not silently override it.
+
+**What did not change.** `config.json` still never holds key material. It is a
+project file — meant to be read, diffed, committed — while `.aida/` is
+gitignored, which is what makes a key file acceptable there at all.
+
+A missing key is now a **startup** error naming the variable, not a 401 on the
+first message; that string is what the panel row shows, so the failure state is
+also the instruction. Keyless self-hosted gateways are still allowed, because
+that is the case `openai-compat` exists for.
+
+Worth knowing: `mode: 0o600` on the write is a no-op on Windows. The files land
+as `644` because NTFS uses ACLs, and Node's mode does not map onto them.
+
+## D69
+### One place to choose a model, one place to describe it
+
+**Chosen:** the Models view describes — Relay, Local and API, with facts,
+device, download and load. Chat chooses, with one dropdown listing local and
+hosted models together as `type · vendor · model`.
+
+**Why.** The radio buttons were in both places at once, in three lists that all
+existed in the DOM simultaneously. Radios group by `name` document-wide, so a
+single group meant selecting under Models silently deselected the identical row
+in Chat: one setting, two views, disagreeing on screen. Per-list groups plus a
+`data-provider` sync fixed the symptom; deleting the second control fixed the
+cause.
+
+**Why one combined list.** "Which model" is one question. Where it runs is a
+property of the answer — spelled out in every option — not a separate decision
+to make first.
+
+**Apply and Cancel rather than applying on change.** Choosing a model can evict
+a resident one and start a load; a stray scroll over a dropdown should not
+trigger that. Both buttons are disabled until the selection differs from what is
+in force, which makes "nothing pending" the resting state.
+
+**The fallback bug this exposed.** `config.defaultProvider` was only ever set on
+the zero-config path. A written `providers` block with no `defaultProvider` fell
+through to *whichever provider the registry constructed first* — an order
+dependency — and reported `undefined` to the panel. The default is now the small
+local model whenever it is configured: it costs nothing, needs no key, and is
+the one choice that cannot fail for a reason outside this machine.
+
+## D70
+### The system prompt is shown because it is sent
+
+**Chosen:** Chat carries an editable Instructions box, prefilled with the
+default system prompt, persisted, and sent as `system` with every turn.
+
+**Why.** It was already being sent and never shown, which made instructed
+behaviour look innate. A model that answers a certain way because it was told
+to is a different thing from a model that answers that way on its own, and only
+one of them is fixable by the person reading the reply.
+
+**Why it is short.** The smallest model here is 230M; every sentence of preamble
+is context it does not spend on the question.
+
+**Skills are not editable here.** They are appended server-side after this text
+and enabled in `config.json`. Showing them in this box would imply an override
+it does not have.
+
+An empty box means send no instructions, and that is distinct from unset: the
+stored setting defaults to `null`, so only an absent value falls back to the
+default wording.

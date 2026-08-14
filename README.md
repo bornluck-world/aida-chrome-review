@@ -855,12 +855,45 @@ tool_started: Get-Date          tool_finished: exit=0
 }
 ```
 
-Keys go in `AIDA_PROVIDER_DEEPSEEK_KEY` / `AIDA_PROVIDER_GEMINI_KEY`. Tool use is not mapped for this adapter yet, so these are chat-only. Keys are read from the environment only — `ANTHROPIC_API_KEY`, or `AIDA_PROVIDER_<NAME>_KEY` for a named provider. A misconfigured provider is reported by `GET /providers` rather than stopping the agent from starting.
+Keys go in `AIDA_PROVIDER_DEEPSEEK_KEY` / `AIDA_PROVIDER_GEMINI_KEY`. Tool use is not mapped for this adapter yet, so these are chat-only. A misconfigured provider is reported by `GET /providers` rather than stopping the agent from starting.
+
+### Known hosted endpoints
+
+Two vendors need no `baseUrl` — they are presets in
+[api-catalog.js](agent/src/providers/api-catalog.js), so naming one is enough:
+
+```json
+{
+  "openrouter": { "type": "openai-compat", "catalog": "openrouter" },
+  "agnes":      { "type": "openai-compat", "catalog": "agnes" }
+}
+```
+
+OpenRouter offers three models in the panel (`openai/gpt-5.6-luna`,
+`…-luna-pro`, `google/gemini-3.7-flash`); write `model` yourself to reach any of
+the other 400-odd. Switching model in Models → API takes effect on the next
+message — no restart, because nothing is resident for a hosted provider.
+
+### Where keys live
+
+Two places, checked in order:
+
+1. the environment — `ANTHROPIC_API_KEY`, or `AIDA_PROVIDER_<NAME>_KEY`
+2. `.aida/keys/<name>` — one key per file, gitignored
+
+The environment wins: a variable exported for one run should not be overridden
+by a file written months ago. Keys are never read from `config.json`, which is
+meant to be committed. A preset with no key refuses at startup and names the
+variable it wants, rather than passing and 401-ing on the first message.
+
+> On Windows the `0600` mode on those files is a no-op — NTFS uses ACLs, so
+> they land as `644`.
 
 ## Configuration
 
 `config.json` lives at the **repository root and is committed**. It holds no
-secrets — provider keys are read from the environment only — so it is safe to
+secrets — provider keys live in the environment or `.aida/keys/`, never here —
+so it is safe to
 read, diff, review, and paste into a bug report. `AIDA_CONFIG` points elsewhere
 if you need it.
 
@@ -1017,7 +1050,7 @@ This is a localhost port that will eventually run shell commands, so a few thing
 - **Web Flow execution is separately capped** by `webShellMode`, also default `off`, and by `shellMode`. The Flow UI can choose a stricter mode for one run but cannot raise either ceiling. ChatGPT cannot select or change the mode.
 - PowerShell jobs run **hidden by default** ([D47](SUMMARIZE.md#d47)); tick **Visible** for a run and each finished console waits at an Enter prompt. Visibility changes presentation only: approval, allowlist, timeout, output cap, process-tree Stop, and audit behavior remain enforced by the agent.
 - An unanswered approval **denies** after 5 minutes, and a client disconnect mid-approval denies too. Failing closed is the only safe default when nobody is watching.
-- Keys are read from the environment only. `GET /providers` is asserted never to return key material, and the extension holds the pairing token and nothing else.
+- Keys come from the environment or `.aida/keys/<name>`, never from `config.json` and never from the extension. `GET /providers` is asserted never to return key material, and the extension holds the pairing token and nothing else.
 
 Known gap: the token file is written `0600`, which Windows does not enforce (verified as `644` on NTFS). Any local process running as you can read it. See PLAN.md §6.2.
 

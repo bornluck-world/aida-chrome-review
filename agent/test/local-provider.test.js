@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRegistry } from '../src/providers/index.js';
 import { createLocalProvider } from '../src/providers/local.js';
 import { modelPath, modelStatus, DEFAULT_MODEL, MODEL_CATALOG } from '../src/providers/model-store.js';
+import { API_CATALOG } from '../src/providers/api-catalog.js';
+
+/** Everything the zero-config path invents: local weights, then hosted presets. */
+const INVENTED = [...Object.keys(MODEL_CATALOG), ...Object.keys(API_CATALOG)];
 
 /**
  * The local provider, tested without loading a model.
@@ -152,9 +156,13 @@ test('with no key and no config, Chat offers every catalogued model', async () =
   process.env.AIDA_CONFIG = join(tmpdir(), 'aida-no-such-config.json');
   try {
     const config = loadConfig();
-    assert.deepEqual(Object.keys(config.providers), Object.keys(MODEL_CATALOG));
+    assert.deepEqual(Object.keys(config.providers), INVENTED);
     for (const [id, entry] of Object.entries(config.providers)) {
-      assert.deepEqual(entry, { type: 'local', catalog: id });
+      // A hosted preset is listed the same way, by name only. It reports
+      // itself unusable until its key is in the environment, which is the
+      // state that tells the user what to do rather than hiding the option.
+      const type = MODEL_CATALOG[id] ? 'local' : API_CATALOG[id].type;
+      assert.deepEqual(entry, { type, catalog: id });
     }
     assert.equal(config.defaultProvider, 'lfm2.5-230m', 'the smallest leads');
   } finally {
@@ -235,14 +243,240 @@ test('persisting one model\'s device does not delete the others', async () => {
     const config = loadConfig({ home: dir, configFile });
     assert.deepEqual(
       Object.keys(config.providers).sort(),
-      Object.keys(MODEL_CATALOG).sort(),
-      'every catalogued model survives',
+      [...INVENTED].sort(),
+      'every catalogued model and hosted preset survives',
     );
     assert.equal(config.providers['lfm2.5-230m'].device, 'cpu', 'and the choice is kept');
     assert.equal(config.providers['minicpm5-1b'].device, undefined, 'others keep the default');
   } finally {
     if (previousKey !== undefined) process.env.ANTHROPIC_API_KEY = previousKey;
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a hosted preset needs only its name in config', () => {
+  // OpenRouter and Agnes both speak the OpenAI /chat/completions dialect, so
+  // neither gets an adapter — the preset supplies the base URL and a default
+  // model, and the config entry is one line naming it.
+  const key = 'AIDA_PROVIDER_OPENROUTER_KEY';
+  const previous = process.env[key];
+  process.env[key] = 'test-key';
+  try {
+    const registry = createRegistry({
+      providers: { openrouter: { type: 'openai-compat', catalog: 'openrouter' } },
+    });
+    const listed = registry.list().find((p) => p.name === 'openrouter');
+    assert.equal(listed.ok, true, 'constructed from the preset alone');
+    assert.equal(listed.model, API_CATALOG.openrouter.model);
+    assert.equal(listed.meta, undefined, 'and claims no context window it cannot measure');
+  } finally {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  }
+});
+
+test('a key can live in .aida/keys instead of the environment', async () => {
+  const { saveProviderKey, providerKey } = await import('../src/providers/keys.js');
+  const home = mkdtempSync(join(tmpdir(), 'aida-keys-'));
+  const envName = 'AIDA_PROVIDER_AGNES_KEY';
+  const previous = process.env[envName];
+  delete process.env[envName];
+  try {
+    saveProviderKey('agnes', 'sk-from-file', { home });
+    assert.equal(providerKey('agnes', 'openai-compat', { home }), 'sk-from-file');
+  } finally {
+    if (previous !== undefined) process.env[envName] = previous;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('the environment beats a key file', async () => {
+  // The more deliberate of the two wins: exporting a variable for one run
+  // means it for that run, and a file written months ago should not override.
+  const { saveProviderKey, providerKey } = await import('../src/providers/keys.js');
+  const home = mkdtempSync(join(tmpdir(), 'aida-keys-'));
+  const envName = 'AIDA_PROVIDER_AGNES_KEY';
+  const previous = process.env[envName];
+  process.env[envName] = 'sk-from-env';
+  try {
+    saveProviderKey('agnes', 'sk-from-file', { home });
+    assert.equal(providerKey('agnes', 'openai-compat', { home }), 'sk-from-env');
+  } finally {
+    if (previous === undefined) delete process.env[envName];
+    else process.env[envName] = previous;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('a key file keeps its own directory, away from the bearer token', async () => {
+  // `.aida/` holds `token`, `paired.json` and `audit.log`. A provider named
+  // `token` writing straight into `.aida/` would overwrite the bearer token
+  // and lock the extension out of its own agent.
+  const { keyFile } = await import('../src/providers/keys.js');
+  const home = join(tmpdir(), 'aida-home');
+  assert.equal(keyFile('token', home), join(home, 'keys', 'token'));
+  assert.notEqual(keyFile('token', home), join(home, 'token'));
+});
+
+test('a trailing newline in a key file is not part of the key', async () => {
+  // Every editor adds one. A key that fails authentication because of an
+  // invisible character is a bad afternoon.
+  const { providerKey } = await import('../src/providers/keys.js');
+  const home = mkdtempSync(join(tmpdir(), 'aida-keys-'));
+  const envName = 'AIDA_PROVIDER_AGNES_KEY';
+  const previous = process.env[envName];
+  delete process.env[envName];
+  try {
+    mkdirSync(join(home, 'keys'), { recursive: true });
+    writeFileSync(join(home, 'keys', 'agnes'), 'sk-padded\n\n', 'utf8');
+    assert.equal(providerKey('agnes', 'openai-compat', { home }), 'sk-padded');
+  } finally {
+    if (previous !== undefined) process.env[envName] = previous;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('a config with providers but no default still falls back to the local model', async () => {
+  // It fell through to "whichever the registry built first" — an order
+  // dependency — and reported `undefined` to the panel, which then had no
+  // fallback of its own to reach for.
+  const { loadConfig } = await import('../src/config.js');
+  const dir = mkdtempSync(join(tmpdir(), 'aida-cfg-'));
+  const configFile = join(dir, 'config.json');
+  try {
+    writeFileSync(
+      configFile,
+      JSON.stringify({
+        providers: {
+          openrouter: { type: 'openai-compat', catalog: 'openrouter' },
+          'lfm2.5-230m': { type: 'local', catalog: 'lfm2.5-230m' },
+        },
+      }),
+      'utf8',
+    );
+    const config = loadConfig({ home: dir, configFile });
+    assert.equal(config.defaultProvider, 'lfm2.5-230m');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the fallbacks are the small local model and Luna', async () => {
+  // Two defaults, stated once each. Chat falls back to the local model because
+  // it costs nothing and needs no key; the hosted fallback is Luna.
+  const { DEFAULT_MODEL_ID } = await import('../src/providers/model-store.js');
+  const { DEFAULT_API_ID, DEFAULT_API_MODEL } = await import('../src/providers/api-catalog.js');
+  assert.equal(DEFAULT_MODEL_ID, 'lfm2.5-230m');
+  assert.equal(DEFAULT_API_ID, 'openrouter');
+  assert.equal(DEFAULT_API_MODEL, 'openai/gpt-5.6-luna');
+  assert.equal(API_CATALOG[DEFAULT_API_ID].model, DEFAULT_API_MODEL, 'the preset uses it too');
+  assert.equal(API_CATALOG.agnes.model, 'agnes-2.5-flash');
+});
+
+test('switching model takes effect without a restart', () => {
+  // The provider held its model in a closure taken at startup, so the panel
+  // could only ever say "restart to use it". Nothing is resident for a hosted
+  // endpoint — the same URL serves every model it offers — so the switch is
+  // one field on the next request rather than a rebuild.
+  const key = 'AIDA_PROVIDER_OPENROUTER_KEY';
+  const previous = process.env[key];
+  process.env[key] = 'test-key';
+  try {
+    const registry = createRegistry({
+      providers: { openrouter: { type: 'openai-compat', catalog: 'openrouter' } },
+    });
+    const provider = registry.resolve('openrouter');
+    assert.equal(provider.model, 'openai/gpt-5.6-luna');
+
+    const result = provider.setModel('google/gemini-3.7-flash');
+    assert.deepEqual(result, { name: 'openrouter', model: 'google/gemini-3.7-flash', changed: true });
+    assert.equal(provider.model, 'google/gemini-3.7-flash', 'the live object reports the new model');
+    assert.equal(
+      registry.list().find((p) => p.name === 'openrouter').model,
+      'google/gemini-3.7-flash',
+      'and so does /providers — a snapshot property would have frozen the old one',
+    );
+
+    assert.throws(() => provider.setModel('anthropic/claude-opus-5'), /does not offer/);
+    assert.equal(provider.model, 'google/gemini-3.7-flash', 'a refused switch changes nothing');
+  } finally {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  }
+});
+
+test('a provider with no shortlist accepts any model name', () => {
+  // A self-hosted gateway publishes no list, and what it serves is the
+  // caller's business rather than this adapter's.
+  const registry = createRegistry({
+    providers: { localgw: { type: 'openai-compat', baseUrl: 'http://127.0.0.1:1234/v1' } },
+  });
+  const provider = registry.resolve('localgw');
+  assert.equal(provider.setModel('whatever-i-am-serving').model, 'whatever-i-am-serving');
+});
+
+test('only a model the provider offers can be chosen', () => {
+  // The shortlist is the contract. A free-text model name arriving from the
+  // panel would be a request the panel had no business making.
+  const offered = API_CATALOG.openrouter.models.map((m) => m.id);
+  assert.deepEqual(offered, [
+    'openai/gpt-5.6-luna',
+    'openai/gpt-5.6-luna-pro',
+    'google/gemini-3.7-flash',
+  ]);
+  assert.ok(offered.includes(API_CATALOG.openrouter.model), 'the default is one of them');
+});
+
+test('a hosted preset with no key says which variable to set', () => {
+  // Rather than constructing happily and failing with a 401 on the first
+  // message. The reason reaches the panel, where it is the whole instruction.
+  const key = 'AIDA_PROVIDER_AGNES_KEY';
+  const previous = process.env[key];
+  const previousHome = process.env.AIDA_HOME;
+  delete process.env[key];
+  // An empty state directory too, or a key file on this machine satisfies the
+  // provider and there is no missing key left to report — which is precisely
+  // what happened the first time this ran after `.aida/keys/agnes` existed.
+  process.env.AIDA_HOME = mkdtempSync(join(tmpdir(), 'aida-empty-'));
+  try {
+    const registry = createRegistry({
+      providers: { agnes: { type: 'openai-compat', catalog: 'agnes' } },
+    });
+    const listed = registry.list().find((p) => p.name === 'agnes');
+    assert.equal(listed.ok, false);
+    assert.equal(listed.error, 'missing_api_key');
+    assert.match(listed.detail, /AIDA_PROVIDER_AGNES_KEY/);
+  } finally {
+    rmSync(process.env.AIDA_HOME, { recursive: true, force: true });
+    if (previous !== undefined) process.env[key] = previous;
+    if (previousHome === undefined) delete process.env.AIDA_HOME;
+    else process.env.AIDA_HOME = previousHome;
+  }
+});
+
+test('a keyless self-hosted endpoint is still allowed', () => {
+  // The adapter exists for gateways on the loopback interface that have no
+  // key at all. Only a *known* hosted endpoint demands one.
+  const registry = createRegistry({
+    providers: { localgw: { type: 'openai-compat', baseUrl: 'http://127.0.0.1:1234/v1' } },
+  });
+  assert.equal(registry.list().find((p) => p.name === 'localgw').ok, true);
+});
+
+test('an explicit setting beats the preset it came from', () => {
+  const key = 'AIDA_PROVIDER_OPENROUTER_KEY';
+  const previous = process.env[key];
+  process.env[key] = 'test-key';
+  try {
+    const registry = createRegistry({
+      providers: {
+        openrouter: { type: 'openai-compat', catalog: 'openrouter', model: 'anthropic/claude-opus-5' },
+      },
+    });
+    assert.equal(registry.list().find((p) => p.name === 'openrouter').model, 'anthropic/claude-opus-5');
+  } finally {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
   }
 });
 

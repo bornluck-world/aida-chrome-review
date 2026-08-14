@@ -10,6 +10,14 @@ const DEFAULTS = {
   token: null,
   selectedProvider: null,
   /**
+   * The system prompt the Chat tab sends, editable in the panel.
+   *
+   * `null` rather than the text itself: the panel owns the default wording, and
+   * an empty string here is a deliberate "send no instructions" that must not
+   * be mistaken for "unset".
+   */
+  instructions: null,
+  /**
    * Which browser this copy of the extension is running in.
    *
    * The agent can have several extensions connected at once — one per Chrome

@@ -1,4 +1,4 @@
-import { ProviderError, textEvent, doneEvent, retryableStatus } from './base.js';
+import { ProviderError, textEvent, thinkingEvent, doneEvent, retryableStatus, keyEnvVar } from './base.js';
 
 /**
  * The escape hatch: anything speaking the widely-cloned
@@ -13,8 +13,42 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
   if (!config.baseUrl) {
     throw new ProviderError('missing_base_url', `${name}: baseUrl is required`);
   }
+  // Only for endpoints known to require one. A self-hosted gateway on the
+  // loopback interface legitimately has no key, and demanding one would break
+  // the case this adapter was written for.
+  if (config.requiresKey && !apiKey) {
+    throw new ProviderError(
+      'missing_api_key',
+      `${name}: set ${keyEnvVar(name, 'openai-compat')} in the agent's environment, then restart it`,
+    );
+  }
   const baseUrl = config.baseUrl.replace(/\/+$/, '');
-  const model = config.model ?? 'gpt-4o-mini';
+  // Mutable, because switching model is a setting rather than a rebuild: an
+  // endpoint that serves hundreds of models is the same endpoint whichever one
+  // you ask for, so there is nothing to tear down and nothing to reload.
+  let model = config.model ?? 'gpt-4o-mini';
+  const offered = (config.models ?? []).map((m) => m.id ?? m);
+
+  /**
+   * Point this provider at another model, now.
+   *
+   * A request already in flight is unaffected: `stream` reads `model` once
+   * while building its body, so a switch mid-answer cannot change the model
+   * halfway through the reply it is already receiving.
+   */
+  function setModel(next) {
+    if (typeof next !== 'string' || !next.trim()) {
+      throw new ProviderError('invalid_model', 'model must be a non-empty string');
+    }
+    // The shortlist is a contract when there is one. Without one — a
+    // self-hosted gateway — any name is the caller's business.
+    if (offered.length && !offered.includes(next)) {
+      throw new ProviderError('model_not_offered', `${name} does not offer "${next}".`);
+    }
+    const changed = next !== model;
+    model = next;
+    return { name, model, changed };
+  }
 
   async function call(body, signal) {
     const headers = { 'content-type': 'application/json', ...(config.headers ?? {}) };
@@ -70,6 +104,13 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       const choice = chunk.choices?.[0];
       if (!choice) continue;
       if (choice.finish_reason) finishReason = choice.finish_reason;
+      // Reasoning models on this dialect put their thinking in a second field
+      // beside `content` — Agnes calls it `reasoning_content`, others
+      // `reasoning`. Dropping it makes a model that thinks before answering
+      // look like one that stalled, which is exactly how the local Qwen
+      // adapter appeared to return nothing.
+      const thinking = choice.delta?.reasoning_content ?? choice.delta?.reasoning;
+      if (thinking) yield thinkingEvent(thinking);
       const text = choice.delta?.content;
       if (text) yield textEvent(text);
     }
@@ -90,7 +131,24 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
   // chat route must not offer tools to it — a model handed tools by an adapter
   // that drops them describes commands in prose instead of calling anything.
   // See PLAN.md open question 5.
-  return { name, type: 'openai-compat', model, baseUrl, supportsTools: false, stream, test };
+  return {
+    name,
+    type: 'openai-compat',
+    // A getter, not a snapshot: `setModel` changes what this provider talks
+    // to, and a plain property would have frozen the value taken at startup —
+    // leaving `/providers` reporting the old model forever after a switch.
+    get model() {
+      return model;
+    },
+    // The shortlist this provider offers, when it has one. A router serves
+    // hundreds of models; the picker shows the few that were chosen.
+    models: config.models ?? null,
+    baseUrl,
+    supportsTools: false,
+    setModel,
+    stream,
+    test,
+  };
 }
 
 /**

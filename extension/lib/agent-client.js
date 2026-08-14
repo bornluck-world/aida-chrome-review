@@ -151,6 +151,14 @@ export async function setProviderDevice({ name, device }) {
   });
 }
 
+/** Pick which model a hosted provider uses, from the shortlist it offers. */
+export async function setProviderModel({ name, model }) {
+  return request(`/providers/${encodeURIComponent(name)}/model`, {
+    method: 'POST',
+    body: { model },
+  });
+}
+
 export async function testProvider(name) {
   return request(`/providers/${encodeURIComponent(name)}/test`, { method: 'POST' });
 }

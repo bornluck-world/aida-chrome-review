@@ -20,9 +20,15 @@
           <span class="model" id="model">Connecting</span>
         </div>
       </div>
+      <!--
+        Models sits up here rather than in the tab strip below: the strip is for
+        the three surfaces you *work* in, and Models is where you go to set one
+        up and come straight back. Grouping it with Setup and Dock says that.
+      -->
       <div class="bar-right">
-        <button class="toolbar-button" id="openSidePanelBtn" aria-label="Dock to Side Panel" data-balloon-pos="left">Dock</button>
+        <button class="toolbar-button" id="modelsBtn" type="button" aria-selected="false" aria-label="Models and providers" data-balloon-pos="left">Models</button>
         <button class="toolbar-button" id="setup" aria-label="Open setup" data-balloon-pos="left">Setup</button>
+        <button class="toolbar-button" id="openSidePanelBtn" aria-label="Dock to Side Panel" data-balloon-pos="left">Dock</button>
       </div>
     </header>
 
@@ -40,7 +46,6 @@
     <nav class="workspace-tabs" aria-label="AIDA workspace">
       <button class="workspace-tab active" id="flowBtn" type="button" aria-selected="true">Flow</button>
       <button class="workspace-tab" id="relayBtn" type="button" aria-selected="false">Relay</button>
-      <button class="workspace-tab" id="modelsBtn" type="button" aria-selected="false">Models</button>
       <button class="workspace-tab" id="chatBtn" type="button" aria-selected="false">Chat</button>
     </nav>
 
@@ -186,23 +191,69 @@
       starting a run and also when not relaying at all.
     -->
     <section class="models-panel" id="modelsPanel" hidden>
-      <div class="models-head">
-        <div>
-          <strong>Web relay models</strong>
-          <span class="models-caption">Driven through browser tabs. No API key is used.</span>
-        </div>
-        <button type="button" class="icon-button" id="modelsRefresh" aria-label="Re-probe adapters" data-balloon-pos="left">Refresh</button>
-      </div>
       <!--
-        Grouped by whether the site needs an account, because that is the first
-        thing that determines whether a peer will answer — and it is invisible
-        from the adapter probe, which only reports that a composer was found.
+        Three sources of the same thing — something that can answer a turn —
+        split because what you *do* with each is different: a relay site is
+        probed, a local model is downloaded and loaded, an API provider needs a
+        key in the environment. Relay leads because it is the one that works
+        with nothing installed and nothing paid for.
       -->
-      <div class="models-list" id="relaySites"></div>
-      <div class="models-note" id="modelsMsg">
-        Click a model name to open only that site. Site access is granted at
-        install; "withheld" means Chrome's own Site access setting is blocking
-        it. READY means the composer was found — not that the site will answer.
+      <nav class="models-tabs" aria-label="Model source">
+        <button class="models-tab active" id="modelsRelayBtn" type="button" aria-selected="true">Relay</button>
+        <button class="models-tab" id="modelsLocalBtn" type="button" aria-selected="false">Local</button>
+        <button class="models-tab" id="modelsApiBtn" type="button" aria-selected="false">API</button>
+      </nav>
+
+      <div class="models-source" id="modelsRelaySource">
+        <div class="models-head">
+          <div>
+            <strong>Web relay models</strong>
+            <span class="models-caption">Driven through browser tabs. No API key is used.</span>
+          </div>
+          <button type="button" class="icon-button" id="modelsRefresh" aria-label="Re-probe adapters" data-balloon-pos="left">Refresh</button>
+        </div>
+        <!--
+          Grouped by whether the site needs an account, because that is the first
+          thing that determines whether a peer will answer — and it is invisible
+          from the adapter probe, which only reports that a composer was found.
+        -->
+        <div class="models-list" id="relaySites"></div>
+        <div class="models-note" id="modelsMsg">
+          Click a model name to open only that site. Site access is granted at
+          install; "withheld" means Chrome's own Site access setting is blocking
+          it. READY means the composer was found — not that the site will answer.
+        </div>
+      </div>
+
+      <div class="models-source" id="modelsLocalSource" hidden>
+        <div class="models-head">
+          <div>
+            <strong>Local models</strong>
+            <span class="models-caption">Run inside the agent. Nothing leaves this machine.</span>
+          </div>
+        </div>
+        <div class="models-list" id="localModels"></div>
+        <div class="models-note">
+          Weights download once and stay on disk. Only one model is held in
+          memory at a time — loading a second unloads the first.
+        </div>
+      </div>
+
+      <div class="models-source" id="modelsApiSource" hidden>
+        <div class="models-head">
+          <div>
+            <strong>API models</strong>
+            <span class="models-caption">Hosted. Billed to your own account.</span>
+          </div>
+        </div>
+        <div class="models-list" id="apiModels"></div>
+        <div class="models-note">
+          Keys come from the agent's environment, or from
+          <code>.aida/keys/&lt;name&gt;</code> — never from <code>config.json</code>,
+          which is meant to be committed, and never from the extension.
+          Changing a model takes effect on the next message and is remembered
+          for the next start.
+        </div>
       </div>
     </section>
 
@@ -450,16 +501,45 @@
 
     <section class="chat-panel" id="chatPanel" hidden>
       <!--
-        Provider picker, folded into Chat rather than living behind its own
-        tab. It only ever affected chat turns, so a separate tab put the
-        setting a navigation away from the thing it changes.
+        Which model answers, chosen beside the composer that uses it. Local
+        weights and hosted models are one list, because "which model" is one
+        question — where it runs is a property of the answer, not a separate
+        decision, and it is spelled out in every option.
+
+        Apply and Cancel rather than applying on change: choosing a model can
+        evict a resident one and start a load, which is not something a stray
+        scroll over a dropdown should trigger.
       -->
-      <details class="provider-inline" id="providerInline">
+      <div class="chat-model">
+        <select id="chatModel" aria-label="Which model answers"></select>
+        <button type="button" class="secondary" id="chatModelApply" disabled>Apply</button>
+        <button type="button" class="secondary" id="chatModelCancel" disabled>Cancel</button>
+      </div>
+
+      <!--
+        The system prompt, shown because it is sent. It was invisible before,
+        which made a model's behaviour look innate when it was instructed.
+        Skills the agent adds are appended after this text and are not editable
+        here — they are enabled in config.json, and showing them as editable
+        would imply an override this box does not have.
+      -->
+      <details class="chat-instructions" id="chatInstructions">
         <summary>
-          <span>Provider</span>
-          <span class="provider-current" id="providerCurrent">—</span>
+          <span>Instructions</span>
+          <span class="instructions-state" id="instructionsState">default</span>
         </summary>
-        <div class="popover-body" id="providerList"></div>
+        <div class="instructions-body">
+          <textarea
+            id="instructionsText"
+            rows="4"
+            spellcheck="false"
+            aria-label="Instructions sent to the model before your message"
+          ></textarea>
+          <div class="instructions-actions">
+            <span class="instructions-hint" id="instructionsHint"></span>
+            <button type="button" class="linky" id="instructionsReset">Reset</button>
+          </div>
+        </div>
       </details>
 
       <main id="log" class="log" aria-live="polite">

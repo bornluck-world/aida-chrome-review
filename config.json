@@ -1,6 +1,11 @@
 {
   "shellMode": "auto",
   "webShellMode": "auto",
+  "skills": {
+    "chat": [
+      "machine-facts"
+    ]
+  },
   "relay": {
     "enabled": true,
     "sites": {
@@ -10,7 +15,7 @@
       },
       "gemini": {
         "via": "extension",
-        "instance": "19223c"
+        "instance": "19222c"
       },
       "deepseek": {
         "via": "extension",
@@ -32,6 +37,30 @@
         "via": "extension",
         "instance": "19223c"
       }
+    }
+  },
+  "providers": {
+    "lfm2.5-230m": {
+      "type": "local",
+      "catalog": "lfm2.5-230m",
+      "device": "gpu"
+    },
+    "minicpm5-1b": {
+      "type": "local",
+      "catalog": "minicpm5-1b"
+    },
+    "qwen3.5-0.8b": {
+      "type": "local",
+      "catalog": "qwen3.5-0.8b"
+    },
+    "openrouter": {
+      "type": "openai-compat",
+      "catalog": "openrouter",
+      "model": "openai/gpt-5.6-luna"
+    },
+    "agnes": {
+      "type": "openai-compat",
+      "catalog": "agnes"
     }
   }
 }

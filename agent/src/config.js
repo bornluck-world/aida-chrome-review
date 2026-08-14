@@ -3,6 +3,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 
 import { REPOSITORY_ROOT } from './paths.js';
 import { MODEL_CATALOG, DEFAULT_MODEL_ID } from './providers/model-store.js';
+import { API_CATALOG } from './providers/api-catalog.js';
 
 // Re-exported: this was defined here, and plenty already imports it from here.
 export { REPOSITORY_ROOT };
@@ -230,6 +231,22 @@ export function persistSiteInstance({ site, instance, configFile = configPath() 
  * The zero-config path invents providers that are not in the file at all, so
  * this creates the entry when it is missing rather than dropping the setting.
  */
+/**
+ * Remember which model a hosted provider should use.
+ *
+ * Same shape as `persistProviderDevice` and for the same reason: a choice made
+ * in the panel that does not survive a restart is a setting the user has to
+ * make again every morning.
+ */
+export function persistProviderModel({ provider, model, catalog, configFile = configPath() }) {
+  const current = readJson(configFile) ?? {};
+  const providers = { ...(current.providers ?? {}) };
+  const existing = providers[provider] ?? { type: 'openai-compat', ...(catalog ? { catalog } : {}) };
+  providers[provider] = { ...existing, model };
+  writeFileSync(configFile, `${JSON.stringify({ ...current, providers }, null, 2)}\n`, 'utf8');
+  return providers[provider];
+}
+
 export function persistProviderDevice({ provider, device, catalog, configFile = configPath() }) {
   const current = readJson(configFile) ?? {};
 
@@ -243,9 +260,17 @@ export function persistProviderDevice({ provider, device, catalog, configFile = 
   const existingProviders = current.providers ?? {};
   const providers = Object.keys(existingProviders).length > 0
     ? { ...existingProviders }
-    : Object.fromEntries(
-      Object.keys(MODEL_CATALOG).map((id) => [id, { type: 'local', catalog: id }]),
-    );
+    : {
+      ...Object.fromEntries(
+        Object.keys(MODEL_CATALOG).map((id) => [id, { type: 'local', catalog: id }]),
+      ),
+      // The hosted presets are part of the invented set too, so leaving them
+      // out here would delete them the first time someone switched a device —
+      // the same deletion this whole branch exists to prevent.
+      ...Object.fromEntries(
+        Object.entries(API_CATALOG).map(([id, preset]) => [id, { type: preset.type, catalog: id }]),
+      ),
+    };
 
   const existing = providers[provider] ?? { type: 'local', ...(catalog ? { catalog } : {}) };
   providers[provider] = { ...existing, device };
@@ -304,10 +329,29 @@ export function loadConfig({ home = aidaHome(), configFile = configPath() } = {}
   // knows how to fix. Listing them all is what makes the choice visible;
   // a single entry would hide two models behind a config edit.
   if (Object.keys(config.providers).length === 0) {
-    config.providers = Object.fromEntries(
-      Object.keys(MODEL_CATALOG).map((id) => [id, { type: 'local', catalog: id }]),
-    );
+    config.providers = {
+      ...Object.fromEntries(
+        Object.keys(MODEL_CATALOG).map((id) => [id, { type: 'local', catalog: id }]),
+      ),
+      // Listed too, and each will report itself unusable until its key is in
+      // the environment. That refusal is the point: an empty API tab says
+      // "nothing is possible here", where a provider named beside the variable
+      // it wants says exactly what to do next. Nothing is sent anywhere and no
+      // key is stored by listing one.
+      ...Object.fromEntries(
+        Object.entries(API_CATALOG).map(([id, preset]) => [id, { type: preset.type, catalog: id }]),
+      ),
+    };
     config.defaultProvider ??= DEFAULT_MODEL_ID;
+  }
+
+  // A written `providers` block with no `defaultProvider` used to fall through
+  // to "whichever the registry constructed first" — an order dependency, and
+  // one that reported `undefined` to the panel. The fallback is the small
+  // local model whenever it is configured: it costs nothing, needs no key, and
+  // is the one choice that cannot fail for a reason outside this machine.
+  if (!config.defaultProvider && config.providers[DEFAULT_MODEL_ID]) {
+    config.defaultProvider = DEFAULT_MODEL_ID;
   }
 
   return config;
