@@ -443,6 +443,30 @@ body.panel {
 .popover-item input[type="checkbox"],
 .popover-item input[type="radio"] { cursor: pointer; }
 /*
+  Live right now: a local model resident in memory, or the model a hosted
+  provider is currently pointed at. A tinted row rather than a badge, so the
+  answer to "which one is actually in play" survives a glance down the list.
+
+  `--ok` at low alpha rather than a fixed green: it has to sit on both the
+  light and dark backgrounds, and the token already differs between them.
+*/
+.provider-block { padding: 2px 0; }
+.provider-block.is-active {
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  border-left: 2px solid var(--ok);
+  border-radius: 3px;
+  /* The rule eats 2px on the left; give it back so the tinted block's text
+     stays on the same left edge as every untinted one above and below it. */
+  padding: 4px 4px 4px 4px;
+  margin-left: -6px;
+}
+/* The indent on these is measured from the row's own left edge, and the block
+   has just moved that edge. Pull it back so a tinted model's facts line up
+   with an untinted one's. */
+.provider-block.is-active .meta-row,
+.provider-block.is-active .weights-row { padding-left: 20px; }
+
+/*
   A provider that cannot run says why, and the why is a sentence naming an
   environment variable — longer than the 345px panel. It wraps rather than
   ellipsising, because half an instruction is worse than none.

@@ -195,16 +195,16 @@
         Three sources of the same thing — something that can answer a turn —
         split because what you *do* with each is different: a relay site is
         probed, a local model is downloaded and loaded, an API provider needs a
-        key in the environment. Relay leads because it is the one that works
+        key in the environment. Web leads because it is the one that works
         with nothing installed and nothing paid for.
       -->
       <nav class="models-tabs" aria-label="Model source">
-        <button class="models-tab active" id="modelsRelayBtn" type="button" aria-selected="true">Relay</button>
+        <button class="models-tab active" id="modelsWebBtn" type="button" aria-selected="true">Web</button>
         <button class="models-tab" id="modelsLocalBtn" type="button" aria-selected="false">Local</button>
         <button class="models-tab" id="modelsApiBtn" type="button" aria-selected="false">API</button>
       </nav>
 
-      <div class="models-source" id="modelsRelaySource">
+      <div class="models-source" id="modelsWebSource">
         <div class="models-head">
           <div>
             <strong>Web relay models</strong>
@@ -251,8 +251,8 @@
           Keys come from the agent's environment, or from
           <code>.aida/keys/&lt;name&gt;</code> — never from <code>config.json</code>,
           which is meant to be committed, and never from the extension.
-          Changing a model takes effect on the next message and is remembered
-          for the next start.
+          Pick which of these answers in <strong>Chat</strong>; the highlighted
+          row is the one in use now.
         </div>
       </div>
     </section>

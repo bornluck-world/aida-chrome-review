@@ -596,6 +596,38 @@ el('confirmTabSelection')?.addEventListener('click', async () => {
  */
 function providerRow(listEl, item) {
   const name = item.name;
+
+  // A hosted provider with a shortlist is listed flat — one row per model,
+  // the way local weights are. The dropdown that used to live here asked the
+  // same question the Chat picker asks, in a place that only describes.
+  if (item.ok !== false && item.type !== 'local' && item.models?.length > 1) {
+    for (const entry of item.models) {
+      const id = entry.id ?? entry;
+      // One block per model. The title, its facts and its controls are one
+      // thing being described, so the "in use" tint has to be able to cover
+      // all of them — as siblings in the list, it could only ever reach the
+      // title and stopped mid-description.
+      const block = document.createElement('div');
+      block.className = 'provider-block';
+      // Which of them the provider is pointed at right now — the thing the
+      // dropdown used to answer by being set.
+      if (id === item.model) block.classList.add('is-active');
+
+      const row = document.createElement('div');
+      row.className = 'popover-item';
+      const text = document.createElement('span');
+      text.textContent = `${name} · ${id}`;
+      row.append(text);
+      block.append(row);
+      if (typeof entry === 'object') block.append(apiMetaRow(entry));
+      listEl.append(block);
+    }
+    return;
+  }
+
+  const block = document.createElement('div');
+  block.className = 'provider-block';
+
   const label = document.createElement('div');
   label.className = 'popover-item';
 
@@ -612,26 +644,27 @@ function providerRow(listEl, item) {
     label.classList.add('is-unavailable');
   } else {
     span.textContent = `${name} (${item.model ?? item.type})`;
+    // Resident right now, and therefore answering without a load first. The
+    // one state a glance down this list should never have to be worked out.
+    if (item.state === 'ready') block.classList.add('is-active');
   }
 
   label.append(span);
-  listEl.append(label);
+  block.append(label);
   // A hosted model's facts come from the shortlist entry rather than from
   // `meta`, which only a local provider has.
   if (item.ok !== false && item.type !== 'local') {
     const chosen = item.models?.find((m) => (m.id ?? m) === item.model);
-    if (chosen && typeof chosen === 'object') listEl.append(apiMetaRow(chosen));
+    if (chosen && typeof chosen === 'object') block.append(apiMetaRow(chosen));
   }
 
-  // A router serves hundreds of models, so which one it is asking for is the
-  // setting that matters — shown only when there is genuinely a choice.
-  if (item.models?.length > 1) listEl.append(modelPicker(name, item));
   // What the model is, before you commit to downloading several hundred
   // megabytes of it.
-  if (item.meta) listEl.append(metaRow(item.meta));
+  if (item.meta) block.append(metaRow(item.meta));
   // A local provider is configured long before it can answer, so it carries
   // its own state: the weights are a separate, large, downloadable thing.
-  if (item.weights) listEl.append(weightsRow(name, item));
+  if (item.weights) block.append(weightsRow(name, item));
+  listEl.append(block);
 }
 
 /**
@@ -878,50 +911,6 @@ el('instructionsReset')?.addEventListener('click', async () => {
   await setSettings({ instructions });
 });
 
-/**
- * Which model a hosted provider talks to, effective on the next message.
- *
- * Nothing is resident to evict the way a local model's weights are, so there
- * is no loading state to show here — the switch is a field on the next request
- * body and the row simply re-renders with the new name.
- */
-function modelPicker(name, item) {
-  const row = document.createElement('div');
-  row.className = 'weights-row';
-
-  const select = document.createElement('select');
-  select.className = 'device-select model-select';
-  select.setAttribute('aria-label', `Which model ${name} should use`);
-  for (const entry of item.models) {
-    const id = entry.id ?? entry;
-    const option = new Option(id, id);
-    option.selected = id === item.model;
-    select.append(option);
-  }
-
-  // Blank until there is something to report. The facts about the chosen
-  // model are already on the line above; repeating the context window here
-  // just printed "1049k ctx" twice.
-  const note = document.createElement('span');
-  note.className = 'weights-state';
-
-  select.addEventListener('change', async () => {
-    select.disabled = true;
-    const res = await send(MSG.SET_PROVIDER_MODEL, { name, model: select.value });
-    select.disabled = false;
-    if (!res.ok) {
-      note.textContent = `Could not switch: ${res.error}`;
-      return;
-    }
-    // The provider's own name line carries the model too, so re-read rather
-    // than patching one label and leaving the other stale.
-    if (res.data?.persisted === false) note.textContent = 'In use now · could not save for next start';
-    loadProviders();
-  });
-
-  row.append(select, note);
-  return row;
-}
 
 /** 262144 → "262k". Exact token counts are noise at this size. */
 function tokens(n) {
@@ -1279,9 +1268,9 @@ let relayTranscriptCount = 0;
 let relayTranscriptRunId = null;
 // Matches the initial `active` / `hidden` state in index.html — see the note
 // on the tab strip there. `modelsSource` does the same for the Models view's
-// own strip, where Relay is the tab that needs nothing installed.
+// own strip, where Web is the tab that needs nothing installed.
 let activeView = 'flow';
-let modelsSource = 'relay';
+let modelsSource = 'web';
 let currentRelayRun = null;
 let selectedRelaySource = null;
 const MAX_RELAY_TURNS = 2_147_483_646;
@@ -2406,7 +2395,7 @@ async function setView(view) {
 function setModelsSource(source) {
   modelsSource = source;
   for (const [id, name] of [
-    ['modelsRelayBtn', 'relay'],
+    ['modelsWebBtn', 'web'],
     ['modelsLocalBtn', 'local'],
     ['modelsApiBtn', 'api'],
   ]) {
@@ -2414,7 +2403,7 @@ function setModelsSource(source) {
     el(id)?.classList.toggle('active', selected);
     el(id)?.setAttribute('aria-selected', String(selected));
   }
-  el('modelsRelaySource').hidden = source !== 'relay';
+  el('modelsWebSource').hidden = source !== 'web';
   el('modelsLocalSource').hidden = source !== 'local';
   el('modelsApiSource').hidden = source !== 'api';
 }
@@ -2424,7 +2413,7 @@ el('flowBtn')?.addEventListener('click', () => setView('flow'));
 el('modelsBtn')?.addEventListener('click', () => setView('models'));
 el('chatBtn')?.addEventListener('click', () => setView('chat'));
 el('modelsRefresh')?.addEventListener('click', refreshRelaySites);
-el('modelsRelayBtn')?.addEventListener('click', () => setModelsSource('relay'));
+el('modelsWebBtn')?.addEventListener('click', () => setModelsSource('web'));
 el('modelsLocalBtn')?.addEventListener('click', () => setModelsSource('local'));
 el('modelsApiBtn')?.addEventListener('click', () => setModelsSource('api'));
 

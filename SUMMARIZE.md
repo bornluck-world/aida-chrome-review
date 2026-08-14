@@ -59,6 +59,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D68](#d68) | Keys move to `.aida/keys/`, and the environment still wins | 2026-08-15 |
 | [D69](#d69) | One place to choose a model, one place to describe it | 2026-08-15 |
 | [D70](#d70) | The system prompt is shown because it is sent | 2026-08-15 |
+| [D71](#d71) | A flat list of models, with the live one tinted whole | 2026-08-15 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -2168,3 +2169,40 @@ it does not have.
 An empty box means send no instructions, and that is distinct from unset: the
 stored setting defaults to `null`, so only an absent value falls back to the
 default wording.
+
+## D71
+### A flat list of models, with the live one tinted whole
+
+**Chosen:** the Models view lists one row per *model*, not per provider —
+OpenRouter's three appear as three rows, the way local weights already did —
+and whatever is live right now carries a green tint over its whole block. The
+sub-tab is **Web**, not Relay.
+
+**Why flatten.** The dropdown inside the API row asked the same question the
+Chat picker asks, in the view that only describes. Two controls for one setting
+is what [D69](#d69) removed from the radio buttons; the dropdown was the same
+mistake one layer down. `modelPicker` is deleted rather than left orphaned —
+the route and the message it used are still there, driven by Chat's Apply.
+
+**What flattening cost, and how it is paid back.** A dropdown answers "which one
+is in use" by being set. A flat list has no such affordance, so the model a
+provider is currently pointed at is tinted — the same treatment a resident local
+model gets. One question, one answer, both tabs. For a local model the tint
+tracks `state === 'ready'`, so it follows Load and Unload live rather than
+marking a static fact.
+
+**Why a wrapper element.** The tint first went on the title row, and covered
+only the title: the title, the facts and the controls were three *siblings*
+appended straight into the list, so a class on the first could never reach the
+other two. Each model is now one `.provider-block`, which is also the honest
+structure — they were always one thing being described.
+
+The indent needed a correction that is easy to miss: `.meta-row` and
+`.weights-row` are padded from their own left edge, and a tinted block shifts
+that edge, so a highlighted model's facts would sit 6px right of every
+unhighlighted one. They are pulled back inside an active block.
+
+**Web rather than Relay** for the tab label, and the rename went through the
+ids and the state key — `modelsWebBtn`, `modelsWebSource`, `'web'` — rather
+than stopping at the visible string. `relaySites` and `refreshRelaySites` keep
+their names: they refer to the agent's relay feature, not to this filter.
