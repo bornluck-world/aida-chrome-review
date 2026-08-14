@@ -296,6 +296,15 @@ const WRITE_SAMPLE_MS = 900;
  * looks identical to a finished one — which is exactly the window `generating`
  * covers on the sites that have it.
  */
+/**
+ * How long a reloaded page has to produce a composer.
+ *
+ * Generous: a cold chat SPA on a slow connection is the case this has to
+ * survive, and the alternative — giving up early — turns a recoverable stuck
+ * tab into a failed run.
+ */
+const COMPOSER_WAIT_MS = 30_000;
+
 async function stillWriting(tabId, site) {
   const first = await run(tabId, pageSnapshot, [site.selectors]);
   await new Promise((resolve) => setTimeout(resolve, WRITE_SAMPLE_MS));
@@ -509,6 +518,61 @@ export async function poll({ site: siteId, before = 0, tabId = null }) {
     site: siteId,
     conversationId: conversationIdFrom(siteId, tab.url),
     ...state,
+  };
+}
+
+/**
+ * Reload the bound conversation, and wait for it to be usable again.
+ *
+ * The escape hatch for a page that reports itself busy when it is not. Chat
+ * sites leave a "Stop" control mounted and enabled on a finished reply often
+ * enough that it has its own trap entry — observed on ChatGPT here, and on
+ * Claude in [D22]. Once that happens the tab is stuck: `generating` is pinned
+ * true, every submit is refused as `busy`, and nothing short of a reload
+ * clears it.
+ *
+ * Returns the post-reload probe so the caller can see whether it worked rather
+ * than assuming it did.
+ */
+export async function reload({ site: siteId, tabId = null }) {
+  const site = getSite(siteId);
+  if (!site) throw Object.assign(new Error(`Unknown site "${siteId}".`), { code: 'unknown_site' });
+
+  await ensurePermission(site);
+  const tab = await findTab(site, tabId);
+  if (!tab) throw Object.assign(new Error(`The ${site.label} tab was closed.`), { code: 'tab_closed' });
+
+  await chrome.tabs.reload(tab.id);
+  await waitForComplete(tab.id);
+
+  // Then wait for the composer, not for a timer.
+  //
+  // `waitForComplete` adds a fixed 1.2s for the SPA to mount, and for ChatGPT
+  // after a reload that is not close to enough — measured: the submit that
+  // followed came back `site_layout_changed`, which reads as a broken adapter
+  // and was really a page still booting. Poll for the thing that has to exist.
+  const deadline = Date.now() + COMPOSER_WAIT_MS;
+  let state = null;
+  for (;;) {
+    state = await run(tab.id, pageProbe, [site.selectors]).catch(() => null);
+    if (state?.ok) break;
+    if (Date.now() > deadline) {
+      throw Object.assign(
+        new Error(`${site.label} did not finish loading within ${COMPOSER_WAIT_MS / 1000}s of the reload.`),
+        { code: 'reload_timeout' },
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+
+  return {
+    site: siteId,
+    tabId: tab.id,
+    conversationId: conversationIdFrom(siteId, (await chrome.tabs.get(tab.id))?.url),
+    ok: true,
+    // Reported rather than enforced: the caller decides what a still-busy page
+    // means, and for Flow that is a different error from a failed reload.
+    generating: Boolean(state?.generating),
   };
 }
 

@@ -41,6 +41,7 @@ const METHODS = {
   'webchat.submit': (p) => webchat.submit(p),
   'webchat.poll': (p) => webchat.poll(p),
   'webchat.stop': (p) => webchat.stop(p),
+  'webchat.reload': (p) => webchat.reload(p),
   'power.keepAwake': (p) => keepAwake(p),
 };
 

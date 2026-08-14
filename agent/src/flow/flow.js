@@ -571,23 +571,19 @@ export function createFlow({ transport, jobs, config }) {
 
     // Teach the web model the protocol in-band. A page cannot discover the
     // localhost API or bearer token, and it never receives either one.
+    // Through the same busy-retry as every other submit. Start is where a
+    // stuck Stop control is *most* likely to be met: the conversation has
+    // usually just been used by hand, which is how it got left in that state.
     let submitted;
     try {
-      submitted = await wire(
+      submitted = await submitOnce(
         run,
-        'webchat.submit',
-        {
-          site: run.site,
-          tabId: run.tabId,
-          prompt: flowSetupPrompt({
-            scriptDirectory: run.scriptDirectory,
-            commandTimeoutMs: config.commandTimeoutMs,
-            siteLabel: run.siteLabel,
-          }),
-          conversationId: run.conversationId,
-          focus: true,
-        },
-        { timeoutMs: 60_000, instance: run.instance || undefined },
+        flowSetupPrompt({
+          scriptDirectory: run.scriptDirectory,
+          commandTimeoutMs: config.commandTimeoutMs,
+          siteLabel: run.siteLabel,
+        }),
+        null,
       );
     } catch (err) {
       fail(run, err);
@@ -666,7 +662,14 @@ export function createFlow({ transport, jobs, config }) {
    * re-reading the message that requested it.
    */
   async function submitToConversation(run, prompt, { attachment = null } = {}) {
-    const submitted = await wire(
+    const submitted = await submitOnce(run, prompt, attachment);
+    run.baseline = submitted.before ?? run.baseline;
+    run.conversationId ??= submitted.conversationId ?? null;
+    return submitted;
+  }
+
+  function rawSubmit(run, prompt, attachment) {
+    return wire(
       run,
       'webchat.submit',
       {
@@ -683,9 +686,64 @@ export function createFlow({ transport, jobs, config }) {
       // backgrounded tab is slower still.
       { timeoutMs: attachment ? 150_000 : 60_000, instance: run.instance || undefined },
     );
-    run.baseline = submitted.before ?? run.baseline;
-    run.conversationId ??= submitted.conversationId ?? null;
-    return submitted;
+  }
+
+  /**
+   * Submit, and if the page says it is busy, reload it once and try again.
+   *
+   * A chat site that leaves its Stop control mounted on a finished reply pins
+   * `generating` true for good: every submit is refused as `busy`, and the run
+   * dies on a page that is doing nothing. Observed on ChatGPT here, and it is
+   * [D22] for Claude. A reload is the only thing that clears it, and it is
+   * exactly what a person does by hand before pressing Start again.
+   *
+   * **Retrying is safe here specifically, and nowhere else.** The general rule
+   * is that a submit is never repeated, because one that already landed
+   * double-sends the prompt (PLAN §16). That rule is about failures *after*
+   * typing. `busy` is raised by a pre-flight check — `pageProbe` and
+   * `stillWriting` both run before `pageAttach` and `pageSubmit` — so nothing
+   * has been typed and nothing has been sent. There is no message to duplicate.
+   *
+   * Once only. A page that is still busy after a reload is genuinely busy, or
+   * genuinely broken, and reloading in a loop would keep destroying the reply
+   * it is waiting for.
+   */
+  async function submitOnce(run, prompt, attachment) {
+    try {
+      return await rawSubmit(run, prompt, attachment);
+    } catch (err) {
+      if (err?.code !== 'busy') throw err;
+
+      record(run, { type: 'busy_reload', site: run.site });
+      log.warn('flow_busy_reload', { id: run.id, site: run.site });
+
+      try {
+        await wire(
+          run,
+          'webchat.reload',
+          { site: run.site, tabId: run.tabId },
+          { timeoutMs: 60_000, instance: run.instance || undefined },
+        );
+      } catch (reloadErr) {
+        // Say which step failed. "tab_closed" while reloading is a different
+        // problem from a page that will not stop generating, and reporting the
+        // busy error here would send someone looking at the wrong thing.
+        throw reloadErr;
+      }
+
+      try {
+        return await rawSubmit(run, prompt, attachment);
+      } catch (again) {
+        if (again?.code !== 'busy') throw again;
+        // A distinct code, because the two mean different things: the first is
+        // usually a stuck control, and this one means the page really is
+        // working — or is broken in a way a reload does not fix.
+        throw Object.assign(
+          new Error(`${run.siteLabel} is still generating after a reload.`),
+          { code: 'busy_after_reload' },
+        );
+      }
+    }
   }
 
   async function deliverResult(run) {

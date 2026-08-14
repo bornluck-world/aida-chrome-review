@@ -786,6 +786,72 @@ test('a part request for a chain that is gone is answered, not ignored', async (
   flow.stop(run.id);
 });
 
+/**
+ * A transport whose composer refuses the first `busyTimes` submits.
+ *
+ * Models the failure this exists for: a page reporting itself busy when it is
+ * not, usually a Stop control the site left mounted on a finished reply.
+ */
+function busyTransport(busyTimes) {
+  const transport = fakeTransport();
+  const inner = transport.call;
+  let refused = 0;
+  transport.reloads = 0;
+  transport.call = async (method, params, options) => {
+    if (method === 'webchat.reload') {
+      transport.reloads += 1;
+      return { ok: true, generating: false };
+    }
+    if (method === 'webchat.submit' && refused < busyTimes) {
+      refused += 1;
+      throw Object.assign(new Error('ChatGPT is still generating.'), { code: 'busy' });
+    }
+    return inner(method, params, options);
+  };
+  return transport;
+}
+
+test('a page that reports itself busy is reloaded once, and the run continues', async () => {
+  // Retrying a submit is normally forbidden — one that already landed would
+  // double-send. `busy` is the exception, and only because it is raised by a
+  // pre-flight check: pageProbe and stillWriting both run before anything is
+  // typed, so there is no message to duplicate.
+  const transport = busyTransport(1);
+  const flow = createFlow({
+    transport,
+    jobs: controlledJobs(),
+    config: { shellMode: 'auto', webShellMode: 'auto', flow: { pollIntervalMs: 5, quietMs: 1 } },
+  });
+
+  const run = await flow.start({ mode: 'auto', instance: '19222c' });
+
+  assert.equal(transport.reloads, 1, 'reloaded once');
+  assert.equal(run.state, FLOW_STATE.WAITING_REPLY, 'and the run carried on');
+  assert.ok(
+    run.history.some((h) => h.type === 'busy_reload'),
+    'the reload is in the history rather than being invisible',
+  );
+  flow.stop(run.id);
+});
+
+test('a page still busy after the reload fails by a different name', async () => {
+  // Two failures mean different things: the first is usually a stuck control,
+  // the second means the page really is working — or is broken in a way a
+  // reload does not fix. Reporting both as `busy` would hide that.
+  const transport = busyTransport(2);
+  const flow = createFlow({
+    transport,
+    jobs: controlledJobs(),
+    config: { shellMode: 'auto', webShellMode: 'auto', flow: { pollIntervalMs: 5, quietMs: 1 } },
+  });
+
+  await assert.rejects(
+    () => flow.start({ mode: 'auto', instance: '19222c' }),
+    (err) => err.code === 'busy_after_reload',
+  );
+  assert.equal(transport.reloads, 1, 'reloaded once, not in a loop');
+});
+
 test('the plan survives a call that does not carry one', async () => {
   // A one-off command in the middle of a plan is legitimate, and the setup
   // prompt allows it. Reading the plan off `lastCall` would blank the panel
