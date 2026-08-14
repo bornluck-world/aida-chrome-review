@@ -724,7 +724,7 @@ function weightsRow(name, item) {
       ? 'Loading…'
       : `${MB(weights.bytes)} · ${item.state === 'ready' ? 'loaded' : 'on disk'}`;
     if (loading) scheduleWeightsPoll();
-    row.append(deviceToggle(name, item, loading), reloadButton(name, loading));
+    row.append(deviceToggle(name, item, loading), loadButton(name, item, loading));
     if (item.state === 'error' && item.lastError) {
       const failed = document.createElement('span');
       failed.className = 'weights-error';
@@ -794,25 +794,42 @@ function deviceToggle(name, item, busy) {
   return select;
 }
 
-/** Drop the model and load it again, without disturbing anything else. */
-function reloadButton(name, busy) {
+/**
+ * Bring the model into memory, or let it go.
+ *
+ * One button with two states rather than Reload, because those are the two
+ * states worth being in. Nothing unloads on idle — a model stays resident until
+ * another one is used — so chatting once with the 1B model held ~1.7GB for the
+ * life of the agent with no way to ask for it back. Measured: the agent sits at
+ * 117MB empty, ~850MB holding LFM2.5, ~1.8GB holding MiniCPM5.
+ */
+function loadButton(name, item, busy) {
+  const loaded = item.state === 'ready';
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'secondary';
-  button.textContent = busy ? 'Loading…' : 'Reload';
+  button.textContent = busy ? 'Loading…' : (loaded ? 'Unload' : 'Load');
   button.disabled = busy;
+  button.setAttribute(
+    'aria-label',
+    loaded
+      ? `Release ${name} from memory. It reloads on the next message.`
+      : `Load ${name} into memory now, instead of on the next message.`,
+  );
+
   button.addEventListener('click', async () => {
     button.disabled = true;
-    button.textContent = 'Loading…';
-    const res = await send(MSG.RELOAD_MODEL, { name });
+    button.textContent = loaded ? 'Unloading…' : 'Loading…';
+    const res = await send(loaded ? MSG.UNLOAD_MODEL : MSG.LOAD_MODEL, { name });
     if (!res.ok) {
       button.disabled = false;
-      button.textContent = 'Reload';
+      button.textContent = loaded ? 'Unload' : 'Load';
       return;
     }
     // Only the provider list re-renders — the transcript, the composer and
     // every other tab are untouched. Nothing here reloads the page.
-    scheduleWeightsPoll();
+    if (loaded) loadProviders();
+    else scheduleWeightsPoll();
   });
   return button;
 }

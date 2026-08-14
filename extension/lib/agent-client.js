@@ -133,9 +133,14 @@ export async function downloadProviderModel(name) {
   return request(`/providers/${encodeURIComponent(name)}/download`, { method: 'POST' });
 }
 
-/** Drop a local model and load it again. Returns once the reload has started. */
-export async function reloadProviderModel(name) {
-  return request(`/providers/${encodeURIComponent(name)}/reload`, { method: 'POST' });
+/** Bring a local model into memory. Returns once loading has started. */
+export async function loadProviderModel(name) {
+  return request(`/providers/${encodeURIComponent(name)}/load`, { method: 'POST' });
+}
+
+/** Let a local model go, and get its memory back. */
+export async function unloadProviderModel(name) {
+  return request(`/providers/${encodeURIComponent(name)}/unload`, { method: 'POST' });
 }
 
 /** Load a local model on the GPU or the CPU, and remember the choice. */

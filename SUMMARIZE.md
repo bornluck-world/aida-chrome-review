@@ -52,6 +52,9 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D61](#d61) | A first run should not begin by changing a machine's security settings | 2026-08-13 |
 | [D62](#d62) | A browser can run headless, and the thing that nearly stopped it was one word | 2026-08-13 |
 | [D63](#d63) | The tab is borrowed for the send and handed straight back — where the site allows it | 2026-08-14 |
+| [D64](#d64) | Chat had no door, and now has a model of its own behind it | 2026-08-14 |
+| [D65](#d65) | Skills: one folder, per-surface scoping, and a request for tools that is never a grant | 2026-08-14 |
+| [D66](#d66) | "Busy" usually means stuck, so reload once before believing it | 2026-08-14 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -1919,3 +1922,127 @@ the active tab reporting `hidden` while two inactive ones reported `visible` —
 so the tab state was measured by behaviour instead. And `Target.activateTarget`
 does not reliably change which tab a window shows; `chrome.tabs.update` does,
 because it is what Chrome itself uses.
+
+---
+
+## D64
+### Chat had no door, and now has a model of its own behind it
+
+**Chosen:** the Chat tab is reachable again, and `type: "local"` runs a GGUF
+inside the agent through node-llama-cpp. Three models are catalogued, one is
+resident at a time, and each can be loaded, unloaded, and pinned to GPU or CPU.
+
+**Chat was already built.** The provider abstraction, both API adapters, the
+streaming `/chat` route with tool use, the composer, the approval cards and the
+provider picker all existed and worked. Only the tab button was missing, and a
+test asserted its absence — claiming Chat had been "replaced by Flow". It had
+not been replaced; it had been orphaned. Restoring it was one button and two
+listeners.
+
+**Everything in the catalog is measured, and the measurements disagree with the
+cards.** Sizes come from a `HEAD` against the download URL, dates from the
+Hugging Face API, context windows from the model card or the GGUF header. This
+is not ceremony: an invented `bytes` turns the truncation check into a permanent
+false failure, and the first release date offered for MiniCPM5 was "May 2025"
+when the repository was created 2026-05-24.
+
+`tools` is the sharpest case. Given one function and a question only that
+function could answer, **LFM2.5-230M called it correctly and used the result**;
+**MiniCPM5-1B**, whose card leads with "agentic tool use", emitted its call as
+pseudo-XML prose that no wrapper parsed. Tool support is a property of the
+weights *and* the chat wrapper that resolves for them, so it is a measured
+catalog field and anything unproven is false.
+
+**Reasoning models stream their thinking as segments, not text.** Qwen3.5
+produced 302 chunks for a one-word question and AIDA reported an empty reply,
+because `onTextChunk` never fires for a `thought` segment. Reading
+`onResponseChunk` and emitting thoughts as `thinking` events fixed it — an event
+the contract already defined and the panel already rendered. MiniCPM5 does the
+same thing and would have hit the same wall.
+
+**Memory is explicit.** Loading a model evicts whichever other one is resident,
+because three sets of weights is ~1.5GB for a conversation you can only have
+one of. Nothing unloads on idle, so the panel offers Load and Unload rather than
+Reload: measured, the agent sits at ~140MB empty, ~850MB holding LFM2.5 and
+~1.8GB holding MiniCPM5, and an explicit unload returns all of it.
+
+**A GPU device loss poisons the whole process.** After Vulkan's
+`ErrorDeviceLost`, every later turn failed instantly with "Eval has failed"
+until the agent restarted. A failed generation now disposes the model so the
+next turn reloads it, and the device can be pinned to CPU per model — persisted,
+because a machine where Vulkan keeps dying should not need the switch flipped
+after every restart.
+
+---
+
+## D65
+### Skills: one folder, per-surface scoping, and a request for tools that is never a grant
+
+**Chosen:** `skills/<id>/skill.json` + `SKILL.md`, shared by every surface,
+enabled per surface in config. Built for Chat and wired to LFM2.5-230M; Flow and
+Relay are declared but not yet served.
+
+**One folder, not one per surface.** Two would duplicate every shared skill and
+then drift — a fix applied to the Flow copy and not the Chat one. Scope is a
+property of the skill instead, which is the same shape shell policy already
+uses: `shellMode`, `mcpShellMode` and `webShellMode` are three ceilings over one
+mechanism because *who is asking* changes what is safe.
+
+**Two gates.** The skill declares the surfaces it can run on; config says which
+are enabled. Config narrows and never widens, exactly as the Flow UI may make a
+run stricter than `webShellMode` and never looser. `surfaces` has **no default**,
+because silence must not grant `flow` — a skill used there is typed into a
+third-party chat site and disclosed to it the moment it runs.
+
+**JSON, not YAML frontmatter.** The repo has no YAML parser and hand-rolling one
+is a well-known way to lose a day to quoting rules.
+
+**A skill never ships executable code.** It may request tools that already
+exist, and those still pass the same approval card and `shellMode` ceiling. A
+skill folder that could define a handler would be a new unreviewed execution
+path — a trust decision to take deliberately, not one to arrive behind a
+convenience feature. There is a test that a skill asking for `run_powershell`
+with `shellMode: off` gets its instructions delivered and no tool.
+
+**LFM2.5 is the first target because it is the one that works.** Local function
+calling is a translation rather than a flag: `input_schema` maps onto
+node-llama-cpp's `params`, which compiles to a **GBNF grammar**, so the sampler
+physically cannot emit a malformed call. That makes a 230M model *more* reliable
+at structured calls than a large model on a website, where `aida_call` can and
+does arrive truncated.
+
+Verified live: "What is the date on this machine?" → the skill loaded, LFM2.5
+called `Get-Date`, and it answered from the output.
+
+---
+
+## D66
+### "Busy" usually means stuck, so reload once before believing it
+
+**Chosen:** a Flow submit refused as `busy` reloads the conversation once and
+retries. A second refusal is `busy_after_reload`.
+
+**Why it happens.** Chat sites leave a Stop control mounted and enabled on a
+finished reply often enough to have its own trap entry — seen on ChatGPT here,
+and [D22](#d22) for Claude. Once that happens `generating` is pinned true, every
+submit is refused, and the run dies on a page doing nothing at all. A person
+fixes it by reloading the tab, which is all this does.
+
+**Why retrying is safe here and nowhere else.** The standing rule is that a
+submit is never repeated, because one that already landed double-sends the
+prompt. That rule is about failures *after* typing. `busy` is raised by a
+pre-flight check — `pageProbe` and `stillWriting` both run before `pageAttach`
+and `pageSubmit` — so nothing was typed and there is no message to duplicate.
+Once only: a page still busy after a reload is genuinely working, or broken in a
+way reloading will not fix, and looping would keep destroying the reply it is
+waiting for.
+
+**The second failure gets its own name** because the two mean different things,
+and reporting both as `busy` would hide that.
+
+Verified by injecting a stop control into a real ChatGPT tab until `generating`
+reported true on a finished reply: Start failed before, and now reloads and
+carries on. That test found a second bug — `waitForComplete` allows a fixed 1.2s
+for the SPA, nowhere near enough for ChatGPT after a reload, so the retry landed
+on a page with no composer and returned `site_layout_changed`: a broken-adapter
+error for a page that was still booting. The reload now polls for the composer.

@@ -331,7 +331,19 @@ export function createLocalProvider({ name, config }) {
     await model?.dispose?.().catch(() => {});
   }
 
-  /** Drop the model and load it again — the panel's Reload button. */
+  /** Bring the weights into memory without sending anything through them. */
+  async function load() {
+    await ensureLoaded();
+    return { state, device };
+  }
+
+  /**
+   * Drop the model and load it again.
+   *
+   * No longer a button — the panel offers Load and Unload, which are the two
+   * states someone actually wants to be in. It stays because switching device
+   * needs exactly this: dispose, then come back on the other one.
+   */
   async function reload() {
     await dispose();
     await ensureLoaded();
@@ -379,6 +391,7 @@ export function createLocalProvider({ name, config }) {
     contextSize: config.contextSize ?? entry?.contextSize ?? 4_096,
     stream,
     test,
+    load,
     dispose,
     reload,
     setDevice,

@@ -15,9 +15,10 @@ export const MSG = {
   // Local model weights. Starts the transfer; progress is read back through
   // PROVIDERS, since the agent owns the download and outlives the panel.
   DOWNLOAD_MODEL: 'aida/downloadModel',
-  // Drop a local model and load it again, and choose GPU or CPU. Both return
-  // immediately; the panel watches `state` through PROVIDERS.
-  RELOAD_MODEL: 'aida/reloadModel',
+  // Bring a local model into memory or let it go, and choose GPU or CPU.
+  // Loading returns immediately; the panel watches `state` through PROVIDERS.
+  LOAD_MODEL: 'aida/loadModel',
+  UNLOAD_MODEL: 'aida/unloadModel',
   SET_DEVICE: 'aida/setDevice',
   EXEC_DECISION: 'aida/execDecision',
   EXEC_KILL: 'aida/execKill',

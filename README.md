@@ -788,11 +788,15 @@ the defaults.
 shell tool — a model this size handed tool definitions describes commands in
 prose instead of calling them.
 
-Each model has a **Reload** button and a **GPU / CPU** switch in the Chat tab.
-The device choice is written back to `config.json`, so it survives a restart —
-worth having, because Vulkan has thrown `ErrorDeviceLost` here more than once
-and CPU never has. Only one model is resident at a time; loading a second
-evicts the first.
+Each model has a **Load / Unload** button and a **GPU / CPU** switch in the Chat
+tab. The device choice is written back to `config.json`, so it survives a
+restart — worth having, because Vulkan has thrown `ErrorDeviceLost` here more
+than once and CPU never has.
+
+Only one model is resident at a time: loading a second evicts the first. Nothing
+unloads on idle, which is why Unload exists — measured on this machine, the
+agent sits at **~140MB** empty, **~850MB** holding LFM2.5, and **~1.8GB**
+holding MiniCPM5, and an explicit unload returns all of it.
 
 ### Skills
 

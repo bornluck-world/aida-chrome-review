@@ -72,28 +72,51 @@ export function providerRoutes(ctx) {
   });
 
   /**
-   * Drop the model and load it again.
+   * Bring a model into memory, or let it go.
    *
-   * Returns as soon as the reload has *started*, not when it finishes: loading
-   * takes seconds, and the panel wants to render `loading` rather than sit on a
-   * pending request. It polls `GET /providers` for the state, which is the same
-   * shape the download already uses.
+   * Two verbs rather than one Reload, because they are the two states worth
+   * being in. Nothing unloads on idle: a model stays resident until another is
+   * used or this says otherwise, so chatting once with the 1B model held ~1.7GB
+   * for the life of the agent with no way to ask for it back.
+   *
+   * `load` returns as soon as it has *started* — loading takes seconds, and the
+   * panel would rather render `loading` than sit on a pending request. It polls
+   * `GET /providers` for the state, the same shape the download already uses.
+   * `unload` is fast enough to await.
    */
-  router.post('/providers/:name/reload', async (req, res) => {
+  router.post('/providers/:name/load', async (req, res) => {
     let provider;
     try {
       provider = ctx.providers.resolve(req.params.name);
     } catch (err) {
       return res.status(404).json({ error: err.code, detail: err.message });
     }
-    if (typeof provider.reload !== 'function') {
-      return res.status(400).json({ error: 'not_reloadable', detail: `${provider.name} holds nothing to reload.` });
+    if (typeof provider.load !== 'function') {
+      return res.status(400).json({ error: 'not_loadable', detail: `${provider.name} holds nothing to load.` });
     }
 
-    provider.reload().catch((err) => {
-      log.warn('provider_reload_failed', { provider: provider.name, message: err?.message });
+    provider.load().catch((err) => {
+      log.warn('provider_load_failed', { provider: provider.name, message: err?.message });
     });
     res.status(202).json({ started: true, name: provider.name });
+  });
+
+  router.post('/providers/:name/unload', async (req, res) => {
+    let provider;
+    try {
+      provider = ctx.providers.resolve(req.params.name);
+    } catch (err) {
+      return res.status(404).json({ error: err.code, detail: err.message });
+    }
+    if (typeof provider.dispose !== 'function') {
+      return res.status(400).json({ error: 'not_loadable', detail: `${provider.name} holds nothing to unload.` });
+    }
+
+    await provider.dispose().catch((err) => {
+      log.warn('provider_unload_failed', { provider: provider.name, message: err?.message });
+    });
+    log.info('provider_unloaded', { provider: provider.name });
+    res.json({ name: provider.name, state: provider.state ?? 'idle' });
   });
 
   /** Load this model on the GPU or the CPU, and remember which. */
