@@ -267,9 +267,21 @@ function ask(text) {
         break;
       }
 
-      case 'tool_started':
-        setToolStatus(cards.get(event.jobId) ?? approvalCard(event), 'Running…');
+      case 'tool_started': {
+        // In `auto` mode no `approval_required` arrives, so this is where the
+        // card is first built — and it has to be *registered*, or the later
+        // output and exit events find nothing to write into.
+        let card = cards.get(event.jobId);
+        if (!card) {
+          card = approvalCard(event);
+          cards.set(event.jobId, card);
+        }
+        // Whatever built it, the command is running now; offering to approve
+        // or deny it is meaningless.
+        card.querySelector('.tool-actions')?.remove();
+        setToolStatus(card, 'Running…');
         break;
+      }
 
       case 'tool_output': {
         const card = cards.get(event.jobId);
