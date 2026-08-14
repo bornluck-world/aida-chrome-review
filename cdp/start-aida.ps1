@@ -123,10 +123,20 @@ if (-not $npmCommand) {
     exit 1
 }
 
+# Every runtime dependency, checked at the *root* node_modules: npm workspaces
+# hoist the agent's packages there, so this is where they land even though they
+# are declared in agent/package.json.
+#
+# Each one added to agent/package.json must be added here too. The list is a
+# proxy for "npm install has run", and a dependency missing from it makes a
+# stale checkout look ready: the three original packages are still on disk
+# after a pull, install is skipped, and the first thing to need the new one
+# fails with a module-not-found several steps from the cause.
 $requiredPackages = @(
     (Join-Path $Root 'node_modules\express\package.json'),
     (Join-Path $Root 'node_modules\@anthropic-ai\sdk\package.json'),
-    (Join-Path $Root 'node_modules\@modelcontextprotocol\sdk\package.json')
+    (Join-Path $Root 'node_modules\@modelcontextprotocol\sdk\package.json'),
+    (Join-Path $Root 'node_modules\node-llama-cpp\package.json')
 )
 $dependenciesReady = -not ($requiredPackages | Where-Object { -not (Test-Path -LiteralPath $_) })
 if ($dependenciesReady) {
