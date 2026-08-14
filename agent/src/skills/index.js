@@ -1,0 +1,185 @@
+import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { REPOSITORY_ROOT } from '../paths.js';
+import { log } from '../logger.js';
+
+/**
+ * Skills: instructions a model is given for a particular job, and the tools it
+ * may ask for while doing it.
+ *
+ * One folder, shared by every surface, with per-surface scoping — the same
+ * shape as shell policy, where `shellMode`, `mcpShellMode` and `webShellMode`
+ * are three ceilings over one mechanism because *who is asking* changes what is
+ * safe. Two folders would duplicate every shared skill and then drift.
+ *
+ *   skills/<id>/skill.json   what it is, and where it may run
+ *   skills/<id>/SKILL.md     the instructions themselves
+ *
+ * **A skill never ships executable code.** It may name tools that already
+ * exist, and those still pass through their own approval and policy gates. A
+ * skill folder that could define a handler would be a new, unreviewed execution
+ * path, which is a trust decision to take deliberately and not one to arrive
+ * behind a convenience feature.
+ */
+
+export const SURFACES = new Set(['chat', 'flow', 'relay']);
+
+/**
+ * How much skill text may reach one prompt.
+ *
+ * Not a safety limit — a legibility one. The model this is built for is 230M
+ * parameters, and a long system prompt measurably degrades it. Trimming is
+ * logged rather than silent, because a skill that half-arrived is worse than
+ * one that plainly did not.
+ */
+export const SKILL_CHAR_BUDGET = 6_000;
+
+export function skillsDirectory() {
+  return process.env.AIDA_SKILLS_DIR || join(REPOSITORY_ROOT, 'skills');
+}
+
+/** JSON, not YAML frontmatter: this repo has no YAML parser and hand-rolling
+ *  one is a well-known way to lose a day to quoting rules. */
+function readSkill(dir, id) {
+  const manifestPath = join(dir, 'skill.json');
+  const bodyPath = join(dir, 'SKILL.md');
+
+  if (!existsSync(manifestPath)) throw new Error('skill.json is missing');
+  if (!existsSync(bodyPath)) throw new Error('SKILL.md is missing');
+
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  } catch (err) {
+    throw new Error(`skill.json is not valid JSON: ${err.message}`);
+  }
+
+  const surfaces = manifest.surfaces;
+  // No default. Silence must not grant a surface — least of all `flow`, where
+  // the text would be typed into a third-party chat site and disclosed to it.
+  if (!Array.isArray(surfaces) || surfaces.length === 0) {
+    throw new Error('surfaces must be a non-empty array, e.g. ["chat"]');
+  }
+  const unknown = surfaces.filter((s) => !SURFACES.has(s));
+  if (unknown.length) {
+    throw new Error(`unknown surfaces: ${unknown.join(', ')} (known: ${[...SURFACES].join(', ')})`);
+  }
+  if (manifest.tools !== undefined && !Array.isArray(manifest.tools)) {
+    throw new Error('tools must be an array of tool names');
+  }
+  if (manifest.providers !== undefined && !Array.isArray(manifest.providers)) {
+    throw new Error('providers must be an array of provider names');
+  }
+
+  const body = readFileSync(bodyPath, 'utf8').trim();
+  if (!body) throw new Error('SKILL.md is empty');
+
+  return {
+    id,
+    name: manifest.name ?? id,
+    description: manifest.description ?? '',
+    surfaces,
+    tools: manifest.tools ?? [],
+    // Absent means "any provider". Narrowing is what config is for; this is
+    // the author saying a skill only makes sense on particular models.
+    providers: manifest.providers ?? null,
+    body,
+  };
+}
+
+/**
+ * Load every skill on disk.
+ *
+ * A malformed skill is recorded and skipped, never thrown — the same choice
+ * `createRegistry` makes for a provider that fails to construct. One bad folder
+ * must not stop the agent from starting, and the reason has to reach the UI.
+ */
+export function loadSkills(directory = skillsDirectory()) {
+  const skills = new Map();
+  const broken = new Map();
+
+  let entries = [];
+  try {
+    entries = readdirSync(directory);
+  } catch {
+    return { skills, broken }; // no skills/ directory is the normal empty case
+  }
+
+  for (const id of entries.sort()) {
+    const dir = join(directory, id);
+    try {
+      if (!statSync(dir).isDirectory()) continue;
+      skills.set(id, readSkill(dir, id));
+    } catch (err) {
+      broken.set(id, err.message);
+      log.warn('skill_invalid', { skill: id, message: err.message });
+    }
+  }
+
+  return { skills, broken };
+}
+
+/**
+ * The skills that apply to one surface and provider.
+ *
+ * Two gates, and both must pass:
+ *
+ *   - the **skill** declares the surfaces it can run on, and optionally the
+ *     providers;
+ *   - **config** lists what is enabled for that surface.
+ *
+ * Config can narrow and never widen — enabling a skill for a surface it does
+ * not declare leaves it off. Same rule as `webShellMode`, which may make a run
+ * stricter and never more permissive.
+ */
+export function skillsFor({ skills, config, surface, provider }) {
+  const enabled = config?.skills?.[surface];
+  if (!Array.isArray(enabled) || enabled.length === 0) return [];
+
+  const chosen = [];
+  for (const id of enabled) {
+    const skill = skills.get(id);
+    if (!skill) {
+      log.warn('skill_enabled_but_missing', { skill: id, surface });
+      continue;
+    }
+    if (!skill.surfaces.includes(surface)) {
+      log.warn('skill_surface_not_declared', { skill: id, surface, declares: skill.surfaces });
+      continue;
+    }
+    if (skill.providers && provider && !skill.providers.includes(provider)) continue;
+    chosen.push(skill);
+  }
+  return chosen;
+}
+
+/**
+ * Fold the chosen skills into one block of instructions.
+ *
+ * Returns `{ text, tools, trimmed }`. `tools` is what the skills *ask* for; the
+ * caller intersects that with what is actually permitted. A skill can request a
+ * tool and can never grant one.
+ */
+export function composeSkills(chosen, { budget = SKILL_CHAR_BUDGET } = {}) {
+  const parts = [];
+  const tools = new Set();
+  let used = 0;
+  let trimmed = [];
+
+  for (const skill of chosen) {
+    const block = `## Skill: ${skill.name}\n\n${skill.body}`;
+    if (used + block.length > budget) {
+      trimmed.push(skill.id);
+      continue;
+    }
+    parts.push(block);
+    used += block.length;
+    for (const tool of skill.tools) tools.add(tool);
+  }
+
+  if (trimmed.length) {
+    log.warn('skills_over_budget', { budget, skipped: trimmed });
+  }
+
+  return { text: parts.join('\n\n'), tools: [...tools], trimmed };
+}

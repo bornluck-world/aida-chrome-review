@@ -788,6 +788,55 @@ the defaults.
 shell tool — a model this size handed tool definitions describes commands in
 prose instead of calling them.
 
+Each model has a **Reload** button and a **GPU / CPU** switch in the Chat tab.
+The device choice is written back to `config.json`, so it survives a restart —
+worth having, because Vulkan has thrown `ErrorDeviceLost` here more than once
+and CPU never has. Only one model is resident at a time; loading a second
+evicts the first.
+
+### Skills
+
+A skill teaches a model how to do a particular job, and may ask for tools it is
+allowed to use.
+
+```
+skills/<id>/skill.json     what it is, and where it may run
+skills/<id>/SKILL.md       the instructions themselves
+```
+
+```json
+{ "name": "machine-facts", "surfaces": ["chat"],
+  "tools": ["run_powershell"], "providers": ["lfm2.5-230m"] }
+```
+
+Two gates, and both must pass. The **skill** declares the surfaces it can run on
+— `surfaces` has no default, because silence must not grant the `flow` surface,
+where a skill's text would be typed into a third-party chat site. **Config**
+then says what is actually enabled:
+
+```json
+"skills": { "chat": ["machine-facts"] }
+```
+
+Config can narrow and never widen: enabling a skill for a surface it does not
+declare leaves it off, the same rule as `webShellMode`. A skill on disk does
+nothing until it is named here, and a malformed skill folder is skipped with a
+warning rather than stopping the agent.
+
+**A skill never ships executable code.** It may only *request* tools that
+already exist, and those still pass through the same approval card and
+`shellMode` ceiling — a skill can ask for `run_powershell` and can never grant
+it. Loading JS from a skill folder would be a new unreviewed execution path.
+
+Verified end to end on the 230M model, which is the only one of the three that
+reliably calls tools:
+
+```
+start: model=LFM2.5-230M skills=["machine-facts"] tools=["run_powershell"]
+tool_started: Get-Date          tool_finished: exit=0
+"The current date and time on this machine is Friday, August 14, 2026 …"
+```
+
 > **A GPU device loss poisons the process.** Seen once with Qwen3.5 on Vulkan:
 > after `ErrorDeviceLost`, every later turn failed instantly with "Eval has
 > failed" until the agent was restarted. A failed generation now disposes the

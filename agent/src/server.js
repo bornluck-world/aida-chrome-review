@@ -9,6 +9,7 @@ import { notFound, errorHandler } from './middleware/errors.js';
 import { execRoutes } from './routes/exec.js';
 import { readPairedOrigins, ensureToken, PairingWindow } from './token.js';
 import { createRegistry } from './providers/index.js';
+import { loadSkills } from './skills/index.js';
 import { resolvePowerShell } from './shell/resolve.js';
 import { createPolicy } from './shell/policy.js';
 import { createAudit } from './shell/audit.js';
@@ -51,6 +52,10 @@ export function createContext(config, { pairing, powershell } = {}) {
     token: ensureToken(config.home),
     pairing: pairing ?? new PairingWindow({ windowMinutes: config.pairingWindowMinutes }),
     providers: createRegistry(config),
+    // Read once at startup, like config. A malformed skill is recorded in
+    // `broken` and skipped rather than throwing, so one bad folder cannot stop
+    // the agent from serving everything else.
+    skills: loadSkills(),
     powershell: ps,
     policy,
     audit,

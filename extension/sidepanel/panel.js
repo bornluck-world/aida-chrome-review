@@ -18,7 +18,13 @@ function turn(role, text = '') {
 
   const who = document.createElement('div');
   who.className = 'who';
-  who.textContent = role === 'user' ? 'You' : role === 'error' ? 'Error' : 'AIDA';
+  const label = document.createElement('span');
+  label.textContent = role === 'user' ? 'You' : role === 'error' ? 'Error' : 'AIDA';
+  // Its own element, so the model name can be filled in when the `start` event
+  // arrives without rewriting the label and losing it.
+  const model = document.createElement('span');
+  model.className = 'who-model';
+  who.append(label, model);
 
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
@@ -27,7 +33,30 @@ function turn(role, text = '') {
   wrap.append(who, bubble);
   log.append(wrap);
   scroll();
-  return { wrap, bubble };
+  return { wrap, bubble, model };
+}
+
+/**
+ * How much of the model's context this conversation has taken.
+ *
+ * Only shown when the provider reports it. A local model's window is a
+ * fraction of an API model's, so this is the difference between "it forgot"
+ * and "it ran out" — but an API provider that reports no limit gets an empty
+ * line rather than an invented one.
+ */
+function renderContextUsage(usage) {
+  const box = el('chatContext');
+  if (!box) return;
+  const used = usage?.contextUsed;
+  const size = usage?.contextSize;
+  if (!Number.isFinite(used) || !Number.isFinite(size) || size <= 0) {
+    box.hidden = true;
+    box.textContent = '';
+    return;
+  }
+  box.hidden = false;
+  box.textContent = `context ${used.toLocaleString()} / ${size.toLocaleString()} tokens`;
+  box.classList.toggle('is-tight', used / size > 0.8);
 }
 
 /**
@@ -164,7 +193,7 @@ function ask(text) {
   messages.push({ role: 'user', content: text });
   turn('user', text);
 
-  const { wrap, bubble } = turn('assistant');
+  const { wrap, bubble, model: modelLabel } = turn('assistant');
   bubble.classList.add('cursor');
 
   let answer = '';
@@ -195,6 +224,13 @@ function ask(text) {
 
   port.onMessage.addListener((event) => {
     switch (event.type) {
+      // Which model is answering, before it says anything. Shown beside "AIDA"
+      // because with three local models and two APIs configured, "who replied"
+      // is not something you can infer from the reply.
+      case 'start':
+        if (event.model) modelLabel.textContent = event.model;
+        break;
+
       case 'text': {
         const t = target();
         // The model has stopped reasoning and started answering, so fold the
@@ -262,6 +298,9 @@ function ask(text) {
         if (answer) messages.push({ role: 'assistant', content: answer });
         else if (cards.size === 0) t.bubble.textContent = '(no content returned)';
         else t.wrap.remove();
+        // Providers that report a window get a usage line; the rest get
+        // nothing rather than a fabricated limit.
+        renderContextUsage(event.usage);
         finish();
         break;
       }
@@ -591,7 +630,7 @@ async function loadProviders() {
     if (item.meta) listEl.append(metaRow(item.meta));
     // A local provider is configured long before it can answer, so it carries
     // its own state: the weights are a separate, large, downloadable thing.
-    if (item.weights) listEl.append(weightsRow(name, item.weights));
+    if (item.weights) listEl.append(weightsRow(name, item));
   }
 }
 
@@ -657,7 +696,8 @@ const MB = (bytes) => `${(bytes / 1_048_576).toFixed(0)}MB`;
  * it is a property of that one provider, and a section elsewhere would be a
  * setting a navigation away from the thing it changes.
  */
-function weightsRow(name, weights) {
+function weightsRow(name, item) {
+  const weights = item.weights;
   const row = document.createElement('div');
   row.className = 'weights-row';
 
@@ -677,7 +717,20 @@ function weightsRow(name, weights) {
   }
 
   if (weights.complete) {
-    state.textContent = `Model ready · ${MB(weights.bytes)}`;
+    // Loaded-ness is a different question from downloaded-ness: the file can
+    // be on disk while nothing is in memory, and a reload passes through both.
+    const loading = item.state === 'loading';
+    state.textContent = loading
+      ? 'Loading…'
+      : `${MB(weights.bytes)} · ${item.state === 'ready' ? 'loaded' : 'on disk'}`;
+    if (loading) scheduleWeightsPoll();
+    row.append(deviceToggle(name, item, loading), reloadButton(name, loading));
+    if (item.state === 'error' && item.lastError) {
+      const failed = document.createElement('span');
+      failed.className = 'weights-error';
+      failed.textContent = item.lastError;
+      row.append(failed);
+    }
     return row;
   }
 
@@ -709,6 +762,59 @@ function weightsRow(name, weights) {
   });
   row.append(button);
   return row;
+}
+
+/**
+ * GPU or CPU, per model.
+ *
+ * Worth a control rather than a config edit: Vulkan has thrown a device loss
+ * more than once here under grammar-constrained decoding, and CPU has not. The
+ * choice is persisted by the agent, so it survives a restart.
+ */
+function deviceToggle(name, item, busy) {
+  const select = document.createElement('select');
+  select.className = 'device-select';
+  select.disabled = busy;
+  select.setAttribute('aria-label', `Run ${name} on the GPU or the CPU`);
+  for (const [value, text] of [['gpu', 'GPU'], ['cpu', 'CPU']]) {
+    const option = new Option(text, value);
+    option.selected = (item.device ?? 'gpu') === value;
+    select.append(option);
+  }
+  select.addEventListener('change', async () => {
+    select.disabled = true;
+    const res = await send(MSG.SET_DEVICE, { name, device: select.value });
+    if (!res.ok) {
+      select.disabled = false;
+      return;
+    }
+    // The agent reloads in the background; watch it happen.
+    scheduleWeightsPoll();
+  });
+  return select;
+}
+
+/** Drop the model and load it again, without disturbing anything else. */
+function reloadButton(name, busy) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'secondary';
+  button.textContent = busy ? 'Loading…' : 'Reload';
+  button.disabled = busy;
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    button.textContent = 'Loading…';
+    const res = await send(MSG.RELOAD_MODEL, { name });
+    if (!res.ok) {
+      button.disabled = false;
+      button.textContent = 'Reload';
+      return;
+    }
+    // Only the provider list re-renders — the transcript, the composer and
+    // every other tab are untouched. Nothing here reloads the page.
+    scheduleWeightsPoll();
+  });
+  return button;
 }
 
 /**

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { downloadModel, modelStatus } from '../providers/model-store.js';
+import { persistProviderDevice } from '../config.js';
 import { log } from '../logger.js';
 
 /**
@@ -32,8 +33,17 @@ export function providerRoutes(ctx) {
         if (entry.type !== 'local') return entry;
         const status = await modelStatus(entry.modelFile, entry.expectedBytes);
         const downloading = active?.name === entry.name ? active : null;
+        const provider = ctx.providers.resolve(entry.name);
         return {
           ...entry,
+          // Whether the weights are loaded right now, and on what. The panel
+          // shows a reload in progress from `state`, which is why this is not
+          // folded into `weights` — one is about the file, the other about the
+          // process holding it.
+          state: provider.state ?? null,
+          device: provider.device ?? null,
+          contextSize: provider.contextSize ?? null,
+          lastError: provider.lastError ?? null,
           weights: {
             present: status.present,
             complete: status.complete,
@@ -59,6 +69,71 @@ export function providerRoutes(ctx) {
     }
     const result = await provider.test();
     res.status(result.ok ? 200 : 502).json({ name: provider.name, model: provider.model, ...result });
+  });
+
+  /**
+   * Drop the model and load it again.
+   *
+   * Returns as soon as the reload has *started*, not when it finishes: loading
+   * takes seconds, and the panel wants to render `loading` rather than sit on a
+   * pending request. It polls `GET /providers` for the state, which is the same
+   * shape the download already uses.
+   */
+  router.post('/providers/:name/reload', async (req, res) => {
+    let provider;
+    try {
+      provider = ctx.providers.resolve(req.params.name);
+    } catch (err) {
+      return res.status(404).json({ error: err.code, detail: err.message });
+    }
+    if (typeof provider.reload !== 'function') {
+      return res.status(400).json({ error: 'not_reloadable', detail: `${provider.name} holds nothing to reload.` });
+    }
+
+    provider.reload().catch((err) => {
+      log.warn('provider_reload_failed', { provider: provider.name, message: err?.message });
+    });
+    res.status(202).json({ started: true, name: provider.name });
+  });
+
+  /** Load this model on the GPU or the CPU, and remember which. */
+  router.post('/providers/:name/device', async (req, res) => {
+    let provider;
+    try {
+      provider = ctx.providers.resolve(req.params.name);
+    } catch (err) {
+      return res.status(404).json({ error: err.code, detail: err.message });
+    }
+    if (typeof provider.setDevice !== 'function') {
+      return res.status(400).json({ error: 'not_a_local_provider', detail: `${provider.name} has no device to choose.` });
+    }
+
+    const device = req.body?.device;
+    try {
+      const result = await provider.setDevice(device);
+      // Persisted so it survives a restart. Best effort: a read-only config
+      // should not turn a working switch into an error, but the caller is told.
+      let persisted = true;
+      try {
+        persistProviderDevice({
+          provider: provider.name,
+          device: result.device,
+          catalog: provider.meta?.catalog,
+        });
+      } catch (err) {
+        persisted = false;
+        log.warn('provider_device_not_persisted', { provider: provider.name, message: err?.message });
+      }
+      // Reload in the background so the next turn does not pay for it.
+      if (result.changed) {
+        provider.reload().catch((err) => {
+          log.warn('provider_reload_failed', { provider: provider.name, message: err?.message });
+        });
+      }
+      res.json({ ...result, persisted });
+    } catch (err) {
+      res.status(400).json({ error: err.code ?? 'invalid_device', detail: err.message });
+    }
   });
 
   /**

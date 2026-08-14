@@ -115,21 +115,47 @@ body.panel {
 .models-panel[hidden],
 .provider-panel[hidden] { display: none; }
 
-.turn { display: flex; flex-direction: column; gap: 4px; }
-.who { font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: 0.03em; }
+/* Sides, so a glance tells you who said what without reading the label.
+   The panel is 345px, so a right-aligned bubble also needs a max-width — at
+   full width it reads as a block that happens to end at the right edge. */
+.turn { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+.turn.user { align-items: flex-end; }
+.turn.user .bubble,
+.turn.user .who { max-width: 88%; }
+.who {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--muted);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+/** Which model is writing. Muted and monospace so it reads as metadata beside
+    the name rather than as part of it. */
+.who .who-model {
+  font-family: var(--mono);
+  font-weight: 400;
+  letter-spacing: 0;
+  opacity: 0.8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .bubble {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 13.5px;
-  line-height: 1.55;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .turn.user .bubble {
   background: var(--field);
   border: 1px solid var(--line);
   border-radius: 4px;
-  padding: 9px 11px;
+  padding: 7px 9px;
+  text-align: left;
 }
 
 .thinking {
@@ -166,6 +192,18 @@ body.panel {
   padding: 9px 11px;
   font-size: 12.5px;
 }
+
+.chat-context {
+  flex: none;
+  padding: 0 14px 6px;
+  color: var(--muted);
+  font: 9.5px var(--mono);
+  letter-spacing: 0.02em;
+}
+.chat-context[hidden] { display: none; }
+/* Only once it matters. Colouring it from the first token would make the
+   normal state look like a warning. */
+.chat-context.is-tight { color: var(--warn); }
 
 .notice {
   margin: 0 14px 10px;
@@ -526,12 +564,15 @@ body.panel {
 
 /* A provider's facts and claimed strengths, indented under its own row so the
    list still reads as a list of providers rather than of paragraphs. */
+/* Tight against the model name above it. These three rows — the radio, the
+   facts, the weights — are one block about one model, and the earlier spacing
+   let them drift into three unrelated lines. */
 .meta-row {
   display: flex;
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
-  padding: 0 2px 4px 24px;
+  padding: 0 2px 2px 24px;
   font-size: 10px;
   color: var(--muted);
 }
@@ -552,15 +593,29 @@ body.panel {
 .weights-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
-  padding: 0 2px 6px 24px;
+  padding: 0 2px 8px 24px;
   font-size: 10.5px;
   color: var(--muted);
 }
-.weights-state { min-width: 0; overflow-wrap: anywhere; }
-.weights-error { color: var(--bad); overflow-wrap: anywhere; }
-.weights-row button { margin-left: auto; font-size: 10.5px; padding: 3px 8px; }
+.weights-state { min-width: 0; overflow-wrap: anywhere; margin-right: auto; }
+.weights-error { flex-basis: 100%; color: var(--bad); overflow-wrap: anywhere; }
+.weights-row button { font-size: 10.5px; padding: 3px 8px; }
+/* Sized by its content, not stretched: the base stylesheet's full-width rule
+   is for text inputs, and a two-option select does not need the whole row. */
+.device-select {
+  width: auto;
+  flex: 0 0 auto;
+  padding: 2px 4px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--field);
+  color: var(--fg);
+  font: inherit;
+  font-size: 10px;
+}
+.popover-item + .meta-row { margin-top: -2px; }
 
 .relay-head {
   display: flex;

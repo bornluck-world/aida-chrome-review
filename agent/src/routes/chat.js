@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { openStream } from '../sse.js';
 import { errorEvent } from '../providers/base.js';
 import { shellToolDefinition, runShellTool } from '../tools/shell-tool.js';
+import { skillsFor, composeSkills } from '../skills/index.js';
 import { log } from '../logger.js';
 
 const MAX_MESSAGES = 200;
@@ -30,10 +31,38 @@ function validateBody(body) {
  * Only offer the shell tool when it could actually run *and* the provider can
  * use it. Handing tools to an adapter that drops them produces a model that
  * describes commands in prose instead of calling anything.
+ *
+ * `requested` is what the enabled skills asked for. It can only ever *narrow*
+ * this list: a skill may request a tool and can never grant one, so the policy
+ * ceiling and the provider's own capability still decide.
  */
-function toolsFor(ctx, provider) {
+function toolsFor(ctx, provider, requested = null) {
   const enabled = ctx.config.shellMode !== 'off' && ctx.powershell && provider.supportsTools;
-  return enabled ? [shellToolDefinition] : [];
+  if (!enabled) return [];
+  const available = [shellToolDefinition];
+  if (!requested) return available;
+  return available.filter((tool) => requested.includes(tool.name));
+}
+
+/**
+ * The system prompt the model actually sees: the caller's, plus the
+ * instructions from every skill enabled for this surface and provider.
+ *
+ * Skills come *after* the caller's system text so a skill cannot silently
+ * override what the front-end asked for.
+ */
+function composeSystem(ctx, provider, requestSystem) {
+  const chosen = skillsFor({
+    skills: ctx.skills.skills,
+    config: ctx.config,
+    surface: 'chat',
+    provider: provider.name,
+  });
+  if (chosen.length === 0) return { system: requestSystem, tools: null, used: [] };
+
+  const { text, tools } = composeSkills(chosen);
+  const system = [requestSystem, text].filter(Boolean).join('\n\n');
+  return { system, tools, used: chosen.map((s) => s.id) };
 }
 
 export function chatRoutes(ctx) {
@@ -54,10 +83,22 @@ export function chatRoutes(ctx) {
     // events rather than status codes — the client has already had a 200.
     const stream = openStream(req, res);
     const started = Date.now();
-    const tools = toolsFor(ctx, provider);
+    const { system, tools: requested, used: skillsUsed } = composeSystem(ctx, provider, req.body.system);
+    const tools = toolsFor(ctx, provider, requested);
     const conversation = [...req.body.messages];
     let iterations = 0;
     let textChars = 0;
+
+    // Which model is answering, before it says anything. The panel labels the
+    // reply with it, and that is most useful while the reply is being written
+    // — `done` arrives too late to be worth showing.
+    stream.send({
+      type: 'start',
+      provider: provider.name,
+      model: provider.model,
+      skills: skillsUsed,
+      tools: tools.map((t) => t.name),
+    });
 
     try {
       for (;;) {
@@ -67,10 +108,26 @@ export function chatRoutes(ctx) {
 
         for await (const event of provider.stream({
           messages: conversation,
-          system: req.body.system,
+          system,
           tools,
           effort: req.body.effort,
           signal: stream.signal,
+          // For adapters whose runtime calls the tool itself rather than
+          // handing back a `tool_use` event to be looped on. Anthropic ignores
+          // this and keeps its own loop below; the local adapter closes over it
+          // inside each function handler. Either way execution lands in the
+          // same `runShellTool`, with the same approval card and ceiling.
+          executeTool: async ({ name, input }) => {
+            if (name !== shellToolDefinition.name) {
+              return { content: `Unknown tool: ${name}`, isError: true };
+            }
+            return runShellTool({
+              ctx,
+              input,
+              emit: (e) => stream.send(e),
+              signal: stream.signal,
+            });
+          },
         })) {
           if (stream.closed) break;
 

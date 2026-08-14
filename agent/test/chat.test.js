@@ -80,9 +80,56 @@ test('streams text deltas then done', async (t) => {
 
   const { events } = await collect(agent, { messages: [{ role: 'user', content: 'hi' }] });
 
-  assert.deepEqual(events.map((e) => e.type), ['thinking', 'text', 'text', 'done']);
+  // `start` leads, carrying which model is answering. It has to arrive before
+  // the first token: the panel labels the reply with it while it is being
+  // written, and `done` would be too late to be worth showing.
+  assert.deepEqual(events.map((e) => e.type), ['start', 'thinking', 'text', 'text', 'done']);
+  assert.equal(events[0].model, 'stub-1');
   assert.equal(events.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'Hello world');
   assert.equal(events.at(-1).stopReason, 'end_turn');
+});
+
+test('a skill reaches the model as instructions, and cannot grant itself a tool', async (t) => {
+  // The whole safety story of skills is here. A skill may *ask* for a tool;
+  // whether it gets one is still decided by shellMode, a resolved PowerShell,
+  // and the provider's own capability. If a skill could widen that, the folder
+  // would be an execution grant rather than a prompt.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const seen = {};
+  withProvider(agent, {
+    name: 'stub',
+    type: 'stub',
+    model: 'stub-1',
+    supportsTools: true,
+    async *stream({ system, tools }) {
+      seen.system = system;
+      seen.tools = (tools ?? []).map((tool) => tool.name);
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+  });
+
+  agent.ctx.skills = {
+    skills: new Map([['facts', {
+      id: 'facts',
+      name: 'facts',
+      body: 'Consult the machine before answering.',
+      surfaces: ['chat'],
+      tools: ['run_powershell'],
+      providers: null,
+    }]]),
+    broken: new Map(),
+  };
+  agent.ctx.config.skills = { chat: ['facts'] };
+
+  // shellMode is 'off' in the test agent, so the tool must be withheld even
+  // though the skill asked for it and the provider could use it.
+  agent.ctx.config.shellMode = 'off';
+  await collect(agent, { messages: [{ role: 'user', content: 'hi' }] });
+
+  assert.match(seen.system, /Consult the machine before answering/, 'the instructions arrive');
+  assert.deepEqual(seen.tools, [], 'the request for a tool is not a grant');
 });
 
 test('a provider failure arrives as an error event, not a dropped stream', async (t) => {

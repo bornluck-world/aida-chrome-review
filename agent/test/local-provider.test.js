@@ -63,13 +63,22 @@ test('a local provider is configured long before it is usable', async () => {
   });
 });
 
-test('the local model is never offered tools', async () => {
-  // A 230M model handed tool definitions describes commands in prose instead
-  // of calling them. `toolsFor` in routes/chat.js reads this flag, so getting
-  // it wrong means the model is invited to run PowerShell it cannot request.
+test('tool support is per model, and measured', async () => {
+  // This asserted a blanket false, on the assumption that models this small
+  // cannot call anything. Measured, they differ: given one function, LFM2.5
+  // called it with the right argument and used the result; MiniCPM5 wrote its
+  // call as prose no wrapper parses, despite its card leading with tool use.
+  // So it comes from the catalog, and anything unproven stays false.
   await withModelsDir(async () => {
-    const provider = createLocalProvider({ name: 'local', config: {} });
-    assert.equal(provider.supportsTools, false);
+    const lfm = createLocalProvider({ name: 'lfm', config: { catalog: 'lfm2.5-230m' } });
+    assert.equal(lfm.supportsTools, true);
+
+    const minicpm = createLocalProvider({ name: 'mini', config: { catalog: 'minicpm5-1b' } });
+    assert.equal(minicpm.supportsTools, false);
+
+    // A hand-configured file is not in the catalog, so nothing is claimed for it.
+    const unknown = createLocalProvider({ name: 'x', config: { file: 'mine.gguf' } });
+    assert.equal(unknown.supportsTools, false);
   });
 });
 
@@ -206,6 +215,35 @@ test('an NPU is reported as present but never as usable', async () => {
   assert.equal(info.npu.usable, false);
   if (info.npu.present) assert.match(info.npu.why, /no NPU backend/i);
   assert.equal(acceleratorsNow(), info, 'the probe is cached, not repeated');
+});
+
+test('persisting one model\'s device does not delete the others', async () => {
+  // It did. With no `providers` block, loadConfig invents one entry per
+  // catalogued model; writing a single entry ended that, and the next start
+  // offered only the model whose device had been changed. Switching LFM to CPU
+  // made MiniCPM and Qwen vanish from the picker.
+  const { persistProviderDevice, loadConfig } = await import('../src/config.js');
+  const dir = mkdtempSync(join(tmpdir(), 'aida-cfg-'));
+  const configFile = join(dir, 'config.json');
+  const previousKey = process.env.ANTHROPIC_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+
+  try {
+    writeFileSync(configFile, JSON.stringify({ shellMode: 'off' }), 'utf8');
+    persistProviderDevice({ provider: 'lfm2.5-230m', device: 'cpu', configFile });
+
+    const config = loadConfig({ home: dir, configFile });
+    assert.deepEqual(
+      Object.keys(config.providers).sort(),
+      Object.keys(MODEL_CATALOG).sort(),
+      'every catalogued model survives',
+    );
+    assert.equal(config.providers['lfm2.5-230m'].device, 'cpu', 'and the choice is kept');
+    assert.equal(config.providers['minicpm5-1b'].device, undefined, 'others keep the default');
+  } finally {
+    if (previousKey !== undefined) process.env.ANTHROPIC_API_KEY = previousKey;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('metadata is never invented for a provider that did not state it', async () => {

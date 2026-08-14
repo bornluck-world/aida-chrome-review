@@ -62,11 +62,25 @@ export function createLocalProvider({ name, config }) {
     }
     : (config.meta ?? null);
 
-  let loading = null; // Promise<{ llama, model, context, session }>
+  let loading = null; // Promise<{ llama, model, context, session, sequence }>
   let loaded = null;
   // The tail of the queue. Every turn awaits the previous one, so a second
   // request waits its turn instead of corrupting both replies.
   let queue = Promise.resolve();
+
+  /** `idle | loading | ready | error`, so the panel can show a reload happening. */
+  let state = 'idle';
+  let lastError = null;
+
+  /**
+   * Which device to load on.
+   *
+   * GPU by default, and switchable because it has had to be: Vulkan threw
+   * `ErrorDeviceLost` three times on the development machine under
+   * grammar-constrained decoding, and CPU has never crashed. `false` is
+   * node-llama-cpp's own way of saying "no GPU".
+   */
+  let device = config.device === 'cpu' ? 'cpu' : 'gpu';
 
   /**
    * Deliberately does **not** throw when the weights are absent.
@@ -81,6 +95,8 @@ export function createLocalProvider({ name, config }) {
     if (loaded) return loaded;
     if (loading) return loading;
 
+    state = 'loading';
+    lastError = null;
     loading = (async () => {
       const status = await modelStatus(file, expectedBytes);
       if (!status.present) {
@@ -106,26 +122,35 @@ export function createLocalProvider({ name, config }) {
 
       const { getLlama, LlamaChatSession } = await import('node-llama-cpp');
       const started = Date.now();
-      const llama = await getLlama();
+      // `gpu: false` is node-llama-cpp's "CPU only"; 'auto' lets it choose.
+      const llama = await getLlama(device === 'cpu' ? { gpu: false } : {});
       const model = await llama.loadModel({ modelPath: path });
-      const context = await model.createContext({
-        ...(config.contextSize ? { contextSize: config.contextSize } : {}),
-      });
-      const session = new LlamaChatSession({ contextSequence: context.getSequence() });
+      // An explicit window, so "used / limit" in the panel means something and
+      // the KV cache is a size we chose. Left to the runtime it is derived from
+      // free memory, which varies run to run.
+      const contextSize = config.contextSize ?? entry?.contextSize ?? 4_096;
+      const context = await model.createContext({ contextSize });
+      const sequence = context.getSequence();
+      const session = new LlamaChatSession({ contextSequence: sequence });
 
       log.info('local_model_loaded', {
         provider: name,
         model: label,
+        device,
         gpu: llama.gpu || 'cpu',
+        contextSize,
         ms: Date.now() - started,
       });
-      loaded = { llama, model, context, session };
+      loaded = { llama, model, context, session, sequence };
       resident = { name, dispose };
+      state = 'ready';
       return loaded;
     })().catch((err) => {
       // Let the next attempt try again — the usual cause is a file that was
       // not there yet, and it may be there now.
       loading = null;
+      state = 'error';
+      lastError = err?.message ?? String(err);
       throw err;
     });
 
@@ -141,8 +166,45 @@ export function createLocalProvider({ name, config }) {
    * history is rebuilt from the request. Slower, and correct; a session that
    * quietly diverges from the transcript on screen is the worse trade.
    */
-  async function* stream({ messages, system, maxTokens, signal }) {
-    const { session } = await ensureLoaded();
+  /**
+   * Turn AIDA's tool definitions into node-llama-cpp functions.
+   *
+   * The shapes differ: a tool is `{ name, description, input_schema }` in
+   * Anthropic's form, and a function is `{ description, params, handler }`
+   * with `params` compiled to a GBNF grammar. `input_schema` maps onto `params`
+   * unchanged, which is the whole reason this is a translation and not a
+   * rewrite.
+   *
+   * The grammar is the interesting part: the sampler is *constrained* to emit
+   * valid arguments, so a 230M model cannot produce a malformed call the way
+   * the `aida_call` text protocol can.
+   *
+   * Execution goes back out through `executeTool`, so a local model's call
+   * lands in exactly the same `runShellTool` — same approval card, same
+   * `shellMode` ceiling — as an Anthropic one.
+   */
+  async function buildFunctions(tools, executeTool) {
+    if (!tools?.length || typeof executeTool !== 'function') return undefined;
+    const { defineChatSessionFunction } = await import('node-llama-cpp');
+
+    const functions = {};
+    for (const tool of tools) {
+      functions[tool.name] = defineChatSessionFunction({
+        description: tool.description,
+        params: tool.input_schema,
+        async handler(input) {
+          const result = await executeTool({ name: tool.name, input });
+          // The model reads this. A denial has to come back as readable text
+          // rather than a thrown error, or the turn ends instead of adapting.
+          return typeof result?.content === 'string' ? result.content : String(result ?? '');
+        },
+      });
+    }
+    return functions;
+  }
+
+  async function* stream({ messages, system, maxTokens, signal, tools, executeTool }) {
+    const { session, sequence, context } = await ensureLoaded();
 
     const release = queue;
     let done;
@@ -178,12 +240,15 @@ export function createLocalProvider({ name, config }) {
       //
       // Thoughts go out as `thinking` events, which the contract already
       // defines and the panel already renders in a collapsible block.
+      const functions = await buildFunctions(tools, executeTool);
+
       const running = session
         .prompt(messages.at(-1).content, {
           // The catalog's value before the generic default: a reasoning model
           // that runs out mid-thought answers with nothing at all.
           maxTokens: maxTokens ?? config.maxTokens ?? entry?.maxTokens ?? 512,
           ...(config.temperature === undefined ? {} : { temperature: config.temperature }),
+          ...(functions ? { functions } : {}),
           signal,
           onResponseChunk(chunk) {
             const text = chunk?.text;
@@ -233,7 +298,14 @@ export function createLocalProvider({ name, config }) {
         await dispose().catch(() => {});
         throw new ProviderError('local_generation_failed', String(failure?.message ?? failure));
       }
-      yield doneEvent('end_turn', null);
+      // How much of the window this conversation has eaten. Local models have
+      // a fraction of an API model's context, so this is the difference
+      // between "it forgot" and "it ran out" — and the panel can only show it
+      // because the runtime tracks it exactly.
+      yield doneEvent('end_turn', {
+        contextUsed: sequence?.nextTokenIndex ?? null,
+        contextSize: context?.contextSize ?? null,
+      });
     } finally {
       done();
     }
@@ -250,12 +322,36 @@ export function createLocalProvider({ name, config }) {
 
   async function dispose() {
     if (resident?.name === name) resident = null;
+    state = 'idle';
     if (!loaded) return;
     const { context, model } = loaded;
     loaded = null;
     loading = null;
     await context?.dispose?.().catch(() => {});
     await model?.dispose?.().catch(() => {});
+  }
+
+  /** Drop the model and load it again — the panel's Reload button. */
+  async function reload() {
+    await dispose();
+    await ensureLoaded();
+    return { state, device };
+  }
+
+  /**
+   * Switch between GPU and CPU.
+   *
+   * Takes effect on the next load, so it reloads: a device change that only
+   * applied after the next agent restart would look like it had not worked.
+   */
+  async function setDevice(next) {
+    if (next !== 'gpu' && next !== 'cpu') {
+      throw new ProviderError('invalid_device', 'device must be "gpu" or "cpu"');
+    }
+    if (next === device) return { device, state, changed: false };
+    device = next;
+    await dispose();
+    return { device, state, changed: true };
   }
 
   return {
@@ -267,12 +363,24 @@ export function createLocalProvider({ name, config }) {
     modelFile: file,
     modelUrl: url,
     expectedBytes,
-    // A 230M model handed tool definitions describes commands in prose instead
-    // of calling them — the same failure the openai-compat adapter documents.
-    // `toolsFor` in routes/chat.js reads this and withholds the shell tool.
-    supportsTools: false,
+    /**
+     * Per model, and measured rather than assumed.
+     *
+     * It was a flat `false` when the only evidence was "these models are
+     * small". Given an actual function, LFM2.5-230M called it correctly and
+     * used the result; MiniCPM5-1B — whose card leads with tool use — wrote
+     * the call as prose no wrapper parses. So it lives in the catalog beside
+     * the other measured facts, and defaults to false for anything unproven.
+     */
+    supportsTools: Boolean(config.tools ?? entry?.tools ?? false),
+    get device() { return device; },
+    get state() { return state; },
+    get lastError() { return lastError; },
+    contextSize: config.contextSize ?? entry?.contextSize ?? 4_096,
     stream,
     test,
     dispose,
+    reload,
+    setDevice,
   };
 }

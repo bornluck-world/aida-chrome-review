@@ -35,6 +35,19 @@ import { REPOSITORY_ROOT } from '../paths.js';
  *
  * `strengths` are the model's own claims from its card, not benchmarks run
  * here. They are a hint for choosing, and are labelled "claimed" in the panel.
+ *
+ * `tools` is the exception that proves the rule: it is **measured**, and the
+ * measurement disagrees with the marketing. Given one function and a question
+ * only that function could answer, LFM2.5 called it correctly and used the
+ * result; MiniCPM5 — whose card leads with "agentic tool use" — emitted its
+ * call as pseudo-XML prose that the chat wrapper never parsed, so the handler
+ * never ran. Tool support is a property of the weights *and* the wrapper that
+ * resolves for them, and there is no honest way to infer it from a card.
+ *
+ * `contextSize` is the window AIDA actually opens, deliberately separate from
+ * `contextTokens`, which is what the model advertises. Qwen3.5 claims 262k; a
+ * KV cache that size would dwarf the weights. "Used / limit" in the panel is
+ * only meaningful once the limit is one we chose.
  */
 export const MODEL_CATALOG = {
   'lfm2.5-230m': {
@@ -49,9 +62,13 @@ export const MODEL_CATALOG = {
     // Read from the GGUF header (`lfm2.context_length`), not the card.
     contextTokens: 128_000,
     released: '2026-06-11',
-    strengths: ['smallest', 'fastest to load'],
+    contextSize: 4_096,
+    // Measured: called a declared function with the right argument and used
+    // the result, on CPU and on Vulkan. The only one of the three that did.
+    tools: true,
+    strengths: ['smallest', 'fastest to load', 'calls tools'],
     // Measured here: coherent on simple prompts, confidently wrong on facts.
-    note: 'Tiny. Good for proving the path and for trivial prompts.',
+    note: 'Tiny. Weak on facts, but it calls tools reliably — the model skills are built against.',
   },
   'minicpm5-1b': {
     id: 'minicpm5-1b',
@@ -64,8 +81,14 @@ export const MODEL_CATALOG = {
     quant: 'Q4_K_M',
     contextTokens: 131_072,
     released: '2026-05-24',
-    strengths: ['tool use', 'code', 'reasoning'],
-    note: 'Largest of the three. Its card claims 1B-class SOTA on tool use and code.',
+    contextSize: 4_096,
+    // Measured false, against its own card. Handed one function, it wrote
+    // `name="get_secret_code"> name="room">vault` as prose; no wrapper here
+    // parses that shape, so nothing ran. Likely fixable with a wrapper that
+    // understands its template — until then, claiming support would be a lie.
+    tools: false,
+    strengths: ['code', 'reasoning'],
+    note: 'Best reasoning of the three. Its card claims tool use, but its calls arrive as text here and do not run.',
   },
   'qwen3.5-0.8b': {
     id: 'qwen3.5-0.8b',
@@ -78,6 +101,12 @@ export const MODEL_CATALOG = {
     quant: 'Q6_K',
     contextTokens: 262_144,
     released: '2026-03-01',
+    // Advertises 262k; AIDA opens 4k. The difference is the KV cache, which at
+    // the advertised size would be larger than the weights.
+    contextSize: 4_096,
+    // Untested for tools — it spends its budget thinking, and a reasoning
+    // model's tool behaviour deserves its own measurement rather than a guess.
+    tools: false,
     strengths: ['thinks first', 'long context', 'multilingual'],
     /**
      * It reasons before answering, and that is not a detail.

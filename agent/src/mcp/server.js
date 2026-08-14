@@ -60,6 +60,12 @@ function registerShellTools(server, ctx, profile) {
     async ({ command }) => {
       const job = ctx.jobs.create({ command, origin: 'mcp' });
 
+      // Same omission the chat tool had: `create` decides, `start` spawns, and
+      // a job allowed outright arrives RUNNING with nothing having started it.
+      // Approval calls `start` itself; auto and allowlist do not, so without
+      // this an allowed command hangs the peer's turn forever.
+      if (job.state === STATE.RUNNING) ctx.jobs.start(job);
+
       if (job.state === STATE.DENIED) {
         return fail(
           job.reason === 'execution_disabled'
@@ -81,7 +87,10 @@ function registerShellTools(server, ctx, profile) {
         if (!approved) return fail('The user declined to run this command.');
       }
 
-      const result = await ctx.jobs.awaitExit(job);
+      // `awaitCommandExit`: a visible job's console waits at a close prompt
+      // long after the command is done, and a peer's turn must not wait on a
+      // keypress. Everything reported below is final at `awaiting_close`.
+      const result = await ctx.jobs.awaitCommandExit(job);
       const output = ctx.jobs.output(job).trim();
       return {
         content: [

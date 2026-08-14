@@ -83,6 +83,14 @@ const DEFAULTS = {
   pairingWindowMinutes: 10,
   defaultProvider: null,
   providers: {},
+  /**
+   * Which skills are enabled, per surface.
+   *
+   * Absent means none. A skill on disk does nothing until it is named here —
+   * and naming it cannot widen what the skill itself declares, the same way
+   * the Flow UI can make a run stricter than `webShellMode` and never looser.
+   */
+  skills: { chat: [], flow: [], relay: [] },
 };
 
 const SHELL_MODES = new Set(['off', 'approve', 'allowlist', 'auto']);
@@ -150,6 +158,15 @@ function validate(config) {
   if (typeof config.providers !== 'object' || config.providers === null) {
     problems.push('providers must be an object');
   }
+  if (typeof config.skills !== 'object' || config.skills === null || Array.isArray(config.skills)) {
+    problems.push('skills must be an object keyed by surface, e.g. { "chat": ["my-skill"] }');
+  } else {
+    for (const [surface, list] of Object.entries(config.skills)) {
+      if (!Array.isArray(list) || list.some((id) => typeof id !== 'string')) {
+        problems.push(`skills.${surface} must be an array of skill ids`);
+      }
+    }
+  }
   if (typeof config.flowKeepAwake !== 'boolean') {
     problems.push(`flowKeepAwake must be true or false, got ${JSON.stringify(config.flowKeepAwake)}`);
   }
@@ -200,6 +217,40 @@ export function persistSiteInstance({ site, instance, configFile = configPath() 
   relay.sites = sites;
   writeFileSync(configFile, `${JSON.stringify({ ...current, relay }, null, 2)}\n`, 'utf8');
   return sites[site];
+}
+
+/**
+ * Write one provider's device back to `config.json`.
+ *
+ * Same reasoning as `persistSiteInstance`, and the same care: the file is
+ * re-read rather than serialized from memory, so hand-edits and unrelated keys
+ * survive. A machine where Vulkan keeps dying should not need the switch
+ * flipped again after every restart.
+ *
+ * The zero-config path invents providers that are not in the file at all, so
+ * this creates the entry when it is missing rather than dropping the setting.
+ */
+export function persistProviderDevice({ provider, device, catalog, configFile = configPath() }) {
+  const current = readJson(configFile) ?? {};
+
+  // Materialise the whole default set when the file has none.
+  //
+  // With no `providers` block, `loadConfig` invents one entry per catalogued
+  // model. Writing a single entry here would end that — the block is no longer
+  // empty, so the next start would offer *only* the model whose device was
+  // changed. Measured: switching LFM to CPU made MiniCPM and Qwen disappear
+  // from the picker. Persisting a preference must not delete two models.
+  const existingProviders = current.providers ?? {};
+  const providers = Object.keys(existingProviders).length > 0
+    ? { ...existingProviders }
+    : Object.fromEntries(
+      Object.keys(MODEL_CATALOG).map((id) => [id, { type: 'local', catalog: id }]),
+    );
+
+  const existing = providers[provider] ?? { type: 'local', ...(catalog ? { catalog } : {}) };
+  providers[provider] = { ...existing, device };
+  writeFileSync(configFile, `${JSON.stringify({ ...current, providers }, null, 2)}\n`, 'utf8');
+  return providers[provider];
 }
 
 export function loadConfig({ home = aidaHome(), configFile = configPath() } = {}) {

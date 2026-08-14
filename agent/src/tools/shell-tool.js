@@ -48,6 +48,17 @@ export async function runShellTool({ ctx, input, emit, signal }) {
 
   const job = ctx.jobs.create({ command, origin: 'local' });
 
+  // `create` decides; it does not spawn. Approval calls `start` for us when the
+  // user says yes, but a job that is allowed outright — auto mode, or an
+  // allowlist hit — arrives already RUNNING with nothing having started it.
+  //
+  // Without this the turn hangs forever: the audit log shows the command
+  // "requested" and "allow" and then nothing, because `awaitCommandExit` is
+  // waiting on a process that was never spawned. Latent until now because the
+  // Chat tab had no button and the documented default is `approve`, which goes
+  // through the path that does start it. `routes/exec.js` has always done this.
+  if (job.state === STATE.RUNNING) ctx.jobs.start(job);
+
   if (job.state === STATE.DENIED) {
     emit({ type: 'tool_denied', jobId: job.id, command, reason: job.reason });
     return {
@@ -80,6 +91,7 @@ export async function runShellTool({ ctx, input, emit, signal }) {
       emit({ type: 'tool_denied', jobId: job.id, command, reason: 'user_denied' });
       return { content: 'The user declined to run this command.', isError: true };
     }
+    // `decide` starts an approved job itself, so nothing to do here.
   }
 
   emit({ type: 'tool_started', jobId: job.id, command });
@@ -91,7 +103,12 @@ export async function runShellTool({ ctx, input, emit, signal }) {
   };
   job.events.on('event', onEvent);
 
-  const result = await ctx.jobs.awaitExit(job);
+  // `awaitCommandExit`, not `awaitExit` — the same choice Flow made in D41.
+  // A visible job's console sits at "press Enter to close" after the command
+  // has finished, and `awaitExit` waits for that keypress. The exit code and
+  // the whole output are already known at `awaiting_close`, so a chat turn has
+  // no business being held hostage to a window nobody is looking at.
+  const result = await ctx.jobs.awaitCommandExit(job);
   job.events.off('event', onEvent);
 
   emit({ type: 'tool_finished', jobId: job.id, exitCode: result.exitCode, truncated: result.truncated });
