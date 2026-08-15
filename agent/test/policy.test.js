@@ -66,3 +66,37 @@ test('web auto is explicit and clamped by both configured ceilings', () => {
     DECISION.ALLOW,
   );
 });
+
+test('a hosted model gets its own ceiling, and does not inherit auto', async () => {
+  // The distinction: a local model runs in this process on weights on this
+  // disk; a hosted one is a vendor's model composing commands for your machine,
+  // and with the browser skill it can reach live signed-in sessions.
+  const { effectiveMode } = await import('../src/shell/policy.js');
+  const config = { shellMode: 'auto', hostedShellMode: 'approve', webShellMode: 'off', mcpShellMode: 'off' };
+
+  assert.equal(effectiveMode(config, 'local'), 'auto', 'a local model keeps the local mode');
+  assert.equal(effectiveMode(config, 'hosted'), 'approve', 'a hosted one does not');
+  assert.equal(effectiveMode(config, 'web'), 'off');
+  assert.equal(effectiveMode(config, 'mcp'), 'off');
+});
+
+test('the hosted ceiling is clamped by the local one, never above it', async () => {
+  // Same rule as every other origin: a remote mode can lower the bar and never
+  // raise it. Setting hostedShellMode to auto while shellMode is approve must
+  // not hand a hosted model more than the user has given themselves.
+  const { effectiveMode } = await import('../src/shell/policy.js');
+  assert.equal(
+    effectiveMode({ shellMode: 'approve', hostedShellMode: 'auto' }, 'hosted'),
+    'approve',
+  );
+  assert.equal(
+    effectiveMode({ shellMode: 'off', hostedShellMode: 'auto' }, 'hosted'),
+    'off',
+    'shellMode off means nothing runs, whoever is asking',
+  );
+});
+
+test('hostedShellMode defaults to approve', async () => {
+  const { DEFAULTS } = await import('../src/config.js');
+  assert.equal(DEFAULTS.hostedShellMode, 'approve');
+});

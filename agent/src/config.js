@@ -21,6 +21,17 @@ const DEFAULTS = {
   // Browser-authored AIDA_CALL requests have their own ceiling. The mode
   // chosen in the Flow UI may make a run stricter, never more permissive.
   webShellMode: 'off',
+  /**
+   * The ceiling for a chat turn answered by a **hosted** model.
+   *
+   * Defaults to `approve` rather than inheriting `shellMode`, and that is the
+   * point: a local model composing a command runs on weights on this disk,
+   * while a hosted one is a vendor's model reached over the network — and with
+   * the browser skill enabled, the commands it composes can reach a browser
+   * holding live signed-in sessions. Set it to `auto` deliberately if that is
+   * what you want; it will not arrive that way by inheritance.
+   */
+  hostedShellMode: 'approve',
   allowlist: [],
   // §12.4.1 — MCP is off by default and enabling the agent must not
   // silently enable an MCP shell.
@@ -152,6 +163,9 @@ function validate(config) {
   }
   if (!SHELL_MODES.has(config.mcpShellMode)) {
     problems.push(`mcpShellMode must be one of ${[...SHELL_MODES].join(' | ')}, got ${JSON.stringify(config.mcpShellMode)}`);
+  }
+  if (!SHELL_MODES.has(config.hostedShellMode)) {
+    problems.push(`hostedShellMode must be one of ${[...SHELL_MODES].join(' | ')}, got ${JSON.stringify(config.hostedShellMode)}`);
   }
   if (!SHELL_MODES.has(config.webShellMode)) {
     problems.push(`webShellMode must be one of ${[...SHELL_MODES].join(' | ')}, got ${JSON.stringify(config.webShellMode)}`);

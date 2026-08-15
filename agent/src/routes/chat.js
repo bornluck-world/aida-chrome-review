@@ -36,6 +36,17 @@ function validateBody(body) {
  * this list: a skill may request a tool and can never grant one, so the policy
  * ceiling and the provider's own capability still decide.
  */
+/**
+ * Which ceiling a turn's commands answer to.
+ *
+ * A local model runs in this process on weights on this disk; anything else is
+ * a vendor's model on somebody else's machine composing commands for yours.
+ * The distinction is the whole reason `hostedShellMode` exists.
+ */
+function shellOrigin(provider) {
+  return provider.type === 'local' ? 'local' : 'hosted';
+}
+
 function toolsFor(ctx, provider, requested = null) {
   const enabled = ctx.config.shellMode !== 'off' && ctx.powershell && provider.supportsTools;
   if (!enabled) return [];
@@ -169,6 +180,7 @@ export function chatRoutes(ctx) {
               input,
               emit: (e) => stream.send(e),
               signal: stream.signal,
+              origin: shellOrigin(provider),
             });
           },
         })) {
@@ -202,7 +214,13 @@ export function chatRoutes(ctx) {
           if (stream.closed) break;
           const result =
             call.name === shellToolDefinition.name
-              ? await runShellTool({ ctx, input: call.input, emit: (e) => stream.send(e), signal: stream.signal })
+              ? await runShellTool({
+                ctx,
+                input: call.input,
+                emit: (e) => stream.send(e),
+                signal: stream.signal,
+                origin: shellOrigin(provider),
+              })
               : { content: `Unknown tool "${call.name}".`, isError: true };
 
           results.push({

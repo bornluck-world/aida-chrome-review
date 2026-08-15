@@ -874,7 +874,9 @@ input on a scratch page — confirmed by reading the DOM back independently
 rather than trusting the model's account of it.
 
 > **This is a wide capability.** CDP reaches every tab in a browser holding
-> your signed-in sessions, and at `shellMode: "auto"` nothing prompts first.
+> your signed-in sessions. A **hosted** model composing those commands answers
+> to `hostedShellMode`, which defaults to `approve` so each one is shown before
+> it runs; set it to `auto` only deliberately.
 > The skill's own instructions tell the model to stay off pages you did not ask
 > about, but instructions are not a boundary. `"disabled": ["browser-control"]`
 > is, and so is running your automation browser on a separate profile.

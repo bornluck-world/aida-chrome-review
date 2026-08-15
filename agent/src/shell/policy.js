@@ -19,16 +19,26 @@ export const DECISION = { ALLOW: 'allow', ASK: 'ask', DENY: 'deny' };
  * Callers other than the local human get their own, never-weaker mode
  * (§12.4). An external agent is not covered by the user's own comfort with
  * `allowlist`.
+ *
+ * `hosted` is the fourth of these, and the newest: a chat turn answered by a
+ * model running on somebody else's machine. It is still the local user asking
+ * — which is why it is not `web` — but the command is *composed* by a vendor's
+ * model from a prompt, and with the browser skill enabled it can reach a
+ * browser holding live sessions. `local` covers a model running in this
+ * process on weights on this disk; `hosted` covers everything else.
  */
 const RANK = { off: 0, approve: 1, allowlist: 2, auto: 3 };
+
+const REMOTE_MODE = {
+  web: 'webShellMode',
+  hosted: 'hostedShellMode',
+};
 
 export function effectiveMode(config, origin, requestedMode = null) {
   const local = config.shellMode ?? 'off';
   if (origin === 'local') return local;
 
-  const remote = origin === 'web'
-    ? config.webShellMode ?? 'off'
-    : config.mcpShellMode ?? 'off';
+  const remote = config[REMOTE_MODE[origin] ?? 'mcpShellMode'] ?? 'off';
   const requested = requestedMode && RANK[requestedMode] !== undefined
     ? requestedMode
     : remote;

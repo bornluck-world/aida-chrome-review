@@ -41,13 +41,13 @@ const MAX_RESULT_CHARS = 24_000;
  * the approval prompt and live output. The returned value is the tool_result
  * content the model sees.
  */
-export async function runShellTool({ ctx, input, emit, signal }) {
+export async function runShellTool({ ctx, input, emit, signal, origin = 'local' }) {
   const command = typeof input?.command === 'string' ? input.command : '';
   if (!command.trim()) {
     return { content: 'Error: no command supplied.', isError: true };
   }
 
-  const job = ctx.jobs.create({ command, origin: 'local' });
+  const job = ctx.jobs.create({ command, origin });
 
   // `create` decides; it does not spawn. Approval calls `start` for us when the
   // user says yes, but a job that is allowed outright — auto mode, or an

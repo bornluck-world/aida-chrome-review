@@ -70,6 +70,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D79](#d79) | Weights are deleted by the agent's refusal, not the button's | 2026-08-15 |
 | [D80](#d80) | A key can be typed into the panel, and one provider is rebuilt around it | 2026-08-15 |
 | [D81](#d81) | Colour for the panel, plain text for the model | 2026-08-15 |
+| [D82](#d82) | A hosted model gets its own shell ceiling, and never inherits auto | 2026-08-15 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -2530,3 +2531,35 @@ than the impression.
 
 Flow already stripped ANSI on its own path; Chat never did. One helper, now
 used by both.
+
+## D82
+### A hosted model gets its own shell ceiling, and never inherits `auto`
+
+**Chosen:** a fourth ceiling, `hostedShellMode`, defaulting to **`approve`**. A
+chat turn answered by a hosted model runs its commands under origin `hosted`; a
+local model keeps origin `local` and the existing `shellMode`.
+
+**Why the distinction is real.** `local` means a model running in this process
+on weights on this disk. `hosted` means a vendor's model, reached over the
+network, composing PowerShell for your machine — and with `browser-control`
+enabled those commands reach a browser holding live signed-in sessions. Until
+now both took `shellMode`, so a machine set to `auto` for its own 230M model
+silently extended that to OpenRouter and Agnes the moment hosted tool calling
+shipped ([D72](#d72)).
+
+**It defaults to `approve`, not to `shellMode`.** Inheriting would mean the
+exposure arrives by accident, which is exactly how it arrived the first time.
+Set it to `auto` deliberately and it behaves as before.
+
+**Still clamped.** Same rule as `webShellMode` and `mcpShellMode`: a remote
+ceiling can lower the bar and never raise it. `hostedShellMode: "auto"` with
+`shellMode: "approve"` yields `approve`, and `shellMode: "off"` means nothing
+runs whoever is asking.
+
+The audit log distinguishes them, which is the point of doing this in policy
+rather than in the route:
+
+```
+origin=hosted decision=ask   mode=approve reason=approve_mode  command=Get-Date
+origin=local  decision=allow mode=auto    reason=auto_mode     command=Get-Date
+```
