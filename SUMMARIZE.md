@@ -74,6 +74,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D83](#d83) | A skill for a small model picks commands whose output is the answer | 2026-08-15 |
 | [D84](#d84) | Relay fails fast on a silent peer, and reloads a busy one | 2026-08-15 |
 | [D85](#d85) | Flow and Relay serve skills as instructions only | 2026-08-15 |
+| [D86](#d86) | Qwen3.5 does call tools; MiniCPM5 does not, and now for a reason | 2026-08-15 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -2682,3 +2683,48 @@ these surfaces: an empty capability object is passed, because a web model's
 window and tool support are the site's business and nothing here can measure
 them. Unknown is not a pass ([D73](#d73)), so a capability-gated skill simply
 does not appear — which is the safe direction for a surface that discloses.
+
+## D86
+### Qwen3.5 does call tools; MiniCPM5 does not, and now for a reason
+
+**Chosen:** `qwen3.5-0.8b` becomes `tools: true`. `minicpm5-1b` stays
+`tools: false`, with the finding recorded instead of the symptom.
+
+**Qwen was a guess, and the guess was wrong.** Its entry read "untested — a
+reasoning model's tool behaviour deserves its own measurement rather than a
+guess", and that comment sat there through every round that treated LFM2.5 as
+the only local model that could call anything. Measured: given one function and
+a question only that function could answer, it called `get_secret_code` with
+`{"room":"vault"}` and answered from the result.
+
+**Why it looked untestable.** It thinks first, so the call arrives after a run
+of thought segments — the same property that once made it appear to return
+nothing at all. A 400-token probe saw no call; the same probe at 2,000 tokens
+saw it immediately. The earlier absence of evidence was a budget, not a
+capability.
+
+**MiniCPM5 is a wrapper mismatch, not a model writing prose.** The previous
+note said its calls "arrive as text", which described the symptom. What
+actually happens: it loads under `JinjaTemplateChatWrapper` using the template
+inside its own GGUF, which declares a `<tools></tools>` XML format; no
+`functionCall` segment is ever produced, and the raw stream ends
+`name="get_secret_code"> name="room">vault` — the **tail** of an XML call whose
+opening tags were consumed. That is a matcher that began a partial match and
+abandoned it.
+
+`QwenChatWrapper` and `ChatMLChatWrapper` were both tried and neither produced
+a call. Fixing it means a bespoke wrapper for MiniCPM's exact syntax, for the
+weakest tool caller of the three, and the alternative — scraping the call back
+out of the text — is the fragile shape [D74](#d74) argues against. Left false,
+deliberately.
+
+**The rule this sharpens:** size does not predict tool use. A 230M model calls
+tools, a 0.8B model calls tools, and the 1.08B model between them does not.
+
+Verified end to end through the agent, not only in a probe: asked for the date,
+Qwen was offered `run_powershell`, auto-enabled `browser-control` through the
+tools half of its `auto` rule, and ran
+`node cdp/cdp.mjs eval "new Date()"` — a real call, and a malformed command
+(exit 1: no page fragment, and the wrong skill for the question). Calling is
+solved for it; choosing well is not, which is the same ceiling
+[D83](#d83) records for LFM2.5.

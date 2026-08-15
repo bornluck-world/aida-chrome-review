@@ -78,7 +78,12 @@ test('tool support is per model, and measured', async () => {
     assert.equal(lfm.supportsTools, true);
 
     const minicpm = createLocalProvider({ name: 'mini', config: { catalog: 'minicpm5-1b' } });
-    assert.equal(minicpm.supportsTools, false);
+    assert.equal(minicpm.supportsTools, false, 'no call under any wrapper tried');
+
+    // Recorded false as "untested" and measured true later. Size does not
+    // predict this: the 230M model calls tools and the 1.08B one does not.
+    const qwen = createLocalProvider({ name: 'qwen', config: { catalog: 'qwen3.5-0.8b' } });
+    assert.equal(qwen.supportsTools, true);
 
     // A hand-configured file is not in the catalog, so nothing is claimed for it.
     const unknown = createLocalProvider({ name: 'x', config: { file: 'mine.gguf' } });

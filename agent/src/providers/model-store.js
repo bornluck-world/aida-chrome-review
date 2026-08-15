@@ -37,12 +37,19 @@ import { REPOSITORY_ROOT } from '../paths.js';
  * here. They are a hint for choosing, and are labelled "claimed" in the panel.
  *
  * `tools` is the exception that proves the rule: it is **measured**, and the
- * measurement disagrees with the marketing. Given one function and a question
- * only that function could answer, LFM2.5 called it correctly and used the
- * result; MiniCPM5 — whose card leads with "agentic tool use" — emitted its
- * call as pseudo-XML prose that the chat wrapper never parsed, so the handler
- * never ran. Tool support is a property of the weights *and* the wrapper that
- * resolves for them, and there is no honest way to infer it from a card.
+ * measurement disagrees with the marketing in both directions. Given one
+ * function and a question only that function could answer:
+ *
+ *   - **LFM2.5** called it and used the result, at 230M parameters.
+ *   - **Qwen3.5** called it too — recorded false here as "untested" until it
+ *     was tested, and the guess was wrong. It thinks first, so the call
+ *     arrives late and a short token budget hides it.
+ *   - **MiniCPM5**, whose card leads with "agentic tool use", produces no call
+ *     under any wrapper tried.
+ *
+ * Tool support is a property of the weights *and* the chat wrapper that
+ * resolves for them, and there is no honest way to infer it from a card — or
+ * from a model's size.
  *
  * `contextSize` is the window AIDA actually opens, deliberately separate from
  * `contextTokens`, which is what the model advertises. Qwen3.5 claims 262k; a
@@ -102,10 +109,24 @@ export const MODEL_CATALOG = {
     // 1,974 MB resident. Half of what the others get, because its cache costs
     // ~24.5 MB per 1k against their ~13 — 32k would put it past 2.3 GB.
     contextSize: 16_384,
-    // Measured false, against its own card. Handed one function, it wrote
-    // `name="get_secret_code"> name="room">vault` as prose; no wrapper here
-    // parses that shape, so nothing ran. Likely fixable with a wrapper that
-    // understands its template — until then, claiming support would be a lie.
+    /**
+     * Measured false, against its own card — and measured again, more
+     * precisely, when the "likely fixable with a wrapper" note was tested.
+     *
+     * It loads under `JinjaTemplateChatWrapper`, using the template inside its
+     * own GGUF, which declares a `<tools></tools>` XML call format. Handed one
+     * function it produces no `functionCall` segment at all; the raw stream
+     * ends `name="get_secret_code"> name="room">vault` — the *tail* of an XML
+     * call whose opening tags have been consumed. That is a partial match the
+     * wrapper began and abandoned, not a model writing prose.
+     *
+     * `QwenChatWrapper` and `ChatMLChatWrapper` were both tried against it and
+     * neither produced a call either. Fixing this means reverse-engineering
+     * MiniCPM's exact syntax into a bespoke wrapper and maintaining it, for
+     * the weakest tool caller of the three; scraping the call back out of the
+     * text is the fragile shape [D74](../../../SUMMARIZE.md#d74) argues
+     * against. So it stays false, now for a reason rather than a symptom.
+     */
     tools: false,
     strengths: ['code', 'reasoning'],
     note: 'Best reasoning of the three. Its card claims tool use, but its calls arrive as text here and do not run.',
@@ -127,9 +148,20 @@ export const MODEL_CATALOG = {
     // small window truncates its reasoning rather than its answer — the worse
     // half to lose.
     contextSize: 32_768,
-    // Untested for tools — it spends its budget thinking, and a reasoning
-    // model's tool behaviour deserves its own measurement rather than a guess.
-    tools: false,
+    /**
+     * Measured true, which replaces a guess.
+     *
+     * This said "untested — a reasoning model's tool behaviour deserves its
+     * own measurement rather than a guess", and the guess was wrong. Given one
+     * function and a question only that function could answer, it called
+     * `get_secret_code` with `{"room":"vault"}` and answered from the result,
+     * under the `QwenChatWrapper` node-llama-cpp selects for it.
+     *
+     * It thinks first, so the call arrives after a run of thought segments —
+     * which is why the earlier probe at a 400-token budget saw nothing and
+     * this one, at 2,000, saw the call.
+     */
+    tools: true,
     strengths: ['thinks first', 'long context', 'multilingual'],
     /**
      * It reasons before answering, and that is not a detail.
