@@ -87,11 +87,17 @@ const DEFAULTS = {
   /**
    * Which skills are enabled, per surface.
    *
-   * Absent means none. A skill on disk does nothing until it is named here —
-   * and naming it cannot widen what the skill itself declares, the same way
-   * the Flow UI can make a run stricter than `webShellMode` and never looser.
+   * Naming a skill here cannot widen what the skill itself declares — the same
+   * way the Flow UI can make a run stricter than `webShellMode` and never
+   * looser.
+   *
+   * Being absent no longer means "off" in every case: a skill may declare
+   * `auto` requirements and enable itself for any provider that meets them,
+   * which is what lets one skill cover a capability rather than a list of
+   * model names. `disabled` is the answer to that — an id listed there is
+   * never enabled by either route.
    */
-  skills: { chat: [], flow: [], relay: [] },
+  skills: { chat: [], flow: [], relay: [], disabled: [] },
 };
 
 const SHELL_MODES = new Set(['off', 'approve', 'allowlist', 'auto']);
@@ -163,6 +169,8 @@ function validate(config) {
     problems.push('skills must be an object keyed by surface, e.g. { "chat": ["my-skill"] }');
   } else {
     for (const [surface, list] of Object.entries(config.skills)) {
+      // `disabled` is a key beside the surfaces rather than one of them, but
+      // it has the same shape, so the check is the same.
       if (!Array.isArray(list) || list.some((id) => typeof id !== 'string')) {
         problems.push(`skills.${surface} must be an array of skill ids`);
       }

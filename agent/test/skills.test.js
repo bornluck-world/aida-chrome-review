@@ -136,3 +136,143 @@ test('the prompt budget drops whole skills rather than half of one', () => {
   assert.deepEqual(trimmed, ['huge']);
   assert.deepEqual(tools, [], 'a skill that did not fit does not get its tools either');
 });
+
+/* ---------- auto-enable by capability ---------- */
+
+test('a skill can enable itself for any provider that meets its requirements', () => {
+  withSkills({
+    big: {
+      'skill.json': manifest({ auto: { match: 'any', minContextTokens: 1_000_000, requiresTools: true } }),
+      'SKILL.md': 'Drive the browser.',
+    },
+  }, (dir) => {
+    const { skills } = loadSkills(dir);
+    // Nothing named in config at all — this is the whole point of `auto`.
+    const config = { skills: {} };
+
+    const roomy = skillsFor({ skills, config, surface: 'chat', capability: { contextTokens: 1_050_000, supportsTools: false } });
+    assert.deepEqual(roomy.map((s) => s.id), ['big'], 'the context half qualifies on its own');
+
+    const toolish = skillsFor({ skills, config, surface: 'chat', capability: { contextTokens: 4_096, supportsTools: true } });
+    assert.deepEqual(toolish.map((s) => s.id), ['big'], 'so does the tools half');
+
+    const neither = skillsFor({ skills, config, surface: 'chat', capability: { contextTokens: 131_072, supportsTools: false } });
+    assert.deepEqual(neither, [], 'and a provider meeting neither is left alone');
+  });
+});
+
+test('"all" is the default, so a quiet manifest gets the strict reading', () => {
+  withSkills({
+    strict: {
+      'skill.json': manifest({ auto: { minContextTokens: 1_000_000, requiresTools: true } }),
+      'SKILL.md': 'Careful.',
+    },
+  }, (dir) => {
+    const { skills } = loadSkills(dir);
+    const config = { skills: {} };
+    const half = skillsFor({ skills, config, surface: 'chat', capability: { contextTokens: 1_050_000, supportsTools: false } });
+    assert.deepEqual(half, [], 'one requirement out of two is not enough');
+    const both = skillsFor({ skills, config, surface: 'chat', capability: { contextTokens: 1_050_000, supportsTools: true } });
+    assert.deepEqual(both.map((s) => s.id), ['strict']);
+  });
+});
+
+test('an unknown capability is not a pass', () => {
+  // A provider that publishes no context window must not clear a context gate
+  // by virtue of the field being absent.
+  withSkills({
+    big: { 'skill.json': manifest({ auto: { minContextTokens: 1_000_000 } }), 'SKILL.md': 'Big.' },
+  }, (dir) => {
+    const { skills } = loadSkills(dir);
+    const chosen = skillsFor({
+      skills,
+      config: { skills: {} },
+      surface: 'chat',
+      capability: { contextTokens: null, supportsTools: true },
+    });
+    assert.deepEqual(chosen, []);
+  });
+});
+
+test('auto still cannot reach a surface the skill does not declare', () => {
+  withSkills({
+    chatonly: {
+      'skill.json': manifest({ surfaces: ['chat'], auto: { requiresTools: true } }),
+      'SKILL.md': 'Chat only.',
+    },
+  }, (dir) => {
+    const { skills } = loadSkills(dir);
+    const capability = { contextTokens: 1_050_000, supportsTools: true };
+    assert.deepEqual(skillsFor({ skills, config: { skills: {} }, surface: 'flow', capability }), []);
+    assert.equal(skillsFor({ skills, config: { skills: {} }, surface: 'chat', capability }).length, 1);
+  });
+});
+
+test('disabled wins over both routes', () => {
+  // Auto-enabling is the one way a skill reaches a model without being named,
+  // so saying no must not require editing the skill.
+  withSkills({
+    pushy: {
+      'skill.json': manifest({ auto: { requiresTools: true } }),
+      'SKILL.md': 'Everywhere.',
+    },
+  }, (dir) => {
+    const { skills } = loadSkills(dir);
+    const capability = { contextTokens: 1_050_000, supportsTools: true };
+    const off = skillsFor({
+      skills,
+      config: { skills: { chat: ['pushy'], disabled: ['pushy'] } },
+      surface: 'chat',
+      capability,
+    });
+    assert.deepEqual(off, [], 'named in config and still refused');
+  });
+});
+
+test('an auto block with no requirements enables nothing', () => {
+  // Otherwise an empty object is a skill that turns itself on everywhere.
+  withSkills({
+    empty: { 'skill.json': manifest({ auto: {} }), 'SKILL.md': 'Hello.' },
+  }, (dir) => {
+    const { skills } = loadSkills(dir);
+    const chosen = skillsFor({
+      skills,
+      config: { skills: {} },
+      surface: 'chat',
+      capability: { contextTokens: 1_050_000, supportsTools: true },
+    });
+    assert.deepEqual(chosen, []);
+  });
+});
+
+test('a malformed auto block is skipped, not fatal', () => {
+  withSkills({
+    bad: { 'skill.json': manifest({ auto: { match: 'sometimes' } }), 'SKILL.md': 'Hm.' },
+    good: { 'skill.json': manifest({}), 'SKILL.md': 'Fine.' },
+  }, (dir) => {
+    const { skills, broken } = loadSkills(dir);
+    assert.match(broken.get('bad'), /auto\.match/);
+    assert.ok(skills.has('good'), 'one bad folder does not stop the rest');
+  });
+});
+
+test('the shipped browser-control skill auto-enables on a 1M or tool-using model', async () => {
+  // The real folder, not a fixture: this is the one that reaches a hosted
+  // model without anyone naming it, so its manifest is worth pinning.
+  const { skills, broken } = loadSkills();
+  assert.equal(broken.size, 0, 'every shipped skill parses');
+  const skill = skills.get('browser-control');
+  assert.ok(skill, 'browser-control is on disk');
+  assert.deepEqual(skill.surfaces, ['chat'], 'chat only — never typed into a third-party site');
+  assert.deepEqual(skill.tools, ['run_powershell']);
+  assert.equal(skill.auto.match, 'any');
+
+  const chosen = skillsFor({
+    skills,
+    config: { skills: {} },
+    surface: 'chat',
+    provider: 'openrouter',
+    capability: { contextTokens: 1_050_000, supportsTools: true },
+  });
+  assert.ok(chosen.some((s) => s.id === 'browser-control'));
+});

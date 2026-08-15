@@ -361,6 +361,27 @@ test('a config with providers but no default still falls back to the local model
   }
 });
 
+test('each model opens its own window, measured against its own cache cost', () => {
+  // All three sat at 4,096 — one number for three models whose KV caches
+  // differ by a factor of two per token. A skill's instructions then took
+  // 1,228 of LFM's 4,096 before the user had typed anything.
+  const sizes = Object.fromEntries(
+    Object.entries(MODEL_CATALOG).map(([id, m]) => [id, m.contextSize]),
+  );
+  assert.deepEqual(sizes, {
+    'lfm2.5-230m': 32_768,
+    'minicpm5-1b': 16_384,
+    'qwen3.5-0.8b': 32_768,
+  });
+
+  for (const [id, model] of Object.entries(MODEL_CATALOG)) {
+    assert.ok(
+      model.contextSize <= model.contextTokens,
+      `${id} must not open a window wider than the weights were trained for`,
+    );
+  }
+});
+
 test('the fallbacks are the small local model and Luna', async () => {
   // Two defaults, stated once each. Chat falls back to the local model because
   // it costs nothing and needs no key; the hosted fallback is Luna.

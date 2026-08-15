@@ -58,6 +58,9 @@ export function createLocalProvider({ name, config }) {
       quant: entry.quant,
       contextTokens: entry.contextTokens,
       released: entry.released,
+      // Measured, and the panel labels it as such — separately from
+      // `strengths`, which are the card's claims.
+      tools: entry.tools,
       strengths: entry.strengths,
       repo: entry.repo,
       note: entry.note,

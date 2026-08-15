@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestAgent } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadSkills } from '../src/skills/index.js';
 
 /** Drive /chat and collect the normalized event stream. */
 async function collect(agent, body, init = {}) {
@@ -214,4 +218,54 @@ test('an unknown provider name is a 400, not a stream', async (t) => {
   });
   assert.equal(status, 400);
   assert.equal(body.error, 'unknown_provider');
+});
+
+/** POST a JSON body and read the JSON back. */
+async function postJson(agent, path, body) {
+  const res = await agent.fetch(path, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+test('the preview is the same composition the real request uses', async (t) => {
+  // The panel cannot work out which skills apply — that depends on the
+  // provider's capabilities and on config, both of which live here. A second
+  // approximate composition in the panel would drift, and a preview that lies
+  // about what was sent is worse than no preview.
+  const dir = mkdtempSync(join(tmpdir(), 'aida-skills-'));
+  mkdirSync(join(dir, 'demo'), { recursive: true });
+  writeFileSync(
+    join(dir, 'demo', 'skill.json'),
+    JSON.stringify({ surfaces: ['chat'], tools: ['run_powershell'], auto: { requiresTools: true } }),
+    'utf8',
+  );
+  writeFileSync(join(dir, 'demo', 'SKILL.md'), 'Be demonstrative.', 'utf8');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const agent = await startTestAgent({ shellMode: 'auto', skills: {} });
+  t.after(() => agent.close());
+  agent.ctx.skills = loadSkills(dir);
+  agent.ctx.powershell = { bin: 'pwsh', major: 7 };
+  withProvider(agent, { ...stubProvider([]), supportsTools: true, contextTokens: 1_050_000 });
+
+  const { status, body } = await postJson(agent, '/chat/preview', { provider: 'stub', system: 'Mine.' });
+  assert.equal(status, 200);
+  assert.match(body.system, /^Mine\./, "the caller's text leads");
+  assert.match(body.system, /Be demonstrative\./, 'and the skill is appended after it');
+  assert.deepEqual(body.skills, ['demo']);
+  assert.deepEqual(body.tools, ['run_powershell']);
+  assert.equal(body.ownSystem, 'Mine.', 'so the panel can tell the two apart');
+});
+
+test('a preview for a provider that cannot use tools offers none', async (t) => {
+  const agent = await startTestAgent({ shellMode: 'auto', skills: {} });
+  t.after(() => agent.close());
+  agent.ctx.powershell = { bin: 'pwsh', major: 7 };
+  withProvider(agent, { ...stubProvider([]), supportsTools: false });
+
+  const { body } = await postJson(agent, '/chat/preview', { provider: 'stub', system: 'Hi.' });
+  assert.deepEqual(body.tools, []);
 });

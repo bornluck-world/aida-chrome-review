@@ -44,6 +44,8 @@ export const API_CATALOG = {
         id: 'openai/gpt-5.6-luna',
         vendor: 'openai',
         contextTokens: 1_050_000,
+        // `supported_parameters` from OpenRouter's own /models listing.
+        tools: true,
         pricePerM: { in: 0.1, out: 0.6 },
         pricedAt: '2026-08-15',
       },
@@ -51,6 +53,8 @@ export const API_CATALOG = {
         id: 'openai/gpt-5.6-luna-pro',
         vendor: 'openai',
         contextTokens: 1_050_000,
+        // `supported_parameters` from OpenRouter's own /models listing.
+        tools: true,
         pricePerM: { in: 0.1, out: 0.6 },
         pricedAt: '2026-08-15',
       },
@@ -58,6 +62,7 @@ export const API_CATALOG = {
         id: 'google/gemini-3.7-flash',
         vendor: 'google',
         contextTokens: 1_048_576,
+        tools: true,
         pricePerM: { in: 0.375, out: 1.875 },
         pricedAt: '2026-08-15',
       },
@@ -76,11 +81,29 @@ export const API_CATALOG = {
     // `GET /v1/models` lists seven, including image and video endpoints this
     // adapter cannot drive. One text model, the one asked for.
     model: 'agnes-2.5-flash',
-    // No context window and no price: Agnes publishes neither through its API,
-    // and the panel showing nothing is better than the panel showing a guess.
-    // Measured here instead: it returns `reasoning_content`, so it thinks
-    // before it answers.
-    models: [{ id: 'agnes-2.5-flash', vendor: 'agnes-ai', strengths: ['thinks first'] }],
+    // The limits come from Agnes's own documentation, not from its API — its
+    // `/v1/models` returns ids and nothing else. Documented rather than
+    // measured, and the panel says so.
+    //
+    // `tools` is the exception: measured here. Handed one function definition
+    // it answered with a real `tool_calls` array and
+    // `finish_reason: "tool_calls"`.
+    //
+    // `rpm` is worth carrying because it is the limit a chat surface actually
+    // hits: 20 a minute is three seconds between turns, and a tool loop can
+    // spend several of them on one question.
+    models: [
+      {
+        id: 'agnes-2.5-flash',
+        vendor: 'agnes-ai',
+        tools: true,
+        contextTokens: 512_000,
+        maxOutputTokens: 65_500,
+        rpm: 20,
+        documented: true,
+        strengths: ['thinks first'],
+      },
+    ],
     docs: 'https://www.agnes-ai.com/zh-Hans/docs/agnes-25-flash',
   },
 };

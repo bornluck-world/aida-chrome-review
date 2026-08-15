@@ -159,6 +159,11 @@ export async function setProviderModel({ name, model }) {
   });
 }
 
+/** What a turn would send to this provider, composed by the agent. */
+export async function previewChat({ provider, system }) {
+  return request('/chat/preview', { method: 'POST', body: { provider, system } });
+}
+
 export async function testProvider(name) {
   return request(`/providers/${encodeURIComponent(name)}/test`, { method: 'POST' });
 }

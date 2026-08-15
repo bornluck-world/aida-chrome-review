@@ -84,16 +84,103 @@ export async function allTargets() {
   }
 }
 
+/**
+ * Which page is frontmost, and which has the keyboard.
+ *
+ * `Target.getTargets` does not say. Its fields are `targetId, type, title,
+ * url, attached, canAccessOpener, browserContextId` — and `attached` is about
+ * debugger sessions, not about the user's tab; it reads `false` for the tab
+ * you are looking at.
+ *
+ * So it is asked of the page instead. Measured across seven pages: exactly one
+ * per browser window reports `visibilityState === "visible"`, and the rest
+ * `hidden`. Two things follow, and both matter:
+ *
+ *   - **Visible means frontmost in its own window, not globally.** Two windows
+ *     give two visible pages and both are right, so the result is grouped by
+ *     `Browser.getWindowForTarget`.
+ *   - **The side panel is a page too**, is visible, has no window id, and was
+ *     the thing holding focus while the active tab reported `hasFocus() ===
+ *     false`. Focus and frontmost are different questions.
+ *
+ * This costs one attach and one `Runtime.evaluate` per page — script execution
+ * in every open tab merely to ask. Call it when the answer is needed, not on a
+ * timer.
+ */
+export async function pageActivity(session, pages) {
+  const activity = new Map();
+
+  for (const target of pages) {
+    let state = { visible: false, focused: false, windowId: null };
+    let sessionId = null;
+    try {
+      ({ sessionId } = await session.send('Target.attachToTarget', {
+        targetId: target.targetId,
+        flatten: true,
+      }));
+      const { result } = await session.send(
+        'Runtime.evaluate',
+        {
+          expression: '({ visible: document.visibilityState === "visible", focused: document.hasFocus() })',
+          returnByValue: true,
+        },
+        sessionId,
+      );
+      state = { ...state, ...(result.value ?? {}) };
+      try {
+        const win = await session.send('Browser.getWindowForTarget', { targetId: target.targetId });
+        state.windowId = win.windowId ?? null;
+      } catch {
+        // A side panel or a devtools page has no browser window. Leaving this
+        // null is what keeps it out of the per-window "active tab" answer.
+      }
+    } catch {
+      // A target that cannot be attached or evaluated is reported as neither
+      // visible nor focused rather than failing the whole listing.
+    } finally {
+      if (sessionId) await session.send('Target.detachFromTarget', { sessionId }).catch(() => {});
+    }
+    activity.set(target.targetId, state);
+  }
+
+  return activity;
+}
+
+/** Every page, with its activity — one connection, one probe. */
+export async function pagesWithActivity() {
+  const session = await CdpSession.connect(await browserSocketUrl());
+  try {
+    const { targetInfos } = await session.send('Target.getTargets');
+    const pages = targetInfos.filter((t) => t.type === 'page');
+    const activity = await pageActivity(session, pages);
+    return pages.map((t) => ({ ...t, ...activity.get(t.targetId) }));
+  } finally {
+    session.close();
+  }
+}
+
 /** Attach to a page target and evaluate an expression in it. */
 export async function evaluateIn(match, expression) {
   const session = await CdpSession.connect(await browserSocketUrl());
   try {
     const { targetInfos } = await session.send('Target.getTargets');
-    const target = targetInfos.find(
+    const matches = targetInfos.filter(
       (t) => t.type === 'page' && (t.url.includes(match) || t.title?.includes(match)),
     );
-    if (!target) {
+    if (matches.length === 0) {
       throw new Error(`no page target matching "${match}" (open one first)`);
+    }
+
+    // With one match there is nothing to choose and no reason to pay for a
+    // probe. With several, "first in the list" was a coin flip — four ChatGPT
+    // tabs matching "chatgpt.com" is the ordinary case — so prefer the one the
+    // user is actually looking at.
+    let target = matches[0];
+    if (matches.length > 1) {
+      const activity = await pageActivity(session, matches);
+      target = matches.find((t) => activity.get(t.targetId)?.focused)
+        ?? matches.find((t) => activity.get(t.targetId)?.visible)
+        ?? matches[0];
     }
 
     const { sessionId } = await session.send('Target.attachToTarget', {
@@ -121,13 +208,39 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
 
   if (command === 'targets') {
     const targets = await allTargets();
-    console.log(`${targets.length} targets\n`);
+    // Only pages can be probed, and only when asked: `targets --active` keeps
+    // the plain listing free of script execution in every open tab.
+    const wanted = rest.includes('--active');
+    const activity = wanted ? await pagesWithActivity() : [];
+    const byId = new Map(activity.map((p) => [p.targetId, p]));
+
+    console.log(`${targets.length} targets${wanted ? '   (* frontmost in its window, > has focus)' : ''}\n`);
     for (const t of targets) {
-      console.log(`  ${t.type.padEnd(16)} ${(t.title || '').slice(0, 34).padEnd(36)} ${(t.url || '').slice(0, 70)}`);
+      const state = byId.get(t.targetId);
+      const mark = wanted
+        ? `${state?.visible ? '*' : ' '}${state?.focused ? '>' : ' '} `
+        : '';
+      console.log(`  ${mark}${t.type.padEnd(16)} ${(t.title || '').slice(0, 34).padEnd(36)} ${(t.url || '').slice(0, 70)}`);
+    }
+  } else if (command === 'active') {
+    // One line per browser window. A page with no window id — the side panel,
+    // devtools — is not a tab and is left out, however visible it is.
+    const pages = await pagesWithActivity();
+    const front = pages.filter((p) => p.visible && p.windowId !== null);
+    if (front.length === 0) {
+      console.log('no active tab found (is a browser window open?)');
+    }
+    for (const p of front) {
+      console.log(`window ${p.windowId}${p.focused ? ' (focused)' : ''}\n  ${p.title}\n  ${p.url}\n`);
     }
   } else if (command === 'eval') {
     console.log(JSON.stringify(await evaluateIn(rest[0], rest.slice(1).join(' ')), null, 2));
   } else {
-    console.log('usage: cdp.mjs targets | cdp.mjs eval <url-substring> "<expression>"');
+    console.log([
+      'usage:',
+      '  cdp.mjs targets [--active]           list targets, optionally marking the frontmost',
+      '  cdp.mjs active                       the active tab of each browser window',
+      '  cdp.mjs eval <url-substring> "<js>"  evaluate in a page (prefers the active match)',
+    ].join('\n'));
   }
 }

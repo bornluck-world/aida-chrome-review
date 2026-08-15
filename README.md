@@ -823,16 +823,35 @@ then says what is actually enabled:
 ```
 
 Config can narrow and never widen: enabling a skill for a surface it does not
-declare leaves it off, the same rule as `webShellMode`. A skill on disk does
-nothing until it is named here, and a malformed skill folder is skipped with a
-warning rather than stopping the agent.
+declare leaves it off, the same rule as `webShellMode`. A malformed skill folder
+is skipped with a warning rather than stopping the agent.
+
+**Or a skill can ask for a capability instead of naming models.** Listing model
+ids goes stale the moment one is added; what a skill usually needs is a model
+that can call a function, not a model with a particular name:
+
+```json
+"auto": { "match": "any", "minContextTokens": 1000000, "requiresTools": true }
+```
+
+`match` defaults to `"all"`; `"any"` qualifies on a single requirement. A
+capability the provider cannot report — a null context window — counts as unmet,
+because unknown is not a pass, and an `auto` block with no requirements enables
+nothing rather than everything. The surface gate still binds either way.
+
+This is the one route by which a skill reaches a model without being named, so
+there is a refusal that beats both routes:
+
+```json
+"skills": { "chat": ["machine-facts"], "disabled": ["browser-control"] }
+```
 
 **A skill never ships executable code.** It may only *request* tools that
 already exist, and those still pass through the same approval card and
 `shellMode` ceiling — a skill can ask for `run_powershell` and can never grant
 it. Loading JS from a skill folder would be a new unreviewed execution path.
 
-Verified end to end on the 230M model, which is the only one of the three that
+Verified end to end on the 230M model, the only local one of the three that
 reliably calls tools:
 
 ```
@@ -840,6 +859,25 @@ start: model=LFM2.5-230M skills=["machine-facts"] tools=["run_powershell"]
 tool_started: Get-Date          tool_finished: exit=0
 "The current date and time on this machine is Friday, August 14, 2026 …"
 ```
+
+#### `browser-control`
+
+The shipped skill that reads and changes pages, by driving the DevTools
+Protocol from PowerShell — `node cdp/cdp.mjs eval "<fragment>" "<js>"`. It
+needs no MCP client and no new tools: `run_powershell` already reaches the CDP
+client this repository ships. `cdp.mjs active` answers "which tab am I looking
+at", and `eval` prefers the focused or visible match when several tabs match a
+fragment.
+
+Verified on Luna: it listed the open tabs, then rewrote an `<h1>` and filled an
+input on a scratch page — confirmed by reading the DOM back independently
+rather than trusting the model's account of it.
+
+> **This is a wide capability.** CDP reaches every tab in a browser holding
+> your signed-in sessions, and at `shellMode: "auto"` nothing prompts first.
+> The skill's own instructions tell the model to stay off pages you did not ask
+> about, but instructions are not a boundary. `"disabled": ["browser-control"]`
+> is, and so is running your automation browser on a separate profile.
 
 > **A GPU device loss poisons the process.** Seen once with Qwen3.5 on Vulkan:
 > after `ErrorDeviceLost`, every later turn failed instantly with "Eval has
@@ -855,7 +893,15 @@ tool_started: Get-Date          tool_finished: exit=0
 }
 ```
 
-Keys go in `AIDA_PROVIDER_DEEPSEEK_KEY` / `AIDA_PROVIDER_GEMINI_KEY`. Tool use is not mapped for this adapter yet, so these are chat-only. A misconfigured provider is reported by `GET /providers` rather than stopping the agent from starting.
+Keys go in `AIDA_PROVIDER_DEEPSEEK_KEY` / `AIDA_PROVIDER_GEMINI_KEY`. A misconfigured provider is reported by `GET /providers` rather than stopping the agent from starting.
+
+This adapter **does** map tool use, onto the OpenAI function-calling shape, and
+runs the tool loop itself so the chat route stays free of vendor message
+formats. Support is declared per *model* rather than per adapter — one endpoint
+serves models that differ — and is recorded from what the vendor's API reports,
+not from a card. A model with no `tools: true` in the catalogue is offered none,
+because a model handed tools by an adapter that drops them describes commands in
+prose instead of calling anything.
 
 ### Known hosted endpoints
 

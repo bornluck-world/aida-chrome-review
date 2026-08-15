@@ -57,6 +57,13 @@ function composeSystem(ctx, provider, requestSystem) {
     config: ctx.config,
     surface: 'chat',
     provider: provider.name,
+    // What this provider can actually do, so a skill can ask for a capability
+    // rather than naming every model that happens to have it. A local model
+    // reports its window through `meta`; a hosted one reports it directly.
+    capability: {
+      contextTokens: provider.contextTokens ?? provider.meta?.contextTokens ?? null,
+      supportsTools: Boolean(provider.supportsTools),
+    },
   });
   if (chosen.length === 0) return { system: requestSystem, tools: null, used: [] };
 
@@ -67,6 +74,42 @@ function composeSystem(ctx, provider, requestSystem) {
 
 export function chatRoutes(ctx) {
   const router = Router();
+
+  /**
+   * Exactly what a turn would send, without sending it.
+   *
+   * The panel cannot work this out for itself: which skills apply depends on
+   * the provider's capabilities and on config, and both live here. Composing a
+   * second, approximate version in the panel would produce a preview that
+   * drifts from the real thing — and a preview that lies is worse than none.
+   *
+   * Same functions the real request uses, so there is one composition and this
+   * is a view of it.
+   */
+  router.post('/chat/preview', (req, res) => {
+    let provider;
+    try {
+      provider = ctx.providers.resolve(req.body?.provider);
+    } catch (err) {
+      return res.status(400).json({ error: err.code, detail: err.message });
+    }
+    if (req.body?.system !== undefined && typeof req.body.system !== 'string') {
+      return res.status(400).json({ error: 'invalid_request', detail: 'system must be a string' });
+    }
+
+    const { system, tools: requested, used } = composeSystem(ctx, provider, req.body?.system);
+    const tools = toolsFor(ctx, provider, requested);
+    res.json({
+      provider: provider.name,
+      model: provider.model,
+      system: system ?? '',
+      skills: used,
+      tools: tools.map((t) => t.name),
+      // What the caller sent, so the panel can show which part is theirs and
+      // which the agent added.
+      ownSystem: req.body?.system ?? '',
+    });
+  });
 
   router.post('/chat', async (req, res) => {
     const invalid = validateBody(req.body);

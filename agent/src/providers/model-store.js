@@ -48,6 +48,22 @@ import { REPOSITORY_ROOT } from '../paths.js';
  * `contextTokens`, which is what the model advertises. Qwen3.5 claims 262k; a
  * KV cache that size would dwarf the weights. "Used / limit" in the panel is
  * only meaningful once the limit is one we chose.
+ *
+ * It is **per model**, and the values below are measured rather than picked.
+ * All three sat at 4,096 — one number standing in for three very different
+ * models — until a skill's instructions took 1,228 of LFM's 4,096 tokens
+ * before the user had typed anything. Resident RSS on this machine, one model
+ * at a time:
+ *
+ *   model            4k        16k       32k       cost per 1k
+ *   LFM2.5-230M      723 MB    880 MB    1,090 MB  ~12.8 MB
+ *   MiniCPM5-1B    1,673 MB  1,974 MB    2,375 MB  ~24.5 MB
+ *   Qwen3.5-0.8B   2,013 MB  2,170 MB    2,401 MB  ~13.5 MB
+ *
+ * So the KV cache is not the whole story: Qwen already costs 2 GB at 4k, and
+ * MiniCPM's cache is twice as expensive per token as either of the others.
+ * Each model's window is chosen against its own curve, and `contextSize` on a
+ * provider entry in `config.json` overrides it.
  */
 export const MODEL_CATALOG = {
   'lfm2.5-230m': {
@@ -62,11 +78,13 @@ export const MODEL_CATALOG = {
     // Read from the GGUF header (`lfm2.context_length`), not the card.
     contextTokens: 128_000,
     released: '2026-06-11',
-    contextSize: 4_096,
+    // 1,090 MB resident. The cheapest cache of the three and the model that
+    // carries skill instructions, so it gets the most room it can afford.
+    contextSize: 32_768,
     // Measured: called a declared function with the right argument and used
     // the result, on CPU and on Vulkan. The only one of the three that did.
     tools: true,
-    strengths: ['smallest', 'fastest to load', 'calls tools'],
+    strengths: ['smallest', 'fastest to load'],
     // Measured here: coherent on simple prompts, confidently wrong on facts.
     note: 'Tiny. Weak on facts, but it calls tools reliably — the model skills are built against.',
   },
@@ -81,7 +99,9 @@ export const MODEL_CATALOG = {
     quant: 'Q4_K_M',
     contextTokens: 131_072,
     released: '2026-05-24',
-    contextSize: 4_096,
+    // 1,974 MB resident. Half of what the others get, because its cache costs
+    // ~24.5 MB per 1k against their ~13 — 32k would put it past 2.3 GB.
+    contextSize: 16_384,
     // Measured false, against its own card. Handed one function, it wrote
     // `name="get_secret_code"> name="room">vault` as prose; no wrapper here
     // parses that shape, so nothing ran. Likely fixable with a wrapper that
@@ -101,9 +121,12 @@ export const MODEL_CATALOG = {
     quant: 'Q6_K',
     contextTokens: 262_144,
     released: '2026-03-01',
-    // Advertises 262k; AIDA opens 4k. The difference is the KV cache, which at
-    // the advertised size would be larger than the weights.
-    contextSize: 4_096,
+    // Advertises 262k; AIDA opens 32k, at 2,401 MB resident. The difference is
+    // the KV cache, which at the advertised size would dwarf the weights.
+    // Measured still thinking after 2,000 tokens on a one-word question, so a
+    // small window truncates its reasoning rather than its answer — the worse
+    // half to lose.
+    contextSize: 32_768,
     // Untested for tools — it spends its budget thinking, and a reasoning
     // model's tool behaviour deserves its own measurement rather than a guess.
     tools: false,

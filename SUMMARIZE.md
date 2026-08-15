@@ -60,6 +60,11 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D69](#d69) | One place to choose a model, one place to describe it | 2026-08-15 |
 | [D70](#d70) | The system prompt is shown because it is sent | 2026-08-15 |
 | [D71](#d71) | A flat list of models, with the live one tinted whole | 2026-08-15 |
+| [D72](#d72) | Hosted models call tools, and the adapter owns the loop | 2026-08-15 |
+| [D73](#d73) | A skill asks for a capability instead of naming models | 2026-08-15 |
+| [D74](#d74) | The browser skill needed no new plumbing — PowerShell already reaches CDP | 2026-08-15 |
+| [D75](#d75) | Each model opens its own window, measured against its own cache | 2026-08-15 |
+| [D76](#d76) | The prompt is shown whole, and the agent composes the preview | 2026-08-15 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -2206,3 +2211,163 @@ unhighlighted one. They are pulled back inside an active block.
 ids and the state key — `modelsWebBtn`, `modelsWebSource`, `'web'` — rather
 than stopping at the visible string. `relaySites` and `refreshRelaySites` keep
 their names: they refer to the agent's relay feature, not to this filter.
+
+## D72
+### Hosted models call tools, and the adapter owns the loop
+
+**Chosen:** `openai-compat` maps tools onto the OpenAI function-calling shape
+and runs its own tool loop through the `executeTool` callback. `supportsTools`
+and `contextTokens` become **getters keyed to the selected model**.
+
+**Why the adapter and not the route.** `chat.js` already has a loop, but it
+speaks Anthropic's replay shape — an assistant turn, then `tool_result` blocks
+in a user turn. This dialect wants an assistant message carrying `tool_calls`
+followed by one `role: "tool"` message per call. Branching the route on provider
+dialect would put a vendor's message format into the surface that is meant to be
+vendor-neutral. The local adapter already owns its loop for the same reason;
+this is a second instance of one pattern, not a new one. Execution still lands
+in the caller's `runShellTool`, with its approval card and `shellMode` ceiling.
+
+**Getters, not values.** `setModel` changes which model is selected, and one
+endpoint serves models that differ on tool support and window size. A snapshot
+taken at construction kept answering for the previous model — `/providers`
+reporting one model while messages went to another.
+
+**Streamed tool calls arrive in pieces**, keyed by `index`, with `arguments` as
+a run of string slices. The failure to guard against is not a throw: parsing
+early yields *valid-looking truncated arguments* and runs the wrong command.
+Tests drive three fragments, two interleaved calls arriving out of order, and a
+half-written argument string — which is handed back to the model as a tool
+result rather than killing the turn, because it is something the model can
+correct on the next round.
+
+Measured before building: all three OpenRouter models report `tools` and
+`tool_choice` in `supported_parameters`, and Agnes answered a probe with a real
+`tool_calls` array. Tool support is per model, and recorded from what the
+vendor's API says rather than from a card.
+
+## D73
+### A skill asks for a capability instead of naming models
+
+**Chosen:** a skill manifest may carry `auto: { match, minContextTokens,
+requiresTools }` and enable itself for any provider that meets it.
+`skills.disabled` in config refuses a skill by either route.
+
+**Why.** The alternative is listing model names inside every skill, which is
+wrong the moment a model is added and silently wrong when a model's
+capabilities change. What the browser skill actually needs is a model that can
+call a function — not a model called Luna.
+
+**This revises [D65](#d65).** That rule was "absent means none: a skill on disk
+does nothing until config names it". `auto` breaks it deliberately, so the
+escape hatch ships with it: `disabled` wins over both routes, because
+auto-enabling is the one path by which a skill reaches a model without anyone
+naming it, and saying no must not require editing the skill.
+
+**The surface gate still binds.** A skill auto-enabled for a surface it does not
+declare stays off — `flow` in particular, where the text would be typed into a
+third-party site and disclosed to it.
+
+**`match: "all"` is the default** and `any` is opt-in. Auto-enabling is what
+happens without being asked, so the quiet default is the narrow reading. A
+requirement the provider cannot answer for — a null context window — counts as
+unmet: unknown is not a pass. An `auto` block with no requirements at all
+enables nothing rather than everything.
+
+## D74
+### The browser skill needed no new plumbing — PowerShell already reaches CDP
+
+**Chosen:** `skills/browser-control/` teaches the model to run
+`node cdp/cdp.mjs` through `run_powershell`. No MCP client, no new browser tools
+in the chat route, no text protocol.
+
+**Why not MCP.** AIDA is an MCP *server*. For a hosted model to use MCP tools
+something must be the *client*, and a model behind OpenRouter cannot reach
+`127.0.0.1` — so the client would have to be the agent, connecting over a socket
+to a server in its own process, to call functions it can already call directly.
+
+**Why not `aida_call`.** The text protocol is provider-agnostic and would reach
+models that cannot call functions at all, which is a real advantage for
+MiniCPM5 and Qwen3.5. But for a model that *can*, it costs 1,285 tokens of
+protocol preamble every turn, reintroduces the malformed JSON that
+grammar-constrained parameters make impossible, and amounts to rebuilding Flow
+inside Chat.
+
+**What was actually blocking was one boolean** — `supportsTools: false` on the
+adapter ([D72](#d72)). The CDP half already worked, verified from PowerShell
+before any of it was written: read a page title, then set and remove a DOM
+attribute.
+
+`cdp.mjs` gained `active` and `targets --active`, because the skill has to
+answer "which tab do you mean". `Target.getTargets` does not say — its
+`attached` field is about debugger sessions and reads false for the tab you are
+looking at. Asking the page works, with two traps: **visible means frontmost in
+its own window**, so the answer is grouped by `Browser.getWindowForTarget`, and
+**the side panel is a visible page with no window id** which was holding focus
+while the real tab reported `hasFocus() === false`. `eval` now prefers a
+focused, then a visible match over first-in-list, which was a coin flip across
+four ChatGPT tabs.
+
+**Standing exposure, stated once:** a hosted model can now run PowerShell
+against a browser holding the user's signed-in sessions, at `shellMode: auto`,
+with no prompt. The per-provider ceiling that would bound this — the shape
+`shellMode` / `mcpShellMode` / `webShellMode` already argues for — is **not
+built**.
+
+## D75
+### Each model opens its own window, measured against its own cache
+
+**Chosen:** `contextSize` per catalogue entry — LFM2.5 32k, MiniCPM5 16k,
+Qwen3.5 32k — replacing one shared 4,096.
+
+**What prompted it.** A skill's instructions took 1,228 of LFM's 4,096 tokens
+before the user had typed anything: 30% of the window spent on preamble.
+
+**Measured, one process per measurement so RSS stays clean:**
+
+```
+model            4k        16k       32k       per 1k
+LFM2.5-230M      723 MB    880 MB    1,090 MB  ~12.8 MB
+MiniCPM5-1B    1,673 MB  1,974 MB    2,375 MB  ~24.5 MB
+Qwen3.5-0.8B   2,013 MB  2,170 MB    2,401 MB  ~13.5 MB
+```
+
+**The KV cache is not the whole story**, which is the part worth keeping. Qwen
+costs 2 GB at 4k before any cache worth the name — a 262k-trained model carries
+large compute buffers regardless — so its curve is nearly flat. MiniCPM's cache
+costs twice as much per token as either of the others, despite advertising a
+smaller window than Qwen. Sizing all three alike was never right.
+
+MiniCPM gets half of what the others get for that reason. Qwen gets 32k despite
+being the heaviest, because it was measured still thinking after 2,000 tokens on
+a one-word question, and a small window truncates its reasoning rather than its
+answer — the worse half to lose.
+
+## D76
+### The prompt is shown whole, and the agent composes the preview
+
+**Chosen:** the Chat tab's **Instruction** block shows the editable instruction
+and, beneath it, the entire body that would be sent — via
+`POST /chat/preview`, which runs the same `composeSystem` and `toolsFor` as a
+real turn.
+
+**Why the agent composes it.** Which skills apply depends on provider capability
+and on config, both of which live in the agent. A second, approximate
+composition in the panel would drift from the real request, and a preview that
+lies about what was sent is worse than no preview at all.
+
+**What it revealed immediately:** 216 characters of user instruction against a
+3,779-character body. Ninety-four percent of what reaches the model was skill
+text that had been invisible.
+
+`tools:` is printed even when the list is empty, because "tools: none" is the
+answer to why a model described a command instead of running one.
+
+The preview refreshes on edit (debounced), on Apply — a different model
+qualifies for different skills, so the body genuinely changes — and only while
+the block is open, since it costs a round trip.
+
+Alongside it, the context line now shows the selected model's limit *before* the
+first turn. It previously came only from a `done` event, so switching model left
+the previous model's limit on screen: 32,768 showing while a 1,050,000-token
+model was selected.

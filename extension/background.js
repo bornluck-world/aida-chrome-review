@@ -84,6 +84,7 @@ const handlers = {
   [MSG.UNLOAD_MODEL]: ({ name }) => agent.unloadProviderModel(name),
   [MSG.SET_DEVICE]: ({ name, device }) => agent.setProviderDevice({ name, device }),
   [MSG.SET_PROVIDER_MODEL]: ({ name, model }) => agent.setProviderModel({ name, model }),
+  [MSG.CHAT_PREVIEW]: ({ provider, system }) => agent.previewChat({ provider, system }),
   [MSG.EXEC_DECISION]: ({ jobId, approved }) => agent.execDecision({ jobId, approved }),
   [MSG.EXEC_KILL]: ({ jobId }) => agent.execKill({ jobId }),
   [MSG.PAGE_CONTEXT]: async () => {

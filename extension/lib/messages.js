@@ -23,6 +23,8 @@ export const MSG = {
   // Which model a hosted provider talks to, chosen from the shortlist it
   // publishes. Persisted by the agent; applied when it next starts.
   SET_PROVIDER_MODEL: 'aida/setProviderModel',
+  // Everything a turn would send, before one is sent.
+  CHAT_PREVIEW: 'aida/chatPreview',
   EXEC_DECISION: 'aida/execDecision',
   EXEC_KILL: 'aida/execKill',
   PAGE_CONTEXT: 'aida/pageContext',

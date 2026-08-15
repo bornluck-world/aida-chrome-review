@@ -1,0 +1,11 @@
+{
+  "name": "browser-control",
+  "description": "Read and change what is on a page in the user's Chrome, by driving the DevTools Protocol from PowerShell.",
+  "surfaces": ["chat"],
+  "tools": ["run_powershell"],
+  "auto": {
+    "match": "any",
+    "minContextTokens": 1000000,
+    "requiresTools": true
+  }
+}

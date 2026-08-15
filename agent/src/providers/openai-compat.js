@@ -9,6 +9,15 @@ import { ProviderError, textEvent, thinkingEvent, doneEvent, retryableStatus, ke
  * approximate the original API, so depending on a vendor SDK's stricter
  * expectations would defeat it.
  */
+/**
+ * How many times this adapter will hand results back and ask again.
+ *
+ * The route bounds its own loop the same way for the Anthropic path. A model
+ * that keeps calling tools has to stop somewhere, and on a metered endpoint
+ * every round is billed.
+ */
+const MAX_TOOL_ROUNDS = 8;
+
 export function createOpenAICompatProvider({ name, config, apiKey }) {
   if (!config.baseUrl) {
     throw new ProviderError('missing_base_url', `${name}: baseUrl is required`);
@@ -28,6 +37,9 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
   // you ask for, so there is nothing to tear down and nothing to reload.
   let model = config.model ?? 'gpt-4o-mini';
   const offered = (config.models ?? []).map((m) => m.id ?? m);
+
+  /** The catalogue entry for whichever model is selected right now. */
+  const entry = () => (config.models ?? []).find((m) => (m.id ?? m) === model);
 
   /**
    * Point this provider at another model, now.
@@ -76,19 +88,48 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     return res;
   }
 
-  async function* stream({ messages, system, maxTokens, signal }) {
-    const res = await call(
-      {
-        model,
-        stream: true,
-        max_tokens: maxTokens ?? config.maxTokens ?? 4096,
-        messages: system ? [{ role: 'system', content: system }, ...messages] : messages,
+  /**
+   * Anthropic's `{ name, description, input_schema }` in this dialect's shape.
+   * The schema itself is JSON Schema on both sides, so only the wrapper differs.
+   */
+  function asFunctions(tools) {
+    return tools.map((tool) => ({
+      type: 'function',
+      function: {
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.input_schema,
       },
-      signal,
-    );
+    }));
+  }
 
-    let finishReason = null;
-    let usage = null;
+  /**
+   * Streamed tool calls arrive in pieces.
+   *
+   * Each delta carries a fragment keyed by `index`: the id and name usually in
+   * the first, then `arguments` as a run of string slices that only parse as
+   * JSON once the last one has landed. Parsing early yields valid-looking but
+   * truncated arguments, which is the failure worth guarding — it does not
+   * throw, it runs the wrong command.
+   */
+  function mergeToolCalls(into, deltas) {
+    for (const delta of deltas) {
+      const at = delta.index ?? 0;
+      into[at] ??= { id: '', type: 'function', function: { name: '', arguments: '' } };
+      if (delta.id) into[at].id = delta.id;
+      if (delta.function?.name) into[at].function.name = delta.function.name;
+      if (delta.function?.arguments) into[at].function.arguments += delta.function.arguments;
+    }
+  }
+
+  /**
+   * One request, consumed to the end.
+   *
+   * Yields display events as they arrive and returns what the caller needs to
+   * decide whether another round is owed.
+   */
+  async function* round(body, signal, collected) {
+    const res = await call(body, signal);
 
     for await (const payload of parseSSE(res.body)) {
       if (payload === '[DONE]') break;
@@ -100,10 +141,10 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       }
 
       // `usage` may ride on the final chunk when the server supports it.
-      if (chunk.usage) usage = chunk.usage;
+      if (chunk.usage) collected.usage = chunk.usage;
       const choice = chunk.choices?.[0];
       if (!choice) continue;
-      if (choice.finish_reason) finishReason = choice.finish_reason;
+      if (choice.finish_reason) collected.finishReason = choice.finish_reason;
       // Reasoning models on this dialect put their thinking in a second field
       // beside `content` — Agnes calls it `reasoning_content`, others
       // `reasoning`. Dropping it makes a model that thinks before answering
@@ -112,10 +153,90 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       const thinking = choice.delta?.reasoning_content ?? choice.delta?.reasoning;
       if (thinking) yield thinkingEvent(thinking);
       const text = choice.delta?.content;
-      if (text) yield textEvent(text);
+      if (text) {
+        collected.text += text;
+        yield textEvent(text);
+      }
+      if (choice.delta?.tool_calls) mergeToolCalls(collected.calls, choice.delta.tool_calls);
+      // Non-streaming servers answer the same request with a whole message.
+      if (choice.message?.tool_calls) mergeToolCalls(collected.calls, choice.message.tool_calls);
     }
+  }
 
-    yield doneEvent(finishReason ?? 'end_turn', usage);
+  /**
+   * `executeTool` rather than yielding `tool_use` for the route to loop on.
+   *
+   * The route's own loop speaks Anthropic's replay shape — an assistant turn
+   * followed by `tool_result` blocks in a user turn — and this dialect wants an
+   * assistant message carrying `tool_calls` followed by one `role: "tool"`
+   * message per call. Owning the loop here keeps that difference inside the
+   * adapter that has it, exactly as the local provider does, and execution
+   * still lands in the caller's `runShellTool` with its approval card and
+   * `shellMode` ceiling.
+   */
+  async function* stream({ messages, system, maxTokens, signal, tools, executeTool }) {
+    const useTools = Boolean(tools?.length) && typeof executeTool === 'function';
+    const conversation = system ? [{ role: 'system', content: system }, ...messages] : [...messages];
+
+    for (let iteration = 0; ; iteration += 1) {
+      const collected = { text: '', calls: [], finishReason: null, usage: null };
+      yield* round(
+        {
+          model,
+          stream: true,
+          max_tokens: maxTokens ?? config.maxTokens ?? 4096,
+          messages: conversation,
+          ...(useTools ? { tools: asFunctions(tools) } : {}),
+        },
+        signal,
+        collected,
+      );
+
+      const calls = collected.calls.filter(Boolean);
+      if (!useTools || calls.length === 0) {
+        yield doneEvent(collected.finishReason ?? 'end_turn', collected.usage);
+        return;
+      }
+
+      if (iteration >= MAX_TOOL_ROUNDS) {
+        throw new ProviderError(
+          'tool_loop_limit',
+          `${name} kept calling tools after ${MAX_TOOL_ROUNDS} rounds.`,
+        );
+      }
+
+      // Replayed verbatim. `content` must be present even when empty, and a
+      // server that sent none gets null rather than an empty string.
+      conversation.push({
+        role: 'assistant',
+        content: collected.text || null,
+        tool_calls: calls,
+      });
+
+      for (const call of calls) {
+        let input;
+        try {
+          input = call.function.arguments ? JSON.parse(call.function.arguments) : {};
+        } catch (err) {
+          // Handed back to the model rather than thrown: a bad argument string
+          // is something it can correct on the next round, and killing the turn
+          // would lose the reply it had already written.
+          conversation.push({
+            role: 'tool',
+            tool_call_id: call.id,
+            content: `Arguments were not valid JSON: ${err.message}`,
+          });
+          continue;
+        }
+
+        const result = await executeTool({ name: call.function.name, input });
+        conversation.push({
+          role: 'tool',
+          tool_call_id: call.id,
+          content: String(result?.content ?? ''),
+        });
+      }
+    }
   }
 
   async function test() {
@@ -144,7 +265,16 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     // hundreds of models; the picker shows the few that were chosen.
     models: config.models ?? null,
     baseUrl,
-    supportsTools: false,
+    // Per *model*, not per adapter, and measured rather than assumed: one
+    // endpoint can serve models that differ on this. Both are getters because
+    // `setModel` changes which model is selected, and a snapshot would keep
+    // answering for the previous one.
+    get supportsTools() {
+      return Boolean(entry()?.tools ?? config.tools ?? false);
+    },
+    get contextTokens() {
+      return entry()?.contextTokens ?? config.contextTokens ?? null;
+    },
     setModel,
     stream,
     test,

@@ -1,0 +1,178 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createOpenAICompatProvider } from '../src/providers/openai-compat.js';
+
+/**
+ * Function calling on the OpenAI dialect, tested against a fake endpoint.
+ *
+ * The part worth pinning is the accumulation: a streamed tool call arrives as
+ * fragments keyed by `index`, and `arguments` is a run of string slices that
+ * only parses once the last one lands. Parsing early does not throw — it
+ * produces plausible, truncated arguments and runs the wrong command.
+ */
+
+/** Build an SSE body from a list of chunk objects. */
+function sse(chunks) {
+  const text = `${chunks.map((c) => `data: ${JSON.stringify(c)}`).join('\n\n')}\n\ndata: [DONE]\n\n`;
+  return new Response(text, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
+
+const delta = (d, finish = null) => ({ choices: [{ delta: d, finish_reason: finish }] });
+
+/** Swap global fetch for a scripted sequence of responses. */
+function withFetch(responses, fn) {
+  const real = globalThis.fetch;
+  const seen = [];
+  let call = 0;
+  globalThis.fetch = async (url, init) => {
+    seen.push(JSON.parse(init.body));
+    return responses[Math.min(call++, responses.length - 1)]();
+  };
+  return Promise.resolve(fn(seen)).finally(() => {
+    globalThis.fetch = real;
+  });
+}
+
+const provider = (models) => createOpenAICompatProvider({
+  name: 'test',
+  apiKey: 'k',
+  config: { baseUrl: 'https://example.test/v1', model: 'm', models },
+});
+
+async function drain(iterator) {
+  const events = [];
+  for await (const event of iterator) events.push(event);
+  return events;
+}
+
+test('arguments split across chunks are joined before they are parsed', async () => {
+  const ran = [];
+  await withFetch(
+    [
+      () => sse([
+        delta({ tool_calls: [{ index: 0, id: 'call_1', function: { name: 'run_powershell', arguments: '{"comm' } }] }),
+        delta({ tool_calls: [{ index: 0, function: { arguments: 'and":"Get-' } }] }),
+        delta({ tool_calls: [{ index: 0, function: { arguments: 'Date"}' } }] }),
+        delta({}, 'tool_calls'),
+      ]),
+      () => sse([delta({ content: 'It is Friday.' }), delta({}, 'stop')]),
+    ],
+    async (sent) => {
+      const p = provider([{ id: 'm', tools: true }]);
+      const events = await drain(p.stream({
+        messages: [{ role: 'user', content: 'what day is it' }],
+        tools: [{ name: 'run_powershell', description: 'run', input_schema: { type: 'object' } }],
+        executeTool: async ({ name, input }) => {
+          ran.push({ name, input });
+          return { content: 'Friday, August 15, 2026' };
+        },
+      }));
+
+      assert.deepEqual(ran, [{ name: 'run_powershell', input: { command: 'Get-Date' } }],
+        'the three fragments make one whole command');
+      assert.equal(events.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'It is Friday.');
+      assert.equal(events.at(-1).type, 'done');
+
+      // The replay the second request carried.
+      const replay = sent[1].messages;
+      assert.equal(replay.at(-2).role, 'assistant');
+      assert.equal(replay.at(-2).tool_calls[0].function.arguments, '{"command":"Get-Date"}');
+      assert.deepEqual(replay.at(-1), {
+        role: 'tool',
+        tool_call_id: 'call_1',
+        content: 'Friday, August 15, 2026',
+      });
+    },
+  );
+});
+
+test('two calls in one turn stay separate', async () => {
+  const ran = [];
+  await withFetch(
+    [
+      () => sse([
+        delta({ tool_calls: [
+          { index: 0, id: 'a', function: { name: 'run_powershell', arguments: '{"command":"' } },
+          { index: 1, id: 'b', function: { name: 'run_powershell', arguments: '{"command":"' } },
+        ] }),
+        delta({ tool_calls: [
+          { index: 1, function: { arguments: 'Get-Location"}' } },
+          { index: 0, function: { arguments: 'Get-Date"}' } },
+        ] }),
+        delta({}, 'tool_calls'),
+      ]),
+      () => sse([delta({ content: 'done' }), delta({}, 'stop')]),
+    ],
+    async () => {
+      const p = provider([{ id: 'm', tools: true }]);
+      await drain(p.stream({
+        messages: [{ role: 'user', content: 'two things' }],
+        tools: [{ name: 'run_powershell', description: 'run', input_schema: { type: 'object' } }],
+        executeTool: async ({ input }) => {
+          ran.push(input.command);
+          return { content: 'ok' };
+        },
+      }));
+      // Interleaved fragments, and the second chunk arrives out of order.
+      assert.deepEqual(ran, ['Get-Date', 'Get-Location']);
+    },
+  );
+});
+
+test('unparseable arguments go back to the model instead of killing the turn', async () => {
+  let executed = 0;
+  await withFetch(
+    [
+      () => sse([
+        delta({ tool_calls: [{ index: 0, id: 'x', function: { name: 'run_powershell', arguments: '{"command": ' } }] }),
+        delta({}, 'tool_calls'),
+      ]),
+      () => sse([delta({ content: 'Sorry, retrying.' }), delta({}, 'stop')]),
+    ],
+    async (sent) => {
+      const p = provider([{ id: 'm', tools: true }]);
+      const events = await drain(p.stream({
+        messages: [{ role: 'user', content: 'go' }],
+        tools: [{ name: 'run_powershell', description: 'run', input_schema: { type: 'object' } }],
+        executeTool: async () => {
+          executed += 1;
+          return { content: 'should not run' };
+        },
+      }));
+      assert.equal(executed, 0, 'nothing ran on a half-written argument string');
+      assert.match(sent[1].messages.at(-1).content, /not valid JSON/);
+      assert.equal(events.at(-1).type, 'done', 'and the turn still finished');
+    },
+  );
+});
+
+test('no tools offered means no tools field on the request', async () => {
+  await withFetch(
+    [() => sse([delta({ content: 'hi' }), delta({}, 'stop')])],
+    async (sent) => {
+      const p = provider([{ id: 'm', tools: true }]);
+      await drain(p.stream({ messages: [{ role: 'user', content: 'hello' }] }));
+      assert.equal(sent[0].tools, undefined);
+    },
+  );
+});
+
+test('tool support is read per model, and follows a switch', () => {
+  const p = createOpenAICompatProvider({
+    name: 'test',
+    apiKey: 'k',
+    config: {
+      baseUrl: 'https://example.test/v1',
+      model: 'clever',
+      models: [
+        { id: 'clever', tools: true, contextTokens: 1_050_000 },
+        { id: 'simple', tools: false, contextTokens: 8_000 },
+      ],
+    },
+  });
+  assert.equal(p.supportsTools, true);
+  assert.equal(p.contextTokens, 1_050_000);
+  p.setModel('simple');
+  assert.equal(p.supportsTools, false, 'a getter, not a value snapshotted at build time');
+  assert.equal(p.contextTokens, 8_000);
+});

@@ -60,6 +60,36 @@ function renderContextUsage(usage) {
 }
 
 /**
+ * The window of whichever model is about to answer, before it has answered.
+ *
+ * `renderContextUsage` needs a `done` event to say anything, so switching
+ * model left the previous model's limit on screen until the next reply —
+ * 32,768 still showing while a 1,050,000-token model was selected. The limit
+ * is knowable the moment the model is chosen, and it is most useful *before*
+ * typing, which is the whole reason the line sits above the composer.
+ */
+function renderContextLimit(provider, model) {
+  const box = el('chatContext');
+  if (!box) return;
+  const item = providerCache.find((p) => p.name === provider);
+  // A local model reports the window AIDA opens; a hosted one reports what the
+  // vendor advertises. Both are the number a turn is measured against.
+  const size = item?.type === 'local'
+    ? item.contextSize
+    : item?.models?.find((m) => (m.id ?? m) === model)?.contextTokens;
+
+  if (!Number.isFinite(size) || size <= 0) {
+    box.hidden = true;
+    box.textContent = '';
+    return;
+  }
+  box.hidden = false;
+  box.classList.remove('is-tight');
+  // No count yet — claiming zero would be a measurement nobody took.
+  box.textContent = `context limit ${size.toLocaleString()} tokens`;
+}
+
+/**
  * Reasoning gets its own block: open while it is being written, folded once
  * the answer starts.
  *
@@ -679,6 +709,11 @@ function apiMetaRow(model) {
   row.className = 'meta-row';
 
   const facts = [model.vendor, tokens(model.contextTokens)].filter(Boolean);
+  // Output cap and rate limit only when the vendor states them. Both bite in
+  // ordinary use — a 20-per-minute limit is three seconds between turns, and a
+  // tool loop spends several turns on one question.
+  if (model.maxOutputTokens) facts.push(`${compact(model.maxOutputTokens)} out`);
+  if (model.rpm) facts.push(`${model.rpm} rpm`);
   if (model.pricePerM) {
     facts.push(`$${model.pricePerM.in}/$${model.pricePerM.out} per M`);
   }
@@ -686,11 +721,20 @@ function apiMetaRow(model) {
     const line = document.createElement('span');
     line.className = 'meta-facts';
     line.textContent = facts.join(' · ');
-    if (model.pricedAt) line.title = `Prices read from the vendor's API on ${model.pricedAt}`;
+    // Two provenances, and the row should not blur them: prices were read from
+    // an API on a date, Agnes's limits are published documentation.
+    line.title = model.pricedAt
+      ? `Prices read from the vendor's API on ${model.pricedAt}`
+      : (model.documented ? "Published by the vendor's documentation, not measured here" : '');
     row.append(line);
   }
 
+  // Measured, so it gets its own chip rather than sitting in the free-text
+  // strengths where it reads like another card claim.
+  if (model.tools) row.append(toolTag());
+
   for (const tag of model.strengths ?? []) {
+    if (tag === 'calls tools') continue; // already shown, measured
     const chip = document.createElement('span');
     chip.className = 'meta-tag';
     chip.textContent = tag;
@@ -826,6 +870,12 @@ function renderChatModels(providers) {
   }
   appliedChoice = current;
   syncChatModelButtons();
+  // On first paint too, so the limit is on screen before the first turn
+  // rather than only after one.
+  if (current) {
+    const [provider, model] = current.split('::');
+    renderContextLimit(provider, model);
+  }
 }
 
 /** What is actually in force, against which a pending change is measured. */
@@ -861,7 +911,11 @@ async function applyChatModel() {
   await setSettings({ selectedProvider });
   appliedChoice = select.value;
   renderProviderLabel();
+  renderContextLimit(provider, model);
   syncChatModelButtons();
+  // A different model can qualify for different skills, so the body that
+  // would be sent is not the same body it was a moment ago.
+  if (el('chatInstructions')?.open) refreshSentBody();
 }
 
 el('chatModel')?.addEventListener('change', syncChatModelButtons);
@@ -894,28 +948,99 @@ function renderInstructions() {
   box.value = instructions;
   const custom = instructions.trim() !== DEFAULT_INSTRUCTIONS.trim();
   el('instructionsState').textContent = custom ? 'edited' : 'default';
-  el('instructionsHint').textContent = `${instructions.trim().length} characters sent before every message`;
+  el('instructionsHint').textContent = `${instructions.trim().length} characters of your own`;
+}
+
+/**
+ * The whole body a turn would send, asked of the agent rather than assembled
+ * here.
+ *
+ * Which skills apply depends on the provider's capabilities and on config,
+ * both of which live in the agent. Composing a second version in the panel
+ * would produce a preview that drifts from the real request — and a preview
+ * that lies about what was sent is worse than no preview.
+ */
+let previewTimer = null;
+
+async function refreshSentBody() {
+  const pre = el('sentText');
+  if (!pre) return;
+  const provider = selectedProvider ?? defaultProvider;
+  if (!provider) {
+    pre.textContent = 'No provider selected.';
+    return;
+  }
+
+  const res = await send(MSG.CHAT_PREVIEW, { provider, system: instructions.trim() || undefined });
+  if (!res.ok) {
+    pre.textContent = `Could not read what would be sent: ${res.error}`;
+    el('sentSize').textContent = '';
+    el('sentTools').hidden = true;
+    return;
+  }
+
+  const { system, tools, skills } = res.data;
+  pre.textContent = system || '(nothing — no instruction and no skills)';
+  el('sentSize').textContent = `${system.length.toLocaleString()} chars`;
+
+  const line = [];
+  if (skills?.length) line.push(`skills: ${skills.join(', ')}`);
+  // Named even when empty: "no tools" is the answer to why a model described a
+  // command instead of running one.
+  line.push(tools?.length ? `tools: ${tools.join(', ')}` : 'tools: none');
+  el('sentTools').textContent = line.join('  ·  ');
+  el('sentTools').hidden = false;
+}
+
+/** Typing should not fire a request per keystroke. */
+function scheduleSentBody() {
+  if (previewTimer) clearTimeout(previewTimer);
+  previewTimer = setTimeout(refreshSentBody, 400);
 }
 
 el('instructionsText')?.addEventListener('input', async () => {
   instructions = el('instructionsText').value;
   el('instructionsState').textContent =
     instructions.trim() === DEFAULT_INSTRUCTIONS.trim() ? 'default' : 'edited';
-  el('instructionsHint').textContent = `${instructions.trim().length} characters sent before every message`;
+  el('instructionsHint').textContent = `${instructions.trim().length} characters of your own`;
+  scheduleSentBody();
   await setSettings({ instructions });
 });
 
 el('instructionsReset')?.addEventListener('click', async () => {
   instructions = DEFAULT_INSTRUCTIONS;
   renderInstructions();
+  refreshSentBody();
   await setSettings({ instructions });
 });
 
+// Only when the block is opened: the preview costs a round trip, and it is
+// worth nothing while collapsed.
+el('chatInstructions')?.addEventListener('toggle', () => {
+  if (el('chatInstructions').open) refreshSentBody();
+});
 
-/** 262144 → "262k". Exact token counts are noise at this size. */
-function tokens(n) {
+
+/**
+ * 262144 → "262k". Exact token counts are noise at this size.
+ *
+ * Below 100k a half is kept, because a rounded output cap is a number someone
+ * copies into `max_tokens`: Agnes's 65,500 shown as "66k" invites a request
+ * the vendor rejects. Above that the fraction is genuinely noise.
+ */
+function compact(n) {
   if (!n) return null;
-  return n >= 1000 ? `${Math.round(n / 1000)}k ctx` : `${n} ctx`;
+  if (n < 1000) return String(n);
+  const thousands = n / 1000;
+  if (n < 100_000 && Math.round(thousands) !== thousands) {
+    return `${Math.floor(thousands * 10) / 10}k`;
+  }
+  return `${Math.round(thousands)}k`;
+}
+
+function tokens(n) {
+  const short = compact(n);
+  return short ? `${short} ctx` : null;
 }
 
 /**
@@ -926,6 +1051,23 @@ function tokens(n) {
  * and the title says so — a tag that reads as a benchmark result would be a
  * small lie told in a confident font.
  */
+/**
+ * "tool calls", the one capability that decides whether a skill can do
+ * anything on a model or is only advice.
+ *
+ * Styled apart from the strength chips on purpose. Those are the model card's
+ * own claims; this one was measured here, and MiniCPM5 is the standing proof
+ * that the two disagree — its card leads with agentic tool use and its calls
+ * arrive as prose that never runs.
+ */
+function toolTag() {
+  const chip = document.createElement('span');
+  chip.className = 'meta-tag is-tool';
+  chip.textContent = 'tool calls';
+  chip.title = 'Measured here: this model calls a declared function and uses the result';
+  return chip;
+}
+
 function metaRow(meta) {
   const row = document.createElement('div');
   row.className = 'meta-row';
@@ -947,7 +1089,10 @@ function metaRow(meta) {
     row.append(line);
   }
 
+  if (meta.tools) row.append(toolTag());
+
   for (const tag of meta.strengths ?? []) {
+    if (tag === 'calls tools') continue; // shown above, as a measurement
     const chip = document.createElement('span');
     chip.className = 'meta-tag';
     chip.textContent = tag;

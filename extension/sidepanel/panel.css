@@ -189,6 +189,44 @@ body.panel {
 }
 .instructions-hint { color: var(--muted); font-size: 10px; margin-right: auto; }
 
+/* What actually goes out — read-only, and visibly a different kind of thing
+   from the editable box above it. */
+.sent-body {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.sent-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--muted);
+}
+.sent-size { margin-left: auto; font-family: var(--mono); font-weight: 400; }
+.sent-tools {
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--accent);
+  word-break: break-word;
+}
+.sent-text {
+  margin: 6px 0 0;
+  /* Tall enough to read a skill in, short enough not to bury the transcript.
+     It scrolls rather than growing, and wraps rather than scrolling sideways —
+     a prompt read through a horizontal scrollbar is not being read. */
+  max-height: 220px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
 /* Sides, so a glance tells you who said what without reading the label.
    The panel is 345px, so a right-aligned bubble also needs a max-width — at
    full width it reads as a block that happens to end at the right edge. */
@@ -695,6 +733,13 @@ body.panel {
   /* Deliberately not coloured like a status: these are the model card's own
      claims, and a green pill would read as something AIDA had verified. */
   color: var(--muted);
+}
+/* The exception to the rule above, and it earns the colour: `tools` is the one
+   tag measured here rather than repeated from a card. It is also the tag that
+   decides whether a skill can act or can only advise. */
+.meta-tag.is-tool {
+  border-color: var(--accent);
+  color: var(--fg);
 }
 .meta-note { flex-basis: 100%; line-height: 1.4; }
 

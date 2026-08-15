@@ -517,15 +517,18 @@
       </div>
 
       <!--
-        The system prompt, shown because it is sent. It was invisible before,
+        The instruction, shown because it is sent. It was invisible before,
         which made a model's behaviour look innate when it was instructed.
-        Skills the agent adds are appended after this text and are not editable
-        here — they are enabled in config.json, and showing them as editable
-        would imply an override this box does not have.
+
+        Two panes, because two different things are true of them. The top one
+        is yours and is editable. The bottom is the **whole body** the agent
+        will actually send — your text plus every skill it appends and every
+        tool it offers — composed by the agent rather than guessed at here, so
+        the preview cannot drift from the real request.
       -->
       <details class="chat-instructions" id="chatInstructions">
         <summary>
-          <span>Instructions</span>
+          <span>Instruction</span>
           <span class="instructions-state" id="instructionsState">default</span>
         </summary>
         <div class="instructions-body">
@@ -533,11 +536,20 @@
             id="instructionsText"
             rows="4"
             spellcheck="false"
-            aria-label="Instructions sent to the model before your message"
+            aria-label="Your instruction, sent to the model before your message"
           ></textarea>
           <div class="instructions-actions">
             <span class="instructions-hint" id="instructionsHint"></span>
             <button type="button" class="linky" id="instructionsReset">Reset</button>
+          </div>
+
+          <div class="sent-body">
+            <div class="sent-head">
+              <span>Sent to the model</span>
+              <span class="sent-size" id="sentSize"></span>
+            </div>
+            <div class="sent-tools" id="sentTools" hidden></div>
+            <pre class="sent-text" id="sentText">…</pre>
           </div>
         </div>
       </details>

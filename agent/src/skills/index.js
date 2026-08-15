@@ -70,6 +70,18 @@ function readSkill(dir, id) {
   if (manifest.providers !== undefined && !Array.isArray(manifest.providers)) {
     throw new Error('providers must be an array of provider names');
   }
+  const auto = manifest.auto ?? null;
+  if (auto !== null) {
+    if (typeof auto !== 'object' || Array.isArray(auto)) {
+      throw new Error('auto must be an object, e.g. { "requiresTools": true }');
+    }
+    if (auto.match !== undefined && auto.match !== 'any' && auto.match !== 'all') {
+      throw new Error('auto.match must be "any" or "all"');
+    }
+    if (auto.minContextTokens !== undefined && typeof auto.minContextTokens !== 'number') {
+      throw new Error('auto.minContextTokens must be a number');
+    }
+  }
 
   const body = readFileSync(bodyPath, 'utf8').trim();
   if (!body) throw new Error('SKILL.md is empty');
@@ -83,8 +95,33 @@ function readSkill(dir, id) {
     // Absent means "any provider". Narrowing is what config is for; this is
     // the author saying a skill only makes sense on particular models.
     providers: manifest.providers ?? null,
+    // Absent means "only when config names it" — the original behaviour.
+    auto,
     body,
   };
+}
+
+/**
+ * Does this provider meet a skill's `auto` requirements?
+ *
+ * `match: "any"` qualifies on a single requirement; the default `"all"` is the
+ * stricter reading, because auto-enabling is the thing that happens without
+ * anyone asking and the quiet default should be the narrow one.
+ *
+ * A requirement the provider cannot answer for — a null context window, say —
+ * counts as unmet rather than met. Unknown is not a pass.
+ */
+export function autoApplies(auto, capability = {}) {
+  if (!auto) return false;
+  const checks = [];
+  if (typeof auto.minContextTokens === 'number') {
+    checks.push((capability.contextTokens ?? 0) >= auto.minContextTokens);
+  }
+  if (auto.requiresTools) checks.push(Boolean(capability.supportsTools));
+  // No requirements at all would auto-enable everywhere, which is a footgun
+  // rather than a feature.
+  if (checks.length === 0) return false;
+  return auto.match === 'any' ? checks.some(Boolean) : checks.every(Boolean);
 }
 
 /**
@@ -120,31 +157,46 @@ export function loadSkills(directory = skillsDirectory()) {
 }
 
 /**
- * The skills that apply to one surface and provider.
+ * The skills that apply to one surface, provider and set of capabilities.
  *
- * Two gates, and both must pass:
+ * A skill reaches a prompt one of two ways:
  *
- *   - the **skill** declares the surfaces it can run on, and optionally the
- *     providers;
- *   - **config** lists what is enabled for that surface.
+ *   - **config names it** for that surface, or
+ *   - it declares `auto` requirements the provider meets.
  *
- * Config can narrow and never widen — enabling a skill for a surface it does
- * not declare leaves it off. Same rule as `webShellMode`, which may make a run
- * stricter and never more permissive.
+ * The surface gate binds either way: a skill enabled — by config or by `auto` —
+ * for a surface it does not declare stays off. Same rule as `webShellMode`,
+ * which may make a run stricter and never more permissive.
+ *
+ * `config.skills.disabled` is the off switch for the auto path, and it wins
+ * over everything. Auto-enabling is the one route by which a skill reaches a
+ * model without anyone naming it, so there has to be a way to say no that does
+ * not involve editing the skill.
  */
-export function skillsFor({ skills, config, surface, provider }) {
+export function skillsFor({ skills, config, surface, provider, capability }) {
   const enabled = config?.skills?.[surface];
-  if (!Array.isArray(enabled) || enabled.length === 0) return [];
+  const named = Array.isArray(enabled) ? enabled : [];
+  const disabled = new Set(config?.skills?.disabled ?? []);
+
+  const candidates = new Set(named);
+  for (const [id, skill] of skills) {
+    if (autoApplies(skill.auto, capability)) candidates.add(id);
+  }
 
   const chosen = [];
-  for (const id of enabled) {
+  for (const id of candidates) {
+    if (disabled.has(id)) continue;
     const skill = skills.get(id);
     if (!skill) {
       log.warn('skill_enabled_but_missing', { skill: id, surface });
       continue;
     }
     if (!skill.surfaces.includes(surface)) {
-      log.warn('skill_surface_not_declared', { skill: id, surface, declares: skill.surfaces });
+      // Only worth a warning when someone asked for it by name. An auto skill
+      // declining a surface it never claimed is the mechanism working.
+      if (named.includes(id)) {
+        log.warn('skill_surface_not_declared', { skill: id, surface, declares: skill.surfaces });
+      }
       continue;
     }
     if (skill.providers && provider && !skill.providers.includes(provider)) continue;
