@@ -83,6 +83,7 @@ const handlers = {
   [MSG.LOAD_MODEL]: ({ name }) => agent.loadProviderModel(name),
   [MSG.UNLOAD_MODEL]: ({ name }) => agent.unloadProviderModel(name),
   [MSG.SET_DEVICE]: ({ name, device }) => agent.setProviderDevice({ name, device }),
+  [MSG.DELETE_MODEL]: ({ name }) => agent.deleteProviderModel(name),
   [MSG.SET_PROVIDER_MODEL]: ({ name, model }) => agent.setProviderModel({ name, model }),
   [MSG.CHAT_PREVIEW]: ({ provider, system }) => agent.previewChat({ provider, system }),
   [MSG.SET_PROVIDER_OPTIONS]: ({ name, ...options }) => agent.setProviderOptions({ name, options }),

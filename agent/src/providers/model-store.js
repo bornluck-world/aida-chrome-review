@@ -175,6 +175,32 @@ export function modelPath(file = DEFAULT_MODEL.file) {
   return isAbsolute(file) ? file : join(modelsDirectory(), basename(file));
 }
 
+/**
+ * Delete a model's weights, and any half-finished download beside them.
+ *
+ * The `.part` file goes too. Leaving it would keep hundreds of megabytes on
+ * disk under a name nothing lists, which is the worst of both outcomes: the
+ * space is gone and the panel says the model is not downloaded.
+ *
+ * Returns what was freed, so the caller can say so rather than claiming
+ * success over a file that was already absent.
+ */
+export async function deleteModel(file = DEFAULT_MODEL.file) {
+  const target = modelPath(file);
+  const partial = `${target}.part`;
+
+  let freed = 0;
+  for (const path of [target, partial]) {
+    try {
+      freed += (await stat(path)).size;
+    } catch {
+      continue; // not there is not a failure
+    }
+    await rm(path, { force: true });
+  }
+  return { path: target, freed };
+}
+
 /** `{ present, bytes, complete }` — complete means it also has the expected size. */
 export async function modelStatus(file = DEFAULT_MODEL.file, expectedBytes = null) {
   const path = modelPath(file);

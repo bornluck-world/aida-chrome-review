@@ -20,6 +20,8 @@ export const MSG = {
   LOAD_MODEL: 'aida/loadModel',
   UNLOAD_MODEL: 'aida/unloadModel',
   SET_DEVICE: 'aida/setDevice',
+  // Remove a local model's weights from disk. Refused while it is resident.
+  DELETE_MODEL: 'aida/deleteModel',
   // Which model a hosted provider talks to, chosen from the shortlist it
   // publishes. Persisted by the agent; applied when it next starts.
   SET_PROVIDER_MODEL: 'aida/setProviderModel',

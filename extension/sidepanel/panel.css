@@ -753,6 +753,20 @@ body.panel {
 }
 .option-label input[type="checkbox"] { width: auto; flex: 0 0 auto; margin: 0; }
 
+/* Delete is the one irreversible control in this list, and it sits beside
+   Load. Muted at rest so it does not compete, unmistakable once armed. */
+.weights-row button.danger { color: var(--muted); }
+.weights-row button.danger:hover:not(:disabled),
+.weights-row button.danger:focus-visible:not(:disabled) {
+  color: var(--bad);
+  border-color: var(--bad);
+}
+.weights-row button.danger.is-armed {
+  color: var(--bad);
+  border-color: var(--bad);
+  font-weight: 650;
+}
+
 /* The local model's weights, under the provider they belong to. Indented to
    the radio's text so it reads as that provider's detail rather than as
    another entry in the list. */

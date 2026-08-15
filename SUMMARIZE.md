@@ -67,6 +67,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D76](#d76) | The prompt is shown whole, and the agent composes the preview | 2026-08-15 |
 | [D77](#d77) | The wordmark names the model, and each model brings its own knobs | 2026-08-15 |
 | [D78](#d78) | A stuck extension page is replaced, not waited on | 2026-08-15 |
+| [D79](#d79) | Weights are deleted by the agent's refusal, not the button's | 2026-08-15 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -2444,3 +2445,27 @@ different hat. Setup now opens first, which also means the error's advice
 **Why naming stays fatal.** Two browsers answering to one name is the collision
 that presents as intermittent `tab_closed` and took a long time to diagnose the
 first time. A launcher that shrugs at it is worse than one that stops.
+
+## D79
+### Weights are deleted by the agent's refusal, not the button's
+
+**Chosen:** `DELETE /providers/:name/weights` removes a local model's `.gguf`
+and any `.part` beside it. The panel's Delete button is disabled while the
+model is resident **and** the route refuses independently, with `model_loaded`.
+
+**Why both.** A disabled button is a suggestion — it depends on the panel
+having re-read state recently, and the panel is one stale poll away from being
+wrong. Unlinking a file llama.cpp has mapped is not a mistake worth leaving to
+that. The route also refuses mid-download, or the transfer would keep writing a
+`.part` for a model the user just removed.
+
+**The `.part` goes too.** Leaving it is the worst of both outcomes: the disk
+space is gone and the panel reports the model as not downloaded, because status
+is read from the real filename.
+
+**Two clicks.** Delete frees hundreds of megabytes and the only undo is
+re-downloading over the network. It sits next to Load, so one stray click was
+too cheap; the button arms itself and disarms on blur.
+
+Deleting an absent model reports `freed: 0` rather than failing — absent is the
+desired state either way.

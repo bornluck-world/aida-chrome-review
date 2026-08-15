@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { downloadModel, modelStatus } from '../providers/model-store.js';
+import { downloadModel, modelStatus, deleteModel } from '../providers/model-store.js';
 import { persistProviderDevice, persistProviderModel, persistProviderFields } from '../config.js';
 import { log } from '../logger.js';
 
@@ -201,6 +201,51 @@ export function providerRoutes(ctx) {
     }
     log.info('provider_model_chosen', { provider: provider.name, model: result.model, persisted });
     res.json({ ...result, persisted });
+  });
+
+  /**
+   * Delete a local model's weights.
+   *
+   * Refused while the model is resident, and that refusal lives here rather
+   * than only on the button: a disabled control is a suggestion, and unlinking
+   * a file that llama.cpp has mapped is not something to leave to the panel
+   * being correct. Refused mid-download for the same reason — the transfer
+   * would keep writing a `.part` file for a model the user just removed.
+   */
+  router.delete('/providers/:name/weights', async (req, res) => {
+    let provider;
+    try {
+      provider = ctx.providers.resolve(req.params.name);
+    } catch (err) {
+      return res.status(404).json({ error: err.code, detail: err.message });
+    }
+    if (provider.type !== 'local' || !provider.modelFile) {
+      return res.status(400).json({
+        error: 'not_a_local_provider',
+        detail: `${provider.name} has no weights on disk.`,
+      });
+    }
+    if (provider.state === 'ready' || provider.state === 'loading') {
+      return res.status(409).json({
+        error: 'model_loaded',
+        detail: `${provider.name} is in memory. Unload it first.`,
+      });
+    }
+    if (active?.name === provider.name) {
+      return res.status(409).json({
+        error: 'download_in_progress',
+        detail: `${provider.name} is downloading.`,
+      });
+    }
+
+    try {
+      const { freed } = await deleteModel(provider.modelFile);
+      log.info('model_deleted', { provider: provider.name, freed });
+      res.json({ name: provider.name, freed });
+    } catch (err) {
+      log.warn('model_delete_failed', { provider: provider.name, message: err?.message });
+      res.status(500).json({ error: 'delete_failed', detail: err.message });
+    }
   });
 
   /**

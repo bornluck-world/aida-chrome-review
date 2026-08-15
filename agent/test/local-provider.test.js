@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRegistry } from '../src/providers/index.js';
@@ -521,4 +521,54 @@ test('metadata is never invented for a provider that did not state it', async ()
     },
   });
   assert.equal(described.list()[0].meta.contextTokens, 32_000);
+});
+
+test('weights are not deleted out from under a loaded model', async (t) => {
+  // The button is disabled while a model is resident, but a disabled button is
+  // a suggestion. Unlinking a file llama.cpp has mapped is not something to
+  // leave to the panel being correct.
+  const { startTestAgent } = await import('./helpers.js');
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  agent.ctx.providers = {
+    size: 1,
+    default: null,
+    resolve: () => ({ name: 'lfm', type: 'local', modelFile: 'x.gguf', state: 'ready' }),
+    list: () => [],
+    all: () => [],
+  };
+
+  const res = await agent.fetch('/providers/lfm/weights', {
+    method: 'DELETE',
+    headers: { authorization: `Bearer ${agent.token}` },
+  });
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).error, 'model_loaded');
+});
+
+test('deleting weights removes the part file too', async () => {
+  // A leftover `.part` is the worst of both outcomes: the disk space is gone
+  // and the panel reports the model as not downloaded.
+  const { deleteModel, modelPath } = await import('../src/providers/model-store.js');
+  const dir = mkdtempSync(join(tmpdir(), 'aida-models-'));
+  const previous = process.env.AIDA_MODELS_DIR;
+  process.env.AIDA_MODELS_DIR = dir;
+  try {
+    const target = modelPath('ghost.gguf');
+    writeFileSync(target, 'x'.repeat(100), 'utf8');
+    writeFileSync(`${target}.part`, 'y'.repeat(50), 'utf8');
+
+    const { freed } = await deleteModel('ghost.gguf');
+    assert.equal(freed, 150, 'both files counted');
+    assert.equal(existsSync(target), false);
+    assert.equal(existsSync(`${target}.part`), false);
+
+    // Deleting again is not an error — absent is the desired state either way.
+    assert.deepEqual((await deleteModel('ghost.gguf')).freed, 0);
+  } finally {
+    if (previous === undefined) delete process.env.AIDA_MODELS_DIR;
+    else process.env.AIDA_MODELS_DIR = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

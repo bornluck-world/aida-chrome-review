@@ -143,6 +143,11 @@ export async function unloadProviderModel(name) {
   return request(`/providers/${encodeURIComponent(name)}/unload`, { method: 'POST' });
 }
 
+/** Remove a local model's weights from disk. */
+export async function deleteProviderModel(name) {
+  return request(`/providers/${encodeURIComponent(name)}/weights`, { method: 'DELETE' });
+}
+
 /** Load a local model on the GPU or the CPU, and remember the choice. */
 export async function setProviderDevice({ name, device }) {
   return request(`/providers/${encodeURIComponent(name)}/device`, {

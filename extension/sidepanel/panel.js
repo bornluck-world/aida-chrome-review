@@ -1249,7 +1249,11 @@ function weightsRow(name, item) {
       ? 'Loading…'
       : `${MB(weights.bytes)} · ${item.state === 'ready' ? 'loaded' : 'on disk'}`;
     if (loading) scheduleWeightsPoll();
-    row.append(deviceToggle(name, item, loading), loadButton(name, item, loading));
+    row.append(
+      deviceToggle(name, item, loading),
+      loadButton(name, item, loading),
+      deleteButton(name, item, state),
+    );
     if (item.state === 'error' && item.lastError) {
       const failed = document.createElement('span');
       failed.className = 'weights-error';
@@ -1355,6 +1359,62 @@ function loadButton(name, item, busy) {
     // every other tab are untouched. Nothing here reloads the page.
     if (loaded) loadProviders();
     else scheduleWeightsPoll();
+  });
+  return button;
+}
+
+/**
+ * Remove a model's weights from disk.
+ *
+ * Two clicks. This frees hundreds of megabytes and the only undo is a
+ * re-download over the network, which is too much to hang on one stray click
+ * next to a Load button.
+ *
+ * Disabled while the model is resident. The agent refuses independently — a
+ * disabled button is a suggestion, and unlinking a file llama.cpp has mapped
+ * is not something to leave to the panel being right.
+ */
+function deleteButton(name, item, state) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'secondary danger';
+  button.textContent = 'Delete';
+
+  const resident = item.state === 'ready' || item.state === 'loading';
+  button.disabled = resident || item.weights?.downloading;
+  button.setAttribute(
+    'aria-label',
+    resident
+      ? `${name} is in memory. Unload it before deleting its weights.`
+      : `Delete ${name}'s weights from disk. It can be downloaded again.`,
+  );
+  button.dataset.balloonPos = 'up-left';
+
+  let armed = false;
+  const disarm = () => {
+    armed = false;
+    button.textContent = 'Delete';
+    button.classList.remove('is-armed');
+  };
+  button.addEventListener('blur', disarm);
+
+  button.addEventListener('click', async () => {
+    if (!armed) {
+      armed = true;
+      button.textContent = 'Confirm';
+      button.classList.add('is-armed');
+      return;
+    }
+    disarm();
+    button.disabled = true;
+    state.textContent = 'Deleting…';
+    const res = await send(MSG.DELETE_MODEL, { name });
+    if (!res.ok) {
+      button.disabled = false;
+      state.textContent = `Could not delete: ${explainReply(res)}`;
+      return;
+    }
+    loadProviders();
   });
   return button;
 }
