@@ -190,6 +190,40 @@
       it answers "what is available", which is a question you ask *before*
       starting a run and also when not relaying at all.
     -->
+    <!--
+      Where an API key is typed. A dialog rather than a field in the row: the
+      value is secret, it is entered once, and it must not sit in the layout
+      inviting a screenshot.
+
+      Test before Save on purpose — a key that does not work should never be
+      written, and finding out costs one request.
+    -->
+    <div class="modal-popover" id="keyModal" hidden>
+      <div class="popover-head">
+        <div>
+          <strong id="keyModalName">API key</strong>
+          <span class="popover-caption" id="keyModalEnv"></span>
+        </div>
+        <button type="button" class="icon-button" id="keyCancel" aria-label="Close without saving" data-balloon-pos="left">Close</button>
+      </div>
+      <div class="popover-body">
+        <input
+          type="password"
+          id="keyInput"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Paste the key"
+          aria-label="API key"
+        />
+        <div class="key-state" id="keyState"></div>
+      </div>
+      <div class="popover-foot key-actions">
+        <button type="button" class="secondary" id="keyTest">Test</button>
+        <button type="button" id="keySave">Save</button>
+        <button type="button" class="secondary danger" id="keyReset">Reset</button>
+      </div>
+    </div>
+
     <section class="models-panel" id="modelsPanel" hidden>
       <!--
         Three sources of the same thing — something that can answer a turn —

@@ -68,6 +68,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D77](#d77) | The wordmark names the model, and each model brings its own knobs | 2026-08-15 |
 | [D78](#d78) | A stuck extension page is replaced, not waited on | 2026-08-15 |
 | [D79](#d79) | Weights are deleted by the agent's refusal, not the button's | 2026-08-15 |
+| [D80](#d80) | A key can be typed into the panel, and one provider is rebuilt around it | 2026-08-15 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -2469,3 +2470,39 @@ too cheap; the button arms itself and disarms on blur.
 
 Deleting an absent model reports `freed: 0` rather than failing — absent is the
 desired state either way.
+
+## D80
+### A key can be typed into the panel, and one provider is rebuilt around it
+
+**Chosen:** clicking a hosted row opens a dialog with Test, Save, Reset and
+Close. The key goes panel -> worker -> agent -> `.aida/keys/<name>`, and the
+provider it belongs to is rebuilt immediately.
+
+**This widens a standing rule** ([D68](#d68)): keys were environment-or-file
+only, never through the extension. They still never touch `config.json`, are
+never returned by any GET, and are never logged — `/providers` reports
+`{present, source}` and nothing else, with a test asserting the value cannot
+appear in the listing. The panel keeps it in an input for the life of the
+dialog and clears it on close, so reopening cannot reveal the last one typed.
+
+**Reload one provider, not the registry.** A local provider holds a llama
+context; rebuilding the whole set while one is resident strands the old object
+— the memory stays allocated and nothing references it. `registry.reload(name)`
+disposes the previous instance and rebuilds only that entry. Without any reload
+at all, Save would appear to work and the provider would stay
+`missing_api_key` until the agent restarted, because the failure is recorded at
+construction.
+
+**Test before Save, against a throwaway provider.** A key that does not work is
+never written, and the one already in use is never disturbed by the attempt.
+
+**The environment still wins, and the dialog says so** before anything is
+typed: with a variable set, a saved file key is inert, and a dialog that let
+someone save one without mentioning that would be lying by omission.
+
+Two shapes of failure reach the panel from a rejected key — a 200 carrying
+`{ok:false}`, and a non-2xx that the extension client throws and flattens.
+Reading only the first put a raw vendor envelope on screen for exactly the case
+the message exists for. The route now answers with `error` rather than `code`,
+matching every other route here, and the panel unwraps the vendor's JSON:
+Agnes's rejection reads "The vendor rejected this key. (无效的令牌 …)".

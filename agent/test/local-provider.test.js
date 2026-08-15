@@ -572,3 +572,69 @@ test('deleting weights removes the part file too', async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a key saved through the route makes a broken provider work, with no restart', async (t) => {
+  // The failure this prevents: Save appears to succeed and the provider stays
+  // `missing_api_key`, because the failure was recorded at construction.
+  const { startTestAgent } = await import('./helpers.js');
+  const home = mkdtempSync(join(tmpdir(), 'aida-keyhome-'));
+  const previousHome = process.env.AIDA_HOME;
+  const envName = 'AIDA_PROVIDER_AGNES_KEY';
+  const previousKey = process.env[envName];
+  delete process.env[envName];
+  process.env.AIDA_HOME = home;
+
+  const agent = await startTestAgent({
+    providers: { agnes: { type: 'openai-compat', catalog: 'agnes' } },
+  });
+  t.after(() => {
+    agent.close();
+    if (previousKey !== undefined) process.env[envName] = previousKey;
+    if (previousHome === undefined) delete process.env.AIDA_HOME;
+    else process.env.AIDA_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  const listed = () => agent.ctx.providers.list().find((p) => p.name === 'agnes');
+  assert.equal(listed().ok, false, 'broken to begin with — no key anywhere');
+  assert.deepEqual(listed().key, { present: false, source: null });
+
+  const put = await agent.fetch('/providers/agnes/key', {
+    method: 'PUT',
+    headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ key: 'sk-test-value' }),
+  });
+  assert.equal(put.status, 200);
+  assert.deepEqual(await put.json(), { name: 'agnes', usable: true, present: true, source: 'file' });
+  assert.equal(listed().ok, true, 'usable immediately, without restarting the agent');
+
+  // And the value never comes back out.
+  const body = JSON.stringify(agent.ctx.providers.list());
+  assert.ok(!body.includes('sk-test-value'), '/providers must never carry key material');
+
+  const del = await agent.fetch('/providers/agnes/key', {
+    method: 'DELETE',
+    headers: { authorization: `Bearer ${agent.token}` },
+  });
+  assert.equal((await del.json()).removed, true);
+  assert.equal(listed().ok, false, 'and removing it puts the provider back');
+});
+
+test('reloading one provider does not rebuild the others', async () => {
+  // Rebuilding every provider would construct a fresh local adapter while the
+  // old one still holds a llama context — the memory stays allocated and
+  // nothing references it.
+  const { createRegistry } = await import('../src/providers/index.js');
+  await withModelsDir(async () => {
+    const registry = createRegistry({
+      providers: {
+        lfm: { type: 'local', catalog: 'lfm2.5-230m' },
+        other: { type: 'local', catalog: 'minicpm5-1b' },
+      },
+    });
+    const before = registry.resolve('other');
+    registry.reload('lfm');
+    assert.equal(registry.resolve('other'), before, 'the untouched provider is the same object');
+    assert.notEqual(registry.resolve('lfm'), undefined, 'and the named one was rebuilt');
+  });
+});

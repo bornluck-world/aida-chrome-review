@@ -686,7 +686,10 @@ function providerRow(listEl, item) {
       row.className = 'popover-item';
       const text = document.createElement('span');
       text.textContent = `${name} · ${id}`;
-      row.append(text);
+      row.append(text, keyChip(item));
+      row.classList.add('is-clickable');
+      row.title = `Set ${name}'s API key`;
+      row.addEventListener('click', () => openKeyDialog(name, item));
       block.append(row);
       if (typeof entry === 'object') block.append(apiMetaRow(entry));
       // Only on the model actually in use: the options belong to the provider,
@@ -722,6 +725,14 @@ function providerRow(listEl, item) {
   }
 
   label.append(span);
+  // Any keyed provider, working or broken — a broken one is the likeliest to
+  // need a key typed into it, so the row it offers must be the same row.
+  if (item.key) {
+    label.append(keyChip(item));
+    label.classList.add('is-clickable');
+    label.title = `Set ${name}'s API key`;
+    label.addEventListener('click', () => openKeyDialog(name, item));
+  }
   block.append(label);
   // A hosted model's facts come from the shortlist entry rather than from
   // `meta`, which only a local provider has.
@@ -797,6 +808,115 @@ function apiMetaRow(model) {
   return row;
 }
 
+/* ---------- API keys ---------- */
+
+/**
+ * Which provider the key dialog is editing. Null when it is closed.
+ *
+ * The key itself lives only in the input for as long as the dialog is open —
+ * never in a module variable, never in `chrome.storage`, and it is cleared on
+ * close so a reopened dialog cannot leak the last one typed.
+ */
+let keyTarget = null;
+
+function openKeyDialog(name, item) {
+  keyTarget = name;
+  const modal = el('keyModal');
+  el('keyModalName').textContent = `${name} — API key`;
+
+  const source = item.key?.source;
+  el('keyModalEnv').textContent = source === 'env'
+    // Saving here would write a file the agent will not read, so say so before
+    // it is typed rather than after it fails to take effect.
+    ? 'An environment variable is set and takes precedence — a key saved here will not be used.'
+    : (item.key?.present
+      ? 'A key is stored. Typing a new one replaces it; Reset removes it.'
+      : 'No key stored. Paste one, Test it, then Save.');
+
+  el('keyInput').value = '';
+  el('keyState').textContent = '';
+  el('keyState').className = 'key-state';
+  el('keyReset').disabled = source !== 'file';
+  modal.hidden = false;
+  el('keyInput').focus();
+}
+
+function closeKeyDialog() {
+  // Clear before hiding: the value must not survive in the DOM of a hidden
+  // dialog that a later reopen would reveal.
+  el('keyInput').value = '';
+  el('keyModal').hidden = true;
+  keyTarget = null;
+}
+
+function keyState(text, kind = '') {
+  const box = el('keyState');
+  box.textContent = text;
+  box.className = `key-state${kind ? ` is-${kind}` : ''}`;
+}
+
+el('keyCancel')?.addEventListener('click', closeKeyDialog);
+
+/**
+ * A vendor's rejection, in words.
+ *
+ * `detail` is whatever the endpoint returned, which is usually a JSON envelope
+ * — Agnes answers a bad key with a Chinese-language body inside `error.message`
+ * and a request id. Pasting that raw into the dialog is technically honest and
+ * practically useless, so the message is unwrapped and the status is named.
+ */
+function keyFailure(res) {
+  // Two shapes reach here. A 200 with `{ok:false}` arrives under `data`; any
+  // non-2xx is thrown by the agent client and comes back flattened, with
+  // `detail` at the top level. Reading only the first left the raw envelope on
+  // screen for exactly the case this function exists for — a rejected key.
+  const code = res.data?.code ?? res.error;
+  let message = res.data?.detail ?? res.detail ?? '';
+  try {
+    const parsed = JSON.parse(message);
+    message = parsed?.error?.message ?? parsed?.message ?? message;
+  } catch { /* not JSON — use it as it came */ }
+
+  if (code === 'http_401' || code === 'unauthorized' || code === 'http_403') {
+    return `The vendor rejected this key.${message ? ` (${message})` : ''}`;
+  }
+  return message || explainReply(res);
+}
+
+el('keyTest')?.addEventListener('click', async () => {
+  const key = el('keyInput').value.trim();
+  if (!key) return keyState('Paste a key first.', 'bad');
+  keyState('Testing…');
+  const res = await send(MSG.TEST_KEY, { name: keyTarget, key });
+  if (res.ok && res.data?.ok !== false) return keyState('The vendor accepted it.', 'ok');
+  keyState(keyFailure(res), 'bad');
+});
+
+el('keySave')?.addEventListener('click', async () => {
+  const key = el('keyInput').value.trim();
+  if (!key) return keyState('Paste a key first.', 'bad');
+  keyState('Saving…');
+  const res = await send(MSG.SAVE_KEY, { name: keyTarget, key });
+  if (!res.ok) return keyState(explainReply(res), 'bad');
+  closeKeyDialog();
+  loadProviders();
+});
+
+el('keyReset')?.addEventListener('click', async () => {
+  const button = el('keyReset');
+  if (button.dataset.armed !== 'yes') {
+    button.dataset.armed = 'yes';
+    button.textContent = 'Confirm';
+    return;
+  }
+  button.dataset.armed = '';
+  button.textContent = 'Reset';
+  const res = await send(MSG.CLEAR_KEY, { name: keyTarget });
+  if (!res.ok) return keyState(explainReply(res), 'bad');
+  closeKeyDialog();
+  loadProviders();
+});
+
 /**
  * The controls a hosted model publishes: reasoning effort, and thinking.
  *
@@ -848,6 +968,22 @@ function optionsRow(name, options) {
 
   row.append(note);
   return row;
+}
+
+/** Whether a provider has a key, and from where. Never the key itself. */
+function keyChip(item) {
+  const chip = document.createElement('span');
+  chip.className = 'key-chip';
+  if (!item.key?.present) {
+    chip.textContent = 'no key';
+    chip.classList.add('is-missing');
+    return chip;
+  }
+  chip.textContent = item.key.source === 'env' ? 'key: env' : 'key: file';
+  chip.title = item.key.source === 'env'
+    ? 'From the environment, which takes precedence over a stored key'
+    : 'Stored in .aida/keys/';
+  return chip;
 }
 
 /** Local models run in the agent; everything else is somebody's API. */

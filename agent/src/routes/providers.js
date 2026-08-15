@@ -1,5 +1,15 @@
 import { Router } from 'express';
 import { downloadModel, modelStatus, deleteModel } from '../providers/model-store.js';
+import { saveProviderKey, deleteProviderKey } from '../providers/keys.js';
+import { resolveApiEntry } from '../providers/api-catalog.js';
+import { createOpenAICompatProvider } from '../providers/openai-compat.js';
+import { createAnthropicProvider } from '../providers/anthropic.js';
+
+/** Only the keyed types can be probed with a candidate key. */
+const FACTORIES_FOR_TEST = {
+  'openai-compat': createOpenAICompatProvider,
+  anthropic: createAnthropicProvider,
+};
 import { persistProviderDevice, persistProviderModel, persistProviderFields } from '../config.js';
 import { log } from '../logger.js';
 
@@ -201,6 +211,76 @@ export function providerRoutes(ctx) {
     }
     log.info('provider_model_chosen', { provider: provider.name, model: result.model, persisted });
     res.json({ ...result, persisted });
+  });
+
+  /**
+   * Set, test or remove a provider's API key.
+   *
+   * The key travels panel -> worker -> here -> `.aida/keys/<name>`, and is
+   * never written to `config.json`, never returned by any GET, and never
+   * logged. The panel holds it in a field for the life of the dialog and does
+   * not persist it.
+   *
+   * Every one of these reloads *that provider only*. Without it, saving a key
+   * would appear to work and the provider would stay `missing_api_key` until
+   * the agent restarted, because the failure is recorded at construction.
+   */
+  router.post('/providers/:name/key/test', async (req, res) => {
+    const name = req.params.name;
+    const entry = ctx.config.providers?.[name];
+    if (!entry) return res.status(404).json({ error: 'unknown_provider', detail: `No provider named "${name}".` });
+
+    const key = req.body?.key;
+    if (typeof key !== 'string' || !key.trim()) {
+      return res.status(400).json({ error: 'invalid_key', detail: 'key must be a non-empty string' });
+    }
+
+    // A throwaway provider, so a key that does not work is never saved and
+    // never disturbs the one already in use.
+    try {
+      const resolved = entry.type === 'openai-compat' ? resolveApiEntry(name, entry) : entry;
+      const probe = FACTORIES_FOR_TEST[entry.type]?.({ name, config: resolved, apiKey: key.trim() });
+      if (!probe) return res.status(400).json({ error: 'not_testable', detail: `${name} cannot be tested.` });
+      const result = await probe.test();
+      log.info('provider_key_tested', { provider: name, ok: result.ok });
+      // `error` rather than `code`, matching every other route here: the
+      // extension client reads `error` when it turns a non-2xx into a thrown
+      // AgentError, so a `code`-only body arrived at the panel as a bare
+      // http_502 and the reason was lost.
+      res.status(result.ok ? 200 : 502).json(
+        result.ok ? result : { ok: false, error: result.code ?? 'test_failed', detail: result.detail },
+      );
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.code ?? 'test_failed', detail: err.message });
+    }
+  });
+
+  router.put('/providers/:name/key', (req, res) => {
+    const name = req.params.name;
+    if (!ctx.config.providers?.[name]) {
+      return res.status(404).json({ error: 'unknown_provider', detail: `No provider named "${name}".` });
+    }
+    const key = req.body?.key;
+    if (typeof key !== 'string' || !key.trim()) {
+      return res.status(400).json({ error: 'invalid_key', detail: 'key must be a non-empty string' });
+    }
+
+    saveProviderKey(name, key);
+    const ok = ctx.providers.reload(name);
+    // No key material in the log line, now or ever.
+    log.info('provider_key_saved', { provider: name, usable: ok });
+    res.json({ name, usable: ok, ...ctx.providers.keyStatus(name) });
+  });
+
+  router.delete('/providers/:name/key', (req, res) => {
+    const name = req.params.name;
+    if (!ctx.config.providers?.[name]) {
+      return res.status(404).json({ error: 'unknown_provider', detail: `No provider named "${name}".` });
+    }
+    const removed = deleteProviderKey(name);
+    const ok = ctx.providers.reload(name);
+    log.info('provider_key_removed', { provider: name, removed, usable: ok });
+    res.json({ name, removed, usable: ok, ...ctx.providers.keyStatus(name) });
   });
 
   /**

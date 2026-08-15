@@ -172,6 +172,25 @@ export async function setProviderOptions({ name, options }) {
   });
 }
 
+/**
+ * A provider's API key.
+ *
+ * The value passes through here and is never kept: no `setSettings`, no
+ * `chrome.storage`. The agent writes it to `.aida/keys/<name>`, and nothing
+ * ever reads it back out — `GET /providers` reports presence and origin only.
+ */
+export async function testProviderKey({ name, key }) {
+  return request(`/providers/${encodeURIComponent(name)}/key/test`, { method: 'POST', body: { key } });
+}
+
+export async function saveProviderKey({ name, key }) {
+  return request(`/providers/${encodeURIComponent(name)}/key`, { method: 'PUT', body: { key } });
+}
+
+export async function clearProviderKey(name) {
+  return request(`/providers/${encodeURIComponent(name)}/key`, { method: 'DELETE' });
+}
+
 /** What a turn would send to this provider, composed by the agent. */
 export async function previewChat({ provider, system }) {
   return request('/chat/preview', { method: 'POST', body: { provider, system } });

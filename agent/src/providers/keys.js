@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { aidaHome } from '../config.js';
@@ -53,6 +53,33 @@ export function saveProviderKey(name, key, { home = aidaHome() } = {}) {
   // world-readable — the same care `token.js` takes with the bearer token.
   writeFileSync(keyFile(name, home), `${key.trim()}\n`, { mode: 0o600, flag: 'w' });
   return keyFile(name, home);
+}
+
+/**
+ * Whether a key exists, and which of the two sources it came from.
+ *
+ * Presence and origin only — the value is never returned, by this or anything
+ * that calls it. Origin matters to the UI because the environment wins: a key
+ * saved to a file while a variable is set is inert, and a dialog that let
+ * someone save one without saying so would be lying by omission.
+ */
+export function keySource(name, type, { home = aidaHome() } = {}) {
+  if (process.env[keyEnvVar(name, type)]?.trim()) return { present: true, source: 'env' };
+  try {
+    const raw = readFileSync(keyFile(name, home), 'utf8').trim();
+    if (raw) return { present: true, source: 'file' };
+  } catch { /* no file is the ordinary case */ }
+  return { present: false, source: null };
+}
+
+/** Remove a stored key. Returns whether there was one. */
+export function deleteProviderKey(name, { home = aidaHome() } = {}) {
+  try {
+    rmSync(keyFile(name, home));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Both places a key could be, for an error message that says what to do. */

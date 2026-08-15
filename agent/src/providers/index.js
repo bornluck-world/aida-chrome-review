@@ -3,7 +3,7 @@ import { createOpenAICompatProvider } from './openai-compat.js';
 import { createLocalProvider } from './local.js';
 import { ProviderError } from './base.js';
 import { resolveApiEntry } from './api-catalog.js';
-import { providerKey } from './keys.js';
+import { providerKey, keySource } from './keys.js';
 
 const FACTORIES = {
   anthropic: createAnthropicProvider,
@@ -22,11 +22,33 @@ export function createRegistry(config) {
   const providers = new Map();
   const broken = new Map();
 
-  for (const [name, entry] of Object.entries(config.providers ?? {})) {
+  /**
+   * Build one provider from config, replacing whatever is recorded for it.
+   *
+   * Rebuilding *one* rather than the whole registry, and that is the point: a
+   * local provider holds a llama context, and constructing a fresh set while
+   * one is resident strands the old object — the memory stays allocated and
+   * nothing references it any more. So the old instance is disposed first, and
+   * only the named entry is touched.
+   */
+  function build(name) {
+    const entry = config.providers?.[name];
+    if (!entry) {
+      broken.set(name, { code: 'unknown_provider', detail: `No provider named "${name}".` });
+      return;
+    }
+
+    const previous = providers.get(name);
+    if (previous && typeof previous.dispose === 'function') {
+      Promise.resolve(previous.dispose()).catch(() => {});
+    }
+    providers.delete(name);
+    broken.delete(name);
+
     const factory = FACTORIES[entry.type];
     if (!factory) {
       broken.set(name, { code: 'unknown_type', detail: `Unknown provider type "${entry.type}"` });
-      continue;
+      return;
     }
     try {
       // Environment first, then `.aida/keys/<name>` — never config.json.
@@ -46,6 +68,8 @@ export function createRegistry(config) {
       broken.set(name, { code: err.code ?? 'invalid_config', detail: err.message });
     }
   }
+
+  for (const name of Object.keys(config.providers ?? {})) build(name);
 
   const defaultName =
     config.defaultProvider && providers.has(config.defaultProvider)
@@ -73,6 +97,23 @@ export function createRegistry(config) {
     all() {
       return [...providers.values()];
     },
+    /**
+     * Rebuild one provider — after its key changes, and nothing else.
+     *
+     * Without this, saving a key would appear to work and the provider would
+     * stay `missing_api_key` until the agent restarted, because the failure is
+     * recorded at construction.
+     */
+    reload(name) {
+      build(name);
+      return providers.has(name);
+    },
+    /** Whether a provider currently has a key, and where it came from. Never the key. */
+    keyStatus(name) {
+      const entry = config.providers?.[name];
+      if (!entry) return null;
+      return keySource(name, entry.type);
+    },
     /** Safe to send to a client: names, types, models — never key material. */
     list() {
       return [
@@ -87,6 +128,10 @@ export function createRegistry(config) {
           ...(p.models?.length ? { models: p.models } : {}),
           // Per-model controls the panel draws: reasoning effort, thinking.
           ...(p.options ? { options: p.options } : {}),
+          // Whether a key is set and where it came from. Never the key.
+          ...(p.type === 'openai-compat' || p.type === 'anthropic'
+            ? { key: keySource(p.name, p.type) }
+            : {}),
           // What the model is and what it claims to be for: context window,
           // publication date, strength tags. Populated from the catalog for a
           // known local model, and from `meta` on the config entry for
@@ -106,6 +151,10 @@ export function createRegistry(config) {
           error: why.code,
           detail: why.detail,
           isDefault: false,
+          // A broken provider is the one most likely to need a key typed in,
+          // so it reports the same status a working one does.
+          type: config.providers?.[name]?.type ?? null,
+          key: keySource(name, config.providers?.[name]?.type ?? 'openai-compat'),
         })),
       ];
     },
