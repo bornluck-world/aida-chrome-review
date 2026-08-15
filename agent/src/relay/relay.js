@@ -35,6 +35,17 @@ const DEFAULTS = {
   maxTurns: 12,
   maxWallMs: 20 * 60_000,
   turnTimeoutMs: 5 * 60_000,
+  // How long a peer may claim to be generating while producing **nothing**.
+  //
+  // Separate from turnTimeoutMs because it is a different condition. A long
+  // answer streams: the character count climbs. A stalled page mounts its
+  // reply element, keeps its stop control up, and emits no text ever — the
+  // signed-out or throttled state. Measured on Gemini twice in a row: zero
+  // characters at 300s, and it would have been zero at 3000s.
+  //
+  // Ninety seconds is well past any real first token on these sites and well
+  // short of five wasted minutes in an unattended run.
+  stallTimeoutMs: 90_000,
   pollIntervalMs: 1500,
   // A settle window after the stop control disappears. Without it a
   // mid-stream pause reads as completion and the partner sees half an answer.
@@ -146,6 +157,52 @@ export function createRelay({ bridge, config }) {
     log.info('relay_ended', { id: run.id, state, stopReason, turns: run.turn });
   }
 
+  /**
+   * Submit, and if the site says it is busy, reload it once and try again.
+   *
+   * The same treatment Flow gained in D66, for the same reason and now with
+   * relay evidence of its own: Gemini left its stop control mounted after a
+   * previous turn, so `stillWriting` reported true forever and every later
+   * submit was refused pre-flight. Measured here — a run died on `busy` 16
+   * seconds in, against a page that was doing nothing at all, and a reload
+   * cleared the control immediately.
+   *
+   * Safe to retry precisely because `busy` is a **pre-flight** refusal: the
+   * checks run before `pageAttach` and `pageSubmit`, so nothing was typed and
+   * there is no message to duplicate. That is the rule the general
+   * "never resend" policy turns on, and it is why this is not a licence to
+   * retry any other failure.
+   *
+   * Once. A page still busy after a reload is either genuinely working or
+   * broken in a way another reload will not fix, and looping would destroy the
+   * reply it is waiting for.
+   */
+  async function submitOnce(run, site, prompt) {
+    const send = () => bridge.call(
+      'webchat.submit',
+      { site, prompt, conversationId: run.conversations[site] ?? null },
+      { timeoutMs: 60_000 },
+    );
+
+    try {
+      return await send();
+    } catch (err) {
+      if (err?.code !== 'busy') throw err;
+      log.warn('relay_busy_reload', { id: run.id, site });
+      emit(run, { type: 'busy_reload', site });
+      await bridge.call('webchat.reload', { site }, { timeoutMs: 60_000 });
+      try {
+        return await send();
+      } catch (again) {
+        if (again?.code !== 'busy') throw again;
+        throw Object.assign(
+          new Error(`${site} is still generating after a reload.`),
+          { code: 'busy_after_reload' },
+        );
+      }
+    }
+  }
+
   /** Drive one peer: submit, then poll until it settles or the deadline passes. */
   async function askPeer(run, site, prompt) {
     // Keep every turn in the same conversation. Without this a turn can land
@@ -155,11 +212,7 @@ export function createRelay({ bridge, config }) {
     //
     // Sites that have no conversation id (a signed-out ChatGPT never leaves
     // `/`) simply carry null: resume is unavailable there, not broken.
-    const submitted = await bridge.call(
-      'webchat.submit',
-      { site, prompt, conversationId: run.conversations[site] ?? null },
-      { timeoutMs: 60_000 },
-    );
+    const submitted = await submitOnce(run, site, prompt);
     const { before } = submitted;
     noteConversation(run, site, submitted.conversationId);
 
@@ -171,7 +224,8 @@ export function createRelay({ bridge, config }) {
       emit(run, { type: 'warning', site, message: submitted.warning });
     }
 
-    const deadline = Date.now() + run.limits.turnTimeoutMs;
+    const turnStarted = Date.now();
+    const deadline = turnStarted + run.limits.turnTimeoutMs;
     let quietSince = null;
     let last = '';
     // What the polls actually saw, so a timeout can say why instead of only
@@ -187,13 +241,17 @@ export function createRelay({ bridge, config }) {
           why = 'no poll ever returned — the browser side is not answering';
         } else if (!seen.started) {
           why = 'the site never began a reply, so the prompt probably never landed';
-        } else if (seen.generating) {
-          why = `still generating after ${secs}s — raise turnTimeoutMs for long answers`;
         } else if (!seen.chars) {
-          // Exactly the signed-out-ChatGPT stall: the message element mounts,
-          // shows a thinking placeholder, and no text ever arrives.
+          // Checked **before** `generating`, which is the fix rather than a
+          // detail: this stall keeps the stop control mounted, so `generating`
+          // stays true and the older ordering reported "still generating —
+          // raise turnTimeoutMs for long answers" for a page that had produced
+          // nothing at all and never would. The advice sent you to the wrong
+          // setting; the condition below is the real one.
           why = 'the site opened a reply but produced no text — it accepted the prompt and stalled '
               + '(a throttled or signed-out session looks exactly like this)';
+        } else if (seen.generating) {
+          why = `still generating after ${secs}s — raise turnTimeoutMs for long answers`;
         } else {
           why = `the reply never settled (last saw ${seen.chars} chars)`;
         }
@@ -201,6 +259,27 @@ export function createRelay({ bridge, config }) {
           code: 'turn_timeout',
         });
       }
+      // Fail fast on a page that is "generating" and has said nothing.
+      //
+      // A real answer streams, so any character at all cancels this. Waiting
+      // out the full turn timeout for a page that will never speak costs five
+      // minutes of an unattended run for information available in ninety
+      // seconds.
+      if (
+        seen.started
+        && !seen.chars
+        && Date.now() - turnStarted > run.limits.stallTimeoutMs
+      ) {
+        const secs = Math.round(run.limits.stallTimeoutMs / 1000);
+        throw Object.assign(
+          new Error(
+            `${site} opened a reply and produced no text within ${secs}s — it accepted the prompt `
+            + 'and stalled (a throttled or signed-out session looks exactly like this).',
+          ),
+          { code: 'peer_stalled' },
+        );
+      }
+
       if (run.state === RUN.PAUSING || run.state === RUN.PAUSED) {
         // A pause requested mid-generation still lets the turn finish — the
         // checkpoint is the turn boundary, not the token.

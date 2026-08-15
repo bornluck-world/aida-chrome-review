@@ -287,3 +287,51 @@ test('the relay endpoint requires a token even when enabled', async (t) => {
   });
   assert.equal(res.status, 401);
 });
+
+test('a peer that opens a reply and says nothing fails fast, with the right reason', async (t) => {
+  // Measured live on Gemini, twice: the prompt lands, a reply element mounts,
+  // the stop control stays up, and no text ever arrives. Because the stop
+  // control keeps `generating` true, the old ordering reported "still
+  // generating — raise turnTimeoutMs for long answers", which is advice for a
+  // completely different problem.
+  const calls = [];
+  const bridge = {
+    call: async (method) => {
+      calls.push(method);
+      if (method === 'webchat.submit') return { ok: true, before: { count: 0, text: '' } };
+      if (method === 'webchat.poll') {
+        // Exactly the observed shape: started, generating, zero characters.
+        return { started: true, generating: true, text: '', conversationId: 'c1' };
+      }
+      return {};
+    },
+  };
+
+  const relay = createRelay({
+    bridge,
+    config: { relay: { enabled: true, sites: { chatgpt: {}, gemini: {} } } },
+  });
+
+  const run = relay.start({
+    peers: ['chatgpt', 'gemini'],
+    opener: 'chatgpt',
+    goal: 'hello',
+    // Small enough to finish the test quickly; the ordering is what matters.
+    limits: { maxTurns: 2, stallTimeoutMs: 120, pollIntervalMs: 10, turnTimeoutMs: 60_000 },
+  });
+
+  await t.test('the run ends', async () => {
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      const snap = relay.snapshot(run);
+      if (snap.state !== 'running') {
+        assert.equal(snap.error?.code ?? snap.stopReason, 'peer_stalled');
+        assert.match(snap.error?.message ?? '', /produced no text/);
+        assert.ok(!/raise turnTimeoutMs/.test(snap.error?.message ?? ''), 'not the long-answer advice');
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error('the run never ended');
+  });
+});

@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { poll, submit } from '../../extension/lib/webchat.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { REPOSITORY_ROOT } from '../src/paths.js';
 
 /**
  * What the extension does with the tab, and what it does when the tab is not
@@ -242,4 +245,15 @@ test('a submit that fails still hands the foreground back', async () => {
     (err) => err.code === 'send_rejected',
   );
   assert.equal(stub.front, 42);
+});
+
+test('a short refused message is not blamed on its length', async () => {
+  // "most likely too long (14 characters)" was the message the first time a
+  // relay turn hit a site that was not accepting input at all. Length is a
+  // cause, not the cause, and a confident wrong diagnosis sends the reader
+  // looking in the wrong place.
+  const src = readFileSync(join(REPOSITORY_ROOT, 'extension', 'lib', 'webchat.js'), 'utf8');
+  assert.match(src, /const long = prompt\.length > 2_000;/);
+  assert.match(src, /did not accept the message/);
+  assert.match(src, /signed out, rate limited, or on a landing page/);
 });

@@ -72,6 +72,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D81](#d81) | Colour for the panel, plain text for the model | 2026-08-15 |
 | [D82](#d82) | A hosted model gets its own shell ceiling, and never inherits auto | 2026-08-15 |
 | [D83](#d83) | A skill for a small model picks commands whose output is the answer | 2026-08-15 |
+| [D84](#d84) | Relay fails fast on a silent peer, and reloads a busy one | 2026-08-15 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -2604,3 +2605,48 @@ report.
 **The general rule, worth keeping:** for a small model, prefer a command whose
 raw output already contains the answer in human units over a cleverer one that
 computes it. Every step you leave to the model is a step it can get wrong.
+
+## D84
+### Relay fails fast on a silent peer, and reloads a busy one
+
+**Chosen:** two changes to `askPeer`, both found by running Relay against live
+sites rather than by reading it.
+
+**1. A peer that opens a reply and produces nothing fails in 90s, not 300.**
+`stallTimeoutMs` is separate from `turnTimeoutMs` because it is a different
+condition: a long answer *streams* — the character count climbs — while a
+stalled page mounts its reply element, keeps its stop control up, and emits
+nothing ever. Any character at all cancels the check.
+
+**The diagnosis for this already existed and was unreachable.** The timeout
+message had a branch for "opened a reply but produced no text", but
+`seen.generating` was tested first — and this stall keeps the stop control
+mounted, so `generating` stays true. Every occurrence reported *"still
+generating after 300s — raise turnTimeoutMs for long answers"*, which is advice
+for a different problem, about a page that had produced nothing and never
+would. Reordering the branches was the fix; the words were already right.
+
+**2. `busy` reloads once and retries** — the treatment Flow got in
+[D66](#d66), now with Relay evidence of its own. Gemini left its stop control
+mounted after an earlier turn, so `stillWriting` read true forever and every
+later submit was refused *pre-flight*, killing a run 16 seconds in against a
+page doing nothing. Safe to retry for the same reason as in Flow: `busy` is
+raised before anything is typed, so there is no message to duplicate. Once
+only; a second refusal is `busy_after_reload`.
+
+Verified live, both firing in one run:
+
+```
+relay_busy_reload  gemini
+relay_failed       peer_stalled  "gemini opened a reply and produced no text within 90s"
+```
+
+**The standing gate is still unmet, and this is the honest position.** Relay
+has not completed a task end to end. ChatGPT answers ("Beacon"); Gemini accepts
+every prompt, mounts an empty reply and never speaks; DeepSeek is signed out;
+Kimi, Grok, Perplexity and Claude have no tab. That is an account condition
+rather than a defect, and it is why the run cannot be finished today — but the
+gate says a run reaches the end of its task, so it stays open.
+
+What did change: the failure is now fast and correctly named instead of slow
+and misdiagnosed.

@@ -457,11 +457,22 @@ export async function submit({
 
     const result = await run(tab.id, pageSubmit, [site.selectors, prompt]);
     if (result?.error === 'send_rejected') {
-      // The site kept the message in the composer instead of sending it, which
-      // is how these UIs refuse one that is too long. pageSubmit has already
-      // cleared it, so the caller is free to send something smaller.
+      // The site kept the message in the composer and its transcript did not
+      // change, so nothing was sent. pageSubmit has already cleared the
+      // composer, so the caller is free to try something else.
+      //
+      // Length is *a* cause, not the cause. The message used to assert "most
+      // likely too long" unconditionally, which read as a confident diagnosis
+      // — and said "most likely too long (14 characters)" the first time a
+      // short relay turn hit a site that simply was not accepting input. Only
+      // claim length when the length is plausibly the problem.
+      const long = prompt.length > 2_000;
       throw Object.assign(
-        new Error(`${site.label} refused the message — most likely too long (${prompt.length} characters).`),
+        new Error(
+          long
+            ? `${site.label} refused the message — most likely too long (${prompt.length} characters).`
+            : `${site.label} did not accept the message (${prompt.length} characters). It stayed in the composer and the transcript did not change — the page may be signed out, rate limited, or on a landing page with no conversation open.`,
+        ),
         { code: 'send_rejected', chars: prompt.length },
       );
     }
