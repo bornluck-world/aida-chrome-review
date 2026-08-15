@@ -2764,6 +2764,13 @@ Measured on Agnes: five messages in, every fact out —
 Second browser port: 19223 · Default local model: LFM2.5-230M` — and nothing
 invented.
 
+**Both are refused while a turn is in flight.** They rewrite `messages` and
+empty the log; doing that mid-stream leaves the arriving reply writing into a
+detached node, and then `done` pushes an assistant message into the history
+that was just cleared — so the conversation you asked to drop comes back
+holding one orphan turn. `setBusy` already governed the composer and had no
+idea these existed.
+
 A note in the transcript records the compaction. It renders as a centred rule
 rather than a bubble, because "Compacted 6 messages" is AIDA's bookkeeping and
 labelling it "AIDA" would read as the model having said it.

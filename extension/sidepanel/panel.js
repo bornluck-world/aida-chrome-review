@@ -225,11 +225,24 @@ function clearNotice() {
 
 /* ---------- streaming ---------- */
 
+/**
+ * Whether a turn is in flight.
+ *
+ * Read by the chat bar as well as the composer. Clear and Compact both rewrite
+ * `messages` and empty the log — do that mid-stream and the reply being
+ * written lands in a detached node, then `done` pushes an assistant message
+ * into the history that was just cleared. The conversation you asked to drop
+ * comes back with one orphan turn in it.
+ */
+let turnInFlight = false;
+
 function setBusy(busy) {
+  turnInFlight = busy;
   el('send').hidden = busy;
   el('stop').hidden = !busy;
   el('input').disabled = busy;
   if (!busy) el('input').focus();
+  syncChatBar();
 }
 
 function ask(text) {
@@ -888,13 +901,16 @@ ${summary}` : summary;
   syncChatBar();
 }
 
-/** Neither button means anything with nothing to act on. */
+/**
+ * Neither button means anything with nothing to act on — or while a reply is
+ * still arriving, which would drop the history out from under it.
+ */
 function syncChatBar() {
   const empty = messages.length === 0;
   const clear = el('chatClear');
   const compact = el('chatCompact');
-  if (clear) clear.disabled = empty && !conversationSummary;
-  if (compact) compact.disabled = empty;
+  if (clear) clear.disabled = turnInFlight || (empty && !conversationSummary);
+  if (compact) compact.disabled = turnInFlight || empty;
 }
 
 el('chatClear')?.addEventListener('click', clearChat);
