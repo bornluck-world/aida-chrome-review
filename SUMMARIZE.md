@@ -66,6 +66,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D75](#d75) | Each model opens its own window, measured against its own cache | 2026-08-15 |
 | [D76](#d76) | The prompt is shown whole, and the agent composes the preview | 2026-08-15 |
 | [D77](#d77) | The wordmark names the model, and each model brings its own knobs | 2026-08-15 |
+| [D78](#d78) | A stuck extension page is replaced, not waited on | 2026-08-15 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -2413,3 +2414,33 @@ silently truncating at a sixteenth of what was available.
 19223 short of setting an environment variable around the command — awkward for
 a model composing a single PowerShell line. `--port` may appear anywhere in the
 arguments, and an unreachable port now says which one it tried.
+
+## D78
+### A stuck extension page is replaced, not waited on
+
+**Chosen:** `set-instance.mjs` opens an options page, polls it for six seconds,
+and if it has not bound `chrome.storage` **discards the target and opens
+another**, up to a 30-second budget. The launcher opens the Setup tab *before*
+it can abort on a naming failure.
+
+**What was measured.** On a cold-started Chrome, a page created in the same
+second as `Extensions.loadUnpacked` reports `document.readyState ===
+"complete"` at the right `chrome-extension://` URL and never gets
+`chrome.storage.local` — not in 20 seconds, not in 30. A page opened moments
+later has it on the first probe. Verified both ways: the launcher failed on a
+cold browser and succeeded immediately on a warm one, and a hand-probe of a
+fresh page on the same browser found `chrome.storage` present at once.
+
+So the page was broken, not slow, and the previous code polled a single target
+harder and harder — which could never work. The fix is to stop trusting the
+first page.
+
+**One failure was presenting as two.** With naming fatal and the abort placed
+*before* the Setup step, a naming failure also meant the Setup tab never
+opened — so "the second browser cannot reach Setup" was the same bug wearing a
+different hat. Setup now opens first, which also means the error's advice
+("set the browser name by hand") lands on the page where that is done.
+
+**Why naming stays fatal.** Two browsers answering to one name is the collision
+that presents as intermittent `tab_closed` and took a long time to diagnose the
+first time. A launcher that shrugs at it is worse than one that stops.

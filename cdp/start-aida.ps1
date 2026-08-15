@@ -270,21 +270,29 @@ $nameArgs += $(if ($Headless) { '--headless' } else { '--headed' })
 
 & node (Join-Path $Cdp 'set-instance.mjs') @nameArgs 2>&1 |
     ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray }
-if ($LASTEXITCODE -ne 0 -and $Instance) {
-    Write-Error "could not name this browser '$Instance' - it would attach under the default name and collide"
-    exit 1
-}
+$nameFailed = ($LASTEXITCODE -ne 0)
 
 # Land on Setup rather than a blank new tab. Chrome has to be started before
 # the extension exists, so the id is only knowable here - which is why this is
 # a separate step and not a `-Url` on the launch above. Never fatal: the
 # environment is already up, and a convenience tab is not worth failing it.
 #
+# Opened *before* the naming check aborts, and that ordering is the fix rather
+# than an accident: naming failed here once and the launcher exited at the
+# check below, so the setup page - the one place the name can be set by hand,
+# which is exactly what the error tells you to do - was never opened. One
+# failure presented as two.
+#
 # Skipped headless: there is no window to show it in, and the tab would sit
 # there as a target for the rest of the session for nobody to read.
 if (-not $Headless) {
     & node (Join-Path $Cdp 'open-options.mjs') $extId 2>&1 |
         ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray }
+}
+
+if ($nameFailed -and $Instance) {
+    Write-Error "could not name this browser '$Instance' - it would attach under the default name and collide. Set the Browser name on the Setup page that just opened, or re-run with -Instance once Chrome has settled."
+    exit 1
 }
 
 # -------------------------------------------------------------- 4. verify

@@ -386,8 +386,26 @@ function explain(event) {
     rate_limited: 'Rate limited by the provider — try again shortly.',
     refusal: event.message ?? 'The model declined this request.',
     connection_failed: 'Could not reach the provider.',
+    extension_stale: STALE_WORKER,
   };
   return map[event.code] ?? event.message ?? event.code ?? 'Something went wrong.';
+}
+
+/**
+ * The one failure whose fix is neither in the agent nor in this page.
+ *
+ * An extension page reloads its own code; the service worker keeps whatever it
+ * started with. So a button can be sending a message type this build defines
+ * to a worker that predates it, and the only cure is reloading the extension.
+ */
+const STALE_WORKER =
+  'The extension’s background worker is running an older build. '
+  + 'Reload AIDA in chrome://extensions, then try again.';
+
+/** Turn any {ok:false} reply into something worth reading. */
+function explainReply(res) {
+  if (res?.error === 'extension_stale') return STALE_WORKER;
+  return res?.detail ?? res?.error ?? 'failed';
 }
 
 /* ---------- composer ---------- */
@@ -794,7 +812,7 @@ function optionsRow(name, options) {
 
   const save = async (fields, label) => {
     const res = await send(MSG.SET_PROVIDER_OPTIONS, { name, ...fields });
-    note.textContent = res.ok ? label : `Could not save: ${res.error}`;
+    note.textContent = res.ok ? label : `Could not save: ${explainReply(res)}`;
     if (res.ok) loadProviders();
   };
 
@@ -984,7 +1002,7 @@ async function applyChatModel() {
   if (item && item.type !== 'local' && item.model !== model) {
     const res = await send(MSG.SET_PROVIDER_MODEL, { name: provider, model });
     if (!res.ok) {
-      notice(`Could not switch model: ${res.error}`);
+      notice(`Could not switch model: ${explainReply(res)}`);
       syncChatModelButtons();
       return;
     }
@@ -1057,7 +1075,7 @@ async function refreshSentBody() {
 
   const res = await send(MSG.CHAT_PREVIEW, { provider, system: instructions.trim() || undefined });
   if (!res.ok) {
-    pre.textContent = `Could not read what would be sent: ${res.error}`;
+    pre.textContent = `Could not read what would be sent: ${explainReply(res)}`;
     el('sentSize').textContent = '';
     el('sentTools').hidden = true;
     return;
@@ -1261,7 +1279,7 @@ function weightsRow(name, item) {
     state.textContent = 'Starting…';
     const res = await send(MSG.DOWNLOAD_MODEL, { name });
     if (!res.ok) {
-      state.textContent = `Could not start: ${res.error}`;
+      state.textContent = `Could not start: ${explainReply(res)}`;
       button.disabled = false;
       return;
     }

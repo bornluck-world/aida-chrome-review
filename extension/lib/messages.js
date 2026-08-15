@@ -48,11 +48,26 @@ export const MSG = {
  */
 export const PORT_CHAT = 'aida/chat';
 
-/** Send to the service worker and normalise the reply to {ok, data|error}. */
+/** Every type this build of the extension knows how to send. */
+const KNOWN_TYPES = new Set(Object.values(MSG));
+
+/**
+ * Send to the service worker and normalise the reply to {ok, data|error}.
+ *
+ * One error is translated rather than passed through. A worker that does not
+ * recognise a type *this build defines* is not a bug in the caller — it is an
+ * older service worker still running, because an extension page reloads its
+ * own code while the worker keeps whatever it started with. The panel then
+ * showed "Could not start: unknown_message_type" on a button that was
+ * perfectly correct, with nothing pointing at the actual fix.
+ */
 export async function send(type, payload = {}) {
   try {
     const reply = await chrome.runtime.sendMessage({ type, payload });
     if (!reply) return { ok: false, error: 'no_reply_from_worker' };
+    if (reply.error === 'unknown_message_type' && KNOWN_TYPES.has(type)) {
+      return { ok: false, error: 'extension_stale', detail: type };
+    }
     return reply;
   } catch (err) {
     return { ok: false, error: err?.message ?? 'send_failed' };

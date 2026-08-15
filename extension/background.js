@@ -119,7 +119,12 @@ const handlers = {
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const handler = handlers[message?.type];
   if (!handler) {
-    sendResponse({ ok: false, error: 'unknown_message_type' });
+    // Name the type. "unknown_message_type" alone leaves the panel showing an
+    // error with no way to tell a typo from a worker running an older build —
+    // which is the usual cause, because a reloaded extension page picks up new
+    // code while the service worker keeps the old one.
+    console.warn('[aida] unknown message type', message?.type);
+    sendResponse({ ok: false, error: 'unknown_message_type', detail: message?.type ?? null });
     return false;
   }
 

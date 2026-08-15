@@ -69,51 +69,82 @@ try {
 
   const extensionId = worker.url.slice('chrome-extension://'.length).split('/')[0];
 
-  // The options page is a convenient host: it is already part of the extension,
-  // so it has `chrome.storage` and can message the worker. It is never shown.
-  ({ targetId: pageTargetId } = await session.send('Target.createTarget', {
-    url: `chrome-extension://${extensionId}/options/index.html`,
-  }));
-  // Wait for the page to *be* an extension page, rather than sleeping and
-  // hoping. A freshly created target is about:blank for a moment, and
-  // evaluating then fails on `chrome.storage` being undefined — which reads
-  // like a permissions problem and is only a race.
-  //
-  // Re-attach on every attempt. Evaluating against the about:blank context
-  // pins the session to it, so a polling loop that reuses one session keeps
-  // asking the page that has already been navigated away from and never sees
-  // the extension APIs arrive. That failure looks exactly like the extension
-  // being broken.
-  const attachFresh = async () => {
-    const { sessionId } = await session.send('Target.attachToTarget', {
-      targetId: pageTargetId,
-      flatten: true,
+  /**
+   * Host the write on an options page, and be willing to throw one away.
+   *
+   * Measured on a cold-started Chrome: a page created in the same second as
+   * `Extensions.loadUnpacked` reports `document.readyState === "complete"` at
+   * the right URL and never gets `chrome.storage.local` — not within 30s, not
+   * ever. A page created a moment later gets it on the first probe. So the
+   * page is what is wrong, not the wait, and polling one harder was never
+   * going to fix it.
+   *
+   * Hence attempts: poll briefly, then discard the target and open another.
+   */
+  const budget = Number(argv[argv.indexOf('--timeout') + 1]) || 30_000;
+  const deadline = Date.now() + budget;
+  const PER_ATTEMPT = 6_000;
+
+  const openOptions = async () => {
+    const { targetId } = await session.send('Target.createTarget', {
+      url: `chrome-extension://${extensionId}/options/index.html`,
     });
-    return sessionId;
+    return targetId;
   };
 
-  const ready = Date.now() + 20_000;
-  let sessionId = null;
-  while (Date.now() < ready) {
-    await sleep(400);
-    const { targetInfos } = await session.send('Target.getTargets');
-    const page = targetInfos.find((t) => t.targetId === pageTargetId);
-    if (!page?.url.startsWith('chrome-extension://')) continue;
-
-    const candidate = await attachFresh();
+  const bound = async (targetId) => {
+    // Re-attach on every probe. Evaluating against the about:blank context
+    // pins the session to it, so a loop that reuses one session keeps asking
+    // the page that has already been navigated away from and never sees the
+    // extension APIs arrive. That failure looks exactly like a broken
+    // extension.
+    const { sessionId } = await session.send('Target.attachToTarget', {
+      targetId,
+      flatten: true,
+    });
     const probe = await session
       .send(
         'Runtime.evaluate',
         { expression: 'typeof chrome !== "undefined" && !!chrome.storage?.local', returnByValue: true },
-        candidate,
+        sessionId,
       )
       .catch(() => null);
-    if (probe?.result?.value === true) {
-      sessionId = candidate;
-      break;
+    return probe?.result?.value === true ? sessionId : null;
+  };
+
+  let sessionId = null;
+  let attempts = 0;
+  let lastUrl = null;
+
+  while (Date.now() < deadline && !sessionId) {
+    attempts += 1;
+    pageTargetId = await openOptions();
+    const until = Math.min(Date.now() + PER_ATTEMPT, deadline);
+
+    while (Date.now() < until) {
+      await sleep(400);
+      const { targetInfos } = await session.send('Target.getTargets');
+      const page = targetInfos.find((t) => t.targetId === pageTargetId);
+      if (!page) break; // vanished — open another
+      lastUrl = page.url;
+      if (!page.url.startsWith('chrome-extension://')) continue;
+      sessionId = await bound(pageTargetId);
+      if (sessionId) break;
+    }
+
+    if (!sessionId) {
+      await session.send('Target.closeTarget', { targetId: pageTargetId }).catch(() => {});
+      pageTargetId = null;
     }
   }
-  if (!sessionId) throw new Error('the options page never bound chrome.storage');
+
+  if (!sessionId) {
+    throw new Error(
+      `the options page never bound chrome.storage — ${attempts} attempt(s) over `
+      + `${Math.round(budget / 1000)}s, last URL ${lastUrl ?? 'unknown'}. `
+      + 'Check chrome://extensions for a pending "Keep/Remove" review prompt.',
+    );
+  }
 
   const { result, exceptionDetails } = await session.send(
     'Runtime.evaluate',
