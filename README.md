@@ -20,10 +20,12 @@ A local Node/Express **agent** holds the provider keys and (later) runs PowerShe
 | ✅ **Flow** | a chat site emits strict `aida_call` JSON → AIDA runs PowerShell → returns `aida_result`. Proven end to end on **ChatGPT, DeepSeek and Gemini** |
 | ⏳ **Delegation, orchestration** | Phases 5–6, blocked on the `codex` / `claude` CLIs |
 
-**257 tests, all passing.** Flow protocol and per-site call forms, rendered-code
+**344 tests, all passing.** Flow protocol and per-site call forms, rendered-code
 parsing, the result-delivery ladder, conversation-ID gating, the attachment
-path, focus restoration, UI wiring, policy, paused approvals, result buffering,
-and conversation-loss recovery.
+path, focus restoration, UI wiring, policy and its four ceilings, paused
+approvals, result buffering, conversation-loss recovery, skills and capability
+scoping, provider presets and key handling, and streamed tool-call
+accumulation.
 
 Flow is verified **live**, not only in tests. On ChatGPT a conversation emitted a
 call, AIDA ran it and injected the result back into the same chat; the same full

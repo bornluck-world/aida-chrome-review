@@ -71,6 +71,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D80](#d80) | A key can be typed into the panel, and one provider is rebuilt around it | 2026-08-15 |
 | [D81](#d81) | Colour for the panel, plain text for the model | 2026-08-15 |
 | [D82](#d82) | A hosted model gets its own shell ceiling, and never inherits auto | 2026-08-15 |
+| [D83](#d83) | A skill for a small model picks commands whose output is the answer | 2026-08-15 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -2563,3 +2564,43 @@ rather than in the route:
 origin=hosted decision=ask   mode=approve reason=approve_mode  command=Get-Date
 origin=local  decision=allow mode=auto    reason=auto_mode     command=Get-Date
 ```
+
+## D83
+### A skill for a small model picks commands whose output *is* the answer
+
+**Chosen:** `machine-facts` pairs each question with its command in a table,
+and every command is one a 230M model can copy verbatim — no pipes, no
+parentheses, no arithmetic.
+
+**Measured, in three rounds, because each fix exposed the next failure.**
+
+*Before.* Asked for free disk space and then for RAM, LFM2.5 ran `Get-Date`
+both times — the first example in the skill — and reported the elapsed answer
+under the question's noun: "4 GB", "785.81 GB of RAM". Wrong command, invented
+number.
+
+*After the question→command table.* It reached the right command family for
+RAM, which is the fix working. But it wrote
+`Get-CimInstance Win32_ComputerSystem.TotalPhysicalMemory / 1GB`, dropping the
+parentheses, ran four commands including a literal `Get-Command X` copied out
+of the table, and answered "1 GB".
+
+*After simplifying to copyable commands.* One command, correct, copied exactly:
+`Get-CimInstance Win32_ComputerSystem`. It then read `TotalPhysicalMemory` as
+bytes and answered "338,676,817,792 GB" — it can fetch, and cannot convert.
+
+*After switching to `systeminfo`.* The command prints
+`Total Physical Memory: 32,299 MB` in units a person uses, so no conversion is
+needed. It ran exactly that and answered **15,595 MB** — the *Available*
+Physical Memory line, two rows below the right one.
+
+**Where that leaves it.** Command selection, syntax and units are fixed; the
+remaining error is reading the wrong line out of correct output, and that is
+the model rather than the skill. The same skill on Agnes answers **31.54 GB**,
+which is right. Recorded rather than tuned further: this is what a 230M model
+is, and the honest use of it is tool *invocation*, not summarising a fifty-line
+report.
+
+**The general rule, worth keeping:** for a small model, prefer a command whose
+raw output already contains the answer in human units over a cleverer one that
+computes it. Every step you leave to the model is a step it can get wrong.
