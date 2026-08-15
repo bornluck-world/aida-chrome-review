@@ -56,11 +56,13 @@
     "openrouter": {
       "type": "openai-compat",
       "catalog": "openrouter",
-      "model": "openai/gpt-5.6-luna-pro"
+      "model": "openai/gpt-5.6-luna-pro",
+      "effort": "max"
     },
     "agnes": {
       "type": "openai-compat",
-      "catalog": "agnes"
+      "catalog": "agnes",
+      "enableThinking": true
     }
   }
 }

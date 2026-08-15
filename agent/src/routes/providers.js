@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { downloadModel, modelStatus } from '../providers/model-store.js';
-import { persistProviderDevice, persistProviderModel } from '../config.js';
+import { persistProviderDevice, persistProviderModel, persistProviderFields } from '../config.js';
 import { log } from '../logger.js';
 
 /**
@@ -201,6 +201,66 @@ export function providerRoutes(ctx) {
     }
     log.info('provider_model_chosen', { provider: provider.name, model: result.model, persisted });
     res.json({ ...result, persisted });
+  });
+
+  /**
+   * Per-model options: reasoning effort, and whether thinking is on.
+   *
+   * Both are vendor-shaped and model-specific, so both are validated against
+   * what the selected model publishes rather than against a house list. They
+   * take effect on the next message — nothing is resident to reload — and are
+   * persisted so they survive a restart.
+   */
+  router.post('/providers/:name/options', (req, res) => {
+    let provider;
+    try {
+      provider = ctx.providers.resolve(req.params.name);
+    } catch (err) {
+      return res.status(404).json({ error: err.code, detail: err.message });
+    }
+
+    const available = provider.options;
+    if (!available) {
+      return res.status(400).json({ error: 'no_options', detail: `${provider.name} has no options to set.` });
+    }
+
+    const fields = {};
+    if (req.body?.effort !== undefined) {
+      const { effort } = req.body;
+      if (!available.efforts?.includes(effort)) {
+        return res.status(400).json({
+          error: 'effort_not_offered',
+          detail: `${provider.model} offers ${available.efforts?.join(', ') || 'no effort levels'}.`,
+        });
+      }
+      fields.effort = effort;
+    }
+    if (req.body?.enableThinking !== undefined) {
+      if (!available.thinkingToggle) {
+        return res.status(400).json({
+          error: 'thinking_not_toggleable',
+          detail: `${provider.model} has no thinking switch.`,
+        });
+      }
+      fields.enableThinking = Boolean(req.body.enableThinking);
+    }
+    if (Object.keys(fields).length === 0) {
+      return res.status(400).json({ error: 'nothing_to_set', detail: 'send effort or enableThinking' });
+    }
+
+    // Effective now, not at the next start: the adapter holds these in the
+    // config object it closed over.
+    provider.setOptions(fields);
+
+    let persisted = true;
+    try {
+      persistProviderFields({ provider: provider.name, fields, catalog: provider.name });
+    } catch (err) {
+      persisted = false;
+      log.warn('provider_options_not_persisted', { provider: provider.name, message: err?.message });
+    }
+    log.info('provider_options_set', { provider: provider.name, ...fields, persisted });
+    res.json({ name: provider.name, ...provider.options, persisted });
   });
 
   /**

@@ -159,6 +159,14 @@ export async function setProviderModel({ name, model }) {
   });
 }
 
+/** Reasoning effort and the thinking switch, validated against the model. */
+export async function setProviderOptions({ name, options }) {
+  return request(`/providers/${encodeURIComponent(name)}/options`, {
+    method: 'POST',
+    body: options,
+  });
+}
+
 /** What a turn would send to this provider, composed by the agent. */
 export async function previewChat({ provider, system }) {
   return request('/chat/preview', { method: 'POST', body: { provider, system } });

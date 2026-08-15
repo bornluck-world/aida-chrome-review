@@ -176,3 +176,81 @@ test('tool support is read per model, and follows a switch', () => {
   assert.equal(p.supportsTools, false, 'a getter, not a value snapshotted at build time');
   assert.equal(p.contextTokens, 8_000);
 });
+
+test('per-model knobs reach the wire in the vendor shape', async () => {
+  // `reasoning: { effort }` is OpenRouter's, `chat_template_kwargs` is Agnes's.
+  // Neither is a house convention, so neither is invented for a model that
+  // does not declare it.
+  await withFetch([() => sse([delta({ content: 'hi' }), delta({}, 'stop')])], async (sent) => {
+    const p = createOpenAICompatProvider({
+      name: 'test',
+      apiKey: 'k',
+      config: {
+        baseUrl: 'https://example.test/v1',
+        model: 'thinky',
+        effort: 'low',
+        enableThinking: true,
+        models: [{ id: 'thinky', efforts: ['low', 'high'], defaultEffort: 'high', thinkingToggle: true }],
+      },
+    });
+    await drain(p.stream({ messages: [{ role: 'user', content: 'hello' }] }));
+    assert.deepEqual(sent[0].reasoning, { effort: 'low' });
+    assert.deepEqual(sent[0].chat_template_kwargs, { enable_thinking: true });
+  });
+});
+
+test('an effort the selected model does not offer is never sent', async () => {
+  // Switching model can strand a setting: six rungs on one, three on another.
+  // The stale value is dropped rather than posted to a vendor that rejects it.
+  await withFetch([() => sse([delta({ content: 'hi' }), delta({}, 'stop')])], async (sent) => {
+    const p = createOpenAICompatProvider({
+      name: 'test',
+      apiKey: 'k',
+      config: {
+        baseUrl: 'https://example.test/v1',
+        model: 'narrow',
+        effort: 'xhigh',
+        models: [{ id: 'narrow', efforts: ['low', 'medium', 'high'], defaultEffort: 'high' }],
+      },
+    });
+    await drain(p.stream({ messages: [{ role: 'user', content: 'hello' }] }));
+    assert.equal(sent[0].reasoning, undefined);
+  });
+});
+
+test('a model with no knobs gets neither field', async () => {
+  await withFetch([() => sse([delta({ content: 'hi' }), delta({}, 'stop')])], async (sent) => {
+    const p = provider([{ id: 'm' }]);
+    await drain(p.stream({ messages: [{ role: 'user', content: 'hello' }] }));
+    assert.equal(sent[0].reasoning, undefined);
+    assert.equal(sent[0].chat_template_kwargs, undefined);
+  });
+});
+
+test("a model's own output cap beats the flat default", async () => {
+  await withFetch([() => sse([delta({ content: 'hi' }), delta({}, 'stop')])], async (sent) => {
+    const p = provider([{ id: 'm', maxOutputTokens: 65_500 }]);
+    await drain(p.stream({ messages: [{ role: 'user', content: 'hello' }] }));
+    assert.equal(sent[0].max_tokens, 65_500, 'not the 4,096 that silently truncated it');
+  });
+});
+
+test('options follow the selected model', () => {
+  const p = createOpenAICompatProvider({
+    name: 'test',
+    apiKey: 'k',
+    config: {
+      baseUrl: 'https://example.test/v1',
+      model: 'wide',
+      models: [
+        { id: 'wide', efforts: ['none', 'max'], defaultEffort: 'max' },
+        { id: 'narrow', efforts: ['low', 'high'], defaultEffort: 'high' },
+      ],
+    },
+  });
+  assert.deepEqual(p.options.efforts, ['none', 'max']);
+  assert.equal(p.options.effort, 'max', 'the model default until one is chosen');
+  p.setModel('narrow');
+  assert.deepEqual(p.options.efforts, ['low', 'high']);
+  assert.equal(p.options.effort, 'high');
+});

@@ -529,8 +529,29 @@ function flowInstance() {
 function renderProviderLabel() {
   // The wordmark is the only place the choice is shown now that Chat has no
   // picker of its own — it is visible from every tab, which the picker was not.
+  //
+  // It names the *model*, not the provider. "openrouter" said nothing about
+  // which of four models was about to answer, and the provider is the least
+  // interesting half of the answer once more than one model sits behind it.
   const name = selectedProvider ?? defaultProvider ?? 'No provider';
-  el('model').textContent = name;
+  el('model').textContent = displayModelName(name) ?? name;
+}
+
+/**
+ * A model's human name: "GPT-5.6 Luna Pro" rather than
+ * "openai/gpt-5.6-luna-pro", and "LFM2.5-230M" rather than "lfm2.5-230m".
+ *
+ * Null until the provider list has been read, in which case the caller falls
+ * back to the provider id — a name that is at least true, rather than blank.
+ * Not called `modelLabel`: `turn()` already binds that to the element showing
+ * which model wrote a reply, and one of the two would have shadowed the other.
+ */
+function displayModelName(providerName) {
+  const item = providerCache.find((p) => p.name === providerName);
+  if (!item || item.ok === false) return null;
+  if (item.type === 'local') return item.model ?? null;
+  const entry = item.models?.find((m) => (m.id ?? m) === item.model);
+  return entry?.label ?? item.model ?? null;
 }
 
 function updateAttachmentUI() {
@@ -650,6 +671,9 @@ function providerRow(listEl, item) {
       row.append(text);
       block.append(row);
       if (typeof entry === 'object') block.append(apiMetaRow(entry));
+      // Only on the model actually in use: the options belong to the provider,
+      // and drawing them on all three rows would imply three separate settings.
+      if (id === item.model && item.options) block.append(optionsRow(name, item.options));
       listEl.append(block);
     }
     return;
@@ -686,6 +710,7 @@ function providerRow(listEl, item) {
   if (item.ok !== false && item.type !== 'local') {
     const chosen = item.models?.find((m) => (m.id ?? m) === item.model);
     if (chosen && typeof chosen === 'object') block.append(apiMetaRow(chosen));
+    if (item.options) block.append(optionsRow(name, item.options));
   }
 
   // What the model is, before you commit to downloading several hundred
@@ -715,7 +740,10 @@ function apiMetaRow(model) {
   if (model.maxOutputTokens) facts.push(`${compact(model.maxOutputTokens)} out`);
   if (model.rpm) facts.push(`${model.rpm} rpm`);
   if (model.pricePerM) {
-    facts.push(`$${model.pricePerM.in}/$${model.pricePerM.out} per M`);
+    const { in: input, out } = model.pricePerM;
+    // "$0 / 1M tokens" rather than "$0/$0 per M": free is one fact, not two
+    // halves of a rate, and reads as a mistake written the other way.
+    facts.push(input === 0 && out === 0 ? '$0 / 1M tokens' : `$${input}/$${out} per M`);
   }
   if (facts.length) {
     const line = document.createElement('span');
@@ -748,6 +776,59 @@ function apiMetaRow(model) {
     row.append(none);
   }
 
+  return row;
+}
+
+/**
+ * The controls a hosted model publishes: reasoning effort, and thinking.
+ *
+ * Both are drawn from what the model declares rather than from a house list —
+ * Luna offers six effort rungs and Gemini three, so a shared dropdown would
+ * offer settings one of them rejects. A model declaring neither gets no row.
+ */
+function optionsRow(name, options) {
+  const row = document.createElement('div');
+  row.className = 'weights-row';
+  const note = document.createElement('span');
+  note.className = 'weights-state';
+
+  const save = async (fields, label) => {
+    const res = await send(MSG.SET_PROVIDER_OPTIONS, { name, ...fields });
+    note.textContent = res.ok ? label : `Could not save: ${res.error}`;
+    if (res.ok) loadProviders();
+  };
+
+  if (options.efforts?.length) {
+    const wrap = document.createElement('label');
+    wrap.className = 'option-label';
+    wrap.textContent = 'effort';
+    const select = document.createElement('select');
+    select.className = 'device-select';
+    select.setAttribute('aria-label', `Reasoning effort for ${name}`);
+    for (const level of options.efforts) {
+      const option = new Option(level, level);
+      option.selected = level === options.effort;
+      select.append(option);
+    }
+    select.addEventListener('change', () => save({ effort: select.value }, 'saved'));
+    wrap.append(select);
+    row.append(wrap);
+  }
+
+  if (options.thinkingToggle) {
+    const wrap = document.createElement('label');
+    wrap.className = 'option-label';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    // Null means the vendor's own default rather than a choice made here, and
+    // an unchecked box is the honest rendering of "not turned on".
+    box.checked = options.enableThinking === true;
+    box.addEventListener('change', () => save({ enableThinking: box.checked }, 'saved'));
+    wrap.append(box, document.createTextNode('thinking'));
+    row.append(wrap);
+  }
+
+  row.append(note);
   return row;
 }
 
@@ -787,6 +868,9 @@ async function loadProviders() {
   const configured = res.data.providers;
   defaultProvider = configured.find((p) => p.isDefault)?.name ?? defaultProvider;
   providerCache = configured;
+  // The wordmark was painted before this list existed, so it is showing a
+  // provider id. Now that the labels are known, say the model's real name.
+  renderProviderLabel();
 
   for (const list of lists) {
     list.el.innerHTML = '';

@@ -25,6 +25,8 @@ export const MSG = {
   SET_PROVIDER_MODEL: 'aida/setProviderModel',
   // Everything a turn would send, before one is sent.
   CHAT_PREVIEW: 'aida/chatPreview',
+  // Reasoning effort and the thinking switch, both per model.
+  SET_PROVIDER_OPTIONS: 'aida/setProviderOptions',
   EXEC_DECISION: 'aida/execDecision',
   EXEC_KILL: 'aida/execKill',
   PAGE_CONTEXT: 'aida/pageContext',

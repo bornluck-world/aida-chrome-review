@@ -65,6 +65,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D74](#d74) | The browser skill needed no new plumbing — PowerShell already reaches CDP | 2026-08-15 |
 | [D75](#d75) | Each model opens its own window, measured against its own cache | 2026-08-15 |
 | [D76](#d76) | The prompt is shown whole, and the agent composes the preview | 2026-08-15 |
+| [D77](#d77) | The wordmark names the model, and each model brings its own knobs | 2026-08-15 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -2371,3 +2372,44 @@ Alongside it, the context line now shows the selected model's limit *before* the
 first turn. It previously came only from a `done` event, so switching model left
 the previous model's limit on screen: 32,768 showing while a 1,050,000-token
 model was selected.
+
+## D77
+### The wordmark names the model, and each model brings its own knobs
+
+**Chosen:** the header says **GPT-5.6 Luna Pro**, not `openrouter`. Reasoning
+effort and Agnes's thinking switch are per-model controls, drawn from what the
+model declares. `cdp.mjs` takes `--port`, because there are two browsers.
+
+**Why the model and not the provider.** Once a provider serves four models, its
+name is the least interesting half of the answer to "what is about to reply".
+The label comes from the catalogue entry, so the id stays the wire name and the
+display name is a separate field — `openai/gpt-5.6-luna-pro` is what goes over
+HTTP and is no use in a 345px header.
+
+**Why the knobs are per model rather than per provider.** Luna offers six
+effort rungs (`none` through `max`, defaulting to `max`) and Gemini three
+(defaulting to `high`). One shared dropdown would offer settings that one of
+them rejects. Both are sent in the **vendor's** shape — `reasoning: { effort }`
+for OpenRouter, `chat_template_kwargs.enable_thinking` for Agnes — rather than
+normalised into a house field, because there is no third party here to
+normalise for.
+
+**A stale effort is dropped, not sent.** Switching from Luna to Gemini leaves
+`xhigh` selected, which Gemini does not offer; `knobs()` checks the value
+against the selected model's list and omits the field rather than posting
+something the vendor rejects. The route validates the same way, so the panel
+cannot ask for a rung a model never published.
+
+**Free is a price, not an absence.** Agnes shows `$0 / 1M tokens`. Rendered as
+`$0/$0 per M` it reads like a bug; omitted, it is indistinguishable from a
+vendor that publishes nothing — which is what Agnes looked like before its
+documented limits arrived.
+
+`maxOutputTokens` is now enforced rather than only displayed: Agnes publishes a
+65,500-token cap and the adapter had been sending a flat `max_tokens: 4096`,
+silently truncating at a sixteenth of what was available.
+
+**Two browsers, one client.** `cdp.mjs` defaulted to 19222 with no way to reach
+19223 short of setting an environment variable around the command — awkward for
+a model composing a single PowerShell line. `--port` may appear anywhere in the
+arguments, and an unreachable port now says which one it tried.

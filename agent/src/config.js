@@ -247,10 +247,21 @@ export function persistSiteInstance({ site, instance, configFile = configPath() 
  * make again every morning.
  */
 export function persistProviderModel({ provider, model, catalog, configFile = configPath() }) {
+  return persistProviderFields({ provider, fields: { model }, catalog, configFile });
+}
+
+/**
+ * Write settings onto one provider's config entry, leaving the rest alone.
+ *
+ * Shared by the model, effort and thinking controls, because each of them is
+ * the same operation: merge a field into one entry and keep every other entry
+ * exactly as it was.
+ */
+export function persistProviderFields({ provider, fields, catalog, configFile = configPath() }) {
   const current = readJson(configFile) ?? {};
   const providers = { ...(current.providers ?? {}) };
   const existing = providers[provider] ?? { type: 'openai-compat', ...(catalog ? { catalog } : {}) };
-  providers[provider] = { ...existing, model };
+  providers[provider] = { ...existing, ...fields };
   writeFileSync(configFile, `${JSON.stringify({ ...current, providers }, null, 2)}\n`, 'utf8');
   return providers[provider];
 }

@@ -42,27 +42,42 @@ export const API_CATALOG = {
     models: [
       {
         id: 'openai/gpt-5.6-luna',
+        // What a person calls it. The id is the wire name; this is the one
+        // shown beside the wordmark, where "openrouter" said nothing about
+        // which model was about to answer.
+        label: 'GPT-5.6 Luna',
         vendor: 'openai',
         contextTokens: 1_050_000,
         // `supported_parameters` from OpenRouter's own /models listing.
         tools: true,
+        // Reasoning budget, passed as `reasoning: { effort }`. The ladder and
+        // its default are the model's, not a house convention -- Gemini offers
+        // three rungs and Luna six, so the control has to be per model.
+        efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+        defaultEffort: 'max',
         pricePerM: { in: 0.1, out: 0.6 },
         pricedAt: '2026-08-15',
       },
       {
         id: 'openai/gpt-5.6-luna-pro',
+        label: 'GPT-5.6 Luna Pro',
         vendor: 'openai',
         contextTokens: 1_050_000,
         // `supported_parameters` from OpenRouter's own /models listing.
         tools: true,
+        efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+        defaultEffort: 'max',
         pricePerM: { in: 0.1, out: 0.6 },
         pricedAt: '2026-08-15',
       },
       {
         id: 'google/gemini-3.7-flash',
+        label: 'Gemini 3.7 Flash',
         vendor: 'google',
         contextTokens: 1_048_576,
         tools: true,
+        efforts: ['low', 'medium', 'high'],
+        defaultEffort: 'high',
         pricePerM: { in: 0.375, out: 1.875 },
         pricedAt: '2026-08-15',
       },
@@ -95,11 +110,21 @@ export const API_CATALOG = {
     models: [
       {
         id: 'agnes-2.5-flash',
+        label: 'Agnes 2.5 Flash',
         vendor: 'agnes-ai',
         tools: true,
         contextTokens: 512_000,
         maxOutputTokens: 65_500,
         rpm: 20,
+        // Free at the time of writing, and shown as a price rather than as an
+        // absence -- "no price published" and "costs nothing" are different
+        // facts and the row should not blur them.
+        pricePerM: { in: 0, out: 0 },
+        // Thinking is opt-in on this vendor, through a template argument
+        // rather than a standard field: `chat_template_kwargs.enable_thinking`.
+        // It already returns `reasoning_content` without being asked, so the
+        // toggle governs how much of it there is, not whether it is shown.
+        thinkingToggle: true,
         documented: true,
         strengths: ['thinks first'],
       },

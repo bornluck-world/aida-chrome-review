@@ -163,6 +163,54 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     }
   }
 
+  /** What the panel needs to draw the per-model controls. */
+  function optionsView() {
+    const current = entry();
+    return {
+      efforts: current?.efforts ?? null,
+      effort: config.effort ?? current?.defaultEffort ?? null,
+      thinkingToggle: Boolean(current?.thinkingToggle),
+      enableThinking: config.enableThinking ?? null,
+    };
+  }
+
+  /**
+   * Set an option for now and for the rest of this process.
+   *
+   * Validated by the route against `options`, not here — same split as
+   * `setModel`, where the shortlist is the contract and the adapter enforces
+   * it. This one only has to make the change effective.
+   */
+  function setOptions(fields = {}) {
+    if (fields.effort !== undefined) config.effort = fields.effort;
+    if (fields.enableThinking !== undefined) config.enableThinking = fields.enableThinking;
+    return optionsView();
+  }
+
+  /**
+   * The per-model knobs, resolved for whichever model is selected.
+   *
+   * Both are the vendor's own shape rather than a house one:
+   * `reasoning: { effort }` is how OpenRouter carries a reasoning budget, and
+   * `chat_template_kwargs.enable_thinking` is Agnes's template argument. A
+   * model that declares neither gets neither field on the wire.
+   */
+  function knobs() {
+    const current = entry();
+    const body = {};
+
+    const chosen = config.effort ?? current?.defaultEffort ?? null;
+    // Only an effort the model actually offers. A stale setting left over from
+    // another model — six rungs on Luna, three on Gemini — would otherwise be
+    // sent to a vendor that rejects it.
+    if (chosen && current?.efforts?.includes(chosen)) body.reasoning = { effort: chosen };
+
+    if (current?.thinkingToggle && config.enableThinking !== undefined) {
+      body.chat_template_kwargs = { enable_thinking: Boolean(config.enableThinking) };
+    }
+    return body;
+  }
+
   /**
    * `executeTool` rather than yielding `tool_use` for the route to loop on.
    *
@@ -184,8 +232,11 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
         {
           model,
           stream: true,
-          max_tokens: maxTokens ?? config.maxTokens ?? 4096,
+          // A model's own cap when it publishes one, rather than a flat 4,096
+          // that silently truncates a vendor offering sixteen times that.
+          max_tokens: maxTokens ?? config.maxTokens ?? entry()?.maxOutputTokens ?? 4096,
           messages: conversation,
+          ...knobs(),
           ...(useTools ? { tools: asFunctions(tools) } : {}),
         },
         signal,
@@ -275,6 +326,10 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     get contextTokens() {
       return entry()?.contextTokens ?? config.contextTokens ?? null;
     },
+    get options() {
+      return optionsView();
+    },
+    setOptions,
     setModel,
     stream,
     test,

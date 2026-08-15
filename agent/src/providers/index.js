@@ -85,6 +85,8 @@ export function createRegistry(config) {
           // The shortlist a hosted provider offers, so the panel can present a
           // choice instead of a fixed name. Absent for anything with one model.
           ...(p.models?.length ? { models: p.models } : {}),
+          // Per-model controls the panel draws: reasoning effort, thinking.
+          ...(p.options ? { options: p.options } : {}),
           // What the model is and what it claims to be for: context window,
           // publication date, strength tags. Populated from the catalog for a
           // known local model, and from `meta` on the config entry for

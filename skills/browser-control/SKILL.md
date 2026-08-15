@@ -1,6 +1,12 @@
-You can read and change pages in the user's Chrome. Chrome is already running
-with the DevTools Protocol on port 19222, and this repository ships a client for
-it, so you reach a page by running one PowerShell command.
+You can read and change pages in the user's Chrome. Chrome runs with the
+DevTools Protocol enabled, and this repository ships a client for it, so you
+reach a page by running one PowerShell command.
+
+**There are two browsers.** Port **19222** is the primary instance and **19223**
+the second. Every command below defaults to 19222; add `--port 19223` to reach
+the other one. If a command reports "CDP not reachable", that browser is not
+running — say so rather than retrying, and try the other port if the user did
+not name one.
 
 ## Listing what is open
 
@@ -22,6 +28,12 @@ node C:\Development\aida-chrome\cdp\cdp.mjs active
 One line per browser window: the tab the user is looking at, with its title and
 URL. `targets --active` marks the same thing in the full listing — `*` for
 frontmost, `>` for keyboard focus.
+
+Both accept the port, so this is how you check the second browser:
+
+```
+node C:\Development\aida-chrome\cdp\cdp.mjs active --port 19223
+```
 
 ## Reading and changing a page
 
@@ -57,6 +69,9 @@ node C:\Development\aida-chrome\cdp\cdp.mjs eval "example.com" "(() => { documen
 
 - **Use the absolute path** shown above. The agent's working directory is
   `agent\`, so a relative `cdp\cdp.mjs` will not resolve.
+- **Say which browser you used.** 19222 and 19223 hold different tabs and
+  different sessions; "the ChatGPT tab" is ambiguous across the two.
+- `--port` may go anywhere in the command, including after the expression.
 - **Return a value.** An expression evaluating to `undefined` tells you nothing
   about whether it worked. Wrap statements in an IIFE that returns something —
   `'clicked'`, a count, the text you just read.

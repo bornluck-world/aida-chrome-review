@@ -10,12 +10,36 @@
  *   node cdp/cdp.mjs eval <url-substring> "<expression>"
  */
 
-const PORT = process.env.CHROME_PORT ?? 19222;
-const BASE = `http://127.0.0.1:${PORT}`;
+/**
+ * Which browser to talk to.
+ *
+ * Mutable, because there is more than one: 19222 is the primary instance and
+ * 19223 the second, and a caller has to be able to say which without setting
+ * an environment variable around the command. `CHROME_PORT` still works and
+ * still wins as the ambient default; `--port` overrides it per invocation.
+ */
+let port = Number(process.env.CHROME_PORT ?? 19222);
+
+export function setPort(next) {
+  const parsed = Number(next);
+  if (!Number.isInteger(parsed) || parsed <= 0) throw new Error(`bad port: ${next}`);
+  port = parsed;
+}
+
+export function currentPort() {
+  return port;
+}
+
+const base = () => `http://127.0.0.1:${port}`;
 
 export async function browserSocketUrl() {
-  const res = await fetch(`${BASE}/json/version`);
-  if (!res.ok) throw new Error(`CDP not reachable on ${BASE}`);
+  let res;
+  try {
+    res = await fetch(`${base()}/json/version`);
+  } catch {
+    throw new Error(`CDP not reachable on ${base()} — is that browser running?`);
+  }
+  if (!res.ok) throw new Error(`CDP not reachable on ${base()}`);
   return (await res.json()).webSocketDebuggerUrl;
 }
 
@@ -204,7 +228,15 @@ export async function evaluateIn(match, expression) {
 /* ---------- CLI ---------- */
 
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('cdp.mjs')) {
-  const [command, ...rest] = process.argv.slice(2);
+  const argv = process.argv.slice(2);
+  // Pulled out wherever it appears, so `--port` can follow the expression
+  // without being mistaken for part of it.
+  const at = argv.findIndex((a) => a === '--port');
+  if (at !== -1) {
+    setPort(argv[at + 1]);
+    argv.splice(at, 2);
+  }
+  const [command, ...rest] = argv;
 
   if (command === 'targets') {
     const targets = await allTargets();
