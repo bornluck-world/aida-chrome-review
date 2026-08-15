@@ -51,6 +51,12 @@ npm install
 npm start
 ```
 
+`npm start` supervises the agent rather than being it. A local model can abort
+the whole process from inside llama.cpp — no exception, no log line — and the
+supervisor brings it back in about a second, holding no model; press **Load**
+in Models to reload one. `npm run start:direct` runs the agent unsupervised
+when you want a crash to stay dead for debugging.
+
 The agent binds `127.0.0.1:8787` and prints a pairing code:
 
 ```

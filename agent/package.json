@@ -2,17 +2,18 @@
   "name": "@aida/agent",
   "version": "0.0.1",
   "private": true,
-  "description": "AIDA local agent — holds provider keys, runs PowerShell, serves the extension",
+  "description": "AIDA local agent \u2014 holds provider keys, runs PowerShell, serves the extension",
   "type": "module",
   "main": "src/index.js",
   "engines": {
     "node": ">=20"
   },
   "scripts": {
-    "start": "node src/index.js",
+    "start": "node src/supervisor.js",
     "dev": "node --watch src/index.js",
     "test": "node --test --test-timeout=15000 \"test/**/*.test.js\"",
-    "mcp": "node src/mcp/stdio.js"
+    "mcp": "node src/mcp/stdio.js",
+    "start:direct": "node src/index.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.115.0",

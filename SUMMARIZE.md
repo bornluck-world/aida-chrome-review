@@ -76,6 +76,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D85](#d85) | Flow and Relay serve skills as instructions only | 2026-08-15 |
 | [D86](#d86) | Qwen3.5 does call tools; MiniCPM5 does not, and now for a reason | 2026-08-15 |
 | [D87](#d87) | Effort is per model; a compacted conversation lives in the prompt, not in a faked turn | 2026-08-15 |
+| [D88](#d88) | A native crash cannot be caught, so the agent is supervised | 2026-08-15 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -2786,3 +2787,39 @@ idea these existed.
 A note in the transcript records the compaction. It renders as a centred rule
 rather than a bubble, because "Compacted 6 messages" is AIDA's bookkeeping and
 labelling it "AIDA" would read as the model having said it.
+
+## D88
+### A native crash cannot be caught, so the agent is supervised
+
+**Chosen:** `npm start` runs `src/supervisor.js`, which spawns `src/index.js`
+and restarts it if it exits unexpectedly. `npm run start:direct` is the old
+behaviour, for debugging.
+
+**Why not a try/catch.** There are two failures wearing the same name. A
+**JavaScript** error out of llama.cpp — `ErrorDeviceLost` surfacing as "Eval
+has failed" — is already handled where it happens: the generation path
+disposes the model and returns a provider error, and the agent keeps serving.
+The other is llama.cpp **aborting the process**. Nothing in JS runs after that:
+no exception, no `uncaughtException`, no `finally`. Twice in one session, both
+with a local model resident on Vulkan, both silent — the port simply stopped
+listening. The only thing that survives a process dying is another process.
+
+**What it actually promises.** Not "the agent never dies" — it does. It is back
+in about a second, holding no model, and **Load in the Models tab brings the
+model back**. Verified by killing the listener: pid 29160 died, pid 29956
+answered `/health` on its own, `lfm2.5-230m` reported `idle` with weights on
+disk, and Load returned it to `ready`.
+
+**Three rules on when not to restart**, each avoiding a specific bad outcome: a
+clean exit is the user stopping the agent, so restarting would make Ctrl+C look
+broken; `SIGINT`/`SIGTERM` are the same thing arriving as a signal; and five
+crashes in a minute means the agent cannot start at all — a taken port, a bad
+config — where restarting forever buries the reason and pegs a core.
+
+**The bug in the first version is worth keeping**, because it produced a log
+that lied. The restart timer was `.unref()`'d. Once the child exits nothing
+else holds the supervisor's event loop open — signal handlers do not count — so
+Node exited before the timer fired. The log read
+`agent exited with code 4294967295 — restarting (1/5 within a minute)` and the
+agent stayed down. A message about what is *about* to happen is not evidence
+that it did.
