@@ -352,13 +352,18 @@ export function providerRoutes(ctx) {
     const fields = {};
     if (req.body?.effort !== undefined) {
       const { effort } = req.body;
-      if (!available.efforts?.includes(effort)) {
+      // Which model this is for. Defaults to the one in use, so an older
+      // caller that sends only `effort` still means what it used to.
+      const target = req.body.model ?? provider.model;
+      const offered = available.byModel?.[target]?.efforts ?? available.efforts;
+      if (!offered?.includes(effort)) {
         return res.status(400).json({
           error: 'effort_not_offered',
-          detail: `${provider.model} offers ${available.efforts?.join(', ') || 'no effort levels'}.`,
+          detail: `${target} offers ${offered?.join(', ') || 'no effort levels'}.`,
         });
       }
       fields.effort = effort;
+      fields.model = target;
     }
     if (req.body?.enableThinking !== undefined) {
       if (!available.thinkingToggle) {
@@ -379,7 +384,14 @@ export function providerRoutes(ctx) {
 
     let persisted = true;
     try {
-      persistProviderFields({ provider: provider.name, fields, catalog: provider.name });
+      // Persist the whole per-model map rather than the single field, or a
+      // second model's effort would overwrite the first on the next save.
+      const { model: _target, effort: _effort, ...rest } = fields;
+      persistProviderFields({
+        provider: provider.name,
+        fields: { ...rest, ...(fields.effort !== undefined ? { efforts: provider.options.byModel && Object.fromEntries(Object.entries(provider.options.byModel).map(([id, o]) => [id, o.effort]).filter(([, v]) => v)) } : {}) },
+        catalog: provider.name,
+      });
     } catch (err) {
       persisted = false;
       log.warn('provider_options_not_persisted', { provider: provider.name, message: err?.message });

@@ -122,6 +122,58 @@ export function chatRoutes(ctx) {
     });
   });
 
+  /**
+   * Summarise a conversation so it can be dropped.
+   *
+   * The summary goes back to the caller rather than being applied here: the
+   * agent holds no conversation state — the panel owns the history and sends
+   * it whole on every turn — so compaction is the panel replacing what it
+   * keeps, and this is the one step it cannot do itself.
+   */
+  router.post('/chat/compact', async (req, res) => {
+    const invalid = validateBody(req.body);
+    if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });
+
+    let provider;
+    try {
+      provider = ctx.providers.resolve(req.body.provider);
+    } catch (err) {
+      return res.status(400).json({ error: err.code, detail: err.message });
+    }
+
+    const transcript = req.body.messages
+      .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
+      .join('\n\n');
+
+    let summary = '';
+    try {
+      for await (const event of provider.stream({
+        messages: [{ role: 'user', content: transcript }],
+        system:
+          'Summarise the conversation below so it can replace the full transcript. '
+          + 'Keep decisions, facts established, file paths, names and numbers exactly. '
+          + 'Drop pleasantries and repetition. Write it as notes, not prose, and do not '
+          + 'add anything that is not in the transcript.',
+        // No tools: this is a summarisation turn and a model reaching for the
+        // shell here would be acting on a conversation rather than describing
+        // it.
+        tools: [],
+        maxTokens: 1_024,
+      })) {
+        if (event.type === 'text') summary += event.text;
+      }
+    } catch (err) {
+      log.warn('compact_failed', { provider: provider.name, code: err?.code, message: err?.message });
+      return res.status(502).json({ error: err?.code ?? 'compact_failed', detail: err?.message });
+    }
+
+    summary = summary.trim();
+    if (!summary) return res.status(502).json({ error: 'empty_summary', detail: `${provider.model} returned nothing.` });
+
+    log.info('chat_compacted', { provider: provider.name, messages: req.body.messages.length, chars: summary.length });
+    res.json({ summary, replaced: req.body.messages.length });
+  });
+
   router.post('/chat', async (req, res) => {
     const invalid = validateBody(req.body);
     if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });

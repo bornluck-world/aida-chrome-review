@@ -163,14 +163,35 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     }
   }
 
+  /**
+   * The effort chosen for one model, or its own default.
+   *
+   * Keyed by model rather than held once per provider, because the ladders
+   * differ — Luna offers six rungs, Gemini three — so a single value is
+   * either invalid for one of them or silently reset when you switch. Per
+   * model, each row keeps its own setting and can show it.
+   */
+  function effortFor(id) {
+    const m = (config.models ?? []).find((x) => (x.id ?? x) === id);
+    return config.efforts?.[id] ?? config.effort ?? m?.defaultEffort ?? null;
+  }
+
   /** What the panel needs to draw the per-model controls. */
   function optionsView() {
     const current = entry();
     return {
       efforts: current?.efforts ?? null,
-      effort: config.effort ?? current?.defaultEffort ?? null,
+      effort: effortFor(model),
       thinkingToggle: Boolean(current?.thinkingToggle),
       enableThinking: config.enableThinking ?? null,
+      // Every model's own setting, so the panel can draw a row for each
+      // instead of only for the one in use.
+      byModel: Object.fromEntries(
+        (config.models ?? []).map((m) => {
+          const id = m.id ?? m;
+          return [id, { efforts: m.efforts ?? null, effort: effortFor(id) }];
+        }),
+      ),
     };
   }
 
@@ -182,7 +203,12 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
    * it. This one only has to make the change effective.
    */
   function setOptions(fields = {}) {
-    if (fields.effort !== undefined) config.effort = fields.effort;
+    if (fields.effort !== undefined) {
+      // Against the named model when one is given, so a row can set its own
+      // effort without switching the provider to it first.
+      const target = fields.model ?? model;
+      config.efforts = { ...(config.efforts ?? {}), [target]: fields.effort };
+    }
     if (fields.enableThinking !== undefined) config.enableThinking = fields.enableThinking;
     return optionsView();
   }
@@ -199,7 +225,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     const current = entry();
     const body = {};
 
-    const chosen = config.effort ?? current?.defaultEffort ?? null;
+    const chosen = effortFor(model);
     // Only an effort the model actually offers. A stale setting left over from
     // another model — six rungs on Luna, three on Gemini — would otherwise be
     // sent to a vendor that rejects it.

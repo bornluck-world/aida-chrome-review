@@ -16,6 +16,19 @@ function turn(role, text = '') {
   const wrap = document.createElement('div');
   wrap.className = `turn ${role}`;
 
+  // A note is AIDA's own bookkeeping — "compacted 6 messages" — not something
+  // a model said. Labelling it "AIDA" beside a bubble would put words in the
+  // model's mouth in a transcript the user reads back.
+  if (role === 'note') {
+    const line = document.createElement('div');
+    line.className = 'turn-note';
+    line.textContent = text;
+    wrap.append(line);
+    log.append(wrap);
+    scroll();
+    return { wrap, bubble: line, model: line };
+  }
+
   const who = document.createElement('div');
   who.className = 'who';
   const label = document.createElement('span');
@@ -222,6 +235,7 @@ function setBusy(busy) {
 function ask(text) {
   messages.push({ role: 'user', content: text });
   turn('user', text);
+  syncChatBar();
 
   const { wrap, bubble, model: modelLabel } = turn('assistant');
   bubble.classList.add('cursor');
@@ -340,6 +354,9 @@ function ask(text) {
         if (answer) messages.push({ role: 'assistant', content: answer });
         else if (cards.size === 0) t.bubble.textContent = '(no content returned)';
         else t.wrap.remove();
+        // After the chain, not inside it: the history has just changed, so
+        // Clear and Compact become meaningful.
+        syncChatBar();
         // Providers that report a window get a usage line; the rest get
         // nothing rather than a fabricated limit.
         renderContextUsage(event.usage);
@@ -369,9 +386,8 @@ function ask(text) {
     payload: {
       messages: [...messages],
       provider: selectedProvider ?? undefined,
-      // Exactly what the Instructions box shows. Empty means send none rather
-      // than send an empty string the agent would have to special-case.
-      system: instructions.trim() || undefined,
+      // Exactly what the Instruction block shows, summary included.
+      system: systemForTurn() || undefined,
     },
   });
 }
@@ -692,9 +708,18 @@ function providerRow(listEl, item) {
       row.addEventListener('click', () => openKeyDialog(name, item));
       block.append(row);
       if (typeof entry === 'object') block.append(apiMetaRow(entry));
-      // Only on the model actually in use: the options belong to the provider,
-      // and drawing them on all three rows would imply three separate settings.
-      if (id === item.model && item.options) block.append(optionsRow(name, item.options));
+      // On every row, because effort *is* per model now. Each row shows and
+      // sets its own; the thinking switch stays with the model in use, since
+      // it is the provider's template argument rather than a per-model one.
+      const per = item.options?.byModel?.[id];
+      if (per?.efforts?.length || (id === item.model && item.options?.thinkingToggle)) {
+        block.append(optionsRow(name, {
+          ...item.options,
+          efforts: per?.efforts ?? null,
+          effort: per?.effort ?? null,
+          thinkingToggle: id === item.model ? item.options?.thinkingToggle : false,
+        }, id));
+      }
       listEl.append(block);
     }
     return;
@@ -807,6 +832,73 @@ function apiMetaRow(model) {
 
   return row;
 }
+
+/* ---------- Chat: clear and compact ---------- */
+
+/** Drop everything and start again. */
+function clearChat() {
+  messages.length = 0;
+  conversationSummary = '';
+  el('log').innerHTML = '';
+  renderContextUsage(null);
+  const provider = selectedProvider ?? defaultProvider;
+  if (provider) {
+    const item = providerCache.find((p) => p.name === provider);
+    renderContextLimit(provider, item?.model);
+  }
+  if (el('chatInstructions')?.open) refreshSentBody();
+  syncChatBar();
+}
+
+/**
+ * Replace the conversation with a summary of it.
+ *
+ * The agent does the summarising because it holds the provider; the panel
+ * holds the history, so the panel is what has to drop it. The summary then
+ * rides in the system text, where the Instruction block shows it.
+ */
+async function compactChat() {
+  const provider = selectedProvider ?? defaultProvider;
+  if (!provider || messages.length === 0) return;
+
+  const button = el('chatCompact');
+  button.disabled = true;
+  button.textContent = 'Compacting…';
+
+  const res = await send(MSG.CHAT_COMPACT, { provider, messages: [...messages] });
+  button.textContent = 'Compact';
+
+  if (!res.ok) {
+    notice(`Could not compact: ${explainReply(res)}`);
+    syncChatBar();
+    return;
+  }
+
+  const { summary, replaced } = res.data;
+  // Appended, not replaced: compacting twice must not throw away what the
+  // first pass kept.
+  conversationSummary = conversationSummary ? `${conversationSummary}
+
+${summary}` : summary;
+  messages.length = 0;
+  el('log').innerHTML = '';
+  turn('note', `Compacted ${replaced} message${replaced === 1 ? '' : 's'} into a summary. It is shown under Instruction.`);
+  renderContextUsage(null);
+  if (el('chatInstructions')?.open) refreshSentBody();
+  syncChatBar();
+}
+
+/** Neither button means anything with nothing to act on. */
+function syncChatBar() {
+  const empty = messages.length === 0;
+  const clear = el('chatClear');
+  const compact = el('chatCompact');
+  if (clear) clear.disabled = empty && !conversationSummary;
+  if (compact) compact.disabled = empty;
+}
+
+el('chatClear')?.addEventListener('click', clearChat);
+el('chatCompact')?.addEventListener('click', compactChat);
 
 /* ---------- API keys ---------- */
 
@@ -924,14 +1016,16 @@ el('keyReset')?.addEventListener('click', async () => {
  * Luna offers six effort rungs and Gemini three, so a shared dropdown would
  * offer settings one of them rejects. A model declaring neither gets no row.
  */
-function optionsRow(name, options) {
+function optionsRow(name, options, modelId = null) {
   const row = document.createElement('div');
   row.className = 'weights-row';
   const note = document.createElement('span');
   note.className = 'weights-state';
 
   const save = async (fields, label) => {
-    const res = await send(MSG.SET_PROVIDER_OPTIONS, { name, ...fields });
+    // `model` names the row this control belongs to, so a row can set its own
+    // effort without the provider having to be switched to it first.
+    const res = await send(MSG.SET_PROVIDER_OPTIONS, { name, model: modelId ?? undefined, ...fields });
     note.textContent = res.ok ? label : `Could not save: ${explainReply(res)}`;
     if (res.ok) loadProviders();
   };
@@ -1180,6 +1274,25 @@ const DEFAULT_INSTRUCTIONS =
 
 let instructions = DEFAULT_INSTRUCTIONS;
 
+/**
+ * A summary standing in for messages that have been dropped.
+ *
+ * Carried in the **system** text rather than faked as a turn in the history.
+ * Inventing an assistant message that nobody said would put words in the
+ * model's mouth in a transcript the user can read; and because the Instruction
+ * block shows exactly what is sent, a summary added here is visible rather
+ * than hidden ([D76](../../SUMMARIZE.md#d76)).
+ */
+let conversationSummary = '';
+
+/** Everything the model is told before the next message. */
+function systemForTurn() {
+  return [
+    instructions.trim(),
+    conversationSummary ? `## Conversation so far\n\n${conversationSummary}` : '',
+  ].filter(Boolean).join('\n\n');
+}
+
 function renderInstructions() {
   const box = el('instructionsText');
   if (!box) return;
@@ -1209,7 +1322,7 @@ async function refreshSentBody() {
     return;
   }
 
-  const res = await send(MSG.CHAT_PREVIEW, { provider, system: instructions.trim() || undefined });
+  const res = await send(MSG.CHAT_PREVIEW, { provider, system: systemForTurn() || undefined });
   if (!res.ok) {
     pre.textContent = `Could not read what would be sent: ${explainReply(res)}`;
     el('sentSize').textContent = '';
@@ -2827,7 +2940,12 @@ async function setView(view) {
   // Models. Fetch once rather than on every switch.
   if (view === 'relay' && !relaySites.length) await refreshRelaySites();
   if (view === 'models') await Promise.all([refreshRelaySites(), loadProviders()]);
-  if (view === 'chat') await loadProviders();
+  if (view === 'chat') {
+    await loadProviders();
+    // Clear and Compact mean nothing with nothing to act on, and the panel can
+    // be opened straight onto an empty Chat.
+    syncChatBar();
+  }
 }
 
 /**

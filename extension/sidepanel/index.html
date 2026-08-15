@@ -602,7 +602,17 @@
         the next message. Hidden until a provider reports a window — an API
         model that reports none gets no line rather than an invented limit.
       -->
-      <div class="chat-context" id="chatContext" hidden></div>
+      <!--
+        Context usage and the two things that change it, on one line. Clear
+        drops the conversation; Compact replaces it with a summary. They sit
+        beside the number they act on rather than in a menu, because the number
+        is the reason to press either.
+      -->
+      <div class="chat-bar">
+        <span class="chat-context" id="chatContext" hidden></span>
+        <button type="button" class="linky" id="chatCompact" title="Replace the conversation with a summary, keeping the facts">Compact</button>
+        <button type="button" class="linky" id="chatClear" title="Drop the conversation and start fresh">Clear</button>
+      </div>
 
       <div class="attachment-bar" id="attachmentBar" hidden>
         <span class="attach-label" id="attachLabel">Attached:</span>

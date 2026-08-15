@@ -75,6 +75,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D84](#d84) | Relay fails fast on a silent peer, and reloads a busy one | 2026-08-15 |
 | [D85](#d85) | Flow and Relay serve skills as instructions only | 2026-08-15 |
 | [D86](#d86) | Qwen3.5 does call tools; MiniCPM5 does not, and now for a reason | 2026-08-15 |
+| [D87](#d87) | Effort is per model; a compacted conversation lives in the prompt, not in a faked turn | 2026-08-15 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -2728,3 +2729,41 @@ tools half of its `auto` rule, and ran
 (exit 1: no page fragment, and the wrong skill for the question). Calling is
 solved for it; choosing well is not, which is the same ceiling
 [D83](#d83) records for LFM2.5.
+
+## D87
+### Effort is per model; a compacted conversation lives in the prompt, not in a faked turn
+
+**Effort moved from one value per provider to one per model**, keyed by model
+id, and the API tab draws the control on **every** row rather than only the one
+in use. The ladders differ — Luna offers six rungs, Gemini three — so a single
+shared value is either invalid for one of them or silently reset on a switch.
+Setting a row's effort no longer requires switching the provider to that model
+first. The old single `effort` remains readable as a fallback, so an existing
+config keeps working.
+
+**Clear and Compact sit beside the context line**, above the composer, because
+that number is the reason to press either.
+
+**A compacted conversation is carried in the system text, not as a fabricated
+turn.** The obvious implementation replaces the history with a user message
+holding the summary and an assistant line acknowledging it — which puts words
+in the model's mouth in a transcript the user can read back. Instead the
+summary is appended to what `systemForTurn()` sends, which means the
+Instruction block already shows it: the same visibility [D76](#d76) exists for.
+Compacting twice appends rather than replaces, so the second pass cannot throw
+away what the first kept.
+
+**The agent does the summarising, the panel does the dropping.** The agent
+holds no conversation state — the panel owns the history and sends it whole
+every turn — so `POST /chat/compact` returns a summary and changes nothing.
+Tools are withheld for that turn: a model reaching for the shell while
+summarising would be acting on a conversation instead of describing it.
+
+Measured on Agnes: five messages in, every fact out —
+`Project name: AIDA · Path: C:/Development/aida-chrome · Agent port: 8787 ·
+Second browser port: 19223 · Default local model: LFM2.5-230M` — and nothing
+invented.
+
+A note in the transcript records the compaction. It renders as a centred rule
+rather than a bubble, because "Compacted 6 messages" is AIDA's bookkeeping and
+labelling it "AIDA" would read as the model having said it.

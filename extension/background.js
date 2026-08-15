@@ -86,6 +86,7 @@ const handlers = {
   [MSG.DELETE_MODEL]: ({ name }) => agent.deleteProviderModel(name),
   [MSG.SET_PROVIDER_MODEL]: ({ name, model }) => agent.setProviderModel({ name, model }),
   [MSG.CHAT_PREVIEW]: ({ provider, system }) => agent.previewChat({ provider, system }),
+  [MSG.CHAT_COMPACT]: ({ provider, messages }) => agent.compactChat({ provider, messages }),
   [MSG.TEST_KEY]: ({ name, key }) => agent.testProviderKey({ name, key }),
   [MSG.SAVE_KEY]: ({ name, key }) => agent.saveProviderKey({ name, key }),
   [MSG.CLEAR_KEY]: ({ name }) => agent.clearProviderKey(name),

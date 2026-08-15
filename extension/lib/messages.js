@@ -27,6 +27,8 @@ export const MSG = {
   SET_PROVIDER_MODEL: 'aida/setProviderModel',
   // Everything a turn would send, before one is sent.
   CHAT_PREVIEW: 'aida/chatPreview',
+  // Summarise the conversation so the panel can drop the transcript.
+  CHAT_COMPACT: 'aida/chatCompact',
   // An API key, typed in the panel. Sent through the worker to the agent,
   // which writes it to .aida/keys/. Never stored by the extension.
   TEST_KEY: 'aida/testKey',

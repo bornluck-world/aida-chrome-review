@@ -146,6 +146,30 @@ body.panel {
    only as "nothing to apply yet". */
 .chat-model button:disabled { opacity: 0.4; cursor: default; }
 
+/* AIDA's own bookkeeping in the transcript: centred, muted, and plainly not a
+   message from either side. */
+.turn.note { align-items: stretch; }
+.turn-note {
+  text-align: center;
+  font-size: 10.5px;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 5px 0;
+  line-height: 1.4;
+}
+
+.chat-bar {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: none;
+  padding: 0 14px 4px;
+}
+.chat-bar .chat-context { margin-right: auto; }
+.chat-bar button { flex: 0 0 auto; font-size: 10px; }
+.chat-bar button:disabled { opacity: 0.35; cursor: default; text-decoration: none; }
+
 .chat-instructions {
   flex: none;
   margin: 8px 14px 0;

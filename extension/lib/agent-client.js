@@ -191,6 +191,11 @@ export async function clearProviderKey(name) {
   return request(`/providers/${encodeURIComponent(name)}/key`, { method: 'DELETE' });
 }
 
+/** Summarise a conversation so the panel can replace what it keeps. */
+export async function compactChat({ provider, messages }) {
+  return request('/chat/compact', { method: 'POST', body: { provider, messages } });
+}
+
 /** What a turn would send to this provider, composed by the agent. */
 export async function previewChat({ provider, system }) {
   return request('/chat/preview', { method: 'POST', body: { provider, system } });
