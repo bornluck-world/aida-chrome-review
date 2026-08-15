@@ -269,3 +269,46 @@ test('a preview for a provider that cannot use tools offers none', async (t) => 
   const { body } = await postJson(agent, '/chat/preview', { provider: 'stub', system: 'Hi.' });
   assert.deepEqual(body.tools, []);
 });
+
+test('compact accepts a conversation ending with the assistant', async (t) => {
+  // Which is every finished conversation, and therefore every time the button
+  // is worth pressing. `/chat/compact` shared `validateBody` with `/chat`,
+  // whose "last message must be from the user" rule exists because a turn is a
+  // question. Compact failed with that message in real use; the first test
+  // missed it by hand-building an array that ended with a user turn.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  withProvider(agent, stubProvider([
+    { type: 'text', text: 'Notes: port 8787.' },
+    { type: 'done', stopReason: 'end_turn' },
+  ]));
+
+  const { status, body } = await postJson(agent, '/chat/compact', {
+    provider: 'stub',
+    messages: [
+      { role: 'user', content: 'The agent port is 8787.' },
+      { role: 'assistant', content: 'Noted — 8787.' },
+    ],
+  });
+
+  assert.equal(status, 200, body.detail ?? '');
+  assert.equal(body.replaced, 2);
+  assert.match(body.summary, /8787/);
+});
+
+test('a chat turn still requires the user to have spoken last', async (t) => {
+  // The rule is right for /chat and only for /chat: the model answers whatever
+  // came last, so the last thing has to be the question.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  withProvider(agent, stubProvider([{ type: 'done', stopReason: 'end_turn' }]));
+
+  const { status, body } = await collect(agent, {
+    messages: [
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: 'hello' },
+    ],
+  });
+  assert.equal(status, 400);
+  assert.match(body.detail, /last message must be from the user/);
+});

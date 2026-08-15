@@ -10,7 +10,13 @@ const MAX_CHARS = 400_000;
 /** Bound the agentic loop — a model that keeps calling tools must still stop. */
 const MAX_TOOL_ITERATIONS = 8;
 
-function validateBody(body) {
+/**
+ * The checks every conversation must pass, whatever is being done with it.
+ *
+ * Deliberately without "the last message must be from the user": that rule
+ * belongs to *asking* a model something, not to holding a transcript.
+ */
+function validateTranscript(body) {
   const messages = body?.messages;
   if (!Array.isArray(messages) || messages.length === 0) return 'messages must be a non-empty array';
   if (messages.length > MAX_MESSAGES) return `messages must be at most ${MAX_MESSAGES} entries`;
@@ -22,8 +28,19 @@ function validateBody(body) {
     chars += m.content.length;
   }
   if (chars > MAX_CHARS) return 'conversation too large';
-  if (messages.at(-1).role !== 'user') return 'the last message must be from the user';
   if (body.system !== undefined && typeof body.system !== 'string') return 'system must be a string';
+  return null;
+}
+
+function validateBody(body) {
+  const invalid = validateTranscript(body);
+  if (invalid) return invalid;
+  // A turn is a question: the model answers whatever came last, so the last
+  // thing has to be the user's. Summarising has no such requirement — and a
+  // finished conversation ends with the *assistant*, which is exactly when
+  // Compact is pressed. Sharing this rule made the button fail every time it
+  // was actually useful.
+  if (body.messages.at(-1).role !== 'user') return 'the last message must be from the user';
   return null;
 }
 
@@ -131,7 +148,7 @@ export function chatRoutes(ctx) {
    * keeps, and this is the one step it cannot do itself.
    */
   router.post('/chat/compact', async (req, res) => {
-    const invalid = validateBody(req.body);
+    const invalid = validateTranscript(req.body);
     if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });
 
     let provider;

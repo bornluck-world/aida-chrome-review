@@ -2764,6 +2764,18 @@ Measured on Agnes: five messages in, every fact out —
 Second browser port: 19223 · Default local model: LFM2.5-230M` — and nothing
 invented.
 
+**Compact does not share `/chat`'s validation, and sharing it was a bug.**
+`validateBody` requires the last message to be from the user, because a turn is
+a question and the model answers whatever came last. A *finished* conversation
+ends with the assistant — which is precisely when Compact is worth pressing —
+so the button failed with "the last message must be from the user" every time
+it was useful. The checks are split: `validateTranscript` for holding a
+conversation, and the trailing-user rule only for asking about one.
+
+The first test missed this by hand-building an array that ended with a user
+message. It was reported from ordinary use, which is the only place the real
+shape occurs.
+
 **Both are refused while a turn is in flight.** They rewrite `messages` and
 empty the log; doing that mid-stream leaves the arriving reply writing into a
 detached node, and then `done` pushes an assistant message into the history
