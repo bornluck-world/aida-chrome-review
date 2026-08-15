@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { log } from '../logger.js';
+import { skillsFor, composeSkills } from '../skills/index.js';
 
 /**
  * Two-peer relay (D4): `chatgpt web ⇄ aida ⇄ claude web`.
@@ -55,7 +56,34 @@ const DEFAULTS = {
   turnGapMs: 2500,
 };
 
-export function createRelay({ bridge, config }) {
+export function createRelay({ bridge, config, skills = null }) {
+  /**
+   * Skill text for the Relay surface, prepended to the opening message.
+   *
+   * **Instructions only**, and only on the opener. A peer is a chat site, not
+   * a tool caller: a skill's `tools` list cannot mean anything here, and
+   * repeating the text every turn would spend the peers' context on something
+   * they were told once.
+   *
+   * Disclosed to both peers by construction — this is typed into two
+   * third-party sites — which is why `surfaces` has no default and a skill has
+   * to name `relay` to reach this.
+   */
+  function relaySkillText() {
+    if (!skills?.skills?.size) return '';
+    const chosen = skillsFor({
+      skills: skills.skills,
+      config,
+      surface: 'relay',
+      capability: {},
+    });
+    if (chosen.length === 0) return '';
+    const { text } = composeSkills(chosen);
+    return text ? `${text}
+
+` : '';
+  }
+
   const runs = new Map();
 
   function snapshot(run) {
@@ -105,7 +133,7 @@ export function createRelay({ bridge, config }) {
       // a local: pause and stop both unwind the loop, and resume restarts it
       // from the top. A local would reset to the goal every time, silently
       // rewinding the exchange to its opening message.
-      pending: goal,
+      pending: relaySkillText() + goal,
       limits: mergedLimits,
       state: RUN.RUNNING,
       turn: 0,

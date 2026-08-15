@@ -4,6 +4,7 @@ import { effectiveMode } from '../shell/policy.js';
 import { STATE as JOB_STATE } from '../shell/jobs.js';
 import { flowOutputPath, writeFlowOutput } from '../shell/scripts.js';
 import { stripAnsi } from '../shell/ansi.js';
+import { skillsFor, composeSkills } from '../skills/index.js';
 import { log } from '../logger.js';
 import { flowSetupPrompt, aidaResultPrompt, parseAidaCall, payloadIncomplete } from './protocol.js';
 
@@ -175,7 +176,37 @@ const wireIn = (result) => ({
   ...(result?.tabId != null ? { tabId: result.tabId } : {}),
 });
 
-export function createFlow({ transport, jobs, config }) {
+export function createFlow({ transport, jobs, config, skills = null }) {
+  /**
+   * Skill text for the Flow surface, appended to the setup prompt.
+   *
+   * **Instructions only.** A skill's `tools` list is meaningless here: Flow
+   * does not offer tools, it teaches a protocol, and every command still goes
+   * through `aida_call` and the `webShellMode` ceiling. A skill cannot widen
+   * what Flow may run.
+   *
+   * And this text is *disclosed to a third party* — it is typed into
+   * chatgpt.com or gemini.google.com. That is exactly why `surfaces` has no
+   * default and why a skill has to name `flow` to appear here.
+   */
+  function flowSkillText(site) {
+    if (!skills?.skills?.size) return '';
+    const chosen = skillsFor({
+      skills: skills.skills,
+      config,
+      surface: 'flow',
+      provider: site,
+      // A web model's window and tool support are the site's business, not
+      // something the agent can measure, so capability gates never match here.
+      capability: {},
+    });
+    if (chosen.length === 0) return '';
+    const { text } = composeSkills(chosen);
+    return text ? `
+
+${text}` : '';
+  }
+
   const runs = new Map();
   const limits = {
     ...DEFAULTS,
@@ -582,7 +613,7 @@ export function createFlow({ transport, jobs, config }) {
           scriptDirectory: run.scriptDirectory,
           commandTimeoutMs: config.commandTimeoutMs,
           siteLabel: run.siteLabel,
-        }),
+        }) + flowSkillText(run.site),
         null,
       );
     } catch (err) {

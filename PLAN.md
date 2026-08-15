@@ -27,7 +27,7 @@ Last verified: **2026-07-29**, live against two signed-in Chrome instances.
 | Tools on hosted models | ✅ [D72](SUMMARIZE.md#d72). Verified live 2026-08-15: Luna listed the open tabs, then rewrote an `h1` and filled an input on a scratch page — confirmed by reading the DOM back independently, not from the model's account of it. |
 | Skills | ✅ one folder, per-surface scoping, and capability auto-enable ([D65](SUMMARIZE.md#d65), [D73](SUMMARIZE.md#d73)). `browser-control` reaches LFM2.5, both OpenRouter models and Agnes; MiniCPM5 and Qwen3.5 meet neither requirement and are left alone. |
 | Models view | ✅ three sources — **Web**, Local, API — listed one row per model, with the live one tinted ([D71](SUMMARIZE.md#d71)). It describes; Chat chooses. |
-| Tests | verified 2026-08-15: **347 total, 347 passing**. Covers skills scoping and capability auto-enable, provider presets, key resolution order, model switching without a restart, streamed tool-call accumulation, and the prompt preview. |
+| Tests | verified 2026-08-15: **351 total, 351 passing**. Covers skills scoping and capability auto-enable, provider presets, key resolution order, model switching without a restart, streamed tool-call accumulation, and the prompt preview. |
 
 **What works right now**, verified live rather than inferred:
 

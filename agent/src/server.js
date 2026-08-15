@@ -72,8 +72,8 @@ export function createContext(config, { pairing, powershell } = {}) {
   // The relay speaks one interface; how each peer is reached is config.
   const relayTransport = createRelayTransport(config, { bridge: ctx.bridge });
   ctx.relayTransport = relayTransport;
-  ctx.relay = createRelay({ bridge: relayTransport, config });
-  ctx.flow = createFlow({ transport: ctx.bridge, jobs: ctx.jobs, config });
+  ctx.relay = createRelay({ bridge: relayTransport, config, skills: ctx.skills });
+  ctx.flow = createFlow({ transport: ctx.bridge, jobs: ctx.jobs, config, skills: ctx.skills });
   ctx.portal = createPortal(ctx);
   return ctx;
 }

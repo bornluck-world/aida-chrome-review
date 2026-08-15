@@ -841,6 +841,13 @@ capability the provider cannot report — a null context window — counts as un
 because unknown is not a pass, and an `auto` block with no requirements enables
 nothing rather than everything. The surface gate still binds either way.
 
+**Flow and Relay serve skills too, as instructions only.** A skill's `tools`
+list means nothing there: Flow teaches the `aida_call` protocol rather than
+offering tools, and a relay peer is a chat site that cannot call a function.
+Both surfaces type the text into somebody else's website, which is why
+`surfaces` has no default — a skill has to name `flow` or `relay` to appear
+there. Relay sends it once, with the opening message.
+
 This is the one route by which a skill reaches a model without being named, so
 there is a refusal that beats both routes:
 

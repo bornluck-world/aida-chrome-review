@@ -73,6 +73,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D82](#d82) | A hosted model gets its own shell ceiling, and never inherits auto | 2026-08-15 |
 | [D83](#d83) | A skill for a small model picks commands whose output is the answer | 2026-08-15 |
 | [D84](#d84) | Relay fails fast on a silent peer, and reloads a busy one | 2026-08-15 |
+| [D85](#d85) | Flow and Relay serve skills as instructions only | 2026-08-15 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -2650,3 +2651,34 @@ gate says a run reaches the end of its task, so it stays open.
 
 What did change: the failure is now fast and correctly named instead of slow
 and misdiagnosed.
+
+## D85
+### Flow and Relay serve skills as instructions only
+
+**Chosen:** both surfaces now compose their enabled skills. Flow appends the
+text to its setup prompt; Relay prepends it to the opening message, once.
+Neither honours a skill's `tools` list.
+
+**Why tools are ignored rather than refused.** There is nothing for them to
+mean. Flow does not offer tools — it teaches the `aida_call` protocol, and
+every command still passes the `webShellMode` ceiling and its approval. A relay
+peer is a chat site that cannot call a function at all. A skill on these
+surfaces is advice, and it cannot widen what either one may run.
+
+**The reason `surfaces` has no default, made concrete.** This text is *typed
+into somebody else's website*: chatgpt.com, gemini.google.com, both peers of a
+relay. A skill written for local use and enabled carelessly would be disclosed
+to a third party by construction. Serving these surfaces is what turns that
+from a hypothetical into a live path, so the tests that matter here are the
+negative ones — a `chat` skill named in `skills.relay` stays out, and the same
+skill named in `skills.flow` never reaches the setup prompt.
+
+**Relay sends it on the opener only.** Repeating instructions every turn would
+spend both peers' context re-reading something they were told once, and the
+transcript is the expensive resource in a long run.
+
+Capability gates (`auto.minContextTokens`, `requiresTools`) never match on
+these surfaces: an empty capability object is passed, because a web model's
+window and tool support are the site's business and nothing here can measure
+them. Unknown is not a pass ([D73](#d73)), so a capability-gated skill simply
+does not appear — which is the safe direction for a surface that discloses.
