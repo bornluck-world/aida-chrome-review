@@ -69,6 +69,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D78](#d78) | A stuck extension page is replaced, not waited on | 2026-08-15 |
 | [D79](#d79) | Weights are deleted by the agent's refusal, not the button's | 2026-08-15 |
 | [D80](#d80) | A key can be typed into the panel, and one provider is rebuilt around it | 2026-08-15 |
+| [D81](#d81) | Colour for the panel, plain text for the model | 2026-08-15 |
 
 > **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
 > no row here. Fix pending.
@@ -2506,3 +2507,26 @@ Reading only the first put a raw vendor envelope on screen for exactly the case
 the message exists for. The route now answers with `error` rather than `code`,
 matching every other route here, and the panel unwraps the vendor's JSON:
 Agnes's rejection reads "The vendor rejected this key. (无效的令牌 …)".
+
+## D81
+### Colour for the panel, plain text for the model
+
+**Chosen:** `runShellTool` strips ANSI from the `tool_result` handed to the
+model. The `tool_output` events the panel renders are untouched.
+
+**Why not turn colour off at the source.** The obvious fix is
+`$PSStyle.OutputRendering = 'PlainText'` in the runner preamble — but the
+runner sets `'ANSI'` *deliberately*, because the panel renders those colours
+and has a whole `ansi.js` and an `--ansi-*` palette for it. Killing colour to
+help the model would have paid for one surface by breaking another. The two
+consumers want different things from the same bytes, so they get different
+copies.
+
+**Measured, after an estimate that was wrong.** I first said the escapes were
+"roughly half" of a `Get-PSDrive C` payload, from eyeballing a transcript.
+Measured: 503 characters raw, 367 stripped — **136 characters, 27%**. Still
+worth removing from a 32k window, and worth recording as the real figure rather
+than the impression.
+
+Flow already stripped ANSI on its own path; Chat never did. One helper, now
+used by both.

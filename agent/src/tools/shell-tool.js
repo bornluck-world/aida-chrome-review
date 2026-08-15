@@ -1,4 +1,5 @@
 import { STATE } from '../shell/jobs.js';
+import { stripAnsi } from '../shell/ansi.js';
 
 /**
  * The `run_powershell` tool, and the approval round trip that gates it.
@@ -117,7 +118,15 @@ export async function runShellTool({ ctx, input, emit, signal }) {
 }
 
 function formatResult(ctx, job, result) {
-  let output = ctx.jobs.output(job).trim();
+  // Stripped for the model, kept for the panel.
+  //
+  // `$PSStyle.OutputRendering = 'ANSI'` is set deliberately in the runner
+  // because the panel renders those colours. The model cannot, and the codes
+  // are not free: measured on `Get-PSDrive C`, 503 characters of output carry
+  // 136 characters of escape sequence — 27% of the payload, spent out of a
+  // window a 230M model has 32k of. The `tool_output` events the panel draws
+  // are emitted above, untouched; only the tool_result text is cleaned.
+  let output = stripAnsi(ctx.jobs.output(job)).trim();
   if (output.length > MAX_RESULT_CHARS) {
     output = `${output.slice(0, MAX_RESULT_CHARS)}\n…[output truncated]`;
   }
