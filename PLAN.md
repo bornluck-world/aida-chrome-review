@@ -6,7 +6,7 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 > **Working document, written for handover.** Open questions and unbuilt work live here. Settled decisions move to [SUMMARIZE.md](SUMMARIZE.md) with their rationale and are removed from this file — so anything still here is either a question or a thing to build.
 >
-> **Picking this up cold?** Read in this order: §0 (state of play), §15 (how to get a working environment — this is the part that costs a day if you improvise), §14.2 (what's left, per phase), §10 (open questions), then §16 (traps that have already bitten, with symptoms).
+> **Picking this up cold?** Read in this order: §0 (state of play) and §0.1 (what is written but unproven), §15 (how to get a working environment — this is the part that costs a day if you improvise), §14.2 (what's left, per phase), §10 (open questions), then §16 (traps that have already bitten, with symptoms).
 >
 > **Just want it running?** [INSTRUCTION.md](INSTRUCTION.md) is the five-minute path and assumes nothing. This file is why each of those steps exists.
 
@@ -21,7 +21,7 @@ Last verified: **2026-07-29**, live against two signed-in Chrome instances.
 | Phases 0–4 | ✅ complete — agent, auth, chat, shell+approval, two front-ends, MCP server |
 | Phase 5 (delegation) | ⛔ blocked — no `codex` CLI installed |
 | Phase 6 (orchestration) | ⛔ blocked — Desktop-vs-Claude-Code decision (§10.1) |
-| Phase 7 / D4 relay | 🟡 works end to end; D1 and D3 blocked on no `claude` CLI |
+| Phase 7 / D4 relay | 🟡 works end to end; D1 and D3 blocked on no `claude` CLI. **No run has reached task completion** — §0.1 P1 |
 | ChatGPT → PowerShell Flow | ✅ verified live: rendered call → PowerShell exit 0 → focus restored → result in same conversation |
 | Chat surface | ✅ local weights and two hosted vendors, chosen from one dropdown; the whole outgoing prompt is visible and the instruction editable ([D67](SUMMARIZE.md#d67), [D69](SUMMARIZE.md#d69), [D70](SUMMARIZE.md#d70), [D76](SUMMARIZE.md#d76)). Verified live 2026-08-15: LFM2.5 ran PowerShell from a skill and answered from stdout; OpenRouter and Agnes each answered a turn. |
 | Tools on hosted models | ✅ [D72](SUMMARIZE.md#d72). Verified live 2026-08-15: Luna listed the open tabs, then rewrote an `h1` and filled an input on a scratch page — confirmed by reading the DOM back independently, not from the model's account of it. |
@@ -52,6 +52,19 @@ claude      extension  claude  READY  (signed in  - conversation pinned)
 **Output is clean on the Claude and Gemini legs.** §10.6 (thinking summary relayed instead of the answer) is fixed — [D23](SUMMARIZE.md#d23) — as is Gemini relaying its own "Gemini said" a11y label ([D25](SUMMARIZE.md#d25)).
 
 **The intermittent blocker is not code:** ChatGPT signed out answers for a while, then stalls permanently — it accepts the prompt, mounts a thinking placeholder, and never renders text ("You're using our basic model"). The quota resets after an hour or so and it works again. Sign in to make the leg dependable.
+
+### 0.1 Pending — carried, not forgotten
+
+Two items are written and reviewed but **have never been observed working**. Neither is blocked on code: each needs a live condition that cannot be manufactured from this side. They are listed here so the gap stays visible, because the failure mode of an unverified path is that it gets quietly counted as done.
+
+| # | Pending | What it needs | Why it cannot be closed alone |
+| --- | --- | --- | --- |
+| P1 | **A relay run reaching task completion.** Turns alternate and a 4-turn run has finished (§0), but no relay has ever driven a task to its *end state*. | One dependably signed-in second peer. | The peers are not available: Gemini accepts a prompt and never speaks, DeepSeek is signed out, and Kimi/Grok/Perplexity/Claude have no tab open. Signing in is a human action in a real browser. |
+| P2 | **`busy_after_reload` firing.** The *first* refusal is verified — a `busy` submit reloads the conversation and retries ([D66](SUMMARIZE.md#d66)). The second refusal, the one that gives up, has never executed. | A page that is still busy *after* a reload. | It only appears when a site pins its Stop control through a full page load. That is a site bug appearing on someone else's timetable; forcing it would mean faking `generating`, which tests the fake and not the path. |
+
+**Do not close either from a test.** A unit test can assert the branch exists — several do — and that is not the same claim. P1 is done when a run reports completion against a real peer; P2 when the `busy_after_reload` error is seen in a real log. Until then this table stays.
+
+**Standing rule these two are an instance of:** the last commit shipped a supervisor whose restart log printed before the restart happened, and the restart never happened ([D88](SUMMARIZE.md#d88), §16). A path that has only been read is a path that has not been run.
 
 ---
 
@@ -990,6 +1003,8 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 - [ ] Grok, Perplexity - adapters added from a live survey; **both label send "Submit", not "Send"** ([D29](SUMMARIZE.md#d29)). Neither has been driven through a turn: their host permissions cannot be granted from CDP, so `stop` and the conversation patterns are unconfirmed
 
 *Remaining, in the order worth doing*
+
+**P1 and P2 (§0.1) both sit here** — a relay run reaching task completion, and `busy_after_reload` firing for real. Neither is code; both wait on a live condition. They are tracked in §0.1 rather than as checkboxes because a checkbox invites being ticked once the code looks right.
 
 1. **Live-test the remaining Flow controls.** Auto execution, conversation pinning, focus restoration, and result injection pass. Approve, pause during a long command, and tab-close/reopen remain to exercise manually.
 2. **Fix the two remaining `exec.test.js` failures.** Manual kill and command timeout still hit the suite timeout while terminating their PowerShell process tree.

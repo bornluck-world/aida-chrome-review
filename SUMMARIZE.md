@@ -2062,6 +2062,12 @@ waiting for.
 **The second failure gets its own name** because the two mean different things,
 and reporting both as `busy` would hide that.
 
+**`busy_after_reload` itself has never fired** — tracked as P2 in
+[PLAN §0.1](PLAN.md). Reaching it needs a page that stays busy *through* a
+reload, and the injected stop control used below does not survive one. The
+branch is covered by a unit test, which proves it exists and not that it is
+reachable; forcing it by faking `generating` would test the fake.
+
 Verified by injecting a stop control into a real ChatGPT tab until `generating`
 reported true on a finished reply: Start failed before, and now reloads and
 carries on. That test found a second bug — `waitForComplete` allows a fixed 1.2s
