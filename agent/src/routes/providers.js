@@ -386,10 +386,16 @@ export function providerRoutes(ctx) {
     try {
       // Persist the whole per-model map rather than the single field, or a
       // second model's effort would overwrite the first on the next save.
+      // `chosenEfforts` and not `options.byModel`: the latter resolves every
+      // model to a value, so writing it would store the catalogue's defaults
+      // as though they had been picked.
       const { model: _target, effort: _effort, ...rest } = fields;
       persistProviderFields({
         provider: provider.name,
-        fields: { ...rest, ...(fields.effort !== undefined ? { efforts: provider.options.byModel && Object.fromEntries(Object.entries(provider.options.byModel).map(([id, o]) => [id, o.effort]).filter(([, v]) => v)) } : {}) },
+        fields: {
+          ...rest,
+          ...(fields.effort !== undefined ? { efforts: provider.chosenEfforts ?? {} } : {}),
+        },
         catalog: provider.name,
       });
     } catch (err) {

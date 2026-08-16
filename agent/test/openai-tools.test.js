@@ -199,9 +199,11 @@ test('per-model knobs reach the wire in the vendor shape', async () => {
   });
 });
 
-test('an effort the selected model does not offer is never sent', async () => {
+test("an effort the selected model does not offer gives way to the model's own", async () => {
   // Switching model can strand a setting: six rungs on one, three on another.
-  // The stale value is dropped rather than posted to a vendor that rejects it.
+  // The stale rung is never posted to a vendor that would reject it — and the
+  // model's declared default takes its place, rather than the field being
+  // dropped and the vendor quietly choosing.
   await withFetch([() => sse([delta({ content: 'hi' }), delta({}, 'stop')])], async (sent) => {
     const p = createOpenAICompatProvider({
       name: 'test',
@@ -214,8 +216,51 @@ test('an effort the selected model does not offer is never sent', async () => {
       },
     });
     await drain(p.stream({ messages: [{ role: 'user', content: 'hello' }] }));
-    assert.equal(sent[0].reasoning, undefined);
+    assert.deepEqual(sent[0].reasoning, { effort: 'high' });
   });
+});
+
+test("a provider-wide effort never overrides a model that lacks that rung", () => {
+  // The shape that produced the bug: one `effort` field, written before the
+  // setting was per model, inherited by all of them. Gemini offers three rungs
+  // and none of them is `max`, so its own `high` has to win — the panel drew
+  // this row from `byModel`, found nothing selectable, and showed the first
+  // option as though it had been chosen.
+  const p = createOpenAICompatProvider({
+    name: 'test',
+    apiKey: 'k',
+    config: {
+      baseUrl: 'https://example.test/v1',
+      model: 'wide',
+      effort: 'max',
+      models: [
+        { id: 'wide', efforts: ['none', 'max'], defaultEffort: 'max' },
+        { id: 'narrow', efforts: ['low', 'medium', 'high'], defaultEffort: 'high' },
+      ],
+    },
+  });
+  assert.equal(p.options.byModel.wide.effort, 'max', 'offered, so it applies');
+  assert.equal(p.options.byModel.narrow.effort, 'high', 'not offered, so the model default');
+});
+
+test('only chosen efforts are persisted, never resolved defaults', () => {
+  const p = createOpenAICompatProvider({
+    name: 'test',
+    apiKey: 'k',
+    config: {
+      baseUrl: 'https://example.test/v1',
+      model: 'wide',
+      models: [
+        { id: 'wide', efforts: ['none', 'max'], defaultEffort: 'max' },
+        { id: 'narrow', efforts: ['low', 'high'], defaultEffort: 'high' },
+      ],
+    },
+  });
+  assert.deepEqual(p.chosenEfforts, {}, 'nothing chosen yet');
+  p.setOptions({ effort: 'none', model: 'wide' });
+  // `narrow` is absent, not recorded as `high`: writing the resolved map froze
+  // every catalogue default into config.json the first time one was saved.
+  assert.deepEqual(p.chosenEfforts, { wide: 'none' });
 });
 
 test('a model with no knobs gets neither field', async () => {

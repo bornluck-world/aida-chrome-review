@@ -177,6 +177,10 @@ if ($NoAgent) {
 } else {
     # Visible window, and it stays open after a crash so the error is readable.
     #
+    # `supervisor.js`, not `index.js`: llama.cpp can abort the process outright,
+    # and this is the launcher every AIDA session actually goes through — a
+    # supervisor that only `npm start` reaches would never have run here.
+    #
     # Built with -f rather than interpolation: the inner command has its own
     # $variables and quotes.
     $relayEnv = if ($EnableRelay) { '$env:AIDA_RELAY_ENABLED = "true";' } else { '' }
@@ -186,7 +190,7 @@ Set-Location "{1}";
 $env:AIDA_PORT = "{0}";
 {2}
 Write-Host "AIDA agent - leave this window open" -ForegroundColor Cyan;
-node agent/src/index.js;
+node agent/src/supervisor.js;
 Write-Host "";
 Write-Host "agent exited" -ForegroundColor Red;
 Read-Host "press Enter to close"

@@ -2829,3 +2829,48 @@ Node exited before the timer fired. The log read
 `agent exited with code 4294967295 — restarting (1/5 within a minute)` and the
 agent stayed down. A message about what is *about* to happen is not evidence
 that it did.
+
+**And it shipped wired to nothing.** `npm start` pointed at the supervisor, but
+`start-aida.ps1` — the launcher every AIDA session actually goes through — ran
+`node agent/src/index.js` directly, so no real run was supervised. Found by
+reading the command line of the live process while chasing something else.
+Changing the entry point is not the same as changing how the thing is started,
+and only one of those was verified.
+
+---
+
+## D89
+### One `effort` for a provider is one too few
+
+**Chosen:** a stored effort that the selected model does not offer is ignored
+in favour of that model's own `defaultEffort`, and only efforts somebody
+actually chose are written to `config.json`.
+
+**The symptom** was Gemini 3.7 Flash showing `low` in the Models tab when its
+default is `high`. Nothing had selected `low`.
+
+**The cause is two bugs meeting.** `config.json` carried a provider-wide
+`"effort": "max"`, written before the setting was per model, and `effortFor`
+consulted it *ahead of* the model's own default. Gemini offers three rungs and
+`max` is not one of them, so it resolved to a value it does not have. The panel
+then built its dropdown from the model's three options, found none matching,
+and a `select` whose value matches no option displays **its first option** —
+`low`. A wrong setting rendered as a plausible one.
+
+**Why it never reached the vendor.** `knobs()` already refused to send an
+effort the model does not list, with a comment naming this exact hazard. That
+guard is why this was cosmetic rather than a stream of 400s — and also why it
+survived: the request was right, so only the panel was wrong, and a panel is
+checked by looking at it.
+
+**Persisting the resolved map was the third mistake.** Saving one model's
+effort wrote all three, filling in the other two from the catalogue. A default
+copied into a config file stops being a default: a later catalogue change can
+never reach that user. The adapter now exposes `chosenEfforts` — explicit
+choices only — and the route persists that.
+
+**The panel says so now.** If a value ever again fails to match, the dropdown
+shows `<value> (not offered)`, disabled and selected, instead of silently
+choosing the first rung. Verified live against a scratch agent with the old
+`"effort": "max"` still in config: Gemini resolves to `high`, and saving
+`medium` on Gemini persisted exactly `{"google/gemini-3.7-flash": "medium"}`.

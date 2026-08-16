@@ -173,7 +173,18 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
    */
   function effortFor(id) {
     const m = (config.models ?? []).find((x) => (x.id ?? x) === id);
-    return config.efforts?.[id] ?? config.effort ?? m?.defaultEffort ?? null;
+    const offered = m?.efforts ?? null;
+    const stored = config.efforts?.[id] ?? config.effort ?? null;
+    // A rung this model does not have is not a setting it has — it is a value
+    // left behind by another model, and `config.effort` is the usual source:
+    // one field, written before efforts were per model, inherited by all of
+    // them. Gemini offers three rungs and read `max` from there, so its own
+    // `high` never applied and the panel's dropdown, finding nothing to
+    // select, displayed its *first* option instead. `knobs()` already refused
+    // to put the stale value on the wire, which is why this only ever showed
+    // as a wrong-looking dropdown and never as a rejected request.
+    if (stored && (!offered || offered.includes(stored))) return stored;
+    return m?.defaultEffort ?? null;
   }
 
   /** What the panel needs to draw the per-model controls. */
@@ -354,6 +365,18 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     },
     get options() {
       return optionsView();
+    },
+    /**
+     * Only the efforts somebody actually chose — what belongs in `config.json`.
+     *
+     * `options.byModel` is the *resolved* view, so every model in it carries a
+     * value whether it was chosen or inherited from the catalogue. Persisting
+     * that map froze three defaults into the config file the first time one
+     * model's effort was saved, and a frozen default is one a later catalogue
+     * change can never reach.
+     */
+    get chosenEfforts() {
+      return { ...(config.efforts ?? {}) };
     },
     setOptions,
     setModel,

@@ -1053,6 +1053,16 @@ function optionsRow(name, options, modelId = null) {
     const select = document.createElement('select');
     select.className = 'device-select';
     select.setAttribute('aria-label', `Reasoning effort for ${name}`);
+    // A `select` whose value matches no option shows the first one, which
+    // reads as a choice and is not — Gemini appeared to be set to `low`
+    // because its real setting was a rung it does not have. If that ever
+    // happens again it says so rather than picking for us.
+    if (options.effort && !options.efforts.includes(options.effort)) {
+      const odd = new Option(`${options.effort} (not offered)`, '');
+      odd.disabled = true;
+      odd.selected = true;
+      select.append(odd);
+    }
     for (const level of options.efforts) {
       const option = new Option(level, level);
       option.selected = level === options.effort;
