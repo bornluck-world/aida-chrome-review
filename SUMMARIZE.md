@@ -3154,3 +3154,51 @@ found it.
 Verified live with a hosted model: `Set-Content proof.txt landed` from a real
 turn, and `proof.txt` appeared in that conversation's directory rather than in
 the repository root.
+
+---
+
+## D99
+### Page and Tabs read through the debug port, not through a permission
+
+**Chosen:** the panel's Page and Tabs buttons ask the agent, which reads tabs
+over CDP. `chrome.scripting` is no longer involved in either.
+
+**What was actually broken.** Injecting into a tab needs a host permission for
+that tab's URL. AIDA's manifest lists eight chat sites, so the Tabs picker
+could *list* every open tab and then fail to read most of them — and
+`getMultiPageContext` swallowed each failure with a bare `catch {}` and the
+comment "skipped if tab cannot be scripted". Attaching four tabs and getting
+two, silently, is indistinguishable from working. The alternative was asking
+for `<all_urls>`, the broadest grant an extension can hold.
+
+CDP needs no grant. Chrome is already started with a debug port for Flow and
+the relay, and the port is loopback-only. It also answers something
+`chrome.tabs` cannot: **another browser's tabs**, since an extension only ever
+sees its own.
+
+**The id is shown, everywhere.** In the picker, and in the text attached to the
+composer. Two tabs of the same site have the same title and a near-identical
+URL; after the text lands, the id is the only thing that answers "which one did
+it read?".
+
+**AIDA's own panel is not a tab.** Found live: the side panel is a `page`
+target, and it is the one holding focus at the instant its own Page button is
+clicked — so "read the tab in front" read the panel and attached its own UI
+text. `chrome-extension://`, `devtools://` and `chrome://` are all excluded
+now, which also stops the picker offering choices that cannot be read.
+
+**Focused, then visible, then any.** `Target.getTargets` has no active field
+and `attached` means a debugger is attached, not that anyone is looking. So
+every page is asked: `document.hasFocus()` is the frontmost window's answer,
+`visibilityState` is per window. A headless browser has neither and still has
+tabs, so the last fallback is document order.
+
+**A tab that will not answer is still listed.** A crashed renderer cannot run
+script, and dropping it would make a tab the user can plainly see simply
+missing from the list.
+
+**The cost, stated:** this works only while Chrome has a debug port.
+`browser_not_connected` is a 503 naming the port, not a 500.
+
+Verified live: three real tabs listed with ids and states, a named tab read
+through the picker, and Page reading the actual page instead of the panel.

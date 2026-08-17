@@ -39,20 +39,18 @@ export async function getPageContext(tabId) {
   };
 }
 
-export async function getMultiPageContext(tabIds = []) {
-  const results = [];
-  for (const tabId of tabIds) {
-    try {
-      const tab = await chrome.tabs.get(tabId);
-      assertScriptable(tab);
-      const ctx = await getPageContext(tabId);
-      results.push(ctx);
-    } catch {
-      // Skipped if tab cannot be scripted
-    }
-  }
-  return results;
-}
+/*
+ * `getMultiPageContext` used to live here, reading several tabs for the
+ * panel's Tabs button. It is gone, and the reason is worth keeping: it
+ * swallowed every failure — `catch {}` with the comment "skipped if tab cannot
+ * be scripted" — so a tab AIDA had no host permission for was silently absent
+ * from the result. Attaching four tabs and getting two, with no message, was
+ * indistinguishable from working.
+ *
+ * The panel now asks the agent, which reads over CDP with no permission
+ * question at all and reports each failure by name. What is left in this file
+ * serves the bridge, where the extension's own access is the point.
+ */
 
 export async function activeTab() {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });

@@ -237,6 +237,23 @@ export async function listSkills() {
   return request('/skills');
 }
 
+/*
+ * Tabs, read by the agent over the debug port.
+ *
+ * Not `chrome.tabs`: injecting into a tab needs host permission for that tab's
+ * URL, and AIDA lists eight chat sites — so the picker could list every tab
+ * and then fail to read most of them. Reading them all through the extension
+ * would mean asking for `<all_urls>`. CDP needs no grant, and it can see a
+ * *second* browser's tabs, which an extension never can.
+ */
+export async function browserTabs({ port } = {}) {
+  return request(`/browser/tabs${port ? `?port=${encodeURIComponent(port)}` : ''}`);
+}
+
+export async function browserPage({ id, port } = {}) {
+  return request('/browser/page', { method: 'POST', body: { id, port } });
+}
+
 export async function testProvider(name) {
   return request(`/providers/${encodeURIComponent(name)}/test`, { method: 'POST' });
 }

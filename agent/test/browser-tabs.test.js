@@ -1,0 +1,210 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { createBrowserTabs } from '../src/browser/tabs.js';
+
+/**
+ * A CDP session that answers from a script.
+ *
+ * Kept deliberately literal about the protocol — `Target.getTargets` returns
+ * `targetInfos`, an attach returns a `sessionId`, and an evaluation is scoped
+ * to it — because every one of those shapes has been got wrong at least once
+ * against the real thing.
+ */
+function fakeSession(targets, { evaluate } = {}) {
+  const detached = [];
+  return {
+    detached,
+    close() { this.closed = true; },
+    async send(method, params, sessionId) {
+      if (method === 'Target.getTargets') return { targetInfos: targets };
+      if (method === 'Target.attachToTarget') return { sessionId: `s-${params.targetId}` };
+      if (method === 'Target.detachFromTarget') {
+        detached.push(sessionId ?? params.sessionId);
+        return {};
+      }
+      if (method === 'Runtime.evaluate') {
+        const id = String(sessionId).replace(/^s-/, '');
+        return evaluate ? evaluate(id, params.expression) : { result: { value: {} } };
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  };
+}
+
+const page = (id, url, title = id) => ({ targetId: id, type: 'page', url, title });
+
+test('tabs are listed with their ids, and the one in front is marked', async () => {
+  const session = fakeSession(
+    [
+      page('t1', 'https://chatgpt.com/c/aaa', 'ChatGPT'),
+      page('t2', 'https://chatgpt.com/c/bbb', 'ChatGPT'),
+      { targetId: 'sw', type: 'service_worker', url: 'chrome-extension://x/background.js' },
+      page('dev', 'devtools://devtools/bundled/x.html', 'DevTools'),
+      // AIDA's own side panel. It is a page target, and it is the one with
+      // focus at the moment the Page button is clicked — so leaving it in the
+      // list made "read the tab in front" attach the panel's own UI text.
+      page('panel', 'chrome-extension://abc/sidepanel/index.html', 'AIDA'),
+      page('settings', 'chrome://settings/', 'Settings'),
+    ],
+    {
+      evaluate: (id) => ({
+        result: { value: { visible: id !== 't1', focused: id === 't2' } },
+      }),
+    },
+  );
+
+  const tabs = createBrowserTabs({}, { connect: async () => session });
+  const { port, tabs: list } = await tabs.list({});
+
+  assert.equal(port, 19222, 'the default debug port when none is named');
+  assert.deepEqual(list.map((t) => t.id), ['t1', 't2'],
+    'a service worker, a DevTools window, AIDA\'s own panel and chrome:// are not tabs');
+  // Two tabs, same site, same title. The id is the only thing that tells them
+  // apart, which is why it is in the payload and shown in the picker.
+  assert.deepEqual(list.map((t) => t.title), ['ChatGPT', 'ChatGPT']);
+  assert.deepEqual(list.map((t) => t.focused), [false, true]);
+  assert.deepEqual(list.map((t) => t.visible), [false, true]);
+});
+
+test('a tab that will not answer is still listed', async () => {
+  // A crashed renderer or an error page cannot run script. Dropping it from
+  // the list would make a tab the user can plainly see simply missing.
+  const session = fakeSession([page('t1', 'https://a.test'), page('t2', 'https://b.test')], {
+    evaluate: (id) => {
+      if (id === 't1') throw new Error('Target closed');
+      return { result: { value: { visible: true, focused: true } } };
+    },
+  });
+
+  const tabs = createBrowserTabs({}, { connect: async () => session });
+  const { tabs: list } = await tabs.list({});
+  assert.deepEqual(list.map((t) => t.id), ['t1', 't2']);
+  assert.deepEqual(list.find((t) => t.id === 't1'), {
+    id: 't1', title: 't1', url: 'https://a.test', focused: false, visible: false,
+  });
+});
+
+test('Page reads the tab in front; Tabs reads the one it was given', async () => {
+  const session = fakeSession([page('t1', 'https://a.test'), page('t2', 'https://b.test')], {
+    evaluate: (id, expression) => {
+      if (expression.includes('visibilityState')) {
+        return { result: { value: { visible: true, focused: id === 't2' } } };
+      }
+      return { result: { value: { title: id, url: `https://${id}.test`, text: `text of ${id}`, chars: 11 } } };
+    },
+  });
+
+  const tabs = createBrowserTabs({}, { connect: async () => session });
+
+  const front = await tabs.read({});
+  assert.equal(front.id, 't2', 'focus beats document order');
+  assert.equal(front.text, 'text of t2');
+
+  // A named tab is a choice already made, and must not be second-guessed by a
+  // focus check — the picker exists precisely to read something else.
+  const chosen = await tabs.read({ id: 't1' });
+  assert.equal(chosen.id, 't1');
+  assert.equal(chosen.text, 'text of t1');
+});
+
+test('nothing focused falls back to something visible, then to any tab', async () => {
+  const visible = fakeSession([page('t1', 'https://a.test'), page('t2', 'https://b.test')], {
+    evaluate: (id, expression) => (expression.includes('visibilityState')
+      ? { result: { value: { visible: id === 't2', focused: false } } }
+      : { result: { value: { title: id, url: '', text: '', chars: 0 } } }),
+  });
+  assert.equal((await createBrowserTabs({}, { connect: async () => visible }).read({})).id, 't2');
+
+  const none = fakeSession([page('t1', 'https://a.test')], {
+    evaluate: (_id, expression) => (expression.includes('visibilityState')
+      ? { result: { value: { visible: false, focused: false } } }
+      : { result: { value: { title: 't1', url: '', text: '', chars: 0 } } }),
+  });
+  assert.equal((await createBrowserTabs({}, { connect: async () => none }).read({})).id, 't1',
+    'a headless browser has no visible tab and still has tabs');
+});
+
+test('the Page button never reads AIDA itself', async () => {
+  // The failure this exists to prevent, seen live: the side panel is a page
+  // target and it has focus when its own button is clicked, so "the tab in
+  // front" was the panel, and the composer filled with AIDA's own UI text.
+  const session = fakeSession(
+    [
+      page('panel', 'chrome-extension://abc/sidepanel/index.html', 'AIDA'),
+      page('real', 'https://example.test/article', 'An article'),
+    ],
+    {
+      evaluate: (id, expression) => (expression.includes('visibilityState')
+        // The panel is the focused one, which is exactly the trap.
+        ? { result: { value: { visible: true, focused: id === 'panel' } } }
+        : { result: { value: { title: id, url: '', text: `text of ${id}`, chars: 0 } } }),
+    },
+  );
+
+  const read = await createBrowserTabs({}, { connect: async () => session }).read({});
+  assert.equal(read.id, 'real');
+});
+
+test('a tab that closed between listing and reading says so', async () => {
+  const session = fakeSession([page('t1', 'https://a.test')]);
+  const tabs = createBrowserTabs({}, { connect: async () => session });
+  await assert.rejects(
+    () => tabs.read({ id: 'gone' }),
+    (err) => err.code === 'no_tab' && /no longer open/.test(err.message),
+  );
+});
+
+test('no debug port is a named failure, not a stack trace', async () => {
+  const tabs = createBrowserTabs({}, {
+    connect: async () => { throw new Error('ECONNREFUSED'); },
+  });
+  await assert.rejects(
+    () => tabs.list({ port: 19999 }),
+    (err) => err.code === 'browser_not_connected' && /19999/.test(err.message),
+  );
+});
+
+test('the session is closed whether the read works or not', async () => {
+  const ok = fakeSession([page('t1', 'https://a.test')], {
+    evaluate: () => ({ result: { value: { title: 't', url: '', text: '', chars: 0 } } }),
+  });
+  await createBrowserTabs({}, { connect: async () => ok }).read({});
+  assert.equal(ok.closed, true);
+
+  const bad = fakeSession([]);
+  await createBrowserTabs({}, { connect: async () => bad }).read({}).catch(() => {});
+  assert.equal(bad.closed, true, 'a socket left open per failed click is a leak');
+});
+
+test('the routes answer, and name the port when Chrome is not listening', async (t) => {
+  const { startTestAgent } = await import('./helpers.js');
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+
+  agent.ctx.browser = createBrowserTabs({}, {
+    connect: async () => fakeSession([page('t1', 'https://a.test', 'A')], {
+      evaluate: (id, expression) => (expression.includes('visibilityState')
+        ? { result: { value: { visible: true, focused: true } } }
+        : { result: { value: { title: 'A', url: 'https://a.test', text: 'hello', chars: 5 } } }),
+    }),
+  });
+
+  const listed = await (await agent.fetch('/browser/tabs', { headers: auth })).json();
+  assert.deepEqual(listed.tabs.map((tab) => tab.id), ['t1']);
+
+  const read = await (await agent.fetch('/browser/page', {
+    method: 'POST', headers: auth, body: JSON.stringify({}),
+  })).json();
+  assert.equal(read.text, 'hello');
+  assert.equal(read.id, 't1');
+
+  // 503, not 500: the agent is fine, the browser is not running with a port.
+  agent.ctx.browser = createBrowserTabs({}, {
+    connect: async () => { throw new Error('nope'); },
+  });
+  const down = await agent.fetch('/browser/tabs', { headers: auth });
+  assert.equal(down.status, 503);
+  assert.equal((await down.json()).error, 'browser_not_connected');
+});

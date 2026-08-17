@@ -1,0 +1,43 @@
+import { Router } from 'express';
+import { log } from '../logger.js';
+
+/**
+ * Tabs, over CDP rather than over the extension's host permissions.
+ *
+ * Both routes take an optional `port`, because a debug port *is* the browser
+ * here — the panel names one when it wants tabs from a browser other than its
+ * own, which an extension can never reach.
+ */
+export function browserRoutes(ctx) {
+  const router = Router();
+
+  const failed = (res, err) => {
+    log.warn('browser_tabs_failed', { code: err?.code, message: err?.message });
+    return res.status(err?.code === 'browser_not_connected' ? 503 : 502).json({
+      error: err?.code ?? 'tabs_failed',
+      detail: err?.message ?? 'could not read tabs',
+    });
+  };
+
+  router.get('/browser/tabs', async (req, res) => {
+    try {
+      res.json(await ctx.browser.list({ port: req.query.port }));
+    } catch (err) {
+      failed(res, err);
+    }
+  });
+
+  router.post('/browser/page', async (req, res) => {
+    const id = req.body?.id;
+    if (id !== undefined && id !== null && typeof id !== 'string') {
+      return res.status(400).json({ error: 'invalid_request', detail: 'id must be a string' });
+    }
+    try {
+      res.json(await ctx.browser.read({ port: req.body?.port, id: id ?? null }));
+    } catch (err) {
+      failed(res, err);
+    }
+  });
+
+  return router;
+}

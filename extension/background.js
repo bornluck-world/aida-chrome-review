@@ -2,7 +2,11 @@ import { MSG, PORT_CHAT } from './lib/messages.js';
 import * as agent from './lib/agent-client.js';
 import { startBridge, stopBridge } from './lib/bridge.js';
 import { restoreKeepAwake } from './lib/power.js';
-import { getPageContext, activeTab, assertScriptable, listTabs, getMultiPageContext } from './lib/page.js';
+// `page.js` still serves the bridge — Flow and the relay drive a page through
+// the extension, where a host permission is exactly what makes that possible.
+// What left is the panel's own Page and Tabs buttons, which now go through the
+// agent over CDP.
+import { activeTab } from './lib/page.js';
 
 /**
  * Service worker — the only part of the extension that talks to the agent
@@ -94,17 +98,14 @@ const handlers = {
   [MSG.SESSION_DELETE]: ({ id }) => agent.deleteSession(id),
   [MSG.SAVE_MEMORY]: ({ long }) => agent.saveLongMemory(long),
   [MSG.SKILLS]: () => agent.listSkills(),
+  [MSG.BROWSER_TABS]: ({ port } = {}) => agent.browserTabs({ port }),
+  [MSG.BROWSER_PAGE]: ({ id, port } = {}) => agent.browserPage({ id, port }),
   [MSG.TEST_KEY]: ({ name, key }) => agent.testProviderKey({ name, key }),
   [MSG.SAVE_KEY]: ({ name, key }) => agent.saveProviderKey({ name, key }),
   [MSG.CLEAR_KEY]: ({ name }) => agent.clearProviderKey(name),
   [MSG.SET_PROVIDER_OPTIONS]: ({ name, ...options }) => agent.setProviderOptions({ name, options }),
   [MSG.EXEC_DECISION]: ({ jobId, approved }) => agent.execDecision({ jobId, approved }),
   [MSG.EXEC_KILL]: ({ jobId }) => agent.execKill({ jobId }),
-  [MSG.PAGE_CONTEXT]: async () => {
-    const tab = await activeTab();
-    assertScriptable(tab);
-    return getPageContext(tab.id);
-  },
   [MSG.RESTART_BRIDGE]: async () => {
     // The instance name is sent when the stream opens, so a rename only takes
     // effect on a fresh connection. startBridge() no-ops while one is already
@@ -116,8 +117,6 @@ const handlers = {
   },
   [MSG.RELAY]: ({ path = '', method = 'GET', body }) => agent.relay({ path, method, body }),
   [MSG.FLOW]: ({ path = '', method = 'GET', body }) => agent.flow({ path, method, body }),
-  [MSG.ALL_TABS]: async () => listTabs(),
-  [MSG.MULTI_PAGE_CONTEXT]: async ({ tabIds }) => getMultiPageContext(tabIds ?? []),
   [MSG.OPEN_SIDE_PANEL]: async () => {
     const tab = await activeTab();
     if (tab?.windowId) {

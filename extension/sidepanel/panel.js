@@ -570,30 +570,32 @@ el('stop').addEventListener('click', () => {
 el('page').addEventListener('click', async () => {
   const btn = el('page');
   btn.disabled = true;
-  const res = await send(MSG.PAGE_CONTEXT);
+  // Through the agent over CDP, not through `chrome.scripting` — injecting
+  // needs host permission for the page's URL, and AIDA lists eight chat sites,
+  // so this button used to work on those and quietly fail elsewhere.
+  const res = await send(MSG.BROWSER_PAGE, {});
   btn.disabled = false;
 
   if (!res.ok) {
     const why = {
-      restricted_page: 'That page cannot be read by extensions.',
-      no_active_tab: 'No active tab.',
+      browser_not_connected: 'This browser has no debug port. Start it with the AIDA launcher.',
+      no_tab: 'No open tab to read.',
+      page_unreadable: 'That page would not answer.',
       not_paired: 'Not paired with the agent.',
     };
-    return notice(why[res.error] ?? `Could not read the page: ${res.error}`);
+    return notice(why[res.error] ?? `Could not read the page: ${explainReply(res)}`);
   }
 
   const page = res.data;
-  const excerpt = page.selection || page.text;
-  const header = page.selection
-    ? 'Selected text:'
-    : `Page text${page.truncated ? ' (truncated)' : ''}:`;
-
   input.value = [
     'Context from the current page:',
     `URL: ${page.url}`,
     `Title: ${page.title}`,
-    header,
-    excerpt.slice(0, 8000),
+    // The tab id, said out loud: with four ChatGPT tabs open, a title and a
+    // URL do not answer "which one did it read?".
+    `Tab: ${page.id}`,
+    `Page text${page.chars > page.text.length ? ' (truncated)' : ''}:`,
+    page.text.slice(0, 8000),
     '',
     input.value,
   ].join('\n');
@@ -713,30 +715,43 @@ el('clearAttachments')?.addEventListener('click', () => {
 el('multiTabBtn')?.addEventListener('click', async () => {
   const modal = el('tabPickerModal');
   const tabListEl = el('tabList');
-  tabListEl.innerHTML = 'Loading tabs…';
+  tabListEl.textContent = 'Loading tabs…';
   modal.hidden = false;
 
-  const res = await send(MSG.ALL_TABS);
+  const res = await send(MSG.BROWSER_TABS, {});
   if (!res.ok || !res.data) {
     showError(tabListEl, `Could not load tabs: ${explainReply(res)}`);
     return;
   }
 
-  tabListEl.innerHTML = '';
-  for (const tab of res.data) {
+  tabListEl.replaceChildren();
+  for (const tab of res.data.tabs ?? []) {
     const label = document.createElement('label');
     label.className = 'popover-item';
     const chk = document.createElement('input');
     chk.type = 'checkbox';
     chk.value = tab.id;
-    chk.checked = tab.active;
+    // The one in front is the likely answer, so it starts ticked — but every
+    // other tab is a tick away, which is the whole reason this list exists.
+    chk.checked = tab.focused;
 
-    const span = document.createElement('span');
-    span.textContent = tab.title || tab.url;
+    const text = document.createElement('span');
+    text.className = 'tab-pick';
+    const name = document.createElement('span');
+    name.textContent = tab.title || tab.url;
+    const where = document.createElement('span');
+    where.className = 'tab-pick-id';
+    // Id and state on the row: two tabs of the same site have the same title,
+    // and after the attach lands in the composer the id is the only way back
+    // to which one it was.
+    where.textContent = [tab.focused ? 'in front' : tab.visible ? 'visible' : 'background', tab.id]
+      .join(' · ');
+    text.append(name, where);
 
-    label.append(chk, span);
+    label.append(chk, text);
     tabListEl.append(label);
   }
+  if ((res.data.tabs ?? []).length === 0) tabListEl.textContent = 'No open tabs on the debug port.';
 });
 
 el('closeTabModal')?.addEventListener('click', () => {
@@ -745,25 +760,27 @@ el('closeTabModal')?.addEventListener('click', () => {
 
 el('confirmTabSelection')?.addEventListener('click', async () => {
   const checkedNodes = el('tabList').querySelectorAll('input[type="checkbox"]:checked');
-  const selectedTabIds = Array.from(checkedNodes).map((n) => parseInt(n.value, 10));
+  const chosen = Array.from(checkedNodes).map((n) => n.value);
   el('tabPickerModal').hidden = true;
+  if (chosen.length === 0) return;
 
-  if (selectedTabIds.length === 0) return;
+  // One request per tab, because each is an attach-and-evaluate against a
+  // different target — and one unreadable tab must not lose the others.
+  const results = await Promise.all(chosen.map((id) => send(MSG.BROWSER_PAGE, { id })));
+  const pages = results.filter((r) => r.ok).map((r) => r.data);
+  const failures = results.filter((r) => !r.ok);
+  if (failures.length) notice(`${failures.length} tab(s) could not be read: ${explainReply(failures[0])}`);
+  if (pages.length === 0) return;
 
-  const res = await send(MSG.MULTI_PAGE_CONTEXT, { tabIds: selectedTabIds });
-  if (res.ok && Array.isArray(res.data)) {
-    attachedTabsContext = res.data;
-    updateAttachmentUI();
+  attachedTabsContext = pages;
+  updateAttachmentUI();
 
-    // Append context text into input box
-    const formattedContext = attachedTabsContext.map((c) => 
-      `--- [Tab Context: ${c.title}] ---\nURL: ${c.url}\n${(c.selection || c.text).slice(0, 3000)}`
-    ).join('\n\n');
+  const formatted = pages.map((c) =>
+    `--- [Tab ${c.id}: ${c.title}] ---\nURL: ${c.url}\n${(c.text ?? '').slice(0, 3000)}`).join('\n\n');
 
-    input.value = [formattedContext, '', input.value].join('\n').trim();
-    input.dispatchEvent(new Event('input'));
-    input.focus();
-  }
+  input.value = [formatted, '', input.value].join('\n').trim();
+  input.dispatchEvent(new Event('input'));
+  input.focus();
 });
 
 // Provider picker

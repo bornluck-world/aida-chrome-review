@@ -42,6 +42,11 @@ export const MSG = {
   // Every skill on disk, so the panel can draw a box per skill. Which ones are
   // in play for a turn is a different question, and `/chat/preview` answers it.
   SKILLS: 'aida/skills',
+  // Tabs, read by the agent over the debug port rather than by the extension
+  // through `chrome.scripting`, which can only reach a host the manifest
+  // lists. Also the only way to see another browser's tabs.
+  BROWSER_TABS: 'aida/browserTabs',
+  BROWSER_PAGE: 'aida/browserPage',
   // An API key, typed in the panel. Sent through the worker to the agent,
   // which writes it to .aida/keys/. Never stored by the extension.
   TEST_KEY: 'aida/testKey',
@@ -51,9 +56,12 @@ export const MSG = {
   SET_PROVIDER_OPTIONS: 'aida/setProviderOptions',
   EXEC_DECISION: 'aida/execDecision',
   EXEC_KILL: 'aida/execKill',
-  PAGE_CONTEXT: 'aida/pageContext',
-  MULTI_PAGE_CONTEXT: 'aida/multiPageContext',
-  ALL_TABS: 'aida/allTabs',
+  // `pageContext`, `multiPageContext` and `allTabs` used to live here. They
+  // read pages through `chrome.scripting`, which needs a host permission per
+  // URL, so they worked on the eight sites the manifest lists and quietly
+  // failed everywhere else. Replaced by BROWSER_PAGE and BROWSER_TABS above.
+  // The bridge still uses `page.js` directly — Flow and the relay *want* the
+  // extension's access, because it is what drives a chat site.
   OPEN_SIDE_PANEL: 'aida/openSidePanel',
   // The bridge sends this browser's name when it connects, so renaming has to
   // drop the stream and reconnect — otherwise the agent keeps the old name
