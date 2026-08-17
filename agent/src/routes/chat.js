@@ -4,6 +4,7 @@ import { errorEvent } from '../providers/base.js';
 import { shellToolDefinition, runShellTool } from '../tools/shell-tool.js';
 import { skillsFor, composeSkills } from '../skills/index.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
+import { lowestEffort } from '../providers/api-catalog.js';
 import { log } from '../logger.js';
 
 const MAX_MESSAGES = 200;
@@ -252,6 +253,7 @@ export function chatRoutes(ctx) {
       .join('\n\n');
 
     let summary = '';
+    let thought = 0;
     try {
       for await (const event of provider.stream({
         messages: [{ role: 'user', content: transcript }],
@@ -264,9 +266,26 @@ export function chatRoutes(ctx) {
         // shell here would be acting on a conversation rather than describing
         // it.
         tools: [],
-        maxTokens: 1_024,
+        /**
+         * The least reasoning the model offers, and a budget four times what it
+         * was.
+         *
+         * `max_tokens` on this dialect counts **reasoning tokens too**. Luna's
+         * standing effort is `max`, so a 1,024-token budget was spent thinking
+         * about the summary and the request ended with `content` empty — which
+         * surfaced as "openai/gpt-5.6-luna returned nothing", a true statement
+         * about the wire and a useless one about the cause.
+         *
+         * Summarising is the wrong place to spend a reasoning budget anyway:
+         * the facts are all in the transcript and the task is to compress them,
+         * not to work anything out. An override, so the model's own setting is
+         * untouched for the next real turn.
+         */
+        effort: lowestEffort(provider.options?.efforts),
+        maxTokens: 4_096,
       })) {
         if (event.type === 'text') summary += event.text;
+        if (event.type === 'thinking') thought += event.text?.length ?? 0;
       }
     } catch (err) {
       log.warn('compact_failed', { provider: provider.name, code: err?.code, message: err?.message });
@@ -274,7 +293,18 @@ export function chatRoutes(ctx) {
     }
 
     summary = summary.trim();
-    if (!summary) return res.status(502).json({ error: 'empty_summary', detail: `${provider.model} returned nothing.` });
+    if (!summary) {
+      // Say which kind of nothing. A model that thought and never answered has
+      // run out of budget mid-reasoning; one that produced nothing at all has a
+      // different problem, and the two need different fixes.
+      log.warn('compact_empty', { provider: provider.name, model: provider.model, thoughtChars: thought });
+      return res.status(502).json({
+        error: 'empty_summary',
+        detail: thought
+          ? `${provider.model} spent the whole reply thinking (${thought.toLocaleString()} characters of reasoning) and wrote no summary. Lower its reasoning effort in Tools, or compact a shorter conversation.`
+          : `${provider.model} returned nothing.`,
+      });
+    }
 
     log.info('chat_compacted', { provider: provider.name, messages: req.body.messages.length, chars: summary.length });
     res.json({ summary, replaced: req.body.messages.length });

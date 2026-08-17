@@ -3382,3 +3382,42 @@ measuring rather than by reading:
 Each of those looked correct in the source and was wrong on screen. The pattern
 is worth naming: **a height is not a fact until something has been laid out**,
 and a panel that starts hidden has been laid out twice.
+
+---
+
+## D105
+### `max_tokens` counts thinking, so Compact was spending its whole budget on it
+
+**Symptom, reported from real use:** `Could not compact: openai/gpt-5.6-luna
+returned nothing.`
+
+**Cause.** On the OpenAI dialect `max_tokens` bounds *reasoning tokens as well
+as content*. Compaction asked for 1,024 of them, and Luna's standing effort is
+`max` — so the model reasoned about the summary until the budget ran out and
+the reply arrived with `content` empty. The error message was true about the
+wire and useless about the cause.
+
+**Two fixes, and the first is the real one.** A summarisation turn now asks for
+the **least reasoning the model offers**, because the facts are all in the
+transcript and the task is to compress them, not to work anything out. The
+budget also went from 1,024 to 4,096, which matters for a long conversation but
+would not on its own have fixed this.
+
+**The override is per request.** `stream({ effort })` is passed to `knobs()`
+for that call and never touches the stored setting, so the next ordinary turn
+still gets the effort the user chose in Tools. Worth noting `/chat` had been
+passing `effort` for a while and the adapter's `stream` never accepted the
+parameter — a silent drop of exactly the [D97](#d97) shape, found while fixing
+this.
+
+**The lowest rung is found by ladder, not by array order.** Luna's list starts
+at `none` and Gemini's at `low`; a caller asking for "as little as possible"
+should not have to know that, so `lowestEffort` walks a defined order.
+
+**And the failure says which kind of nothing it was.** A model that produced
+1,200 characters of reasoning and no summary has run out of budget mid-thought;
+one that produced nothing at all has a different problem. The message now names
+the first case and tells you where the effort dropdown is.
+
+Verified live against Luna: twelve messages compacted to a 347-character
+summary with all six checksums intact.

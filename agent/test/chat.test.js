@@ -260,6 +260,60 @@ test('the preview is the same composition the real request uses', async (t) => {
   assert.equal(body.ownSystem, 'Mine.', 'so the panel can tell the two apart');
 });
 
+test('compacting asks for the least reasoning the model offers, and a real budget', async (t) => {
+  // The live failure: "openai/gpt-5.6-luna returned nothing." `max_tokens`
+  // counts reasoning tokens on the OpenAI dialect, Luna's standing effort is
+  // `max`, and 1,024 tokens of it were spent before any summary existed.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  let asked = null;
+  withProvider(agent, {
+    ...stubProvider([]),
+    options: { efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], effort: 'max' },
+    async *stream(request) {
+      asked = request;
+      yield { type: 'text', text: 'notes' };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+  });
+
+  const { status, body } = await postJson(agent, '/chat/compact', {
+    provider: 'stub',
+    messages: [{ role: 'user', content: 'hello' }, { role: 'assistant', content: 'hi' }],
+  });
+  assert.equal(status, 200);
+  assert.equal(body.summary, 'notes');
+  assert.equal(asked.effort, 'none', 'the cheapest rung, not the stored one');
+  assert.equal(asked.maxTokens, 4_096);
+  assert.deepEqual(asked.tools, [], 'summarising is not a turn that reaches for a shell');
+});
+
+test('a model that only thinks is told apart from one that says nothing', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, {
+    ...stubProvider([]),
+    async *stream() {
+      yield { type: 'thinking', text: 'x'.repeat(1200) };
+      yield { type: 'done', stopReason: 'length' };
+    },
+  });
+
+  const { status, body } = await postJson(agent, '/chat/compact', {
+    provider: 'stub',
+    messages: [{ role: 'user', content: 'hello' }],
+  });
+  assert.equal(status, 502);
+  assert.equal(body.error, 'empty_summary');
+  // "Returned nothing" was true about the wire and useless about the cause.
+  // The two failures need different fixes, so they read differently.
+  assert.match(body.detail, /spent the whole reply thinking/);
+  assert.match(body.detail, /1,200 characters of reasoning/);
+  assert.match(body.detail, /Lower its reasoning effort/);
+});
+
 test("a session's memory reaches the prompt, and its toggle takes it away", async (t) => {
   const agent = await startTestAgent({ shellMode: 'off', skills: {} });
   t.after(() => agent.close());

@@ -220,6 +220,50 @@ test("an effort the selected model does not offer gives way to the model's own",
   });
 });
 
+test('a per-request effort overrides the stored one, for that request only', async () => {
+  // Why it exists: `max_tokens` counts reasoning tokens on this dialect, so a
+  // summarisation turn under Luna's standing `max` effort spent its whole
+  // budget thinking and returned empty content — "the model returned nothing".
+  await withFetch(
+    [
+      () => sse([delta({ content: 'a' }), delta({}, 'stop')]),
+      () => sse([delta({ content: 'b' }), delta({}, 'stop')]),
+    ],
+    async (sent) => {
+      const p = createOpenAICompatProvider({
+        name: 'test',
+        apiKey: 'k',
+        config: {
+          baseUrl: 'https://example.test/v1',
+          model: 'wide',
+          models: [{ id: 'wide', efforts: ['none', 'low', 'max'], defaultEffort: 'max' }],
+        },
+      });
+
+      await drain(p.stream({ messages: [{ role: 'user', content: 'x' }], effort: 'none' }));
+      assert.deepEqual(sent[0].reasoning, { effort: 'none' });
+
+      // And the next ordinary turn is untouched — an override is for one
+      // request, not a setting change made behind the user's back.
+      await drain(p.stream({ messages: [{ role: 'user', content: 'x' }] }));
+      assert.deepEqual(sent[1].reasoning, { effort: 'max' });
+      assert.equal(p.options.effort, 'max');
+    },
+  );
+});
+
+test('the lowest rung is found by ladder, not by list order', async () => {
+  const { lowestEffort } = await import('../src/providers/api-catalog.js');
+  // The two real ladders start at different rungs, which is the whole reason a
+  // caller asking for "as little thinking as possible" must not index into the
+  // array it happens to be given.
+  assert.equal(lowestEffort(['none', 'low', 'medium', 'high', 'xhigh', 'max']), 'none');
+  assert.equal(lowestEffort(['low', 'medium', 'high']), 'low');
+  assert.equal(lowestEffort(['max', 'low', 'high']), 'low', 'order in the array does not decide');
+  assert.equal(lowestEffort([]), null);
+  assert.equal(lowestEffort(null), null, 'a model with no ladder gets no override');
+});
+
 test("a provider-wide effort never overrides a model that lacks that rung", () => {
   // The shape that produced the bug: one `effort` field, written before the
   // setting was per model, inherited by all of them. Gemini offers three rungs

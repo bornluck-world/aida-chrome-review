@@ -232,11 +232,14 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
    * `chat_template_kwargs.enable_thinking` is Agnes's template argument. A
    * model that declares neither gets neither field on the wire.
    */
-  function knobs() {
+  function knobs(effortOverride = null) {
     const current = entry();
     const body = {};
 
-    const chosen = effortFor(model);
+    // An override is for one request — a summarisation turn asking for less
+    // reasoning than the model's standing setting, say. It never touches the
+    // stored value, so the next ordinary turn is unaffected.
+    const chosen = effortOverride ?? effortFor(model);
     // Only an effort the model actually offers. A stale setting left over from
     // another model — six rungs on Luna, three on Gemini — would otherwise be
     // sent to a vendor that rejects it.
@@ -259,7 +262,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
    * still lands in the caller's `runShellTool` with its approval card and
    * `shellMode` ceiling.
    */
-  async function* stream({ messages, system, maxTokens, signal, tools, executeTool }) {
+  async function* stream({ messages, system, maxTokens, signal, tools, executeTool, effort = null }) {
     const useTools = Boolean(tools?.length) && typeof executeTool === 'function';
     const conversation = system ? [{ role: 'system', content: system }, ...messages] : [...messages];
 
@@ -273,7 +276,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
           // that silently truncates a vendor offering sixteen times that.
           max_tokens: maxTokens ?? config.maxTokens ?? entry()?.maxOutputTokens ?? 4096,
           messages: conversation,
-          ...knobs(),
+          ...knobs(effort),
           ...(useTools ? { tools: asFunctions(tools) } : {}),
         },
         signal,

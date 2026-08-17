@@ -25,6 +25,22 @@ import { keyEnvVar } from './base.js';
 export const DEFAULT_API_ID = 'openrouter';
 export const DEFAULT_API_MODEL = 'openai/gpt-5.6-luna';
 
+/**
+ * Reasoning rungs, cheapest first.
+ *
+ * A ladder rather than the order a model happens to list them in: the two
+ * ladders here are already different lengths, and a caller that wants "as
+ * little thinking as possible" should not have to know that Luna's list starts
+ * at `none` and Gemini's at `low`.
+ */
+export const EFFORT_ORDER = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+/** The least a model will think, or null if it has no say in the matter. */
+export function lowestEffort(efforts) {
+  if (!Array.isArray(efforts) || efforts.length === 0) return null;
+  return EFFORT_ORDER.find((rung) => efforts.includes(rung)) ?? efforts[0];
+}
+
 export const API_CATALOG = {
   openrouter: {
     label: 'OpenRouter',
