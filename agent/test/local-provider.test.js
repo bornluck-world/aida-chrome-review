@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRegistry } from '../src/providers/index.js';
@@ -219,7 +219,12 @@ test('the NPU detector does not match the word "Input"', async () => {
   }
 });
 
-test('an NPU is reported as present but never as usable', async () => {
+// Its own timeout: this one probes real hardware — node-llama-cpp loads a
+// native module and asks the GPU what it is — and under a full parallel suite
+// that has crossed the 15s default often enough to fail a run that was fine.
+// A flaky red is worse than a slow green, because it teaches you to re-run
+// instead of to read.
+test('an NPU is reported as present but never as usable', { timeout: 60_000 }, async () => {
   // llama.cpp's own type is `metal | cuda | vulkan | false` — there is no NPU
   // backend to select. Reporting one as usable would promise acceleration no
   // code path here can deliver.
@@ -623,6 +628,42 @@ test('a key saved through the route makes a broken provider work, with no restar
   });
   assert.equal((await del.json()).removed, true);
   assert.equal(listed().ok, false, 'and removing it puts the provider back');
+});
+
+test('a key written straight into the file needs no restart either', async (t) => {
+  // The dialog's path already worked. This is the other one, and it is the one
+  // the empty key files invite: the slot exists, so the obvious move is to
+  // open it in an editor and paste — which no route hears about.
+  const { startTestAgent } = await import('./helpers.js');
+  const { keyFile } = await import('../src/providers/keys.js');
+  const home = mkdtempSync(join(tmpdir(), 'aida-keyfile-'));
+  const previousHome = process.env.AIDA_HOME;
+  const envName = 'AIDA_PROVIDER_AGNES_KEY';
+  const previousKey = process.env[envName];
+  delete process.env[envName];
+  process.env.AIDA_HOME = home;
+
+  const agent = await startTestAgent({
+    providers: { agnes: { type: 'openai-compat', catalog: 'agnes' } },
+  });
+  t.after(() => {
+    agent.close();
+    if (previousKey !== undefined) process.env[envName] = previousKey;
+    if (previousHome === undefined) delete process.env.AIDA_HOME;
+    else process.env.AIDA_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  const slot = keyFile('agnes', home);
+  assert.equal(existsSync(slot), true, 'an empty slot is created at startup');
+  assert.equal(readFileSync(slot, 'utf8'), '', 'empty, because an empty file is not a key');
+
+  const listed = () => agent.ctx.providers.list().find((p) => p.name === 'agnes');
+  assert.equal(listed().ok, false, 'and the provider is still broken for want of one');
+
+  writeFileSync(slot, 'sk-pasted-by-hand\n', 'utf8');
+  assert.equal(listed().ok, true, 'picked up on the next listing, no restart');
+  assert.deepEqual(listed().key, { present: true, source: 'file' });
 });
 
 test('reloading one provider does not rebuild the others', async () => {

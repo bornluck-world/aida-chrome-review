@@ -1271,6 +1271,8 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | A balloon tooltip is attached but never appears | Two causes, both invisible from the DOM — every attribute is correct. **`overflow: hidden` clips the element's own `::after`**, and that is what balloon.css draws the bubble as, so anything ellipsised cannot also host its own tooltip. And an element that already defines `::after` (a disclosure caret, say) **wins on `content`**, so the bubble renders as a small box holding the caret. Host the tooltip on a non-clipping ancestor, and leave both pseudo-elements free. | `extension/sidepanel/panel.css` |
 | A reasoning model answers with nothing at all | node-llama-cpp splits a reply into **segments**, and `onTextChunk` is given only the plain ones. Qwen3.5 thinks before it answers, so every chunk was a `thought` segment, the callback fired zero times, and a model that streamed 302 chunks was reported as an empty reply. Read `onResponseChunk` and emit thoughts as `thinking` events — which the provider contract already defined and the panel already rendered ([D64](SUMMARIZE.md#d64)). | `agent/src/providers/local.js` |
 | A model whose card leads with "tool use" never calls a tool | Tool support is a property of the weights **and** the chat wrapper that resolves for them, and cannot be inferred from a model card. Given one function, LFM2.5-230M called it correctly; MiniCPM5-1B wrote `name="get_secret_code"> name="room">vault` as prose, which no wrapper here parses, so the handler never ran. Hence `tools` is a *measured* catalog field, false for anything unproven. | `agent/src/providers/model-store.js` |
+| A list scrolls sideways and every element measures as fitting | A balloon tooltip's `::after` counts toward its ancestors' `scrollWidth` — the same trap as [D46](SUMMARIZE.md#d46), *after* that fix, because capping the bubble at 200px made it narrower and did not stop it counting. 200px of phantom width on a 47px button: the Local list measured `scrollWidth` 545 against `clientWidth` 387 with no bounding rect crossing the edge. Also note `overflow-y: auto` makes a list its own scroll container, so it opts out of the panel-wide `overflow-x: hidden` ([D91](SUMMARIZE.md#d91)). | `extension/sidepanel/panel.js` |
+| A key is pasted into the right file and the provider stays broken | The failure is recorded **at construction**, so a provider with no key stays broken until something rebuilds it. The key dialog does; an editor does not. Matters more now the key files are created empty on purpose — the slot invites the gesture that had no listener ([D90](SUMMARIZE.md#d90)). | `agent/src/providers/index.js` |
 | A dropdown shows a setting nobody chose | A `select` whose `value` matches **no option displays its first option**, silently. Gemini's effort resolved to `max` — inherited from a provider-wide `"effort"` written before the setting was per model — which is not one of its three rungs, so the panel drew `low` and looked deliberate. `knobs()` already refused to put the stale rung on the wire, so the request was correct and only the *display* was wrong, which is why it lived: a wrong request shows up in a log, a wrong dropdown only shows up to a person looking at it. Resolve against what the model offers, and render an unmatched value as `(not offered)` rather than guessing ([D89](SUMMARIZE.md#d89)). | `agent/src/providers/openai-compat.js` |
 | A catalogue default can never be changed again for a user who once saved a setting | Persisting the **resolved** per-model map wrote all three models' efforts the first time any one of them was saved, filling the others in from the catalogue. Once a default is in `config.json` it is a choice, and the entry always wins over its preset. Persist only what was explicitly chosen ([D89](SUMMARIZE.md#d89)). | `agent/src/routes/providers.js` |
 | A shipped, tested, verified supervisor supervises nothing | `npm start` was repointed at `supervisor.js` and the launcher every session actually uses still ran `node agent/src/index.js`. Both were true at once, so the feature was verified by hand and never active in real use. Found by reading the live process's command line. Change the entry point *and* the thing that starts it. | `cdp/start-aida.ps1` |
@@ -1365,3 +1367,75 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | Renaming a browser has no effect | The name is sent when the stream *opens*, and `startBridge()` no-ops while one is running | `extension/lib/bridge.js` |
 
 **The meta-lesson, worth keeping:** every one of these was invisible to unit tests and most were invisible to the CDP path. **CDP working is not evidence the extension leg works** — `Runtime.evaluate` runs in the main world, in an active tab, with no permission model. The extension has none of those three advantages. Verify the leg you ship ([D14](SUMMARIZE.md#d14)).
+
+---
+
+## 17. Chat workspace — sessions, panels, and CDP context
+
+Requested 2026-08-17. The Chat tab was built as one column: model picker,
+instruction, transcript, composer. It has since grown a preview, a context
+line, Clear and Compact, and two attachment buttons, all stacked above the
+messages. This restructures it around a **session**, with the settings that
+belong to a session moved off the transcript and into their own panels.
+
+### 17.1 Shape
+
+```
+Session ▾   Model ▾                        <- two pickers, session first
+[ Conversation | Instruction | Skill | Tools | Memory | Overview ]
+```
+
+| Panel | Holds | Notes |
+| --- | --- | --- |
+| Conversation | The transcript and the composer | The only panel you type into |
+| Instruction | The editable instruction, and nothing else | Was the top half of `chat-instructions` |
+| Skill | Every loaded skill, selectable | PowerShell defaults to auto-approve |
+| Tools | Every tool the provider could be offered, selectable | A selection can only ever narrow what the policy already allows |
+| Memory | Long-term and short-term conversation memory, both editable | Long-term outlives the session; short-term is this session's running summary |
+| Overview | The whole composed body that would be sent | Was `sent-body`; a preview of a turn before it is sent |
+
+**Why a session at all.** Three things already want one: the working directory
+a script runs in, the memory that survives a Clear, and the answer to "which
+conversation am I in". Sessions live agent-side, because the agent is what
+creates the directory and holds the memory, and the panel is a view of them.
+
+### 17.2 Working directory
+
+Named per conversation rather than per run, so a chain of commands can leave
+files for the next one:
+
+- Chat: `aida-temp-script/conversation-<session-id>`
+- Flow: `aida-temp-script/flow-<vendor>-<chat-id>`
+
+Stated in the instruction the model receives, so it knows where to write.
+
+### 17.3 Page and Tabs come from CDP
+
+Today both read `chrome.tabs` through the extension's manifest permissions.
+They move to CDP, asked of the agent:
+
+- **Page** — the tab currently being viewed, its id shown
+- **Tabs** — a picker over open tabs, each id shown
+
+The id is the answer to "which of these three ChatGPT tabs did it read?", which
+the current wording cannot express.
+
+### 17.4 Errors are dismissible
+
+Every error the panel shows gets a dismiss control. An error that cannot be
+cleared becomes furniture, and furniture is not read.
+
+### 17.5 Order of work
+
+1. ✅ Models tab: key chip is the control, empty key slots, no sideways scroll
+   ([D90](SUMMARIZE.md#d90), [D91](SUMMARIZE.md#d91), [D92](SUMMARIZE.md#d92))
+2. Dismissible errors — small, and everything after it produces more of them
+3. Sessions: agent-side store, id, the picker
+4. The six panels
+5. Working directory in both prompts
+6. Page and Tabs over CDP
+
+**Open, and decided rather than asked:** memory is two editable texts — a
+long-term one carried across sessions and a short-term one holding this
+session's running summary, which is what Compact already produces. If that
+reading is wrong it is cheap to change while it is still two text fields.

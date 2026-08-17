@@ -2874,3 +2874,76 @@ shows `<value> (not offered)`, disabled and selected, instead of silently
 choosing the first rung. Verified live against a scratch agent with the old
 `"effort": "max"` still in config: Gemini resolves to `high`, and saving
 `medium` on Gemini persisted exactly `{"google/gemini-3.7-flash": "medium"}`.
+
+---
+
+## D90
+### An empty file is a better instruction than a README
+
+**Chosen:** every hosted provider gets an empty `.aida/keys/<name>` at startup,
+and a key that appears in one is picked up without a restart.
+
+**Why a file that holds nothing is worth creating.** "Where does the key go?"
+had a written answer and no visible one. An empty, correctly-named slot turns
+a path someone has to type into a file they can open. It is not a key —
+`providerKey` trims and returns null — so nothing about which providers work
+changes; only whether the place to put one is discoverable.
+
+**And then it has to actually work.** The panel's key dialog rebuilds the
+provider, so that path never needed a restart. Editing the file is the path the
+empty slot *invites*, and no route hears about it — so the obvious gesture was
+the broken one. `revive()` rebuilds any provider that is broken specifically
+for `missing_api_key` and now has a readable key, on `list()` and on `resolve()`.
+Bounded work: broken providers only, and a `readFileSync` on a name or two.
+
+Verified live on a scratch home: both slots created empty, `agnes` reported
+`missing_api_key`, a key pasted into the file with `Set-Content`, and the very
+next `/providers` reported it usable — no restart, no dialog.
+
+---
+
+## D91
+### A tooltip that fits is still 200px of width
+
+**Chosen:** the Local model list uses `title` rather than balloon tooltips, and
+`.models-list` carries `overflow-x: hidden`.
+
+**The symptom** was a horizontal scrollbar in a list whose content plainly fits.
+Measured: `scrollWidth` 545 against `clientWidth` 387, and **no element's
+bounding rect crossed the right edge** — 158px of overflow with nothing in it.
+
+**This is [D46](#d46)'s trap a second time, after that fix.** An absolutely
+positioned `::after` counts toward every ancestor's scrollable overflow.
+Capping the bubble at `max-width: 200px` made it *narrower*; it did not stop it
+counting. A 200px bubble on a 47px Delete button contributes 200px to the row,
+the block and the list. So the earlier fix was a reduction misread as a repair
+— the scrollbar stayed, and the measurement that would have shown it was never
+retaken.
+
+**Why `title` here.** The hint on Delete is a sentence naming the model, and the
+model's name is on the row above it — a native tooltip loses nothing. The list
+also gets `overflow-x: hidden`, which the panel already has at the top level:
+`overflow-y: auto` makes any list its own scroll container, so a nested
+scroller opts out of the panel-wide backstop. The standing consequence, written
+in the CSS: **a balloon inside a scrolling list will be clipped**, so rows there
+use `title`.
+
+Verified live over CDP after the fix: `scrollWidth` 387, `clientWidth` 387.
+
+---
+
+## D92
+### The chip is the button
+
+**Chosen:** the key chip in the Models list is a `<button>` that opens the key
+dialog. The row around it is inert again.
+
+**Why not the whole row.** A row that is one big click target sounds friendlier
+and takes away everything else the row could do: reading a model's facts,
+selecting its id to paste somewhere, clicking a control that lands inside it.
+Every one of those opened a modal instead. The chip already says what it is
+about — `key: file`, `no key` — so it is the honest target, and being a real
+button makes it keyboard-reachable, which the row never was.
+
+The chip keeps its `stopPropagation`, so a row that gains its own click later
+cannot swallow this one.

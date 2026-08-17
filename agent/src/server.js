@@ -9,6 +9,7 @@ import { notFound, errorHandler } from './middleware/errors.js';
 import { execRoutes } from './routes/exec.js';
 import { readPairedOrigins, ensureToken, PairingWindow } from './token.js';
 import { createRegistry } from './providers/index.js';
+import { ensureKeyFiles } from './providers/keys.js';
 import { loadSkills } from './skills/index.js';
 import { resolvePowerShell } from './shell/resolve.js';
 import { createPolicy } from './shell/policy.js';
@@ -45,6 +46,18 @@ export function createContext(config, { pairing, powershell } = {}) {
 
   const policy = createPolicy(config);
   const audit = createAudit(config.home);
+
+  // A named, empty slot per hosted provider, so "where does the key go?" is
+  // answered by a file that is already there. Created before the registry so a
+  // key written into one at any point is picked up ([D90](../../SUMMARIZE.md)).
+  // No `home` argument on purpose: every other key operation — read, save,
+  // status — defaults to `aidaHome()`, and a slot created somewhere other than
+  // where the key is read from would be worse than no slot at all.
+  ensureKeyFiles(
+    Object.entries(config.providers ?? {})
+      .filter(([, entry]) => entry?.type === 'openai-compat' || entry?.type === 'anthropic')
+      .map(([name]) => name),
+  );
 
   const ctx = {
     version: VERSION,

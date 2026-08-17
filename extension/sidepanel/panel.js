@@ -715,10 +715,7 @@ function providerRow(listEl, item) {
       row.className = 'popover-item';
       const text = document.createElement('span');
       text.textContent = `${name} · ${id}`;
-      row.append(text, keyChip(item));
-      row.classList.add('is-clickable');
-      row.title = `Set ${name}'s API key`;
-      row.addEventListener('click', () => openKeyDialog(name, item));
+      row.append(text, keyChip(item, name));
       block.append(row);
       if (typeof entry === 'object') block.append(apiMetaRow(entry));
       // On every row, because effort *is* per model now. Each row shows and
@@ -765,12 +762,7 @@ function providerRow(listEl, item) {
   label.append(span);
   // Any keyed provider, working or broken — a broken one is the likeliest to
   // need a key typed into it, so the row it offers must be the same row.
-  if (item.key) {
-    label.append(keyChip(item));
-    label.classList.add('is-clickable');
-    label.title = `Set ${name}'s API key`;
-    label.addEventListener('click', () => openKeyDialog(name, item));
-  }
+  if (item.key) label.append(keyChip(item, name));
   block.append(label);
   // A hosted model's facts come from the shortlist entry rather than from
   // `meta`, which only a local provider has.
@@ -1090,19 +1082,36 @@ function optionsRow(name, options, modelId = null) {
   return row;
 }
 
-/** Whether a provider has a key, and from where. Never the key itself. */
-function keyChip(item) {
-  const chip = document.createElement('span');
+/**
+ * Whether a provider has a key, and from where. Never the key itself.
+ *
+ * The chip *is* the control. It used to be a label on a row that was clickable
+ * end to end, which made the row's other jobs unreachable — a model row is
+ * also where you read its facts and select text out of it, and every one of
+ * those gestures opened a modal instead. A button says where to press.
+ */
+function keyChip(item, name) {
+  const chip = document.createElement('button');
+  chip.type = 'button';
   chip.className = 'key-chip';
   if (!item.key?.present) {
     chip.textContent = 'no key';
     chip.classList.add('is-missing');
-    return chip;
+  } else {
+    chip.textContent = item.key.source === 'env' ? 'key: env' : 'key: file';
   }
-  chip.textContent = item.key.source === 'env' ? 'key: env' : 'key: file';
-  chip.title = item.key.source === 'env'
-    ? 'From the environment, which takes precedence over a stored key'
-    : 'Stored in .aida/keys/';
+  chip.title = !item.key?.present
+    ? `Set ${name}'s API key`
+    : item.key.source === 'env'
+      ? 'From the environment, which takes precedence over a stored key. Click to change.'
+      : 'Stored in .aida/keys/. Click to change.';
+  chip.setAttribute('aria-label', chip.title);
+  chip.addEventListener('click', (event) => {
+    // The row around it may carry its own click one day; this one is the
+    // chip's alone.
+    event.stopPropagation();
+    openKeyDialog(name, item);
+  });
   return chip;
 }
 
@@ -1657,13 +1666,17 @@ function deleteButton(name, item, state) {
 
   const resident = item.state === 'ready' || item.state === 'loading';
   button.disabled = resident || item.weights?.downloading;
-  button.setAttribute(
-    'aria-label',
-    resident
-      ? `${name} is in memory. Unload it before deleting its weights.`
-      : `Delete ${name}'s weights from disk. It can be downloaded again.`,
-  );
-  button.dataset.balloonPos = 'up-left';
+  const why = resident
+    ? `${name} is in memory. Unload it before deleting its weights.`
+    : `Delete ${name}'s weights from disk. It can be downloaded again.`;
+  button.setAttribute('aria-label', why);
+  // `title`, not a balloon. A balloon is an absolutely-positioned `::after`,
+  // and it counts toward every ancestor's `scrollWidth` even though it is
+  // invisible and correctly placed — capped at 200px by `ui.css`, which is
+  // still 200px of phantom width on a 47px button. Measured: it alone put the
+  // Local list at scrollWidth 545 against clientWidth 387, which is the
+  // horizontal scrollbar in a list whose content fits.
+  button.title = why;
 
   let armed = false;
   const disarm = () => {

@@ -654,6 +654,15 @@ body.panel {
   flex-direction: column;
   padding: 8px 14px;
   overflow-y: auto;
+  /*
+    `overflow-y: auto` makes this its own scroll container, so the panel-level
+    `overflow-x: hidden` no longer covers it — a nested scroller reintroduces
+    the sideways scrollbar the panel spent an afternoon removing. Backstop only:
+    the actual width came from a balloon tooltip's `::after`, fixed at its
+    source. The standing consequence is that **a balloon inside this list would
+    be clipped**, so rows here use `title` instead.
+  */
+  overflow-x: hidden;
   flex: 1;
   min-height: 0;
 }
@@ -785,22 +794,34 @@ body.panel {
   color: var(--bad);
   border-color: var(--bad);
 }
-/* A row that opens the key dialog. Not a button, because the whole row is the
-   target and a button inside it would compete for the click. */
 .popover-item.is-clickable { cursor: pointer; }
 .popover-item.is-clickable:hover { color: var(--fg); }
 
+/*
+  The key chip is the control that opens the key dialog — a real `button`, not
+  a span on a row that swallowed every click across its whole width. Styled
+  back down to a chip: the base stylesheet gives buttons a background, a
+  border and 12px text, all of which would make a 9.5px pill look like a
+  submit button parked in the middle of a list.
+*/
 .key-chip {
   margin-left: auto;
   flex: 0 0 auto;
   font-family: var(--mono);
   font-size: 9.5px;
+  background: transparent;
   border: 1px solid var(--line);
   border-radius: 999px;
   padding: 1px 6px;
   color: var(--muted);
+  cursor: pointer;
+  line-height: 1.5;
 }
+.key-chip:hover,
+.key-chip:focus-visible { color: var(--fg); border-color: var(--fg); }
 .key-chip.is-missing { border-color: var(--bad); color: var(--bad); }
+.key-chip.is-missing:hover,
+.key-chip.is-missing:focus-visible { background: color-mix(in srgb, var(--bad) 12%, transparent); }
 
 #keyModal input[type="password"] {
   width: 100%;

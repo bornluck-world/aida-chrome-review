@@ -69,6 +69,29 @@ export function createRegistry(config) {
     }
   }
 
+  /**
+   * Pick up a key that appeared after startup.
+   *
+   * A provider with no key is recorded broken at construction, and stayed that
+   * way until something rebuilt it. The panel's key dialog does rebuild it, so
+   * that path always worked — but the key files are now created empty at
+   * startup precisely so they can be *edited*, and an editor is not going to
+   * call the route. Without this, the obvious way to add a key is the one that
+   * needs a restart.
+   *
+   * Only providers already broken for a missing key, and only when a key is now
+   * readable, so this is a `readFileSync` on a short list and never a rebuild
+   * of anything that is working.
+   */
+  function revive() {
+    for (const [name, why] of [...broken.entries()]) {
+      if (why.code !== 'missing_api_key') continue;
+      const entry = config.providers?.[name];
+      if (!entry || !providerKey(name, entry.type)) continue;
+      build(name);
+    }
+  }
+
   for (const name of Object.keys(config.providers ?? {})) build(name);
 
   const defaultName =
@@ -83,6 +106,7 @@ export function createRegistry(config) {
     resolve(name) {
       const key = name ?? defaultName;
       if (!key) throw new ProviderError('no_provider_configured', 'No provider is configured.');
+      if (broken.has(key)) revive();
       const provider = providers.get(key);
       if (!provider) {
         const why = broken.get(key);
@@ -116,6 +140,9 @@ export function createRegistry(config) {
     },
     /** Safe to send to a client: names, types, models — never key material. */
     list() {
+      // The panel polls this, so a key dropped into a file shows up as a
+      // working provider on the next refresh rather than at the next restart.
+      revive();
       return [
         ...[...providers.values()].map((p) => ({
           name: p.name,

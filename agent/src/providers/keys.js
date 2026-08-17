@@ -45,6 +45,32 @@ export function providerKey(name, type, { home = aidaHome() } = {}) {
   }
 }
 
+/**
+ * Create the key directory and an empty file per provider, if absent.
+ *
+ * So the answer to "where does the key go?" is a file that already exists with
+ * the right name, rather than a path in a README that has to be typed
+ * correctly. An empty file is not a key — `providerKey` trims and returns null
+ * — so this changes nothing about whether a provider works, only about whether
+ * its slot is visible.
+ *
+ * Never overwrites: an existing file holds a key.
+ */
+export function ensureKeyFiles(names, { home = aidaHome() } = {}) {
+  const dir = join(home, KEY_DIR);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const made = [];
+  for (const name of names) {
+    try {
+      // `wx` fails if it exists, which is the whole guard — a check-then-write
+      // could lose a key written between the two.
+      writeFileSync(keyFile(name, home), '', { mode: 0o600, flag: 'wx' });
+      made.push(name);
+    } catch { /* already there, which is the ordinary case */ }
+  }
+  return made;
+}
+
 /** Write a key for `name`, readable only by this user. */
 export function saveProviderKey(name, key, { home = aidaHome() } = {}) {
   const dir = join(home, KEY_DIR);
