@@ -27,6 +27,15 @@ const DEFAULTS = {
    */
   sessionId: null,
   /**
+   * A composer height the user dragged to, in pixels.
+   *
+   * Null means "follow the text", which is the default: grow to four lines and
+   * then scroll. A number means someone said what they wanted the box to be,
+   * and that survives closing the panel — a preference that resets every time
+   * is not one.
+   */
+  composerHeight: null,
+  /**
    * Which browser this copy of the extension is running in.
    *
    * The agent can have several extensions connected at once — one per Chrome

@@ -556,11 +556,26 @@ body.panel {
   overflow: hidden;
 }
 
+/*
+  Grows to four lines and then scrolls, and can be dragged to any height you
+  prefer.
+
+  The cap used to be a flat 160px — about eight lines at this size — so a
+  pasted paragraph pushed the transcript off the top of a 345px panel while you
+  were still reading it. Four lines is enough to see a whole request and small
+  enough to leave the conversation visible.
+
+  `resize: vertical` rather than none, because "enough" is a matter of taste
+  and of how long your messages are. Dragging it takes the height over: the
+  auto-grow stops, the chosen height is remembered, and it scrolls inside
+  whatever you set. The number of lines lives in one constant in `panel.js`;
+  the max-height here is only a backstop for the moment before the script runs.
+*/
 .composer textarea {
   display: block;
   width: 100%;
-  resize: none;
-  max-height: 160px;
+  resize: vertical;
+  max-height: 70vh;
   padding: 10px 11px 8px;
   border: none;
   border-radius: 0;

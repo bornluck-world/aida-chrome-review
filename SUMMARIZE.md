@@ -3327,3 +3327,43 @@ it with Alt+Down and there is no mousedown then.
 **The input is never redrawn while it has focus.** The picker re-renders on a
 poll, and writing into a focused field moves the caret to the end — which reads
 as the last keystroke being eaten.
+
+---
+
+## D104
+### The composer grows four lines, then it is yours
+
+**Chosen:** the composer auto-grows to **four lines** and then scrolls, and it
+can be dragged to any height, which is remembered.
+
+The cap was a flat 160px — about eight lines — so a pasted paragraph pushed the
+transcript off the top of a 345px panel while it was still being read. Four
+lines shows a whole request and leaves the conversation visible. Measured from
+the element's own `line-height` rather than written as pixels, so changing the
+font cannot silently change the number of lines.
+
+**A drag takes over permanently.** Once someone has said how tall they want it,
+a script that keeps re-deciding is fighting them, so the auto-grow stops and
+the box scrolls inside the chosen height. Stored in `chrome.storage`, because a
+preference that resets when the panel reopens is not one.
+
+**Three ways this got the "is it a drag?" question wrong**, all found by
+measuring rather than by reading:
+
+1. There is no resize event on a `textarea`, so a `ResizeObserver` is the only
+   way — and it sees our own writes as well as the user's. They are told apart
+   by comparing against the last height *we* applied.
+2. **The Chat panel starts `hidden`.** The composer is laid out at zero and
+   jumps to 38px when the tab is first opened. That jump was recorded as a
+   chosen height, the auto-grow switched itself off, and a twelve-line paste
+   stayed one line tall. A zero height now teaches nothing, and the first real
+   height is a baseline rather than a choice.
+3. **A side panel reports `window.innerHeight` as 0 before layout.** Clamping a
+   stored 150px against `0.6 × 0` gave `min(150, 0)`, so restoring a remembered
+   height set the composer to **zero pixels**. The clamp now runs at first
+   layout, and skips its upper bound entirely when there is no viewport to
+   measure against.
+
+Each of those looked correct in the source and was wrong on screen. The pattern
+is worth naming: **a height is not a fact until something has been laid out**,
+and a panel that starts hidden has been laid out twice.

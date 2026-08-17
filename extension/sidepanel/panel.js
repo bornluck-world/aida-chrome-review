@@ -525,10 +525,91 @@ function explainReply(res) {
 
 const input = el('input');
 
-input.addEventListener('input', () => {
+/**
+ * How tall the composer grows on its own before it starts scrolling.
+ *
+ * Four lines. It was a flat 160px — about eight at this size — which pushed
+ * the transcript off the top of a 345px panel while a pasted paragraph was
+ * still being read. Measured from the element's own line height rather than
+ * written as a pixel count, so changing the font does not silently change the
+ * number of lines.
+ */
+const COMPOSER_ROWS = 4;
+
+function composerCap() {
+  const style = getComputedStyle(input);
+  const line = Number.parseFloat(style.lineHeight) || 20;
+  const padding = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
+  return Math.round(line * COMPOSER_ROWS + padding);
+}
+
+/**
+ * A height the user dragged to, which wins over the automatic one.
+ *
+ * Null means "follow the text". Once someone resizes the box they have said
+ * what they want it to be, and a script that keeps re-deciding after that is
+ * fighting them — so the auto-grow stops for good and the box scrolls inside
+ * whatever they chose. Remembered across sessions, because a preference that
+ * resets every time the panel reopens is not a preference.
+ */
+let composerHeight = null;
+/** The last height *we* applied, so a resize can be told from an auto-grow. */
+let composerApplied = 0;
+
+/**
+ * Put a remembered height back, clamped to something usable.
+ *
+ * Not done at load, and that is the whole reason this is a function: a side
+ * panel reports `window.innerHeight` as **0** before it has been laid out, so
+ * clamping there produced `min(150, 0)` and set the composer to zero pixels.
+ * An upper bound measured against a viewport that does not exist yet is not a
+ * bound, so it is skipped until one does.
+ */
+function applyComposerHeight() {
+  const viewport = window.innerHeight || document.documentElement.clientHeight || 0;
+  const upper = viewport ? Math.round(viewport * 0.6) : Infinity;
+  composerHeight = Math.min(Math.max(composerHeight, composerCap()), upper);
+  input.style.height = `${composerHeight}px`;
+  composerApplied = input.offsetHeight;
+}
+
+function autoGrowComposer() {
+  if (composerHeight) return;
   input.style.height = 'auto';
-  input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
-});
+  input.style.height = `${Math.min(input.scrollHeight, composerCap())}px`;
+  composerApplied = input.offsetHeight;
+}
+
+input.addEventListener('input', autoGrowComposer);
+
+// A drag is any height change this script did not make. `ResizeObserver` sees
+// both, so the two are told apart by comparing against what we last set —
+// there is no resize event on a textarea to listen for instead.
+//
+// Two callbacks are not drags and both were mistaken for one. The Chat panel
+// starts `hidden`, so the composer is laid out at **zero** and then jumps to
+// its real height when the tab is first opened — measured: that 0 → 38 was
+// recorded as a chosen height, the auto-grow switched itself off, and a
+// twelve-line paste stayed one line tall.
+//
+// So: a zero height teaches nothing (the panel is hidden), and the first real
+// height is a baseline rather than a choice.
+new ResizeObserver(() => {
+  const height = input.offsetHeight;
+  if (!height) return;
+  if (!composerApplied) {
+    composerApplied = height;
+    // First real layout is also the first moment a stored height can be
+    // applied honestly — see `applyComposerHeight` for why it cannot be done
+    // at load.
+    if (composerHeight) applyComposerHeight();
+    return;
+  }
+  if (Math.abs(height - composerApplied) <= 1) return;
+  composerApplied = height;
+  composerHeight = height;
+  setSettings({ composerHeight: height });
+}).observe(input);
 
 input.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) {
@@ -542,7 +623,12 @@ el('composer').addEventListener('submit', (e) => {
   const text = input.value.trim();
   if (!text || port) return;
   input.value = '';
-  input.style.height = 'auto';
+  // Back to one line after sending — unless a height was chosen, which sending
+  // a message is no reason to discard.
+  if (!composerHeight) {
+    input.style.height = 'auto';
+    composerApplied = input.offsetHeight;
+  }
   ask(text);
 });
 
@@ -2534,6 +2620,13 @@ getSettings().then((settings) => {
   // An empty string is a deliberate "send no instructions"; only an absent
   // setting falls back to the default text.
   instructions = settings.instructions ?? DEFAULT_INSTRUCTIONS;
+  // Recorded here, applied at first layout. A stored height from a taller
+  // window still gets clamped — it just cannot be clamped yet, because the
+  // panel has no measurable viewport this early.
+  if (Number.isFinite(settings.composerHeight)) {
+    composerHeight = settings.composerHeight;
+    if (input.offsetHeight) applyComposerHeight();
+  }
   renderInstructions();
   renderProviderLabel();
   refresh();

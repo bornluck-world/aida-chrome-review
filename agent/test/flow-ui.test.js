@@ -247,6 +247,29 @@ test('the session id survives every hop between panel and agent', () => {
   assert.match(clientJs, /JSON\.stringify\(\{ messages, system, provider, sessionId \}\)/);
 });
 
+test('the composer grows by lines, not by a pixel count, and can be dragged', () => {
+  // A flat 160px cap was about eight lines, which pushed the transcript off the
+  // top of a 345px panel while a pasted paragraph was still being read.
+  assert.match(panelJs, /const COMPOSER_ROWS = 4;/);
+  // Measured from the element's own line height, so changing the font does not
+  // silently change the number of lines.
+  assert.match(panelJs, /line \* COMPOSER_ROWS \+ padding/);
+  assert.match(panelCss, /\.composer textarea \{[^}]*resize: vertical/s);
+
+  // A drag wins over the auto-grow and is remembered — and the two things that
+  // are *not* drags stay guarded: a hidden panel lays the composer out at zero,
+  // and the first real height is a baseline rather than a choice.
+  assert.match(panelJs, /if \(!height\) return;/);
+  assert.match(panelJs, /if \(!composerApplied\) \{/);
+  assert.match(panelJs, /setSettings\(\{ composerHeight: height \}\)/);
+
+  // And the stored height is clamped against a viewport that exists. A side
+  // panel reports `innerHeight` as 0 before layout, which turned `min(150, 0)`
+  // into a composer zero pixels tall.
+  assert.match(panelJs, /window\.innerHeight \|\| document\.documentElement\.clientHeight \|\| 0/);
+  assert.match(panelJs, /viewport \? Math\.round\(viewport \* 0\.6\) : Infinity/);
+});
+
 test('the keep-awake hold is declared, held per run, and expires by itself', () => {
   const manifest = JSON.parse(readFileSync(new URL('../../extension/manifest.json', import.meta.url), 'utf8'));
   const powerJs = readFileSync(new URL('../../extension/lib/power.js', import.meta.url), 'utf8');
