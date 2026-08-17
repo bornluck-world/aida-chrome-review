@@ -550,8 +550,27 @@
         own instruction, skills, memory and working directory, and the model is
         something you may change several times inside one.
       -->
-      <div class="chat-session">
-        <select id="chatSession" aria-label="Which conversation"></select>
+      <!--
+        Name, picker, New, Delete.
+
+        The name is an input because a conversation you cannot name is one you
+        cannot find again — the automatic title is its first line, which is a
+        reasonable guess and rarely what you would have called it.
+
+        The picker is the arrow alone until it is used, at which point it takes
+        the whole row and the name gets out of the way. A dropdown wide enough
+        to read every title, sitting there permanently, would leave no room to
+        type in.
+      -->
+      <div class="chat-session" id="chatSessionRow">
+        <input
+          id="sessionName"
+          type="text"
+          spellcheck="false"
+          placeholder="Name this conversation"
+          aria-label="Name of this conversation"
+        />
+        <select id="chatSession" aria-label="Switch conversation"></select>
         <button type="button" class="secondary" id="sessionNew" title="Start a new conversation">New</button>
         <button type="button" class="secondary danger" id="sessionDelete" title="Delete this conversation">Delete</button>
       </div>

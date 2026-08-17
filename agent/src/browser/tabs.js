@@ -152,7 +152,7 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
      * button means. A named id is the Tabs picker, where the choice was
      * already made and must not be second-guessed by a focus check.
      */
-    async read({ port, id = null } = {}) {
+    async read({ port, id = null, text = true } = {}) {
       return withSession(port, async (session, resolved) => {
         const { targetInfos } = await session.send('Target.getTargets');
         const tabs = targetInfos.filter(isTab);
@@ -166,6 +166,14 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
           target = tabs.find((t) => seen.get(t.targetId)?.focused)
             ?? tabs.find((t) => seen.get(t.targetId)?.visible)
             ?? tabs[0];
+        }
+
+        // Identity only. The panel attaches an id and a URL and lets the model
+        // fetch the content itself if it wants it, so pulling up to 40,000
+        // characters across the wire to throw them away would be pure waste —
+        // and on a small local window, attaching them was worse than waste.
+        if (!text) {
+          return { port: resolved, id: target.targetId, title: target.title, url: target.url };
         }
 
         const { sessionId } = await session.send('Target.attachToTarget', {

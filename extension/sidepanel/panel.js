@@ -573,7 +573,12 @@ el('page').addEventListener('click', async () => {
   // Through the agent over CDP, not through `chrome.scripting` — injecting
   // needs host permission for the page's URL, and AIDA lists eight chat sites,
   // so this button used to work on those and quietly fail elsewhere.
-  const res = await send(MSG.BROWSER_PAGE, {});
+  //
+  // `text: false`: this attaches an **identity**, not a document. The page text
+  // was thousands of characters of navigation and boilerplate spent before the
+  // model had read the question, and with `browser-control` the model can fetch
+  // exactly the part it wants — by this id — for the cost of one command.
+  const res = await send(MSG.BROWSER_PAGE, { text: false });
   btn.disabled = false;
 
   if (!res.ok) {
@@ -587,22 +592,21 @@ el('page').addEventListener('click', async () => {
   }
 
   const page = res.data;
-  input.value = [
-    'Context from the current page:',
-    `URL: ${page.url}`,
-    `Title: ${page.title}`,
-    // The tab id, said out loud: with four ChatGPT tabs open, a title and a
-    // URL do not answer "which one did it read?".
-    `Tab: ${page.id}`,
-    `Page text${page.chars > page.text.length ? ' (truncated)' : ''}:`,
-    page.text.slice(0, 8000),
-    '',
-    input.value,
-  ].join('\n');
-
+  input.value = [tabReference(page), '', input.value].join('\n');
   input.dispatchEvent(new Event('input'));
   input.focus();
 });
+
+/**
+ * A tab, as a line the model can act on.
+ *
+ * Id first, because it is the part that is unambiguous and the part
+ * `browser-control` needs to reach that exact tab — two tabs of one site have
+ * the same title and a near-identical URL.
+ */
+function tabReference(tab) {
+  return `Tab ${tab.id} — ${tab.title || 'untitled'}\nURL: ${tab.url}`;
+}
 
 el('setup').addEventListener('click', () => chrome.runtime.openOptionsPage());
 
@@ -764,9 +768,10 @@ el('confirmTabSelection')?.addEventListener('click', async () => {
   el('tabPickerModal').hidden = true;
   if (chosen.length === 0) return;
 
-  // One request per tab, because each is an attach-and-evaluate against a
-  // different target — and one unreadable tab must not lose the others.
-  const results = await Promise.all(chosen.map((id) => send(MSG.BROWSER_PAGE, { id })));
+  // Identity only, same as Page: an id and a URL per tab, and the model reads
+  // whichever it actually needs. Attaching four pages of text to ask about one
+  // of them was most of a small model's window spent before the question.
+  const results = await Promise.all(chosen.map((id) => send(MSG.BROWSER_PAGE, { id, text: false })));
   const pages = results.filter((r) => r.ok).map((r) => r.data);
   const failures = results.filter((r) => !r.ok);
   if (failures.length) notice(`${failures.length} tab(s) could not be read: ${explainReply(failures[0])}`);
@@ -775,10 +780,7 @@ el('confirmTabSelection')?.addEventListener('click', async () => {
   attachedTabsContext = pages;
   updateAttachmentUI();
 
-  const formatted = pages.map((c) =>
-    `--- [Tab ${c.id}: ${c.title}] ---\nURL: ${c.url}\n${(c.text ?? '').slice(0, 3000)}`).join('\n\n');
-
-  input.value = [formatted, '', input.value].join('\n').trim();
+  input.value = [pages.map(tabReference).join('\n\n'), '', input.value].join('\n').trim();
   input.dispatchEvent(new Event('input'));
   input.focus();
 });
@@ -1080,12 +1082,52 @@ function renderSessionPicker() {
     select.append(option);
   }
   select.disabled = turnInFlight;
+
+  const name = el('sessionName');
+  // Never while it is being typed in: re-rendering from a poll would move the
+  // caret to the end of the word and quietly undo the last keystroke.
+  if (name && document.activeElement !== name) name.value = session?.title ?? '';
+  if (name) {
+    name.disabled = turnInFlight || !session;
+    // The generated id, on hover. Not shown inline — it is a path segment, not
+    // a name — but it is what the workdir and the session file are called, so
+    // it has to be readable somewhere.
+    name.title = session ? `Conversation ${session.id}\nFiles: ${session.workdir ?? '—'}` : '';
+  }
+
   const del = el('sessionDelete');
   // The last one cannot go: deleting it would leave the tab with no
   // conversation, which is the state `loadSessions` exists to prevent.
   if (del) del.disabled = turnInFlight || sessionList.length <= 1;
   const add = el('sessionNew');
   if (add) add.disabled = turnInFlight;
+}
+
+/**
+ * Give the picker the whole row while it is open, and the name back after.
+ *
+ * A `select` renders its popup at the width it has when the popup opens, so
+ * this has to happen on `mousedown` — before the click completes. Expanding on
+ * `change` would widen a list that has already been read at 28px.
+ */
+function setPickerOpen(open) {
+  el('chatSessionRow')?.classList.toggle('is-picking', open);
+}
+
+/** Rename the conversation in view. The id never moves — it names a directory. */
+async function renameSession() {
+  if (!session) return;
+  const title = el('sessionName').value.trim();
+  const res = await send(MSG.SESSION_PATCH, { id: session.id, title });
+  if (!res.ok) {
+    showError(el('notice'), `Could not rename: ${explainReply(res)}`, { toggleHidden: true });
+    return;
+  }
+  session = { ...session, ...res.data };
+  const row = sessionList.find((s) => s.id === session.id);
+  if (row) row.title = session.title;
+  // Redraw the options, not the input: the caret is in the input.
+  renderSessionPicker();
 }
 
 /** Load one conversation and put the panel into it. */
@@ -1196,7 +1238,28 @@ function saveTranscript() {
   }, 600);
 }
 
-el('chatSession')?.addEventListener('change', (event) => openSession(event.target.value));
+el('chatSession')?.addEventListener('mousedown', () => setPickerOpen(true));
+// Keyboard opens it too (Alt+Down, or typing a letter), and there is no
+// mousedown then — so focus expands it as well. Blur puts it back either way.
+el('chatSession')?.addEventListener('focus', () => setPickerOpen(true));
+el('chatSession')?.addEventListener('blur', () => setPickerOpen(false));
+el('chatSession')?.addEventListener('change', (event) => {
+  setPickerOpen(false);
+  openSession(event.target.value);
+});
+
+el('sessionName')?.addEventListener('change', renameSession);
+el('sessionName')?.addEventListener('blur', renameSession);
+el('sessionName')?.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') el('sessionName').blur();
+  // Escape puts back what it was, rather than leaving a half-typed name that
+  // the next blur would save.
+  if (event.key === 'Escape') {
+    el('sessionName').value = session?.title ?? '';
+    el('sessionName').blur();
+  }
+});
+
 el('sessionNew')?.addEventListener('click', () => newSession());
 el('sessionDelete')?.addEventListener('click', deleteCurrentSession);
 

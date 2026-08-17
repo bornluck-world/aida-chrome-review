@@ -3272,3 +3272,58 @@ routes; all four now pass `ctx.config.configFile`. A test asserts the
 repository config is byte-identical after a route write, because this is the
 kind of bug that is invisible until it has already edited something you cared
 about.
+
+---
+
+## D102
+### Attach a tab's identity, not its contents
+
+**Chosen:** Page and Tabs attach an id and a URL. No page text.
+
+```
+Tab 8ECA227D1A3C126C20DE00C347F546D8 — AI Harness Explained
+URL: https://chatgpt.com/c/6a82e447-0800-83ec-bb02-019f3c7eb043
+```
+
+**Why the text was the wrong default.** Attaching a page meant up to 8,000
+characters of navigation, cookie banners and footer before the model reached
+the question — and attaching four tabs meant most of a 32k local window spent
+on documents the model may not need. Two tabs now cost 212 characters.
+
+**What makes it work is `browser-control`.** The model can fetch exactly the
+part it wants, from that exact tab, for the cost of one command. The id is what
+makes that possible and is why it leads the line: two tabs of one site have the
+same title and a near-identical URL.
+
+**The read is skipped, not discarded.** `POST /browser/page` takes `text:
+false` and returns without attaching to the target at all, so nothing crosses
+the wire to be thrown away. It defaults to `true`, so any other caller keeps
+what it had.
+
+---
+
+## D103
+### A conversation you cannot name is one you cannot find
+
+**Chosen:** the session row is `[ name ] [▾] [New] [Delete]` — an editable
+name, and a picker that is the arrow alone until it is used.
+
+**The name.** The automatic title is the conversation's first line, which is a
+reasonable guess and rarely what you would have called it. Renaming writes
+`title`; the **id never moves**, because it names a directory on disk and a
+file in `.aida/sessions`, and renaming those to follow a text field is a much
+larger promise than an editable label.
+
+**Why the picker collapses.** A dropdown wide enough to read every title,
+parked in the row permanently, leaves no room to type in — and naming is the
+more common act. So it is 26px of arrow, and on use it takes the whole row
+while the name gets out of the way.
+
+**It has to expand on `mousedown`.** A `select` renders its popup at the width
+it has *when the popup opens*. Expanding on `change` would widen a list that
+has already been read at 26px. Focus expands it too, because a keyboard opens
+it with Alt+Down and there is no mousedown then.
+
+**The input is never redrawn while it has focus.** The picker re-renders on a
+poll, and writing into a focused field moves the caret to the end — which reads
+as the last keystroke being eaten.

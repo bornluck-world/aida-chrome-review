@@ -146,6 +146,27 @@ test('the Page button never reads AIDA itself', async () => {
   assert.equal(read.id, 'real');
 });
 
+test('identity only: no page is evaluated when the text is not wanted', async () => {
+  // What Page and Tabs actually attach now — an id and a URL, and the model
+  // fetches the content itself if it wants it. Pulling up to 40,000 characters
+  // to throw them away is waste on the wire; attaching them was worse than
+  // waste on a small local window.
+  const evaluated = [];
+  const session = fakeSession([page('t1', 'https://a.test', 'A'), page('t2', 'https://b.test', 'B')], {
+    evaluate: (id, expression) => {
+      if (!expression.includes('visibilityState')) evaluated.push(id);
+      return expression.includes('visibilityState')
+        ? { result: { value: { visible: true, focused: id === 't2' } } }
+        : { result: { value: { title: id, url: '', text: 'body', chars: 4 } } };
+    },
+  });
+
+  const out = await createBrowserTabs({}, { connect: async () => session }).read({ text: false });
+  assert.deepEqual(out, { port: 19222, id: 't2', title: 'B', url: 'https://b.test' });
+  assert.equal(out.text, undefined, 'no text field at all, rather than an empty one');
+  assert.deepEqual(evaluated, [], 'the page body was never read');
+});
+
 test('a tab that closed between listing and reading says so', async () => {
   const session = fakeSession([page('t1', 'https://a.test')]);
   const tabs = createBrowserTabs({}, { connect: async () => session });

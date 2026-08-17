@@ -137,10 +137,39 @@ body.panel {
   flex: none;
   padding: 8px 14px 0;
 }
-.chat-session select {
+.chat-session input[type="text"] {
   flex: 1;
   min-width: 0;
+  width: auto;
   font-size: 11px;
+  padding: 3px 6px;
+}
+/*
+  The picker is the arrow and nothing else until it is used. A dropdown wide
+  enough to read every title, parked there permanently, would leave no room to
+  type a name in — and naming is the more common act.
+
+  `text-indent` pushes the selected option's label out of a 26px box so only
+  the arrow shows; the popup itself is unaffected, because it is drawn by the
+  browser at the widget's width *at the moment it opens* — which is why the row
+  expands on mousedown rather than on change.
+*/
+.chat-session select {
+  flex: 0 0 auto;
+  width: 26px;
+  min-width: 0;
+  font-size: 11px;
+  text-indent: -60px;
+  padding-left: 0;
+  padding-right: 0;
+  cursor: pointer;
+}
+.chat-session.is-picking input[type="text"] { display: none; }
+.chat-session.is-picking select {
+  flex: 1;
+  width: auto;
+  text-indent: 0;
+  padding-left: 6px;
 }
 .chat-session button { flex: 0 0 auto; font-size: 10.5px; padding: 4px 9px; }
 .chat-session button:disabled { opacity: 0.4; cursor: default; }

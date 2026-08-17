@@ -32,8 +32,16 @@ export function browserRoutes(ctx) {
     if (id !== undefined && id !== null && typeof id !== 'string') {
       return res.status(400).json({ error: 'invalid_request', detail: 'id must be a string' });
     }
+    if (req.body?.text !== undefined && typeof req.body.text !== 'boolean') {
+      return res.status(400).json({ error: 'invalid_request', detail: 'text must be a boolean' });
+    }
     try {
-      res.json(await ctx.browser.read({ port: req.body?.port, id: id ?? null }));
+      res.json(await ctx.browser.read({
+        port: req.body?.port,
+        id: id ?? null,
+        // Defaults to including the text, so an older caller keeps what it had.
+        text: req.body?.text ?? true,
+      }));
     } catch (err) {
       failed(res, err);
     }

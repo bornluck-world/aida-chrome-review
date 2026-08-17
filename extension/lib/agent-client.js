@@ -250,8 +250,8 @@ export async function browserTabs({ port } = {}) {
   return request(`/browser/tabs${port ? `?port=${encodeURIComponent(port)}` : ''}`);
 }
 
-export async function browserPage({ id, port } = {}) {
-  return request('/browser/page', { method: 'POST', body: { id, port } });
+export async function browserPage({ id, port, text } = {}) {
+  return request('/browser/page', { method: 'POST', body: { id, port, text } });
 }
 
 /**

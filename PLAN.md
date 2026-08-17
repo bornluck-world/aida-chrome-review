@@ -1386,13 +1386,17 @@ belong to a session moved off the transcript and into their own panels.
 ### 17.1 Shape
 
 ```
-Session ▾   Model ▾                        <- two pickers, session first
+[ name            ] [▾] [New] [Delete]     <- the session: named, then picked
+Model ▾                          [Apply]
 [ Conversation | Instruction | Skill | Tools | Memory | Overview ]
 ```
 
+The name is editable and the picker is the arrow alone until it is used, at
+which point it takes the row ([D103](SUMMARIZE.md#d103)).
+
 | Panel | Holds | Notes |
 | --- | --- | --- |
-| Conversation | The transcript and the composer | The only panel you type into |
+| Conversation | The transcript and the composer | The only panel you type into. Page and Tabs attach an id and a URL, not page text ([D102](SUMMARIZE.md#d102)) |
 | Instruction | The editable instruction, and nothing else | Was the top half of `chat-instructions` |
 | Skill | Every loaded skill, selectable | PowerShell defaults to auto-approve |
 | Tools | Every tool the provider could be offered, selectable | A selection can only ever narrow what the policy already allows |
