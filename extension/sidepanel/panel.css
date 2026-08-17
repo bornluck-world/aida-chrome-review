@@ -175,20 +175,24 @@ body.panel {
   enough to read every title, parked there permanently, would leave no room to
   type a name in — and naming is the more common act.
 
-  `text-indent` pushes the selected option's label out of a 26px box so only
+  `text-indent` pushes the selected option's label out of an 18px box so only
   the arrow shows; the popup itself is unaffected, because it is drawn by the
   browser at the widget's width *at the moment it opens* — which is why the row
   expands on mousedown rather than on change.
+
+  No `color` of its own: the arrow and the popup are chrome the browser draws,
+  and a theme token applied to them tinted the option list to match the panel
+  instead of the platform. The default is the one that stays legible when the
+  OS theme changes underneath us.
 */
 .session-pick select {
   flex: 0 0 auto;
-  width: 26px;
+  width: 18px;
   min-width: 0;
   border: 0;
   border-left: 1px solid var(--line);
   border-radius: 0;
   background: transparent;
-  color: var(--fg);
   font: inherit;
   font-size: 11px;
   text-indent: -60px;
