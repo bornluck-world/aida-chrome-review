@@ -2947,3 +2947,37 @@ button makes it keyboard-reachable, which the row never was.
 
 The chip keeps its `stopPropagation`, so a row that gains its own click later
 cannot swallow this one.
+
+---
+
+## D93
+### An error you cannot clear stops being an error
+
+**Chosen:** every error the panel writes goes through one `showError(host,
+text)`, which appends a `×`. A test fails the build if an error is written
+straight into an element.
+
+**Why it matters more than it sounds.** A stale "Could not save" sitting under
+a row that has since saved fine does not merely annoy: it makes the true state
+unknowable, and the reader learns to skip that region of the panel. That habit
+is the real cost, and it transfers to the *next* error, which might matter.
+
+**The part that took the thinking: two kinds of error.**
+
+- **One-shot** — written in response to a gesture ("Could not delete"). Click
+  the `×` and it is gone. If the same thing fails again it says so again, which
+  is right: that is new information.
+- **Re-derived** — a failed Flow run, a relay error, a model that would not
+  load. These are read back from state on a poll, once a second in Flow's case.
+  Clearing one without remembering would put it straight back, and a control
+  that visibly does nothing is worse than no control. So these carry a **key**,
+  and the key is *what the error is* — run id, code and message — not where it
+  is shown. A different failure in the same place is a different error and
+  speaks up.
+
+**Where it is deliberately not applied.** The key dialog's own failures already
+have Cancel two inches away, and history entries in the Flow log are a record
+rather than a live message. Adding a `×` to either would be decoration.
+
+Verified live over CDP: an invalid effort save renders `Could not save: …` with
+a 23×20 button, the click removes it, and the list still measures 387/387.

@@ -1391,7 +1391,7 @@ Session ▾   Model ▾                        <- two pickers, session first
 | Instruction | The editable instruction, and nothing else | Was the top half of `chat-instructions` |
 | Skill | Every loaded skill, selectable | PowerShell defaults to auto-approve |
 | Tools | Every tool the provider could be offered, selectable | A selection can only ever narrow what the policy already allows |
-| Memory | Long-term and short-term conversation memory, both editable | Long-term outlives the session; short-term is this session's running summary |
+| Memory | Long-term and short-term, both editable | See §17.6 |
 | Overview | The whole composed body that would be sent | Was `sent-body`; a preview of a turn before it is sent |
 
 **Why a session at all.** Three things already want one: the working directory
@@ -1429,13 +1429,27 @@ cleared becomes furniture, and furniture is not read.
 
 1. ✅ Models tab: key chip is the control, empty key slots, no sideways scroll
    ([D90](SUMMARIZE.md#d90), [D91](SUMMARIZE.md#d91), [D92](SUMMARIZE.md#d92))
-2. Dismissible errors — small, and everything after it produces more of them
+2. ✅ Dismissible errors ([D93](SUMMARIZE.md#d93))
 3. Sessions: agent-side store, id, the picker
 4. The six panels
 5. Working directory in both prompts
 6. Page and Tabs over CDP
 
-**Open, and decided rather than asked:** memory is two editable texts — a
-long-term one carried across sessions and a short-term one holding this
-session's running summary, which is what Compact already produces. If that
-reading is wrong it is cheap to change while it is still two text fields.
+### 17.6 Memory — settled 2026-08-17
+
+Asked rather than assumed, because every part of it was a fork:
+
+| | Decision |
+| --- | --- |
+| **Long-term** | One store, shared by every chat |
+| **Short-term** | This session only |
+| **Shape** | Two textboxes to begin with, both editable, refined once it is in use |
+| **Written by** | AIDA, corrected by hand — not authored by hand, and not by the model through a tool |
+| **Scope control** | The one shared store, with a **per-session toggle** so a throwaway session can start clean without deleting anything |
+| **Sent as** | Both, in the system prompt, visible in Overview with the rest of the body |
+
+Two consequences worth stating before building it. Memory in the system prompt
+is memory in every request, so it needs a **stated cap** — a store that
+silently eats a 32k local window is worse than no memory. And because AIDA
+writes it, the panel has to make what was written obvious enough to correct;
+an edit box nobody opens is a store nobody checks.

@@ -168,7 +168,7 @@ function approvalCard({ jobId, command, purpose, mode }) {
     deny.disabled = true;
     actions.remove();
     const res = await send(MSG.EXEC_DECISION, { jobId, approved });
-    if (!res.ok) setToolStatus(card, `Could not send decision: ${res.error}`);
+    if (!res.ok) setToolStatus(card, `Could not send decision: ${res.error}`, 'error');
   };
   run.addEventListener('click', () => decide(true));
   deny.addEventListener('click', () => decide(false));
@@ -195,8 +195,13 @@ function setToolStatus(card, text, kind = '') {
     node.className = 'tool-status';
     card.append(node);
   }
-  node.textContent = text;
   node.dataset.kind = kind;
+  // A tool card lives in the transcript forever, so a failure on one is the
+  // longest-lived message the panel produces. `error` and `denied` are the two
+  // states worth clearing; the rest — running, done — are facts about the turn
+  // and are not errors to dismiss.
+  if (kind === 'error' || kind === 'denied') showError(node, text);
+  else node.textContent = text;
 }
 
 function scroll() {
@@ -206,21 +211,92 @@ function scroll() {
   if (nearBottom) log.scrollTop = log.scrollHeight;
 }
 
+/* ---------- errors you can get rid of ---------- */
+
+/**
+ * Errors the reader has dismissed, by signature.
+ *
+ * Needed only for errors that are *re-derived*: a failed Flow run is re-read
+ * from `/flow/status` every second, so clearing its message without
+ * remembering that would put it straight back and make the button look broken.
+ * A one-shot error — "Could not delete" written once in response to a click —
+ * needs no entry here; it is simply removed.
+ *
+ * Keyed by what the error *is* rather than by where it is shown, so a second,
+ * different failure in the same place is a new error and appears.
+ */
+const dismissedErrors = new Set();
+
+/** Whether this exact error has been dismissed and should stay gone. */
+const isDismissed = (key) => key != null && dismissedErrors.has(key);
+
+/**
+ * Put an error into `host`, with a control that removes it.
+ *
+ * The one rule this exists to enforce: an error nobody can clear stops being
+ * read. A stale "Could not save" sitting under a row that has since saved
+ * fine is worse than no message, because it makes the true state unknowable.
+ *
+ * `key` opts into sticky dismissal for a polled error. Without one the message
+ * is removed on click and will return if the same thing fails again — which is
+ * right for anything written in response to a gesture.
+ */
+function showError(host, text, { key = null, onDismiss, toggleHidden = false } = {}) {
+  const gone = !text || isDismissed(key);
+  host.textContent = '';
+  host.classList.remove('has-error');
+  // `hidden` is opt-in, because most of these hosts are elements that get
+  // repopulated with ordinary content later — a list of tabs, a row's status.
+  // Hiding one on an error and leaving it hidden is how an error turns into a
+  // blank panel.
+  if (toggleHidden) host.hidden = gone;
+  if (gone) return false;
+  host.classList.add('has-error');
+
+  const message = document.createElement('span');
+  message.className = 'error-text';
+  message.textContent = text;
+
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'error-dismiss';
+  close.textContent = '×';
+  close.title = 'Dismiss';
+  close.setAttribute('aria-label', `Dismiss: ${text}`);
+  close.addEventListener('click', () => {
+    if (key != null) dismissedErrors.add(key);
+    host.textContent = '';
+    host.classList.remove('has-error');
+    if (toggleHidden) host.hidden = true;
+    onDismiss?.();
+  });
+
+  host.append(message, close);
+  return true;
+}
+
+/** Let a resolved error show again if it ever recurs. */
+function undismiss(key) {
+  dismissedErrors.delete(key);
+}
+
 function notice(text, action) {
   const box = el('notice');
-  box.textContent = text;
-  box.hidden = false;
+  showError(box, text, { toggleHidden: true });
   if (action) {
     const btn = document.createElement('button');
     btn.textContent = action.label;
     btn.addEventListener('click', action.onClick);
-    box.append(btn);
+    // Before the dismiss control: the action is the thing to do about the
+    // problem, and dismissing is what you do instead of it.
+    box.insertBefore(btn, box.querySelector('.error-dismiss'));
   }
 }
 
 function clearNotice() {
   el('notice').hidden = true;
   el('notice').textContent = '';
+  el('notice').classList.remove('has-error');
 }
 
 /* ---------- streaming ---------- */
@@ -634,7 +710,7 @@ el('multiTabBtn')?.addEventListener('click', async () => {
 
   const res = await send(MSG.ALL_TABS);
   if (!res.ok || !res.data) {
-    tabListEl.textContent = 'Could not load tabs.';
+    showError(tabListEl, `Could not load tabs: ${explainReply(res)}`);
     return;
   }
 
@@ -1034,8 +1110,12 @@ function optionsRow(name, options, modelId = null) {
     // `model` names the row this control belongs to, so a row can set its own
     // effort without the provider having to be switched to it first.
     const res = await send(MSG.SET_PROVIDER_OPTIONS, { name, model: modelId ?? undefined, ...fields });
-    note.textContent = res.ok ? label : `Could not save: ${explainReply(res)}`;
-    if (res.ok) loadProviders();
+    if (res.ok) {
+      note.textContent = label;
+      loadProviders();
+    } else {
+      showError(note, `Could not save: ${explainReply(res)}`);
+    }
   };
 
   if (options.efforts?.length) {
@@ -1139,7 +1219,7 @@ async function loadProviders() {
 
   const res = await send(MSG.PROVIDERS);
   if (!res.ok || !res.data?.providers) {
-    for (const list of lists) list.el.textContent = 'Could not load providers.';
+    for (const list of lists) showError(list.el, `Could not load providers: ${explainReply(res)}`);
     return;
   }
 
@@ -1359,7 +1439,7 @@ async function refreshSentBody() {
 
   const res = await send(MSG.CHAT_PREVIEW, { provider, system: systemForTurn() || undefined });
   if (!res.ok) {
-    pre.textContent = `Could not read what would be sent: ${explainReply(res)}`;
+    showError(pre, `Could not read what would be sent: ${explainReply(res)}`);
     el('sentSize').textContent = '';
     el('sentTools').hidden = true;
     return;
@@ -1539,10 +1619,15 @@ function weightsRow(name, item) {
       deleteButton(name, item, state),
     );
     if (item.state === 'error' && item.lastError) {
+      // Sticky dismissal: this row is re-rendered on every providers poll, so
+      // the message comes back from the agent's state rather than from an
+      // action here. Keyed by the model *and* the message, so a different
+      // failure on the same model is a new error and shows.
       const failed = document.createElement('span');
       failed.className = 'weights-error';
-      failed.textContent = item.lastError;
-      row.append(failed);
+      if (showError(failed, item.lastError, { key: `load:${name}:${item.lastError}` })) {
+        row.append(failed);
+      }
     }
     return row;
   }
@@ -1554,8 +1639,8 @@ function weightsRow(name, item) {
   if (weights.error) {
     const failed = document.createElement('span');
     failed.className = 'weights-error';
-    failed.textContent = `${weights.error.code}: ${weights.error.message}`;
-    row.append(failed);
+    const text = `${weights.error.code}: ${weights.error.message}`;
+    if (showError(failed, text, { key: `weights:${name}:${text}` })) row.append(failed);
   }
 
   const button = document.createElement('button');
@@ -1567,7 +1652,7 @@ function weightsRow(name, item) {
     state.textContent = 'Starting…';
     const res = await send(MSG.DOWNLOAD_MODEL, { name });
     if (!res.ok) {
-      state.textContent = `Could not start: ${explainReply(res)}`;
+      showError(state, `Could not start: ${explainReply(res)}`);
       button.disabled = false;
       return;
     }
@@ -1699,7 +1784,7 @@ function deleteButton(name, item, state) {
     const res = await send(MSG.DELETE_MODEL, { name });
     if (!res.ok) {
       button.disabled = false;
-      state.textContent = `Could not delete: ${explainReply(res)}`;
+      showError(state, `Could not delete: ${explainReply(res)}`);
       return;
     }
     loadProviders();
@@ -2120,7 +2205,16 @@ function renderRelayRun(run) {
   el('relayEnd').disabled = !live;
   el('relayTurnCount').textContent = String(run?.turn ?? 0);
   renderRelayLauncher();
-  el('relayControlHint').textContent = relayControlHint(run);
+  // A failed relay is the one case where this line is an error rather than a
+  // hint, and it is re-derived from the run on every poll — so it gets the
+  // dismiss control and the sticky key that makes the control mean something.
+  if (run?.state === 'failed' && run.error) {
+    showError(el('relayControlHint'), `Relay failed (${run.error.code}): ${run.error.message}`, {
+      key: `relay:${run.id ?? 'run'}:${run.error.code}:${run.error.message}`,
+    });
+  } else {
+    el('relayControlHint').textContent = relayControlHint(run);
+  }
 
   const host = el('relayHistory');
   // Same rule as the Flow history: stick to the bottom only when a turn was
@@ -2182,7 +2276,7 @@ async function refreshRelaySites() {
     renderRelaySites(sites);
   } catch (err) {
     renderRelaySites([]);
-    el('relayHint').textContent = `Adapter probe failed: ${err.code ?? err.message}`;
+    showError(el('relayHint'), `Adapter probe failed: ${err.code ?? err.message}`);
   }
 }
 
@@ -2643,7 +2737,12 @@ function renderFlow(run) {
 
   const note = el('flowNote');
   if (run?.state === 'failed' && run.error) {
-    note.textContent = `Flow failed (${run.error.code}): ${run.error.message}`;
+    // Re-derived from the run every poll, so dismissal has to be sticky or the
+    // × would be undone within the second. Keyed by the run and its error, so
+    // a different failure — or the same one on a new run — still speaks up.
+    showError(note, `Flow failed (${run.error.code}): ${run.error.message}`, {
+      key: `flow:${run.id ?? 'run'}:${run.error.code}:${run.error.message}`,
+    });
   } else if (run?.state === 'paused') {
     note.textContent = run.pauseReason === 'conversation_unavailable'
       ? `Paused: ${run.error?.message ?? 'the bound conversation is not open.'} Resume steers the bound tab back to it — reopen the conversation yourself only if that tab was closed.`
@@ -2717,7 +2816,12 @@ async function refreshFlow() {
   } catch (err) {
     el('flowState').textContent = 'error';
     el('flowState').className = 'flow-state failed';
-    el('flowNote').textContent = `Flow status failed: ${err.message}`;
+    // Polled, so sticky — keyed on the message, because the poll repeats every
+    // second and an unkeyed dismissal would be undone before the finger left
+    // the button.
+    showError(el('flowNote'), `Flow status failed: ${err.message}`, {
+      key: `flow-status:${err.message}`,
+    });
   }
 }
 
@@ -2886,7 +2990,7 @@ el('flowStart')?.addEventListener('click', async () => {
     setPolicyOpen(false);
     renderFlow(run);
   } catch (err) {
-    el('flowNote').textContent = `Could not start Flow: ${err.message}`;
+    showError(el('flowNote'), `Could not start Flow: ${err.message}`);
     button.disabled = false;
   }
 });
@@ -2914,7 +3018,7 @@ for (const [id, action] of [
       // return them. Same rule as Start — only after the call landed.
       setPolicyOpen(action !== 'resume');
     } catch (err) {
-      el('flowNote').textContent = `${action} failed: ${err.message}`;
+      showError(el('flowNote'), `${action} failed: ${err.message}`);
     }
   });
 }
@@ -2930,7 +3034,7 @@ for (const [id, approved] of [
     try {
       renderFlow(await flowApi(`/${flowRunId}/decision`, 'POST', { approved }));
     } catch (err) {
-      el('flowNote').textContent = `Decision failed: ${err.message}`;
+      showError(el('flowNote'), `Decision failed: ${err.message}`);
     } finally {
       el('flowApprove').disabled = false;
       el('flowDeny').disabled = false;
@@ -3047,9 +3151,9 @@ el('relayPing')?.addEventListener('click', async () => {
         }`;
   } catch (err) {
     out.dataset.state = 'bad';
-    out.textContent = err.code === 'need_two_browsers'
+    showError(out, err.code === 'need_two_browsers'
       ? 'Needs two browsers connected. Only one extension is attached right now.'
-      : `Ping failed: ${err.message}`;
+      : `Ping failed: ${err.message}`);
   } finally {
     button.disabled = false;
   }
@@ -3098,7 +3202,7 @@ async function launchRelay({ peers, opener, goal, maxTurns, button, note }) {
     el('relayHint').textContent = note;
     renderRelayRun(run);
   } catch (err) {
-    el('relayHint').textContent = `Could not start relay: ${err.code ?? err.message}`;
+    showError(el('relayHint'), `Could not start relay: ${err.code ?? err.message}`);
   } finally {
     button.disabled = false;
   }
@@ -3146,7 +3250,7 @@ el('relayGrabLast')?.addEventListener('click', async () => {
     el('relayInput').focus();
     el('relayHint').textContent = `Grabbed ${text.length} chars from ${name}. Edit it if you like, then Start relay.`;
   } catch (err) {
-    el('relayHint').textContent = `Could not read ${name}: ${err.code ?? err.message}`;
+    showError(el('relayHint'), `Could not read ${name}: ${err.code ?? err.message}`);
   } finally {
     button.disabled = false;
   }
@@ -3167,7 +3271,7 @@ for (const [id, path] of [
     try {
       renderRelayRun(await relayApi(`/${relayRunId}/${path}`, 'POST', {}));
     } catch (err) {
-      el('relayHint').textContent = `${path} failed: ${err.code ?? err.message}`;
+      showError(el('relayHint'), `${path} failed: ${err.code ?? err.message}`);
     }
   });
 }

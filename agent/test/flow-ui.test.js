@@ -195,6 +195,28 @@ test('no polled list scrolls itself on every render', () => {
   }
 });
 
+test('every error the panel shows can be dismissed', () => {
+  // An error with no way to clear it becomes furniture: it sits under a row
+  // that has since worked, and the reader learns to look past that whole area.
+  // So no error text may be written straight into an element — it goes through
+  // `showError`, which appends the control.
+  const bypass = [...panelJs.matchAll(/^\s*.*textContent\s*=\s*[`'"](Could not|Cannot|[^`'"]*[Ff]ailed:)[^\n]*$/gm)]
+    .map((m) => m[0].trim());
+  assert.deepEqual(bypass, [], 'these write an error without a dismiss control');
+
+  // And the control is a real button, not a styled span: it is reached by
+  // keyboard or it is not reached by everyone.
+  assert.match(panelJs, /close\.type = 'button';[\s\S]{0,200}className = 'error-dismiss'/);
+  assert.match(panelCss, /\.error-dismiss\s*\{/);
+
+  // A polled error needs sticky dismissal or the × is undone by the next poll,
+  // which makes the control look broken. Flow, relay and the weights rows are
+  // all re-rendered from state, so each has to pass a key.
+  for (const keyed of [/key: `flow:/, /key: `flow-status:/, /key: `relay:/, /key: `load:/, /key: `weights:/]) {
+    assert.match(panelJs, keyed, `a re-derived error must dismiss stickily: ${keyed}`);
+  }
+});
+
 test('Flow UI calls the agent and the extension exposes the bind method', () => {
   assert.match(panelJs, /MSG\.FLOW/);
   assert.match(panelJs, /\/decision/);
