@@ -685,8 +685,10 @@
           <span class="section-count" id="toolCount"></span>
         </div>
         <p class="section-note">
-          What the model may call. Ticking one does not raise the shell ceiling —
-          <code>shellMode</code> still decides whether a command runs, asks, or is refused.
+          What the model may call, and how much it has to ask. The tick decides whether the
+          tool is offered at all; <strong>approval</strong> decides what happens when it is used.
+          A local model and a hosted one answer to separate ceilings, and a hosted one is
+          never allowed to be the more permissive of the two.
         </p>
         <div class="section-list" id="toolList"></div>
       </section>

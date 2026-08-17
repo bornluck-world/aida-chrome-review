@@ -152,6 +152,7 @@ export function providerRoutes(ctx) {
           provider: provider.name,
           device: result.device,
           catalog: provider.meta?.catalog,
+          configFile: ctx.config.configFile,
         });
       } catch (err) {
         persisted = false;
@@ -204,7 +205,12 @@ export function providerRoutes(ctx) {
     // error, but the caller is told which of the two happened.
     let persisted = true;
     try {
-      persistProviderModel({ provider: provider.name, model: result.model, catalog: provider.name });
+      persistProviderModel({
+        provider: provider.name,
+        model: result.model,
+        catalog: provider.name,
+        configFile: ctx.config.configFile,
+      });
     } catch (err) {
       persisted = false;
       log.warn('provider_model_not_persisted', { provider: provider.name, message: err?.message });
@@ -397,6 +403,7 @@ export function providerRoutes(ctx) {
           ...(fields.effort !== undefined ? { efforts: provider.chosenEfforts ?? {} } : {}),
         },
         catalog: provider.name,
+        configFile: ctx.config.configFile,
       });
     } catch (err) {
       persisted = false;

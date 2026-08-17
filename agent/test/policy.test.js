@@ -96,7 +96,18 @@ test('the hosted ceiling is clamped by the local one, never above it', async () 
   );
 });
 
-test('hostedShellMode defaults to approve', async () => {
+test('hostedShellMode defaults to auto, and the clamp is what makes that safe', async () => {
+  // Changed from `approve` on 2026-08-17, by request. The reason it is not a
+  // hole: `shellMode` is still `off`, and hosted can never exceed local — so
+  // out of the box nothing runs, whatever this says. It decides only what
+  // happens after someone deliberately turns local execution on.
   const { DEFAULTS } = await import('../src/config.js');
-  assert.equal(DEFAULTS.hostedShellMode, 'approve');
+  const { effectiveMode } = await import('../src/shell/policy.js');
+
+  assert.equal(DEFAULTS.hostedShellMode, 'auto');
+  assert.equal(DEFAULTS.shellMode, 'off', 'the gate that actually keeps a fresh install quiet');
+  assert.equal(effectiveMode(DEFAULTS, 'hosted'), 'off',
+    'a fresh install runs nothing for a hosted model');
+  assert.equal(effectiveMode({ ...DEFAULTS, shellMode: 'approve' }, 'hosted'), 'approve',
+    'and turning local execution part-way on does not hand hosted the full thing');
 });

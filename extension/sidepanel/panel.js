@@ -1776,6 +1776,8 @@ let skillCatalog = null;
  * implied otherwise would be the most dangerous screen in the extension.
  */
 let agentShellMode = null;
+/** The whole ceiling, as the agent reports it: stored modes and effective ones. */
+let shellPolicy = null;
 
 /**
  * Draw a tick-box per skill and per tool.
@@ -1786,8 +1788,11 @@ let agentShellMode = null;
  * to `shellMode`.
  */
 async function loadSkills() {
-  const [res, who] = await Promise.all([send(MSG.SKILLS), send(MSG.WHOAMI)]);
-  if (who.ok) agentShellMode = who.data?.shellMode ?? null;
+  const [res, policy] = await Promise.all([send(MSG.SKILLS), send(MSG.SHELL_POLICY)]);
+  if (policy.ok) {
+    shellPolicy = policy.data;
+    agentShellMode = shellPolicy.shellMode ?? null;
+  }
   if (!res.ok) {
     showError(el('skillList'), `Could not load skills: ${explainReply(res)}`);
     return;
@@ -1887,6 +1892,9 @@ function renderTools() {
   el('toolCount').textContent = chosen ? `${chosen.length} of ${all.length} chosen` : `${all.length} available`;
 
   for (const name of all) {
+    const block = document.createElement('div');
+    block.className = 'tool-block';
+
     const row = document.createElement('label');
     row.className = 'section-item';
     const box = document.createElement('input');
@@ -1900,26 +1908,99 @@ function renderTools() {
     label.textContent = name;
     const note = document.createElement('span');
     note.className = 'section-item-note';
-    // The shell ceiling, said plainly beside the box, because "auto-approve"
-    // is a property of the *policy* and not of this tick.
     note.textContent = name === 'run_powershell'
-      ? `runs PowerShell · ${shellModeNote()}`
-      : 'a tool the model may call';
+      ? 'Runs PowerShell on this machine.'
+      : 'A tool the model may call.';
     text.append(label, note);
 
     row.dataset.tool = name;
     row.append(box, text);
-    host.append(row);
+    block.append(row);
+    // The approval ceiling is a property of the shell, so it belongs under the
+    // shell tool and nowhere else.
+    if (name === 'run_powershell') block.append(approvalRow());
+    host.append(block);
   }
 }
 
-/** What the agent's shell policy will do with a command, in one clause. */
-function shellModeNote() {
-  switch (agentShellMode) {
-    case 'auto': return 'approved automatically';
-    case 'approve': return 'each command asks first';
-    case 'off': return 'execution is off, so the tool is not offered at all';
-    default: return 'ceiling set by shellMode';
+/**
+ * How much a command has to ask before it runs.
+ *
+ * A dropdown rather than a read-out, because the previous version told you the
+ * answer and left `config.json` and an agent restart as the only way to change
+ * it — which is a poor reply to "why is this asking me every time", asked while
+ * looking at an approval card.
+ *
+ * **Two ceilings, and the one shown is the one that applies to the model in
+ * use.** A local model runs in the agent on weights on this disk; a hosted one
+ * is a vendor composing commands from a prompt, and they are deliberately
+ * separate settings. Showing one control labelled "approval" that silently set
+ * whichever happened to apply would be the wrong kind of simple.
+ */
+function approvalRow() {
+  const row = document.createElement('div');
+  row.className = 'weights-row approval-row';
+
+  const item = providerCache.find((p) => p.name === (selectedProvider ?? defaultProvider));
+  const origin = item?.type === 'local' ? 'local' : 'hosted';
+
+  const wrap = document.createElement('label');
+  wrap.className = 'option-label';
+  wrap.textContent = 'approval';
+
+  const select = document.createElement('select');
+  select.className = 'device-select';
+  select.setAttribute('aria-label', 'How much a command has to ask before it runs');
+  for (const mode of shellPolicy?.modes ?? []) {
+    const option = new Option(mode, mode);
+    option.selected = mode === shellPolicy?.[origin === 'local' ? 'shellMode' : 'hostedShellMode'];
+    select.append(option);
+  }
+  select.addEventListener('change', () => setShellMode(origin, select.value));
+  wrap.append(select);
+
+  const note = document.createElement('span');
+  note.className = 'weights-state approval-note';
+  note.id = 'approvalNote';
+  note.textContent = approvalNote(origin);
+
+  row.append(wrap, note);
+  return row;
+}
+
+/**
+ * What the next command will actually do — the *effective* mode, not the stored
+ * one.
+ *
+ * The clamp is the reason: hosted can never be more permissive than local, so
+ * `hostedShellMode: auto` under `shellMode: approve` still asks. A dropdown
+ * reading "auto" beside a card asking for approval is exactly the confusion
+ * this line exists to prevent, so when they differ it says both.
+ */
+function approvalNote(origin) {
+  if (!shellPolicy) return '';
+  const stored = origin === 'local' ? shellPolicy.shellMode : shellPolicy.hostedShellMode;
+  const real = shellPolicy.effective?.[origin] ?? stored;
+  const what = shellPolicy.notes?.[real] ?? real;
+  const who = origin === 'local' ? 'a local model' : 'a hosted model';
+  if (real !== stored) {
+    return `${who}: ${what} — clamped from ${stored}, because shellMode is ${shellPolicy.shellMode}`;
+  }
+  return `${who}: ${what}`;
+}
+
+async function setShellMode(origin, mode) {
+  const note = el('approvalNote');
+  const res = await send(MSG.SET_SHELL_MODE, { origin, mode });
+  if (!res.ok) {
+    if (note) showError(note, `Could not change it: ${explainReply(res)}`);
+    return;
+  }
+  shellPolicy = res.data;
+  agentShellMode = shellPolicy.shellMode;
+  renderTools();
+  if (!res.data.persisted) {
+    notice('Approval changed for this run only — config.json could not be written.');
   }
 }
 

@@ -146,7 +146,7 @@ export function relayRoutes(ctx) {
     let persisted = true;
     let detail = null;
     try {
-      persistSiteInstance({ site, instance });
+      persistSiteInstance({ site, instance, configFile: ctx.config.configFile });
     } catch (err) {
       persisted = false;
       detail = err.message;

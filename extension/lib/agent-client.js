@@ -254,6 +254,21 @@ export async function browserPage({ id, port } = {}) {
   return request('/browser/page', { method: 'POST', body: { id, port } });
 }
 
+/**
+ * The shell ceiling: what is stored, and what it resolves to after the clamp.
+ *
+ * Both matter to the panel. A hosted mode of `auto` under a local `approve`
+ * still asks, and a dropdown that showed only the stored value would read
+ * "auto" beside a card asking for approval.
+ */
+export async function shellPolicy() {
+  return request('/policy/shell');
+}
+
+export async function setShellMode({ origin, mode }) {
+  return request('/policy/shell', { method: 'POST', body: { origin, mode } });
+}
+
 export async function testProvider(name) {
   return request(`/providers/${encodeURIComponent(name)}/test`, { method: 'POST' });
 }

@@ -24,14 +24,24 @@ const DEFAULTS = {
   /**
    * The ceiling for a chat turn answered by a **hosted** model.
    *
-   * Defaults to `approve` rather than inheriting `shellMode`, and that is the
-   * point: a local model composing a command runs on weights on this disk,
-   * while a hosted one is a vendor's model reached over the network — and with
-   * the browser skill enabled, the commands it composes can reach a browser
-   * holding live signed-in sessions. Set it to `auto` deliberately if that is
-   * what you want; it will not arrive that way by inheritance.
+   * `auto`, by explicit request (2026-08-17). It was `approve`, on the argument
+   * that a hosted model is a vendor's model reached over the network while a
+   * local one runs on weights on this disk — and with the browser skill
+   * enabled, the commands it composes can reach a browser holding live
+   * signed-in sessions. That argument is still true and is why this is
+   * *documented* rather than quietly flipped.
+   *
+   * What makes it defensible: **the clamp**. `shellMode` is still `off` by
+   * default, and hosted can never be more permissive than local — so a fresh
+   * install runs nothing whatever this says. This value only decides what
+   * happens *after* someone deliberately turns local execution on: hosted then
+   * follows, rather than stopping for a second approval the user has already
+   * given once by raising `shellMode`.
+   *
+   * Set it back to `approve` — in `config.json` or from the Tools panel — for
+   * the old two-gate behaviour.
    */
-  hostedShellMode: 'approve',
+  hostedShellMode: 'auto',
   allowlist: [],
   // §12.4.1 — MCP is off by default and enabling the agent must not
   // silently enable an MCP shell.
@@ -265,6 +275,20 @@ export function persistProviderModel({ provider, model, catalog, configFile = co
 }
 
 /**
+ * Write a shell mode back to `config.json`.
+ *
+ * `shellMode` and `hostedShellMode` are the two the Tools panel can set, and
+ * they are top-level rather than per provider — a ceiling is a property of the
+ * machine, not of one model. Same care as every other persister here: the file
+ * is re-read rather than serialised from memory, so hand-edits survive.
+ */
+export function persistShellMode({ field, mode, configFile = configPath() }) {
+  const current = readJson(configFile) ?? {};
+  writeFileSync(configFile, `${JSON.stringify({ ...current, [field]: mode }, null, 2)}\n`, 'utf8');
+  return mode;
+}
+
+/**
  * Write settings onto one provider's config entry, leaving the rest alone.
  *
  * Shared by the model, effort and thinking controls, because each of them is
@@ -340,7 +364,15 @@ export function loadConfig({ home = aidaHome(), configFile = configPath() } = {}
     };
   }
 
-  const merged = { ...DEFAULTS, ...fromFile, ...fromEnv, home };
+  // The file this config came from, carried on the config itself.
+  //
+  // Every persister here defaults to `configPath()` — the repository's own
+  // config.json — which is right in production and wrong everywhere else. A
+  // route that persists without being told where would write the developer's
+  // real config from a test: measured, and it set `shellMode` to `off` in a
+  // working checkout. Routes pass `ctx.config.configFile`, so a test agent
+  // built on a temp file writes to the temp file.
+  const merged = { ...DEFAULTS, ...fromFile, ...fromEnv, home, configFile };
   if (typeof merged.flowScriptDirectory === 'string' && !isAbsolute(merged.flowScriptDirectory)) {
     merged.flowScriptDirectory = resolve(REPOSITORY_ROOT, merged.flowScriptDirectory);
   }

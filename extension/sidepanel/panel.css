@@ -283,6 +283,14 @@ body.panel {
 /* A tab in the picker: its title, then where it is and which target id it is.
    Two tabs of the same site have the same title, and after the text lands in
    the composer the id is the only way back to which one was read. */
+/* The tool, then what it takes to run it. Indented under the tick-box so the
+   pair reads as one thing rather than as two unrelated rows. */
+.tool-block { border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+.tool-block:last-child { border-bottom: 0; }
+.tool-block .section-item { border-bottom: 0; padding-bottom: 2px; }
+.approval-row { padding: 0 2px 2px 24px; align-items: baseline; flex-wrap: wrap; }
+.approval-note { font-size: 10px; color: var(--muted); overflow-wrap: anywhere; }
+
 .tab-pick { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .tab-pick > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-pick-id { font-family: var(--mono); font-size: 9.5px; color: var(--muted); }

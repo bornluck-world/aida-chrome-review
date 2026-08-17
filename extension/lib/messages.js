@@ -47,6 +47,11 @@ export const MSG = {
   // lists. Also the only way to see another browser's tabs.
   BROWSER_TABS: 'aida/browserTabs',
   BROWSER_PAGE: 'aida/browserPage',
+  // The shell ceiling, read and set from the Tools panel. It was already
+  // settable — by editing config.json and restarting — which is a poor answer
+  // to "why is this asking me to approve every command?".
+  SHELL_POLICY: 'aida/shellPolicy',
+  SET_SHELL_MODE: 'aida/setShellMode',
   // An API key, typed in the panel. Sent through the worker to the agent,
   // which writes it to .aida/keys/. Never stored by the extension.
   TEST_KEY: 'aida/testKey',

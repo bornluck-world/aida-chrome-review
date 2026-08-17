@@ -2559,9 +2559,13 @@ now both took `shellMode`, so a machine set to `auto` for its own 230M model
 silently extended that to OpenRouter and Agnes the moment hosted tool calling
 shipped ([D72](#d72)).
 
-**It defaults to `approve`, not to `shellMode`.** Inheriting would mean the
+**It defaulted to `approve`, not to `shellMode`.** Inheriting would mean the
 exposure arrives by accident, which is exactly how it arrived the first time.
-Set it to `auto` deliberately and it behaves as before.
+
+> **Superseded 2026-08-17 ([D100](#d100)):** the default is now `auto`, by
+> explicit request, after a real turn asked for approval the user did not want
+> to give twice. The clamp below is unchanged and is what keeps that from being
+> a hole — `shellMode` is still `off`, so a fresh install runs nothing.
 
 **Still clamped.** Same rule as `webShellMode` and `mcpShellMode`: a remote
 ceiling can lower the bar and never raise it. `hostedShellMode: "auto"` with
@@ -3202,3 +3206,69 @@ missing from the list.
 
 Verified live: three real tabs listed with ids and states, a named tab read
 through the picker, and Page reading the actual page instead of the panel.
+
+---
+
+## D100
+### The approval ceiling is a dropdown, and defaults to `auto`
+
+**Chosen:** the Tools panel carries an `approval` dropdown — off / approve /
+allowlist / auto — and `hostedShellMode` now defaults to `auto`.
+
+**Why it came up.** A hosted turn kept asking for approval on every command.
+That was `hostedShellMode: 'approve'` working exactly as [D82](#d82) designed
+it, and the only way to change it was to edit `config.json` and restart the
+agent — a poor answer to "why is this asking me?", which is a question people
+have *while looking at the approval card*.
+
+**The panel used to report the mode and not set it.** That was the wrong half:
+it told you the answer to a question you were already staring at, and left the
+fix somewhere else entirely.
+
+**Two ceilings, and the dropdown shows the one that applies.** A local model
+answers to `shellMode`, a hosted one to `hostedShellMode`, and they are
+separate on purpose. One control labelled "approval" that silently set
+whichever happened to apply would be the wrong kind of simple, so the row names
+which it is.
+
+**The clamp is not negotiable and is not hidden.** Hosted can never exceed
+local. Raising hosted to `auto` under a local `approve` is *stored* rather than
+refused — a dropdown that silently rejects your choice is worse — and the line
+beneath it reads "clamped from auto, because shellMode is approve". A dropdown
+reading `auto` next to a card asking for approval would be a lie, so the panel
+shows the **effective** mode, not the stored one.
+
+**On the default.** `approve` existed for a real reason and that reason has not
+changed: a hosted model is a vendor's, and with `browser-control` its commands
+reach a browser holding live sessions. What makes `auto` defensible is that
+`shellMode` is still `off` out of the box, so a fresh install runs nothing at
+all; this only decides what happens after someone deliberately turns local
+execution on, and at that point they have already answered the question once.
+
+**Effective without a restart** — `createPolicy` closes over the config object
+and reads it at decide time, so the next command answers to the new ceiling.
+Persisted too, because a setting that forgets overnight is worse than one that
+cannot be changed.
+
+Verified live: the dropdown moved hosted from `approve` to `auto`, and a real
+Luna turn then ran `Get-Date` and answered `2026-08-17` with **no approval card
+at all**.
+
+---
+
+## D101
+### A route that persists must be told where
+
+**Chosen:** `loadConfig` records the file it read as `config.configFile`, and
+every route passes it to the persisters.
+
+**Found by doing it.** The new policy tests wrote `shellMode: "off"` into the
+repository's real `config.json` — a working checkout, mid-session. Every
+persister defaults to `configPath()`, which is right in production and wrong
+everywhere else, and the route simply had not said otherwise.
+
+The same hole was latent in the device, model, options and site-instance
+routes; all four now pass `ctx.config.configFile`. A test asserts the
+repository config is byte-identical after a route write, because this is the
+kind of bug that is invisible until it has already edited something you cared
+about.

@@ -68,5 +68,6 @@
       "catalog": "agnes",
       "enableThinking": true
     }
-  }
+  },
+  "hostedShellMode": "auto"
 }

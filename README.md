@@ -890,8 +890,11 @@ rather than trusting the model's account of it.
 
 > **This is a wide capability.** CDP reaches every tab in a browser holding
 > your signed-in sessions. A **hosted** model composing those commands answers
-> to `hostedShellMode`, which defaults to `approve` so each one is shown before
-> it runs; set it to `auto` only deliberately.
+> to `hostedShellMode`, which **defaults to `auto`** — so once you have turned
+> local execution on, a hosted model's commands run without asking. That is the
+> requested behaviour and it is a real exposure; `shellMode: "off"` (the
+> default) still stops everything, and the Tools panel in Chat has a dropdown
+> to put this back to `approve` per machine.
 > The skill's own instructions tell the model to stay off pages you did not ask
 > about, but instructions are not a boundary. `"disabled": ["browser-control"]`
 > is, and so is running your automation browser on a separate profile.
