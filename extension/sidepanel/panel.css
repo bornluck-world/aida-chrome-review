@@ -137,13 +137,39 @@ body.panel {
   flex: none;
   padding: 8px 14px 0;
 }
-.chat-session input[type="text"] {
+/*
+  Name and arrow as one control: no gap, one height, one outline around the
+  pair. `align-items: stretch` is what keeps the two the same height without
+  either being given a pixel value — an `input` and a `select` have different
+  intrinsic heights at the same font size, so matching them by hand is a number
+  that drifts the moment the font does.
+*/
+.session-pick {
+  display: flex;
+  align-items: stretch;
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--field);
+  overflow: hidden;
+}
+.session-pick:focus-within { border-color: var(--accent); }
+
+.session-pick input[type="text"] {
   flex: 1;
   min-width: 0;
   width: auto;
+  /* The group draws the border now; a second one inside it reads as a box in
+     a box, and its corners fight the group's radius. */
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   font-size: 11px;
   padding: 3px 6px;
 }
+.session-pick input[type="text"]:focus { outline: none; }
+
 /*
   The picker is the arrow and nothing else until it is used. A dropdown wide
   enough to read every title, parked there permanently, would leave no room to
@@ -154,22 +180,48 @@ body.panel {
   browser at the widget's width *at the moment it opens* — which is why the row
   expands on mousedown rather than on change.
 */
-.chat-session select {
+.session-pick select {
   flex: 0 0 auto;
   width: 26px;
   min-width: 0;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
   font-size: 11px;
   text-indent: -60px;
-  padding-left: 0;
-  padding-right: 0;
+  padding: 0;
   cursor: pointer;
 }
-.chat-session.is-picking input[type="text"] { display: none; }
-.chat-session.is-picking select {
+.session-pick select:focus { outline: none; }
+
+/*
+  Hidden by width, not by `display: none`.
+
+  A `select` alone is 17px tall against the input's 23, so removing the input
+  from the layout shrank the whole control by 6px the instant the arrow was
+  clicked — a jump, right under the pointer. Kept in the flex line at zero
+  width it still sets the height, and `visibility: hidden` takes it out of the
+  tab order so nothing is focusable behind the open picker.
+*/
+.chat-session.is-picking .session-pick input[type="text"] {
+  flex: 0 0 0;
+  width: 0;
+  /* Horizontal padding goes, vertical padding stays — it is what the height is
+     made of, and zeroing it shrank the control by the 6px this rule exists to
+     preserve. */
+  padding-left: 0;
+  padding-right: 0;
+  visibility: hidden;
+}
+.chat-session.is-picking .session-pick select {
   flex: 1;
   width: auto;
+  border-left: 0;
   text-indent: 0;
-  padding-left: 6px;
+  padding: 0 6px;
 }
 .chat-session button { flex: 0 0 auto; font-size: 10.5px; padding: 4px 9px; }
 .chat-session button:disabled { opacity: 0.4; cursor: default; }

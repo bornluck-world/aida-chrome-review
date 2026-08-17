@@ -563,14 +563,22 @@
         type in.
       -->
       <div class="chat-session" id="chatSessionRow">
-        <input
-          id="sessionName"
-          type="text"
-          spellcheck="false"
-          placeholder="Name this conversation"
-          aria-label="Name of this conversation"
-        />
-        <select id="chatSession" aria-label="Switch conversation"></select>
+        <!--
+          The name and the arrow are one control, so they sit flush and share a
+          height and an outline. Separated by a gap they read as two unrelated
+          widgets that happen to be adjacent — which is exactly wrong, because
+          the arrow's whole job is to change what the box beside it says.
+        -->
+        <div class="session-pick">
+          <input
+            id="sessionName"
+            type="text"
+            spellcheck="false"
+            placeholder="Name this conversation"
+            aria-label="Name of this conversation"
+          />
+          <select id="chatSession" aria-label="Switch conversation"></select>
+        </div>
         <button type="button" class="secondary" id="sessionNew" title="Start a new conversation">New</button>
         <button type="button" class="secondary danger" id="sessionDelete" title="Delete this conversation">Delete</button>
       </div>

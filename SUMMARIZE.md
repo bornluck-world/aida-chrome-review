@@ -3328,6 +3328,21 @@ it with Alt+Down and there is no mousedown then.
 poll, and writing into a focused field moves the caret to the end — which reads
 as the last keystroke being eaten.
 
+**The two are one control**, sharing a border and a height with no gap between
+them. Separated they read as two adjacent widgets, when the arrow's whole job
+is to change what the box beside it says. The height is not written as a pixel
+value: `align-items: stretch` matches them, because an `input` and a `select`
+have different intrinsic heights at one font size and any number that matches
+them by hand drifts the moment the font does.
+
+**Opening the picker must not resize the control.** A `select` alone is 17px
+against the input's 23, so hiding the input with `display: none` shrank the
+whole thing by 6px under the pointer. The input stays in the flex line at zero
+width instead — `visibility: hidden` keeps it out of the tab order — and its
+*vertical* padding stays, because that is what the height is made of. Zeroing
+all of its padding shrank the control by exactly the 6px the rule existed to
+preserve.
+
 ---
 
 ## D104
