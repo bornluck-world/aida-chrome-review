@@ -197,8 +197,8 @@ export async function compactChat({ provider, messages }) {
 }
 
 /** What a turn would send to this provider, composed by the agent. */
-export async function previewChat({ provider, system }) {
-  return request('/chat/preview', { method: 'POST', body: { provider, system } });
+export async function previewChat({ provider, system, sessionId }) {
+  return request('/chat/preview', { method: 'POST', body: { provider, system, sessionId } });
 }
 
 /*
@@ -232,6 +232,11 @@ export async function saveLongMemory(long) {
   return request('/memory', { method: 'PUT', body: { long } });
 }
 
+/** Every skill on disk, including the ones that failed to load. */
+export async function listSkills() {
+  return request('/skills');
+}
+
 export async function testProvider(name) {
   return request(`/providers/${encodeURIComponent(name)}/test`, { method: 'POST' });
 }
@@ -255,7 +260,7 @@ export async function execKill({ jobId }) {
  * "client went away" and uses to abort the provider stream. Without it, a
  * closed panel keeps a model generating — and billing.
  */
-export async function* chat({ messages, system, provider, signal }) {
+export async function* chat({ messages, system, provider, sessionId, signal }) {
   const settings = await getSettings();
   if (!settings.token) throw new AgentError('not_paired', 0);
 
@@ -269,7 +274,11 @@ export async function* chat({ messages, system, provider, signal }) {
         'content-type': 'application/json',
         accept: 'text/event-stream',
       },
-      body: JSON.stringify({ messages, system, provider }),
+      // `sessionId` is named explicitly rather than spread from the caller:
+      // the agent reads this conversation's memory, skills, tools and working
+      // directory from it, and a field silently dropped in transit is a turn
+      // composed against the wrong conversation with nothing to show for it.
+      body: JSON.stringify({ messages, system, provider, sessionId }),
       signal,
     });
   } catch (err) {

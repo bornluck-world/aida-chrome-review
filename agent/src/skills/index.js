@@ -173,7 +173,7 @@ export function loadSkills(directory = skillsDirectory()) {
  * model without anyone naming it, so there has to be a way to say no that does
  * not involve editing the skill.
  */
-export function skillsFor({ skills, config, surface, provider, capability }) {
+export function skillsFor({ skills, config, surface, provider, capability, selected = null }) {
   const enabled = config?.skills?.[surface];
   const named = Array.isArray(enabled) ? enabled : [];
   const disabled = new Set(config?.skills?.disabled ?? []);
@@ -183,9 +183,22 @@ export function skillsFor({ skills, config, surface, provider, capability }) {
     if (autoApplies(skill.auto, capability)) candidates.add(id);
   }
 
+  /**
+   * A session's own selection.
+   *
+   * `null` means "no opinion" — config and `auto` decide, which is what every
+   * caller did before sessions existed. An array is an explicit choice, and it
+   * behaves like every other layer here: it may *narrow* and never widen. A
+   * session cannot switch on a skill this surface does not declare, and it
+   * cannot revive one `disabled` has switched off.
+   *
+   * The empty array is therefore meaningful and must not be confused with
+   * `null`: it means "none", which is exactly what unticking every box says.
+   */
   const chosen = [];
   for (const id of candidates) {
     if (disabled.has(id)) continue;
+    if (Array.isArray(selected) && !selected.includes(id)) continue;
     const skill = skills.get(id);
     if (!skill) {
       log.warn('skill_enabled_but_missing', { skill: id, surface });

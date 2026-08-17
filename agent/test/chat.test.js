@@ -260,6 +260,114 @@ test('the preview is the same composition the real request uses', async (t) => {
   assert.equal(body.ownSystem, 'Mine.', 'so the panel can tell the two apart');
 });
 
+test("a session's memory reaches the prompt, and its toggle takes it away", async (t) => {
+  const agent = await startTestAgent({ shellMode: 'off', skills: {} });
+  t.after(() => agent.close());
+  withProvider(agent, stubProvider([]));
+
+  const s = agent.ctx.sessions.create();
+  agent.ctx.sessions.setLongMemory('the user prefers PowerShell 7');
+  agent.ctx.sessions.update(s.id, { shortMemory: 'we looked at C: earlier' });
+
+  const on = await postJson(agent, '/chat/preview', { provider: 'stub', system: 'Mine.', sessionId: s.id });
+  assert.match(on.body.system, /^Mine\./, "the caller's text still leads");
+  assert.match(on.body.system, /What AIDA remembers[\s\S]*PowerShell 7/);
+  assert.match(on.body.system, /Conversation so far[\s\S]*C: earlier/);
+
+  // The toggle is off, so the shared store does not apply here — and nothing
+  // was deleted to achieve that, which is the whole point of it being a switch.
+  agent.ctx.sessions.update(s.id, { useLongMemory: false });
+  const off = await postJson(agent, '/chat/preview', { provider: 'stub', system: 'Mine.', sessionId: s.id });
+  assert.doesNotMatch(off.body.system, /PowerShell 7/);
+  assert.match(off.body.system, /C: earlier/, "the session's own memory is unaffected");
+  assert.equal(agent.ctx.sessions.longMemory, 'the user prefers PowerShell 7');
+
+  // And a turn with no session named behaves exactly as it did before sessions
+  // existed: the caller's text and nothing else.
+  const none = await postJson(agent, '/chat/preview', { provider: 'stub', system: 'Mine.' });
+  assert.equal(none.body.system, 'Mine.');
+  assert.equal(none.body.sessionId, null);
+});
+
+test('a session may narrow skills and tools, and may not widen them', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'aida-skills-'));
+  for (const id of ['alpha', 'beta']) {
+    mkdirSync(join(dir, id), { recursive: true });
+    writeFileSync(
+      join(dir, id, 'skill.json'),
+      JSON.stringify({ surfaces: ['chat'], tools: ['run_powershell'], auto: { requiresTools: true } }),
+      'utf8',
+    );
+    writeFileSync(join(dir, id, 'SKILL.md'), `I am ${id}.`, 'utf8');
+  }
+  // Declares `flow` only, so no session may bring it into a chat.
+  mkdirSync(join(dir, 'flowonly'), { recursive: true });
+  writeFileSync(join(dir, 'flowonly', 'skill.json'), JSON.stringify({ surfaces: ['flow'] }), 'utf8');
+  writeFileSync(join(dir, 'flowonly', 'SKILL.md'), 'Flow only.', 'utf8');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const agent = await startTestAgent({ shellMode: 'auto', skills: {} });
+  t.after(() => agent.close());
+  agent.ctx.skills = loadSkills(dir);
+  agent.ctx.powershell = { bin: 'pwsh', major: 7 };
+  withProvider(agent, { ...stubProvider([]), supportsTools: true, contextTokens: 1_050_000 });
+
+  const s = agent.ctx.sessions.create();
+  const before = await postJson(agent, '/chat/preview', { provider: 'stub', sessionId: s.id });
+  assert.deepEqual(before.body.skills.sort(), ['alpha', 'beta'], 'no opinion means both auto-load');
+
+  agent.ctx.sessions.update(s.id, { skills: ['alpha', 'flowonly'] });
+  const narrowed = await postJson(agent, '/chat/preview', { provider: 'stub', sessionId: s.id });
+  assert.deepEqual(narrowed.body.skills, ['alpha'], 'beta is dropped; flowonly never had this surface');
+  assert.deepEqual(narrowed.body.tools, ['run_powershell']);
+
+  // The empty array is a real answer — "none" — and must not read as unset.
+  agent.ctx.sessions.update(s.id, { skills: [], tools: [] });
+  const none = await postJson(agent, '/chat/preview', { provider: 'stub', sessionId: s.id });
+  assert.deepEqual(none.body.skills, []);
+  assert.deepEqual(none.body.tools, []);
+  assert.deepEqual(none.body.availableTools, ['run_powershell'],
+    'the panel still needs the full list to draw boxes for what was unticked');
+});
+
+test('ticking a tool cannot raise the shell ceiling', async (t) => {
+  // The dangerous misreading of a Tools panel is that a tick grants something.
+  // With execution off there is no tool to offer, whatever the session says.
+  const agent = await startTestAgent({ shellMode: 'off', skills: {} });
+  t.after(() => agent.close());
+  agent.ctx.powershell = { bin: 'pwsh', major: 7 };
+  withProvider(agent, { ...stubProvider([]), supportsTools: true });
+
+  const s = agent.ctx.sessions.create();
+  agent.ctx.sessions.update(s.id, { tools: ['run_powershell'] });
+  const { body } = await postJson(agent, '/chat/preview', { provider: 'stub', sessionId: s.id });
+  assert.deepEqual(body.tools, []);
+});
+
+test('the skills route lists what the panel has to draw, broken ones included', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'aida-skills-'));
+  mkdirSync(join(dir, 'good'), { recursive: true });
+  writeFileSync(join(dir, 'good', 'skill.json'), JSON.stringify({ surfaces: ['chat'], description: 'A good one' }), 'utf8');
+  writeFileSync(join(dir, 'good', 'SKILL.md'), 'Body.', 'utf8');
+  mkdirSync(join(dir, 'bad'), { recursive: true });
+  writeFileSync(join(dir, 'bad', 'skill.json'), '{ not json', 'utf8');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const agent = await startTestAgent({ skills: { disabled: ['good'] } });
+  t.after(() => agent.close());
+  agent.ctx.skills = loadSkills(dir);
+
+  const res = await agent.fetch('/skills', { headers: { authorization: `Bearer ${agent.token}` } });
+  const body = await res.json();
+  assert.deepEqual(body.skills.map((s) => s.id), ['good']);
+  assert.equal(body.skills[0].description, 'A good one');
+  // A folder that failed to parse is exactly what someone needs to see. Leaving
+  // it out is how a typo in skill.json becomes a skill that silently never runs.
+  assert.deepEqual(body.broken.map((b) => b.id), ['bad']);
+  assert.deepEqual(body.disabled, ['good'], 'so the panel can draw a box that cannot lie');
+  assert.deepEqual(body.tools, ['run_powershell']);
+});
+
 test('a preview for a provider that cannot use tools offers none', async (t) => {
   const agent = await startTestAgent({ shellMode: 'auto', skills: {} });
   t.after(() => agent.close());

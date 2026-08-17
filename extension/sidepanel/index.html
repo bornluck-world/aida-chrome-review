@@ -563,96 +563,177 @@
       </div>
 
       <!--
-        The instruction, shown because it is sent. It was invisible before,
-        which made a model's behaviour look innate when it was instructed.
+        Everything that used to be stacked above the transcript is now a panel
+        of its own. The transcript is the thing you look at while working, and
+        it was competing with an instruction box, a preview of the whole
+        outgoing body, and two rows of controls — none of which change more
+        than once a session.
 
-        Two panes, because two different things are true of them. The top one
-        is yours and is editable. The bottom is the **whole body** the agent
-        will actually send — your text plus every skill it appends and every
-        tool it offers — composed by the agent rather than guessed at here, so
-        the preview cannot drift from the real request.
+        Six, and each answers one question: what did we say (Conversation),
+        what am I telling it (Instruction), what does it know how to do
+        (Skill), what may it use (Tools), what does it remember (Memory), and
+        what exactly goes out (Overview).
       -->
-      <details class="chat-instructions" id="chatInstructions">
-        <summary>
-          <span>Instruction</span>
+      <nav class="chat-tabs" aria-label="Chat sections">
+        <button class="chat-tab active" id="chatTabConversation" type="button" aria-selected="true">Conversation</button>
+        <button class="chat-tab" id="chatTabInstruction" type="button" aria-selected="false">Instruction</button>
+        <button class="chat-tab" id="chatTabSkill" type="button" aria-selected="false">Skill</button>
+        <button class="chat-tab" id="chatTabTools" type="button" aria-selected="false">Tools</button>
+        <button class="chat-tab" id="chatTabMemory" type="button" aria-selected="false">Memory</button>
+        <button class="chat-tab" id="chatTabOverview" type="button" aria-selected="false">Overview</button>
+      </nav>
+
+      <!--
+        Conversation: the transcript and the composer, which are one thing —
+        the composer without the transcript is a text box with no context, and
+        the transcript without the composer is a document. Everything that acts
+        on the conversation travels with them.
+      -->
+      <div class="chat-conversation" id="chatConversationPanel">
+        <main id="log" class="log" aria-live="polite">
+          <div class="placeholder" id="empty">
+            <strong>Ready for a task.</strong>
+            <span>Attach the active page when context matters, then send a focused request.</span>
+          </div>
+        </main>
+
+        <div class="notice" id="notice" hidden></div>
+
+        <!--
+          Context usage and the two things that change it, on one line. Clear
+          drops the conversation; Compact replaces it with a summary. They sit
+          beside the number they act on rather than in a menu, because the
+          number is the reason to press either.
+        -->
+        <div class="chat-bar">
+          <span class="chat-context" id="chatContext" hidden></span>
+          <button type="button" class="linky" id="chatCompact" title="Replace the conversation with a summary, keeping the facts">Compact</button>
+          <button type="button" class="linky" id="chatClear" title="Drop the conversation and start fresh">Clear</button>
+        </div>
+
+        <div class="attachment-bar" id="attachmentBar" hidden>
+          <span class="attach-label" id="attachLabel">Attached:</span>
+          <span class="attach-tags" id="attachTags"></span>
+          <button type="button" class="linky" id="clearAttachments">Clear</button>
+        </div>
+
+        <form class="composer" id="composer">
+          <div class="composer-shell">
+            <textarea
+              id="input"
+              rows="1"
+              placeholder="Message AIDA"
+              autocomplete="off"
+            ></textarea>
+            <div class="composer-actions">
+              <div class="composer-context-actions">
+                <button id="page" type="button" class="secondary" aria-label="Attach active page context" data-balloon-pos="up">Page</button>
+                <button id="multiTabBtn" type="button" class="secondary" aria-label="Attach multiple open tabs" data-balloon-pos="up">Tabs</button>
+                <span class="composer-hint">Enter sends · Shift+Enter adds a line</span>
+              </div>
+              <div class="composer-send-actions">
+                <button id="stop" type="button" class="secondary" hidden>Stop</button>
+                <button id="send" type="submit">Send</button>
+              </div>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      <!--
+        The instruction, and only the instruction. It is shown because it is
+        sent: invisible, it made a model's behaviour look innate when it was
+        being told. What the agent *adds* to it — skills, memory, tools — is
+        Overview's job, so this pane never has to argue about whose text it is.
+      -->
+      <section class="chat-section" id="chatInstructionPanel" hidden>
+        <div class="section-head">
+          <span>Your instruction</span>
           <span class="instructions-state" id="instructionsState">default</span>
-        </summary>
-        <div class="instructions-body">
-          <textarea
-            id="instructionsText"
-            rows="4"
-            spellcheck="false"
-            aria-label="Your instruction, sent to the model before your message"
-          ></textarea>
-          <div class="instructions-actions">
-            <span class="instructions-hint" id="instructionsHint"></span>
-            <button type="button" class="linky" id="instructionsReset">Reset</button>
-          </div>
-
-          <div class="sent-body">
-            <div class="sent-head">
-              <span>Sent to the model</span>
-              <span class="sent-size" id="sentSize"></span>
-            </div>
-            <div class="sent-tools" id="sentTools" hidden></div>
-            <pre class="sent-text" id="sentText">…</pre>
-          </div>
         </div>
-      </details>
-
-      <main id="log" class="log" aria-live="polite">
-        <div class="placeholder" id="empty">
-          <strong>Ready for a task.</strong>
-          <span>Attach the active page when context matters, then send a focused request.</span>
+        <textarea
+          id="instructionsText"
+          rows="10"
+          spellcheck="false"
+          aria-label="Your instruction, sent to the model before your message"
+        ></textarea>
+        <div class="instructions-actions">
+          <span class="instructions-hint" id="instructionsHint"></span>
+          <button type="button" class="linky" id="instructionsReset">Reset</button>
         </div>
-      </main>
+        <p class="section-note">
+          Saved with this conversation. Other conversations keep their own.
+        </p>
+      </section>
 
-      <div class="notice" id="notice" hidden></div>
+      <section class="chat-section" id="chatSkillPanel" hidden>
+        <div class="section-head">
+          <span>Skills</span>
+          <span class="section-count" id="skillCount"></span>
+        </div>
+        <p class="section-note">
+          A skill adds instructions, and may <em>ask</em> for a tool it can never grant.
+          Unticking narrows what this conversation loads; it cannot switch on a skill
+          this surface does not declare.
+        </p>
+        <div class="section-list" id="skillList"></div>
+      </section>
+
+      <section class="chat-section" id="chatToolsPanel" hidden>
+        <div class="section-head">
+          <span>Tools</span>
+          <span class="section-count" id="toolCount"></span>
+        </div>
+        <p class="section-note">
+          What the model may call. Ticking one does not raise the shell ceiling —
+          <code>shellMode</code> still decides whether a command runs, asks, or is refused.
+        </p>
+        <div class="section-list" id="toolList"></div>
+      </section>
+
+      <section class="chat-section" id="chatMemoryPanel" hidden>
+        <div class="section-head">
+          <span>Memory</span>
+          <span class="section-count" id="memoryCount"></span>
+        </div>
+        <p class="section-note">
+          Both go into the system prompt of every turn, so both cost context. AIDA writes
+          them; you correct them.
+        </p>
+
+        <label class="memory-label" for="memoryLong">
+          Long-term — shared by every conversation
+        </label>
+        <textarea id="memoryLong" rows="6" spellcheck="false"></textarea>
+        <div class="memory-actions">
+          <label class="option-label">
+            <input type="checkbox" id="memoryUseLong" />
+            Use it in this conversation
+          </label>
+          <span class="memory-state" id="memoryState"></span>
+          <button type="button" class="secondary" id="memorySave">Save</button>
+        </div>
+
+        <label class="memory-label" for="memoryShort">
+          Short-term — this conversation only
+        </label>
+        <textarea id="memoryShort" rows="6" spellcheck="false"></textarea>
+      </section>
 
       <!--
-        Context usage, above the composer where it is read just before typing
-        the next message. Hidden until a provider reports a window — an API
-        model that reports none gets no line rather than an invented limit.
+        The whole body the agent will actually send: your instruction, plus
+        memory, plus every skill it appends and every tool it offers — composed
+        by the agent rather than guessed at here, so the preview cannot drift
+        from the real request.
       -->
-      <!--
-        Context usage and the two things that change it, on one line. Clear
-        drops the conversation; Compact replaces it with a summary. They sit
-        beside the number they act on rather than in a menu, because the number
-        is the reason to press either.
-      -->
-      <div class="chat-bar">
-        <span class="chat-context" id="chatContext" hidden></span>
-        <button type="button" class="linky" id="chatCompact" title="Replace the conversation with a summary, keeping the facts">Compact</button>
-        <button type="button" class="linky" id="chatClear" title="Drop the conversation and start fresh">Clear</button>
-      </div>
-
-      <div class="attachment-bar" id="attachmentBar" hidden>
-        <span class="attach-label" id="attachLabel">Attached:</span>
-        <span class="attach-tags" id="attachTags"></span>
-        <button type="button" class="linky" id="clearAttachments">Clear</button>
-      </div>
-
-      <form class="composer" id="composer">
-        <div class="composer-shell">
-          <textarea
-            id="input"
-            rows="1"
-            placeholder="Message AIDA"
-            autocomplete="off"
-          ></textarea>
-          <div class="composer-actions">
-            <div class="composer-context-actions">
-              <button id="page" type="button" class="secondary" aria-label="Attach active page context" data-balloon-pos="up">Page</button>
-              <button id="multiTabBtn" type="button" class="secondary" aria-label="Attach multiple open tabs" data-balloon-pos="up">Tabs</button>
-              <span class="composer-hint">Enter sends · Shift+Enter adds a line</span>
-            </div>
-            <div class="composer-send-actions">
-              <button id="stop" type="button" class="secondary" hidden>Stop</button>
-              <button id="send" type="submit">Send</button>
-            </div>
-          </div>
+      <section class="chat-section" id="chatOverviewPanel" hidden>
+        <div class="section-head">
+          <span>Sent to the model</span>
+          <span class="sent-size" id="sentSize"></span>
         </div>
-      </form>
+        <div class="sent-tools" id="sentTools" hidden></div>
+        <pre class="sent-text" id="sentText">…</pre>
+      </section>
     </section>
 
     <script type="module" src="panel.js"></script>

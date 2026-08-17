@@ -478,8 +478,13 @@ function ask(text) {
     payload: {
       messages: [...messages],
       provider: selectedProvider ?? undefined,
-      // Exactly what the Instruction block shows, summary included.
+      // Exactly what the Instruction pane shows. Memory is *not* folded in
+      // here: the agent holds it, so sending a copy would let the two drift
+      // and the Overview would be a view of the wrong one.
       system: systemForTurn() || undefined,
+      // Which conversation this belongs to. The agent reads its memory, its
+      // chosen skills and tools, and its working directory from this.
+      sessionId: session?.id,
     },
   });
 }
@@ -938,7 +943,7 @@ function clearChat() {
     const item = providerCache.find((p) => p.name === provider);
     renderContextLimit(provider, item?.model);
   }
-  if (el('chatInstructions')?.open) refreshSentBody();
+  if (overviewOpen()) refreshSentBody();
   syncChatBar();
 }
 
@@ -986,7 +991,7 @@ ${summary}` : summary;
   el('log').innerHTML = '';
   turn('note', `Compacted ${replaced} message${replaced === 1 ? '' : 's'} into a summary. It is shown under Instruction.`);
   renderContextUsage(null);
-  if (el('chatInstructions')?.open) refreshSentBody();
+  if (overviewOpen()) refreshSentBody();
   syncChatBar();
 }
 
@@ -1083,11 +1088,25 @@ async function openSession(id) {
   // Short-term memory travels with the conversation: a session compacted last
   // week reopens still knowing what the summary said.
   conversationSummary = session.shortMemory ?? '';
+  // As does the instruction. `null` means this session never had one of its
+  // own, so it starts from whatever was last written — the setting is the
+  // starting point for a new conversation, not a global override of old ones.
+  if (typeof session.instruction === 'string') instructions = session.instruction;
+  renderInstructions();
   renderTranscript();
   renderSessionPicker();
   renderContextUsage(null);
   syncChatBar();
-  if (el('chatInstructions')?.open) refreshSentBody();
+  // Both lists are drawn from the session's own choices, and both can be on
+  // screen before it has loaded — opening Chat fetches the session and the
+  // catalogue at once. Redraw them here or they keep showing the previous
+  // conversation's ticks, and the next click would save *those* to this one.
+  if (skillCatalog) {
+    renderSkills();
+    renderTools();
+  }
+  if (chatSection === 'memory') renderMemory();
+  if (overviewOpen()) refreshSentBody();
 }
 
 /**
@@ -1542,7 +1561,7 @@ async function applyChatModel() {
   syncChatModelButtons();
   // A different model can qualify for different skills, so the body that
   // would be sent is not the same body it was a moment ago.
-  if (el('chatInstructions')?.open) refreshSentBody();
+  if (overviewOpen()) refreshSentBody();
 }
 
 el('chatModel')?.addEventListener('change', syncChatModelButtons);
@@ -1580,12 +1599,17 @@ let instructions = DEFAULT_INSTRUCTIONS;
  */
 let conversationSummary = '';
 
-/** Everything the model is told before the next message. */
+/**
+ * The instruction, and only the instruction.
+ *
+ * The compaction summary used to be appended here. It is not any more: the
+ * same text is the session's short-term memory, and the agent adds *that* to
+ * the system prompt. Sending it from both ends would put "Conversation so far"
+ * into the request twice — once from a copy the panel holds and once from the
+ * store — and the two would drift the moment either was edited.
+ */
 function systemForTurn() {
-  return [
-    instructions.trim(),
-    conversationSummary ? `## Conversation so far\n\n${conversationSummary}` : '',
-  ].filter(Boolean).join('\n\n');
+  return instructions.trim();
 }
 
 function renderInstructions() {
@@ -1617,7 +1641,13 @@ async function refreshSentBody() {
     return;
   }
 
-  const res = await send(MSG.CHAT_PREVIEW, { provider, system: systemForTurn() || undefined });
+  const res = await send(MSG.CHAT_PREVIEW, {
+    provider,
+    system: systemForTurn() || undefined,
+    // Named, so the preview is composed with this conversation's memory and
+    // its chosen skills — a preview of somebody else's turn is worse than none.
+    sessionId: session?.id,
+  });
   if (!res.ok) {
     showError(pre, `Could not read what would be sent: ${explainReply(res)}`);
     el('sentSize').textContent = '';
@@ -1644,26 +1674,303 @@ function scheduleSentBody() {
   previewTimer = setTimeout(refreshSentBody, 400);
 }
 
+/**
+ * Keep an edited instruction with the conversation it was written for.
+ *
+ * Also written to `chrome.storage`, which is what a *new* session starts from
+ * — so an instruction you wrote once carries forward without being frozen into
+ * every old conversation that already had its own.
+ */
+async function rememberInstruction() {
+  await setSettings({ instructions });
+  if (!session) return;
+  const res = await send(MSG.SESSION_PATCH, { id: session.id, instruction: instructions });
+  if (res.ok) session = { ...session, ...res.data };
+}
+
 el('instructionsText')?.addEventListener('input', async () => {
   instructions = el('instructionsText').value;
   el('instructionsState').textContent =
     instructions.trim() === DEFAULT_INSTRUCTIONS.trim() ? 'default' : 'edited';
   el('instructionsHint').textContent = `${instructions.trim().length} characters of your own`;
   scheduleSentBody();
-  await setSettings({ instructions });
+  await rememberInstruction();
 });
 
 el('instructionsReset')?.addEventListener('click', async () => {
   instructions = DEFAULT_INSTRUCTIONS;
   renderInstructions();
   refreshSentBody();
-  await setSettings({ instructions });
+  await rememberInstruction();
 });
 
-// Only when the block is opened: the preview costs a round trip, and it is
-// worth nothing while collapsed.
-el('chatInstructions')?.addEventListener('toggle', () => {
-  if (el('chatInstructions').open) refreshSentBody();
+/* ---------- Chat: the six sections ---------- */
+
+/**
+ * Which section of the Chat tab is showing.
+ *
+ * Everything here used to be stacked above the transcript, which meant the
+ * thing you look at while working was competing with four things you set once
+ * a session. Conversation is the default and the only one you type into.
+ */
+const CHAT_SECTIONS = [
+  ['conversation', 'chatTabConversation', 'chatConversationPanel'],
+  ['instruction', 'chatTabInstruction', 'chatInstructionPanel'],
+  ['skill', 'chatTabSkill', 'chatSkillPanel'],
+  ['tools', 'chatTabTools', 'chatToolsPanel'],
+  ['memory', 'chatTabMemory', 'chatMemoryPanel'],
+  ['overview', 'chatTabOverview', 'chatOverviewPanel'],
+];
+
+let chatSection = 'conversation';
+
+function setChatSection(name) {
+  chatSection = name;
+  for (const [id, tabId, panelId] of CHAT_SECTIONS) {
+    const selected = id === name;
+    el(panelId).hidden = !selected;
+    el(tabId).classList.toggle('active', selected);
+    el(tabId).setAttribute('aria-selected', String(selected));
+  }
+
+  // Each of these costs a round trip, so it is paid on arrival rather than
+  // kept fresh in the background for a panel nobody is looking at.
+  if (name === 'overview') refreshSentBody();
+  if (name === 'skill' || name === 'tools') loadSkills();
+  if (name === 'memory') renderMemory();
+}
+
+for (const [id, tabId] of CHAT_SECTIONS) {
+  el(tabId)?.addEventListener('click', () => setChatSection(id));
+}
+
+/** True when the Overview pane is the one on screen — the only time it is worth composing. */
+const overviewOpen = () => chatSection === 'overview';
+
+/* ---------- Chat: skills and tools ---------- */
+
+let skillCatalog = null;
+/**
+ * The agent's own shell ceiling, read from `/whoami`.
+ *
+ * Shown beside the shell tool's tick-box because "auto-approve" is a property
+ * of the policy, not of the tick: a ticked tool under `approve` still asks for
+ * every command, and under `off` it is not offered at all. A Tools panel that
+ * implied otherwise would be the most dangerous screen in the extension.
+ */
+let agentShellMode = null;
+
+/**
+ * Draw a tick-box per skill and per tool.
+ *
+ * Both lists are *narrowing* controls and say so, because the alternative
+ * reading — that ticking a box grants something — is the dangerous one. A
+ * skill can ask for a tool and never grant it, and a ticked tool still answers
+ * to `shellMode`.
+ */
+async function loadSkills() {
+  const [res, who] = await Promise.all([send(MSG.SKILLS), send(MSG.WHOAMI)]);
+  if (who.ok) agentShellMode = who.data?.shellMode ?? null;
+  if (!res.ok) {
+    showError(el('skillList'), `Could not load skills: ${explainReply(res)}`);
+    return;
+  }
+  skillCatalog = res.data;
+  renderSkills();
+  renderTools();
+}
+
+function renderSkills() {
+  const host = el('skillList');
+  if (!host || !skillCatalog) return;
+  host.replaceChildren();
+
+  const disabled = new Set(skillCatalog.disabled ?? []);
+  const chosen = session?.skills ?? null;
+  const forChat = (skillCatalog.skills ?? []).filter((s) => s.surfaces.includes('chat'));
+
+  el('skillCount').textContent = chosen
+    ? `${chosen.length} of ${forChat.length} chosen`
+    : `${forChat.length} available · none narrowed`;
+
+  if (forChat.length === 0) {
+    host.textContent = 'No skills declare the chat surface.';
+    return;
+  }
+
+  for (const skill of forChat) {
+    const row = document.createElement('label');
+    row.className = 'section-item';
+
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    // Null means "no opinion", which is every skill config and `auto` would
+    // have loaded anyway — so an untouched list shows them all ticked, which
+    // is what is actually true of the next turn.
+    box.checked = chosen ? chosen.includes(skill.id) : true;
+    // A skill switched off in config is off everywhere, and no session may
+    // revive it. Offering a box that cannot do anything would be a lie.
+    box.disabled = disabled.has(skill.id);
+    box.addEventListener('change', () => chooseSkills());
+
+    const text = document.createElement('span');
+    text.className = 'section-item-text';
+    const name = document.createElement('strong');
+    name.textContent = skill.name;
+    const why = document.createElement('span');
+    why.className = 'section-item-note';
+    // A skill can be ticked and still not apply — it may be pinned to models
+    // this one is not. Said here because the alternative is what happened
+    // during development: a ticked skill missing from Overview reads as a bug
+    // in the tick, and the answer is one line of the manifest.
+    const model = selectedProvider ?? defaultProvider;
+    const wrongModel = skill.providers && model && !skill.providers.includes(model);
+    why.textContent = [
+      skill.description,
+      disabled.has(skill.id) ? 'switched off in config' : '',
+      wrongModel ? `only on ${skill.providers.join(', ')} — not the model in use` : '',
+      skill.tools?.length ? `asks for ${skill.tools.join(', ')}` : '',
+      skill.auto ? 'loads automatically when the model qualifies' : '',
+    ].filter(Boolean).join(' · ');
+    if (wrongModel) row.classList.add('is-inapplicable');
+    text.append(name, why);
+
+    row.dataset.skill = skill.id;
+    row.append(box, text);
+    host.append(row);
+  }
+}
+
+/**
+ * Read the boxes and store the selection on the session.
+ *
+ * Refuses with no session rather than storing nowhere: the boxes are drawn
+ * all-ticked when nothing has an opinion yet, so a click at that moment would
+ * write "everything, explicitly" against a conversation that had not loaded.
+ */
+async function chooseSkills() {
+  if (!session) return;
+  const picked = [...document.querySelectorAll('#skillList .section-item')]
+    .filter((row) => row.querySelector('input').checked)
+    .map((row) => row.dataset.skill);
+  session = { ...session, skills: picked };
+  renderSkills();
+  if (overviewOpen()) refreshSentBody();
+  const res = await send(MSG.SESSION_PATCH, { id: session.id, skills: picked });
+  if (res.ok) session = { ...session, ...res.data };
+}
+
+function renderTools() {
+  const host = el('toolList');
+  if (!host || !skillCatalog) return;
+  host.replaceChildren();
+
+  const all = skillCatalog.tools ?? [];
+  const chosen = session?.tools ?? null;
+  el('toolCount').textContent = chosen ? `${chosen.length} of ${all.length} chosen` : `${all.length} available`;
+
+  for (const name of all) {
+    const row = document.createElement('label');
+    row.className = 'section-item';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = chosen ? chosen.includes(name) : true;
+    box.addEventListener('change', () => chooseTools());
+
+    const text = document.createElement('span');
+    text.className = 'section-item-text';
+    const label = document.createElement('strong');
+    label.textContent = name;
+    const note = document.createElement('span');
+    note.className = 'section-item-note';
+    // The shell ceiling, said plainly beside the box, because "auto-approve"
+    // is a property of the *policy* and not of this tick.
+    note.textContent = name === 'run_powershell'
+      ? `runs PowerShell · ${shellModeNote()}`
+      : 'a tool the model may call';
+    text.append(label, note);
+
+    row.dataset.tool = name;
+    row.append(box, text);
+    host.append(row);
+  }
+}
+
+/** What the agent's shell policy will do with a command, in one clause. */
+function shellModeNote() {
+  switch (agentShellMode) {
+    case 'auto': return 'approved automatically';
+    case 'approve': return 'each command asks first';
+    case 'off': return 'execution is off, so the tool is not offered at all';
+    default: return 'ceiling set by shellMode';
+  }
+}
+
+async function chooseTools() {
+  if (!session) return;
+  const picked = [...document.querySelectorAll('#toolList .section-item')]
+    .filter((row) => row.querySelector('input').checked)
+    .map((row) => row.dataset.tool);
+  session = { ...session, tools: picked };
+  renderTools();
+  if (overviewOpen()) refreshSentBody();
+  const res = await send(MSG.SESSION_PATCH, { id: session.id, tools: picked });
+  if (res.ok) session = { ...session, ...res.data };
+}
+
+/* ---------- Chat: memory ---------- */
+
+function renderMemory() {
+  const long = el('memoryLong');
+  const short = el('memoryShort');
+  if (!long || !short) return;
+  long.value = longMemory;
+  short.value = session?.shortMemory ?? '';
+  el('memoryUseLong').checked = session?.useLongMemory !== false;
+  renderMemorySize();
+}
+
+function renderMemorySize() {
+  const used = (el('memoryUseLong')?.checked ? el('memoryLong').value.length : 0)
+    + el('memoryShort').value.length;
+  // Stated, because both go into every request: memory is a standing cost per
+  // turn rather than a one-off, and on a 32k local window it is a real bite.
+  el('memoryCount').textContent = `${used.toLocaleString()} chars in every turn`;
+}
+
+el('memoryLong')?.addEventListener('input', renderMemorySize);
+el('memoryShort')?.addEventListener('input', renderMemorySize);
+el('memoryUseLong')?.addEventListener('change', async () => {
+  renderMemorySize();
+  if (!session) return;
+  const useLongMemory = el('memoryUseLong').checked;
+  session = { ...session, useLongMemory };
+  const res = await send(MSG.SESSION_PATCH, { id: session.id, useLongMemory });
+  if (res.ok) session = { ...session, ...res.data };
+  if (overviewOpen()) refreshSentBody();
+});
+
+el('memorySave')?.addEventListener('click', async () => {
+  const state = el('memoryState');
+  const long = el('memoryLong').value;
+  const short = el('memoryShort').value;
+
+  const saved = await send(MSG.SAVE_MEMORY, { long });
+  if (!saved.ok) return void showError(state, `Could not save: ${explainReply(saved)}`);
+  longMemory = saved.data.long;
+
+  if (session) {
+    const res = await send(MSG.SESSION_PATCH, { id: session.id, shortMemory: short });
+    if (!res.ok) return void showError(state, `Could not save this conversation's memory: ${explainReply(res)}`);
+    session = { ...session, ...res.data };
+    // The compaction summary and short-term memory are the same text, so an
+    // edit here is an edit to what the next turn is told about the past.
+    conversationSummary = session.shortMemory ?? '';
+  }
+
+  state.textContent = 'Saved.';
+  renderMemorySize();
+  if (overviewOpen()) refreshSentBody();
 });
 
 

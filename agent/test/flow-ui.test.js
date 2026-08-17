@@ -226,6 +226,27 @@ test('Flow UI calls the agent and the extension exposes the bind method', () => 
   assert.match(webchatJs, /chrome\.windows\.update\(tab\.windowId, \{ focused: true \}/);
 });
 
+test('the session id survives every hop between panel and agent', () => {
+  // It is dropped silently when it is not. The worker destructures each
+  // message field by name, so a field the panel adds and the handler does not
+  // list simply vanishes — no error, no warning, and the turn is composed
+  // against no conversation at all. Measured once for real: the Overview kept
+  // showing a skill that had just been unticked, because `sessionId` reached
+  // the worker and stopped there.
+  const backgroundJs = readFileSync(new URL('../../extension/background.js', import.meta.url), 'utf8');
+  const clientJs = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
+
+  // panel → worker
+  assert.match(panelJs, /sessionId: session\?\.id/);
+  // worker → client, for the one message that is destructured rather than spread
+  assert.match(backgroundJs, /MSG\.CHAT_PREVIEW\]:\s*\(\{[^}]*sessionId[^}]*\}\)/);
+  // client → agent, on both the preview and the stream
+  assert.match(clientJs, /previewChat\(\{[^}]*sessionId[^}]*\}\)/);
+  assert.match(clientJs, /body:\s*\{ provider, system, sessionId \}/);
+  assert.match(clientJs, /function\* chat\(\{[^}]*sessionId[^}]*\}\)/);
+  assert.match(clientJs, /JSON\.stringify\(\{ messages, system, provider, sessionId \}\)/);
+});
+
 test('the keep-awake hold is declared, held per run, and expires by itself', () => {
   const manifest = JSON.parse(readFileSync(new URL('../../extension/manifest.json', import.meta.url), 'utf8'));
   const powerJs = readFileSync(new URL('../../extension/lib/power.js', import.meta.url), 'utf8');

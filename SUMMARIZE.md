@@ -3045,3 +3045,70 @@ automated verification, which is the kind of friction that quietly turns into
 options page will do — `chrome.sidePanel.open({ windowId })` now works from a
 script. It costs nothing on ordinary read-only evaluation, which is the rest of
 what `eval` is used for.
+
+---
+
+## D96
+### Six panels, because the transcript was losing an argument with its settings
+
+**Chosen:** the Chat tab is Conversation · Instruction · Skill · Tools · Memory
+· Overview, with Conversation the default and the only one you type into.
+
+**What was wrong.** Everything was stacked above the transcript: the model
+picker, an instruction box, a preview of the whole outgoing body, a context
+line, Clear, Compact, and two attachment buttons. The thing you look at while
+working had the least room, and it was competing with four things that change
+once a session.
+
+Each panel answers one question. What did we say, what am I telling it, what
+does it know how to do, what may it use, what does it remember, and what
+exactly goes out.
+
+**The strip wraps rather than scrolls.** Six labels do not fit across 345px at
+an honest font size, and a horizontal scrollbar in a tab strip hides tabs —
+which is the one thing a tab strip must not do.
+
+**Skill and Tools narrow; they never grant.** The same rule as `webShellMode`
+and as skills themselves. A session may untick a skill and cannot switch on one
+that does not declare `chat`, nor revive one `skills.disabled` has switched
+off. A ticked tool still answers to `shellMode`, and the panel says so in
+words next to the box, because "auto-approve" is a property of the policy and
+not of the tick. `null` is "no opinion" and an empty array is "none" — those
+are different answers and unticking every box gives the second.
+
+**A ticked skill that cannot apply says why.** `machine-facts` is pinned to
+`lfm2.5-230m`, so on a hosted model it is ticked, listed, and absent from
+Overview. That cost twenty minutes during development — a ticked skill missing
+from the composed body reads as a bug in the tick — so the row now says "only
+on lfm2.5-230m — not the model in use" and dims the name. Dimmed, not hidden:
+a skill that vanishes when you change model looks deleted.
+
+**Memory reaches the model from one side only.** The compaction summary and
+short-term memory are the same text, so `systemForTurn()` stopped appending it:
+the agent adds memory to the system prompt from the store, and the panel sends
+only the instruction. Sending both would put "Conversation so far" in twice and
+let two copies drift.
+
+Verified live end to end: both memories typed and saved, both present in
+Overview, the per-session toggle off, and long-term gone from the composed body
+while the store still held the text.
+
+---
+
+## D97
+### A field can be dropped between panel and agent with nothing to show for it
+
+**Symptom:** unticking a skill saved correctly, and Overview kept showing it.
+
+**Cause:** the service worker destructures each message by name —
+`({ provider, system }) => agent.previewChat({ provider, system })` — so
+`sessionId` reached the worker and stopped there. No error, no warning: the
+agent simply composed a preview for no conversation, which is a valid request
+with a plausible answer.
+
+**Why it is worth a decision entry.** This is the failure mode of every hop in
+this extension: panel → worker → client → agent, four places where a field must
+be named, and three of them fail silently by omission. A test now pins
+`sessionId` through all four, and the general lesson is that an explicit
+destructure is a *contract* — adding a field to one end of it changes nothing
+until every hop is told.

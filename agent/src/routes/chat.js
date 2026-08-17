@@ -64,12 +64,39 @@ function shellOrigin(provider) {
   return provider.type === 'local' ? 'local' : 'hosted';
 }
 
-function toolsFor(ctx, provider, requested = null) {
+function toolsFor(ctx, provider, requested = null, selected = null) {
   const enabled = ctx.config.shellMode !== 'off' && ctx.powershell && provider.supportsTools;
   if (!enabled) return [];
-  const available = [shellToolDefinition];
-  if (!requested) return available;
-  return available.filter((tool) => requested.includes(tool.name));
+  let available = [shellToolDefinition];
+  if (requested) available = available.filter((tool) => requested.includes(tool.name));
+  // A session's tick-boxes, and the same rule as everywhere else: narrowing
+  // only. `null` is "no opinion"; an empty array is "none", which is what
+  // unticking every box means and must not be read as unset.
+  if (Array.isArray(selected)) available = available.filter((tool) => selected.includes(tool.name));
+  return available;
+}
+
+/** Every tool the panel could offer to tick, before any narrowing. */
+export function allToolNames() {
+  return [shellToolDefinition.name];
+}
+
+/**
+ * What a session remembers, as the model sees it.
+ *
+ * Long-term is the standing context and short-term is what just happened, so
+ * they arrive in that order. Both are plain text under headings rather than a
+ * format: this is read by a 230M local model as often as by a hosted one, and
+ * anything structured would be spent on syntax it has to parse rather than on
+ * facts.
+ */
+function memoryBlock(ctx, sessionId) {
+  if (!sessionId || !ctx.sessions) return '';
+  const { long, short } = ctx.sessions.memoryFor(sessionId);
+  return [
+    long ? `## What AIDA remembers\n\n${long}` : '',
+    short ? `## Conversation so far\n\n${short}` : '',
+  ].filter(Boolean).join('\n\n');
 }
 
 /**
@@ -79,12 +106,14 @@ function toolsFor(ctx, provider, requested = null) {
  * Skills come *after* the caller's system text so a skill cannot silently
  * override what the front-end asked for.
  */
-function composeSystem(ctx, provider, requestSystem) {
+function composeSystem(ctx, provider, requestSystem, session = null) {
   const chosen = skillsFor({
     skills: ctx.skills.skills,
     config: ctx.config,
     surface: 'chat',
     provider: provider.name,
+    // The session's own tick-boxes, when it has an opinion. Narrowing only.
+    selected: session?.skills ?? null,
     // What this provider can actually do, so a skill can ask for a capability
     // rather than naming every model that happens to have it. A local model
     // reports its window through `meta`; a hosted one reports it directly.
@@ -93,11 +122,24 @@ function composeSystem(ctx, provider, requestSystem) {
       supportsTools: Boolean(provider.supportsTools),
     },
   });
-  if (chosen.length === 0) return { system: requestSystem, tools: null, used: [] };
+
+  // Order matters, and it is: what the caller asked for, then what AIDA
+  // remembers, then how to do things. The caller's text stays first so nothing
+  // added here can quietly override it; memory is *facts* and sits next to
+  // them; skills are procedure and come last, as they always have.
+  const memory = memoryBlock(ctx, session?.id);
+  if (chosen.length === 0) {
+    return { system: [requestSystem, memory].filter(Boolean).join('\n\n'), tools: null, used: [] };
+  }
 
   const { text, tools } = composeSkills(chosen);
-  const system = [requestSystem, text].filter(Boolean).join('\n\n');
+  const system = [requestSystem, memory, text].filter(Boolean).join('\n\n');
   return { system, tools, used: chosen.map((s) => s.id) };
+}
+
+/** The session a request names, or null. A bad id is not an error here — it is no session. */
+function sessionOf(ctx, id) {
+  return id && ctx.sessions ? ctx.sessions.get(id) : null;
 }
 
 export function chatRoutes(ctx) {
@@ -125,14 +167,22 @@ export function chatRoutes(ctx) {
       return res.status(400).json({ error: 'invalid_request', detail: 'system must be a string' });
     }
 
-    const { system, tools: requested, used } = composeSystem(ctx, provider, req.body?.system);
-    const tools = toolsFor(ctx, provider, requested);
+    const session = sessionOf(ctx, req.body?.sessionId);
+    const { system, tools: requested, used } = composeSystem(ctx, provider, req.body?.system, session);
+    const tools = toolsFor(ctx, provider, requested, session?.tools ?? null);
     res.json({
       provider: provider.name,
       model: provider.model,
       system: system ?? '',
       skills: used,
       tools: tools.map((t) => t.name),
+      // Everything that *could* be ticked, so the Tools panel can draw the
+      // boxes rather than guess at the list. Separate from `tools`, which is
+      // what this turn would actually be offered after every narrowing.
+      availableTools: allToolNames(),
+      // Which conversation this preview is of. A preview that silently belongs
+      // to no session would show the wrong memory and nobody could tell.
+      sessionId: session?.id ?? null,
       // What the caller sent, so the panel can show which part is theirs and
       // which the agent added.
       ownSystem: req.body?.system ?? '',
@@ -206,8 +256,9 @@ export function chatRoutes(ctx) {
     // events rather than status codes — the client has already had a 200.
     const stream = openStream(req, res);
     const started = Date.now();
-    const { system, tools: requested, used: skillsUsed } = composeSystem(ctx, provider, req.body.system);
-    const tools = toolsFor(ctx, provider, requested);
+    const session = sessionOf(ctx, req.body.sessionId);
+    const { system, tools: requested, used: skillsUsed } = composeSystem(ctx, provider, req.body.system, session);
+    const tools = toolsFor(ctx, provider, requested, session?.tools ?? null);
     const conversation = [...req.body.messages];
     let iterations = 0;
     let textChars = 0;

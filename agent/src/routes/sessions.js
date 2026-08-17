@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { isSessionId, MAX_MESSAGES, MEMORY_LIMIT } from '../sessions/store.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
+import { allToolNames } from './chat.js';
 import { log } from '../logger.js';
 
 /**
@@ -54,6 +55,39 @@ function withWorkdir(ctx, session) {
 
 export function sessionRoutes(ctx) {
   const router = Router();
+
+  /**
+   * Every skill on disk, and what it says about itself.
+   *
+   * The panel needs the whole list to draw tick-boxes — including the ones
+   * that would not apply to the current provider, because a list that hides
+   * them makes a skill look missing when it is merely inapplicable. Which ones
+   * are actually *in play* for a turn is a different question, answered by
+   * `/chat/preview` against the real composition.
+   *
+   * Broken skills are listed too. A folder that failed to parse is the thing
+   * someone most needs to see, and leaving it out of the list is how a typo in
+   * `skill.json` becomes a skill that silently never runs.
+   */
+  router.get('/skills', (_req, res) => {
+    res.json({
+      skills: [...ctx.skills.skills.values()].map((skill) => ({
+        id: skill.id,
+        name: skill.name ?? skill.id,
+        description: skill.description ?? '',
+        surfaces: skill.surfaces ?? [],
+        tools: skill.tools ?? [],
+        providers: skill.providers ?? null,
+        auto: skill.auto ?? null,
+        chars: skill.body?.length ?? 0,
+      })),
+      broken: [...ctx.skills.broken.entries()].map(([id, detail]) => ({ id, detail })),
+      // Config's own off switch, which no session may override — a skill named
+      // here is off everywhere, and the panel must not offer a box that lies.
+      disabled: ctx.config.skills?.disabled ?? [],
+      tools: allToolNames(),
+    });
+  });
 
   router.get('/sessions', (_req, res) => {
     res.json({ sessions: ctx.sessions.list(), longMemory: ctx.sessions.longMemory });

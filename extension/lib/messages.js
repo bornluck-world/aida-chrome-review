@@ -39,6 +39,9 @@ export const MSG = {
   SESSION_DELETE: 'aida/sessionDelete',
   // The long-term store, shared by every session.
   SAVE_MEMORY: 'aida/saveMemory',
+  // Every skill on disk, so the panel can draw a box per skill. Which ones are
+  // in play for a turn is a different question, and `/chat/preview` answers it.
+  SKILLS: 'aida/skills',
   // An API key, typed in the panel. Sent through the worker to the agent,
   // which writes it to .aida/keys/. Never stored by the extension.
   TEST_KEY: 'aida/testKey',
