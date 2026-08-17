@@ -5,6 +5,7 @@ import { STATE as JOB_STATE } from '../shell/jobs.js';
 import { flowOutputPath, writeFlowOutput } from '../shell/scripts.js';
 import { stripAnsi } from '../shell/ansi.js';
 import { skillsFor, composeSkills } from '../skills/index.js';
+import { flowWorkdir } from '../sessions/workdir.js';
 import { log } from '../logger.js';
 import { flowSetupPrompt, aidaResultPrompt, parseAidaCall, payloadIncomplete } from './protocol.js';
 
@@ -547,7 +548,20 @@ ${text}` : '';
        * the bind rather than by a list kept here. Two lists is one to forget.
        */
       canAttach: Boolean(bound.canAttach),
-      scriptDirectory: config.flowScriptDirectory,
+      /**
+       * One directory per conversation, not one for all of Flow.
+       *
+       * Every run used to share `aida-temp-script`, so two runs writing
+       * `output.csv` — or two calls named the same id in different
+       * conversations — overwrote each other, and the only clue was a result
+       * that made no sense. Named from the site and the conversation id, both
+       * of which are stable for the life of the run and neither of which is
+       * user text ([D98](../../SUMMARIZE.md#d98)).
+       */
+      scriptDirectory: flowWorkdir(config, {
+        site,
+        conversationId: bound.conversationId,
+      }),
       instance: instance || null,
       tabId: bound.tabId,
       conversationId: bound.conversationId ?? null,

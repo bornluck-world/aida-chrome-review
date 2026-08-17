@@ -1,5 +1,6 @@
 import { STATE } from '../shell/jobs.js';
 import { stripAnsi } from '../shell/ansi.js';
+import { ensureWorkdir } from '../sessions/workdir.js';
 
 /**
  * The `run_powershell` tool, and the approval round trip that gates it.
@@ -41,13 +42,25 @@ const MAX_RESULT_CHARS = 24_000;
  * the approval prompt and live output. The returned value is the tool_result
  * content the model sees.
  */
-export async function runShellTool({ ctx, input, emit, signal, origin = 'local' }) {
+export async function runShellTool({ ctx, input, emit, signal, origin = 'local', cwd = null }) {
   const command = typeof input?.command === 'string' ? input.command : '';
   if (!command.trim()) {
     return { content: 'Error: no command supplied.', isError: true };
   }
 
-  const job = ctx.jobs.create({ command, origin });
+  // One directory per conversation, created on first use rather than when the
+  // session is made — a conversation that never runs a command leaves nothing
+  // on disk. Without a session the job falls back to the agent's own working
+  // directory, exactly as before.
+  if (cwd) {
+    try {
+      ensureWorkdir(cwd);
+    } catch (err) {
+      return { content: `Error: could not create the working directory ${cwd} (${err.message}).`, isError: true };
+    }
+  }
+
+  const job = ctx.jobs.create({ command, origin, cwd: cwd ?? undefined });
 
   // `create` decides; it does not spawn. Approval calls `start` for us when the
   // user says yes, but a job that is allowed outright — auto mode, or an

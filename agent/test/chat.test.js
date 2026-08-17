@@ -330,6 +330,27 @@ test('a session may narrow skills and tools, and may not widen them', async (t) 
     'the panel still needs the full list to draw boxes for what was unticked');
 });
 
+test('a chat command runs in its own conversation directory, and is told so', async (t) => {
+  const agent = await startTestAgent({ shellMode: 'auto', skills: {} });
+  t.after(() => agent.close());
+  agent.ctx.powershell = { bin: 'pwsh', major: 7 };
+  withProvider(agent, { ...stubProvider([]), supportsTools: true });
+
+  const s = agent.ctx.sessions.create();
+  const { body } = await postJson(agent, '/chat/preview', { provider: 'stub', sessionId: s.id });
+  assert.match(body.workdir, /conversation-c-/);
+  assert.match(body.system, /## Working directory/);
+  assert.ok(body.system.includes(body.workdir), 'the prompt names the real path, not a description of it');
+
+  // No tool means no directory to write to, so the paragraph is not spent.
+  const noTools = await startTestAgent({ shellMode: 'off', skills: {} });
+  t.after(() => noTools.close());
+  withProvider(noTools, { ...stubProvider([]), supportsTools: true });
+  const quiet = noTools.ctx.sessions.create();
+  const off = await postJson(noTools, '/chat/preview', { provider: 'stub', sessionId: quiet.id });
+  assert.doesNotMatch(off.body.system, /Working directory/);
+});
+
 test('ticking a tool cannot raise the shell ceiling', async (t) => {
   // The dangerous misreading of a Tools panel is that a tick grants something.
   // With execution off there is no tool to offer, whatever the session says.

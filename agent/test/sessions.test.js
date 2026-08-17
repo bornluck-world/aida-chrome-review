@@ -142,6 +142,13 @@ test('a workdir is one directory per conversation, named from ids', () => {
     flowWorkdir(config, { site: 'gemini' }),
     join(config.flowScriptDirectory, 'flow-gemini-unbound'),
   );
+
+  // No root configured is a supported state — scripts are kept nowhere and the
+  // job runs in the agent's own directory, as it did before either of these
+  // existed. Building a path on `undefined` would throw from `join` and turn an
+  // absent setting into a crash the moment a run starts.
+  assert.equal(sessionWorkdir({}, 'c-abc-0001'), null);
+  assert.equal(flowWorkdir({}, { site: 'chatgpt' }), null);
 });
 
 test('nothing a user can type escapes the script directory', () => {

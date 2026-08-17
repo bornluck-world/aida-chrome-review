@@ -36,11 +36,22 @@ export function safeSegment(value, fallback = 'unknown') {
   return cleaned ? cleaned.slice(0, 64) : fallback;
 }
 
+/**
+ * Both return `null` when no root is configured.
+ *
+ * `flowScriptDirectory` is optional — a Flow run without one keeps its scripts
+ * nowhere and its jobs run in the agent's own directory, which is the
+ * behaviour that existed before either of these functions. Returning a path
+ * built on `undefined` would throw from `join` instead, turning an absent
+ * setting into a crash at the moment a run starts.
+ */
 export function sessionWorkdir(config, sessionId) {
+  if (!config?.flowScriptDirectory) return null;
   return join(config.flowScriptDirectory, `conversation-${safeSegment(sessionId, 'unsaved')}`);
 }
 
 export function flowWorkdir(config, { site, conversationId } = {}) {
+  if (!config?.flowScriptDirectory) return null;
   const vendor = safeSegment(site, 'site');
   // A Flow run with no conversation id yet still needs somewhere to write, and
   // it must not be the shared root — that is how one run overwrites another's

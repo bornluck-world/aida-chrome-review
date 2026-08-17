@@ -166,7 +166,10 @@ test('pause lets PowerShell finish, buffers the result, and Resume sends it', as
   );
 
   await waitFor(() => run.state === FLOW_STATE.RUNNING);
-  assert.equal(jobs.created[0].scriptDirectory, 'C:\\AIDA\\aida-temp-script');
+  // Per conversation, not one folder for all of Flow: two runs writing
+  // `output.csv` used to overwrite each other with no clue but a nonsensical
+  // result ([D98](../../SUMMARIZE.md#d98)).
+  assert.equal(jobs.created[0].scriptDirectory, 'C:\\AIDA\\aida-temp-script\\flow-chatgpt-conversation-1');
   assert.equal(jobs.created[0].scriptName, 'call-1');
   flow.pause(run.id);
   assert.equal(run.state, FLOW_STATE.PAUSING);
@@ -446,8 +449,9 @@ test('a Flow call runs inside its script directory, not the repository root', as
   await waitFor(() => jobs.created.length === 1);
 
   // The setup prompt promises the model that a relative path lands in the
-  // script directory. That is only true if the job actually runs there.
-  assert.equal(jobs.created[0].cwd, 'C:\\AIDA\\aida-temp-script');
+  // script directory. That is only true if the job actually runs there — and
+  // the directory is this conversation's, not one shared by every run.
+  assert.equal(jobs.created[0].cwd, 'C:\\AIDA\\aida-temp-script\\flow-chatgpt-conversation-1');
 
   flow.stop(run.id);
 });

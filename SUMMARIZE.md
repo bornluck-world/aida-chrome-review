@@ -3112,3 +3112,45 @@ be named, and three of them fail silently by omission. A test now pins
 `sessionId` through all four, and the general lesson is that an explicit
 destructure is a *contract* — adding a field to one end of it changes nothing
 until every hop is told.
+
+---
+
+## D98
+### One working directory per conversation
+
+**Chosen:** commands run in a directory named after the conversation that
+issued them.
+
+```
+aida-temp-script/conversation-<session-id>     chat
+aida-temp-script/flow-<vendor>-<chat-id>       flow
+```
+
+**The problem with one shared folder.** Every Flow run wrote into
+`aida-temp-script`, so two runs producing `output.csv` overwrote each other and
+the only symptom was a result that made no sense — read by a model, which would
+then debug the wrong thing. Chat had it worse: with no directory at all, a
+relative path landed wherever the agent was started, which is the repository
+root.
+
+**Named from ids, never from titles.** A title is user text: it changes, it
+contains anything, and it would have to be sanitised into a path. An id is
+path-safe by construction and never moves. `safeSegment` is still applied,
+because "by construction" is a claim worth enforcing — and it strips dots
+outright, so a segment cannot be `..`.
+
+**Created on first use, not when the session is made.** A conversation that
+never runs a command leaves nothing on disk.
+
+**Said in the prompt, and only when there is a tool.** A model that is not told
+where it is writes absolute paths or scatters files; a model with no shell does
+not need the paragraph at all, and on a 32k window that paragraph is not free.
+
+**`null` when no root is configured** — `flowScriptDirectory` is optional, and
+building a path on `undefined` throws from `join`. That turned an absent
+setting into a crash at the moment a run started, which is how twelve tests
+found it.
+
+Verified live with a hosted model: `Set-Content proof.txt landed` from a real
+turn, and `proof.txt` appeared in that conversation's directory rather than in
+the repository root.

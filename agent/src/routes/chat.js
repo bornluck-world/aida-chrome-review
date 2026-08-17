@@ -3,6 +3,7 @@ import { openStream } from '../sse.js';
 import { errorEvent } from '../providers/base.js';
 import { shellToolDefinition, runShellTool } from '../tools/shell-tool.js';
 import { skillsFor, composeSkills } from '../skills/index.js';
+import { sessionWorkdir } from '../sessions/workdir.js';
 import { log } from '../logger.js';
 
 const MAX_MESSAGES = 200;
@@ -90,6 +91,29 @@ export function allToolNames() {
  * anything structured would be spent on syntax it has to parse rather than on
  * facts.
  */
+/**
+ * Where this conversation's commands run, and the model being told so.
+ *
+ * A model that does not know its working directory writes to wherever the
+ * agent happens to have been started — the repository root — and two
+ * conversations working at once overwrite each other's `output.csv`. Saying it
+ * costs three lines of prompt and turns the directory into somewhere work can
+ * accumulate between turns, which is the actual point.
+ *
+ * Only when the shell tool is on the table: an instruction about a directory,
+ * to a model with no way to write to one, is context spent on nothing.
+ */
+function workdirBlock(ctx, session, tools) {
+  if (!session || tools.length === 0) return '';
+  const dir = sessionWorkdir(ctx.config, session.id);
+  return [
+    `## Working directory\n`,
+    `Commands run in ${dir}, which belongs to this conversation.`,
+    'Anything written with a relative path lands there, and files you create stay for the next command.',
+    'Use an absolute path when the user names somewhere else.',
+  ].join('\n');
+}
+
 function memoryBlock(ctx, sessionId) {
   if (!sessionId || !ctx.sessions) return '';
   const { long, short } = ctx.sessions.memoryFor(sessionId);
@@ -142,6 +166,21 @@ function sessionOf(ctx, id) {
   return id && ctx.sessions ? ctx.sessions.get(id) : null;
 }
 
+/**
+ * The composition, in one place, so the preview and the real turn cannot differ.
+ *
+ * The working directory is appended *after* tools are resolved rather than
+ * inside `composeSystem`, because whether to mention it depends on whether
+ * there is a tool to use it — and that is only known once the skills have
+ * asked and the policy has answered.
+ */
+function composeTurn(ctx, provider, requestSystem, session) {
+  const { system, tools: requested, used } = composeSystem(ctx, provider, requestSystem, session);
+  const tools = toolsFor(ctx, provider, requested, session?.tools ?? null);
+  const workdir = workdirBlock(ctx, session, tools);
+  return { system: [system, workdir].filter(Boolean).join('\n\n'), tools, used };
+}
+
 export function chatRoutes(ctx) {
   const router = Router();
 
@@ -168,8 +207,7 @@ export function chatRoutes(ctx) {
     }
 
     const session = sessionOf(ctx, req.body?.sessionId);
-    const { system, tools: requested, used } = composeSystem(ctx, provider, req.body?.system, session);
-    const tools = toolsFor(ctx, provider, requested, session?.tools ?? null);
+    const { system, tools, used } = composeTurn(ctx, provider, req.body?.system, session);
     res.json({
       provider: provider.name,
       model: provider.model,
@@ -183,6 +221,7 @@ export function chatRoutes(ctx) {
       // Which conversation this preview is of. A preview that silently belongs
       // to no session would show the wrong memory and nobody could tell.
       sessionId: session?.id ?? null,
+      workdir: session ? sessionWorkdir(ctx.config, session.id) : null,
       // What the caller sent, so the panel can show which part is theirs and
       // which the agent added.
       ownSystem: req.body?.system ?? '',
@@ -257,8 +296,10 @@ export function chatRoutes(ctx) {
     const stream = openStream(req, res);
     const started = Date.now();
     const session = sessionOf(ctx, req.body.sessionId);
-    const { system, tools: requested, used: skillsUsed } = composeSystem(ctx, provider, req.body.system, session);
-    const tools = toolsFor(ctx, provider, requested, session?.tools ?? null);
+    const { system, tools, used: skillsUsed } = composeTurn(ctx, provider, req.body.system, session);
+    // Every command this turn runs lands in the conversation's own directory,
+    // which is also what the prompt above told the model.
+    const cwd = session ? sessionWorkdir(ctx.config, session.id) : null;
     const conversation = [...req.body.messages];
     let iterations = 0;
     let textChars = 0;
@@ -301,6 +342,7 @@ export function chatRoutes(ctx) {
               emit: (e) => stream.send(e),
               signal: stream.signal,
               origin: shellOrigin(provider),
+              cwd,
             });
           },
         })) {
@@ -340,6 +382,7 @@ export function chatRoutes(ctx) {
                 emit: (e) => stream.send(e),
                 signal: stream.signal,
                 origin: shellOrigin(provider),
+                cwd,
               })
               : { content: `Unknown tool "${call.name}".`, isError: true };
 

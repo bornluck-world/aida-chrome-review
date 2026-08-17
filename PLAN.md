@@ -1434,7 +1434,7 @@ cleared becomes furniture, and furniture is not read.
 2. ✅ Dismissible errors ([D93](SUMMARIZE.md#d93))
 3. ✅ Sessions: agent-side store, id, the picker ([D94](SUMMARIZE.md#d94))
 4. ✅ The six panels ([D96](SUMMARIZE.md#d96), [D97](SUMMARIZE.md#d97))
-5. Working directory in both prompts
+5. ✅ Working directory in both prompts ([D98](SUMMARIZE.md#d98))
 6. Page and Tabs over CDP
 
 ### 17.6 Memory — settled 2026-08-17
