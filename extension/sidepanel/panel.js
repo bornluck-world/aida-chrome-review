@@ -446,6 +446,9 @@ function ask(text) {
         // After the chain, not inside it: the history has just changed, so
         // Clear and Compact become meaningful.
         syncChatBar();
+        // And the conversation is worth keeping now that it has an answer in
+        // it. Saved here rather than on every chunk — see `saveTranscript`.
+        saveTranscript();
         // Providers that report a window get a usage line; the rest get
         // nothing rather than a fabricated limit.
         renderContextUsage(event.usage);
@@ -916,10 +919,18 @@ function apiMetaRow(model) {
 
 /* ---------- Chat: clear and compact ---------- */
 
-/** Drop everything and start again. */
+/**
+ * Drop everything and start again — in this conversation, which stays.
+ *
+ * Clear empties the session it is in rather than creating a new one. New is
+ * the other button, right above it, and conflating the two would mean you
+ * could not empty a conversation without losing its name and its working
+ * directory.
+ */
 function clearChat() {
   messages.length = 0;
   conversationSummary = '';
+  if (session) saveTranscript();
   el('log').innerHTML = '';
   renderContextUsage(null);
   const provider = selectedProvider ?? defaultProvider;
@@ -961,7 +972,17 @@ async function compactChat() {
   conversationSummary = conversationSummary ? `${conversationSummary}
 
 ${summary}` : summary;
+  // The summary *is* this session's short-term memory — the same text, kept in
+  // the one place rather than in two that drift. Saved before the transcript
+  // it replaces, so a panel closed between the two loses the transcript and
+  // keeps the summary, which is the right way round.
+  if (session) {
+    send(MSG.SESSION_PATCH, { id: session.id, shortMemory: conversationSummary }).then((r) => {
+      if (r.ok) session = { ...session, ...r.data };
+    });
+  }
   messages.length = 0;
+  if (session) saveTranscript();
   el('log').innerHTML = '';
   turn('note', `Compacted ${replaced} message${replaced === 1 ? '' : 's'} into a summary. It is shown under Instruction.`);
   renderContextUsage(null);
@@ -979,10 +1000,169 @@ function syncChatBar() {
   const compact = el('chatCompact');
   if (clear) clear.disabled = turnInFlight || (empty && !conversationSummary);
   if (compact) compact.disabled = turnInFlight || empty;
+  // Switching conversation mid-reply would leave the stream writing into a
+  // transcript that is no longer on screen, so the picker follows the same
+  // rule the two buttons do.
+  renderSessionPicker();
 }
 
 el('chatClear')?.addEventListener('click', clearChat);
 el('chatCompact')?.addEventListener('click', compactChat);
+
+/* ---------- Chat: sessions ---------- */
+
+/**
+ * The conversation in view, and the ones to switch to.
+ *
+ * The agent owns these; the panel holds the current one so it can render
+ * without a round trip per keystroke. Only the *id* is stored in
+ * `chrome.storage`, because where you were is a preference of this browser
+ * while the conversation itself is not.
+ */
+let session = null;
+let sessionList = [];
+let longMemory = '';
+let transcriptTimer = null;
+
+/** Sessions are the panel's own furniture: never let one failure blank the tab. */
+async function loadSessions({ prefer = null } = {}) {
+  const res = await send(MSG.SESSIONS);
+  if (!res.ok) {
+    showError(el('sessionState') ?? el('notice'), `Could not load conversations: ${explainReply(res)}`, {
+      toggleHidden: true,
+    });
+    return;
+  }
+
+  sessionList = res.data.sessions ?? [];
+  longMemory = res.data.longMemory ?? '';
+
+  const stored = (await getSettings()).sessionId;
+  const wanted = [prefer, session?.id, stored].find((id) => id && sessionList.some((s) => s.id === id));
+  // A first run has no sessions at all, and a Chat tab with no conversation is
+  // not a state worth showing — it has no working directory and nowhere to put
+  // a transcript. So the empty case makes one rather than asking.
+  if (!wanted && sessionList.length === 0) return void (await newSession({ silent: true }));
+
+  renderSessionPicker();
+  if (wanted !== session?.id) await openSession(wanted ?? sessionList[0].id);
+}
+
+function renderSessionPicker() {
+  const select = el('chatSession');
+  if (!select) return;
+  select.replaceChildren();
+  for (const s of sessionList) {
+    const option = new Option(s.title || 'New session', s.id);
+    option.selected = s.id === session?.id;
+    select.append(option);
+  }
+  select.disabled = turnInFlight;
+  const del = el('sessionDelete');
+  // The last one cannot go: deleting it would leave the tab with no
+  // conversation, which is the state `loadSessions` exists to prevent.
+  if (del) del.disabled = turnInFlight || sessionList.length <= 1;
+  const add = el('sessionNew');
+  if (add) add.disabled = turnInFlight;
+}
+
+/** Load one conversation and put the panel into it. */
+async function openSession(id) {
+  if (!id) return;
+  const res = await send(MSG.SESSION_GET, { id });
+  if (!res.ok) {
+    showError(el('notice'), `Could not open that conversation: ${explainReply(res)}`, { toggleHidden: true });
+    return;
+  }
+
+  session = res.data;
+  await setSettings({ sessionId: session.id });
+
+  messages.length = 0;
+  for (const m of session.messages ?? []) messages.push({ role: m.role, content: m.content });
+  // Short-term memory travels with the conversation: a session compacted last
+  // week reopens still knowing what the summary said.
+  conversationSummary = session.shortMemory ?? '';
+  renderTranscript();
+  renderSessionPicker();
+  renderContextUsage(null);
+  syncChatBar();
+  if (el('chatInstructions')?.open) refreshSentBody();
+}
+
+/**
+ * Draw a stored conversation back into the log.
+ *
+ * Deliberately plain: a restored transcript shows the text that was said and
+ * not the tool cards, approvals or streaming states that produced it. Those
+ * were live objects tied to jobs that have long since exited, and a card
+ * offering Approve for a job that ended yesterday would be a lie.
+ */
+function renderTranscript() {
+  const host = el('log');
+  host.innerHTML = '';
+  if (messages.length === 0) return;
+  for (const m of messages) turn(m.role === 'user' ? 'user' : 'assistant', m.content);
+}
+
+async function newSession({ silent = false } = {}) {
+  const res = await send(MSG.SESSION_NEW, {});
+  if (!res.ok) {
+    if (!silent) showError(el('notice'), `Could not start a conversation: ${explainReply(res)}`, { toggleHidden: true });
+    return;
+  }
+  session = res.data;
+  sessionList = [{ ...session, messageCount: 0 }, ...sessionList];
+  await setSettings({ sessionId: session.id });
+  messages.length = 0;
+  conversationSummary = '';
+  renderTranscript();
+  renderSessionPicker();
+  renderContextUsage(null);
+  syncChatBar();
+}
+
+async function deleteCurrentSession() {
+  if (!session || sessionList.length <= 1) return;
+  const res = await send(MSG.SESSION_DELETE, { id: session.id });
+  if (!res.ok) {
+    showError(el('notice'), `Could not delete that conversation: ${explainReply(res)}`, { toggleHidden: true });
+    return;
+  }
+  const gone = session.id;
+  sessionList = sessionList.filter((s) => s.id !== gone);
+  session = null;
+  await openSession(sessionList[0]?.id);
+}
+
+/**
+ * Persist the transcript, a moment after it stops changing.
+ *
+ * Debounced because a streaming reply changes the last message on every chunk,
+ * and writing a file per token would be absurd. The delay is short enough that
+ * closing the panel straight after a reply still keeps it.
+ */
+function saveTranscript() {
+  if (!session) return;
+  if (transcriptTimer) clearTimeout(transcriptTimer);
+  transcriptTimer = setTimeout(async () => {
+    const res = await send(MSG.SESSION_PATCH, { id: session.id, messages: [...messages] });
+    if (!res.ok) return;
+    // The agent may have named the conversation from its first line, so the
+    // picker is re-rendered from what came back rather than from what was sent.
+    session = { ...session, ...res.data };
+    const row = sessionList.find((s) => s.id === session.id);
+    if (row) {
+      row.title = session.title;
+      row.messageCount = messages.length;
+    }
+    renderSessionPicker();
+  }, 600);
+}
+
+el('chatSession')?.addEventListener('change', (event) => openSession(event.target.value));
+el('sessionNew')?.addEventListener('click', () => newSession());
+el('sessionDelete')?.addEventListener('click', deleteCurrentSession);
 
 /* ---------- API keys ---------- */
 
@@ -3084,6 +3264,10 @@ async function setView(view) {
   if (view === 'relay' && !relaySites.length) await refreshRelaySites();
   if (view === 'models') await Promise.all([refreshRelaySites(), loadProviders()]);
   if (view === 'chat') {
+    // Sessions first: the transcript, the instruction and the memory all come
+    // from one, so loading providers before it would render a Chat tab that is
+    // briefly about no conversation at all.
+    await loadSessions();
     await loadProviders();
     // Clear and Compact mean nothing with nothing to act on, and the panel can
     // be opened straight onto an empty Chat.

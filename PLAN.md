@@ -1363,7 +1363,8 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | `defaultProvider` is `undefined` with a perfectly valid config | It was only ever set on the **zero-config** path. A written `providers` block with no `defaultProvider` fell through to whichever provider the registry built first — dictionary order deciding the default ([D69](SUMMARIZE.md#d69)). | `agent/src/config.js` |
 | Persisting one provider setting deletes the others | The zero-config path *invents* the whole provider set, so writing a single entry ends it. Hit once with device (local models), and again when the API presets joined the invented set. Any new persister must materialise the full default set first. | `agent/src/config.js` |
 | A reasoning model on the OpenAI dialect returns nothing | Its thinking arrives in `reasoning_content` (Agnes) or `reasoning`, beside `content`. Read only `delta.content` and a model that thinks first looks like one that stalled — the same shape as the local Qwen adapter's empty replies. | `agent/src/providers/openai-compat.js` |
-| `chrome.runtime.reload()` **uninstalls** the extension | For an unpacked extension loaded over CDP rather than from the profile, the reload leaves it `DISABLED` and the side panel closes. Recover with `cdp/load-extension.mjs`; Chrome will not reopen the side panel without a user gesture, so the panel comes back only via Dock. | `cdp/load-extension.mjs` |
+| `chrome.runtime.reload()` **uninstalls** the extension | For an unpacked extension loaded over CDP rather than from the profile, the reload leaves it `DISABLED` and the side panel closes. Recover with `cdp/load-extension.mjs`. The panel no longer needs a human to come back: `cdp.mjs eval` passes `userGesture: true`, so `chrome.sidePanel.open({ windowId })` from the options page reopens it ([D95](SUMMARIZE.md#d95)). | `cdp/load-extension.mjs` |
+| A panel change appears to do nothing, and the panel's own code is current | The **service worker is still running yesterday's code**. Reloading the page reloads the page; the worker keeps its own copy, so a new `MSG.*` comes back as `unknown_message_type` and the feature looks unimplemented. Reload the extension (`node cdp/load-extension.mjs`) whenever a change spans `panel.js` and `background.js`. | `extension/background.js` |
 | Renaming a browser has no effect | The name is sent when the stream *opens*, and `startBridge()` no-ops while one is running | `extension/lib/bridge.js` |
 
 **The meta-lesson, worth keeping:** every one of these was invisible to unit tests and most were invisible to the CDP path. **CDP working is not evidence the extension leg works** — `Runtime.evaluate` runs in the main world, in an active tab, with no permission model. The extension has none of those three advantages. Verify the leg you ship ([D14](SUMMARIZE.md#d14)).
@@ -1430,7 +1431,7 @@ cleared becomes furniture, and furniture is not read.
 1. ✅ Models tab: key chip is the control, empty key slots, no sideways scroll
    ([D90](SUMMARIZE.md#d90), [D91](SUMMARIZE.md#d91), [D92](SUMMARIZE.md#d92))
 2. ✅ Dismissible errors ([D93](SUMMARIZE.md#d93))
-3. Sessions: agent-side store, id, the picker
+3. ✅ Sessions: agent-side store, id, the picker ([D94](SUMMARIZE.md#d94))
 4. The six panels
 5. Working directory in both prompts
 6. Page and Tabs over CDP

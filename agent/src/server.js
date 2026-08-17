@@ -10,6 +10,8 @@ import { execRoutes } from './routes/exec.js';
 import { readPairedOrigins, ensureToken, PairingWindow } from './token.js';
 import { createRegistry } from './providers/index.js';
 import { ensureKeyFiles } from './providers/keys.js';
+import { createSessionStore } from './sessions/store.js';
+import { sessionRoutes } from './routes/sessions.js';
 import { loadSkills } from './skills/index.js';
 import { resolvePowerShell } from './shell/resolve.js';
 import { createPolicy } from './shell/policy.js';
@@ -69,6 +71,11 @@ export function createContext(config, { pairing, powershell } = {}) {
     // `broken` and skipped rather than throwing, so one bad folder cannot stop
     // the agent from serving everything else.
     skills: loadSkills(),
+    // Conversations, their settings and their memory. Read from disk once, the
+    // same as config and skills — and for the same reason a session exists at
+    // all: an MV3 worker is restarted constantly, so nothing that has to
+    // outlive a page can live in the panel.
+    sessions: createSessionStore({ home: config.home }),
     powershell: ps,
     policy,
     audit,
@@ -132,6 +139,7 @@ export function createApp(ctx) {
     });
   });
   app.use(providerRoutes(ctx));
+  app.use(sessionRoutes(ctx));
   app.use(chatRoutes(ctx));
   app.use(execRoutes(ctx));
   app.use(bridgeRoutes(ctx));

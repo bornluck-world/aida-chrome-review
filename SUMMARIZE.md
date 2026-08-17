@@ -2981,3 +2981,67 @@ rather than a live message. Adding a `×` to either would be decoration.
 
 Verified live over CDP: an invalid effort save renders `Could not save: …` with
 a 23×20 button, the click removes it, and the list still measures 387/387.
+
+---
+
+## D94
+### The agent owns conversations, and `/chat` stays stateless
+
+**Chosen:** sessions live in the agent — `.aida/sessions/<id>.json`, one file
+each — while `/chat` keeps taking the whole transcript in its request.
+
+**Why the agent and not the panel.** The panel owning the history was a good
+decision and stays. But three things need the *same identity*, and none of them
+can be held by a side panel:
+
+- the working directory a command runs in, `conversation-<id>`, which only the
+  agent can create
+- memory, which AIDA writes and which has to outlive a closed panel
+- "which conversation is this", which has to survive an **MV3 worker restart** —
+  and those happen constantly
+
+So the session is the durable thing and the transcript is a copy of it that the
+panel sends per turn. `/chat` is unchanged: still a pure function of its
+request, still no conversation state behind it.
+
+**One file per session, not one file for all of them.** Writes stay small, and
+a file that will not parse costs one conversation instead of every
+conversation. It is recorded and skipped at startup — the same rule
+`createRegistry` and `loadSkills` already follow.
+
+**The id is a path, so it is validated as one.** A session id becomes both a
+file name and a directory name, so `isSessionId` is a shape check that runs
+before anything touches the disk, and `safeSegment` strips dots entirely rather
+than filtering for `..` afterwards — a name that cannot contain a dot cannot be
+`..`. Worth noting `/sessions/..` never reaches the id route at all: Express
+normalises it to `/sessions` and lists. The encoded form is the one that gets
+through to be refused.
+
+**Update is field-by-field, not a merge.** It is reachable over HTTP, and a
+spread would let a caller invent fields, rewrite `id`, or backdate `createdAt`.
+
+**A conversation names itself once**, from its first user message, and never
+again — so editing history does not rewrite a name, and a name typed by hand is
+never overwritten.
+
+Verified live: two turns sent through a real session, the panel fully reloaded,
+and the conversation came back titled from its first line with both turns
+intact. Sessions and long-term memory also survive an agent restart.
+
+---
+
+## D95
+### A synthetic user gesture reopens the side panel
+
+**Chosen:** `cdp.mjs eval` passes `userGesture: true` to `Runtime.evaluate`.
+
+Reloading the extension closes the side panel, and `chrome.sidePanel.open()` is
+gated on a user gesture — so the documented recovery was "a human clicks Dock".
+That made every extension reload a manual step in the middle of otherwise
+automated verification, which is the kind of friction that quietly turns into
+"verify it later".
+
+`Runtime.evaluate` can supply the gesture. From any extension page — the
+options page will do — `chrome.sidePanel.open({ windowId })` now works from a
+script. It costs nothing on ordinary read-only evaluation, which is the rest of
+what `eval` is used for.

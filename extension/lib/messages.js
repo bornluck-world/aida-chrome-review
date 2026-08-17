@@ -29,6 +29,16 @@ export const MSG = {
   CHAT_PREVIEW: 'aida/chatPreview',
   // Summarise the conversation so the panel can drop the transcript.
   CHAT_COMPACT: 'aida/chatCompact',
+  // Conversations and what was chosen for each. Held by the agent, not here:
+  // the working directory, the memory and the identity all have to outlive a
+  // side panel that Chrome may close at any moment.
+  SESSIONS: 'aida/sessions',
+  SESSION_NEW: 'aida/sessionNew',
+  SESSION_GET: 'aida/sessionGet',
+  SESSION_PATCH: 'aida/sessionPatch',
+  SESSION_DELETE: 'aida/sessionDelete',
+  // The long-term store, shared by every session.
+  SAVE_MEMORY: 'aida/saveMemory',
   // An API key, typed in the panel. Sent through the worker to the agent,
   // which writes it to .aida/keys/. Never stored by the extension.
   TEST_KEY: 'aida/testKey',

@@ -213,7 +213,19 @@ export async function evaluateIn(match, expression) {
     });
     const result = await session.send(
       'Runtime.evaluate',
-      { expression, returnByValue: true, awaitPromise: true },
+      {
+        expression,
+        returnByValue: true,
+        awaitPromise: true,
+        // Chrome gates a handful of extension APIs on a user gesture, and
+        // `chrome.sidePanel.open()` is one of them. Reloading the extension
+        // closes the side panel, and without this there is no way to put it
+        // back from a script — the only route is a human clicking the icon,
+        // which makes every reload a manual step in the middle of automated
+        // verification. `Runtime.evaluate` can supply the gesture; it costs
+        // nothing for the ordinary read-only evaluation.
+        userGesture: true,
+      },
       sessionId,
     );
     if (result.exceptionDetails) {

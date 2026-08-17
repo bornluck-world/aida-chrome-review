@@ -1,0 +1,224 @@
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { aidaHome } from '../config.js';
+import { log } from '../logger.js';
+
+/**
+ * Sessions — a conversation and everything chosen for it.
+ *
+ * The agent held no conversation state on purpose: the panel owned the history
+ * and sent it whole on every turn, which kept `/chat` a pure function of its
+ * request. That stays true of `/chat`. What lives here is the thing a *panel*
+ * cannot own, because three separate features need the same identity:
+ *
+ *   - the working directory a script runs in, `conversation-<id>`, which only
+ *     the agent can create
+ *   - memory, which AIDA writes and which has to outlive a closed side panel
+ *   - the answer to "which conversation am I in", which has to survive the
+ *     extension being reloaded — and an MV3 worker is reloaded constantly
+ *
+ * One file per session rather than one file holding all of them: writes stay
+ * small, and a file that is somehow corrupt costs one conversation instead of
+ * every conversation.
+ */
+
+const DIR = 'sessions';
+const MEMORY_FILE = 'memory.json';
+
+/** Transcript ceiling, matching `/chat`'s own — a session cannot hold more than a turn may send. */
+export const MAX_MESSAGES = 200;
+
+/**
+ * Memory goes into the system prompt of every request, so its size is a tax on
+ * every turn rather than a one-off. 8,000 characters is roughly 2,000 tokens:
+ * noticeable against a hosted model's million and a real bite out of a local
+ * model's 32k, which is exactly why it is stated rather than left to grow.
+ */
+export const MEMORY_LIMIT = 8_000;
+
+/** Long enough to tell two conversations apart in a dropdown, short enough to read. */
+const TITLE_LIMIT = 60;
+
+/**
+ * `c-` for conversation, then time in base 36 and four random characters.
+ *
+ * Time first so a directory listing sorts roughly by age; random suffix so two
+ * sessions created in the same millisecond cannot collide. Filename-safe by
+ * construction — this becomes both a file name and a directory name.
+ */
+export function newSessionId(now = Date.now, random = Math.random) {
+  const stamp = now().toString(36);
+  const salt = Math.floor(random() * 36 ** 4).toString(36).padStart(4, '0');
+  return `c-${stamp}-${salt}`;
+}
+
+/** A session id we are willing to turn into a path. Nothing else is accepted. */
+export function isSessionId(id) {
+  return typeof id === 'string' && /^c-[a-z0-9]{1,12}-[a-z0-9]{1,8}$/.test(id);
+}
+
+function emptySession(id, now) {
+  return {
+    id,
+    title: 'New session',
+    createdAt: now,
+    updatedAt: now,
+    /** Null means "whatever the panel's default instruction is" — not "no instruction". */
+    instruction: null,
+    /** Null means the config default. An array is an explicit choice, and can only narrow. */
+    skills: null,
+    tools: null,
+    /** This session's own running summary. Long-term memory is shared and lives elsewhere. */
+    shortMemory: '',
+    /** Whether the shared long-term store applies here. A throwaway session can start clean. */
+    useLongMemory: true,
+    messages: [],
+  };
+}
+
+/**
+ * Everything a picker needs, and no transcript.
+ *
+ * A list of twenty sessions should not carry twenty transcripts to draw a
+ * dropdown, and the panel asks for the full session the moment one is chosen.
+ */
+function summarise(session) {
+  const { messages, ...rest } = session;
+  return { ...rest, messageCount: messages.length };
+}
+
+export function createSessionStore({ home = aidaHome() } = {}) {
+  const dir = join(home, DIR);
+  const sessions = new Map();
+  let longMemory = '';
+
+  const file = (id) => join(dir, `${id}.json`);
+
+  function persist(session) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(file(session.id), JSON.stringify(session, null, 2), 'utf8');
+  }
+
+  function persistMemory() {
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, MEMORY_FILE), JSON.stringify({ long: longMemory }, null, 2), 'utf8');
+  }
+
+  // Read once at startup, like config and skills. A session that will not parse
+  // is recorded and skipped rather than thrown — one bad file must not stop the
+  // agent, and the same rule already governs providers and skills.
+  try {
+    for (const entry of readdirSync(dir)) {
+      if (!entry.endsWith('.json')) continue;
+      try {
+        const session = JSON.parse(readFileSync(join(dir, entry), 'utf8'));
+        if (isSessionId(session?.id)) sessions.set(session.id, session);
+      } catch (err) {
+        log.warn('session_unreadable', { file: entry, message: err?.message });
+      }
+    }
+  } catch { /* no directory yet is the ordinary first run */ }
+
+  try {
+    longMemory = JSON.parse(readFileSync(join(home, MEMORY_FILE), 'utf8'))?.long ?? '';
+  } catch { /* no memory yet */ }
+
+  return {
+    /** Newest first: the session you want is almost always the one you last used. */
+    list() {
+      return [...sessions.values()]
+        .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+        .map(summarise);
+    },
+
+    get(id) {
+      return sessions.get(id) ?? null;
+    },
+
+    create({ title } = {}) {
+      const id = newSessionId();
+      const session = emptySession(id, Date.now());
+      if (typeof title === 'string' && title.trim()) session.title = title.trim().slice(0, TITLE_LIMIT);
+      sessions.set(id, session);
+      persist(session);
+      log.info('session_created', { id });
+      return session;
+    },
+
+    /**
+     * Apply a partial update.
+     *
+     * Field-by-field rather than a merge of whatever arrived, because this is
+     * reachable over HTTP: a spread would let a caller invent fields, rewrite
+     * `id`, or backdate `createdAt`. Unknown keys are ignored in silence — the
+     * route validates shapes and this decides what is writable at all.
+     */
+    update(id, patch = {}) {
+      const session = sessions.get(id);
+      if (!session) return null;
+
+      if (typeof patch.title === 'string') session.title = patch.title.trim().slice(0, TITLE_LIMIT) || 'New session';
+      if (patch.instruction === null || typeof patch.instruction === 'string') session.instruction = patch.instruction;
+      if (patch.skills === null || Array.isArray(patch.skills)) session.skills = patch.skills;
+      if (patch.tools === null || Array.isArray(patch.tools)) session.tools = patch.tools;
+      if (typeof patch.shortMemory === 'string') session.shortMemory = patch.shortMemory;
+      if (typeof patch.useLongMemory === 'boolean') session.useLongMemory = patch.useLongMemory;
+      if (Array.isArray(patch.messages)) {
+        // Trimmed from the front: the recent end of a conversation is the part
+        // still in play, and dropping the oldest is what compaction does too.
+        session.messages = patch.messages.slice(-MAX_MESSAGES);
+        // A conversation names itself from its first line, once, so a title
+        // someone typed is never overwritten by a later edit of the history.
+        if (session.title === 'New session') {
+          const first = session.messages.find((m) => m.role === 'user')?.content;
+          if (first) session.title = first.trim().replace(/\s+/g, ' ').slice(0, TITLE_LIMIT);
+        }
+      }
+
+      session.updatedAt = Date.now();
+      persist(session);
+      return session;
+    },
+
+    delete(id) {
+      if (!sessions.delete(id)) return false;
+      try {
+        rmSync(file(id));
+      } catch { /* already gone on disk is the desired state either way */ }
+      log.info('session_deleted', { id });
+      return true;
+    },
+
+    /** The shared long-term store — one for every session, by design. */
+    get longMemory() {
+      return longMemory;
+    },
+
+    setLongMemory(text) {
+      longMemory = String(text ?? '');
+      persistMemory();
+      return longMemory;
+    },
+
+    /**
+     * The memory that applies to one session, in the order it reaches a model.
+     *
+     * Long-term first because it is the standing context, short-term second
+     * because it is what just happened. A session with the toggle off gets its
+     * own memory and none of the shared store.
+     */
+    memoryFor(id) {
+      const session = sessions.get(id);
+      if (!session) return { long: '', short: '' };
+      return {
+        long: session.useLongMemory ? longMemory : '',
+        short: session.shortMemory ?? '',
+      };
+    },
+
+    get size() {
+      return sessions.size;
+    },
+  };
+}

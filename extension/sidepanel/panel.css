@@ -122,6 +122,32 @@ body.panel {
 .models-panel[hidden],
 .provider-panel[hidden] { display: none; }
 
+/*
+  Which conversation, above which model answers it.
+
+  The session is the longer-lived of the two — it owns the instruction, the
+  skills, the memory and a working directory on disk — so it reads first, and
+  the title is set in the body font rather than the mono the model id uses:
+  one is a name someone wrote, the other is an identifier.
+*/
+.chat-session {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 8px 14px 0;
+}
+.chat-session select {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+}
+.chat-session button { flex: 0 0 auto; font-size: 10.5px; padding: 4px 9px; }
+.chat-session button:disabled { opacity: 0.4; cursor: default; }
+.chat-session button.danger { color: var(--muted); }
+.chat-session button.danger:hover:not(:disabled),
+.chat-session button.danger:focus-visible:not(:disabled) { color: var(--bad); border-color: var(--bad); }
+
 /* Which model answers, and the instructions it is given — both above the
    transcript, because both are decisions made before typing. */
 .chat-model {

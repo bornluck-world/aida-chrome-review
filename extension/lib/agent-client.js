@@ -201,6 +201,37 @@ export async function previewChat({ provider, system }) {
   return request('/chat/preview', { method: 'POST', body: { provider, system } });
 }
 
+/*
+ * Sessions. The agent owns them because three things need the same identity:
+ * the working directory a script runs in, memory that outlives a closed panel,
+ * and an answer to "which conversation is this" that survives an MV3 worker
+ * being restarted — which happens constantly.
+ */
+export async function listSessions() {
+  return request('/sessions');
+}
+
+export async function createSession(title) {
+  return request('/sessions', { method: 'POST', body: { title } });
+}
+
+export async function getSession(id) {
+  return request(`/sessions/${encodeURIComponent(id)}`);
+}
+
+export async function patchSession(id, fields) {
+  return request(`/sessions/${encodeURIComponent(id)}`, { method: 'PATCH', body: fields });
+}
+
+export async function deleteSession(id) {
+  return request(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/** The shared long-term store, which belongs to no single session. */
+export async function saveLongMemory(long) {
+  return request('/memory', { method: 'PUT', body: { long } });
+}
+
 export async function testProvider(name) {
   return request(`/providers/${encodeURIComponent(name)}/test`, { method: 'POST' });
 }

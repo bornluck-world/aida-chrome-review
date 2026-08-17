@@ -1,0 +1,241 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { createSessionStore, isSessionId, newSessionId, MEMORY_LIMIT } from '../src/sessions/store.js';
+import { sessionWorkdir, flowWorkdir, safeSegment } from '../src/sessions/workdir.js';
+
+function withHome(fn) {
+  const home = mkdtempSync(join(tmpdir(), 'aida-sessions-'));
+  try {
+    return fn(home);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+test('a session id is safe to use as a path segment', () => {
+  // It becomes a file name *and* a directory name, so this is the check that
+  // keeps `..` from ever being a session.
+  for (let i = 0; i < 50; i += 1) assert.equal(isSessionId(newSessionId()), true);
+  for (const bad of ['..', 'c-../-x', 'c-x', '', null, 'session', 'c-abc-DEF', 'c-abc-x/y']) {
+    assert.equal(isSessionId(bad), false, `${bad} must not be accepted as an id`);
+  }
+});
+
+test('two sessions created in the same millisecond do not collide', () => {
+  const now = () => 1_700_000_000_000;
+  const ids = new Set();
+  let seed = 0;
+  const random = () => ((seed += 0.017) % 1);
+  for (let i = 0; i < 200; i += 1) ids.add(newSessionId(now, random));
+  assert.ok(ids.size > 150, `expected mostly distinct ids, got ${ids.size}`);
+});
+
+test('a session survives a restart, and one bad file costs only itself', () => {
+  withHome((home) => {
+    const first = createSessionStore({ home });
+    const a = first.create({ title: 'First' });
+    const b = first.create();
+    first.update(b.id, { messages: [{ role: 'user', content: 'what is the date' }] });
+
+    // A file that will not parse — a crash mid-write, a hand edit.
+    mkdirSync(join(home, 'sessions'), { recursive: true });
+    writeFileSync(join(home, 'sessions', 'c-broken-0000.json'), '{ not json', 'utf8');
+
+    const second = createSessionStore({ home });
+    assert.equal(second.size, 2, 'the unreadable one is skipped, not fatal');
+    assert.equal(second.get(a.id).title, 'First');
+    assert.equal(second.get(b.id).messages.length, 1);
+  });
+});
+
+test('a conversation names itself from its first line, once', () => {
+  withHome((home) => {
+    const store = createSessionStore({ home });
+    const s = store.create();
+    assert.equal(s.title, 'New session');
+
+    store.update(s.id, { messages: [{ role: 'user', content: '  list  the running   services ' }] });
+    assert.equal(store.get(s.id).title, 'list the running services', 'whitespace collapsed');
+
+    store.update(s.id, { messages: [{ role: 'user', content: 'something else entirely' }] });
+    assert.equal(store.get(s.id).title, 'list the running services', 'a name is not rewritten by later history');
+
+    store.update(s.id, { title: 'Renamed by hand' });
+    store.update(s.id, { messages: [{ role: 'user', content: 'and again' }] });
+    assert.equal(store.get(s.id).title, 'Renamed by hand', 'nor does it overwrite a chosen one');
+  });
+});
+
+test('update writes only the fields it knows, whatever the caller sends', () => {
+  withHome((home) => {
+    const store = createSessionStore({ home });
+    const s = store.create();
+    const created = s.createdAt;
+
+    store.update(s.id, {
+      id: 'c-evil-0000',
+      createdAt: 0,
+      title: 'ok',
+      somethingInvented: true,
+    });
+
+    const after = store.get(s.id);
+    assert.equal(after.id, s.id, 'id is not writable');
+    assert.equal(after.createdAt, created, 'createdAt is not writable');
+    assert.equal(after.somethingInvented, undefined, 'unknown fields are not stored');
+    assert.equal(after.title, 'ok');
+  });
+});
+
+test('the transcript is capped from the front', () => {
+  withHome((home) => {
+    const store = createSessionStore({ home });
+    const s = store.create();
+    const many = Array.from({ length: 260 }, (_, i) => ({ role: 'user', content: `m${i}` }));
+    store.update(s.id, { messages: many });
+    const kept = store.get(s.id).messages;
+    assert.equal(kept.length, 200);
+    assert.equal(kept.at(-1).content, 'm259', 'the recent end is the part still in play');
+  });
+});
+
+test('long-term memory is shared, and a session can opt out of it', () => {
+  withHome((home) => {
+    const store = createSessionStore({ home });
+    const a = store.create();
+    const b = store.create();
+    store.setLongMemory('the user prefers PowerShell 7');
+    store.update(a.id, { shortMemory: 'looked at C: earlier' });
+    store.update(b.id, { useLongMemory: false, shortMemory: 'clean room' });
+
+    assert.deepEqual(store.memoryFor(a.id), {
+      long: 'the user prefers PowerShell 7',
+      short: 'looked at C: earlier',
+    });
+    assert.deepEqual(store.memoryFor(b.id), { long: '', short: 'clean room' },
+      'the toggle is off, so the shared store does not apply — and nothing was deleted to achieve that');
+
+    // And it survives a restart, because it is the one thing meant to.
+    const reopened = createSessionStore({ home });
+    assert.equal(reopened.longMemory, 'the user prefers PowerShell 7');
+    assert.equal(reopened.memoryFor(b.id).long, '');
+  });
+});
+
+test('a workdir is one directory per conversation, named from ids', () => {
+  const config = { flowScriptDirectory: join('C:', 'work', 'aida-temp-script') };
+  assert.equal(
+    sessionWorkdir(config, 'c-abc-0001'),
+    join(config.flowScriptDirectory, 'conversation-c-abc-0001'),
+  );
+  assert.equal(
+    flowWorkdir(config, { site: 'chatgpt', conversationId: '68a1-Fe' }),
+    join(config.flowScriptDirectory, 'flow-chatgpt-68a1-fe'),
+  );
+  // A run with nothing bound still gets its own directory rather than the
+  // shared root, which is how one run overwrites another's files.
+  assert.equal(
+    flowWorkdir(config, { site: 'gemini' }),
+    join(config.flowScriptDirectory, 'flow-gemini-unbound'),
+  );
+});
+
+test('nothing a user can type escapes the script directory', () => {
+  // The path segment is built from ids, but `safeSegment` is what makes that
+  // true rather than merely likely.
+  assert.equal(safeSegment('../../etc'), 'etc');
+  assert.equal(safeSegment('..'), 'unknown');
+  assert.equal(safeSegment('...'), 'unknown');
+  assert.equal(safeSegment('.'), 'unknown');
+  assert.equal(safeSegment('C:\\Windows\\System32'), 'c-windows-system32');
+  assert.ok(!safeSegment('a..b').includes('.'), 'a segment that cannot hold a dot cannot be ".."');
+  assert.equal(safeSegment(''), 'unknown');
+  assert.equal(safeSegment('a'.repeat(200)).length, 64);
+});
+
+test('the routes create, patch, list and delete a session', async (t) => {
+  const { startTestAgent } = await import('./helpers.js');
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+  const created = await (await agent.fetch('/sessions', { method: 'POST', headers: auth, body: '{}' })).json();
+  assert.equal(isSessionId(created.id), true);
+  assert.match(created.workdir, /conversation-c-/, 'the panel is told where its commands will run');
+
+  const patched = await (await agent.fetch(`/sessions/${created.id}`, {
+    method: 'PATCH',
+    headers: auth,
+    body: JSON.stringify({ instruction: 'be terse', skills: ['machine-facts'], useLongMemory: false }),
+  })).json();
+  assert.equal(patched.instruction, 'be terse');
+  assert.deepEqual(patched.skills, ['machine-facts']);
+  assert.equal(patched.useLongMemory, false);
+
+  const { sessions } = await (await agent.fetch('/sessions', { headers: auth })).json();
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].messages, undefined, 'a picker does not need transcripts');
+  assert.equal(sessions[0].messageCount, 0);
+
+  const gone = await (await agent.fetch(`/sessions/${created.id}`, { method: 'DELETE', headers: auth })).json();
+  assert.deepEqual(gone, { id: created.id, deleted: true });
+  assert.equal((await agent.fetch(`/sessions/${created.id}`, { headers: auth })).status, 404);
+});
+
+test('a session id that is not one is refused before it reaches the disk', async (t) => {
+  const { startTestAgent } = await import('./helpers.js');
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const auth = { authorization: `Bearer ${agent.token}` };
+
+  // `/sessions/..` is not in this list on purpose: the URL is normalised before
+  // routing, so it resolves to `/sessions` and lists — it never reaches the id
+  // route to be refused by it. The encoded form does reach it, which is the
+  // case worth pinning.
+  for (const path of ['/sessions/etc', '/sessions/c-..-00', '/sessions/..%2f..%2fetc']) {
+    const res = await agent.fetch(path, { headers: auth });
+    assert.equal(res.status, 400, `${path} must be refused`);
+    assert.equal((await res.json()).error, 'invalid_session_id');
+  }
+});
+
+test('memory has a stated limit, and going over is an error rather than a truncation', async (t) => {
+  const { startTestAgent } = await import('./helpers.js');
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+
+  const ok = await agent.fetch('/memory', {
+    method: 'PUT',
+    headers: auth,
+    body: JSON.stringify({ long: 'prefers PowerShell 7' }),
+  });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { long: 'prefers PowerShell 7', limit: MEMORY_LIMIT });
+
+  const tooBig = await agent.fetch('/memory', {
+    method: 'PUT',
+    headers: auth,
+    body: JSON.stringify({ long: 'x'.repeat(MEMORY_LIMIT + 1) }),
+  });
+  assert.equal(tooBig.status, 400);
+  const body = await tooBig.json();
+  assert.equal(body.error, 'memory_too_large');
+  assert.match(body.detail, /every request/, 'the reason for the cap is the message');
+
+  // The rejected write did not land.
+  assert.equal((await (await agent.fetch('/memory', { headers: auth })).json()).long, 'prefers PowerShell 7');
+});
+
+test('a session directory is only created when something is written to it', () => {
+  withHome((home) => {
+    const store = createSessionStore({ home });
+    assert.equal(existsSync(join(home, 'sessions')), false, 'reading changes nothing');
+    store.create();
+    assert.equal(existsSync(join(home, 'sessions')), true);
+  });
+});

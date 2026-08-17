@@ -544,6 +544,18 @@
         evict a resident one and start a load, which is not something a stray
         scroll over a dropdown should trigger.
       -->
+      <!--
+        Which conversation this is, above which model answers it — the session
+        comes first because it is the longer-lived choice: a session keeps its
+        own instruction, skills, memory and working directory, and the model is
+        something you may change several times inside one.
+      -->
+      <div class="chat-session">
+        <select id="chatSession" aria-label="Which conversation"></select>
+        <button type="button" class="secondary" id="sessionNew" title="Start a new conversation">New</button>
+        <button type="button" class="secondary danger" id="sessionDelete" title="Delete this conversation">Delete</button>
+      </div>
+
       <div class="chat-model">
         <select id="chatModel" aria-label="Which model answers"></select>
         <button type="button" class="secondary" id="chatModelApply" disabled>Apply</button>

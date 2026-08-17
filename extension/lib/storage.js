@@ -18,6 +18,15 @@ const DEFAULTS = {
    */
   instructions: null,
   /**
+   * The conversation the Chat tab was last showing.
+   *
+   * Only the *id* — the session itself lives in the agent. This is here so
+   * reopening the panel lands back where you were, and it is the one piece of
+   * session state the extension is allowed to hold, because it is a preference
+   * about this browser rather than part of the conversation.
+   */
+  sessionId: null,
+  /**
    * Which browser this copy of the extension is running in.
    *
    * The agent can have several extensions connected at once — one per Chrome

@@ -1,0 +1,128 @@
+import { Router } from 'express';
+import { isSessionId, MAX_MESSAGES, MEMORY_LIMIT } from '../sessions/store.js';
+import { sessionWorkdir } from '../sessions/workdir.js';
+import { log } from '../logger.js';
+
+/**
+ * A session is settings plus a transcript, so the shapes are checked here and
+ * the store decides what is writable at all. Two layers, the same split
+ * `setModel` uses: the route owns the contract, the thing behind it owns its
+ * own integrity.
+ */
+function invalidPatch(body) {
+  if (!body || typeof body !== 'object') return 'body must be an object';
+
+  if (body.title !== undefined && typeof body.title !== 'string') return 'title must be a string';
+  for (const field of ['instruction']) {
+    if (body[field] !== undefined && body[field] !== null && typeof body[field] !== 'string') {
+      return `${field} must be a string or null`;
+    }
+  }
+  for (const field of ['skills', 'tools']) {
+    if (body[field] === undefined || body[field] === null) continue;
+    if (!Array.isArray(body[field]) || body[field].some((x) => typeof x !== 'string')) {
+      return `${field} must be an array of strings, or null for the default`;
+    }
+  }
+  if (body.useLongMemory !== undefined && typeof body.useLongMemory !== 'boolean') {
+    return 'useLongMemory must be a boolean';
+  }
+  if (body.shortMemory !== undefined) {
+    if (typeof body.shortMemory !== 'string') return 'shortMemory must be a string';
+    // Named, not silently truncated: memory rides in every request, so a
+    // caller that goes over needs to know it did rather than discover later
+    // that half of what it wrote is missing.
+    if (body.shortMemory.length > MEMORY_LIMIT) {
+      return `shortMemory must be at most ${MEMORY_LIMIT} characters (it goes into every request)`;
+    }
+  }
+  if (body.messages !== undefined) {
+    if (!Array.isArray(body.messages)) return 'messages must be an array';
+    if (body.messages.length > MAX_MESSAGES) return `messages must be at most ${MAX_MESSAGES} entries`;
+    for (const m of body.messages) {
+      if (m?.role !== 'user' && m?.role !== 'assistant') return 'each message needs role user|assistant';
+      if (typeof m.content !== 'string') return 'each message needs string content';
+    }
+  }
+  return null;
+}
+
+/** What the panel gets back: the session, plus where its commands will run. */
+function withWorkdir(ctx, session) {
+  return { ...session, workdir: sessionWorkdir(ctx.config, session.id) };
+}
+
+export function sessionRoutes(ctx) {
+  const router = Router();
+
+  router.get('/sessions', (_req, res) => {
+    res.json({ sessions: ctx.sessions.list(), longMemory: ctx.sessions.longMemory });
+  });
+
+  router.post('/sessions', (req, res) => {
+    if (req.body?.title !== undefined && typeof req.body.title !== 'string') {
+      return res.status(400).json({ error: 'invalid_request', detail: 'title must be a string' });
+    }
+    res.status(201).json(withWorkdir(ctx, ctx.sessions.create({ title: req.body?.title })));
+  });
+
+  router.get('/sessions/:id', (req, res) => {
+    // The id becomes a file name and a directory name, so it is validated as a
+    // shape before anything touches the disk with it — `..` must never be a
+    // session.
+    if (!isSessionId(req.params.id)) {
+      return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    }
+    const session = ctx.sessions.get(req.params.id);
+    if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
+    res.json(withWorkdir(ctx, session));
+  });
+
+  router.patch('/sessions/:id', (req, res) => {
+    if (!isSessionId(req.params.id)) {
+      return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    }
+    const invalid = invalidPatch(req.body);
+    if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });
+
+    const session = ctx.sessions.update(req.params.id, req.body);
+    if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
+    res.json(withWorkdir(ctx, session));
+  });
+
+  router.delete('/sessions/:id', (req, res) => {
+    if (!isSessionId(req.params.id)) {
+      return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    }
+    res.json({ id: req.params.id, deleted: ctx.sessions.delete(req.params.id) });
+  });
+
+  /**
+   * The shared long-term store.
+   *
+   * Its own endpoint rather than a field on a session, because it belongs to
+   * none of them: one store, every chat, and a per-session switch deciding
+   * whether it applies.
+   */
+  router.get('/memory', (_req, res) => {
+    res.json({ long: ctx.sessions.longMemory, limit: MEMORY_LIMIT });
+  });
+
+  router.put('/memory', (req, res) => {
+    const { long } = req.body ?? {};
+    if (typeof long !== 'string') {
+      return res.status(400).json({ error: 'invalid_request', detail: 'long must be a string' });
+    }
+    if (long.length > MEMORY_LIMIT) {
+      return res.status(400).json({
+        error: 'memory_too_large',
+        detail: `Long-term memory must be at most ${MEMORY_LIMIT} characters (it goes into every request).`,
+      });
+    }
+    ctx.sessions.setLongMemory(long);
+    log.info('memory_saved', { chars: long.length });
+    res.json({ long: ctx.sessions.longMemory, limit: MEMORY_LIMIT });
+  });
+
+  return router;
+}
