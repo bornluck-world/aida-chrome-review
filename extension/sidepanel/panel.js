@@ -1528,9 +1528,27 @@ async function compactChat({ auto = null } = {}) {
 
   const button = el('chatCompact');
   button.disabled = true;
-  button.textContent = 'Compacting…';
+
+  /*
+   * A counter, because on a local model this is not instant and a frozen label
+   * is indistinguishable from a broken one.
+   *
+   * Measured on this machine, one 24-message transcript: LFM2.5-230M 1.8s,
+   * MiniCPM5-1B 55.7s, Qwen3.5-0.8B 179s and then a failure. For most of that
+   * the only thing on screen was a greyed-out button reading "Compacting…",
+   * which is why this arrived as a bug report about hanging. The agent now
+   * gives up at sixty seconds; this says how far through that we are.
+   */
+  const since = Date.now();
+  const tick = () => {
+    const seconds = Math.round((Date.now() - since) / 1000);
+    button.textContent = seconds < 2 ? 'Compacting…' : `Compacting… ${seconds}s`;
+  };
+  tick();
+  const ticking = setInterval(tick, 1_000);
 
   const res = await send(MSG.CHAT_COMPACT, { provider, messages: messages.map(({ role, content }) => ({ role, content })) });
+  clearInterval(ticking);
   button.textContent = 'Compact';
 
   if (!res.ok) {

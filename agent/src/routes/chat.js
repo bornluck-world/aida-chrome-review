@@ -18,6 +18,28 @@ const MAX_CHARS = 400_000;
 const ROUNDS_WORTH_SAYING = 8;
 
 /**
+ * How long compaction gets before it is called off.
+ *
+ * Measured on this machine, same 24-message transcript: LFM2.5-230M finished in
+ * 1.8s, MiniCPM5-1B in 55.7s, and Qwen3.5-0.8B ran for **179 seconds** and then
+ * produced nothing at all — it spent the whole token budget thinking. The panel
+ * disables the button and writes "Compacting…" for the duration, so on two of
+ * the three local models the honest description of the feature was that it
+ * hangs.
+ *
+ * Two minutes rather than one, and the difference matters. A minute cuts off
+ * MiniCPM at 52s with barely any margin — and failing to compact is worse than
+ * compacting slowly, because the conversation is still too long afterwards and
+ * that model has no faster path. The deadline is here to bound the hopeless
+ * case, not to police the slow one.
+ *
+ * What makes the wait bearable is the panel's counter rather than the number
+ * here: a label ticking 1s, 2s, 3s is a machine working, where a frozen one is
+ * a machine broken, and they looked identical.
+ */
+const COMPACT_DEADLINE_MS = 120_000;
+
+/**
  * The checks every conversation must pass, whatever is being done with it.
  *
  * Deliberately without "the last message must be from the user": that rule
@@ -272,8 +294,19 @@ export function chatRoutes(ctx) {
 
     let summary = '';
     let thought = 0;
+    // Wall clock, not a token count. The budget below is about how much the
+    // model may *write*; this is about how long the user may be left looking at
+    // a disabled button, and only the second one was unbounded.
+    const deadline = AbortSignal.timeout(ctx.compactDeadlineMs ?? COMPACT_DEADLINE_MS);
+    const startedAt = Date.now();
+    const tooSlow = () => ({
+      error: 'compact_timeout',
+      detail: `${provider.model} did not finish a summary within ${Math.round((Date.now() - startedAt) / 1000)}s. `
+        + 'Compact a shorter conversation, or switch to a faster model for this.',
+    });
     try {
       for await (const event of provider.stream({
+        signal: deadline,
         messages: [{ role: 'user', content: transcript }],
         system:
           'Summarise the conversation below so it can replace the full transcript. '
@@ -306,8 +339,25 @@ export function chatRoutes(ctx) {
         if (event.type === 'thinking') thought += event.text?.length ?? 0;
       }
     } catch (err) {
+      // An abort here is the deadline, not the user: this route has no client
+      // stream to disconnect. Reporting it as a provider failure would blame
+      // the model for a rule we imposed.
+      if (deadline.aborted) {
+        log.warn('compact_timeout', { provider: provider.name, model: provider.model, ms: Date.now() - startedAt });
+        return res.status(504).json(tooSlow());
+      }
       log.warn('compact_failed', { provider: provider.name, code: err?.code, message: err?.message });
       return res.status(502).json({ error: err?.code ?? 'compact_failed', detail: err?.message });
+    }
+
+    // A local adapter turns an abort into a normal `done` rather than a throw,
+    // so the deadline has to be checked on the way out as well as in the catch.
+    // Whatever it wrote before the bell is *discarded*: compaction replaces the
+    // transcript, and half a summary cut mid-sentence is worse than no summary
+    // — it looks complete and is missing whatever came after the cut.
+    if (deadline.aborted) {
+      log.warn('compact_timeout', { provider: provider.name, model: provider.model, ms: Date.now() - startedAt });
+      return res.status(504).json(tooSlow());
     }
 
     summary = summary.trim();

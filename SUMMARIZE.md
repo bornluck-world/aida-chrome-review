@@ -4115,3 +4115,53 @@ identical call ends the turn with the tool named, on both; a real client abort
 mid-loop stops it within a round; and the panel counted 8, 9, 10, 11 in the hint
 and restored it afterwards, live. A run against OpenRouter itself was not made —
 that spends the user's budget and needs execution enabled on their machine.
+
+---
+
+## D127
+### Compaction has a deadline, and says how long it has been going
+
+**Chosen:** `/chat/compact` gets a 120-second wall-clock deadline and returns a
+504 naming the model; the panel's button counts the seconds while it waits.
+
+Reported as "Compact bug in local model", and the first thing worth recording is
+that it is not a bug in the sense of something being broken. Measured on this
+machine against one 24-message transcript, with each model in turn:
+
+| model | time | result |
+| --- | --- | --- |
+| LFM2.5-230M | 1.8s | a summary |
+| MiniCPM5-1B | 55.7s | a summary |
+| Qwen3.5-0.8B | **179s** | nothing — the whole budget spent thinking |
+
+Nothing hung. Two of the three were simply *slow*, and the panel disabled the
+button and wrote `Compacting…` for the duration — a frozen label and a dead
+control, which is what a hang looks like. The feature was indistinguishable from
+broken for three minutes, so calling it broken was a fair reading.
+
+**A bound and a counter, and the counter is the more important of the two.**
+`Compacting… 47s` is a machine working; `Compacting…` is a machine stopped. They
+were the same pixels. The deadline then handles the case that is not slow but
+hopeless — Qwen3.5 is a reasoning model, spent 13,961 characters of reasoning
+inside a 4,096-token budget, and was never going to write a summary.
+
+**Two minutes, not one.** A one-minute deadline cuts MiniCPM off at 52s with
+almost no margin, and *failing* to compact is worse than compacting slowly: the
+conversation is still too long afterwards, and that model has no faster path to
+try. The deadline is here to bound the hopeless case, not to police the slow
+one.
+
+**A partial summary is discarded.** Compaction replaces the transcript, and half
+a summary cut mid-sentence looks complete while missing whatever came after the
+cut — worse than no summary, because nothing says anything is gone.
+
+The abort is checked twice, in the catch *and* on the way out, because a local
+adapter turns an abort into a normal `done` rather than a throw
+([D64](#d64)) — a deadline tested only in the catch would never fire for the
+provider it was written for.
+
+Verified live: Qwen3.5 now returns `compact_timeout` at 120.0s with "did not
+finish a summary within 120s", where it used to return an opaque 502 at 179s;
+MiniCPM5 still succeeds at 52.4s, unaffected; and the panel counted 2s, 4s, 6s,
+8s, 10s before restoring the button and showing the reason as a dismissible
+notice.

@@ -609,3 +609,68 @@ test('stopping a long tool loop stops it', async (t) => {
   assert.ok(reached <= atStop + 1, `the loop kept going after Stop: ${atStop} -> ${reached}`);
   assert.ok(reached < 300, 'it must not have run to completion');
 });
+
+test('compaction gives up rather than hanging', async (t) => {
+  // Measured on three local models with one 24-message transcript: 1.8s, 55.7s,
+  // and 179s ending in nothing at all. The panel disables the button and writes
+  // "Compacting…" for the duration, so on two of the three the honest
+  // description of the feature was that it hangs.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  let sawSignal = null;
+  withProvider(agent, {
+    name: 'stub', type: 'stub', model: 'slow-1',
+    async *stream({ signal }) {
+      sawSignal = signal;
+      // Never finishes on its own — exactly the case the deadline is for.
+      await new Promise((resolve) => { signal?.addEventListener('abort', resolve, { once: true }); });
+      yield { type: 'done', stopReason: 'aborted' };
+    },
+    async test() { return { ok: true }; },
+  });
+  // A minute is too long to wait in a suite; the rule is what is under test.
+  agent.ctx.compactDeadlineMs = 300;
+
+  const res = await agent.fetch('/chat/compact', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ provider: 'stub', messages: [{ role: 'user', content: 'hello' }] }),
+  });
+  const body = await res.json();
+
+  assert.ok(sawSignal, 'the provider is given a signal it can be stopped with');
+  assert.equal(res.status, 504);
+  assert.equal(body.error, 'compact_timeout');
+  assert.match(body.detail, /slow-1/, 'the model that was too slow is named');
+  assert.match(body.detail, /shorter conversation|faster model/, 'and what to do about it');
+});
+
+test('a partial summary is thrown away rather than saved', async (t) => {
+  // Compaction *replaces* the transcript. Half a summary, cut mid-sentence,
+  // looks complete and is missing whatever came after the cut — which is worse
+  // than no summary, because nothing says anything is gone.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, {
+    name: 'stub', type: 'stub', model: 'slow-1',
+    async *stream({ signal }) {
+      yield { type: 'text', text: 'Notes: the first decision was' };
+      await new Promise((resolve) => { signal?.addEventListener('abort', resolve, { once: true }); });
+      yield { type: 'done', stopReason: 'aborted' };
+    },
+    async test() { return { ok: true }; },
+  });
+  agent.ctx.compactDeadlineMs = 300;
+
+  const res = await agent.fetch('/chat/compact', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ provider: 'stub', messages: [{ role: 'user', content: 'hello' }] }),
+  });
+  const body = await res.json();
+
+  assert.equal(res.status, 504);
+  assert.equal(body.summary, undefined, 'the fragment must not reach the transcript');
+});
