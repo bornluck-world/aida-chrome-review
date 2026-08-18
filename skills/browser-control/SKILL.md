@@ -15,11 +15,9 @@ node C:\Development\aida-chrome\cdp\cdp.mjs targets
 ```
 
 Prints every target with its type, title and URL. **Run this first** whenever
-you are not certain which page the user means. Only rows of type `page` can be
-evaluated against.
-
-When the user says "this page", "the current tab" or names nothing at all, ask
-which one is in front:
+you are not certain which page the user means; only `page` rows can be
+evaluated against. When the user says "this page" or names nothing, ask which
+one is in front:
 
 ```
 node C:\Development\aida-chrome\cdp\cdp.mjs active
@@ -29,23 +27,16 @@ One line per browser window: the tab the user is looking at, with its title and
 URL. `targets --active` marks the same thing in the full listing — `*` for
 frontmost, `>` for keyboard focus.
 
-Both accept the port, so this is how you check the second browser:
-
-```
-node C:\Development\aida-chrome\cdp\cdp.mjs active --port 19223
-```
-
 ## Reading and changing a page
 
 ```
 node C:\Development\aida-chrome\cdp\cdp.mjs eval "<url-or-title-fragment>" "<javascript>"
 ```
 
-The fragment picks the target whose URL or title contains it. When several
-match, the one in front wins — focused first, then visible — but make the
-fragment distinctive anyway (`"chatgpt.com/c/6a7f"` rather than `"chat"`),
-because with four background tabs of the same site none is in front and the
-tie-break falls back to the first one listed.
+The fragment picks the target whose URL or title contains it; when several
+match, the one in front wins. Make it distinctive anyway
+(`"chatgpt.com/c/6a7f"` rather than `"chat"`) — with four background tabs of one
+site none is in front and the tie-break falls back to the first listed.
 
 The JavaScript runs in the page and its value is returned as JSON. It may be an
 expression, an IIFE, or a promise; a promise is awaited for you.
@@ -53,7 +44,6 @@ expression, an IIFE, or a promise; a promise is awaited for you.
 Reading:
 
 ```
-node C:\Development\aida-chrome\cdp\cdp.mjs eval "wikipedia.org" "document.title"
 node C:\Development\aida-chrome\cdp\cdp.mjs eval "wikipedia.org" "document.body.innerText.slice(0, 2000)"
 node C:\Development\aida-chrome\cdp\cdp.mjs eval "wikipedia.org" "[...document.querySelectorAll('h2')].map(h => h.textContent.trim())"
 ```
@@ -74,29 +64,40 @@ Element [data-aida-selector="3"] on tab 8ECA227D — h2#title.price
 URL: https://example.com/pricing
 ```
 
-That selector is **real and exact**. The user clicked the element in their
-browser and AIDA stamped `data-aida-selector="3"` onto it, so
-`document.querySelector('[data-aida-selector="3"]')` returns that element and no
-other. Use it verbatim. Do not "improve" it into a CSS path built from tags and
-`nth-child` — the mark is stable across re-renders in a way a path is not.
+That selector is **real and exact**: the user clicked the element and AIDA
+stamped `data-aida-selector="3"` onto it, so `querySelector` on it returns that
+element and no other. Use it verbatim — do not "improve" it into a path of tags
+and `nth-child`. The number is stable for the life of the node, and a second
+pick of the same element reuses it.
+
+### When the mark is gone
+
+The message carries a third line for exactly this case:
 
 ```
-node C:\Development\aida-chrome\cdp\cdp.mjs eval "example.com/pricing" "document.querySelector('[data-aida-selector=\"3\"]').textContent.trim()"
+If that mark is gone (the page re-rendered), find it by: p.blurb · path body > p:nth-of-type(1) · text "Some body text that is not…"
 ```
 
-The number is stable for the life of the page: `3` is the same element every
-time it is mentioned, and a second pick of the same element reuses `3` rather
-than minting a new number. It does **not** survive a reload — if the selector
-matches nothing, say so and ask the user to point at it again rather than
-guessing at a replacement.
+The attribute does not survive a reload, nor the element being rebuilt — a
+framework reconciling its DOM makes a fresh node without any attribute it did
+not author. So when the mark returns `null`, **do not give up and do not invent
+a selector**. Work down that third line: the path, then any
+`id`/`name`/`aria-label`/`data-testid`, then the text fingerprint. Then **put
+the mark back**, so the number keeps meaning one element:
 
-The element's content is deliberately *not* in the message. Read it with the
-selector when you need it.
+```
+node C:\Development\aida-chrome\cdp\cdp.mjs eval "example.com" "(() => { const el = document.querySelector('body > p:nth-of-type(1)'); if (!el) return 'not found'; el.setAttribute('data-aida-selector', '3'); return 'remarked'; })()"
+```
+
+Say which clue you matched on. If none find it, say so and ask the user to point
+at it again — a guessed replacement that happens to match something is the worst
+outcome available here. The element's content is deliberately not in the
+message beyond that fingerprint; read it with the selector when you need it.
 
 ## Rules
 
-- **Use the absolute path** shown above. The agent's working directory is
-  `agent\`, so a relative `cdp\cdp.mjs` will not resolve.
+- **Use the absolute path** shown above: the working directory is `agent\`, so
+  a relative `cdp\cdp.mjs` will not resolve.
 - **Say which browser you used.** 19222 and 19223 hold different tabs and
   different sessions; "the ChatGPT tab" is ambiguous across the two.
 - `--port` may go anywhere in the command, including after the expression.
@@ -107,10 +108,8 @@ selector when you need it.
   is not the answer. Take what you need.
 - **Quote for PowerShell.** The expression is one argument. Prefer single quotes
   inside the JavaScript so the outer double quotes stay intact.
-- **Read before you write.** Query for the element and confirm it exists before
-  clicking or typing into it, and say what you found.
-- **One page at a time.** If the fragment could match several targets, list
-  targets first and use a more specific fragment.
+- **Read before you write.** Confirm the element exists before clicking or
+  typing into it, and say what you found.
 - **Report the command you ran** alongside the result, so the user can see what
   touched their browser.
 

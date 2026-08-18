@@ -61,19 +61,52 @@ function turn(role, text = '') {
  * and "it ran out" — but an API provider that reports no limit gets an empty
  * line rather than an invented one.
  */
-function renderContextUsage(usage) {
+/** Compact without being asked once a turn crosses this much of the window. */
+const AUTO_COMPACT_AT = 0.9;
+
+/**
+ * Tokens a turn spent, from whichever shape the provider reports them in.
+ *
+ * A local model reports its own sequence position and window directly. Hosted
+ * vendors report neither: OpenAI-dialect servers send `prompt_tokens` and
+ * `completion_tokens`, Anthropic sends `input_tokens` and `output_tokens`, and
+ * the *window* is not in the reply at all — it is a property of the model, so
+ * it comes from the catalogue the Models tab already reads.
+ *
+ * Both halves are counted. What fills a context window is the whole exchange,
+ * and reporting only the prompt would understate it by exactly the answer.
+ */
+function usageOf(usage, provider, model) {
+  const direct = usage?.contextUsed;
+  const used = Number.isFinite(direct)
+    ? direct
+    : [usage?.prompt_tokens ?? usage?.input_tokens, usage?.completion_tokens ?? usage?.output_tokens]
+      .filter((n) => Number.isFinite(n))
+      .reduce((a, b) => a + b, 0);
+
+  const item = providerCache.find((p) => p.name === provider);
+  const size = usage?.contextSize
+    ?? (item?.type === 'local'
+      ? item.contextSize
+      : item?.models?.find((m) => (m.id ?? m) === model)?.contextTokens);
+
+  return { used: used || null, size: Number.isFinite(size) && size > 0 ? size : null };
+}
+
+function renderContextUsage(usage, { provider = selectedProvider ?? defaultProvider, model = null } = {}) {
   const box = el('chatContext');
   if (!box) return;
-  const used = usage?.contextUsed;
-  const size = usage?.contextSize;
-  if (!Number.isFinite(used) || !Number.isFinite(size) || size <= 0) {
+  const { used, size } = usage ? usageOf(usage, provider, model) : { used: null, size: null };
+  if (!used || !size) {
     box.hidden = true;
     box.textContent = '';
     return;
   }
   box.hidden = false;
-  box.textContent = `context ${used.toLocaleString()} / ${size.toLocaleString()} tokens`;
-  box.classList.toggle('is-tight', used / size > 0.8);
+  const share = used / size;
+  box.textContent = `${used.toLocaleString()} / ${size.toLocaleString()} tokens · ${Math.round(share * 100)}%`;
+  box.classList.toggle('is-tight', share > 0.8);
+  return share;
 }
 
 /**
@@ -102,8 +135,10 @@ function renderContextLimit(provider, model) {
   }
   box.hidden = false;
   box.classList.remove('is-tight');
-  // No count yet — claiming zero would be a measurement nobody took.
-  box.textContent = `context limit ${size.toLocaleString()} tokens`;
+  // Same shape as the line that replaces it, with a dash where the count will
+  // go: claiming zero would be a measurement nobody took, and a line that
+  // changes format between turns reads as two different facts.
+  box.textContent = `— / ${size.toLocaleString()} tokens`;
 }
 
 /**
@@ -235,8 +270,8 @@ const PROMPT_TIP_MAX = 90;
  * tightening rather than by adding a scrollbar.
  */
 const RAIL_STEPS = [[6, 6], [6, 3], [4, 3], [4, 2]];
-/** Room kept at each end so a balloon centred on the first dot is not cut off. */
-const RAIL_PAD = 22;
+/** The rail's own vertical padding, which the fitting has to account for. */
+const RAIL_PAD = 2;
 
 /** One line, capped. Newlines become spaces: a balloon is a single run of text. */
 function promptTip(text) {
@@ -263,43 +298,46 @@ function renderPromptRail() {
   rail.hidden = asks.length < 2;
   if (rail.hidden) return;
 
-  const roomy = layoutRail(rail, asks.length);
-  asks.forEach((node, i) => {
+  layoutRail(rail, asks.length);
+  asks.forEach((node) => {
     const dot = document.createElement('button');
     dot.type = 'button';
     dot.className = 'prompt-dot';
-    const tip = promptTip(node.querySelector('.bubble')?.textContent ?? '');
-    if (roomy) {
-      // balloon.css draws from `aria-label`, so the tooltip and the accessible
-      // name are the same string — a dot whose only label was "prompt 3" would
-      // be useless to a screen reader for exactly the reason it is useless to
-      // everyone else.
-      dot.setAttribute('aria-label', tip);
-      dot.setAttribute('data-balloon-pos', 'left');
-      dot.setAttribute('data-balloon-length', 'large');
-    } else {
-      // Too many prompts for the dots to fit without the rail scrolling, and a
-      // scrolling rail clips its own balloons. The browser's own tooltip is
-      // drawn outside the page and cannot be clipped by anything — plainer,
-      // slower to appear, and always readable.
-      dot.title = tip;
-      dot.setAttribute('aria-label', tip);
-    }
+    // balloon.css draws from `aria-label`, so the tooltip and the accessible
+    // name are the same string — a dot whose only label was "prompt 3" would be
+    // useless to a screen reader for exactly the reason it is useless to
+    // everyone else.
+    dot.setAttribute('aria-label', promptTip(node.querySelector('.bubble')?.textContent ?? ''));
+    dot.setAttribute('data-balloon-pos', 'left');
+    dot.setAttribute('data-balloon-length', 'large');
     dot.addEventListener('click', () => {
+      selectedPrompt = node;
+      // Held against the ends-snap until the scroll finishes. Without it the
+      // very first repaint runs while the view is still at the end you clicked
+      // *from*, and the snap takes the selection straight back off you.
+      pinSelection();
       node.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      markCurrentPrompt(i);
+      paintPromptRail();
     });
     rail.append(dot);
   });
-  markCurrentPrompt();
+  paintPromptRail();
+  // And again after the next layout. This runs during rendering, and a panel
+  // that has only just been shown can still report a zero-height scroller —
+  // measured: every dot came out dark because nothing can overlap a box with
+  // no height. Treating a zero measurement as "not yet" rather than as a value
+  // is the same lesson the composer's auto-grow learned.
+  requestAnimationFrame(() => paintPromptRail());
 }
 
 /**
- * Fit the dots into the rail's height, and say whether they went in.
+ * Fit the dots into the rail's height, tightening until they go in.
  *
- * Returns false only when the loosest and the tightest arrangement both
- * overflow — a hundred-prompt conversation in a 345px panel — which is the
- * caller's signal to fall back from the balloon to a native tooltip.
+ * When even the tightest arrangement overflows — a hundred-prompt conversation
+ * in a 345px panel — the rail scrolls. That used to cost the balloons, because
+ * a scrolling rail clipped its own tooltips; it does not any more, since
+ * nothing in this column is positioned and the balloon's containing block is
+ * the viewport.
  */
 function layoutRail(rail, count) {
   // Zero while the Chat tab is on another section: the rail is laid out again
@@ -317,38 +355,99 @@ function layoutRail(rail, count) {
       return true;
     }
   }
-  // Out of room. The rail scrolls rather than letting the last few dots be
-  // clipped against the edge of the conversation — and `is-crowded` is also
-  // what tells the CSS that scrolling is now safe, because the caller is about
-  // to swap the balloons for native tooltips.
+  // Out of room: the rail scrolls rather than letting the last few dots be
+  // clipped against the edge of the conversation, which is what it did before
+  // this existed — measured at forty prompts, 238px of dots in a 213px rail.
   const [, gap] = RAIL_STEPS.at(-1);
   rail.style.gap = `${gap}px`;
   rail.classList.add('is-dense', 'is-crowded');
   return false;
 }
 
-/** Fill in the dot for whichever prompt the view is sitting on. */
-function markCurrentPrompt(forced = null) {
+/**
+ * Which prompt the white dot marks: the one you last clicked.
+ *
+ * Held as the element rather than an index, because the indices move — a turn
+ * arrives, a compaction empties the log — and a stale index would quietly point
+ * the marker at somebody else's question.
+ */
+let selectedPrompt = null;
+
+/**
+ * A programmatic scroll must not be mistaken for the reader arriving at an end.
+ *
+ * Clicking a dot scrolls smoothly, and the frames in between pass through
+ * whatever the view was showing before — including, when you clicked from the
+ * top or bottom, an end that would snap the selection away from the dot you
+ * just pressed. So the selection is pinned from the click until the scroll
+ * settles.
+ *
+ * `scrollend` is the precise signal, and the timer is the case it does not
+ * cover: an element already in view scrolls nowhere, so no `scrollend` ever
+ * arrives and the pin would never lift.
+ */
+let selectionPinned = false;
+let pinTimer = null;
+
+function pinSelection() {
+  selectionPinned = true;
+  clearTimeout(pinTimer);
+  pinTimer = setTimeout(() => { selectionPinned = false; }, 1_200);
+}
+
+log.addEventListener('scrollend', () => {
+  selectionPinned = false;
+  clearTimeout(pinTimer);
+  paintPromptRail();
+});
+
+/**
+ * Colour the dots: dark out of view, light on screen, white for the selected
+ * one.
+ *
+ * Visibility is *overlap with the scroller's box*, not "starts inside it" — a
+ * long prompt whose top has scrolled past the top edge is still the thing you
+ * are looking at, and a dot that went dark while its own text filled the screen
+ * would be reporting the opposite of what you can see.
+ *
+ * At either end of the transcript the selection snaps to that end: the last
+ * prompt at the bottom, the first at the top. Both ends are unambiguous — you
+ * are not part-way through anything there — and the marker would otherwise sit
+ * stranded on a question you had scrolled clean past. In between, it stays
+ * where you put it.
+ */
+function paintPromptRail() {
   const rail = el('promptRail');
   if (!rail || rail.hidden) return;
   const asks = [...log.querySelectorAll('.turn.user')];
-  let current = forced;
-  if (current === null) {
-    // The last prompt whose top has passed the top of the viewport — i.e. the
-    // question whose answer you are reading. Before the first one, nothing.
-    current = -1;
-    const top = log.scrollTop + 12;
-    asks.forEach((node, i) => {
-      if (node.offsetTop <= top) current = i;
-    });
-    if (current === -1 && asks.length) current = 0;
-  }
-  [...rail.children].forEach((dot, i) => dot.classList.toggle('is-current', i === current));
+  const view = log.getBoundingClientRect();
+  const dots = [...rail.children];
+
+  // Two pixels of slack: a scroller at its end can report a fractional
+  // remainder, and exact equality would make the snap fail on those.
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight <= 2;
+  const atTop = log.scrollTop <= 2;
+  // A selection that is no longer in the transcript is always replaced; the
+  // ends only claim it when the reader actually took the view there. Bottom
+  // wins a tie, which happens when the whole conversation fits on one screen —
+  // and there the newest prompt is the more useful mark.
+  if (!asks.includes(selectedPrompt)) selectedPrompt = asks.at(-1) ?? null;
+  else if (selectionPinned) { /* the reader just chose; leave it alone */ }
+  else if (atBottom) selectedPrompt = asks.at(-1) ?? null;
+  else if (atTop) selectedPrompt = asks[0] ?? null;
+
+  asks.forEach((node, i) => {
+    const dot = dots[i];
+    if (!dot) return;
+    const box = node.getBoundingClientRect();
+    dot.classList.toggle('is-visible', box.bottom > view.top && box.top < view.bottom);
+    dot.classList.toggle('is-selected', node === selectedPrompt);
+  });
 }
 
-// Cheap enough to run on raw scroll events: it reads `offsetTop` on a handful
-// of nodes and toggles one class.
-log.addEventListener('scroll', () => markCurrentPrompt(), { passive: true });
+// Cheap enough for raw scroll events: a handful of `getBoundingClientRect`
+// reads and two class toggles each.
+log.addEventListener('scroll', () => paintPromptRail(), { passive: true });
 
 /* ---------- errors you can get rid of ---------- */
 
@@ -494,6 +593,12 @@ function ask(text) {
 
   const target = () => live ?? { wrap, bubble };
 
+  // Who is answering *this* turn. The usage that arrives with `done` has to be
+  // measured against the window of the model that produced it, and the picker
+  // can have moved on to another one by then.
+  let turnProvider = selectedProvider ?? defaultProvider;
+  let turnModel = null;
+
   port.onMessage.addListener((event) => {
     switch (event.type) {
       // Which model is answering, before it says anything. Shown beside "AIDA"
@@ -501,6 +606,8 @@ function ask(text) {
       // is not something you can infer from the reply.
       case 'start':
         if (event.model) modelLabel.textContent = event.model;
+        if (event.provider) turnProvider = event.provider;
+        if (event.model) turnModel = event.model;
         break;
 
       case 'text': {
@@ -590,8 +697,9 @@ function ask(text) {
         saveTranscript();
         // Providers that report a window get a usage line; the rest get
         // nothing rather than a fabricated limit.
-        renderContextUsage(event.usage);
+        const share = renderContextUsage(event.usage, { provider: turnProvider, model: turnModel });
         finish();
+        maybeAutoCompact(share);
         break;
       }
 
@@ -834,20 +942,37 @@ function tabReference(tab) {
 }
 
 /**
- * An element, as a line the model can act on.
+ * An element, as a line the model can act on — and a second line for finding it
+ * again after the mark is gone.
  *
- * The selector is the payload and the only part that has to be exact — it is
- * what `browser-control` will put in a `querySelector`. The description beside
- * it (`h2#title.price`) is for the reader, so two picks on one page can be told
- * apart in the draft; the element's *content* is deliberately not here, because
- * the model can read it through the selector when it needs it and a page's text
- * is the expensive half.
+ * The selector is the payload and the only part that has to be exact: it is
+ * what `browser-control` will put in a `querySelector`, and it matches by an
+ * attribute AIDA wrote, so it cannot match the wrong element.
+ *
+ * But it only lives as long as the node does. A framework that rebuilds the
+ * DOM — React reconciling, a virtual list recycling a row — creates a fresh
+ * element without any attribute it did not put there itself, and the mark goes
+ * with it. So the pick also carries how to *recognise* the element: what it is,
+ * where it sits, the attributes a framework tends to preserve, and a short
+ * fingerprint of its text. Enough to find it again and re-stamp it, which is
+ * what the skill tells the model to do.
+ *
+ * The text is a fingerprint, capped at eighty characters, and not the content:
+ * reading the element is still one command away and still the model's job.
  */
 function elementReference(pick) {
   const { picked } = pick;
+  const clues = [
+    picked.describes,
+    picked.path ? `path ${picked.path}` : null,
+    ...Object.entries(picked.attrs ?? {}).map(([key, value]) => `${key}="${value}"`),
+    picked.text ? `text "${picked.text}"` : null,
+  ].filter(Boolean);
+
   return [
     `Element ${picked.selector} on tab ${pick.id} — ${picked.describes}`,
     `URL: ${pick.url}`,
+    `If that mark is gone (the page re-rendered), find it by: ${clues.join(' · ')}`,
   ].join('\n');
 }
 
@@ -1274,7 +1399,7 @@ function apiMetaRow(model) {
  * holds the history, so the panel is what has to drop it. The summary then
  * rides in the system text, where the Instruction block shows it.
  */
-async function compactChat() {
+async function compactChat({ auto = null } = {}) {
   const provider = selectedProvider ?? defaultProvider;
   if (!provider || messages.length === 0) return;
 
@@ -1309,10 +1434,47 @@ ${summary}` : summary;
   messages.length = 0;
   if (session) saveTranscript();
   el('log').innerHTML = '';
-  turn('note', `Compacted ${replaced} message${replaced === 1 ? '' : 's'} into a summary. It is shown under Instruction.`);
+  // Two facts the reader needs after the transcript has vanished: how many
+  // messages went, and where the summary is. Plus, when nobody pressed the
+  // button, that the panel did this and what made it.
+  const many = `${replaced} message${replaced === 1 ? '' : 's'}`;
+  turn('note', auto
+    ? `Context reached ${Math.round(auto * 100)}% — compacted ${many} into a summary. It is under Memory, where you can edit it.`
+    : `Compacted ${many} into a summary. It is under Memory, where you can edit it.`);
   renderContextUsage(null);
   if (overviewOpen()) refreshSentBody();
   syncChatBar();
+}
+
+/**
+ * Compact on the panel's own initiative once a turn has crossed 90% of the
+ * window.
+ *
+ * The alternative is the failure it prevents: the next turn is refused, or
+ * silently truncated from the front, and the model answers having lost the
+ * beginning of the conversation without anyone being told. Compaction loses
+ * detail too — but it loses it *visibly*, into a summary you can read and
+ * edit under Memory.
+ *
+ * Fires once per crossing. The flag clears when usage drops back below the
+ * line, so a conversation that hovers near the top does not compact on every
+ * turn; and if compaction fails, the button is still there and the number is
+ * still on screen.
+ */
+let autoCompacted = false;
+
+function maybeAutoCompact(share) {
+  if (!Number.isFinite(share)) return;
+  if (share < AUTO_COMPACT_AT) {
+    autoCompacted = false;
+    return;
+  }
+  if (autoCompacted || turnInFlight || messages.length === 0) return;
+  autoCompacted = true;
+  // The reason travels *into* compaction rather than being written here first:
+  // compacting empties the log, which swallowed the note explaining why it was
+  // happening — leaving a transcript that had rewritten itself with no author.
+  compactChat({ auto: share });
 }
 
 /**
@@ -1332,7 +1494,10 @@ function syncChatBar() {
   if (overviewOpen()) renderSentBody();
 }
 
-el('chatCompact')?.addEventListener('click', compactChat);
+// Wrapped, not passed directly: a click hands its `MouseEvent` to the first
+// parameter, which would arrive as `{ auto: undefined }`'s evil twin — an
+// event object destructured for a property it does not have.
+el('chatCompact')?.addEventListener('click', () => compactChat());
 
 /* ---------- Chat: sessions ---------- */
 
@@ -1498,6 +1663,18 @@ function renderTranscript() {
     return;
   }
   for (const m of messages) turn(m.role === 'user' ? 'user' : 'assistant', m.content);
+  // At the end, where the conversation is. `scroll()` follows along only while
+  // the view is near the bottom, so on a transcript longer than about a screen
+  // it stops following partway down and a reopened session used to land in the
+  // middle of itself.
+  //
+  // Guarded like every other auto-scroll in this file. Nothing polls this one —
+  // it runs when a session opens — but the house rule is that a scroll-to-bottom
+  // states its condition, and here the condition is that a transcript was drawn
+  // at all.
+  const grew = messages.length > 0;
+  if (grew) log.scrollTop = log.scrollHeight;
+  renderPromptRail();
 }
 
 async function newSession({ silent = false } = {}) {
@@ -2146,7 +2323,7 @@ async function refreshSentBody() {
 function renderSentBody() {
   const pre = el('sentText');
   if (!pre || !lastPreview) return;
-  const { system, tools, skills } = lastPreview;
+  const { system, tools, skills, trimmedSkills } = lastPreview;
 
   const blocks = [];
   if (system) blocks.push(['system', system]);
@@ -2173,6 +2350,10 @@ function renderSentBody() {
 
   const line = [];
   if (skills?.length) line.push(`skills: ${skills.join(', ')}`);
+  // A skill that applied and still did not fit. Shown because the alternative
+  // is silence: it is enabled in the Skill panel, it is not in the prompt, and
+  // nothing else on screen would ever say so.
+  if (trimmedSkills?.length) line.push(`dropped, over the prompt budget: ${trimmedSkills.join(', ')}`);
   // Named even when empty: "no tools" is the answer to why a model described a
   // command instead of running one.
   line.push(tools?.length ? `tools: ${tools.join(', ')}` : 'tools: none');

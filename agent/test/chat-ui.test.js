@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 const panelHtml = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
 const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
 const panelCss = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+const tabsJs = readFileSync(new URL('../src/browser/tabs.js', import.meta.url), 'utf8');
 
 test('the conversation is a box, and the panels beside it are not', () => {
   // The transcript scrolls under a composer that does not; without an edge the
@@ -16,42 +17,90 @@ test('the conversation is a box, and the panels beside it are not', () => {
   assert.match(rule, /overflow: hidden/);
 });
 
-test('the transcript has a rail of prompts instead of a scrollbar', () => {
+test('the transcript has a rail of prompts beside a real scrollbar', () => {
   assert.match(panelHtml, /id="promptRail"/);
-  // Both vendor spellings: one alone leaves the bar drawn in the other engine.
-  assert.match(panelCss, /\.log \{ scrollbar-width: none; \}/);
-  assert.match(panelCss, /\.log::-webkit-scrollbar/);
+  // The bar is drawn, with a track and a thumb, because the rail gives you
+  // nothing to drag and a transcript you can only move by wheel is worse.
+  assert.match(panelCss, /\.log::-webkit-scrollbar \{ width: \d+px; \}/);
+  assert.match(panelCss, /\.log::-webkit-scrollbar-track \{/);
+  assert.match(panelCss, /\.log::-webkit-scrollbar-thumb \{/);
+  assert.ok(!/\.log \{ scrollbar-width: none; \}/.test(panelCss), 'the bar is not hidden any more');
 
   // A dot per prompt, read from the DOM — `messages` also holds turns that
   // never became a `.turn.user` element, and the rail marks screen positions.
   assert.match(panelJs, /log\.querySelectorAll\('\.turn\.user'\)/);
   // balloon.css draws from `aria-label`, so the tooltip is also the
   // accessible name — the dot must not be labelled "prompt 3".
-  assert.match(panelJs, /dot\.setAttribute\('aria-label', tip\)/);
+  assert.match(panelJs, /dot\.setAttribute\('aria-label', promptTip\(/);
   assert.match(panelJs, /data-balloon-pos/);
   // Clicking one goes there.
   assert.match(panelJs, /scrollIntoView/);
 });
 
-test('the rail never clips the balloons it exists to show', () => {
-  // It is the containing block for each dot's `::after`, so any overflow here
-  // cuts the tooltip down to an 18px column — and one non-visible axis promotes
-  // the other, so `overflow-y` alone would clip it sideways too.
-  const rule = panelCss.match(/\.prompt-rail \{[^}]*\}/s)?.[0] ?? '';
-  assert.match(rule, /overflow: visible/);
-  // Comments stripped first: the rule explains why `overflow-y` is absent.
-  assert.ok(!/overflow-y/.test(rule.replace(/\/\*[\s\S]*?\*\//g, '')), 'a scrolling rail clips its own tooltips');
-  // The dots are made to fit instead — looser first, then tighter.
+test('nothing in the rail column is positioned, so no balloon can be clipped', () => {
+  // The rail used to be `position: absolute`, which made it the containing
+  // block for each dot's `::after` and let its own overflow cut the tooltip
+  // down to an 18px column. Laid out as a flex sibling instead, the balloon's
+  // containing block is the viewport and no ancestor's overflow reaches it.
+  const wrap = panelCss.match(/\.log-wrap \{[^}]*\}/s)?.[0] ?? '';
+  const rail = panelCss.match(/\.prompt-rail \{[^}]*\}/s)?.[0] ?? '';
+  assert.ok(!/position:/.test(wrap.replace(/\/\*[\s\S]*?\*\//g, '')), 'the wrapper stays static');
+  assert.ok(!/position:/.test(rail.replace(/\/\*[\s\S]*?\*\//g, '')), 'the rail stays static');
+  assert.match(rail, /flex: 0 0 \d+px/);
+
+  // No reserved space at the ends any more — there is nothing to be clipped by.
+  assert.match(panelJs, /const RAIL_PAD = 2;/);
+  // And no native-tooltip fallback, which only existed because a crowded rail
+  // clipped its balloons.
+  assert.ok(!panelJs.includes('dot.title = tip;'), 'the fallback has no reason left');
+
+  // The dots still tighten before the rail resorts to scrolling.
   assert.match(panelJs, /const RAIL_STEPS = /);
   assert.match(panelCss, /\.prompt-rail\.is-dense \.prompt-dot/);
-  // And when even the tightest arrangement overflows, a native tooltip, which
-  // no ancestor can clip.
-  assert.match(panelJs, /dot\.title = tip;/);
-  // Only then may the rail scroll — measured at 40 prompts, where the dots
-  // otherwise overflowed by 25px and the last four were clipped away.
   assert.match(panelCss, /\.prompt-rail\.is-crowded \{[^}]*overflow-y: auto/s);
-  assert.match(panelJs, /rail\.classList\.add\('is-dense', 'is-crowded'\)/);
-  assert.match(panelJs, /rail\.classList\.remove\('is-crowded'\)/);
+});
+
+test('the dots say what is on screen, what is not, and which was last', () => {
+  assert.match(panelCss, /\.prompt-dot\.is-visible \{ background: var\(--muted\); \}/);
+  assert.match(panelCss, /\.prompt-dot\.is-selected \{ background: var\(--fg\); \}/);
+  // Overlap with the scroller's box, not "starts inside it": a long prompt
+  // whose top has scrolled away is still the thing you are looking at.
+  assert.match(panelJs, /box\.bottom > view\.top && box\.top < view\.bottom/);
+  // The white dot is the one you clicked, held as the element rather than an
+  // index — indices move when a turn lands or a compaction empties the log.
+  assert.match(panelJs, /let selectedPrompt = null;/);
+  assert.match(panelJs, /'is-selected', node === selectedPrompt/);
+  // And it snaps to whichever end you scroll to, so it is never stranded.
+  assert.match(panelJs, /else if \(atBottom\) selectedPrompt = asks\.at\(-1\)/);
+  assert.match(panelJs, /else if \(atTop\) selectedPrompt = asks\[0\]/);
+  // A selection no longer in the transcript is always replaced.
+  assert.match(panelJs, /if \(!asks\.includes\(selectedPrompt\)\) selectedPrompt = asks\.at\(-1\)/);
+  // But a click is held against the snap until the smooth scroll settles,
+  // because that scroll passes through the end it started from.
+  assert.match(panelJs, /else if \(selectionPinned\)/);
+  assert.match(panelJs, /log\.addEventListener\('scrollend'/);
+  // Smaller than the panel's other tooltips: a dot is 6px.
+  assert.match(panelCss, /--balloon-font-size: 9\.5px/);
+});
+
+test('the context line counts tokens against the window, and compacts at 90%', () => {
+  assert.match(panelJs, /const AUTO_COMPACT_AT = 0\.9;/);
+  // Both halves of the exchange: reporting only the prompt understates the
+  // window by exactly the answer.
+  assert.match(panelJs, /usage\?\.prompt_tokens \?\? usage\?\.input_tokens/);
+  assert.match(panelJs, /usage\?\.completion_tokens \?\? usage\?\.output_tokens/);
+  // Hosted vendors do not report the window; it is a property of the model.
+  assert.match(panelJs, /contextTokens/);
+  assert.match(panelJs, /tokens · \$\{Math\.round\(share \* 100\)\}%/);
+  // Once per crossing, and the flag clears when usage falls back below.
+  assert.match(panelJs, /if \(share < AUTO_COMPACT_AT\) \{\s*autoCompacted = false;/);
+  // The reason travels into compaction: compacting empties the log, which
+  // swallowed a note written before the call.
+  assert.match(panelJs, /compactChat\(\{ auto: share \}\)/);
+  assert.match(panelJs, /Context reached \$\{Math\.round\(auto \* 100\)\}%/);
+  // Measured against the model that answered, not whatever the picker shows by
+  // the time `done` lands.
+  assert.match(panelJs, /provider: turnProvider, model: turnModel/);
 });
 
 test('a hovered prompt is truncated rather than covering what you are reading', () => {
@@ -156,9 +205,16 @@ test('Selector attaches a mark, not a guessed CSS path', () => {
   assert.match(panelJs, /MSG\.BROWSER_PICK/);
   // The selector is the payload; the element's text is deliberately absent.
   assert.match(panelJs, /Element \$\{picked\.selector\} on tab \$\{pick\.id\}/);
-  assert.ok(!panelJs.includes('picked.text'), 'the content stays in the page');
+  // A fingerprint, capped, so the element can be recognised again — not the
+  // element's content, which is still one command away and still the
+  // model's job to fetch.
+  assert.match(tabsJs, /cut\(flat\(el\.textContent\), 80\)/);
   // Escape, a click on nothing, or a timeout are answers, not failures.
   assert.match(panelJs, /if \(!res\.data\?\.picked\) return;/);
+  // And a third line for after a re-render has thrown the mark away.
+  assert.match(panelJs, /If that mark is gone \(the page re-rendered\), find it by:/);
+  assert.match(panelJs, /path \$\{picked\.path\}/);
+  assert.match(panelJs, /text "\$\{picked\.text\}"/);
   // And the same blank line the tab attach leaves.
   assert.ok(panelJs.includes('input.value = `${line}\\n\\n${rest}`;'), 'a blank line follows the reference');
 });
@@ -170,7 +226,10 @@ test('the model is told what a mark means', () => {
   assert.match(skill, /Use it verbatim/);
   // A mark does not survive a reload, and guessing at a replacement is worse
   // than saying so.
-  assert.match(skill, /does \*\*not\*\* survive a reload/);
+  assert.match(skill, /does not survive a reload/);
+  // Found again, then re-stamped, so the number keeps meaning one element.
+  assert.match(skill, /el\.setAttribute\('data-aida-selector', '3'\)/);
+  assert.match(skill.replace(/[\s]+/g, ' '), /do not give up and do not invent a selector/);
   // The Windows path trap: a non-raw string turns the backslash-a into a bell.
   assert.ok(!skill.includes(String.fromCharCode(7)), 'no control characters in the path examples');
 });

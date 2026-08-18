@@ -154,12 +154,21 @@ function composeSystem(ctx, provider, requestSystem, session = null) {
   // them; skills are procedure and come last, as they always have.
   const memory = memoryBlock(ctx, session?.id);
   if (chosen.length === 0) {
-    return { system: [requestSystem, memory].filter(Boolean).join('\n\n'), tools: null, used: [] };
+    return { system: [requestSystem, memory].filter(Boolean).join('\n\n'), tools: null, used: [], trimmed: [] };
   }
 
-  const { text, tools } = composeSkills(chosen);
+  const { text, tools, trimmed } = composeSkills(chosen);
   const system = [requestSystem, memory, text].filter(Boolean).join('\n\n');
-  return { system, tools, used: chosen.map((s) => s.id) };
+  // `used` is what actually went in, not what was chosen. A skill over the
+  // character budget is skipped whole — `composeSkills` does not truncate it —
+  // so reporting the chosen list made Overview name a skill that was not in the
+  // prompt it claimed to be showing. A preview that lies is worse than none.
+  return {
+    system,
+    tools,
+    used: chosen.map((sk) => sk.id).filter((id) => !trimmed.includes(id)),
+    trimmed,
+  };
 }
 
 /** The session a request names, or null. A bad id is not an error here — it is no session. */
@@ -176,10 +185,10 @@ function sessionOf(ctx, id) {
  * asked and the policy has answered.
  */
 function composeTurn(ctx, provider, requestSystem, session) {
-  const { system, tools: requested, used } = composeSystem(ctx, provider, requestSystem, session);
+  const { system, tools: requested, used, trimmed } = composeSystem(ctx, provider, requestSystem, session);
   const tools = toolsFor(ctx, provider, requested, session?.tools ?? null);
   const workdir = workdirBlock(ctx, session, tools);
-  return { system: [system, workdir].filter(Boolean).join('\n\n'), tools, used };
+  return { system: [system, workdir].filter(Boolean).join('\n\n'), tools, used, trimmed };
 }
 
 export function chatRoutes(ctx) {
@@ -208,12 +217,16 @@ export function chatRoutes(ctx) {
     }
 
     const session = sessionOf(ctx, req.body?.sessionId);
-    const { system, tools, used } = composeTurn(ctx, provider, req.body?.system, session);
+    const { system, tools, used, trimmed } = composeTurn(ctx, provider, req.body?.system, session);
     res.json({
       provider: provider.name,
       model: provider.model,
       system: system ?? '',
       skills: used,
+      // Chosen for this turn and then dropped for want of room. Named rather
+      // than swallowed: a skill that is enabled, applies, and still is not in
+      // the prompt is otherwise invisible until the model stops doing something.
+      trimmedSkills: trimmed ?? [],
       tools: tools.map((t) => t.name),
       // Everything that *could* be ticked, so the Tools panel can draw the
       // boxes rather than guess at the list. Separate from `tools`, which is

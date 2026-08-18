@@ -3634,3 +3634,140 @@ string through `Runtime.evaluate`; a regex in there would be one escaping layer
 away from a syntax error inside somebody else's page rather than in this
 repository. A test asserts their absence.
 
+---
+
+## D113
+### The scrollbar comes back, and the rail stops needing protection
+
+**Chosen:** the transcript has a real scrollbar with a track and a thumb, and
+the prompt rail sits beside it as a flex column rather than floating over it.
+
+Hiding the bar ([D107](#d107)) was half right. The rail answers *where is the
+thing I asked*; it does not answer *let me drag this*, and a transcript you can
+only move by wheel is a transcript with a control missing. They answer different
+needs and both stay.
+
+**Laying the rail out honestly deleted a whole apparatus.** As
+`position: absolute` it was the containing block for the balloon each dot draws
+as `::after`, so its own overflow clipped the tooltip to an 18px column — which
+is why it had grown 22px of reserved padding at each end, a density ladder, and
+a fallback to native `title` when it had to scroll. As a plain flex sibling
+nothing in the column is positioned, the balloon's containing block is the
+viewport, and no ancestor's overflow can reach it. The padding and the fallback
+are gone; the density ladder stays, because fitting dots is still worth doing
+before scrolling them.
+
+**Three dot states**, which answer three questions without a label between them:
+dark for a prompt off screen, light for one on screen, white for the one
+selected. Visibility is *overlap* with the scroller's box rather than "starts
+inside it" — a long prompt whose top has scrolled away is still the thing you
+are looking at.
+
+The white dot follows what you click, and snaps to the last prompt at the bottom
+of the transcript and the first at the top. Both ends are unambiguous, and the
+snap means the marker can never be left stranded on a question you scrolled
+past. It is **pinned** from a click until `scrollend`: a smooth scroll passes
+through the end you clicked *from*, and the first repaint of that journey used
+to snap the selection straight back off you. The pin has a timer behind it for
+the case `scrollend` never comes — an element already in view scrolls nowhere.
+
+Two more things fell out of building it. A restored transcript now opens at its
+end, where the conversation is: `scroll()` only follows while the view is near
+the bottom, so anything longer than a screen used to stop following partway down
+and reopen in its own middle. And the rail repaints on the next frame as well as
+immediately, because a panel that has just been shown can still report a
+**zero-height** scroller — every dot came out dark, since nothing overlaps a box
+with no height. That is the third time a zero measurement has been read as a
+value in this file.
+
+---
+
+## D114
+### The context line counts, and 90% compacts itself
+
+**Chosen:** the line above the composer reads `1,681 / 2,048 tokens · 82%`, and
+a turn that crosses 90% is compacted without being asked.
+
+It used to report the *limit* alone until a provider volunteered usage, which
+answered the less useful half of the question. Hosted vendors report tokens in
+their own shapes — `prompt_tokens`/`completion_tokens` on the OpenAI dialect,
+`input_tokens`/`output_tokens` on Anthropic's — and none of them report the
+window, because the window is a property of the model and comes from the
+catalogue the Models tab already reads. Both halves of the exchange are counted:
+reporting only the prompt understates the window by exactly the answer.
+
+Measured against the model that **answered**, not whatever the picker shows by
+the time `done` lands.
+
+**Auto-compaction is the alternative to the failure it prevents.** Past the
+limit the next turn is refused or silently truncated from the front, and the
+model answers having lost the beginning of the conversation with nobody told.
+Compaction loses detail too — but visibly, into a summary you can read and edit
+under Memory. It fires once per crossing; the flag clears when usage falls back
+below the line, so a conversation hovering near the top does not compact every
+turn.
+
+The reason travels *into* compaction rather than being announced before it:
+compacting empties the log, which swallowed the note explaining why it was
+happening and left a transcript that had rewritten itself with no author. The
+note now reads "Context reached 96% — compacted 6 messages into a summary."
+Verified live at 96% on a 1,792-token window.
+
+While here: that note used to say the summary is "under Instruction", which
+stopped being true when memory got its own panel.
+
+---
+
+## D115
+### A mark, and how to find the element when the mark is gone
+
+**Chosen:** the Selector reference carries a third line of matching detail — what
+the element is, a structural path, the framework-stable attributes it has, and
+an eighty-character fingerprint of its text.
+
+`data-aida-selector` is exact ([D112](#d112)) and survives exactly as long as the
+node does. A framework reconciling its DOM builds a fresh element from its own
+state and any attribute it did not author goes with the old one — which is
+ordinary behaviour on ordinary pages, not an edge case. So the mark alone was a
+reference that could evaporate between the pick and the question.
+
+The clues are ordered by how much they can be trusted: the path first, then
+`id`/`name`/`aria-label`/`data-testid`, then the text. The skill tells the model
+to work down that list, to **re-stamp** the element once found so the number
+keeps meaning one thing, to say which clue matched, and to ask rather than guess
+if none of them do — a guessed selector that happens to match something is the
+worst outcome available.
+
+The text is a fingerprint and not content: capped, whitespace-flattened, and
+still no substitute for reading the element through the selector.
+
+Verified by simulating exactly what a reconciliation does — replace the node with
+a clone carrying only the attributes a framework would have authored — and
+confirming the mark was gone while the path, the `data-testid` and the text all
+still found it.
+
+---
+
+## D116
+### The preview names the skills that actually went in
+
+**Chosen:** `used` excludes skills the character budget dropped, and the
+response names them separately as `trimmedSkills`.
+
+`composeSkills` skips a skill whole when it does not fit — it does not truncate
+it — and the preview was reporting the *chosen* list. So Overview named two
+skills in a prompt that could only hold one, and the pane built to show exactly
+what is sent ([D76](#d76)) was lying about it. The only other symptom is a model
+that stops doing something it used to, which is not a symptom anyone can trace.
+
+Dropped skills are now shown in the Overview line: `dropped, over the prompt
+budget: browser-control`. A skill that is enabled, applies, and still is not in
+the prompt has to be visible somewhere.
+
+Found by a test three files away: two paragraphs added to `browser-control` took
+it from 5,501 to 6,763 characters, past the 6,000-character budget, and the whole
+skill vanished — surfacing as an empty system prompt in a working-directory test
+that had nothing to do with skills. Two tests now guard it: every shipped skill
+must fit the budget **on its own**, and a trimmed skill must never be reported as
+used.
+

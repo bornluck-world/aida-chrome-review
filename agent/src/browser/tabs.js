@@ -160,6 +160,57 @@ const PICK_ELEMENT = `(() => {
       box.style.height = r.height + 'px';
     };
 
+    // Whitespace as a character class of the actual characters, because this
+    // script carries no backslashes and a regex literal would need one.
+    const WS = new RegExp('[' + String.fromCharCode(9, 10, 11, 12, 13, 32) + ']+', 'g');
+    const flat = (s) => String(s || '').replace(WS, ' ').trim();
+    const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+
+    /** Tag, id and up to three classes — what the element *is*. */
+    const describe = (el) => {
+      const named = el.id ? '#' + el.id : '';
+      const classes = Array.prototype.slice.call(el.classList, 0, 3)
+        .map((c) => '.' + c)
+        .join('');
+      return el.tagName.toLowerCase() + named + classes;
+    };
+
+    /**
+     * A structural path, as the second way to find this element.
+     *
+     * Stops at the first id, which is both shorter and more stable than
+     * continuing to the body, and gives up after six levels — a path longer
+     * than that is describing the page's layout rather than the element.
+     */
+    const pathOf = (start) => {
+      const parts = [];
+      let node = start;
+      while (node && node.nodeType === 1 && parts.length < 6) {
+        if (node.id) { parts.unshift(node.tagName.toLowerCase() + '#' + node.id); break; }
+        if (node === document.body) { parts.unshift('body'); break; }
+        let part = node.tagName.toLowerCase();
+        const parent = node.parentElement;
+        if (parent) {
+          const same = Array.prototype.filter.call(parent.children, (c) => c.tagName === node.tagName);
+          if (same.length > 1) part += ':nth-of-type(' + (same.indexOf(node) + 1) + ')';
+        }
+        parts.unshift(part);
+        node = parent;
+      }
+      return parts.join(' > ');
+    };
+
+    /** Attributes a framework is likely to keep across a re-render. */
+    const STABLE = ['id', 'name', 'role', 'type', 'href', 'alt', 'title', 'placeholder', 'aria-label', 'data-testid'];
+    const attrsOf = (el) => {
+      const out = {};
+      STABLE.forEach((key) => {
+        const value = el.getAttribute(key);
+        if (value) out[key] = cut(flat(value), 80);
+      });
+      return out;
+    };
+
     const mark = (el) => {
       let index = Number(el.getAttribute(KEY));
       if (!Number.isInteger(index) || index < 1) {
@@ -169,12 +220,16 @@ const PICK_ELEMENT = `(() => {
         index = used.length ? Math.max.apply(null, used) + 1 : 1;
         el.setAttribute(KEY, String(index));
       }
-      const named = el.id ? '#' + el.id : '';
-      const classed = el.classList[0] ? '.' + el.classList[0] : '';
       return {
         index,
         selector: '[' + KEY + '="' + index + '"]',
-        describes: el.tagName.toLowerCase() + named + classed,
+        describes: describe(el),
+        // Everything below is how to find this element again once the mark is
+        // gone — a framework that rebuilds the node drops any attribute it did
+        // not put there, and the pages worth pointing at rebuild nodes.
+        path: pathOf(el),
+        text: cut(flat(el.textContent), 80),
+        attrs: attrsOf(el),
       };
     };
 

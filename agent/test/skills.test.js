@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadSkills, skillsFor, composeSkills, SKILL_CHAR_BUDGET } from '../src/skills/index.js';
+import { loadSkills, skillsFor, composeSkills, skillsDirectory, SKILL_CHAR_BUDGET } from '../src/skills/index.js';
 
 /**
  * Skills are instructions plus a request for tools, scoped per surface.
@@ -276,3 +276,49 @@ test('the shipped browser-control skill auto-enables on a 1M or tool-using model
   });
   assert.ok(chosen.some((s) => s.id === 'browser-control'));
 });
+
+test('every shipped skill fits the budget on its own', () => {
+  // A skill over the budget is not truncated — `composeSkills` skips the whole
+  // block and logs a warning nobody reads, so the model silently loses a
+  // capability and the only symptom is that it stops doing something it used
+  // to. Measured: two paragraphs added to `browser-control` took it from 5,501
+  // to 6,763 characters and dropped it entirely, which showed up three tests
+  // away as an empty system prompt.
+  //
+  // On its own, because that is the weakest claim that still catches the
+  // mistake: skills are chosen per surface and per provider, so no fixed set is
+  // "the" set, but a skill bigger than the whole budget can never be included
+  // under any of them.
+  const { skills, broken } = loadSkills(skillsDirectory());
+  // Both come back as Maps; `size` is the honest way to ask either of them.
+  assert.equal(broken.size ?? Object.keys(broken).length, 0, 'a shipped skill must not be malformed');
+  const shipped = [...(skills.values?.() ?? Object.values(skills))];
+  assert.ok(shipped.length > 0, 'the repository ships skills');
+
+  for (const skill of shipped) {
+    const { text, trimmed } = composeSkills([skill]);
+    assert.deepEqual(trimmed, [], `${skill.id} is over the ${SKILL_CHAR_BUDGET}-character budget`);
+    assert.ok(text.length > 0, `${skill.id} composed to nothing`);
+  }
+});
+
+test('a skill that did not fit is not reported as used', () => {
+  // The budget skips a whole skill rather than truncating it, so the caller has
+  // to be told which ones went in. Reporting the *chosen* list instead made the
+  // Overview pane name a skill that was not in the prompt it claimed to show —
+  // and today's two shipped skills are 7.6k characters against a 6k budget, so
+  // this is the live case and not a hypothetical.
+  const big = 'x'.repeat(SKILL_CHAR_BUDGET - 200);
+  const chosen = [
+    { id: 'first', name: 'first', body: big, tools: ['run_powershell'] },
+    { id: 'second', name: 'second', body: big, tools: ['other_tool'] },
+  ];
+  const { text, tools, trimmed } = composeSkills(chosen);
+
+  assert.deepEqual(trimmed, ['second'], 'the one that did not fit is named');
+  assert.ok(!text.includes('## Skill: second'), 'and its text is genuinely absent');
+  // A trimmed skill takes its tool request with it: it cannot ask for something
+  // from a prompt it is not in.
+  assert.deepEqual(tools, ['run_powershell']);
+});
+

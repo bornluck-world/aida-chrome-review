@@ -103,21 +103,39 @@ body.panel {
 .log {
   flex: 1;
   overflow-y: auto;
-  /* Right side is the rail's gutter: 10px of text margin plus the 14px the
-     dots occupy, so a bubble never runs underneath one. */
-  padding: 13px 24px 13px 11px;
+  /* Pinned rather than left to compute: a single non-visible axis promotes the
+     other to `auto`, which is how an invisible tooltip once gave this panel a
+     horizontal scrollbar. */
+  overflow-x: hidden;
+  padding: 13px 11px;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 /*
-  No scrollbar. The rail beside it says the same thing better — see
-  `.prompt-rail` — and two vertical position indicators 14px apart is one too
-  many. Scrolling itself is untouched: wheel, keyboard and `scrollIntoView` all
-  still work, only the drawn bar is gone.
+  A real scrollbar, with a track and a thumb you can put a pointer on.
+
+  It was hidden for a while on the argument that the rail beside it says the
+  same thing better. The rail says *where the questions are*; it does not give
+  you anything to drag, and a transcript with no draggable bar is a transcript
+  you can only move by wheel. They answer different needs and both stay.
+
+  Slim and quiet — the transcript is 345px wide and the bar must not read as a
+  second column. `background-clip: padding-box` behind a transparent border is
+  what insets the thumb inside its track without a second element.
 */
-.log { scrollbar-width: none; }
-.log::-webkit-scrollbar { width: 0; height: 0; }
+.log::-webkit-scrollbar { width: 10px; }
+.log::-webkit-scrollbar-track {
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  border-radius: 5px;
+}
+.log::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--fg) 24%, transparent);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 5px;
+}
+.log::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--fg) 40%, transparent); background-clip: padding-box; }
 .chat-panel,
 .flow-panel,
 .models-panel,
@@ -396,11 +414,20 @@ body.panel {
 }
 .chat-conversation[hidden] { display: none; }
 
-/* The scroller and the rail share a stacking context: the rail is positioned
-   against this, not against the scrolling content, so it stays put while the
-   transcript moves underneath it. */
+/*
+  The scroller and the rail, side by side.
+
+  A flex row rather than the rail floating over the transcript, and that is not
+  cosmetic: **nothing here is positioned**, so the balloon each dot draws as
+  `::after` takes the viewport as its containing block and no ancestor's
+  `overflow` can clip it. Absolutely positioning the rail made it the containing
+  block instead, which is what forced a whole apparatus of reserved padding and
+  a native-tooltip fallback. Laying it out honestly deleted the problem.
+
+  It also leaves room for a real scrollbar, which now sits between the
+  transcript and the dots.
+*/
 .log-wrap {
-  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
@@ -410,10 +437,10 @@ body.panel {
   One dot per prompt of yours, down the right edge, in the order you asked
   them.
 
-  This replaces the scrollbar rather than sitting beside it. A scrollbar
-  answers "how far down am I" — but nobody scrolls a conversation to reach 60%,
-  they scroll it to reach *the thing they asked*, and the dots are those
-  things. Hover reads one back; click goes to it.
+  This sits *beside* the scrollbar rather than replacing it. A scrollbar answers
+  "how far down am I"; the dots answer "where is the thing I asked", which is
+  the question you actually scroll a conversation to settle. Hover one to read
+  it, click one to go there.
 
   Centred vertically rather than spread across the height: the dots are a list
   in conversation order, not a map of where the text physically sits, and
@@ -421,45 +448,22 @@ body.panel {
   claim the same distance while pretending otherwise.
 */
 .prompt-rail {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 18px;
+  flex: 0 0 16px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  /*
-    Never scrolls, and that is a constraint rather than an oversight.
-
-    The rail is `position: absolute`, which makes it the containing block for
-    the balloon each dot draws as `::after` — so any overflow here clips the
-    tooltip to an 18px column, and `overflow-y` alone would promote `overflow-x`
-    to `auto` and clip it sideways too. The dots are made to fit instead:
-    `layoutRail` tightens the gap and then the dots, and only when even that
-    fails does the rail hand the text to a native `title`, which no ancestor can
-    clip. Same trade the models list settled on for the same reason.
-  */
-  overflow: visible;
-  /* Room at the ends for a balloon centred on the first or last dot. */
-  padding: 22px 0;
-  /* Only the dots take the pointer — the gutter between them must not eat
-     clicks meant for the text behind it. */
-  pointer-events: none;
+  /* No reserved space at the ends. The balloon is not clipped by anything any
+     more — see `.log-wrap` — so padding here would only push the dots into a
+     shorter column for no reason. */
+  padding: 2px 0;
 }
 .prompt-rail[hidden] { display: none; }
 /*
-  The one state where the rail may scroll: too many prompts to fit even at the
-  tightest spacing. Scrolling clips an absolutely-positioned balloon — but this
-  is exactly the state where the dots have already given up the balloon for a
-  native `title`, which the browser draws outside the page and no overflow can
-  touch. The two decisions are the same decision, made in `layoutRail`.
-
-  The alternative was letting the dots overflow, which clipped the last four
-  prompts against the conversation's edge — a rail that quietly omits prompts is
-  worse than one you have to scroll.
+  Too many prompts to fit even at the tightest spacing, so the rail scrolls.
+  Safe now in a way it was not before: the balloon's containing block is the
+  viewport, so this scroller cannot clip it.
 */
 .prompt-rail.is-crowded {
   overflow-y: auto;
@@ -468,6 +472,19 @@ body.panel {
 }
 .prompt-rail.is-crowded::-webkit-scrollbar { width: 0; }
 
+/*
+  Three states, and they answer three different questions at a glance:
+
+  - **dark** — a prompt that is scrolled out of view
+  - **light** — a prompt on screen right now
+  - **white** — the prompt you selected. It snaps to the last one at the bottom
+    of the transcript and to the first at the top, so it can never be left
+    stranded on a question you have scrolled past
+
+  So the rail shows where you are (the light run), how far the conversation goes
+  either side of it, and which question you are working on — without any of them
+  needing a label.
+*/
 .prompt-dot {
   flex: 0 0 auto;
   width: 6px;
@@ -478,18 +495,19 @@ body.panel {
   border-radius: 50%;
   background: var(--line);
   cursor: pointer;
-  pointer-events: auto;
+  /* Smaller than the panel's other tooltips: a dot is 6px and its balloon
+     should not read as the loudest thing on the screen. */
+  --balloon-font-size: 9.5px;
   transition: background 120ms, transform 120ms;
 }
+.prompt-dot.is-visible { background: var(--muted); }
+.prompt-dot.is-selected { background: var(--fg); }
 .prompt-dot:hover,
 .prompt-dot:focus-visible {
   background: var(--accent);
   transform: scale(1.35);
   outline: none;
 }
-/* The prompt nearest the top of the view — "you are reading this one". Filled
-   rather than coloured, so it does not compete with the hovered dot. */
-.prompt-dot.is-current { background: var(--fg); }
 
 /* A long conversation, where the dots have to give up some size to all fit in
    one column. Still a target: 4px plus a 3px gap is 7px of travel, and the
