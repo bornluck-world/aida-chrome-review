@@ -4289,3 +4289,30 @@ Verified live end to end against a vendor built to refuse: a real 429 carrying
 `retry-after: 12` produced `rate_limited waitMs 12000 stated true`, the turn
 completed 12 seconds later with the reply, and the panel counted 11s, 9s, 7s,
 4s, 2s, "retrying now", then cleared the line as the text arrived.
+
+---
+
+## D130
+### Clear-everything goes; each attachment already drops on its own
+
+**Chosen:** the attachment bar's `Clear` is removed. Every badge carries its own
+control ([D125](#d125)), so the bulk one is a second way to do the same job,
+sitting one misclick away from costing you the whole set — including a picked
+element, which means going back to the page and clicking it again.
+
+**It was already dead, and that is the more useful half of this entry.**
+Rewriting `updateAttachmentUI` for the two-section bar replaced a region of the
+file that happened to contain the `clearAttachments` listener a few lines below
+it. The button stayed in the markup, kept its `.linky` styling, and looked
+exactly as it always had while doing nothing. Nothing failed, nothing logged,
+and no test noticed — for one commit the panel offered a control that was
+purely decorative.
+
+So the fix is not only the deletion. **A button that does nothing is worse than
+a missing one**: it says the panel can do something and reports no failure when
+it cannot. A test now asserts every `id` on a `<button>` in the panel's markup
+is named somewhere in `panel.js`. It is a weak check — it cannot tell a listener
+from a mention — and a cheap one: every way of losing a handler outright
+(deleting it, renaming the id, moving the markup) takes the name with it.
+Confirmed by putting the button back and watching the test name it, then
+removing it again. Fifty-one buttons pass.

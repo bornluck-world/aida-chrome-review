@@ -345,3 +345,19 @@ test('the Flow site picker offers only sites Flow is allowed to drive', () => {
   assert.doesNotMatch(flowJs, /waiting_chatgpt/);
   assert.match(panelCss, /\.flow-state\.waiting_reply/);
 });
+
+test('no control in the panel is wired to nothing', () => {
+  // A button that does nothing is worse than a missing one: it says the panel
+  // can do something, and reports no failure when it cannot. This has happened
+  // — the attachment bar's Clear lost its listener to an unrelated rewrite of
+  // the function above it and stayed on screen, dead, looking exactly as it
+  // always had.
+  //
+  // Naming the id in `panel.js` is a weak test and a cheap one. It cannot tell
+  // a listener from a mention, but every way of losing a handler outright —
+  // deleting it, renaming the id, moving the markup — takes the name with it.
+  const ids = [...panelHtml.matchAll(/<button[^>]*\bid="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(ids.length > 20, 'the panel should have plenty of buttons');
+  const dead = ids.filter((id) => !panelJs.includes(id));
+  assert.deepEqual(dead, [], 'these buttons are never named in panel.js');
+});
