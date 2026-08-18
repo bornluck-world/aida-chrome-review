@@ -3923,7 +3923,10 @@ No CSS was needed: `up-left`, `up-right` and `down-right` were already defined i
 
 **Chosen:** when a reply lands with the transcript scrolled away from the
 bottom, wait ten seconds and then scroll to the end — unless the reader touches
-the transcript first, which cancels it outright.
+the transcript first, which cancels it outright. (**Superseded 2026-08-18 by
+[D123](#d123):** the clock now looks *back* rather than forward, so an answer
+that arrives while you are idle is on screen at once instead of ten seconds
+later. The reasoning below stands; only the direction of the wait changed.)
 
 `scroll()` stops following the moment you scroll up mid-reply, and it should:
 being pulled away from what you are reading is worse than falling behind. But
@@ -3951,3 +3954,41 @@ where a travelled scroll shows where you were taken from.
 Verified live on LFM2.5-230M, both halves. Scrolled up mid-reply: at `done`
 `scrollTop` 0 of 394, still 0 at six seconds, 394 at twelve. Scrolled up *after*
 `done` with a real wheel event: 0 of 636, and still 0 twelve seconds later.
+
+---
+
+## D123
+### The grace period looks back, not forward
+
+**Chosen:** at every boundary — each tool round and the final reply — the
+transcript goes to the end, unless the reader has touched it within the last ten
+seconds. [D122](#d122)'s timer, which waited ten seconds *after* the reply, is
+gone.
+
+The forward version had the cost in the wrong place. Someone who never scrolled
+at all is the common case, and they were made to wait ten seconds to see an
+answer that could have been on screen the moment it arrived — a delay paid by
+the majority to protect the minority who are reading. Looking back inverts that:
+a scroll of your own buys ten seconds of being left alone, and if you have not
+scrolled, nothing is being protected and nothing needs to wait.
+
+It is also less machinery. There is no timer to arm, cancel, supersede when the
+next question is asked, or reason about when a session is switched underneath
+it — just a timestamp written by the same four input events, and one comparison
+at each boundary. The whole apparatus of pending state went away with the wait.
+
+**Every boundary, not only the last.** An agentic turn can be a minute of
+nothing but tool rounds, and a tool's output is the thing you are waiting for as
+much as the prose around it. `tool_finished` catches up on the same terms.
+
+The clock is still driven by *input* rather than by `scroll`, for the reason
+[D122](#d122) gives: the panel's own scrolling raises `scroll`, so a clock kept
+that way would be reset by the very movement it exists to permit.
+
+`lastReaderMove` starts at `-Infinity`, not 0. `performance.now()` starts near
+zero on a freshly opened panel, so 0 would read as "scrolled a moment ago" and
+the first reply of every session would be the one that never caught up.
+
+Verified live on LFM2.5-230M. Parked at 0 of 394, still 0 after eleven idle
+seconds, then a reply → 1,302 of 1,302. Wheeling continuously through a reply →
+0 of 1,455 afterwards, untouched.

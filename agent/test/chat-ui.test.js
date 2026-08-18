@@ -335,28 +335,38 @@ test('the header and Grab last open inward too', () => {
 test('a finished reply comes back to the reader, unless the reader is reading', () => {
   // `scroll()` stops following once you have scrolled up mid-reply, which
   // leaves the view stranded in the middle of the transcript when the answer
-  // lands. Ten seconds later, if nothing says otherwise, go to the end of it.
-  assert.match(panelJs, /const CATCH_UP_AFTER_MS = 10_000;/);
-  const fn = panelJs.slice(panelJs.indexOf('function catchUpLater'));
+  // lands. Every boundary goes to the end of it instead — at once, because an
+  // answer that arrives while you are idle should already be on screen.
+  assert.match(panelJs, /const READER_GRACE_MS = 10_000;/);
+  const fn = panelJs.slice(panelJs.indexOf('function catchUp()'));
   const body = fn.slice(0, fn.indexOf('\n}'));
-  // Not armed at all when the view is already at the end.
-  assert.match(body, /if \(nearBottom\) return;/);
+  assert.match(body, /if \(performance\.now\(\) - lastReaderMove < READER_GRACE_MS\) return;/);
   assert.match(body, /log\.scrollTo\(\{ top: log\.scrollHeight, behavior: 'smooth' \}\)/);
-  // Armed by the reply landing, and dropped by the next question.
-  assert.match(panelJs, /catchUpLater\(\);\n\s*maybeAutoCompact/);
-  assert.match(panelJs.slice(panelJs.indexOf('function ask(')).slice(0, 300), /cancelCatchUp\(\);/);
+  // A panel just opened has no reader to defer to, and `performance.now()`
+  // starts near zero — so 0 would read as "scrolled a moment ago" and the
+  // first reply of a session would be the one that never caught up.
+  assert.match(panelJs, /let lastReaderMove = -Infinity;/);
+});
+
+test('every boundary catches up, tool rounds included', () => {
+  // A tool round lands output the reader is waiting for as much as the prose
+  // around it, and an agentic turn can be nothing but tool rounds for a minute.
+  const done = panelJs.slice(panelJs.indexOf("case 'done': {"));
+  assert.match(done.slice(0, done.indexOf("case 'error'")), /catchUp\(\);/);
+  const tool = panelJs.slice(panelJs.indexOf("case 'tool_finished': {"));
+  assert.match(tool.slice(0, tool.indexOf('continueTurn();')), /catchUp\(\);/);
 });
 
 test('the catch-up watches for a reader, not for a scroll', () => {
-  // Hanging the cancel on the `scroll` event is the trap: the panel's own
-  // scrolls raise it too, so the timer would be cancelled by the very movement
-  // it exists to make and would never once fire. It listens for input instead —
-  // and on the wrapper, so a rail dot counts, because clicking one is a
-  // deliberate move to somewhere that is not the bottom.
-  const list = panelJs.match(/const CATCH_UP_INPUT = \[([^\]]*)\]/)?.[1] ?? '';
-  assert.ok(!list.includes("'scroll'"), 'a scroll cancel would cancel itself');
+  // Keeping the clock on the `scroll` event is the trap: the panel's own
+  // scrolls raise it too, so the grace period would be reset by the very
+  // movement it exists to permit, and the feature would never once fire. It
+  // watches input instead — and on the wrapper, so a rail dot counts, because
+  // clicking one is a deliberate move to somewhere that is not the bottom.
+  const list = panelJs.match(/const READER_INPUT = \[([^\]]*)\]/)?.[1] ?? '';
+  assert.ok(!list.includes("'scroll'"), 'a scroll would reset its own grace period');
   for (const type of ['wheel', 'pointerdown', 'keydown']) {
-    assert.ok(list.includes(`'${type}'`), `${type} is a reader saying no`);
+    assert.ok(list.includes(`'${type}'`), `${type} is the reader saying no`);
   }
-  assert.match(panelJs, /\(log\.parentElement \?\? log\)\.addEventListener\(type, cancelCatchUp/);
+  assert.match(panelJs, /\(log\.parentElement \?\? log\)\.addEventListener\(\s*\n?\s*type,/);
 });

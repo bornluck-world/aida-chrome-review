@@ -261,44 +261,40 @@ function scroll() {
  * `scroll()` stops following the moment you have scrolled up mid-reply, and it
  * should — being pulled away from what you are reading is worse than falling
  * behind. But that leaves the view stranded in the middle of the transcript
- * after the reply lands, with the end of it, the part you were waiting for,
- * off screen and nothing saying so.
+ * when the reply lands, with the end of it, the part you were waiting for, off
+ * screen and nothing saying so.
  *
- * So when a reply finishes away from the bottom, wait ten seconds and go there.
- * Any sign the reader is using the transcript calls it off, because someone who
- * is reading has already answered the question the timer is asking.
+ * So at every boundary — each tool round and the final reply — the transcript
+ * goes to the end, *unless* the reader has touched it in the last ten seconds.
+ * A scroll of your own buys ten seconds of being left alone; after that the
+ * view follows again. Nothing waits: an answer that lands while you are idle is
+ * on screen immediately, which is the case the whole mechanism exists for.
  *
- * It listens for *input*, not for `scroll`: our own scrolls raise `scroll` too,
- * so a cancel hung on that event would be tripped by the very scroll it is
- * meant to allow, and the feature would never once fire. The listeners sit on
- * the wrapper rather than the scroller so the rail counts as well — clicking a
- * dot is a deliberate move to somewhere that is not the bottom.
+ * It watches for *input*, not for `scroll`: the panel's own scrolling raises
+ * `scroll` too, so a clock kept that way would be reset by the very movement it
+ * is meant to allow, and the catch-up would never once fire. The listeners sit
+ * on the wrapper rather than the scroller so the rail counts as well — clicking
+ * a dot is a deliberate move to somewhere that is not the bottom.
  */
-const CATCH_UP_AFTER_MS = 10_000;
-const CATCH_UP_INPUT = ['wheel', 'pointerdown', 'touchstart', 'keydown'];
-let catchUpTimer = null;
+const READER_GRACE_MS = 10_000;
+const READER_INPUT = ['wheel', 'pointerdown', 'touchstart', 'keydown'];
+// -Infinity, not 0: a panel just opened has no reader to defer to, and
+// `performance.now()` starts near zero, so 0 would count as "just scrolled".
+let lastReaderMove = -Infinity;
 
-function cancelCatchUp() {
-  clearTimeout(catchUpTimer);
-  catchUpTimer = null;
+for (const type of READER_INPUT) {
+  (log.parentElement ?? log).addEventListener(
+    type,
+    () => { lastReaderMove = performance.now(); },
+    { passive: true },
+  );
 }
 
-function catchUpLater() {
-  cancelCatchUp();
-  // Already at the end: there is nothing to catch up to, so no timer runs at
-  // all in the ordinary case.
-  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
-  if (nearBottom) return;
-  catchUpTimer = setTimeout(() => {
-    catchUpTimer = null;
-    // Smooth, because a jump ten seconds after the fact reads as a glitch,
-    // where a travelled scroll shows where you were taken from.
-    log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' });
-  }, CATCH_UP_AFTER_MS);
-}
-
-for (const type of CATCH_UP_INPUT) {
-  (log.parentElement ?? log).addEventListener(type, cancelCatchUp, { passive: true });
+function catchUp() {
+  if (performance.now() - lastReaderMove < READER_GRACE_MS) return;
+  // Smooth, so it reads as the transcript following you rather than as a jump
+  // with no cause.
+  log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' });
 }
 
 /* ---------- the prompt rail ---------- */
@@ -613,9 +609,6 @@ function setBusy(busy) {
 }
 
 function ask(text) {
-  // A new question supersedes the last reply's pending catch-up; this turn
-  // arms its own when it lands.
-  cancelCatchUp();
   messages.push({ role: 'user', content: text });
   turn('user', text);
   syncChatBar();
@@ -736,6 +729,9 @@ function ask(text) {
             event.exitCode === 0 ? 'ok' : 'bad',
           );
         }
+        // A tool round is a boundary like any other — its output is the thing
+        // you were waiting for as much as the prose around it.
+        catchUp();
         continueTurn();
         break;
       }
@@ -757,9 +753,9 @@ function ask(text) {
         // nothing rather than a fabricated limit.
         const share = renderContextUsage(event.usage, { provider: turnProvider, model: turnModel });
         finish();
-        // The reply is complete: if the reader has drifted up the transcript,
-        // give them ten seconds and then bring them to the end of it.
-        catchUpLater();
+        // The reply is complete: unless the reader is reading, come to the end
+        // of it.
+        catchUp();
         maybeAutoCompact(share);
         break;
       }
