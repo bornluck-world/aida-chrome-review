@@ -180,10 +180,12 @@ body.panel {
   browser at the widget's width *at the moment it opens* — which is why the row
   expands on mousedown rather than on change.
 
-  No `color` of its own: the arrow and the popup are chrome the browser draws,
-  and a theme token applied to them tinted the option list to match the panel
-  instead of the platform. The default is the one that stays legible when the
-  OS theme changes underneath us.
+  Coloured like the relay launcher's dropdowns — `var(--fg)` on a solid
+  `var(--field)` — because they are the same kind of control and should not
+  disagree about it. The solid background is the part that matters: a `select`
+  hands its own background to the option popup, so `transparent` left the list
+  taking whatever was behind it. Identical to the group's own fill when
+  collapsed, so nothing shows a seam.
 */
 .session-pick select {
   flex: 0 0 auto;
@@ -192,7 +194,8 @@ body.panel {
   border: 0;
   border-left: 1px solid var(--line);
   border-radius: 0;
-  background: transparent;
+  background: var(--field);
+  color: var(--fg);
   font: inherit;
   font-size: 11px;
   text-indent: -60px;
