@@ -1027,30 +1027,15 @@ function apiMetaRow(model) {
   return row;
 }
 
-/* ---------- Chat: clear and compact ---------- */
+/* ---------- Chat: compact ---------- */
 
-/**
- * Drop everything and start again — in this conversation, which stays.
- *
- * Clear empties the session it is in rather than creating a new one. New is
- * the other button, right above it, and conflating the two would mean you
- * could not empty a conversation without losing its name and its working
- * directory.
+/*
+ * Clear used to live here — it emptied the conversation in place. It is gone
+ * because **New** does the same job better: a fresh session starts empty and
+ * keeps the old one, where Clear threw a transcript away with nothing to
+ * recover it from. Two buttons a keystroke apart, one of them destructive and
+ * irreversible, for an outcome the other reaches safely.
  */
-function clearChat() {
-  messages.length = 0;
-  conversationSummary = '';
-  if (session) saveTranscript();
-  el('log').innerHTML = '';
-  renderContextUsage(null);
-  const provider = selectedProvider ?? defaultProvider;
-  if (provider) {
-    const item = providerCache.find((p) => p.name === provider);
-    renderContextLimit(provider, item?.model);
-  }
-  if (overviewOpen()) refreshSentBody();
-  syncChatBar();
-}
 
 /**
  * Replace the conversation with a summary of it.
@@ -1101,14 +1086,12 @@ ${summary}` : summary;
 }
 
 /**
- * Neither button means anything with nothing to act on — or while a reply is
- * still arriving, which would drop the history out from under it.
+ * Compact means nothing with nothing to act on — or while a reply is still
+ * arriving, which would drop the history out from under it.
  */
 function syncChatBar() {
   const empty = messages.length === 0;
-  const clear = el('chatClear');
   const compact = el('chatCompact');
-  if (clear) clear.disabled = turnInFlight || (empty && !conversationSummary);
   if (compact) compact.disabled = turnInFlight || empty;
   // Switching conversation mid-reply would leave the stream writing into a
   // transcript that is no longer on screen, so the picker follows the same
@@ -1116,7 +1099,6 @@ function syncChatBar() {
   renderSessionPicker();
 }
 
-el('chatClear')?.addEventListener('click', clearChat);
 el('chatCompact')?.addEventListener('click', compactChat);
 
 /* ---------- Chat: sessions ---------- */

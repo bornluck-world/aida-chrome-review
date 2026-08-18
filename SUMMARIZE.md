@@ -3421,3 +3421,27 @@ the first case and tells you where the effort dropdown is.
 
 Verified live against Luna: twelve messages compacted to a 347-character
 summary with all six checksums intact.
+
+---
+
+## D106
+### Clear is gone; New already did it, without the destruction
+
+**Chosen:** the Chat bar keeps Compact and loses Clear.
+
+Clear emptied the conversation in place. **New** — two rows up, in the session
+row — reaches the same outcome by starting a fresh conversation and *keeping*
+the old one. Two buttons a keystroke apart, one of them irreversible, for a
+result the other gets to safely.
+
+It was defensible while a session was the only conversation there was: with
+nothing to switch to, emptying in place was the only way to start again. That
+stopped being true the moment sessions shipped ([D94](#d94)), and the button
+outlived its reason by a few days.
+
+Short-term memory is no longer orphaned by its removal: Clear used to be the
+only thing that reset `conversationSummary`, and the Memory panel now edits it
+directly — where you can also see what you are deleting first.
+
+`clearAttachments` stays. Different button, different job: it drops the tabs
+attached to the *draft*, and nothing else does that.

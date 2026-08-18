@@ -627,15 +627,17 @@
         <div class="notice" id="notice" hidden></div>
 
         <!--
-          Context usage and the two things that change it, on one line. Clear
-          drops the conversation; Compact replaces it with a summary. They sit
-          beside the number they act on rather than in a menu, because the
-          number is the reason to press either.
+          Context usage and the one thing that changes it: Compact replaces the
+          conversation with a summary. It sits beside the number it acts on
+          rather than in a menu, because the number is the reason to press it.
+
+          Clear was here too, and emptied the conversation in place. New — two
+          rows up — reaches the same outcome without destroying anything, so
+          the irreversible one is gone.
         -->
         <div class="chat-bar">
           <span class="chat-context" id="chatContext" hidden></span>
           <button type="button" class="linky" id="chatCompact" title="Replace the conversation with a summary, keeping the facts">Compact</button>
-          <button type="button" class="linky" id="chatClear" title="Drop the conversation and start fresh">Clear</button>
         </div>
 
         <div class="attachment-bar" id="attachmentBar" hidden>
