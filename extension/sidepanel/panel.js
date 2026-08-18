@@ -735,15 +735,59 @@ let turnInFlight = false;
 
 const COMPOSER_HINT = 'Enter sends · Shift+Enter adds a line';
 
+/**
+ * The rate-limit countdown, which outlives the event that started it.
+ *
+ * One at a time: a turn waits, or it does not. Held at module scope rather
+ * than on the turn so that whatever ends the turn — a reply, an error, Stop —
+ * can stop the clock without having to find the element again.
+ */
+let waitTicker = null;
+let waitNode = null;
+
+function showWait(wrap, ms) {
+  clearWait();
+  if (!wrap) return;
+  waitNode = document.createElement('div');
+  waitNode.className = 'turn-wait';
+  wrap.append(waitNode);
+
+  const until = Date.now() + ms;
+  const draw = () => {
+    const left = Math.max(0, Math.round((until - Date.now()) / 1000));
+    waitNode.textContent = left > 0
+      ? `Rate limited — retrying in ${left}s`
+      : 'Rate limited — retrying now';
+    // The clock stops at zero and the line stays: the retry may itself be
+    // refused, and a counter running into negative numbers says less than a
+    // line that admits it is waiting on the server now.
+    if (left <= 0) { clearInterval(waitTicker); waitTicker = null; }
+  };
+  draw();
+  waitTicker = setInterval(draw, 1_000);
+}
+
+function clearWait() {
+  clearInterval(waitTicker);
+  waitTicker = null;
+  waitNode?.remove();
+  waitNode = null;
+}
+
 function setBusy(busy) {
   turnInFlight = busy;
   el('send').hidden = busy;
   el('stop').hidden = !busy;
   el('input').disabled = busy;
   if (!busy) el('input').focus();
-  // The round counter borrows this line while a turn is in flight, so the end
-  // of the turn has to give it back — including a turn that ended by being
-  // stopped, which is the case where a stale "Round 23" would be worst.
+  // The round counter and the rate-limit countdown both borrow this line while
+  // a turn is in flight, so the end of the turn has to give it back —
+  // including a turn that ended by being stopped, which is the case where a
+  // stale "Round 23" or a countdown ticking against nothing would be worst.
+  // Whatever ended the turn — a reply, an error, Stop — takes the countdown
+  // with it. A clock still ticking beside a finished turn is a lie about what
+  // the panel is doing.
+  if (!busy) clearWait();
   const hint = document.querySelector('.composer-hint');
   if (hint && !busy) hint.textContent = COMPOSER_HINT;
   syncChatBar();
@@ -870,6 +914,27 @@ function ask(text) {
        * what you are deciding about when you wonder how long this has been
        * going.
        */
+      /**
+       * The vendor said "not so fast", and the agent is waiting it out.
+       *
+       * On the turn that is waiting, because that is the thing that has
+       * stopped — a line in the composer would explain the pause somewhere
+       * other than where the pause is visible.
+       *
+       * Counted down rather than stated once: "retrying in 30s" written at the
+       * start stops being true immediately, and a reply sitting still for half
+       * a minute under a stale label is the same hang the compact button used
+       * to be.
+       *
+       * Its own element, never the bubble: a 429 on a later tool round arrives
+       * with text already written, and writing the countdown into the bubble
+       * would delete the reply so far.
+       */
+      case 'rate_limited': {
+        showWait(target().wrap, event.waitMs);
+        break;
+      }
+
       case 'tool_round': {
         const hint = document.querySelector('.composer-hint');
         if (hint) hint.textContent = `Round ${event.round} — Stop ends it`;

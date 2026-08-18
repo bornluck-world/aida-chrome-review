@@ -1,5 +1,7 @@
 import { ProviderError, textEvent, thinkingEvent, doneEvent, retryableStatus, keyEnvVar } from './base.js';
 import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard.js';
+import { waitFor, sleep, tooLong, MAX_ATTEMPTS } from './rate-limit.js';
+import { log } from '../logger.js';
 
 /**
  * From here on the panel says which round it is on, so a long agentic run is
@@ -86,6 +88,11 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       throw new ProviderError('connection_failed', `Could not reach ${baseUrl}.`, { retryable: true });
     }
 
+    // A 429 goes back whole rather than as an error: only the caller can decide
+    // whether to wait, and the decision needs the headers, which an exception
+    // would have thrown away.
+    if (res.status === 429) return res;
+
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
       throw new ProviderError(`http_${res.status}`, trim(detail) || `HTTP ${res.status}`, {
@@ -93,6 +100,57 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       });
     }
     return res;
+  }
+
+  /**
+   * Ask, and wait if the answer is "not so fast".
+   *
+   * Retried **only** on 429, and only here — before a single token has been
+   * yielded. A stream that breaks halfway cannot be retried without saying the
+   * first half twice, so the safe place to do this is the one place where
+   * nothing has been emitted yet.
+   *
+   * Other retryable statuses are left alone on purpose: a 500 may or may not
+   * have had an effect, and turning "the server errored" into "the server
+   * errored three times" is a different decision from honouring a limit the
+   * server itself described.
+   */
+  async function* callWithBackoff(body, signal) {
+    for (let attempt = 0; ; attempt += 1) {
+      const res = await call(body, signal);
+      if (res.status !== 429) return res;
+
+      const detail = trim(await res.text().catch(() => ''));
+      const last = attempt >= MAX_ATTEMPTS - 1;
+      const wait = last ? null : waitFor(res, attempt);
+
+      if (!wait) {
+        // Either we are out of attempts or the window is longer than a turn
+        // should sit through — a daily quota resets in hours, and no amount of
+        // waiting inside one request answers that.
+        const how = tooLong(res);
+        log.warn('rate_limited_gave_up', { provider: name, model, attempt: attempt + 1, clears: how });
+        throw new ProviderError('rate_limited', how && !last
+          ? `${name} is rate limited for ${how}. Try a different model, or come back later.`
+          : `${name} is rate limited and did not clear after ${attempt + 1} attempts. ${detail}`.trim(),
+          { retryable: true });
+      }
+
+      log.info('rate_limited_waiting', {
+        provider: name, model, attempt: attempt + 1, waitMs: wait.ms, stated: wait.stated,
+      });
+      // Said out loud, because the alternative is a turn that appears to have
+      // stopped. The same lesson as compaction: a wait nobody can see is
+      // indistinguishable from a hang.
+      yield { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated };
+      try {
+        await sleep(wait.ms, signal);
+      } catch {
+        // Stop, pressed during the wait. It has to look like every other abort
+        // or the route reports a crash for something the user chose.
+        throw new ProviderError('aborted', 'Stream aborted.');
+      }
+    }
   }
 
   /**
@@ -136,7 +194,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
    * decide whether another round is owed.
    */
   async function* round(body, signal, collected) {
-    const res = await call(body, signal);
+    const res = yield* callWithBackoff(body, signal);
 
     for await (const payload of parseSSE(res.body)) {
       if (payload === '[DONE]') break;

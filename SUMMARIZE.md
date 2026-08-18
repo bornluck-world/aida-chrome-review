@@ -4216,3 +4216,76 @@ Copy's `writeText` resolves and the button flashes `Copied` (a rejected write
 flashes `Blocked`), but the clipboard *contents* went unconfirmed — this shell
 cannot read the Windows clipboard, `Get-Clipboard` returning empty even after a
 `Set-Clipboard` that reported success.
+
+---
+
+## D129
+### A rate limit is waited out, not failed
+
+**Chosen:** a 429 on this dialect is retried after the wait the *server* states,
+up to three attempts, with the turn showing a countdown while it waits. Covers
+both hosted providers, since OpenRouter and Agnes are the same adapter.
+
+A 429 is the one error where neither giving up nor retrying immediately is
+right: the server has said the request was fine and the *timing* was not.
+Failing the turn throws away work over a condition that clears on its own —
+`new accounts are limited to 10 requests per minute for this model` clears in
+under a minute.
+
+**The wait is read, never assumed.** The window differs by vendor, by model and
+by account, and there is no agreement on how to say it:
+
+| header | meaning | seen from |
+| --- | --- | --- |
+| `Retry-After` | seconds, or an HTTP date | the standard, and the only unambiguous one |
+| `X-RateLimit-Reset` | absolute Unix **milliseconds** | OpenRouter |
+| `X-RateLimit-Reset` | absolute Unix **seconds** | others |
+| `X-RateLimit-Reset-Requests` | a duration, `6m0s` | OpenAI |
+
+`Retry-After` is read first because its units are defined rather than inferred.
+For the rest the units come from magnitude, and the thresholds are dates rather
+than round numbers: 1e12 ms and 1e9 s are both 2001, so every absolute stamp
+from now on is above them and no plausible *delta* — a rate-limit window is
+minutes, not decades — comes near. Getting this wrong is not a rounding error:
+reading milliseconds as seconds turns a 30-second wait into a year.
+
+A duration is parsed strictly, all of it or none: `Number('6m0s')` is `NaN`, so
+without a parser that string silently becomes a blind guess, and a half-read
+`6m0s later` would be worse than no read at all.
+
+**Retried only on 429, and only before a token has been yielded.** A stream that
+breaks halfway cannot be retried without saying the first half twice, so the
+retry lives at the one point where nothing has been emitted. Other retryable
+statuses are deliberately left alone: a 500 may or may not have had an effect,
+and turning "the server errored" into "the server errored three times" is a
+different decision from honouring a limit the server itself described.
+
+**How patient, and the bound on it.** The stated wait is honoured however long
+it is, up to ten minutes — ninety seconds is not worth failing a turn over and
+the vendor knows its own window. Past ten minutes it is not a wait but an
+outage: a daily quota reports hours, so the turn stops at once and says
+`openrouter is rate limited for about 5 hours`, which is the one fact that
+decides what you do next. When the server says nothing at all the blind waits
+are 15s then 30s, sized for the per-minute window that is the common case;
+5 seconds would only spend an attempt discovering the limit is still there.
+
+**The countdown sits on the waiting turn**, in its own element under the bubble
+— not in the bubble, because a 429 on a later tool round arrives with text
+already written and would overwrite the reply so far. Counted down rather than
+stated once: "retrying in 30s" written at the start stops being true
+immediately, and a reply sitting still under a stale label is the same hang the
+compact button used to be ([D127](#d127)). Amber rather than red: nothing has
+failed.
+
+Stop works throughout — the wait is a cancellable sleep, and an interrupted one
+is reported as an abort rather than as a crash, or the route would blame the
+model for something the user chose.
+
+The Anthropic adapter is **not** wired to this. It has its own request path and
+no configured provider here, so it would be an untested change to code nothing
+in this repo currently exercises.
+
+Verified live end to end against a vendor built to refuse: a real 429 carrying
+`retry-after: 12` produced `rate_limited waitMs 12000 stated true`, the turn
+completed 12 seconds later with the reply, and the panel counted 11s, 9s, 7s,
+4s, 2s, "retrying now", then cleared the line as the text arrived.

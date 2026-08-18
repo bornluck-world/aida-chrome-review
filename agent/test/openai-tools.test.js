@@ -396,3 +396,107 @@ test('this dialect stops on the third identical call', async () => {
     },
   );
 });
+
+/** A 429 with whatever headers the vendor felt like sending. */
+const limited = (headers = {}) => new Response(
+  JSON.stringify({ error: { message: 'Rate limit exceeded: new-account-rpm.', code: 429 } }),
+  { status: 429, headers: { 'content-type': 'application/json', ...headers } },
+);
+
+test('a 429 is waited out and the turn survives it', async () => {
+  // The request was fine and the timing was not. Failing here throws away a
+  // turn over a condition that clears on its own.
+  let calls = 0;
+  const slept = [];
+  await withFetch(
+    [() => { calls += 1; return calls === 1 ? limited({ 'retry-after': '0.05' }) : sse([delta({ content: 'hello' }, 'stop')]); }],
+    async () => {
+      const events = [];
+      for await (const e of provider().stream({ messages: [{ role: 'user', content: 'hi' }] })) {
+        if (e.type === 'rate_limited') slept.push(e);
+        events.push(e);
+      }
+      assert.equal(calls, 2, 'it asked again');
+      assert.equal(events.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'hello');
+      assert.equal(events.at(-1).type, 'done');
+    },
+  );
+  // Said out loud: a wait nobody can see is indistinguishable from a hang.
+  assert.equal(slept.length, 1);
+  assert.equal(slept[0].stated, true);
+  assert.equal(slept[0].waitMs, 50);
+});
+
+test('the wait comes from the response, not from a constant', async () => {
+  // Ten requests a minute on one model was the report; nothing about that
+  // number is a constant worth hard-coding.
+  let waited = null;
+  await withFetch(
+    [(() => { let n = 0; return () => (n++ === 0
+      ? limited({ 'x-ratelimit-limit': '10', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Date.now() + 80) })
+      : sse([delta({ content: 'ok' }, 'stop')])); })()],
+    async () => {
+      for await (const e of provider().stream({ messages: [{ role: 'user', content: 'hi' }] })) {
+        if (e.type === 'rate_limited') waited = e;
+      }
+    },
+  );
+  assert.ok(waited, 'the limit was noticed');
+  assert.equal(waited.stated, true);
+  assert.ok(waited.waitMs > 0 && waited.waitMs <= 200, `read the reset as ms, got ${waited.waitMs}`);
+});
+
+test('a limit that will not clear is reported, not waited on forever', async () => {
+  let calls = 0;
+  await withFetch(
+    [() => { calls += 1; return limited({ 'retry-after': '0.01' }); }],
+    async () => {
+      await assert.rejects(
+        (async () => { for await (const e of provider().stream({ messages: [{ role: 'user', content: 'hi' }] })) void e; })(),
+        (err) => {
+          assert.equal(err.code, 'rate_limited');
+          assert.equal(err.retryable, true);
+          return true;
+        },
+      );
+    },
+  );
+  assert.equal(calls, 3, 'three attempts, so at most two waits');
+});
+
+test('a quota measured in hours fails at once and says how long', async () => {
+  // Waiting is not the answer to a daily limit, and "try later" is useless
+  // without "how much later".
+  let calls = 0;
+  await withFetch(
+    [() => { calls += 1; return limited({ 'retry-after': String(5 * 3600) }); }],
+    async () => {
+      await assert.rejects(
+        (async () => { for await (const e of provider().stream({ messages: [{ role: 'user', content: 'hi' }] })) void e; })(),
+        (err) => {
+          assert.equal(err.code, 'rate_limited');
+          assert.match(err.message, /about 5 hours/);
+          return true;
+        },
+      );
+    },
+  );
+  assert.equal(calls, 1, 'it did not sit through an hours-long window first');
+});
+
+test('Stop during a wait ends the turn like any other abort', async () => {
+  // Otherwise the route reports a crash for something the user chose.
+  const controller = new AbortController();
+  await withFetch(
+    [() => limited({ 'retry-after': '30' })],
+    async () => {
+      setTimeout(() => controller.abort(), 60);
+      await assert.rejects(
+        (async () => { for await (const e of provider().stream({
+          messages: [{ role: 'user', content: 'hi' }], signal: controller.signal,
+        })) void e; })(),
+        (err) => { assert.equal(err.code, 'aborted'); return true; },
+      );
+    },
+  );
+});

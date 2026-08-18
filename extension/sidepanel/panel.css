@@ -966,6 +966,24 @@ body.panel {
 .tool-status[data-kind='bad'] { color: var(--bad); }
 
 /*
+  The turn is waiting on a rate limit.
+
+  Its own line under the bubble rather than inside it: a 429 on a later tool
+  round arrives with text already written, and putting the countdown in the
+  bubble would delete the reply so far.
+
+  Coloured like a warning and not like an error, because nothing has failed —
+  the request was fine and the timing was not, and it is about to be sent
+  again.
+*/
+.turn-wait {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--warn);
+  font-variant-numeric: tabular-nums;
+}
+
+/*
   What you can do with a message that has already been said.
 
   Hidden until the turn is under the pointer, and revealed on keyboard focus so
