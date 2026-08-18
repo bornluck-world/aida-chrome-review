@@ -3516,7 +3516,10 @@ their button pairs are one joined control.
 
 Two rows a few pixels apart that solved the same problem differently read as an
 oversight, which is what they were. Both are now: a box that says what is
-chosen, then the pair of buttons that act on it.
+chosen, then the pair of buttons that act on it — and both in the body font at
+the same size. The model id kept mono for one revision on the argument that it
+is an identifier; it is, but the row is read as *which model*, not as a string
+to copy, and the difference made one control look like two kinds of thing.
 
 The pair is a **grid**, not a flex row. `grid-auto-columns: 1fr` sizes both
 columns to the wider of the two; flex left each at its content width, which is

@@ -322,10 +322,12 @@ body.panel {
   border-radius: 0;
   background: var(--field);
   color: var(--fg);
-  /* Mono stays: this is an identifier, where the session's title is a name
-     somebody wrote. Same box, different contents. */
-  font-family: var(--mono);
-  font-size: 10.5px;
+  /* Set in the body font at the session name's size, not in mono. The argument
+     for mono was that a model id is an identifier — true, but it made two rows
+     that are otherwise the same control look like two different kinds of
+     thing, and the row is read as "which model", not as a string to copy. */
+  font: inherit;
+  font-size: 11px;
   padding: 3px 6px;
   cursor: pointer;
 }
