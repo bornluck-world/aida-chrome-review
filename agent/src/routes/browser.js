@@ -47,5 +47,24 @@ export function browserRoutes(ctx) {
     }
   });
 
+  /**
+   * Hand the pointer to the user and wait.
+   *
+   * A cancel comes back as a **200 with `cancelled`**, not an error: pressing
+   * Escape is a legitimate answer to "which element?", and a 4xx would make the
+   * panel draw a red card for a decision the user made on purpose.
+   */
+  router.post('/browser/pick', async (req, res) => {
+    const id = req.body?.id;
+    if (id !== undefined && id !== null && typeof id !== 'string') {
+      return res.status(400).json({ error: 'invalid_request', detail: 'id must be a string' });
+    }
+    try {
+      res.json(await ctx.browser.pick({ port: req.body?.port, id: id ?? null }));
+    } catch (err) {
+      failed(res, err);
+    }
+  });
+
   return router;
 }

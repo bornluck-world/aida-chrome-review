@@ -101,8 +101,145 @@ const READ_PAGE = `(() => {
   return { title: document.title, url: location.href, text: text.slice(0, 40000), chars: text.length };
 })()`;
 
+/** How long the page waits for a click before giving up and cleaning itself up. */
+const PICK_TIMEOUT_MS = 45_000;
+
+/**
+ * Let the user point at an element, and leave a mark on it.
+ *
+ * The mark is the point. A generated CSS path — `div > div:nth-child(3) > span`
+ * — is a guess that survives until the page re-renders, and the pages worth
+ * pointing at are the ones that re-render. Stamping `data-aida-selector="3"`
+ * makes the reference **true by construction**: the attribute is what the
+ * selector matches, so it cannot match the wrong element and cannot match two.
+ *
+ * The index is preserved. Picking the same element twice returns the number it
+ * already has rather than minting a second one, and a new pick takes the
+ * highest in the document plus one — so `3` means the same element for as long
+ * as the page lives, and the model can be told about it once.
+ *
+ * Everything the overlay adds is removed before this resolves: two elements
+ * marked `data-aida-picker`, five capturing listeners and a timer. The one
+ * thing deliberately left behind is the attribute.
+ *
+ * No backslashes anywhere in here: it travels as a JSON string through
+ * `Runtime.evaluate`, and a regex would be one escaping layer away from a
+ * syntax error inside the page rather than here.
+ */
+const PICK_ELEMENT = `(() => {
+  const KEY = 'data-aida-selector';
+  const MINE = 'data-aida-picker';
+  // A second pick replaces the first rather than stacking two overlays.
+  if (window.__aidaPickCancel) window.__aidaPickCancel('restarted');
+
+  return new Promise((resolve) => {
+    const box = document.createElement('div');
+    box.setAttribute(MINE, '');
+    box.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;display:none;border:2px solid #f0a45a;background:rgba(240,164,90,0.14);border-radius:2px';
+    const hint = document.createElement('div');
+    hint.setAttribute(MINE, '');
+    hint.textContent = 'AIDA — click an element to mark it. Esc to cancel.';
+    hint.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;left:12px;bottom:12px;padding:6px 10px;border-radius:4px;background:rgba(16,16,16,0.92);color:#fff;font:12px/1.4 system-ui,sans-serif';
+    document.documentElement.append(box, hint);
+
+    let hovered = null;
+    let timer = null;
+    let finished = false;
+
+    const under = (e) => {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      return el && !el.hasAttribute(MINE) ? el : null;
+    };
+    const draw = (el) => {
+      if (!el) { box.style.display = 'none'; return; }
+      const r = el.getBoundingClientRect();
+      box.style.display = 'block';
+      box.style.left = r.left + 'px';
+      box.style.top = r.top + 'px';
+      box.style.width = r.width + 'px';
+      box.style.height = r.height + 'px';
+    };
+
+    const mark = (el) => {
+      let index = Number(el.getAttribute(KEY));
+      if (!Number.isInteger(index) || index < 1) {
+        const used = Array.from(document.querySelectorAll('[' + KEY + ']'))
+          .map((n) => Number(n.getAttribute(KEY)))
+          .filter((n) => Number.isInteger(n) && n > 0);
+        index = used.length ? Math.max.apply(null, used) + 1 : 1;
+        el.setAttribute(KEY, String(index));
+      }
+      const named = el.id ? '#' + el.id : '';
+      const classed = el.classList[0] ? '.' + el.classList[0] : '';
+      return {
+        index,
+        selector: '[' + KEY + '="' + index + '"]',
+        describes: el.tagName.toLowerCase() + named + classed,
+      };
+    };
+
+    const done = (out) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      window.removeEventListener('mousemove', onMove, true);
+      window.removeEventListener('mousedown', swallow, true);
+      window.removeEventListener('mouseup', swallow, true);
+      window.removeEventListener('click', onClick, true);
+      window.removeEventListener('keydown', onKey, true);
+      box.remove();
+      hint.remove();
+      delete window.__aidaPickCancel;
+      resolve(Object.assign({ url: location.href, title: document.title }, out));
+    };
+
+    // Capture, and stop it dead: the click is AIDA's, not the page's, and a
+    // link that navigates mid-pick takes the mark with it.
+    const swallow = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
+    const onMove = (e) => { hovered = under(e); draw(hovered); };
+    const onClick = (e) => {
+      swallow(e);
+      const el = under(e) || hovered;
+      done(el ? { picked: mark(el) } : { cancelled: 'nothing' });
+    };
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      swallow(e);
+      done({ cancelled: 'escape' });
+    };
+
+    window.__aidaPickCancel = (why) => done({ cancelled: why });
+    window.addEventListener('mousemove', onMove, true);
+    window.addEventListener('mousedown', swallow, true);
+    window.addEventListener('mouseup', swallow, true);
+    window.addEventListener('click', onClick, true);
+    window.addEventListener('keydown', onKey, true);
+    timer = setTimeout(() => done({ cancelled: 'timeout' }), ${PICK_TIMEOUT_MS});
+  });
+})()`;
+
 export function createBrowserTabs(config, { connect: connectFn = connect } = {}) {
   const portFor = (port) => Number(port) || config.relay?.port || DEFAULT_PORT;
+
+  /**
+   * Which tab a request means: the named one, else the one in front.
+   *
+   * A named id was already chosen in the Tabs picker and must not be
+   * second-guessed by a focus check. With no id this is "the page I am looking
+   * at" — and note that *nothing* reports `focused` while AIDA's own panel has
+   * it, which is why `visible` is a real fallback and not a formality.
+   */
+  async function resolve(session, tabs, id) {
+    if (id) {
+      const named = tabs.find((t) => t.targetId === id);
+      if (!named) throw fail('no_tab', `That tab is no longer open (${id}).`);
+      return named;
+    }
+    const seen = await activity(session, tabs);
+    return tabs.find((t) => seen.get(t.targetId)?.focused)
+      ?? tabs.find((t) => seen.get(t.targetId)?.visible)
+      ?? tabs[0];
+  }
 
   async function withSession(port, fn) {
     const resolved = portFor(port);
@@ -158,15 +295,7 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
         const tabs = targetInfos.filter(isTab);
         if (tabs.length === 0) throw fail('no_tab', `No open tabs on port ${resolved}.`);
 
-        let target = id ? tabs.find((t) => t.targetId === id) : null;
-        if (id && !target) throw fail('no_tab', `That tab is no longer open (${id}).`);
-
-        if (!target) {
-          const seen = await activity(session, tabs);
-          target = tabs.find((t) => seen.get(t.targetId)?.focused)
-            ?? tabs.find((t) => seen.get(t.targetId)?.visible)
-            ?? tabs[0];
-        }
+        const target = await resolve(session, tabs, id);
 
         // Identity only. The panel attaches an id and a URL and lets the model
         // fetch the content itself if it wants it, so pulling up to 40,000
@@ -193,6 +322,63 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
         const page = result.value ?? {};
         log.info('tab_read', { port: resolved, id: target.targetId, chars: page.chars ?? 0 });
         return { port: resolved, id: target.targetId, ...page };
+      });
+    },
+
+    /**
+     * Wait for the user to click an element, and return the mark left on it.
+     *
+     * Resolves either way: `{ picked }` when something was chosen, `{ cancelled }`
+     * when the user pressed Escape, clicked nothing, or let it time out. A
+     * cancel is not an error — it is the answer to "which element?" being "none
+     * of them", and an error card for that would be noise.
+     *
+     * The CDP call is raced against a slightly longer deadline than the page's
+     * own. The page cleans itself up after `PICK_TIMEOUT_MS`; the race is there
+     * for the case where the page never answers at all — a navigation mid-pick
+     * destroys the promise's realm and the evaluate would otherwise hang for as
+     * long as the socket stays open.
+     */
+    async pick({ port, id = null } = {}) {
+      return withSession(port, async (session, resolved) => {
+        const { targetInfos } = await session.send('Target.getTargets');
+        const tabs = targetInfos.filter(isTab);
+        if (tabs.length === 0) throw fail('no_tab', `No open tabs on port ${resolved}.`);
+        const target = await resolve(session, tabs, id);
+
+        const { sessionId } = await session.send('Target.attachToTarget', {
+          targetId: target.targetId,
+          flatten: true,
+        });
+
+        let answer;
+        try {
+          answer = await Promise.race([
+            session.send('Runtime.evaluate', {
+              expression: PICK_ELEMENT,
+              returnByValue: true,
+              awaitPromise: true,
+            }, sessionId),
+            new Promise((_, reject) => setTimeout(
+              () => reject(fail('pick_timeout', 'The page stopped answering — it may have navigated mid-pick.')),
+              PICK_TIMEOUT_MS + 5_000,
+            )),
+          ]);
+        } finally {
+          await session.send('Target.detachFromTarget', { sessionId }).catch(() => {});
+        }
+
+        if (answer.exceptionDetails) {
+          throw fail('page_unreadable', answer.exceptionDetails.exception?.description ?? 'the page refused the picker');
+        }
+        const out = answer.result?.value ?? {};
+        log.info('element_picked', {
+          port: resolved,
+          id: target.targetId,
+          index: out.picked?.index ?? null,
+          cancelled: out.cancelled ?? null,
+        });
+        return { port: resolved, id: target.targetId, ...out };
       });
     },
   };

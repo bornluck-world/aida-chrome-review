@@ -49,6 +49,31 @@
       <button class="workspace-tab" id="chatBtn" type="button" aria-selected="false">Chat</button>
     </nav>
 
+    <!--
+      Delete asks first. It is the one control in the Chat tab that destroys
+      something with no way back — the transcript, the instruction, the skills
+      and the memory of one conversation — and it sits a few pixels from New,
+      which is the button you actually want most of the time.
+
+      The dialog names the conversation and counts what goes with it, because
+      "are you sure?" on its own asks you to confirm something you cannot see.
+    -->
+    <div class="modal-popover confirm-popover" id="sessionDeleteConfirm" hidden>
+      <div class="popover-head">
+        <div>
+          <strong>Delete this conversation?</strong>
+          <span class="popover-caption" id="sessionDeleteWhat"></span>
+        </div>
+      </div>
+      <div class="popover-body">
+        <p class="section-note" id="sessionDeleteDetail"></p>
+      </div>
+      <div class="popover-foot confirm-foot">
+        <button type="button" class="secondary" id="sessionDeleteCancel">Cancel</button>
+        <button type="button" class="danger-solid" id="sessionDeleteConfirmBtn">Delete</button>
+      </div>
+    </div>
+
     <div class="modal-popover" id="tabPickerModal" hidden>
       <div class="popover-head">
         <div>
@@ -687,6 +712,14 @@
               <div class="composer-context-actions">
                 <button id="page" type="button" class="secondary" aria-label="Attach active page context" data-balloon-pos="up">Page</button>
                 <button id="multiTabBtn" type="button" class="secondary" aria-label="Attach multiple open tabs" data-balloon-pos="up">Tabs</button>
+                <!--
+                  Page attaches a whole tab; this attaches one element of it.
+                  You click the element in the page and AIDA stamps it with
+                  `data-aida-selector="N"`, so what lands in the draft is a
+                  selector that matches that element and nothing else — no
+                  generated CSS path to go stale on the next render.
+                -->
+                <button id="pickElement" type="button" class="secondary" aria-label="Click an element in the page to attach its selector" data-balloon-pos="up" data-balloon-length="medium">Selector</button>
                 <span class="composer-hint">Enter sends · Shift+Enter adds a line</span>
               </div>
               <div class="composer-send-actions">

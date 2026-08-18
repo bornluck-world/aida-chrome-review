@@ -100,6 +100,7 @@ const handlers = {
   [MSG.SKILLS]: () => agent.listSkills(),
   [MSG.BROWSER_TABS]: ({ port } = {}) => agent.browserTabs({ port }),
   [MSG.BROWSER_PAGE]: ({ id, port, text } = {}) => agent.browserPage({ id, port, text }),
+  [MSG.BROWSER_PICK]: ({ id, port } = {}) => agent.browserPick({ id, port }),
   [MSG.SHELL_POLICY]: () => agent.shellPolicy(),
   [MSG.SET_SHELL_MODE]: ({ origin, mode }) => agent.setShellMode({ origin, mode }),
   [MSG.TEST_KEY]: ({ name, key }) => agent.testProviderKey({ name, key }),

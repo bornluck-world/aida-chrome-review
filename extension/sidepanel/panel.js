@@ -833,6 +833,76 @@ function tabReference(tab) {
   return `Tab ${tab.id} — ${tab.title || 'untitled'}\nURL: ${tab.url}`;
 }
 
+/**
+ * An element, as a line the model can act on.
+ *
+ * The selector is the payload and the only part that has to be exact — it is
+ * what `browser-control` will put in a `querySelector`. The description beside
+ * it (`h2#title.price`) is for the reader, so two picks on one page can be told
+ * apart in the draft; the element's *content* is deliberately not here, because
+ * the model can read it through the selector when it needs it and a page's text
+ * is the expensive half.
+ */
+function elementReference(pick) {
+  const { picked } = pick;
+  return [
+    `Element ${picked.selector} on tab ${pick.id} — ${picked.describes}`,
+    `URL: ${pick.url}`,
+  ].join('\n');
+}
+
+/**
+ * Point at an element in the page in front, and put its selector in the draft.
+ *
+ * The mark is written *into the page* — `data-aida-selector="3"` on the element
+ * you clicked — which is what makes the reference exact. A generated CSS path
+ * would be a guess that survives until the next render, and the pages worth
+ * pointing at are the ones that re-render. The attribute is inert and stays
+ * until the page reloads.
+ *
+ * Numbers are reused: clicking the same element twice gives back the number it
+ * already has, so `3` means one element for the life of the page.
+ */
+el('pickElement')?.addEventListener('click', async () => {
+  const btn = el('pickElement');
+  const wasLabel = btn.textContent;
+  btn.disabled = true;
+  // The panel keeps focus while you go and click in the page, so the button
+  // has to say that this is now waiting on you rather than on the machine.
+  btn.textContent = 'Click one…';
+
+  const res = await send(MSG.BROWSER_PICK, {});
+  btn.disabled = false;
+  btn.textContent = wasLabel;
+
+  if (!res.ok) {
+    const why = {
+      browser_not_connected: 'This browser has no debug port. Start it with the AIDA launcher.',
+      no_tab: 'No open tab to pick from.',
+      page_unreadable: 'That page would not take the picker.',
+      pick_timeout: 'The page stopped answering — it may have navigated while you were choosing.',
+      not_paired: 'Not paired with the agent.',
+    };
+    return notice(why[res.error] ?? `Could not pick an element: ${explainReply(res)}`);
+  }
+
+  // Escape, a click on nothing, or forty-five seconds of not choosing. All of
+  // them are answers rather than failures, so none of them gets an error card.
+  if (!res.data?.picked) return;
+
+  const pick = res.data;
+  attachedTabsContext = [...attachedTabsContext, { ...pick, element: true }];
+  updateAttachmentUI();
+
+  const line = elementReference(pick);
+  const rest = input.value.replace(/^[\s]+/, '');
+  input.value = `${line}\n\n${rest}`;
+  input.dispatchEvent(new Event('input'));
+  input.focus();
+  const caret = line.length + 2;
+  input.setSelectionRange(caret, caret);
+});
+
 el('setup').addEventListener('click', () => chrome.runtime.openOptionsPage());
 
 el('openSidePanelBtn')?.addEventListener('click', async () => {
@@ -929,8 +999,14 @@ function updateAttachmentUI() {
   bar.hidden = false;
   for (const item of attachedTabsContext) {
     const badge = document.createElement('span');
-    badge.className = 'tag-badge';
-    badge.textContent = item.title ? item.title.slice(0, 20) + '…' : item.url.slice(0, 20);
+    badge.className = item.element ? 'tag-badge is-element' : 'tag-badge';
+    // An element is identified by its mark, not by the page it is on — the page
+    // may already be in the bar beside it, and "example.com" twice says nothing
+    // about which of the two is the element.
+    badge.textContent = item.element
+      ? `#${item.picked.index} ${item.picked.describes}`.slice(0, 24)
+      : (item.title ? item.title.slice(0, 20) + '…' : item.url.slice(0, 20));
+    badge.title = item.element ? `${item.picked.selector}\n${item.url}` : item.url;
     tagsContainer.append(badge);
   }
 }
@@ -1441,7 +1517,43 @@ async function newSession({ silent = false } = {}) {
   syncChatBar();
 }
 
+/**
+ * Ask before destroying a conversation.
+ *
+ * Delete is the only control in the Chat tab with nothing behind it — no undo,
+ * no copy, and the session file is removed from disk — and it sits two buttons
+ * from New, which is what you want most of the time. The dialog names what
+ * goes so the confirmation is about *this* conversation rather than about the
+ * word "delete".
+ */
+function askDeleteSession() {
+  if (!session || sessionList.length <= 1 || turnInFlight) return;
+  const modal = el('sessionDeleteConfirm');
+  if (!modal) return void deleteCurrentSession();
+
+  const count = messages.length;
+  el('sessionDeleteWhat').textContent = session.title || 'Untitled conversation';
+  el('sessionDeleteDetail').textContent = [
+    count === 0 ? 'It has no messages yet.' : `Its ${count} message${count === 1 ? '' : 's'} go with it,`,
+    count === 0 ? 'Its instruction, skills and short-term memory go with it.'
+      : 'along with its instruction, skills and short-term memory.',
+    // Said plainly because it is true and mildly surprising: the store removes
+    // the session file, and nothing removes the folder its commands ran in.
+    'Scripts it wrote stay on disk.',
+  ].join(' ');
+
+  modal.hidden = false;
+  // Cancel takes the focus, so Enter and Space land on the safe half.
+  el('sessionDeleteCancel')?.focus();
+}
+
+function closeDeleteConfirm() {
+  const modal = el('sessionDeleteConfirm');
+  if (modal) modal.hidden = true;
+}
+
 async function deleteCurrentSession() {
+  closeDeleteConfirm();
   if (!session || sessionList.length <= 1) return;
   const res = await send(MSG.SESSION_DELETE, { id: session.id });
   if (!res.ok) {
@@ -1514,7 +1626,17 @@ el('sessionName')?.addEventListener('keydown', (event) => {
 });
 
 el('sessionNew')?.addEventListener('click', () => newSession());
-el('sessionDelete')?.addEventListener('click', deleteCurrentSession);
+el('sessionDelete')?.addEventListener('click', askDeleteSession);
+el('sessionDeleteCancel')?.addEventListener('click', closeDeleteConfirm);
+el('sessionDeleteConfirmBtn')?.addEventListener('click', deleteCurrentSession);
+// Escape is the other Cancel. Only while it is open, so this cannot swallow an
+// Escape meant for the composer or the tab picker.
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  if (el('sessionDeleteConfirm')?.hidden !== false) return;
+  event.preventDefault();
+  closeDeleteConfirm();
+});
 
 /* ---------- API keys ---------- */
 

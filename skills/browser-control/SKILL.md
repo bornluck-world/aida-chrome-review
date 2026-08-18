@@ -65,6 +65,34 @@ node C:\Development\aida-chrome\cdp\cdp.mjs eval "example.com" "(() => { documen
 node C:\Development\aida-chrome\cdp\cdp.mjs eval "example.com" "(() => { document.querySelector('button.submit').click(); return 'clicked'; })()"
 ```
 
+## Elements the user has pointed at
+
+A message may name an element like this:
+
+```
+Element [data-aida-selector="3"] on tab 8ECA227D — h2#title.price
+URL: https://example.com/pricing
+```
+
+That selector is **real and exact**. The user clicked the element in their
+browser and AIDA stamped `data-aida-selector="3"` onto it, so
+`document.querySelector('[data-aida-selector="3"]')` returns that element and no
+other. Use it verbatim. Do not "improve" it into a CSS path built from tags and
+`nth-child` — the mark is stable across re-renders in a way a path is not.
+
+```
+node C:\Development\aida-chrome\cdp\cdp.mjs eval "example.com/pricing" "document.querySelector('[data-aida-selector=\"3\"]').textContent.trim()"
+```
+
+The number is stable for the life of the page: `3` is the same element every
+time it is mentioned, and a second pick of the same element reuses `3` rather
+than minting a new number. It does **not** survive a reload — if the selector
+matches nothing, say so and ask the user to point at it again rather than
+guessing at a replacement.
+
+The element's content is deliberately *not* in the message. Read it with the
+selector when you need it.
+
 ## Rules
 
 - **Use the absolute path** shown above. The agent's working directory is

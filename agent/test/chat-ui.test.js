@@ -134,3 +134,44 @@ test('a panel with nothing stored still opens a conversation', () => {
     'the first conversation opens when nothing is stored',
   );
 });
+
+test('Delete asks first, and names what goes', () => {
+  // The one control in the tab with nothing behind it, two buttons from New.
+  assert.match(panelHtml, /id="sessionDeleteConfirm"/);
+  assert.match(panelJs, /el\('sessionDelete'\)\?\.addEventListener\('click', askDeleteSession\)/);
+  assert.match(panelJs, /el\('sessionDeleteConfirmBtn'\)\?\.addEventListener\('click', deleteCurrentSession\)/);
+  // "Are you sure?" on its own asks you to confirm something you cannot see.
+  assert.match(panelJs, /el\('sessionDeleteWhat'\)\.textContent = session\.title/);
+  assert.match(panelJs, /message\$\{count === 1 \? '' : 's'\} go with it/);
+  // Said because it is true: the store removes the session file and nothing
+  // removes the folder its commands ran in.
+  assert.match(panelJs, /Scripts it wrote stay on disk/);
+  // The safe half has the focus, and Escape is the other Cancel.
+  assert.match(panelJs, /el\('sessionDeleteCancel'\)\?\.focus\(\)/);
+  assert.match(panelJs, /if \(el\('sessionDeleteConfirm'\)\?\.hidden !== false\) return;/);
+});
+
+test('Selector attaches a mark, not a guessed CSS path', () => {
+  assert.match(panelHtml, /id="pickElement"/);
+  assert.match(panelJs, /MSG\.BROWSER_PICK/);
+  // The selector is the payload; the element's text is deliberately absent.
+  assert.match(panelJs, /Element \$\{picked\.selector\} on tab \$\{pick\.id\}/);
+  assert.ok(!panelJs.includes('picked.text'), 'the content stays in the page');
+  // Escape, a click on nothing, or a timeout are answers, not failures.
+  assert.match(panelJs, /if \(!res\.data\?\.picked\) return;/);
+  // And the same blank line the tab attach leaves.
+  assert.ok(panelJs.includes('input.value = `${line}\\n\\n${rest}`;'), 'a blank line follows the reference');
+});
+
+test('the model is told what a mark means', () => {
+  const skill = readFileSync(new URL('../../skills/browser-control/SKILL.md', import.meta.url), 'utf8');
+  assert.match(skill, /data-aida-selector/);
+  // The whole point: it must not be rewritten into an nth-child path.
+  assert.match(skill, /Use it verbatim/);
+  // A mark does not survive a reload, and guessing at a replacement is worse
+  // than saying so.
+  assert.match(skill, /does \*\*not\*\* survive a reload/);
+  // The Windows path trap: a non-raw string turns the backslash-a into a bell.
+  assert.ok(!skill.includes(String.fromCharCode(7)), 'no control characters in the path examples');
+});
+

@@ -229,3 +229,104 @@ test('the routes answer, and name the port when Chrome is not listening', async 
   assert.equal(down.status, 503);
   assert.equal((await down.json()).error, 'browser_not_connected');
 });
+
+/* ---------- the element picker ---------- */
+
+test('a pick returns the mark left on the element, from the tab in front', async () => {
+  const seen = [];
+  const session = fakeSession(
+    [page('t1', 'https://example.com/a'), page('t2', 'https://example.com/b')],
+    {
+      evaluate: (id, expression) => {
+        // The activity probe runs against every tab first; only the picker
+        // expression is the one under test.
+        if (!expression.includes('data-aida-selector')) {
+          return { result: { value: { visible: true, focused: id === 't2' } } };
+        }
+        seen.push(id);
+        return {
+          result: {
+            value: {
+              url: 'https://example.com/b',
+              title: 'B',
+              picked: { index: 3, selector: '[data-aida-selector="3"]', describes: 'h2#title.price' },
+            },
+          },
+        };
+      },
+    },
+  );
+
+  const tabs = createBrowserTabs({}, { connect: async () => session });
+  const out = await tabs.pick({});
+
+  assert.deepEqual(seen, ['t2'], 'the focused tab, not the first one listed');
+  assert.equal(out.id, 't2');
+  assert.equal(out.picked.selector, '[data-aida-selector="3"]');
+  // The session is handed back whatever happens; a leaked attachment keeps a
+  // debugger banner on the user's tab.
+  assert.ok(session.detached.includes('s-t2'));
+});
+
+test('a cancelled pick is an answer, not an error', async () => {
+  const session = fakeSession([page('t1', 'https://example.com/a')], {
+    evaluate: (id, expression) => (expression.includes('data-aida-selector')
+      ? { result: { value: { url: 'https://example.com/a', title: 'A', cancelled: 'escape' } } }
+      : { result: { value: { visible: true, focused: true } } }),
+  });
+
+  const tabs = createBrowserTabs({}, { connect: async () => session });
+  const out = await tabs.pick({});
+  assert.equal(out.cancelled, 'escape');
+  assert.equal(out.picked, undefined, 'nothing was marked, so nothing is reported as marked');
+});
+
+test('a named tab is picked from without a focus check', async () => {
+  const probed = [];
+  const session = fakeSession(
+    [page('t1', 'https://example.com/a'), page('t2', 'https://example.com/b')],
+    {
+      evaluate: (id, expression) => {
+        if (!expression.includes('data-aida-selector')) {
+          probed.push(id);
+          return { result: { value: { visible: true, focused: true } } };
+        }
+        return { result: { value: { url: 'https://example.com/a', title: 'A', cancelled: 'nothing' } } };
+      },
+    },
+  );
+
+  const tabs = createBrowserTabs({}, { connect: async () => session });
+  const out = await tabs.pick({ id: 't1' });
+  assert.equal(out.id, 't1');
+  assert.deepEqual(probed, [], 'a choice already made is not second-guessed');
+});
+
+test('picking from a tab that has closed says so', async () => {
+  const session = fakeSession([page('t1', 'https://example.com/a')]);
+  const tabs = createBrowserTabs({}, { connect: async () => session });
+  await assert.rejects(() => tabs.pick({ id: 'gone' }), (err) => err.code === 'no_tab');
+});
+
+test('the picker script leaves nothing behind but the attribute', async () => {
+  // Read from the source rather than run: the script only runs inside a page.
+  const src = await import('node:fs').then((fs) => fs.readFileSync(
+    new URL('../src/browser/tabs.js', import.meta.url), 'utf8',
+  ));
+  const script = src.slice(src.indexOf('const PICK_ELEMENT'), src.indexOf('export function createBrowserTabs'));
+
+  // Every listener it adds, it removes.
+  for (const event of ['mousemove', 'mousedown', 'mouseup', 'click', 'keydown']) {
+    assert.ok(script.includes(`window.addEventListener('${event}'`), `${event} is listened for`);
+    assert.ok(script.includes(`window.removeEventListener('${event}'`), `${event} is released`);
+  }
+  assert.ok(script.includes('box.remove()') && script.includes('hint.remove()'), 'the overlay is removed');
+  assert.ok(script.includes("delete window.__aidaPickCancel"), 'and the global with it');
+  // Reuse before mint: the same element picked twice keeps its number.
+  assert.ok(script.includes("let index = Number(el.getAttribute(KEY));"), 'an existing mark is read first');
+  assert.ok(script.includes('Math.max.apply(null, used) + 1'), 'a new mark is the highest plus one');
+  // A backslash here would be one escaping layer away from a syntax error
+  // inside somebody's page.
+  assert.ok(!script.includes(String.fromCharCode(92)), 'the injected script carries no escapes');
+});
+

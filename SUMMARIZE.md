@@ -3562,3 +3562,75 @@ caret in it. The old line ended in `.trim()`, which ate the separator whenever
 the box was empty, so the caret landed hard against the last URL and the first
 thing typed became part of the reference.
 
+---
+
+## D111
+### Delete asks first, and says what it is taking
+
+**Chosen:** the session Delete opens a confirmation naming the conversation and
+counting what goes with it.
+
+It is the only control in the Chat tab with nothing behind it — no undo, no
+copy, and the store removes the session file — and it sits two buttons from
+**New**, which is what you want most of the time. The two are now the same width
+and flush against each other ([D109](#d109)), which makes them easier to hit and
+therefore easier to mis-hit.
+
+"Are you sure?" on its own asks you to confirm something you cannot see, so the
+dialog names the conversation, counts its messages, and lists what travels with
+it: the instruction, the skills, the short-term memory. It also says the one
+thing that is true and mildly surprising — **scripts it wrote stay on disk**.
+`store.delete` removes `.aida/sessions/<id>.json`; nothing removes
+`aida-temp-script/conversation-<id>`, and a dialog that implied otherwise would
+be lying about the filesystem.
+
+Cancel takes the focus and sits at the far end of the row, so Enter and Space
+land on the safe half and the destructive button is never the one your hand is
+already on. Escape is the other Cancel, bound only while the dialog is open so
+it cannot swallow an Escape meant for the composer.
+
+---
+
+## D112
+### Selector marks the element rather than describing it
+
+**Chosen:** a third attach button. You click an element in the page; AIDA stamps
+`data-aida-selector="N"` on it and puts `[data-aida-selector="N"]` in the draft.
+
+**The mark is the whole idea.** The obvious build — generate a CSS path from
+tags, classes and `nth-child` — produces a reference that is a *guess about the
+DOM's shape*, and the pages worth pointing at are exactly the ones that
+re-render and invalidate it. Writing the attribute makes the selector true by
+construction: it is what the selector matches, so it cannot match the wrong
+element and cannot match two. That also dissolves the "what if it matches
+several?" question rather than answering it.
+
+**Indices are reused, not minted.** Picking the same element twice returns the
+number it already has; a new pick takes the highest in the document plus one. So
+`3` names one element for the life of the page and can be referred to across
+turns. It does not survive a reload, and `browser-control` is told to say so
+rather than guess at a replacement.
+
+**The payload is the selector and nothing else.** No text, no `outerHTML`. The
+model can read the element through the selector for the cost of one command, and
+attaching content is the expensive half — the same reasoning that made Page
+attach an identity instead of 40,000 characters ([D99](#d99)).
+
+**What it costs, stated plainly:** this *writes to the user's page*. An inert
+data attribute, user-initiated, on an element they clicked — but a mutation, and
+it stays until the page reloads. The overlay itself leaves nothing: two elements,
+five capturing listeners, a timer and a global, all removed before the call
+resolves, verified by a test that reads the injected source and by a live pick.
+
+Clicks are swallowed in the capture phase, so pointing at a link marks it instead
+of navigating — verified live on an `<a href>`, which stayed put.
+
+A cancel is a **200 with `cancelled`**, not an error. Escape, a click on nothing,
+and a 45-second timeout are all answers to "which element?", and an error card
+for a decision the user made on purpose is noise.
+
+**The injected script contains no backslashes at all.** It travels as a JSON
+string through `Runtime.evaluate`; a regex in there would be one escaping layer
+away from a syntax error inside somebody else's page rather than in this
+repository. A test asserts their absence.
+

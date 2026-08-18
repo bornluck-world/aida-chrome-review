@@ -1018,6 +1018,35 @@ body.panel {
 }
 .popover-foot button { font-size: 12px; padding: 5px 12px; }
 
+/*
+  The confirm dialog. Narrower than the tab picker and centred on the panel,
+  because it is a question rather than a workspace — a full-width sheet for one
+  sentence reads as more work than it is.
+*/
+.confirm-popover { top: 96px; left: 24px; right: 24px; }
+.confirm-foot { gap: 6px; }
+/* Cancel sits first and is the wider target of the two. The destructive one is
+   never the button your hand is already on. */
+.confirm-foot .secondary { margin-right: auto; }
+/*
+  A filled red, not a red outline. Every other danger control in the panel is
+  quiet at rest and colours on hover, which is right for a button you might
+  press by accident — but this one you can only reach *after* deciding, and at
+  that point it should be unmistakable which of the two ends it.
+*/
+.danger-solid {
+  background: var(--bad);
+  border: 1px solid var(--bad);
+  color: var(--bg);
+  font-weight: 650;
+}
+.danger-solid:hover,
+.danger-solid:focus-visible {
+  background: color-mix(in srgb, var(--bad) 82%, black);
+  border-color: color-mix(in srgb, var(--bad) 82%, black);
+  outline: none;
+}
+
 .attachment-bar {
   display: flex;
   align-items: center;
@@ -1038,6 +1067,13 @@ body.panel {
   border-radius: 4px;
   font-size: 10.5px;
   color: var(--fg);
+}
+/* An element, not a tab. Mono because what it carries is a selector, and the
+   accent edge because the mark it refers to is something AIDA wrote into the
+   page rather than something it merely read. */
+.tag-badge.is-element {
+  font-family: var(--mono);
+  border-left: 2px solid var(--accent);
 }
 
 /* ---------- web relay ---------- */

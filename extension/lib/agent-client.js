@@ -255,6 +255,17 @@ export async function browserPage({ id, port, text } = {}) {
 }
 
 /**
+ * Hand the pointer to the user in the tab in front, and wait for a click.
+ *
+ * Held open for as long as the pick takes — up to about 45 seconds. No client
+ * timeout is set, deliberately: the deadline belongs to the page, which is the
+ * only side that knows whether the overlay is still up.
+ */
+export async function browserPick({ id, port } = {}) {
+  return request('/browser/pick', { method: 'POST', body: { id, port } });
+}
+
+/**
  * The shell ceiling: what is stored, and what it resolves to after the clamp.
  *
  * Both matter to the panel. A hosted mode of `auto` under a local `approve`
