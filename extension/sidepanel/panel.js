@@ -599,12 +599,19 @@ function clearNotice() {
  */
 let turnInFlight = false;
 
+const COMPOSER_HINT = 'Enter sends · Shift+Enter adds a line';
+
 function setBusy(busy) {
   turnInFlight = busy;
   el('send').hidden = busy;
   el('stop').hidden = !busy;
   el('input').disabled = busy;
   if (!busy) el('input').focus();
+  // The round counter borrows this line while a turn is in flight, so the end
+  // of the turn has to give it back — including a turn that ended by being
+  // stopped, which is the case where a stale "Round 23" would be worst.
+  const hint = document.querySelector('.composer-hint');
+  if (hint && !busy) hint.textContent = COMPOSER_HINT;
   syncChatBar();
 }
 
@@ -717,6 +724,21 @@ function ask(text) {
           toolOutputEl(card).textContent += event.text;
           scroll();
         }
+        break;
+      }
+
+      /**
+       * A long agentic run, made visible.
+       *
+       * The agent sends this from the eighth round on — below that a count is
+       * noise, since three tool calls is an ordinary answer. It goes in the
+       * composer hint because that is the text beside the Stop button, which is
+       * what you are deciding about when you wonder how long this has been
+       * going.
+       */
+      case 'tool_round': {
+        const hint = document.querySelector('.composer-hint');
+        if (hint) hint.textContent = `Round ${event.round} — Stop ends it`;
         break;
       }
 

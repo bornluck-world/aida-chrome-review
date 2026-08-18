@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { openStream } from '../sse.js';
 import { errorEvent } from '../providers/base.js';
 import { shellToolDefinition, runShellTool } from '../tools/shell-tool.js';
+import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard.js';
 import { skillsFor, composeSkills } from '../skills/index.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 import { lowestEffort } from '../providers/api-catalog.js';
@@ -9,8 +10,12 @@ import { log } from '../logger.js';
 
 const MAX_MESSAGES = 200;
 const MAX_CHARS = 400_000;
-/** Bound the agentic loop — a model that keeps calling tools must still stop. */
-const MAX_TOOL_ITERATIONS = 8;
+/**
+ * From here on the panel says which round it is on, so a long agentic run is
+ * visible rather than a Stop button and silence. Below it the count is noise —
+ * three tool calls is an ordinary answer.
+ */
+const ROUNDS_WORTH_SAYING = 8;
 
 /**
  * The checks every conversation must pass, whatever is being done with it.
@@ -344,7 +349,10 @@ export function chatRoutes(ctx) {
     // which is also what the prompt above told the model.
     const cwd = session ? sessionWorkdir(ctx.config, session.id) : null;
     const conversation = [...req.body.messages];
-    let iterations = 0;
+    // No round cap. A model working through a directory a file at a time is not
+    // malfunctioning at the ninth file; a model asking the same thing three
+    // times running is, and that is what this watches for.
+    const guard = createLoopGuard();
     let textChars = 0;
 
     // Which model is answering, before it says anything. The panel labels the
@@ -409,8 +417,14 @@ export function chatRoutes(ctx) {
 
         if (stream.closed || toolCalls.length === 0) break;
 
-        if (++iterations > MAX_TOOL_ITERATIONS) {
-          stream.send(errorEvent({ code: 'tool_loop_limit', message: `Stopped after ${MAX_TOOL_ITERATIONS} tool calls.` }));
+        const seen = guard.saw(toolCalls);
+        if (seen.round >= ROUNDS_WORTH_SAYING) stream.send({ type: 'tool_round', round: seen.round });
+        if (seen.stuck) {
+          log.warn('tool_loop_stuck', {
+            provider: provider.name, round: seen.round, repeats: seen.repeats,
+            tools: [...new Set(toolCalls.map((c) => c.name))],
+          });
+          stream.send(errorEvent({ code: 'tool_loop_stuck', message: stuckMessage(toolCalls, REPEAT_LIMIT) }));
           break;
         }
 
@@ -444,7 +458,7 @@ export function chatRoutes(ctx) {
         conversation.push({ role: 'assistant', content: assistantContent ?? [] });
         conversation.push({ role: 'user', content: results });
 
-        log.info('tool_iteration', { n: iterations, calls: toolCalls.length, stopReason });
+        log.info('tool_iteration', { n: guard.rounds, calls: toolCalls.length, stopReason });
       }
     } catch (err) {
       if (err?.code !== 'aborted') {
@@ -457,7 +471,7 @@ export function chatRoutes(ctx) {
         model: provider.model,
         ms: Date.now() - started,
         chars: textChars,
-        toolIterations: iterations,
+        toolIterations: guard.rounds,
         aborted: stream.closed,
       });
       stream.close();

@@ -4061,3 +4061,57 @@ user's browser nor their agent was involved: Selector alone shows one section;
 attaching three tabs leaves the element in place; dropping the middle tab goes
 3 → 2 with the element untouched; dropping the last of everything hides both
 sections and the bar.
+
+---
+
+## D126
+### Tool loops end on repetition, not on a round count
+
+**Chosen:** the eight-round cap is gone from both loops. A turn runs until the
+model stops, the user presses Stop, or the model asks for the **same thing with
+the same arguments three times running**. From the eighth round the panel says
+which round it is on.
+
+The number was never the signal, and eight was wrong in both directions. It
+killed real work — a model going through a directory a file at a time is not
+malfunctioning at the ninth file, and `openai/gpt-5.6-luna kept calling tools
+after 8 rounds` was the report that started this. And it did nothing about the
+failure it was supposedly there for: a model that gets stuck in three rounds
+burned the other five before anything noticed.
+
+Repetition is the signal. A model that asks the same question three times has
+not learned anything from the first two answers and will not learn anything from
+the fourth.
+
+**The trade this makes, stated plainly.** A genuine poll — "check the build, it
+may have finished" — is identical calls with different answers, and it is
+stopped at the third try. Comparing results as well as calls would let that
+through, and it would also let through the loop that varies its answers just
+enough to look like progress. This way round, a wrongly-stopped poll costs a
+turn the user can see and retry; the other way, a missed deadlock costs an API
+bill and a shell running commands nobody asked for.
+
+**Arguments are compared by value, not by spelling.** The two dialects hand them
+over differently — Anthropic parses them into an object, OpenAI leaves a JSON
+string — and a model can re-emit the same call with the keys reordered. The key
+is built from sorted keys with no whitespace, and a string that will not parse
+is compared as itself, so two *different* malformed calls do not collapse into
+one.
+
+**One guard, both loops.** `chat.js` loops for adapters that hand back a
+`tool_use` event, and `openai-compat.js` owns its loop because the dialect wants
+`tool_calls` replayed differently ([D72](#d72)). Both were capped at eight
+independently; both now share `tools/loop-guard.js`, because a policy about when
+a model has stopped making progress should not have two implementations that can
+drift.
+
+**The counter goes where the decision is.** From round eight the composer hint —
+the text beside the Stop button — reads `Round 12 — Stop ends it`, and the end of
+the turn puts the hint back, including a turn that ended *by* being stopped,
+which is where a stale "Round 23" would be worst.
+
+Verified: twelve distinct rounds run to completion on both loops; the third
+identical call ends the turn with the tool named, on both; a real client abort
+mid-loop stops it within a round; and the panel counted 8, 9, 10, 11 in the hint
+and restored it afterwards, live. A run against OpenRouter itself was not made —
+that spends the user's budget and needs execution enabled on their machine.

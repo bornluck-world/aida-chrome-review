@@ -495,3 +495,117 @@ test('a chat turn still requires the user to have spoken last', async (t) => {
   assert.equal(status, 400);
   assert.match(body.detail, /last message must be from the user/);
 });
+
+/**
+ * A provider that calls a tool every round, so the loop keeps going.
+ *
+ * `command` decides whether each round is different work or the same request
+ * over again — the one distinction that now ends a turn on its own.
+ */
+function loopingProvider({ rounds, command, onRound = () => {} }) {
+  let round = 0;
+  return {
+    name: 'stub',
+    type: 'stub',
+    model: 'stub-1',
+    async *stream({ signal }) {
+      round += 1;
+      onRound(round);
+      // A round costs something in real life — a model call — so the stub pays
+      // a little too. Without it the loop finishes before a test can stop it.
+      await new Promise((r) => setTimeout(r, 10));
+      if (signal?.aborted) return;
+      if (round > rounds) {
+        yield { type: 'text', text: 'finished' };
+        yield { type: 'done', stopReason: 'end_turn' };
+        return;
+      }
+      yield {
+        type: 'tool_use',
+        id: `call-${round}`,
+        name: 'run_powershell',
+        input: { command: typeof command === 'function' ? command(round) : command },
+      };
+      yield { type: 'done', stopReason: 'tool_use' };
+    },
+    async test() { return { ok: true }; },
+  };
+}
+
+test('a tool loop is not stopped for being long', async (t) => {
+  // Eight was a guess, and it killed real work: a model going through a
+  // directory a file at a time is not malfunctioning at the ninth file.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  agent.ctx.config.shellMode = 'off';
+  withProvider(agent, loopingProvider({ rounds: 12, command: (n) => `Get-Item file${n}.txt` }));
+
+  const { events } = await collect(agent, { messages: [{ role: 'user', content: 'go' }] });
+
+  assert.equal(events.some((e) => e.type === 'error'), false, 'twelve distinct rounds is work, not a loop');
+  assert.equal(events.at(-1).type, 'done');
+  assert.equal(events.filter((e) => e.type === 'tool_denied').length, 12);
+});
+
+test('the panel is told the round from the eighth on', async (t) => {
+  // Below eight a count is noise — three tool calls is an ordinary answer. Past
+  // it, a Stop button with no number beside it is the only thing on screen for
+  // a run that may have minutes left.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  agent.ctx.config.shellMode = 'off';
+  withProvider(agent, loopingProvider({ rounds: 11, command: (n) => `Get-Item file${n}.txt` }));
+
+  const { events } = await collect(agent, { messages: [{ role: 'user', content: 'go' }] });
+  const rounds = events.filter((e) => e.type === 'tool_round').map((e) => e.round);
+
+  assert.deepEqual(rounds, [8, 9, 10, 11]);
+});
+
+test('the same call three times running ends the turn', async (t) => {
+  // The deadlock the round cap never caught: a model that gets stuck in three
+  // used to burn the other five before anything noticed.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  agent.ctx.config.shellMode = 'off';
+  let calls = 0;
+  withProvider(agent, loopingProvider({
+    rounds: 50, command: 'Get-Location', onRound: () => { calls += 1; },
+  }));
+
+  const { events } = await collect(agent, { messages: [{ role: 'user', content: 'go' }] });
+  const error = events.find((e) => e.type === 'error');
+
+  assert.equal(error?.code, 'tool_loop_stuck');
+  assert.match(error.message, /run_powershell/, 'the tool that repeated is the actionable part');
+  assert.equal(calls, 3, 'stopped on the third identical round, not the fourth');
+});
+
+test('stopping a long tool loop stops it', async (t) => {
+  // Unlimited rounds only works if the user can end one. The stream closing is
+  // the signal, and it has to be seen between rounds as well as inside one.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  agent.ctx.config.shellMode = 'off';
+  let reached = 0;
+  withProvider(agent, loopingProvider({
+    rounds: 300, command: (n) => `Get-Item file${n}.txt`, onRound: (n) => { reached = n; },
+  }));
+
+  const controller = new AbortController();
+  const res = await agent.fetch('/chat', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'go' }] }),
+    signal: controller.signal,
+  });
+  const reader = res.body.getReader();
+  await reader.read();
+  await new Promise((r) => setTimeout(r, 150));
+  controller.abort();
+
+  const atStop = reached;
+  await new Promise((r) => setTimeout(r, 400));
+  assert.ok(reached <= atStop + 1, `the loop kept going after Stop: ${atStop} -> ${reached}`);
+  assert.ok(reached < 300, 'it must not have run to completion');
+});

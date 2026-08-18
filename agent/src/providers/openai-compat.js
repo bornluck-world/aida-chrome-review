@@ -1,4 +1,11 @@
 import { ProviderError, textEvent, thinkingEvent, doneEvent, retryableStatus, keyEnvVar } from './base.js';
+import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard.js';
+
+/**
+ * From here on the panel says which round it is on, so a long agentic run is
+ * visible rather than silence behind a Stop button.
+ */
+const ROUNDS_WORTH_SAYING = 8;
 
 /**
  * The escape hatch: anything speaking the widely-cloned
@@ -16,7 +23,7 @@ import { ProviderError, textEvent, thinkingEvent, doneEvent, retryableStatus, ke
  * that keeps calling tools has to stop somewhere, and on a metered endpoint
  * every round is billed.
  */
-const MAX_TOOL_ROUNDS = 8;
+
 
 export function createOpenAICompatProvider({ name, config, apiKey }) {
   if (!config.baseUrl) {
@@ -266,7 +273,8 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     const useTools = Boolean(tools?.length) && typeof executeTool === 'function';
     const conversation = system ? [{ role: 'system', content: system }, ...messages] : [...messages];
 
-    for (let iteration = 0; ; iteration += 1) {
+    const guard = createLoopGuard();
+    for (;;) {
       const collected = { text: '', calls: [], finishReason: null, usage: null };
       yield* round(
         {
@@ -289,10 +297,15 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
         return;
       }
 
-      if (iteration >= MAX_TOOL_ROUNDS) {
+      // No round cap: the number was never the signal, and eight was wrong in
+      // both directions — it killed a model working through a directory a file
+      // at a time, and did nothing about one that gets stuck in three.
+      const seen = guard.saw(calls.map((c) => ({ name: c.function?.name, arguments: c.function?.arguments })));
+      if (seen.round >= ROUNDS_WORTH_SAYING) yield { type: 'tool_round', round: seen.round };
+      if (seen.stuck) {
         throw new ProviderError(
-          'tool_loop_limit',
-          `${name} kept calling tools after ${MAX_TOOL_ROUNDS} rounds.`,
+          'tool_loop_stuck',
+          stuckMessage(calls.map((c) => ({ name: c.function?.name })), REPEAT_LIMIT),
         );
       }
 

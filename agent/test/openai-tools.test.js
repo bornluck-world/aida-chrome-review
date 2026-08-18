@@ -343,3 +343,56 @@ test('options follow the selected model', () => {
   assert.deepEqual(p.options.efforts, ['low', 'high']);
   assert.equal(p.options.effort, 'high');
 });
+
+/** One tool call per response, so the adapter's own loop keeps going. */
+const callsTool = (command) => sse([
+  delta({ tool_calls: [{ index: 0, id: `c${Math.random()}`, function: { name: 'run_powershell', arguments: JSON.stringify({ command }) } }] }),
+  delta({}, 'tool_calls'),
+]);
+
+test('this dialect no longer stops a tool loop for being long', async () => {
+  // "test kept calling tools after 8 rounds" — the error that started this. A
+  // model working through a list a step at a time was killed at the ninth step.
+  let round = 0;
+  await withFetch(
+    [() => (round++ < 12 ? callsTool(`Get-Item file${round}.txt`) : sse([delta({ content: 'done' }, 'stop')]))],
+    async () => {
+      const events = await drain(provider().stream({
+        messages: [{ role: 'user', content: 'go' }],
+        tools: [{ name: 'run_powershell', description: 'd', input_schema: { type: 'object' } }],
+        executeTool: async () => ({ content: 'ok' }),
+      }));
+      assert.equal(events.at(-1).type, 'done');
+      assert.deepEqual(
+        events.filter((e) => e.type === 'tool_round').map((e) => e.round),
+        [8, 9, 10, 11, 12],
+        'the panel is told the round from the eighth on, and not before',
+      );
+    },
+  );
+});
+
+test('this dialect stops on the third identical call', async () => {
+  // The deadlock a round cap never caught: stuck in three, and the other five
+  // rounds spent before anything noticed.
+  let calls = 0;
+  await withFetch(
+    [() => { calls += 1; return callsTool('Get-Location'); }],
+    async () => {
+      const events = [];
+      await assert.rejects(
+        (async () => { for await (const e of provider().stream({
+          messages: [{ role: 'user', content: 'go' }],
+          tools: [{ name: 'run_powershell', description: 'd', input_schema: { type: 'object' } }],
+          executeTool: async () => ({ content: 'ok' }),
+        })) events.push(e); })(),
+        (err) => {
+          assert.equal(err.code, 'tool_loop_stuck');
+          assert.match(err.message, /run_powershell/);
+          return true;
+        },
+      );
+      assert.equal(calls, 3, 'stopped on the third identical round, not the fourth');
+    },
+  );
+});
