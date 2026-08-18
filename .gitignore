@@ -16,3 +16,4 @@ cdp/profiles/
 # reproducible from the URL in the provider config — nothing here is authored.
 models/
 cdp/.chrome-debug-profile/
+scratch-*.mjs
