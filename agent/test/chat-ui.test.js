@@ -133,7 +133,17 @@ test('the session picker gives the name back the moment one is chosen', () => {
     'focus re-expands the picker after a choice',
   );
   assert.match(panelJs, /el\('chatSession'\)\?\.addEventListener\('keydown'/);
-  assert.match(panelJs, /el\('chatSession'\)\?\.addEventListener\('change'[\s\S]{0,80}setPickerOpen\(false\)/);
+  assert.match(panelJs, /el\('chatSession'\)\?\.addEventListener\('change'[\s\S]{0,120}setPickerOpen\(false\)/);
+  // And the name box takes the focus, because renaming is the one thing the
+  // picker cannot do and the reason the box is there at all.
+  assert.match(panelJs, /await openSession\(event\.target\.value\);[\s\S]{0,200}name\.focus\(\)/);
+  // After the load, not before: `renderSessionPicker` refuses to overwrite a
+  // focused input, so focusing first would strand the previous name in the box
+  // and the next blur would save it onto the conversation just opened.
+  assert.ok(
+    panelJs.indexOf('await openSession(event.target.value)') < panelJs.indexOf('name.setSelectionRange(name.value.length'),
+    'focus follows the load',
+  );
 });
 
 test('the two button pairs are joined, equal, and eight characters wide', () => {
@@ -232,5 +242,15 @@ test('the model is told what a mark means', () => {
   assert.match(skill.replace(/[\s]+/g, ' '), /do not give up and do not invent a selector/);
   // The Windows path trap: a non-raw string turns the backslash-a into a bell.
   assert.ok(!skill.includes(String.fromCharCode(7)), 'no control characters in the path examples');
+});
+
+test('New opens on the conversation, wherever you pressed it from', () => {
+  // Starting a conversation is always a prelude to typing in one, and a fresh
+  // session opening onto the Skill list or an Overview of a turn nobody has
+  // written makes you go and find the transcript first.
+  const block = panelJs.slice(panelJs.indexOf('async function newSession'));
+  const body = block.slice(0, block.indexOf('async function deleteCurrentSession'));
+  assert.match(body, /setChatSection\('conversation'\)/);
+  assert.match(body, /el\('input'\)\?\.focus\(\)/);
 });
 

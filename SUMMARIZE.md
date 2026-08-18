@@ -3771,3 +3771,31 @@ that had nothing to do with skills. Two tests now guard it: every shipped skill
 must fit the budget **on its own**, and a trimmed skill must never be reported as
 used.
 
+---
+
+## D117
+### Picking a conversation hands you its name; New hands you the composer
+
+**Chosen:** `change` on the session picker focuses the name box, and `New`
+switches to the Conversation pane and focuses the composer.
+
+Two halves of one complaint, and the first had already been half-fixed. The row
+collapsing back from the picker to the name ([D110](#d110)) was necessary and not
+sufficient: the `select` keeps focus after a choice — the browser's behaviour,
+not a bug — so the box you were looking at was still dead, and an arrow key
+moved you to another conversation rather than along the text. **The one thing
+the picker cannot do is rename, and renaming is why the box is there.**
+
+The focus goes **after** `openSession`, and the order is load-bearing.
+`renderSessionPicker` deliberately refuses to overwrite the input while it has
+focus, so that a poll cannot move the caret mid-word; focusing first would have
+left the *previous* conversation's name sitting in the box with a different one
+open, and the next blur would have saved it onto the new session. Caret at the
+end rather than select-all, because the first keystroke should not be able to
+destroy a title you only meant to amend.
+
+`New` is the same argument one step further out: starting a conversation is
+always a prelude to typing in one. Pressed from the Skill list it used to leave
+you on the Skill list, looking at tick-boxes for a conversation with nothing in
+it — so it now shows the transcript and puts the cursor in the composer.
+

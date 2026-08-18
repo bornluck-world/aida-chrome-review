@@ -1692,6 +1692,13 @@ async function newSession({ silent = false } = {}) {
   renderSessionPicker();
   renderContextUsage(null);
   syncChatBar();
+  // Show the conversation, whichever pane you pressed New from. Starting one
+  // is always a prelude to typing in it, and the alternative — a fresh
+  // conversation opening onto the Skill list, or onto an Overview of a turn
+  // nobody has written yet — makes you find the transcript before you can
+  // begin.
+  setChatSection('conversation');
+  el('input')?.focus();
 }
 
 /**
@@ -1785,9 +1792,33 @@ el('chatSession')?.addEventListener('keydown', (event) => {
   setPickerOpen(true);
 });
 el('chatSession')?.addEventListener('blur', () => setPickerOpen(false));
-el('chatSession')?.addEventListener('change', (event) => {
+/*
+ * Choosing a conversation hands you the name box, ready to type in.
+ *
+ * The `select` keeps focus after a choice — that is the browser's behaviour,
+ * not a bug — so the row collapsed back to the name and the name was still
+ * dead: an arrow key would have moved you to another conversation rather than
+ * along the text. The one thing you cannot do from the picker is rename, and
+ * renaming is the reason the box is there.
+ *
+ * Focus goes **after** `openSession`, and that order is load-bearing.
+ * `renderSessionPicker` deliberately refuses to overwrite the input while it
+ * has focus — otherwise a poll would move the caret mid-word — so focusing
+ * first would leave the previous conversation's name sitting in the box while
+ * a different one was open, and the next blur would save it onto the new one.
+ *
+ * The caret goes to the end rather than selecting the whole name: select-all
+ * means the first keystroke destroys a title you may only have wanted to
+ * amend.
+ */
+el('chatSession')?.addEventListener('change', async (event) => {
   setPickerOpen(false);
-  openSession(event.target.value);
+  await openSession(event.target.value);
+
+  const name = el('sessionName');
+  if (!name || name.disabled) return;
+  name.focus();
+  name.setSelectionRange(name.value.length, name.value.length);
 });
 
 el('sessionName')?.addEventListener('change', renameSession);
