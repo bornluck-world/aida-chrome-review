@@ -4165,3 +4165,54 @@ finish a summary within 120s", where it used to return an opaque 502 at 179s;
 MiniCPM5 still succeeds at 52.4s, unaffected; and the panel counted 2s, 4s, 6s,
 8s, 10s before restoring the button and showing the reason as a dismissible
 notice.
+
+---
+
+## D128
+### Every message can be quoted, copied, or branched from
+
+**Chosen:** each user and assistant turn grows a row of three controls — Reply,
+Copy, Branch — hidden until the turn is under the pointer.
+
+**Not on notes and errors.** Those are the panel talking, not the conversation.
+There is nothing to quote in "Compacted 6 messages", nothing to branch from, and
+a Copy there would be a control that exists because it was easy rather than
+because anyone wants it.
+
+**Reply quotes the whole message.** As *context* the quote is pure redundancy —
+the model already has that message in the transcript — so what it is actually
+for is saying which part you mean, and a silent ellipsis through the middle of
+that defeats the point. A quote longer than you wanted is a cost you can see and
+delete; one cut before you saw it is text you have to go back up the transcript
+to find. A blank line separates it from the caret, the same rule attaching a tab
+follows: what you are about to write is not part of the thing you are quoting.
+
+**Branch cuts at a message and leaves the original alone.** The new conversation
+carries the transcript up to *and including* the message you pressed it on, and
+the short-term memory with it — a session that has been compacted would
+otherwise start out having forgotten the first half of its own history
+([D114](#d114)). It is named after its source, so the picker does not fill with
+conversations that all open with the same first line; when the source has no
+name of its own the agent titles the branch from the transcript, which beats
+"— branch" attached to nothing.
+
+**Branch appears only once the message has a place in `messages`.** A reply
+still being written is not yet part of the conversation and there is nothing to
+cut at, so the control is drawn but not shown until `done` marks the turn with
+its index. The index comes from the message rather than from DOM order, because
+they are not the same: a turn with tool calls in it writes several bubbles and
+pushes one message.
+
+**`visibility`, not `display`.** The row keeps its height when hidden, so the
+transcript does not jump by 16px under the pointer as you move down it — which
+is how you end up clicking Branch on the message below the one you meant.
+
+Verified live: six turns each carrying the three controls and indices 0–5; Reply
+put `> Reply with exactly: beta` and a blank line in the composer with the caret
+at 28, past the quote; Branch on the second reply produced a four-turn
+conversation named `Reply with exactly: alpha — branch`, opened on the
+Conversation pane, with the six-turn original unchanged when switched back to.
+Copy's `writeText` resolves and the button flashes `Copied` (a rejected write
+flashes `Blocked`), but the clipboard *contents* went unconfirmed — this shell
+cannot read the Windows clipboard, `Get-Clipboard` returning empty even after a
+`Set-Clipboard` that reported success.

@@ -965,6 +965,43 @@ body.panel {
 .tool-status[data-kind='ok'] { color: var(--ok); }
 .tool-status[data-kind='bad'] { color: var(--bad); }
 
+/*
+  What you can do with a message that has already been said.
+
+  Hidden until the turn is under the pointer, and revealed on keyboard focus so
+  it is reachable without one. A transcript of forty messages with three
+  buttons showing on each is a control panel with some prose in it — the
+  reading has to stay the foreground.
+
+  `visibility` rather than `display`, so the row keeps its height and the
+  transcript does not jump by 16px under the pointer as you move down it.
+*/
+.turn-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 2px;
+  visibility: hidden;
+  font-size: 10px;
+}
+.turn.user .turn-actions { justify-content: flex-end; }
+.turn:hover .turn-actions,
+.turn-actions:focus-within { visibility: visible; }
+/* Branch has nothing to cut at until the message has a place in the history —
+   a reply still being written is not yet part of the conversation. */
+.turn-actions .turn-act:last-child { display: none; }
+.turn-actions.has-branch .turn-act:last-child { display: inline; }
+.turn-act {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+.turn-act:hover, .turn-act:focus-visible { color: var(--fg); text-decoration: underline; }
+.turn-act:disabled { opacity: 0.4; cursor: default; text-decoration: none; }
+
 /* ---------- Popover modals & attachment bar ---------- */
 .bar-right { display: flex; flex-direction: row; align-items: center; gap: 4px; flex: none; }
 

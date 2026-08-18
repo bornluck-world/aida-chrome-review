@@ -258,10 +258,10 @@ test('a restored transcript still says which model wrote each reply', () => {
   // Live, the label comes from the `start` event. Reopened, it has to come from
   // the message — with five providers configured, "which model said this" is
   // the first question you ask of an answer you did not expect.
-  assert.match(panelJs, /function turn\(role, text = '', modelName = ''\)/);
+  assert.match(panelJs, /function turn\(role, text = '', modelName = '', index = null\)/);
   assert.match(panelJs, /model\.textContent = modelName;/);
   assert.match(panelJs, /messages\.push\(\{ role: 'assistant', content: answer, model: turnModel/);
-  assert.match(panelJs, /turn\(m\.role === 'user' \? 'user' : 'assistant', m\.content, m\.model \?\? ''\)/);
+  assert.match(panelJs, /turn\(m\.role === 'user' \? 'user' : 'assistant', m\.content, m\.model \?\? '', i\)/);
 
   // And it never reaches a provider: an adapter has no use for it, and sending
   // fields a strict vendor does not expect is how turns start being rejected
@@ -425,4 +425,59 @@ test('attaching tabs does not throw away a picked element', () => {
     panelJs,
     /attachedTabsContext = \[\.\.\.attachedTabsContext\.filter\(\(item\) => item\.element\), \.\.\.pages\]/,
   );
+});
+
+test('every message can be quoted, copied and branched from', () => {
+  assert.match(panelJs, /function turnActions\(wrap, bubble\)/);
+  for (const label of ["'Reply'", "'Copy'", "'Branch'"]) {
+    assert.ok(panelJs.includes(`act(${label}`), `${label} is offered on a turn`);
+  }
+  // Not on the panel's own bookkeeping: there is nothing to quote in
+  // "Compacted 6 messages", and nothing to branch from.
+  assert.match(panelJs, /if \(role === 'user' \|\| role === 'assistant'\) wrap\.append\(turnActions/);
+  // Quiet until the turn is under the pointer, and reachable without one.
+  const rule = panelCss.match(/\.turn-actions \{[^}]*\}/s)?.[0] ?? '';
+  assert.match(rule, /visibility: hidden/);
+  assert.match(panelCss, /\.turn-actions:focus-within \{ visibility: visible; \}|:focus-within \{ visibility: visible/);
+  // `visibility`, not `display`: the row keeps its height, so the transcript
+  // does not jump under the pointer as you move down it.
+  assert.ok(!/\.turn-actions \{[^}]*display: none/s.test(panelCss));
+});
+
+test('Branch appears only once the message has a place in the history', () => {
+  // A reply still being written is not part of the conversation yet, and there
+  // is nothing to cut at.
+  assert.match(panelJs, /function markTurn\(wrap, index\)/);
+  assert.match(panelJs, /wrap\.dataset\.msg = String\(index\);/);
+  assert.match(panelCss, /\.turn-actions \.turn-act:last-child \{ display: none; \}/);
+  assert.match(panelCss, /\.turn-actions\.has-branch \.turn-act:last-child \{ display: inline; \}/);
+  // Marked when the reply lands, not when its bubble is created.
+  const done = panelJs.slice(panelJs.indexOf("case 'done': {"));
+  assert.match(done.slice(0, done.indexOf("case 'error'")), /markTurn\(t\.wrap, messages\.length - 1\)/);
+});
+
+test('a branch carries the history up to that message, and the memory with it', () => {
+  const fn = panelJs.slice(panelJs.indexOf('async function branchFrom'));
+  const body = fn.slice(0, fn.indexOf('\n}\n'));
+  // Up to *and including* the message you pressed it on.
+  assert.match(body, /messages\.slice\(0, index \+ 1\)/);
+  // A compacted session keeps what the summary knew, or the branch starts out
+  // having forgotten the first half of its own history.
+  assert.match(body, /shortMemory: conversationSummary/);
+  // And the original is untouched — no write to `messages` anywhere in here.
+  assert.ok(!/messages\.length = 0|messages\.push|messages\.splice/.test(body), 'branching must not edit the source');
+});
+
+test('a quote keeps the whole message', () => {
+  // Redundant as context — the model already has the message — so the quote is
+  // for saying which part you mean, and an ellipsis through the middle of that
+  // defeats it. A quote longer than you wanted can be deleted; one cut before
+  // you saw it has to be found again up the transcript.
+  const fn = panelJs.slice(panelJs.indexOf('function quoteInComposer'));
+  const body = fn.slice(0, fn.indexOf('\n}\n'));
+  assert.ok(body.includes('.split('), 'every line of the message is quoted');
+  assert.ok(body.includes('`> ${line}`'), 'each one gets a quote marker');
+  assert.ok(!/slice\(0,/.test(body), 'nothing is truncated');
+  // The caret lands below the quote, not against it.
+  assert.match(body, /input\.setSelectionRange\(head\.length, head\.length\)/);
 });

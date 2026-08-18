@@ -11,7 +11,7 @@ let port = null;
 
 /* ---------- rendering ---------- */
 
-function turn(role, text = '', modelName = '') {
+function turn(role, text = '', modelName = '', index = null) {
   el('empty')?.remove();
   const wrap = document.createElement('div');
   wrap.className = `turn ${role}`;
@@ -50,6 +50,11 @@ function turn(role, text = '', modelName = '') {
   bubble.textContent = text;
 
   wrap.append(who, bubble);
+  // Errors and notes are the panel talking, not the conversation: there is
+  // nothing to quote, nothing to branch from, and a Copy on "Compacted 6
+  // messages" is a control that exists because it was easy rather than useful.
+  if (role === 'user' || role === 'assistant') wrap.append(turnActions(wrap, bubble));
+  if (index !== null) markTurn(wrap, index);
   log.append(wrap);
   scroll();
   // A prompt of yours is a new dot; anything else can still shift the ones
@@ -230,6 +235,135 @@ function toolOutputEl(card) {
     card.append(pre);
   }
   return pre;
+}
+
+/**
+ * What you can do with a message that has already been said.
+ *
+ * Quiet until the turn is under the pointer, for the reason the attachment
+ * bar's remove control is: a transcript of forty messages with three visible
+ * buttons on each is a control panel with some prose in it.
+ *
+ * Branch appears only once the message has an index, which is the honest
+ * condition — a reply still being written is not yet part of the conversation,
+ * and there is nothing to fork.
+ */
+function turnActions(wrap, bubble) {
+  const row = document.createElement('div');
+  row.className = 'turn-actions';
+
+  const act = (label, title, fn) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'turn-act';
+    button.textContent = label;
+    // A label, not a balloon: these sit inside a scroller, and a bubble on the
+    // first or last turn is clipped by it more often than not.
+    button.setAttribute('aria-label', title);
+    button.addEventListener('click', () => fn(button));
+    return button;
+  };
+
+  row.append(
+    act('Reply', 'Quote this message in the composer', () => quoteInComposer(bubble.textContent)),
+    act('Copy', 'Copy this message', async (button) => {
+      try {
+        await navigator.clipboard.writeText(bubble.textContent);
+        flash(button, 'Copied');
+      } catch {
+        // Clipboard permission can be refused, and a button that silently does
+        // nothing is worse than one that admits it.
+        flash(button, 'Blocked');
+      }
+    }),
+    act('Branch', 'Start a new conversation ending at this message', (button) => {
+      const at = Number(wrap.dataset.msg);
+      if (Number.isNaN(at)) return;
+      button.disabled = true;
+      branchFrom(at).finally(() => { button.disabled = false; });
+    }),
+  );
+  return row;
+}
+
+/** Tie a drawn turn to its place in `messages`, which is what Branch cuts at. */
+function markTurn(wrap, index) {
+  wrap.dataset.msg = String(index);
+  wrap.querySelector('.turn-actions')?.classList.add('has-branch');
+}
+
+/** Say something on a button for a moment, then give it its name back. */
+function flash(button, text) {
+  const was = button.textContent;
+  button.textContent = text;
+  setTimeout(() => { button.textContent = was; }, 1_200);
+}
+
+/**
+ * Put a message in the composer as a quote, with the caret below it.
+ *
+ * The whole message, not a truncated one. It is redundant as *context* — the
+ * model already has this message in the transcript — so what the quote is for
+ * is saying which part you mean, and a silent ellipsis through the middle of
+ * that defeats the point. A quote that turns out to be longer than you wanted
+ * is a cost you can see and delete; one that was cut before you saw it is text
+ * you have to go back up the transcript to recover.
+ */
+function quoteInComposer(text) {
+  const input = el('input');
+  if (!input) return;
+  const quoted = text.split('\n').map((line) => `> ${line}`).join('\n');
+  // A blank line between the quote and the caret, for the same reason
+  // attaching a tab leaves one: what you are about to write is not part of the
+  // thing you are quoting.
+  const head = `${quoted}\n\n`;
+  input.value = head + input.value;
+  input.dispatchEvent(new Event('input'));
+  input.focus();
+  input.setSelectionRange(head.length, head.length);
+}
+
+/**
+ * Fork the conversation at a message.
+ *
+ * The new one carries the transcript up to and including that message, and the
+ * short-term memory with it — a session that was compacted keeps what the
+ * summary knew, or the branch would start out having forgotten the first half
+ * of its own history ([D114](../../SUMMARIZE.md#d114)).
+ *
+ * The original is left exactly as it was. That is the whole point: branching is
+ * for trying a second answer to a question you have already asked, without
+ * losing the first.
+ */
+async function branchFrom(index) {
+  const upto = messages.slice(0, index + 1);
+  if (upto.length === 0) return;
+
+  const created = await send(MSG.SESSION_NEW, {});
+  if (!created.ok) {
+    showError(el('notice'), `Could not branch: ${explainReply(created)}`, { toggleHidden: true });
+    return;
+  }
+
+  const from = session?.title?.trim();
+  const patch = await send(MSG.SESSION_PATCH, {
+    id: created.data.id,
+    messages: upto,
+    ...(conversationSummary ? { shortMemory: conversationSummary } : {}),
+    // Named after where it came from, so the picker does not fill with
+    // conversations that all open with the same first line. Left unset when the
+    // source has no name of its own — the agent titles it from the transcript,
+    // which beats "(branch)" attached to nothing.
+    ...(from ? { title: `${from.slice(0, 40)} — branch` } : {}),
+  });
+  if (!patch.ok) {
+    showError(el('notice'), `Could not branch: ${explainReply(patch)}`, { toggleHidden: true });
+    return;
+  }
+
+  await loadSessions({ prefer: created.data.id });
+  setChatSection('conversation');
+  el('input')?.focus();
 }
 
 function setToolStatus(card, text, kind = '') {
@@ -617,7 +751,7 @@ function setBusy(busy) {
 
 function ask(text) {
   messages.push({ role: 'user', content: text });
-  turn('user', text);
+  turn('user', text, '', messages.length - 1);
   syncChatBar();
 
   const { wrap, bubble, model: modelLabel } = turn('assistant');
@@ -762,7 +896,12 @@ function ask(text) {
         const t = target();
         // `model` rides with the message so the label survives a reload, a
         // session switch, and the panel being closed and reopened.
-        if (answer) messages.push({ role: 'assistant', content: answer, model: turnModel ?? undefined });
+        if (answer) {
+          messages.push({ role: 'assistant', content: answer, model: turnModel ?? undefined });
+          // Now, not at creation: the reply had no place in `messages` while it
+          // was still being written, and Branch needs somewhere to cut.
+          markTurn(t.wrap, messages.length - 1);
+        }
         else if (cards.size === 0) t.bubble.textContent = '(no content returned)';
         else t.wrap.remove();
         // After the chain, not inside it: the history has just changed, so
@@ -1821,9 +1960,9 @@ function renderTranscript() {
     renderPromptRail();
     return;
   }
-  for (const m of messages) {
-    turn(m.role === 'user' ? 'user' : 'assistant', m.content, m.model ?? '');
-  }
+  messages.forEach((m, i) => {
+    turn(m.role === 'user' ? 'user' : 'assistant', m.content, m.model ?? '', i);
+  });
   // At the end, where the conversation is. `scroll()` follows along only while
   // the view is near the bottom, so on a transcript longer than about a screen
   // it stops following partway down and a reopened session used to land in the
