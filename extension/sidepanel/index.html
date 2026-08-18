@@ -579,14 +579,31 @@
           />
           <select id="chatSession" aria-label="Switch conversation"></select>
         </div>
-        <button type="button" class="secondary" id="sessionNew" title="Start a new conversation">New</button>
-        <button type="button" class="secondary danger" id="sessionDelete" title="Delete this conversation">Delete</button>
+        <!--
+          One pair, not two buttons: they act on the same thing and are read as
+          a set, so they sit flush and share a width. Equal widths also stop the
+          row reflowing when the longer label is the one that changes.
+        -->
+        <div class="btn-pair">
+          <button type="button" class="secondary" id="sessionNew" title="Start a new conversation">New</button>
+          <button type="button" class="secondary danger" id="sessionDelete" title="Delete this conversation">Delete</button>
+        </div>
       </div>
 
+      <!--
+        Built like the session row above it, because it is the same shape of
+        decision: a box that says what is chosen, then the pair of buttons that
+        act on it. Two rows a few pixels apart that solve the same problem
+        differently read as an oversight, which is what they were.
+      -->
       <div class="chat-model">
-        <select id="chatModel" aria-label="Which model answers"></select>
-        <button type="button" class="secondary" id="chatModelApply" disabled>Apply</button>
-        <button type="button" class="secondary" id="chatModelCancel" disabled>Cancel</button>
+        <div class="model-pick">
+          <select id="chatModel" aria-label="Which model answers"></select>
+        </div>
+        <div class="btn-pair">
+          <button type="button" class="secondary" id="chatModelApply" disabled>Apply</button>
+          <button type="button" class="secondary" id="chatModelCancel" disabled>Cancel</button>
+        </div>
       </div>
 
       <!--
@@ -617,12 +634,24 @@
         on the conversation travels with them.
       -->
       <div class="chat-conversation" id="chatConversationPanel">
-        <main id="log" class="log" aria-live="polite">
-          <div class="placeholder" id="empty">
-            <strong>Ready for a task.</strong>
-            <span>Attach the active page when context matters, then send a focused request.</span>
-          </div>
-        </main>
+        <!--
+          The transcript, and a rail of what you asked.
+
+          One dot per prompt of yours, in order, down the right edge — where the
+          scrollbar was. A scrollbar answers "how far through am I", which is
+          the less useful question in a conversation: the thing you scroll back
+          for is a question you asked, and the dots are those questions. Hover
+          one to read it, click it to go there.
+        -->
+        <div class="log-wrap">
+          <main id="log" class="log" aria-live="polite">
+            <div class="placeholder" id="empty">
+              <strong>Ready for a task.</strong>
+              <span>Attach the active page when context matters, then send a focused request.</span>
+            </div>
+          </main>
+          <nav class="prompt-rail" id="promptRail" aria-label="Your prompts in this conversation" hidden></nav>
+        </div>
 
         <div class="notice" id="notice" hidden></div>
 

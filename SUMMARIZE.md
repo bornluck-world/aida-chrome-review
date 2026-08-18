@@ -3445,3 +3445,117 @@ directly — where you can also see what you are deleting first.
 
 `clearAttachments` stays. Different button, different job: it drops the tabs
 attached to the *draft*, and nothing else does that.
+
+---
+
+## D107
+### The transcript's scrollbar becomes a rail of the questions you asked
+
+**Chosen:** the Chat transcript hides its scrollbar and grows a column of dots
+down the right edge — one per prompt of yours, hover to read it, click to go
+there.
+
+A scrollbar answers *how far down am I*, which is the less useful question in a
+conversation. Nobody scrolls a chat to reach 60%; they scroll it to reach **a
+thing they asked**, and the dots are those things. The rail reads the DOM rather
+than `messages`, because the two disagree on purpose — `messages` is what gets
+sent, and the log also holds notes, tool cards and errors — and marking screen
+positions makes the elements on screen the honest source.
+
+**The rail must never scroll, and that took two attempts.** It is
+`position: absolute`, so it is the containing block for the balloon each dot
+draws as `::after` — any overflow here clips the tooltip to an 18px column, and
+one non-visible axis promotes the other, so `overflow-y` alone would clip it
+sideways too. The dots are fitted instead: `layoutRail` tries `[6,6]`, `[6,3]`,
+`[4,3]`, `[4,2]` and stops at the first that fits.
+
+Letting them overflow when even the tightest step fails was the second mistake.
+Measured at forty prompts: 238px of dots in a 213px rail, the last four clipped
+away against the conversation's edge. **A rail that quietly omits prompts is
+worse than one you have to scroll**, so at that point it scrolls — and because
+that is also the point where the dots swap their balloon for a native `title`,
+which the browser draws outside the page, nothing readable is clipped by the
+scroll. The two decisions are one decision.
+
+Balloons are capped at 90 characters. A tooltip that covers the transcript you
+are searching is working against itself, and the whole text is two pixels away
+in the transcript.
+
+---
+
+## D108
+### Overview shows the body that goes out, not its system half
+
+**Chosen:** the Overview pane composes `system` + the transcript + the unsent
+draft, and reports the size of all three.
+
+It used to show the system prompt alone — the part the panel cannot work out
+for itself ([D76](#d76)), and so the part worth asking the agent for. But that
+is not what gets sent. A request is the system text *and* the conversation
+behind it *and* the message still being typed, and the two that were missing are
+the two that grow without bound. Reading "1,900 chars" while sending twelve
+thousand is a preview that misleads about the one number it reports.
+
+The system block is still the agent's answer and is still cached between
+renders; the parts the agent has never seen — it holds no conversation state,
+and it has never seen the draft — are added here, labelled and verbatim.
+
+**Not followed keystroke by keystroke, because it cannot be.** Overview and
+Conversation are the same slot, so the composer is hidden whenever this is
+showing: the draft is read when the pane opens, which is the only moment there
+is. The one thing that *can* move underneath it is a reply landing mid-stream,
+so it redraws at every turn boundary too.
+
+---
+
+## D109
+### Two rows, one shape: the model row is built like the session row
+
+**Chosen:** `.model-pick` is the same bordered box as `.session-pick`, and both
+their button pairs are one joined control.
+
+Two rows a few pixels apart that solved the same problem differently read as an
+oversight, which is what they were. Both are now: a box that says what is
+chosen, then the pair of buttons that act on it.
+
+The pair is a **grid**, not a flex row. `grid-auto-columns: 1fr` sizes both
+columns to the wider of the two; flex left each at its content width, which is
+how Delete came out four pixels past New and the pair read as one button with a
+growth. `min-width: 8ch` is the floor they share, measured from the button's own
+font so it tracks a font change rather than freezing today's pixel count.
+
+The conversation itself is now boxed, unlike the five panels beside it. Those
+are settings — text you edit and leave — and a border around a form is
+decoration. This one holds a transcript that scrolls under a composer that does
+not, and without an edge the two read as one column that happens to stop moving
+near the bottom.
+
+---
+
+## D110
+### Two bugs the session picker was hiding
+
+**Chosen:** the picker expands on `keydown` rather than `focus`, and
+`loadSessions` decides its target before comparing it.
+
+**The name would not come back.** Chrome's native popup takes focus while it is
+open and hands it back to the `select` when it closes, so a *second* `focus`
+event arrived after `change` and re-expanded the row: the conversation you had
+just picked would not show its own name until you clicked somewhere else to
+dismiss it. Keyed to the keys that actually open the list — everything but Tab
+and Escape — nothing fires on the way back out.
+
+**And a fresh profile opened no conversation at all.** `wanted` is undefined
+when nothing has been stored, and the guard compared it against `session?.id`,
+which is *also* undefined at that point. `undefined !== undefined` is false, so
+the one case that most needed a conversation opened was the one case that opened
+none — the picker listed every session, the name box sat empty and disabled, and
+the tab looked broken. Found while restoring the panel to the real agent after
+verifying everything else, which is the argument for putting the environment
+back by hand rather than assuming it.
+
+While here: attaching tabs leaves a blank line under the references and puts the
+caret in it. The old line ended in `.trim()`, which ate the separator whenever
+the box was empty, so the caret landed hard against the last URL and the first
+thing typed became part of the reference.
+

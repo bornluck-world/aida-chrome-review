@@ -26,6 +26,7 @@ function turn(role, text = '') {
     wrap.append(line);
     log.append(wrap);
     scroll();
+    renderPromptRail();
     return { wrap, bubble: line, model: line };
   }
 
@@ -46,6 +47,9 @@ function turn(role, text = '') {
   wrap.append(who, bubble);
   log.append(wrap);
   scroll();
+  // A prompt of yours is a new dot; anything else can still shift the ones
+  // already there, so the rail is redrawn either way.
+  renderPromptRail();
   return { wrap, bubble, model };
 }
 
@@ -210,6 +214,141 @@ function scroll() {
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
   if (nearBottom) log.scrollTop = log.scrollHeight;
 }
+
+/* ---------- the prompt rail ---------- */
+
+/**
+ * How much of a prompt the hover balloon shows.
+ *
+ * The balloon is a tooltip, not a reader: it floats over the transcript, so a
+ * long one hides the very thing you are scrolling through to find. Enough to
+ * recognise a question you wrote, and then an ellipsis — the whole text is two
+ * pixels away in the transcript itself, which is where reading it belongs.
+ */
+const PROMPT_TIP_MAX = 90;
+
+/**
+ * Dot geometry, in the order the rail will try it.
+ *
+ * `[size, gap]`, loosest first. A rail that scrolled would clip the balloons it
+ * exists to show — see `.prompt-rail` — so a long conversation is absorbed by
+ * tightening rather than by adding a scrollbar.
+ */
+const RAIL_STEPS = [[6, 6], [6, 3], [4, 3], [4, 2]];
+/** Room kept at each end so a balloon centred on the first dot is not cut off. */
+const RAIL_PAD = 22;
+
+/** One line, capped. Newlines become spaces: a balloon is a single run of text. */
+function promptTip(text) {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (!flat) return '(empty prompt)';
+  return flat.length > PROMPT_TIP_MAX ? `${flat.slice(0, PROMPT_TIP_MAX - 1)}…` : flat;
+}
+
+/**
+ * Redraw the dots beside the transcript — one per prompt of yours.
+ *
+ * Read from the DOM rather than from `messages`, because the two disagree on
+ * purpose: `messages` is what gets sent, and the log also holds notes, tool
+ * cards and errors. The rail marks positions *on screen*, so the elements on
+ * screen are the honest source. It also means a compaction that rewrites the
+ * log leaves nothing to keep in sync.
+ */
+function renderPromptRail() {
+  const rail = el('promptRail');
+  if (!rail) return;
+  const asks = [...log.querySelectorAll('.turn.user')];
+  rail.replaceChildren();
+  // One dot is not a rail — it points at the only thing there is.
+  rail.hidden = asks.length < 2;
+  if (rail.hidden) return;
+
+  const roomy = layoutRail(rail, asks.length);
+  asks.forEach((node, i) => {
+    const dot = document.createElement('button');
+    dot.type = 'button';
+    dot.className = 'prompt-dot';
+    const tip = promptTip(node.querySelector('.bubble')?.textContent ?? '');
+    if (roomy) {
+      // balloon.css draws from `aria-label`, so the tooltip and the accessible
+      // name are the same string — a dot whose only label was "prompt 3" would
+      // be useless to a screen reader for exactly the reason it is useless to
+      // everyone else.
+      dot.setAttribute('aria-label', tip);
+      dot.setAttribute('data-balloon-pos', 'left');
+      dot.setAttribute('data-balloon-length', 'large');
+    } else {
+      // Too many prompts for the dots to fit without the rail scrolling, and a
+      // scrolling rail clips its own balloons. The browser's own tooltip is
+      // drawn outside the page and cannot be clipped by anything — plainer,
+      // slower to appear, and always readable.
+      dot.title = tip;
+      dot.setAttribute('aria-label', tip);
+    }
+    dot.addEventListener('click', () => {
+      node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      markCurrentPrompt(i);
+    });
+    rail.append(dot);
+  });
+  markCurrentPrompt();
+}
+
+/**
+ * Fit the dots into the rail's height, and say whether they went in.
+ *
+ * Returns false only when the loosest and the tightest arrangement both
+ * overflow — a hundred-prompt conversation in a 345px panel — which is the
+ * caller's signal to fall back from the balloon to a native tooltip.
+ */
+function layoutRail(rail, count) {
+  // Zero while the Chat tab is on another section: the rail is laid out again
+  // on the next turn, and guessing "does not fit" here would drop every
+  // balloon in a conversation that has plenty of room.
+  const height = rail.clientHeight || log.clientHeight;
+  if (!height) return true;
+  const room = height - RAIL_PAD * 2;
+
+  for (const [size, gap] of RAIL_STEPS) {
+    if (count * size + (count - 1) * gap <= room) {
+      rail.style.gap = `${gap}px`;
+      rail.classList.toggle('is-dense', size < 6);
+      rail.classList.remove('is-crowded');
+      return true;
+    }
+  }
+  // Out of room. The rail scrolls rather than letting the last few dots be
+  // clipped against the edge of the conversation — and `is-crowded` is also
+  // what tells the CSS that scrolling is now safe, because the caller is about
+  // to swap the balloons for native tooltips.
+  const [, gap] = RAIL_STEPS.at(-1);
+  rail.style.gap = `${gap}px`;
+  rail.classList.add('is-dense', 'is-crowded');
+  return false;
+}
+
+/** Fill in the dot for whichever prompt the view is sitting on. */
+function markCurrentPrompt(forced = null) {
+  const rail = el('promptRail');
+  if (!rail || rail.hidden) return;
+  const asks = [...log.querySelectorAll('.turn.user')];
+  let current = forced;
+  if (current === null) {
+    // The last prompt whose top has passed the top of the viewport — i.e. the
+    // question whose answer you are reading. Before the first one, nothing.
+    current = -1;
+    const top = log.scrollTop + 12;
+    asks.forEach((node, i) => {
+      if (node.offsetTop <= top) current = i;
+    });
+    if (current === -1 && asks.length) current = 0;
+  }
+  [...rail.children].forEach((dot, i) => dot.classList.toggle('is-current', i === current));
+}
+
+// Cheap enough to run on raw scroll events: it reads `offsetTop` on a handful
+// of nodes and toggles one class.
+log.addEventListener('scroll', () => markCurrentPrompt(), { passive: true });
 
 /* ---------- errors you can get rid of ---------- */
 
@@ -866,9 +1005,24 @@ el('confirmTabSelection')?.addEventListener('click', async () => {
   attachedTabsContext = pages;
   updateAttachmentUI();
 
-  input.value = [pages.map(tabReference).join('\n\n'), '', input.value].join('\n').trim();
+  /*
+   * The references, then a blank line, then the caret — and whatever was
+   * already typed below that.
+   *
+   * The old line ended in `.trim()`, which ate the separator whenever the box
+   * was empty: the caret landed hard against the last URL, so the first thing
+   * typed became part of the reference. Attaching a tab is not the message; it
+   * is context for a message not yet written, so the box has to end where the
+   * writing starts.
+   */
+  const refs = pages.map(tabReference).join('\n\n');
+  const rest = input.value.replace(/^[\s]+/, '');
+  input.value = `${refs}\n\n${rest}`;
   input.dispatchEvent(new Event('input'));
   input.focus();
+  // Between the blank line and anything that was already in the box.
+  const caret = refs.length + 2;
+  input.setSelectionRange(caret, caret);
 });
 
 // Provider picker
@@ -1097,6 +1251,9 @@ function syncChatBar() {
   // transcript that is no longer on screen, so the picker follows the same
   // rule the two buttons do.
   renderSessionPicker();
+  // Called at every turn boundary, which is exactly when the history Overview
+  // shows has grown by a message.
+  if (overviewOpen()) renderSentBody();
 }
 
 el('chatCompact')?.addEventListener('click', compactChat);
@@ -1137,7 +1294,18 @@ async function loadSessions({ prefer = null } = {}) {
   if (!wanted && sessionList.length === 0) return void (await newSession({ silent: true }));
 
   renderSessionPicker();
-  if (wanted !== session?.id) await openSession(wanted ?? sessionList[0].id);
+  /*
+   * `wanted` is undefined when nothing has been stored yet — a fresh profile,
+   * or storage that has been cleared — and the old test compared it against
+   * `session?.id`, which is *also* undefined at that point. `undefined !==
+   * undefined` is false, so the one case that most needs a conversation opened
+   * was the one case that opened none: the picker listed every session, the
+   * name box sat empty and disabled, and the tab looked broken.
+   *
+   * Decide the target first, then compare that.
+   */
+  const target = wanted ?? sessionList[0].id;
+  if (target !== session?.id) await openSession(target);
 }
 
 function renderSessionPicker() {
@@ -1247,7 +1415,12 @@ async function openSession(id) {
 function renderTranscript() {
   const host = el('log');
   host.innerHTML = '';
-  if (messages.length === 0) return;
+  if (messages.length === 0) {
+    // An emptied log has no prompts, and `turn()` — which is what normally
+    // redraws the rail — is never called on this path.
+    renderPromptRail();
+    return;
+  }
   for (const m of messages) turn(m.role === 'user' ? 'user' : 'assistant', m.content);
 }
 
@@ -1307,9 +1480,21 @@ function saveTranscript() {
 }
 
 el('chatSession')?.addEventListener('mousedown', () => setPickerOpen(true));
-// Keyboard opens it too (Alt+Down, or typing a letter), and there is no
-// mousedown then — so focus expands it as well. Blur puts it back either way.
-el('chatSession')?.addEventListener('focus', () => setPickerOpen(true));
+/*
+ * Keyboard opens it too — Alt+Down, an arrow, or typing a letter — and there is
+ * no mousedown then.
+ *
+ * This was a `focus` listener, which was wrong in a way only visible after
+ * choosing something. Chrome's native popup takes focus while it is open and
+ * hands it back to the `select` when it closes, so a *second* `focus` arrived
+ * after `change` and re-expanded the row: the session you had just picked
+ * would not show its name until you clicked somewhere else to dismiss it.
+ * Keyed to the keys that actually open the list, nothing fires on the way out.
+ */
+el('chatSession')?.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' || event.key === 'Tab') return;
+  setPickerOpen(true);
+});
 el('chatSession')?.addEventListener('blur', () => setPickerOpen(false));
 el('chatSession')?.addEventListener('change', (event) => {
   setPickerOpen(false);
@@ -1780,11 +1965,23 @@ function renderInstructions() {
  */
 let previewTimer = null;
 
+/**
+ * The agent's half of the answer, kept between renders.
+ *
+ * The system block costs a round trip and changes only when the instruction,
+ * the skills, the memory or the model change. The conversation and the draft
+ * change on every keystroke and are already here. Caching the first lets the
+ * second redraw at typing speed without asking the agent to recompose a
+ * prompt that has not moved.
+ */
+let lastPreview = null;
+
 async function refreshSentBody() {
   const pre = el('sentText');
   if (!pre) return;
   const provider = selectedProvider ?? defaultProvider;
   if (!provider) {
+    lastPreview = null;
     pre.textContent = 'No provider selected.';
     return;
   }
@@ -1797,15 +1994,60 @@ async function refreshSentBody() {
     sessionId: session?.id,
   });
   if (!res.ok) {
+    lastPreview = null;
     showError(pre, `Could not read what would be sent: ${explainReply(res)}`);
     el('sentSize').textContent = '';
     el('sentTools').hidden = true;
     return;
   }
 
-  const { system, tools, skills } = res.data;
-  pre.textContent = system || '(nothing — no instruction and no skills)';
-  el('sentSize').textContent = `${system.length.toLocaleString()} chars`;
+  lastPreview = res.data;
+  renderSentBody();
+}
+
+/**
+ * Everything that leaves the panel on the next turn — the live body, not just
+ * its system half.
+ *
+ * Overview used to show the system prompt alone, which was the part the panel
+ * could not work out for itself and so the part worth displaying. But that is
+ * not what gets sent: a request is the system text *and* the conversation
+ * behind it *and* the message still being typed, and the ones missing were the
+ * two that grow without bound. Reading "1,900 chars" while sending twelve
+ * thousand is a preview that misleads about the one number it reports.
+ *
+ * Composed here rather than in the agent because the agent does not have them:
+ * it holds no conversation state, and it has never seen the draft. Each part
+ * is labelled and reproduced verbatim, so this stays a view of what goes out
+ * rather than a second version of it.
+ */
+function renderSentBody() {
+  const pre = el('sentText');
+  if (!pre || !lastPreview) return;
+  const { system, tools, skills } = lastPreview;
+
+  const blocks = [];
+  if (system) blocks.push(['system', system]);
+  for (const m of messages) blocks.push([m.role === 'user' ? 'you' : 'aida', m.content]);
+  const draft = input?.value.trim();
+  /*
+   * Marked as unsent: it is in the box, not in the history, and the difference
+   * is the whole reason to look at this pane before pressing Send.
+   *
+   * Read here rather than followed keystroke by keystroke, because the two
+   * cannot be on screen together — Overview and Conversation are the same slot,
+   * so the composer is hidden whenever this is showing. It is read at the
+   * moment the pane opens, which is the only moment there is.
+   */
+  if (draft) blocks.push(['you · unsent', draft]);
+
+  const body = blocks.map(([label, text]) => `── ${label} ──\n${text}`).join('\n\n');
+  pre.textContent = body || '(nothing — no instruction, no skills, nothing said)';
+  // The size of the request, which is what a context limit is spent on — not
+  // the size of the system block, which is a fraction of it once a
+  // conversation is under way.
+  const chars = blocks.reduce((n, [, text]) => n + text.length, 0);
+  el('sentSize').textContent = `${chars.toLocaleString()} chars`;
 
   const line = [];
   if (skills?.length) line.push(`skills: ${skills.join(', ')}`);

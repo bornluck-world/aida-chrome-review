@@ -103,11 +103,21 @@ body.panel {
 .log {
   flex: 1;
   overflow-y: auto;
-  padding: 16px 14px;
+  /* Right side is the rail's gutter: 10px of text margin plus the 14px the
+     dots occupy, so a bubble never runs underneath one. */
+  padding: 13px 24px 13px 11px;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
+/*
+  No scrollbar. The rail beside it says the same thing better — see
+  `.prompt-rail` — and two vertical position indicators 14px apart is one too
+  many. Scrolling itself is untouched: wheel, keyboard and `scrollIntoView` all
+  still work, only the drawn bar is gone.
+*/
+.log { scrollbar-width: none; }
+.log::-webkit-scrollbar { width: 0; height: 0; }
 .chat-panel,
 .flow-panel,
 .models-panel,
@@ -230,7 +240,46 @@ body.panel {
   text-indent: 0;
   padding: 0 6px;
 }
-.chat-session button { flex: 0 0 auto; font-size: 10.5px; padding: 4px 9px; }
+/*
+  Two buttons that act on one thing, drawn as one control.
+
+  Flush, with the shared edge collapsed by a -1px margin so it is a single line
+  rather than two borders touching. `min-width: 8ch` gives them the same width
+  whatever their labels say: New and Delete differ by three characters, and at
+  intrinsic width the row's geometry would depend on wording — so would Apply
+  and Cancel, one row down, which would then not line up with these.
+
+  8ch is measured from the button's own font, so it tracks a font change
+  instead of freezing today's pixel count.
+*/
+/*
+  A grid rather than a flex row, because equal is the point: `grid-auto-columns:
+  1fr` sizes both columns to the wider of the two, where flex leaves each at its
+  own content width — which is how Delete came out four pixels past New and the
+  pair read as one button with a growth. `min-width: 8ch` on the buttons is the
+  floor the two share.
+*/
+.btn-pair {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  flex: 0 0 auto;
+  gap: 0;
+}
+.btn-pair button {
+  min-width: 8ch;
+  border-radius: 0;
+  font-size: 10.5px;
+  padding: 4px 6px;
+  text-align: center;
+}
+.btn-pair button:first-child { border-radius: 3px 0 0 3px; }
+.btn-pair button:last-child { border-radius: 0 3px 3px 0; margin-left: -1px; }
+/* The hovered one draws the shared edge, or the neighbour's border sits on top
+   of the highlight. */
+.btn-pair button:hover:not(:disabled),
+.btn-pair button:focus-visible:not(:disabled) { position: relative; z-index: 1; }
+
 .chat-session button:disabled { opacity: 0.4; cursor: default; }
 .chat-session button.danger { color: var(--muted); }
 .chat-session button.danger:hover:not(:disabled),
@@ -245,17 +294,42 @@ body.panel {
   flex: none;
   padding: 8px 14px 0;
 }
+/*
+  The same box as `.session-pick`: one border, one radius, `var(--field)` behind
+  it and `var(--fg)` on it, and the border turns accent on focus. A `select`
+  hands its own background to the option popup, so the solid fill is what keeps
+  the open list from taking whatever is behind the panel.
+
+  The wrapper exists so the border belongs to the group rather than to the
+  `select`, which is what lets this row match the one above it — where the
+  border has to span an input and an arrow that are two elements.
+*/
+.model-pick {
+  display: flex;
+  align-items: stretch;
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--field);
+  overflow: hidden;
+}
+.model-pick:focus-within { border-color: var(--accent); }
 .chat-model select {
   flex: 1;
   min-width: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--field);
+  color: var(--fg);
+  /* Mono stays: this is an identifier, where the session's title is a name
+     somebody wrote. Same box, different contents. */
   font-family: var(--mono);
   font-size: 10.5px;
+  padding: 3px 6px;
+  cursor: pointer;
 }
-.chat-model button {
-  flex: 0 0 auto;
-  font-size: 10.5px;
-  padding: 4px 9px;
-}
+.chat-model select:focus { outline: none; }
 /* A disabled Apply is the resting state, so it must not read as broken —
    only as "nothing to apply yet". */
 .chat-model button:disabled { opacity: 0.4; cursor: default; }
@@ -295,15 +369,130 @@ body.panel {
   color: var(--fg);
 }
 
-/* Conversation is the transcript and everything that acts on it, as one
-   column so the composer stays pinned to the bottom. */
+/*
+  Conversation is the transcript and everything that acts on it, as one column
+  so the composer stays pinned to the bottom.
+
+  Boxed, unlike the five panels beside it. Those are settings — text you edit
+  and leave — and a border around a form is decoration. This one holds a
+  transcript that scrolls under a composer that does not, and without an edge
+  the two read as one long column that happens to stop moving near the bottom.
+  The border says where the conversation ends and the panel resumes.
+
+  `overflow: hidden` so the composer's corners are cut by the radius rather
+  than squaring it off from the inside.
+*/
 .chat-conversation {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  margin: 8px 14px 14px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  overflow: hidden;
 }
 .chat-conversation[hidden] { display: none; }
+
+/* The scroller and the rail share a stacking context: the rail is positioned
+   against this, not against the scrolling content, so it stays put while the
+   transcript moves underneath it. */
+.log-wrap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/*
+  One dot per prompt of yours, down the right edge, in the order you asked
+  them.
+
+  This replaces the scrollbar rather than sitting beside it. A scrollbar
+  answers "how far down am I" — but nobody scrolls a conversation to reach 60%,
+  they scroll it to reach *the thing they asked*, and the dots are those
+  things. Hover reads one back; click goes to it.
+
+  Centred vertically rather than spread across the height: the dots are a list
+  in conversation order, not a map of where the text physically sits, and
+  stretching them to scale would make a one-line question and a pasted essay
+  claim the same distance while pretending otherwise.
+*/
+.prompt-rail {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  /*
+    Never scrolls, and that is a constraint rather than an oversight.
+
+    The rail is `position: absolute`, which makes it the containing block for
+    the balloon each dot draws as `::after` — so any overflow here clips the
+    tooltip to an 18px column, and `overflow-y` alone would promote `overflow-x`
+    to `auto` and clip it sideways too. The dots are made to fit instead:
+    `layoutRail` tightens the gap and then the dots, and only when even that
+    fails does the rail hand the text to a native `title`, which no ancestor can
+    clip. Same trade the models list settled on for the same reason.
+  */
+  overflow: visible;
+  /* Room at the ends for a balloon centred on the first or last dot. */
+  padding: 22px 0;
+  /* Only the dots take the pointer — the gutter between them must not eat
+     clicks meant for the text behind it. */
+  pointer-events: none;
+}
+.prompt-rail[hidden] { display: none; }
+/*
+  The one state where the rail may scroll: too many prompts to fit even at the
+  tightest spacing. Scrolling clips an absolutely-positioned balloon — but this
+  is exactly the state where the dots have already given up the balloon for a
+  native `title`, which the browser draws outside the page and no overflow can
+  touch. The two decisions are the same decision, made in `layoutRail`.
+
+  The alternative was letting the dots overflow, which clipped the last four
+  prompts against the conversation's edge — a rail that quietly omits prompts is
+  worse than one you have to scroll.
+*/
+.prompt-rail.is-crowded {
+  overflow-y: auto;
+  scrollbar-width: none;
+  justify-content: flex-start;
+}
+.prompt-rail.is-crowded::-webkit-scrollbar { width: 0; }
+
+.prompt-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--line);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 120ms, transform 120ms;
+}
+.prompt-dot:hover,
+.prompt-dot:focus-visible {
+  background: var(--accent);
+  transform: scale(1.35);
+  outline: none;
+}
+/* The prompt nearest the top of the view — "you are reading this one". Filled
+   rather than coloured, so it does not compete with the hovered dot. */
+.prompt-dot.is-current { background: var(--fg); }
+
+/* A long conversation, where the dots have to give up some size to all fit in
+   one column. Still a target: 4px plus a 3px gap is 7px of travel, and the
+   balloon does the identifying. */
+.prompt-rail.is-dense .prompt-dot { width: 4px; height: 4px; }
 
 /*
   The five panels that are not the transcript. Each scrolls on its own — the
@@ -408,12 +597,14 @@ body.panel {
   line-height: 1.4;
 }
 
+/* Inside the conversation's box, so the gutter is 10px rather than the panel's
+   14 — the border already holds the row off the edge. */
 .chat-bar {
   display: flex;
   align-items: baseline;
   gap: 8px;
   flex: none;
-  padding: 0 14px 4px;
+  padding: 0 10px 4px;
 }
 .chat-bar .chat-context { margin-right: auto; }
 .chat-bar button { flex: 0 0 auto; font-size: 10px; }
@@ -551,7 +742,7 @@ body.panel {
 
 .chat-context {
   flex: none;
-  padding: 0 14px 6px;
+  padding: 0 10px 6px;
   color: var(--muted);
   font: 9.5px var(--mono);
   letter-spacing: 0.02em;
@@ -562,7 +753,7 @@ body.panel {
 .chat-context.is-tight { color: var(--warn); }
 
 .notice {
-  margin: 0 14px 10px;
+  margin: 0 10px 10px;
   padding: 9px 11px;
   border: 1px solid var(--warn);
   border-radius: 8px;
@@ -603,7 +794,7 @@ body.panel {
 .error-dismiss:focus-visible { opacity: 1; background: color-mix(in srgb, currentColor 14%, transparent); }
 
 .composer {
-  padding: 10px 14px 14px;
+  padding: 9px 10px 10px;
   border-top: 1px solid var(--line);
   flex: none;
 }
@@ -829,7 +1020,7 @@ body.panel {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 14px;
+  padding: 6px 10px;
   border-top: 1px solid var(--line);
   font-size: 11px;
   background: var(--bg);
