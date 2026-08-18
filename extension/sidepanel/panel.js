@@ -11,7 +11,7 @@ let port = null;
 
 /* ---------- rendering ---------- */
 
-function turn(role, text = '') {
+function turn(role, text = '', modelName = '') {
   el('empty')?.remove();
   const wrap = document.createElement('div');
   wrap.className = `turn ${role}`;
@@ -38,6 +38,11 @@ function turn(role, text = '') {
   // arrives without rewriting the label and losing it.
   const model = document.createElement('span');
   model.className = 'who-model';
+  // Filled in live from the `start` event, and from the stored message when a
+  // conversation is reopened — a transcript that forgets which model wrote it
+  // is a transcript you cannot audit, and with five configured that is the
+  // first question you ask of an answer you did not expect.
+  model.textContent = modelName;
   who.append(label, model);
 
   const bubble = document.createElement('div');
@@ -312,11 +317,17 @@ function renderPromptRail() {
     dot.setAttribute('data-balloon-length', 'large');
     dot.addEventListener('click', () => {
       selectedPrompt = node;
-      // Held against the ends-snap until the scroll finishes. Without it the
-      // very first repaint runs while the view is still at the end you clicked
-      // *from*, and the snap takes the selection straight back off you.
+      // Held until the scroll settles. The prompt is not on screen yet at the
+      // moment of the click, and the rule below drops a selection that is out
+      // of sight — so without this the mark would be cleared on the first
+      // repaint of the journey to it.
       pinSelection();
       node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      // The balloon is drawn on `:hover` *and* `:focus`, and clicking a button
+      // focuses it — so it stayed up after the pointer had gone. Reading a
+      // tooltip for a prompt you have already jumped to is noise over the very
+      // text it describes.
+      dot.blur();
       paintPromptRail();
     });
     rail.append(dot);
@@ -365,22 +376,22 @@ function layoutRail(rail, count) {
 }
 
 /**
- * Which prompt the white dot marks: the one you last clicked.
+ * Which prompt the filled dot marks: the one you last clicked, for as long as
+ * it stays on screen.
  *
- * Held as the element rather than an index, because the indices move — a turn
+ * Held as the element rather than an index, because indices move — a turn
  * arrives, a compaction empties the log — and a stale index would quietly point
  * the marker at somebody else's question.
  */
 let selectedPrompt = null;
 
 /**
- * A programmatic scroll must not be mistaken for the reader arriving at an end.
+ * A selection made by clicking has to survive the scroll that follows it.
  *
- * Clicking a dot scrolls smoothly, and the frames in between pass through
- * whatever the view was showing before — including, when you clicked from the
- * top or bottom, an end that would snap the selection away from the dot you
- * just pressed. So the selection is pinned from the click until the scroll
- * settles.
+ * The mark is dropped as soon as its prompt is out of sight — and at the moment
+ * you click a dot for something off screen, it *is* out of sight. The frames
+ * between the click and the arrival would clear it before it was ever drawn, so
+ * the selection is pinned from the click until the scroll settles.
  *
  * `scrollend` is the precise signal, and the timer is the case it does not
  * cover: an element already in view scrolls nowhere, so no `scrollend` ever
@@ -402,7 +413,7 @@ log.addEventListener('scrollend', () => {
 });
 
 /**
- * Colour the dots: dark out of view, light on screen, white for the selected
+ * Colour the dots: dark off screen, light on screen, filled for the selected
  * one.
  *
  * Visibility is *overlap with the scroller's box*, not "starts inside it" — a
@@ -410,11 +421,11 @@ log.addEventListener('scrollend', () => {
  * are looking at, and a dot that went dark while its own text filled the screen
  * would be reporting the opposite of what you can see.
  *
- * At either end of the transcript the selection snaps to that end: the last
- * prompt at the bottom, the first at the top. Both ends are unambiguous — you
- * are not part-way through anything there — and the marker would otherwise sit
- * stranded on a question you had scrolled clean past. In between, it stays
- * where you put it.
+ * **The mark lasts only while you can see what it marks.** Scroll the selected
+ * prompt off screen and there is no filled dot at all, which is the honest
+ * answer: nothing on screen is the thing you picked. It is a marker for where
+ * you are, not a bookmark, and a bookmark left glowing three screens away would
+ * claim to be one.
  */
 function paintPromptRail() {
   const rail = el('promptRail');
@@ -423,24 +434,20 @@ function paintPromptRail() {
   const view = log.getBoundingClientRect();
   const dots = [...rail.children];
 
-  // Two pixels of slack: a scroller at its end can report a fractional
-  // remainder, and exact equality would make the snap fail on those.
-  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight <= 2;
-  const atTop = log.scrollTop <= 2;
-  // A selection that is no longer in the transcript is always replaced; the
-  // ends only claim it when the reader actually took the view there. Bottom
-  // wins a tie, which happens when the whole conversation fits on one screen —
-  // and there the newest prompt is the more useful mark.
-  if (!asks.includes(selectedPrompt)) selectedPrompt = asks.at(-1) ?? null;
-  else if (selectionPinned) { /* the reader just chose; leave it alone */ }
-  else if (atBottom) selectedPrompt = asks.at(-1) ?? null;
-  else if (atTop) selectedPrompt = asks[0] ?? null;
+  const seen = asks.map((node) => {
+    const box = node.getBoundingClientRect();
+    return box.bottom > view.top && box.top < view.bottom;
+  });
+
+  const at = asks.indexOf(selectedPrompt);
+  // Gone from the transcript, or scrolled out of it. Pinned selections are
+  // exempt: they are mid-journey to the very prompt they name.
+  if (at === -1 || (!seen[at] && !selectionPinned)) selectedPrompt = null;
 
   asks.forEach((node, i) => {
     const dot = dots[i];
     if (!dot) return;
-    const box = node.getBoundingClientRect();
-    dot.classList.toggle('is-visible', box.bottom > view.top && box.top < view.bottom);
+    dot.classList.toggle('is-visible', seen[i]);
     dot.classList.toggle('is-selected', node === selectedPrompt);
   });
 }
@@ -686,7 +693,9 @@ function ask(text) {
 
       case 'done': {
         const t = target();
-        if (answer) messages.push({ role: 'assistant', content: answer });
+        // `model` rides with the message so the label survives a reload, a
+        // session switch, and the panel being closed and reopened.
+        if (answer) messages.push({ role: 'assistant', content: answer, model: turnModel ?? undefined });
         else if (cards.size === 0) t.bubble.textContent = '(no content returned)';
         else t.wrap.remove();
         // After the chain, not inside it: the history has just changed, so
@@ -723,7 +732,12 @@ function ask(text) {
   port.postMessage({
     type: 'start',
     payload: {
-      messages: [...messages],
+      // Role and content only. The panel also keeps `model` on each assistant
+      // message so the transcript can say who wrote what, and that is the
+      // panel's bookkeeping — a provider has no use for it, and sending fields
+      // an adapter does not expect is how a strict vendor starts rejecting
+      // turns for a reason nobody can see.
+      messages: messages.map(({ role, content }) => ({ role, content })),
       provider: selectedProvider ?? undefined,
       // Exactly what the Instruction pane shows. Memory is *not* folded in
       // here: the agent holds it, so sending a copy would let the two drift
@@ -1407,7 +1421,7 @@ async function compactChat({ auto = null } = {}) {
   button.disabled = true;
   button.textContent = 'Compacting…';
 
-  const res = await send(MSG.CHAT_COMPACT, { provider, messages: [...messages] });
+  const res = await send(MSG.CHAT_COMPACT, { provider, messages: messages.map(({ role, content }) => ({ role, content })) });
   button.textContent = 'Compact';
 
   if (!res.ok) {
@@ -1618,9 +1632,27 @@ async function openSession(id) {
 
   session = res.data;
   await setSettings({ sessionId: session.id });
+  /*
+   * The name box, unconditionally.
+   *
+   * `renderSessionPicker` refuses to overwrite it while it has focus, so that a
+   * poll cannot move the caret mid-word — and switching conversations now
+   * *leaves* focus there ([D117](../../SUMMARIZE.md#d117)), so the second
+   * switch in a row hit that guard and kept the first conversation's name in
+   * the box. The guard is about protecting a rename in progress on **this**
+   * conversation; a different one has just been opened, so there is nothing to
+   * protect.
+   */
+  const nameBox = el('sessionName');
+  if (nameBox) nameBox.value = session.title ?? '';
 
   messages.length = 0;
-  for (const m of session.messages ?? []) messages.push({ role: m.role, content: m.content });
+  // `model` comes back with the message. Rebuilding each one field by field is
+  // what dropped it: the transcript reopened with every reply unattributed
+  // while the store had known all along which model wrote it.
+  for (const m of session.messages ?? []) {
+    messages.push({ role: m.role, content: m.content, ...(m.model ? { model: m.model } : {}) });
+  }
   // Short-term memory travels with the conversation: a session compacted last
   // week reopens still knowing what the summary said.
   conversationSummary = session.shortMemory ?? '';
@@ -1662,7 +1694,9 @@ function renderTranscript() {
     renderPromptRail();
     return;
   }
-  for (const m of messages) turn(m.role === 'user' ? 'user' : 'assistant', m.content);
+  for (const m of messages) {
+    turn(m.role === 'user' ? 'user' : 'assistant', m.content, m.model ?? '');
+  }
   // At the end, where the conversation is. `scroll()` follows along only while
   // the view is near the bottom, so on a transcript longer than about a screen
   // it stops following partway down and a reopened session used to land in the

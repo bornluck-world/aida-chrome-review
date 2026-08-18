@@ -3666,7 +3666,8 @@ are looking at.
 The white dot follows what you click, and snaps to the last prompt at the bottom
 of the transcript and the first at the top. Both ends are unambiguous, and the
 snap means the marker can never be left stranded on a question you scrolled
-past. It is **pinned** from a click until `scrollend`: a smooth scroll passes
+past. (**Superseded 2026-08-18 by [D118](#d118):** the snap is gone; the mark
+simply disappears when its prompt does.) It is **pinned** from a click until `scrollend`: a smooth scroll passes
 through the end you clicked *from*, and the first repaint of that journey used
 to snap the selection straight back off you. The pin has a timer behind it for
 the case `scrollend` never comes — an element already in view scrolls nowhere.
@@ -3798,4 +3799,87 @@ destroy a title you only meant to amend.
 always a prelude to typing in one. Pressed from the Skill list it used to leave
 you on the Skill list, looking at tick-boxes for a conversation with nothing in
 it — so it now shows the transcript and puts the cursor in the composer.
+
+---
+
+## D118
+### The mark lasts as long as you can see what it marks
+
+**Chosen:** the filled dot appears when you click one, and is dropped the moment
+that prompt scrolls out of view — leaving no filled dot at all.
+
+The ends-snap from [D113](#d113) was solving the wrong problem. It existed so the
+marker could never be stranded, and the answer to a stranded marker turns out to
+be simpler: **remove it.** A dot glowing three screens above what you are
+reading is not marking where you are, it is claiming to be a bookmark, and
+nothing here bookmarks anything. So the mark says one thing, and it is always
+true: *that* is the prompt you picked, and it is on screen.
+
+A click now scrolls and nothing else. The pin survives — the reason changed
+rather than the mechanism. It used to hold the selection against the ends-snap;
+it now holds it against its own visibility rule, because at the moment you click
+a dot for something off screen, the thing you just selected is by definition out
+of sight and would be cleared before it was ever drawn.
+
+**And the balloon goes when the pointer does.** balloon.css draws on `:hover`
+*and* `:focus`, and clicking a button focuses it — so a tooltip stayed up over
+the very text you had just jumped to. The dot is blurred on click. The cost,
+stated: a dot reached by Tab shows no balloon. Worth it, because the rail is a
+pointer instrument and the keyboard path to a prompt is the transcript itself.
+
+---
+
+## D119
+### The transcript remembers which model wrote each reply
+
+**Chosen:** `model` rides on each assistant message, into the session file and
+back out.
+
+The label beside "AIDA" came from the `start` event, which means it lived
+exactly as long as the panel had that conversation open. Switch session and
+back, and every reply was anonymous — with five providers configured, "which
+model said this" is the first question you ask of an answer you did not expect,
+and it was the one thing the transcript could not answer.
+
+It is the panel's bookkeeping and **never reaches a provider**: the wire payload
+is mapped down to `role` and `content`. Sending fields an adapter does not expect
+is how a strict vendor starts rejecting turns for a reason nobody can see. It is
+stored, though, so the session route validates it like anything else written to
+disk.
+
+Two bugs surfaced building it, both found live rather than reasoned about:
+
+**The load dropped it.** `openSession` rebuilt each message field by field —
+`{ role, content }` — so the store knew which model wrote the reply and the panel
+threw it away on the way in.
+
+**And the second session switch stranded the name.** `renderSessionPicker` will
+not overwrite the name box while it has focus, so a poll cannot move the caret
+mid-word. [D117](#d117) then made a switch *leave* focus there, so the next
+switch hit that guard and kept the previous conversation's name in the box —
+with a different conversation open and the next blur ready to save the wrong
+name onto it. `openSession` now sets the box itself: the guard protects a rename
+in progress on *this* conversation, and a different one has just been opened.
+
+---
+
+## D120
+### Attach moves out of the composer and into a bordered bar
+
+**Chosen:** Page, Tabs and Selector join the context line and Compact in
+`.chat-bar`, as quiet `.linky` controls, and the bar is ruled top and bottom.
+
+They act on the *conversation's* context, which is what that strip is about.
+Beside Send they read as part of sending — three buttons you must not press by
+accident, sitting next to the one you press every time — and they cost the
+composer a row it should be spending on writing.
+
+The border is what makes it a strip of controls rather than a caption: without
+a rule it reads as a footer belonging to the transcript above it, and Page looks
+like something that happened rather than something you can press.
+
+The auto margin that pushes the buttons right sits on the first *button*, not on
+the context line, because that line is hidden until a turn reports usage — and
+an auto margin on a hidden element does nothing, so the buttons sat left on a
+fresh conversation and jumped right after the first reply.
 

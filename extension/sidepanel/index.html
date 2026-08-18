@@ -681,16 +681,24 @@
         <div class="notice" id="notice" hidden></div>
 
         <!--
-          Context usage and the one thing that changes it: Compact replaces the
-          conversation with a summary. It sits beside the number it acts on
-          rather than in a menu, because the number is the reason to press it.
+          One strip between the transcript and the composer: what the turn will
+          cost, what you can attach to it, and the one thing that reduces it.
 
-          Clear was here too, and emptied the conversation in place. New — two
-          rows up — reaches the same outcome without destroying anything, so
-          the irreversible one is gone.
+          Page, Tabs and Selector used to sit inside the composer, beside Send.
+          They belong here instead: they act on the *conversation's* context,
+          which is what this row is about, and down there they read as part of
+          sending — three buttons you must not press by accident next to the one
+          you press every time. It also gives the composer back to writing.
+
+          Bordered, because it is now a strip of controls rather than a caption
+          under the transcript, and a rule tells you which side of it the text
+          you are reading belongs to.
         -->
         <div class="chat-bar">
           <span class="chat-context" id="chatContext" hidden></span>
+          <button id="page" type="button" class="linky" aria-label="Attach the tab you are looking at" data-balloon-pos="up">Page</button>
+          <button id="multiTabBtn" type="button" class="linky" aria-label="Attach several open tabs" data-balloon-pos="up">Tabs</button>
+          <button id="pickElement" type="button" class="linky" aria-label="Click an element in the page to attach its selector" data-balloon-pos="up" data-balloon-length="medium">Selector</button>
           <button type="button" class="linky" id="chatCompact" title="Replace the conversation with a summary, keeping the facts">Compact</button>
         </div>
 
@@ -708,18 +716,16 @@
               placeholder="Message AIDA"
               autocomplete="off"
             ></textarea>
+            <!--
+              Attach moved up to `.chat-bar`; what is left down here is writing
+              and sending. Page attaches a whole tab, Tabs several, and Selector
+              one element of one — AIDA stamps it `data-aida-selector="N"` so
+              the draft carries a selector that matches that element and nothing
+              else, rather than a generated path that goes stale on the next
+              render.
+            -->
             <div class="composer-actions">
               <div class="composer-context-actions">
-                <button id="page" type="button" class="secondary" aria-label="Attach active page context" data-balloon-pos="up">Page</button>
-                <button id="multiTabBtn" type="button" class="secondary" aria-label="Attach multiple open tabs" data-balloon-pos="up">Tabs</button>
-                <!--
-                  Page attaches a whole tab; this attaches one element of it.
-                  You click the element in the page and AIDA stamps it with
-                  `data-aida-selector="N"`, so what lands in the draft is a
-                  selector that matches that element and nothing else — no
-                  generated CSS path to go stale on the next render.
-                -->
-                <button id="pickElement" type="button" class="secondary" aria-label="Click an element in the page to attach its selector" data-balloon-pos="up" data-balloon-length="medium">Selector</button>
                 <span class="composer-hint">Enter sends · Shift+Enter adds a line</span>
               </div>
               <div class="composer-send-actions">

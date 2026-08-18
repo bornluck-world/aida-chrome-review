@@ -70,15 +70,15 @@ test('the dots say what is on screen, what is not, and which was last', () => {
   // index — indices move when a turn lands or a compaction empties the log.
   assert.match(panelJs, /let selectedPrompt = null;/);
   assert.match(panelJs, /'is-selected', node === selectedPrompt/);
-  // And it snaps to whichever end you scroll to, so it is never stranded.
-  assert.match(panelJs, /else if \(atBottom\) selectedPrompt = asks\.at\(-1\)/);
-  assert.match(panelJs, /else if \(atTop\) selectedPrompt = asks\[0\]/);
-  // A selection no longer in the transcript is always replaced.
-  assert.match(panelJs, /if \(!asks\.includes\(selectedPrompt\)\) selectedPrompt = asks\.at\(-1\)/);
-  // But a click is held against the snap until the smooth scroll settles,
-  // because that scroll passes through the end it started from.
-  assert.match(panelJs, /else if \(selectionPinned\)/);
+  // The mark lasts only while you can see what it marks: scroll it away and
+  // there is no filled dot at all, which is the honest answer.
+  assert.match(panelJs, /if \(at === -1 \|\| \(!seen\[at\] && !selectionPinned\)\) selectedPrompt = null;/);
+  // Except mid-journey to the prompt just clicked, which is off screen at the
+  // moment of the click.
   assert.match(panelJs, /log\.addEventListener\('scrollend'/);
+  // A click scrolls and nothing else — and drops focus, because balloon.css
+  // draws on `:focus` too and the tooltip stayed up over the text it named.
+  assert.match(panelJs, /dot\.blur\(\);/);
   // Smaller than the panel's other tooltips: a dot is 6px.
   assert.match(panelCss, /--balloon-font-size: 9\.5px/);
 });
@@ -252,5 +252,54 @@ test('New opens on the conversation, wherever you pressed it from', () => {
   const body = block.slice(0, block.indexOf('async function deleteCurrentSession'));
   assert.match(body, /setChatSection\('conversation'\)/);
   assert.match(body, /el\('input'\)\?\.focus\(\)/);
+});
+
+test('a restored transcript still says which model wrote each reply', () => {
+  // Live, the label comes from the `start` event. Reopened, it has to come from
+  // the message — with five providers configured, "which model said this" is
+  // the first question you ask of an answer you did not expect.
+  assert.match(panelJs, /function turn\(role, text = '', modelName = ''\)/);
+  assert.match(panelJs, /model\.textContent = modelName;/);
+  assert.match(panelJs, /messages\.push\(\{ role: 'assistant', content: answer, model: turnModel/);
+  assert.match(panelJs, /turn\(m\.role === 'user' \? 'user' : 'assistant', m\.content, m\.model \?\? ''\)/);
+
+  // And it never reaches a provider: an adapter has no use for it, and sending
+  // fields a strict vendor does not expect is how turns start being rejected
+  // for a reason nobody can see.
+  assert.match(panelJs, /messages: messages\.map\(\(\{ role, content \}\) => \(\{ role, content \}\)\)/);
+  const sessions = readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
+  assert.match(sessions, /message model must be a string/);
+
+  // And it survives the load. Rebuilding each message field by field is what
+  // dropped it — the store knew all along which model wrote the reply.
+  assert.match(panelJs, /\.\.\.\(m\.model \? \{ model: m\.model \} : \{\}\)/);
+});
+
+test('opening a conversation always shows its own name', () => {
+  // `renderSessionPicker` will not overwrite the name box while it has focus,
+  // so a poll cannot move the caret mid-word. Switching conversations now
+  // leaves focus there, so the second switch in a row hit that guard and kept
+  // the first conversation's name in the box — with a different one open, and
+  // the next blur ready to save it onto that one.
+  const open = panelJs.slice(panelJs.indexOf('async function openSession'));
+  const body = open.slice(0, open.indexOf('function renderTranscript'));
+  assert.ok(
+    body.includes("const nameBox = el('sessionName');\n  if (nameBox) nameBox.value = session.title ?? '';"),
+    'a switch sets the name box past the focus guard',
+  );
+});
+
+test('the chat bar is a strip of controls, not a caption', () => {
+  const bar = panelHtml.slice(panelHtml.indexOf('<div class="chat-bar">'));
+  const block = bar.slice(0, bar.indexOf('</div>'));
+  for (const id of ['page', 'multiTabBtn', 'pickElement', 'chatCompact']) {
+    assert.ok(block.includes(`id="${id}"`), `${id} sits in the chat bar`);
+  }
+  // Quiet controls, like Compact beside them — not the filled buttons they
+  // were next to Send.
+  assert.ok(!/id="(page|multiTabBtn|pickElement)"[^>]*class="secondary"/.test(panelHtml));
+  const rule = panelCss.match(/\.chat-bar \{[^}]*\}/s)?.[0] ?? '';
+  assert.match(rule, /border-top: 1px solid var\(--line\)/);
+  assert.match(rule, /border-bottom: 1px solid var\(--line\)/);
 });
 

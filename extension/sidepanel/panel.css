@@ -477,9 +477,10 @@ body.panel {
 
   - **dark** — a prompt that is scrolled out of view
   - **light** — a prompt on screen right now
-  - **white** — the prompt you selected. It snaps to the last one at the bottom
-    of the transcript and to the first at the top, so it can never be left
-    stranded on a question you have scrolled past
+  - **filled** — the prompt you clicked, for as long as it stays on screen.
+    Scroll it out of sight and there is no filled dot at all: it marks where you
+    are, and a mark left glowing three screens away would be claiming to be a
+    bookmark
 
   So the rail shows where you are (the light run), how far the conversation goes
   either side of it, and which question you are working on — without any of them
@@ -617,17 +618,38 @@ body.panel {
   line-height: 1.4;
 }
 
-/* Inside the conversation's box, so the gutter is 10px rather than the panel's
-   14 — the border already holds the row off the edge. */
+/*
+  The strip between the transcript and the composer: the cost of the turn, the
+  three ways to add context to it, and Compact.
+
+  Ruled off top and bottom because it is a band of controls sitting between two
+  things you read — without the lines it reads as a footer belonging to the
+  transcript above, and Page looks like something that happened rather than
+  something you can press. `align-items: center`, not `baseline`: the context
+  line is 9.5px mono against 10px buttons, and a shared baseline leaves the
+  buttons sitting visibly low.
+*/
 .chat-bar {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 10px;
   flex: none;
-  padding: 0 10px 4px;
+  padding: 5px 10px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
 }
-.chat-bar .chat-context { margin-right: auto; }
-.chat-bar button { flex: 0 0 auto; font-size: 10px; }
+/* The number keeps the left; the buttons collect on the right, with Compact
+   last because it is the only one that changes what is already there.
+
+   The auto margin is on the first *button* rather than on the context line,
+   because that line is hidden until a turn reports usage — and an auto margin
+   on a hidden element does nothing, so the buttons sat left on a fresh
+   conversation and jumped right after the first reply. */
+.chat-bar .chat-context { padding: 0; }
+.chat-bar button { flex: 0 0 auto; font-size: 10px; padding: 2px 0; }
+.chat-bar button:first-of-type { margin-left: auto; }
 .chat-bar button:disabled { opacity: 0.35; cursor: default; text-decoration: none; }
 
 .instructions-state {
@@ -871,6 +893,9 @@ body.panel {
 }
 .composer-context-actions,
 .composer-send-actions { display: flex; align-items: center; gap: 5px; min-width: 0; }
+/* All that is left on the left of the composer is the hint, so let it have the
+   room rather than reserving space for buttons that moved out. */
+.composer-context-actions { flex: 1; }
 .composer-actions button { padding: 5px 9px; font-size: 11px; }
 .composer-hint { color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

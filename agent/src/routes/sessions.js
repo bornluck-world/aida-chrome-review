@@ -43,6 +43,11 @@ function invalidPatch(body) {
     for (const m of body.messages) {
       if (m?.role !== 'user' && m?.role !== 'assistant') return 'each message needs role user|assistant';
       if (typeof m.content !== 'string') return 'each message needs string content';
+      // Which model wrote it, kept so a reopened transcript can still say. The
+      // panel's own bookkeeping — it is never sent to a provider — but it is
+      // stored, so it is checked like anything else that gets written to disk.
+      if (m.model !== undefined && typeof m.model !== 'string') return 'message model must be a string';
+      if (typeof m.model === 'string' && m.model.length > 120) return 'message model is too long';
     }
   }
   return null;
