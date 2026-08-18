@@ -4020,3 +4020,44 @@ on a second row, right-aligned, with no horizontal overflow at any of them.
 
 The group itself never breaks up: four labels split across two lines read as two
 rows of unrelated links rather than as one set of controls.
+
+---
+
+## D125
+### Tabs and picked elements are two sections, and either drops one at a time
+
+**Chosen:** the attachment bar splits into a `Tabs` section and a `Selector`
+section, each badge carrying its own remove control, and an empty section
+disappears rather than showing a bare label.
+
+They are two different kinds of thing. A tab is a document AIDA will read; an
+element is a mark AIDA *wrote into* a page and can find again after a re-render
+([D115](#d115)). Mixed in one wrapping row they were distinguished by a border
+colour and a monospace font, which is not enough to answer "which of these is
+the button I clicked" at a glance — and as the row wrapped, the two kinds
+interleaved differently every time the set changed.
+
+**Clear was the only exit.** One wrong tab in a set of five cost you the other
+four, and re-picking an element means going back to the page and clicking it
+again. Each badge now drops on its own, and removal is by **identity, not by
+index**: the sections are filtered views of one list, so a position in a section
+is not a position in the list. The × is quiet until its badge is under the
+pointer, because four bright crosses read as the point of the bar when the point
+of the bar is what is attached.
+
+**A bug the split exposed.** Confirming the tab picker ran
+`attachedTabsContext = pages` — a plain assignment over the whole list — so
+attaching a page after picking an element *deleted the element*, with no notice,
+while the composer still carried the reference line telling the model to use a
+mark that was no longer being sent. Tabs now replace tabs.
+
+Every badge is built from nodes with `textContent`, never markup: the title, the
+URL and the element's description are all text the *page* chose. Verified live
+with a tab titled `<img src=x onerror=alert(1)>` — it renders as those
+characters, and the bar contains no `img` element.
+
+Verified live end to end against intercepted agent responses, so neither the
+user's browser nor their agent was involved: Selector alone shows one section;
+attaching three tabs leaves the element in place; dropping the middle tab goes
+3 → 2 with the element untouched; dropping the last of everything hides both
+sections and the bar.

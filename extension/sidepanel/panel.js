@@ -1173,35 +1173,71 @@ function displayModelName(providerName) {
   return entry?.label ?? item.model ?? null;
 }
 
+/**
+ * The attachment bar: tabs in one section, picked elements in another.
+ *
+ * They are two different kinds of thing. A tab is a document AIDA will read; an
+ * element is a mark AIDA wrote into a page and can find again after a
+ * re-render. Side by side in one row they were distinguished only by a border
+ * colour, which is not enough to answer "which of these is the button I
+ * clicked" at a glance.
+ *
+ * Every badge drops on its own. Clear was the only exit before, so one wrong
+ * tab in a set of five cost you the other four.
+ */
 function updateAttachmentUI() {
   const bar = el('attachmentBar');
-  const tagsContainer = el('attachTags');
-  tagsContainer.innerHTML = '';
+  const tabs = attachedTabsContext.filter((item) => !item.element);
+  const picks = attachedTabsContext.filter((item) => item.element);
 
-  if (attachedTabsContext.length === 0) {
-    bar.hidden = true;
-    return;
-  }
+  bar.hidden = attachedTabsContext.length === 0;
+  fillAttachGroup('attachTabsGroup', 'attachTabTags', tabs);
+  fillAttachGroup('attachElementsGroup', 'attachElementTags', picks);
+}
 
-  bar.hidden = false;
-  for (const item of attachedTabsContext) {
-    const badge = document.createElement('span');
-    badge.className = item.element ? 'tag-badge is-element' : 'tag-badge';
+function fillAttachGroup(groupId, tagsId, items) {
+  const group = el(groupId);
+  const tags = el(tagsId);
+  if (!group || !tags) return;
+  group.hidden = items.length === 0;
+  tags.replaceChildren();
+
+  for (const item of items) {
     // An element is identified by its mark, not by the page it is on — the page
     // may already be in the bar beside it, and "example.com" twice says nothing
     // about which of the two is the element.
-    badge.textContent = item.element
+    const label = item.element
       ? `#${item.picked.index} ${item.picked.describes}`.slice(0, 24)
       : (item.title ? item.title.slice(0, 20) + '…' : item.url.slice(0, 20));
-    badge.title = item.element ? `${item.picked.selector}\n${item.url}` : item.url;
-    tagsContainer.append(badge);
+
+    const badge = document.createElement('span');
+    badge.className = item.element ? 'tag-badge is-element' : 'tag-badge';
+    // `textContent`, not markup: every part of this — the title, the URL, the
+    // description of the element — is text the *page* chose.
+    const text = document.createElement('span');
+    text.textContent = label;
+    text.title = item.element ? `${item.picked.selector}\n${item.url}` : item.url;
+    badge.append(text);
+
+    const drop = document.createElement('button');
+    drop.type = 'button';
+    drop.className = 'tag-remove';
+    drop.textContent = '×';
+    // No `data-balloon-pos`, so balloon.css draws nothing: the bar wraps, and a
+    // bubble on a 12px control in a wrapping row is clipped as often as not.
+    // The label is still the accessible name, which is what it is for.
+    drop.setAttribute('aria-label', `Remove ${label}`);
+    drop.addEventListener('click', () => {
+      // By identity rather than by index: the two sections are filtered views
+      // of one list, so a position here is not a position there.
+      const at = attachedTabsContext.indexOf(item);
+      if (at !== -1) attachedTabsContext.splice(at, 1);
+      updateAttachmentUI();
+    });
+    badge.append(drop);
+    tags.append(badge);
   }
 }
-
-el('clearAttachments')?.addEventListener('click', () => {
-  attachedTabsContext = [];
-  updateAttachmentUI();
-});
 
 // Multi-Tab Modal
 el('multiTabBtn')?.addEventListener('click', async () => {
@@ -1265,7 +1301,10 @@ el('confirmTabSelection')?.addEventListener('click', async () => {
   if (failures.length) notice(`${failures.length} tab(s) could not be read: ${explainReply(failures[0])}`);
   if (pages.length === 0) return;
 
-  attachedTabsContext = pages;
+  // Tabs replace *tabs*. This was a plain assignment, which also threw away any
+  // element you had picked — a separate section, a separate decision, and one
+  // that vanished without a word the moment you attached a page after it.
+  attachedTabsContext = [...attachedTabsContext.filter((item) => item.element), ...pages];
   updateAttachmentUI();
 
   /*

@@ -704,9 +704,26 @@
           </div>
         </div>
 
+        <!--
+          Two sections, because they are two different kinds of thing. A tab is
+          a document AIDA will read; an element is a mark AIDA wrote into a page
+          and can find again. Mixed in one row they were told apart only by a
+          border colour, and "which of these is the button I clicked" is a
+          question you should not have to squint at.
+
+          Each one drops individually. Clear-everything was the only way out of
+          a five-tab attachment where one tab was wrong, which meant re-picking
+          the other four.
+        -->
         <div class="attachment-bar" id="attachmentBar" hidden>
-          <span class="attach-label" id="attachLabel">Attached:</span>
-          <span class="attach-tags" id="attachTags"></span>
+          <div class="attach-group" id="attachTabsGroup" hidden>
+            <span class="attach-label">Tabs</span>
+            <span class="attach-tags" id="attachTabTags"></span>
+          </div>
+          <div class="attach-group" id="attachElementsGroup" hidden>
+            <span class="attach-label">Selector</span>
+            <span class="attach-tags" id="attachElementTags"></span>
+          </div>
           <button type="button" class="linky" id="clearAttachments">Clear</button>
         </div>
 

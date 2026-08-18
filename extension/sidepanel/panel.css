@@ -1116,16 +1116,37 @@ body.panel {
   flex-wrap: wrap;
 }
 .attachment-bar[hidden] { display: none; }
-.attach-label { color: var(--muted); font-weight: 600; }
-.attach-tags { display: flex; gap: 4px; flex-wrap: wrap; }
+/* Each kind on its own line, so the two never interleave as the row wraps —
+   which is the whole reason they are separate sections. */
+.attach-group { display: flex; align-items: baseline; gap: 6px; flex: 1 1 100%; min-width: 0; }
+.attach-group[hidden] { display: none; }
+.attach-label { color: var(--muted); font-weight: 600; flex: none; }
+.attach-tags { display: flex; gap: 4px; flex-wrap: wrap; min-width: 0; }
 .tag-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   background: var(--field);
   border: 1px solid var(--line);
-  padding: 2px 6px;
+  padding: 2px 4px 2px 6px;
   border-radius: 4px;
   font-size: 10.5px;
   color: var(--fg);
 }
+/* Quiet until the badge is under the pointer: four bright crosses in a row read
+   as the point of the bar, when the point of the bar is what is attached. It
+   stays reachable by keyboard regardless, hence the focus rule. */
+.tag-remove {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  padding: 0 1px;
+  cursor: pointer;
+  opacity: 0.45;
+}
+.tag-badge:hover .tag-remove, .tag-remove:focus-visible { opacity: 1; color: var(--fg); }
 /* An element, not a tab. Mono because what it carries is a selector, and the
    accent edge because the mark it refers to is something AIDA wrote into the
    page rather than something it merely read. */

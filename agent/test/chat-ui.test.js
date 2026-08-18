@@ -384,3 +384,45 @@ test('the chat bar is two groups, and the right one stays together', () => {
   // to guess, and a long token count triggers it on a wide panel too.
   assert.match(panelCss.match(/\.chat-bar \{[^}]*\}/s)?.[0] ?? '', /flex-wrap: wrap/);
 });
+
+test('tabs and picked elements are attached in separate sections', () => {
+  // Two kinds of thing: a document AIDA will read, and a mark AIDA wrote into a
+  // page. In one row they were told apart by a border colour alone.
+  for (const id of ['attachTabsGroup', 'attachTabTags', 'attachElementsGroup', 'attachElementTags']) {
+    assert.match(panelHtml, new RegExp(`id="${id}"`), `${id} is in the bar`);
+  }
+  assert.match(panelJs, /const tabs = attachedTabsContext\.filter\(\(item\) => !item\.element\)/);
+  assert.match(panelJs, /const picks = attachedTabsContext\.filter\(\(item\) => item\.element\)/);
+  // An empty section is not an empty label sitting in the bar.
+  assert.match(panelJs, /group\.hidden = items\.length === 0;/);
+});
+
+test('an attachment can be dropped without dropping the rest', () => {
+  // Clear was the only exit, so one wrong tab in a set of five cost you the
+  // other four.
+  assert.match(panelJs, /drop\.className = 'tag-remove';/);
+  assert.match(panelJs, /drop\.setAttribute\('aria-label', `Remove \$\{label\}`\)/);
+  // By identity, not by index: the sections are filtered views of one list, so
+  // a position in a section is not a position in the list.
+  assert.match(panelJs, /const at = attachedTabsContext\.indexOf\(item\);/);
+  assert.ok(!/splice\(i, 1\)/.test(panelJs), 'a section index would remove the wrong attachment');
+});
+
+test('nothing a page chose is written to the bar as markup', () => {
+  // The title, the URL and the element description are all text the page wrote.
+  const fn = panelJs.slice(panelJs.indexOf('function fillAttachGroup'));
+  const body = fn.slice(0, fn.indexOf('\n}\n'));
+  assert.ok(!/innerHTML/.test(body), 'the badges are built from nodes, not from markup');
+  assert.match(body, /text\.textContent = label;/);
+  assert.match(body, /tags\.replaceChildren\(\);/);
+});
+
+test('attaching tabs does not throw away a picked element', () => {
+  // It was a plain assignment over the whole list, so a page attached after an
+  // element removed the element — silently, and the composer still carried the
+  // reference line telling the model to use a mark that was no longer sent.
+  assert.match(
+    panelJs,
+    /attachedTabsContext = \[\.\.\.attachedTabsContext\.filter\(\(item\) => item\.element\), \.\.\.pages\]/,
+  );
+});
