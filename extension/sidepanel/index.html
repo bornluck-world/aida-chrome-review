@@ -696,10 +696,12 @@
         -->
         <div class="chat-bar">
           <span class="chat-context" id="chatContext" hidden></span>
-          <button id="page" type="button" class="linky" aria-label="Attach the tab you are looking at" data-balloon-pos="up-right">Page</button>
-          <button id="multiTabBtn" type="button" class="linky" aria-label="Attach several open tabs" data-balloon-pos="up-right">Tabs</button>
-          <button id="pickElement" type="button" class="linky" aria-label="Click an element in the page to attach its selector" data-balloon-pos="up-right" data-balloon-length="medium">Selector</button>
-          <button type="button" class="linky" id="chatCompact" aria-label="Replace the conversation with a summary, keeping the facts" data-balloon-pos="up-right" data-balloon-length="medium">Compact</button>
+          <div class="chat-bar-actions">
+            <button id="page" type="button" class="linky" aria-label="Attach the tab you are looking at" data-balloon-pos="up-right">Page</button>
+            <button id="multiTabBtn" type="button" class="linky" aria-label="Attach several open tabs" data-balloon-pos="up-right">Tabs</button>
+            <button id="pickElement" type="button" class="linky" aria-label="Click an element in the page to attach its selector" data-balloon-pos="up-right" data-balloon-length="medium">Selector</button>
+            <button type="button" class="linky" id="chatCompact" aria-label="Replace the conversation with a summary, keeping the facts" data-balloon-pos="up-right" data-balloon-length="medium">Compact</button>
+          </div>
         </div>
 
         <div class="attachment-bar" id="attachmentBar" hidden>

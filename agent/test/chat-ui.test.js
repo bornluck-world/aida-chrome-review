@@ -310,7 +310,7 @@ test('every tooltip in the chat bar opens away from the edge it sits on', () => 
   // fall outside and be clipped by `overflow-x: hidden`. Anchored to the right
   // edge, it opens back across the panel instead.
   const bar = panelHtml.slice(panelHtml.indexOf('<div class="chat-bar">'));
-  const block = bar.slice(0, bar.indexOf('</div>'));
+  const block = bar.slice(0, bar.indexOf('<div class="attachment-bar"'));
   for (const id of ['page', 'multiTabBtn', 'pickElement', 'chatCompact']) {
     const tag = block.match(new RegExp(`<button[^>]*id="${id}"[^>]*>`))?.[0] ?? '';
     assert.match(tag, /aria-label="/, `${id} needs a label for balloon.css to draw from`);
@@ -369,4 +369,18 @@ test('the catch-up watches for a reader, not for a scroll', () => {
     assert.ok(list.includes(`'${type}'`), `${type} is the reader saying no`);
   }
   assert.match(panelJs, /\(log\.parentElement \?\? log\)\.addEventListener\(\s*\n?\s*type,/);
+});
+
+test('the chat bar is two groups, and the right one stays together', () => {
+  // The auto margin is on the group, not on a button. Hung on the first button
+  // it depended on the context line beside it being visible — and that line is
+  // hidden until a turn reports usage, so the controls sat left on a fresh
+  // conversation and jumped right after the first reply.
+  const rule = panelCss.match(/\.chat-bar-actions \{[^}]*\}/s)?.[0] ?? '';
+  assert.match(rule, /margin-left: auto/);
+  assert.match(rule, /flex: 0 0 auto/, 'the group is not itself squeezed');
+  assert.ok(!/\.chat-bar button:first-of-type/.test(panelCss), 'the old per-button hack is gone');
+  // Wrapping is what makes it a column when the panel is narrow: no breakpoint
+  // to guess, and a long token count triggers it on a wide panel too.
+  assert.match(panelCss.match(/\.chat-bar \{[^}]*\}/s)?.[0] ?? '', /flex-wrap: wrap/);
 });

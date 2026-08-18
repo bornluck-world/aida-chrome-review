@@ -640,16 +640,31 @@ body.panel {
   border-bottom: 1px solid var(--line);
   background: var(--bg);
 }
-/* The number keeps the left; the buttons collect on the right, with Compact
-   last because it is the only one that changes what is already there.
+/* Two groups: the number keeps the left, the four controls collect on the
+   right, with Compact last because it is the only one that changes what is
+   already there.
 
-   The auto margin is on the first *button* rather than on the context line,
-   because that line is hidden until a turn reports usage — and an auto margin
-   on a hidden element does nothing, so the buttons sat left on a fresh
-   conversation and jumped right after the first reply. */
+   The auto margin belongs to the *group*, which is always in the bar. Hung on
+   the first button it was fragile in a way that showed: the context line is
+   hidden until a turn reports usage, an auto margin on a hidden element does
+   nothing, and the buttons sat left on a fresh conversation and jumped right
+   after the first reply. A group that is never hidden cannot have that bug.
+
+   Wrapping rather than a breakpoint. `flex-wrap` puts the group on its own
+   line the moment the two no longer fit side by side, which is the real
+   condition — a panel dragged narrow, but also a six-figure token count on a
+   wide one. A `max-width` guess would be right for one of those and wrong for
+   the other. The group itself never breaks up: four labels split across two
+   lines read as two rows of unrelated links. */
 .chat-bar .chat-context { padding: 0; }
+.chat-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
 .chat-bar button { flex: 0 0 auto; font-size: 10px; padding: 2px 0; }
-.chat-bar button:first-of-type { margin-left: auto; }
 .chat-bar button:disabled { opacity: 0.35; cursor: default; text-decoration: none; }
 
 .instructions-state {

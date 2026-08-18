@@ -3992,3 +3992,31 @@ the first reply of every session would be the one that never caught up.
 Verified live on LFM2.5-230M. Parked at 0 of 394, still 0 after eleven idle
 seconds, then a reply → 1,302 of 1,302. Wheeling continuously through a reply →
 0 of 1,455 afterwards, untouched.
+
+---
+
+## D124
+### The chat bar is two groups, and the right one wraps whole
+
+**Chosen:** `.chat-bar` holds the token count and a `.chat-bar-actions` group
+carrying Page, Tabs, Selector and Compact. The group takes the auto margin, and
+the bar wraps rather than switching layout at a fixed width.
+
+**The auto margin belongs to something that is always there.** Hung on the first
+button ([D120](#d120)) it worked by accident of arrangement: the context line
+beside it is hidden until a turn reports usage, an auto margin on a hidden
+element does nothing, and the controls sat left on a fresh conversation and
+jumped right after the first reply. A group that is never hidden cannot have
+that bug — the fix is structural rather than a better choice of element to hang
+it on.
+
+**Wrapping, not a breakpoint.** `flex-wrap` puts the group on its own line the
+moment the two stop fitting side by side, which is the actual condition. A
+`max-width` media query would have to guess a number, and the number is not a
+property of the panel: a six-figure token count triggers the same collision on a
+wide panel that a narrow panel causes with a short one. Measured at four widths
+with the count showing — 420 and 345 keep one row, 300 and 260 put the controls
+on a second row, right-aligned, with no horizontal overflow at any of them.
+
+The group itself never breaks up: four labels split across two lines read as two
+rows of unrelated links rather than as one set of controls.
