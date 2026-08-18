@@ -29,6 +29,7 @@ export const MSG = {
   CHAT_PREVIEW: 'aida/chatPreview',
   // Summarise the conversation so the panel can drop the transcript.
   CHAT_COMPACT: 'aida/chatCompact',
+  FILE_STAT: 'aida/fileStat',
   // Conversations and what was chosen for each. Held by the agent, not here:
   // the working directory, the memory and the identity all have to outlive a
   // side panel that Chrome may close at any moment.

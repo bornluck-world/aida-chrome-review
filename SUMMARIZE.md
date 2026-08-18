@@ -4316,3 +4316,54 @@ from a mention — and a cheap one: every way of losing a handler outright
 (deleting it, renaming the id, moving the markup) takes the name with it.
 Confirmed by putting the button back and watching the test name it, then
 removing it again. Fifty-one buttons pass.
+
+---
+
+## D131
+### A file is attached by path, and the path is all that is sent
+
+**Chosen:** an `Attach` control in the composer row opens a menu of things on
+*this machine*; the first is a file, given by its full path. The path is checked
+before it is attached, and it is the only thing that reaches the model.
+
+**Where it lives.** Browser sources — a tab, several tabs, an element — stay in
+the bar above the composer ([D120](#d120)). This is the other half, and it is
+one control rather than three because that row also carries the hint and Send,
+and three more labels there would leave no room for the sentence that says how
+to send. The menu is placed from the button's own rect: the composer grows as
+you type, so anything measured from the panel edge drifts away from it.
+
+**The path, not the contents.** Same rule as a tab ([D112](#d112)), for the same
+reason: inlining a file spends the window on something the model may not need a
+word of, and a 200KB log is most of a small model's context before the question
+arrives. So the reference says where the file is and that `Get-Content` will
+read it, and the read happens through the shell tool where the approval card and
+the `shellMode` ceiling already are. **The size is on the line** because it
+changes what the model should do — "read this for me" means something different
+at 4KB and at 400MB, and a model that cannot see the number tries the same thing
+either way.
+
+**`POST /files/stat` returns metadata and never contents**, and that is the
+whole of its security story. A route that handed back bytes would be a way
+around the approval gate, reachable by anything holding the token, and it is not
+needed for what the panel does. It exists because a mistyped path attaches
+perfectly happily and fails a turn later — having spent a request and an
+approval card to report a typo. Not found and not permitted come back as
+different errors, because they have different fixes.
+
+**Absolute paths only.** A relative one has no meaning here: the agent's working
+directory is its own, not the panel's and not the conversation's, so resolving
+one would give a confident answer about the wrong file.
+
+Verified live against an isolated agent: the menu opens above the button and
+inside the panel (33–223 of 345); a path that does not exist reports `Nothing at
+C:\Development\aida-chrome\NOPE.md` and attaches nothing, leaving the prompt
+open; a relative path is refused with the reason; a real one closes the prompt,
+adds a `Files` section with `PLAN.md · 161 KB` and its own remove control, and
+puts the three-line reference in the composer; dropping it hides the section and
+the bar.
+
+Image and Screenshot were **left out of the menu** rather than shipped disabled.
+They are the next two commits, and the panel's own guard — every button id must
+be named in `panel.js` ([D130](#d130)) — refused them, correctly: a control that
+does nothing is worse than one that is not there yet.

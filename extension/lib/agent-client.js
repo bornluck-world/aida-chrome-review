@@ -196,6 +196,16 @@ export async function compactChat({ provider, messages }) {
   return request('/chat/compact', { method: 'POST', body: { provider, messages } });
 }
 
+/**
+ * Does this path exist, and how big is it?
+ *
+ * Metadata only — attaching a file attaches its *path*, and the contents are
+ * read by the model through the shell tool, where the approval card is.
+ */
+export async function statFile({ path }) {
+  return request('/files/stat', { method: 'POST', body: { path } });
+}
+
 /** What a turn would send to this provider, composed by the agent. */
 export async function previewChat({ provider, system, sessionId }) {
   return request('/chat/preview', { method: 'POST', body: { provider, system, sessionId } });

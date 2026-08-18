@@ -391,7 +391,7 @@ test('tabs and picked elements are attached in separate sections', () => {
   for (const id of ['attachTabsGroup', 'attachTabTags', 'attachElementsGroup', 'attachElementTags']) {
     assert.match(panelHtml, new RegExp(`id="${id}"`), `${id} is in the bar`);
   }
-  assert.match(panelJs, /const tabs = attachedTabsContext\.filter\(\(item\) => !item\.element\)/);
+  assert.match(panelJs, /const tabs = attachedTabsContext\.filter\(\(item\) => !item\.element && !item\.file\)/);
   assert.match(panelJs, /const picks = attachedTabsContext\.filter\(\(item\) => item\.element\)/);
   // An empty section is not an empty label sitting in the bar.
   assert.match(panelJs, /group\.hidden = items\.length === 0;/);
@@ -423,7 +423,7 @@ test('attaching tabs does not throw away a picked element', () => {
   // reference line telling the model to use a mark that was no longer sent.
   assert.match(
     panelJs,
-    /attachedTabsContext = \[\.\.\.attachedTabsContext\.filter\(\(item\) => item\.element\), \.\.\.pages\]/,
+    /attachedTabsContext = \[\.\.\.attachedTabsContext\.filter\(\(item\) => item\.element \|\| item\.file\), \.\.\.pages\]/,
   );
 });
 
@@ -480,4 +480,51 @@ test('a quote keeps the whole message', () => {
   assert.ok(!/slice\(0,/.test(body), 'nothing is truncated');
   // The caret lands below the quote, not against it.
   assert.match(body, /input\.setSelectionRange\(head\.length, head\.length\)/);
+});
+
+test('attaching from this machine is one control, not three', () => {
+  // Browser context lives in the bar; the composer row already carries the
+  // hint and Send, and three more labels there would leave no room for the
+  // sentence that says how to send.
+  assert.match(panelHtml, /id="attachMore"/);
+  const composer = panelHtml.slice(panelHtml.indexOf('<div class="composer-context-actions">'));
+  assert.ok(composer.slice(0, composer.indexOf('</div>')).includes('id="attachMore"'));
+  // Anchored to the button, because the composer grows as you type and an
+  // offset measured from the panel edge drifts away from it.
+  assert.match(panelJs, /const box = button\.getBoundingClientRect\(\);/);
+  // A menu you can only leave by choosing from it is one you cannot back out of.
+  assert.match(panelJs, /if \(event\.key === 'Escape' && el\('attachMenu'\)\?\.hidden === false\) setAttachMenu\(false\)/);
+});
+
+test('a file is attached by path, and the path is all that is sent', () => {
+  // Attaching the contents spends the window on something the model may not
+  // need a word of — a 200KB log is most of a small model's context before the
+  // question arrives. Same rule a tab follows.
+  const fn = panelJs.slice(panelJs.indexOf('function fileReference'));
+  const body = fn.slice(0, fn.indexOf('\n}'));
+  assert.match(body, /File on this machine: \$\{file\.path\}/);
+  assert.match(body, /Get-Content/, 'and how to read it when needed');
+  // The size is on the line because it changes what the model should do.
+  assert.match(body, /formatBytes\(file\.bytes\)/);
+});
+
+test('a mistyped path is caught before it costs a turn', () => {
+  // It attaches perfectly happily and fails a turn later, having spent a
+  // request and an approval card to report a typo.
+  assert.match(panelJs, /const res = await send\(MSG\.FILE_STAT, \{ path \}\);/);
+  const add = panelJs.slice(panelJs.indexOf("el('filePathAdd')?.addEventListener"));
+  const body = add.slice(0, add.indexOf('\n});'));
+  assert.ok(body.indexOf('showError(note') < body.indexOf('attachedTabsContext = ['),
+    'the check happens before the attach, not after');
+});
+
+test('files are their own section, and tabs do not evict them', () => {
+  assert.match(panelHtml, /id="attachFilesGroup"/);
+  assert.match(panelJs, /const files = attachedTabsContext\.filter\(\(item\) => item\.file\)/);
+  // The tab picker replaces tabs. It has already eaten one kind of attachment
+  // by being a plain assignment; a second section is a second chance to.
+  assert.match(
+    panelJs,
+    /attachedTabsContext\.filter\(\(item\) => item\.element \|\| item\.file\), \.\.\.pages\]/,
+  );
 });

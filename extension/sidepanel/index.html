@@ -74,6 +74,36 @@
       </div>
     </div>
 
+    <!--
+      What can be attached from this machine. Flat rather than nested: at 345px
+      a submenu has nowhere to open, and "drag" versus "full page" is a choice
+      about the screenshot rather than a second kind of thing.
+    -->
+    <div class="attach-menu" id="attachMenu" hidden>
+      <button type="button" class="attach-option" id="attachFile">File…<span>by path, read on demand</span></button>
+    </div>
+
+    <div class="modal-popover confirm-popover" id="filePathModal" hidden>
+      <div class="popover-head">
+        <div>
+          <strong>Attach a file</strong>
+          <span class="popover-caption">Its full path on this machine</span>
+        </div>
+      </div>
+      <div class="popover-body">
+        <input type="text" id="filePathInput" class="path-input" spellcheck="false"
+          placeholder="C:\Developmentida-chrome\PLAN.md" />
+        <p class="section-note" id="filePathNote">
+          The path is what gets attached, not the contents — AIDA reads the parts it needs,
+          which needs execution enabled.
+        </p>
+      </div>
+      <div class="popover-foot confirm-foot">
+        <button type="button" class="secondary" id="filePathCancel">Cancel</button>
+        <button type="button" id="filePathAdd">Attach</button>
+      </div>
+    </div>
+
     <div class="modal-popover" id="tabPickerModal" hidden>
       <div class="popover-head">
         <div>
@@ -726,6 +756,10 @@
             <span class="attach-label">Selector</span>
             <span class="attach-tags" id="attachElementTags"></span>
           </div>
+          <div class="attach-group" id="attachFilesGroup" hidden>
+            <span class="attach-label">Files</span>
+            <span class="attach-tags" id="attachFileTags"></span>
+          </div>
         </div>
 
         <form class="composer" id="composer">
@@ -746,6 +780,16 @@
             -->
             <div class="composer-actions">
               <div class="composer-context-actions">
+                <!--
+                  Browser context lives up in the bar; this is for what is on
+                  the machine. One control rather than three, because the
+                  composer row also holds the hint and Send, and three more
+                  labels there would leave no room for the sentence that tells
+                  you how to send.
+                -->
+                <button type="button" class="linky attach-clip" id="attachMore"
+                  aria-label="Attach a file, an image, or a screenshot"
+                  data-balloon-pos="up-left" aria-expanded="false">Attach</button>
                 <span class="composer-hint">Enter sends · Shift+Enter adds a line</span>
               </div>
               <div class="composer-send-actions">

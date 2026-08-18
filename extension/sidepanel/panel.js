@@ -1265,6 +1265,37 @@ function elementReference(pick) {
 }
 
 /**
+ * A file on this machine, as a line the model can act on.
+ *
+ * The path and nothing else. Same rule as a tab ([D112](../../SUMMARIZE.md#d112))
+ * and for the same reason: attaching the *contents* spends the window on
+ * something the model may not need a word of, and a 200KB log would be most of
+ * a small model's context before the question arrives. So this attaches an
+ * identity, and reading it is one command away.
+ *
+ * The size is on the line because it changes what the model should do. "Read
+ * this for me" is a different instruction at 4KB and at 400MB, and a model that
+ * cannot see the number will try the same thing either way.
+ */
+function fileReference(file) {
+  return [
+    `File on this machine: ${file.path}`,
+    `${file.name} · ${formatBytes(file.bytes)}${file.ext ? ` · .${file.ext}` : ''}`,
+    'Read it with Get-Content when you need it — in parts if it is large.',
+  ].join('\n');
+}
+
+/** Bytes, in the unit a person would use out loud. */
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes)) return 'unknown size';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
+  return `${value < 10 && unit > 0 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
+}
+
+/**
  * Point at an element in the page in front, and put its selector in the draft.
  *
  * The mark is written *into the page* — `data-aida-selector="3"` on the element
@@ -1413,12 +1444,14 @@ function displayModelName(providerName) {
  */
 function updateAttachmentUI() {
   const bar = el('attachmentBar');
-  const tabs = attachedTabsContext.filter((item) => !item.element);
+  const tabs = attachedTabsContext.filter((item) => !item.element && !item.file);
   const picks = attachedTabsContext.filter((item) => item.element);
+  const files = attachedTabsContext.filter((item) => item.file);
 
   bar.hidden = attachedTabsContext.length === 0;
   fillAttachGroup('attachTabsGroup', 'attachTabTags', tabs);
   fillAttachGroup('attachElementsGroup', 'attachElementTags', picks);
+  fillAttachGroup('attachFilesGroup', 'attachFileTags', files);
 }
 
 function fillAttachGroup(groupId, tagsId, items) {
@@ -1432,12 +1465,17 @@ function fillAttachGroup(groupId, tagsId, items) {
     // An element is identified by its mark, not by the page it is on — the page
     // may already be in the bar beside it, and "example.com" twice says nothing
     // about which of the two is the element.
+    // A file is named by its file name, not by its path: the path is the
+    // payload and it is nearly all directory, so twenty characters of it is
+    // twenty characters of `C:\Users\...` on every badge.
     const label = item.element
       ? `#${item.picked.index} ${item.picked.describes}`.slice(0, 24)
-      : (item.title ? item.title.slice(0, 20) + '…' : item.url.slice(0, 20));
+      : item.file
+        ? `${item.name} · ${formatBytes(item.bytes)}`
+        : (item.title ? item.title.slice(0, 20) + '…' : item.url.slice(0, 20));
 
     const badge = document.createElement('span');
-    badge.className = item.element ? 'tag-badge is-element' : 'tag-badge';
+    badge.className = `tag-badge${item.element ? ' is-element' : ''}${item.file ? ' is-file' : ''}`;
     // `textContent`, not markup: every part of this — the title, the URL, the
     // description of the element — is text the *page* chose.
     const text = document.createElement('span');
@@ -1464,6 +1502,89 @@ function fillAttachGroup(groupId, tagsId, items) {
     tags.append(badge);
   }
 }
+
+/* ---------- attaching from this machine ---------- */
+
+/**
+ * The Attach menu.
+ *
+ * Browser context — a tab, several tabs, an element — lives in the bar above
+ * the composer. This is the other half: what is on the machine the agent runs
+ * on. One control rather than three, because the composer row also carries the
+ * hint and Send.
+ */
+function setAttachMenu(open) {
+  const menu = el('attachMenu');
+  const button = el('attachMore');
+  if (!menu || !button) return;
+  menu.hidden = !open;
+  button.setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  // Anchored to the button rather than to the panel, because the composer
+  // grows as you type and a fixed offset would drift away from it.
+  const box = button.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, box.left)}px`;
+  menu.style.bottom = `${window.innerHeight - box.top + 6}px`;
+}
+
+el('attachMore')?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  setAttachMenu(el('attachMenu')?.hidden !== false);
+});
+// Anywhere else closes it, including Escape — a menu that can only be dismissed
+// by choosing from it is a menu you cannot back out of.
+document.addEventListener('click', (event) => {
+  if (!el('attachMenu')?.hidden && !el('attachMenu').contains(event.target)) setAttachMenu(false);
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && el('attachMenu')?.hidden === false) setAttachMenu(false);
+});
+
+el('attachFile')?.addEventListener('click', () => {
+  setAttachMenu(false);
+  const modal = el('filePathModal');
+  const input = el('filePathInput');
+  if (!modal || !input) return;
+  input.value = '';
+  el('filePathNote').textContent =
+    'The path is what gets attached, not the contents — AIDA reads the parts it needs, which needs execution enabled.';
+  modal.hidden = false;
+  input.focus();
+});
+
+el('filePathCancel')?.addEventListener('click', () => { el('filePathModal').hidden = true; });
+el('filePathInput')?.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') { event.preventDefault(); el('filePathAdd').click(); }
+  if (event.key === 'Escape') el('filePathModal').hidden = true;
+});
+
+el('filePathAdd')?.addEventListener('click', async () => {
+  const input = el('filePathInput');
+  const note = el('filePathNote');
+  const path = input.value.trim();
+  if (!path) return;
+
+  const button = el('filePathAdd');
+  button.disabled = true;
+  // Checked before it is attached. A mistyped path attaches perfectly happily
+  // and fails a turn later, having spent a request and an approval card to
+  // report a typo.
+  const res = await send(MSG.FILE_STAT, { path });
+  button.disabled = false;
+  if (!res.ok) {
+    showError(note, explainReply(res));
+    return;
+  }
+
+  attachedTabsContext = [...attachedTabsContext, { ...res.data, file: true, url: res.data.path }];
+  updateAttachmentUI();
+  el('filePathModal').hidden = true;
+
+  const box = el('input');
+  box.value = [fileReference(res.data), '', box.value].join('\n');
+  box.dispatchEvent(new Event('input'));
+  box.focus();
+});
 
 // Multi-Tab Modal
 el('multiTabBtn')?.addEventListener('click', async () => {
@@ -1530,7 +1651,7 @@ el('confirmTabSelection')?.addEventListener('click', async () => {
   // Tabs replace *tabs*. This was a plain assignment, which also threw away any
   // element you had picked — a separate section, a separate decision, and one
   // that vanished without a word the moment you attached a page after it.
-  attachedTabsContext = [...attachedTabsContext.filter((item) => item.element), ...pages];
+  attachedTabsContext = [...attachedTabsContext.filter((item) => item.element || item.file), ...pages];
   updateAttachmentUI();
 
   /*

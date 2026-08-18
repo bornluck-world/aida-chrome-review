@@ -14,6 +14,7 @@ import { createSessionStore } from './sessions/store.js';
 import { sessionRoutes } from './routes/sessions.js';
 import { createBrowserTabs } from './browser/tabs.js';
 import { browserRoutes } from './routes/browser.js';
+import { fileRoutes } from './routes/files.js';
 import { policyRoutes } from './routes/policy.js';
 import { loadSkills } from './skills/index.js';
 import { resolvePowerShell } from './shell/resolve.js';
@@ -147,6 +148,7 @@ export function createApp(ctx) {
   app.use(providerRoutes(ctx));
   app.use(sessionRoutes(ctx));
   app.use(browserRoutes(ctx));
+  app.use(fileRoutes(ctx));
   app.use(policyRoutes(ctx));
   app.use(chatRoutes(ctx));
   app.use(execRoutes(ctx));

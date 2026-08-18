@@ -966,6 +966,67 @@ body.panel {
 .tool-status[data-kind='bad'] { color: var(--bad); }
 
 /*
+  Attaching from this machine.
+
+  A menu rather than three more controls: the composer row already carries the
+  hint and Send, and the bar above is full of browser sources. `position: fixed`
+  and placed from the button's own rect, because the composer grows as you type
+  and anything measured from the panel edge drifts away from it.
+*/
+.attach-clip { flex: none; }
+.attach-menu {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 190px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+.attach-menu[hidden] { display: none; }
+.attach-option {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  align-items: flex-start;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.attach-option span { color: var(--muted); font-size: 10px; }
+.attach-option:hover, .attach-option:focus-visible { background: var(--field); }
+.attach-option:disabled { opacity: 0.4; cursor: default; }
+.attach-option:disabled:hover { background: none; }
+
+/* A path is not prose: monospace, and wide enough to see the end of one. */
+.path-input {
+  width: 100%;
+  font: 11.5px var(--mono);
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--field);
+  color: var(--fg);
+}
+.path-input:focus { outline: none; border-color: var(--accent); }
+
+/* A file, not a tab and not an element. Monospace for the same reason the
+   element badge is: what it carries is a name the machine chose. */
+.tag-badge.is-file {
+  font-family: var(--mono);
+  border-left: 2px solid var(--muted);
+}
+
+/*
   The turn is waiting on a rate limit.
 
   Its own line under the bubble rather than inside it: a 429 on a later tool

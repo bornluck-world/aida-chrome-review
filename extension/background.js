@@ -91,6 +91,7 @@ const handlers = {
   [MSG.SET_PROVIDER_MODEL]: ({ name, model }) => agent.setProviderModel({ name, model }),
   [MSG.CHAT_PREVIEW]: ({ provider, system, sessionId }) => agent.previewChat({ provider, system, sessionId }),
   [MSG.CHAT_COMPACT]: ({ provider, messages }) => agent.compactChat({ provider, messages }),
+  [MSG.FILE_STAT]: ({ path }) => agent.statFile({ path }),
   [MSG.SESSIONS]: () => agent.listSessions(),
   [MSG.SESSION_NEW]: ({ title } = {}) => agent.createSession(title),
   [MSG.SESSION_GET]: ({ id }) => agent.getSession(id),
