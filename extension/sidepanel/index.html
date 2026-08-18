@@ -26,9 +26,9 @@
         up and come straight back. Grouping it with Setup and Dock says that.
       -->
       <div class="bar-right">
-        <button class="toolbar-button" id="modelsBtn" type="button" aria-selected="false" aria-label="Models and providers" data-balloon-pos="left">Models</button>
-        <button class="toolbar-button" id="setup" aria-label="Open setup" data-balloon-pos="left">Setup</button>
-        <button class="toolbar-button" id="openSidePanelBtn" aria-label="Dock to Side Panel" data-balloon-pos="left">Dock</button>
+        <button class="toolbar-button" id="modelsBtn" type="button" aria-selected="false" aria-label="Models and providers" data-balloon-pos="down-right">Models</button>
+        <button class="toolbar-button" id="setup" aria-label="Open setup" data-balloon-pos="down-right">Setup</button>
+        <button class="toolbar-button" id="openSidePanelBtn" aria-label="Dock to Side Panel" data-balloon-pos="down-right">Dock</button>
       </div>
     </header>
 
@@ -155,7 +155,7 @@
             id="relayGrabLast"
             type="button"
             class="secondary"
-            aria-label="Put the current page's last reply in the box" data-balloon-pos="up"
+            aria-label="Put the current page's last reply in the box" data-balloon-pos="up-left"
           >Grab last</button>
           <button id="relayStart" type="submit">Start relay</button>
         </div>
@@ -696,10 +696,10 @@
         -->
         <div class="chat-bar">
           <span class="chat-context" id="chatContext" hidden></span>
-          <button id="page" type="button" class="linky" aria-label="Attach the tab you are looking at" data-balloon-pos="up">Page</button>
-          <button id="multiTabBtn" type="button" class="linky" aria-label="Attach several open tabs" data-balloon-pos="up">Tabs</button>
-          <button id="pickElement" type="button" class="linky" aria-label="Click an element in the page to attach its selector" data-balloon-pos="up" data-balloon-length="medium">Selector</button>
-          <button type="button" class="linky" id="chatCompact" title="Replace the conversation with a summary, keeping the facts">Compact</button>
+          <button id="page" type="button" class="linky" aria-label="Attach the tab you are looking at" data-balloon-pos="up-right">Page</button>
+          <button id="multiTabBtn" type="button" class="linky" aria-label="Attach several open tabs" data-balloon-pos="up-right">Tabs</button>
+          <button id="pickElement" type="button" class="linky" aria-label="Click an element in the page to attach its selector" data-balloon-pos="up-right" data-balloon-length="medium">Selector</button>
+          <button type="button" class="linky" id="chatCompact" aria-label="Replace the conversation with a summary, keeping the facts" data-balloon-pos="up-right" data-balloon-length="medium">Compact</button>
         </div>
 
         <div class="attachment-bar" id="attachmentBar" hidden>

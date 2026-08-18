@@ -255,6 +255,52 @@ function scroll() {
   if (nearBottom) log.scrollTop = log.scrollHeight;
 }
 
+/**
+ * The catch-up scroll.
+ *
+ * `scroll()` stops following the moment you have scrolled up mid-reply, and it
+ * should — being pulled away from what you are reading is worse than falling
+ * behind. But that leaves the view stranded in the middle of the transcript
+ * after the reply lands, with the end of it, the part you were waiting for,
+ * off screen and nothing saying so.
+ *
+ * So when a reply finishes away from the bottom, wait ten seconds and go there.
+ * Any sign the reader is using the transcript calls it off, because someone who
+ * is reading has already answered the question the timer is asking.
+ *
+ * It listens for *input*, not for `scroll`: our own scrolls raise `scroll` too,
+ * so a cancel hung on that event would be tripped by the very scroll it is
+ * meant to allow, and the feature would never once fire. The listeners sit on
+ * the wrapper rather than the scroller so the rail counts as well — clicking a
+ * dot is a deliberate move to somewhere that is not the bottom.
+ */
+const CATCH_UP_AFTER_MS = 10_000;
+const CATCH_UP_INPUT = ['wheel', 'pointerdown', 'touchstart', 'keydown'];
+let catchUpTimer = null;
+
+function cancelCatchUp() {
+  clearTimeout(catchUpTimer);
+  catchUpTimer = null;
+}
+
+function catchUpLater() {
+  cancelCatchUp();
+  // Already at the end: there is nothing to catch up to, so no timer runs at
+  // all in the ordinary case.
+  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
+  if (nearBottom) return;
+  catchUpTimer = setTimeout(() => {
+    catchUpTimer = null;
+    // Smooth, because a jump ten seconds after the fact reads as a glitch,
+    // where a travelled scroll shows where you were taken from.
+    log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' });
+  }, CATCH_UP_AFTER_MS);
+}
+
+for (const type of CATCH_UP_INPUT) {
+  (log.parentElement ?? log).addEventListener(type, cancelCatchUp, { passive: true });
+}
+
 /* ---------- the prompt rail ---------- */
 
 /**
@@ -567,6 +613,9 @@ function setBusy(busy) {
 }
 
 function ask(text) {
+  // A new question supersedes the last reply's pending catch-up; this turn
+  // arms its own when it lands.
+  cancelCatchUp();
   messages.push({ role: 'user', content: text });
   turn('user', text);
   syncChatBar();
@@ -708,6 +757,9 @@ function ask(text) {
         // nothing rather than a fabricated limit.
         const share = renderContextUsage(event.usage, { provider: turnProvider, model: turnModel });
         finish();
+        // The reply is complete: if the reader has drifted up the transcript,
+        // give them ten seconds and then bring them to the end of it.
+        catchUpLater();
         maybeAutoCompact(share);
         break;
       }

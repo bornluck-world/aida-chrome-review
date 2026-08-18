@@ -3883,3 +3883,71 @@ the context line, because that line is hidden until a turn reports usage — and
 an auto margin on a hidden element does nothing, so the buttons sat left on a
 fresh conversation and jumped right after the first reply.
 
+
+---
+
+## D121
+### Every tooltip on an edge opens back into the panel
+
+**Chosen:** the top bar's Models / Setup / Dock get `down-right`, the chat bar's
+Page / Tabs / Selector / Compact get `up-right`, and Grab last gets `up-left`.
+
+A bubble is capped at 200px and the panel is 345px wide, so where it opens from
+is not a detail. Centred on Compact — which sits 24px from the right edge —
+roughly two thirds of it is outside the panel, and `overflow-x: hidden` on
+`body.panel` clips exactly that part. The tooltip appears, and the half you
+needed is the half that is gone.
+
+So each one is anchored to the edge it is nearest and opens away from it.
+Measured at 345px with the bubble showing: Models 135–241, Dock 241–331, Page
+34–193, Selector 120–270, Compact 171–321, Grab last 26–226 — all six inside
+0–345, with the document's horizontal overflow still zero.
+
+Models / Setup / Dock were `left` before, which put the bubble *beside* a button
+in the top-right corner, pointing at the wall. `down-right` hangs it under the
+bar where there is room, and the arrow still says which button it belongs to.
+
+**Compact was carrying a `title` instead of an `aria-label`,** so it drew
+Chrome's native tooltip while the three buttons beside it drew balloon.css ones
+— two different boxes, on two different delays, in one row. It now has the label
+the others have, and a test asserts no chat-bar button carries both.
+
+No CSS was needed: `up-left`, `up-right` and `down-right` were already defined in
+`ui.css`, which fills in the compound positions balloon.css 1.2.0 does not ship
+([D46](#d46)).
+
+---
+
+## D122
+### A finished reply comes back to you, ten seconds later
+
+**Chosen:** when a reply lands with the transcript scrolled away from the
+bottom, wait ten seconds and then scroll to the end — unless the reader touches
+the transcript first, which cancels it outright.
+
+`scroll()` stops following the moment you scroll up mid-reply, and it should:
+being pulled away from what you are reading is worse than falling behind. But
+the two states it produces are not equally good. If you scrolled up to check
+something and then waited, the answer you were waiting for finishes off screen,
+below the fold, with nothing saying it has arrived. The scroller has no idea
+which of the two you are, so it asks: ten seconds of no interest is the answer.
+
+**The cancel listens for input, not for `scroll`.** Hanging it on the `scroll`
+event is the trap that makes the feature never fire once: the panel's own
+scrolling raises `scroll` too, so the timer would be cancelled by the very
+movement it exists to make. `wheel`, `pointerdown`, `touchstart` and `keydown`
+are the reader saying no, and nothing the panel does can forge one.
+
+The listeners sit on `.log-wrap` rather than on the scroller, so the prompt rail
+counts as well — clicking a dot is a deliberate move to somewhere that is *not*
+the bottom, and being dragged off it ten seconds later would undo the one thing
+the rail is for.
+
+Nothing is armed when the view is already at the end, which is the ordinary
+case, so no timer runs at all on a conversation you are reading normally. The
+scroll itself is smooth: a jump ten seconds after the fact reads as a glitch,
+where a travelled scroll shows where you were taken from.
+
+Verified live on LFM2.5-230M, both halves. Scrolled up mid-reply: at `done`
+`scrollTop` 0 of 394, still 0 at six seconds, 394 at twelve. Scrolled up *after*
+`done` with a real wheel event: 0 of 636, and still 0 twelve seconds later.

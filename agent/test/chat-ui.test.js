@@ -303,3 +303,60 @@ test('the chat bar is a strip of controls, not a caption', () => {
   assert.match(rule, /border-bottom: 1px solid var\(--line\)/);
 });
 
+
+test('every tooltip in the chat bar opens away from the edge it sits on', () => {
+  // The four are pushed hard against the right by an auto margin, and a bubble
+  // is capped at 200px in a 345px panel — centred on Compact, most of it would
+  // fall outside and be clipped by `overflow-x: hidden`. Anchored to the right
+  // edge, it opens back across the panel instead.
+  const bar = panelHtml.slice(panelHtml.indexOf('<div class="chat-bar">'));
+  const block = bar.slice(0, bar.indexOf('</div>'));
+  for (const id of ['page', 'multiTabBtn', 'pickElement', 'chatCompact']) {
+    const tag = block.match(new RegExp(`<button[^>]*id="${id}"[^>]*>`))?.[0] ?? '';
+    assert.match(tag, /aria-label="/, `${id} needs a label for balloon.css to draw from`);
+    assert.match(tag, /data-balloon-pos="up-right"/, `${id} opens leftward, above the bar`);
+    // `title` would draw the native tooltip *as well*: a second box, on a
+    // delay, saying the same thing.
+    assert.ok(!/ title="/.test(tag), `${id} carries one tooltip, not two`);
+  }
+});
+
+test('the header and Grab last open inward too', () => {
+  // Models / Setup / Dock end the top bar, so their bubbles hang down and to
+  // the left; Grab last starts its row, so its bubble goes up and to the right.
+  for (const id of ['modelsBtn', 'setup', 'openSidePanelBtn']) {
+    const tag = panelHtml.match(new RegExp(`<button[^>]*id="${id}"[^>]*>`))?.[0] ?? '';
+    assert.match(tag, /data-balloon-pos="down-right"/, `${id} opens below, back into the panel`);
+  }
+  const grab = panelHtml.slice(panelHtml.indexOf('id="relayGrabLast"'));
+  assert.match(grab.slice(0, grab.indexOf('>')), /data-balloon-pos="up-left"/);
+});
+
+test('a finished reply comes back to the reader, unless the reader is reading', () => {
+  // `scroll()` stops following once you have scrolled up mid-reply, which
+  // leaves the view stranded in the middle of the transcript when the answer
+  // lands. Ten seconds later, if nothing says otherwise, go to the end of it.
+  assert.match(panelJs, /const CATCH_UP_AFTER_MS = 10_000;/);
+  const fn = panelJs.slice(panelJs.indexOf('function catchUpLater'));
+  const body = fn.slice(0, fn.indexOf('\n}'));
+  // Not armed at all when the view is already at the end.
+  assert.match(body, /if \(nearBottom\) return;/);
+  assert.match(body, /log\.scrollTo\(\{ top: log\.scrollHeight, behavior: 'smooth' \}\)/);
+  // Armed by the reply landing, and dropped by the next question.
+  assert.match(panelJs, /catchUpLater\(\);\n\s*maybeAutoCompact/);
+  assert.match(panelJs.slice(panelJs.indexOf('function ask(')).slice(0, 300), /cancelCatchUp\(\);/);
+});
+
+test('the catch-up watches for a reader, not for a scroll', () => {
+  // Hanging the cancel on the `scroll` event is the trap: the panel's own
+  // scrolls raise it too, so the timer would be cancelled by the very movement
+  // it exists to make and would never once fire. It listens for input instead —
+  // and on the wrapper, so a rail dot counts, because clicking one is a
+  // deliberate move to somewhere that is not the bottom.
+  const list = panelJs.match(/const CATCH_UP_INPUT = \[([^\]]*)\]/)?.[1] ?? '';
+  assert.ok(!list.includes("'scroll'"), 'a scroll cancel would cancel itself');
+  for (const type of ['wheel', 'pointerdown', 'keydown']) {
+    assert.ok(list.includes(`'${type}'`), `${type} is a reader saying no`);
+  }
+  assert.match(panelJs, /\(log\.parentElement \?\? log\)\.addEventListener\(type, cancelCatchUp/);
+});
