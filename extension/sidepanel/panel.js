@@ -2330,6 +2330,14 @@ async function loadSessions({ prefer = null } = {}) {
     return;
   }
 
+  // The list arrived, so whatever the last attempt reported is no longer true.
+  // Without this the notice outlives the failure that wrote it: `loadSessions`
+  // re-runs on every entry to the Chat tab, so a boot-time failure against an
+  // agent that was not up yet stayed on screen through every later success —
+  // read live as "Could not load conversations: not_found" above a picker that
+  // was by then working perfectly.
+  showError(el('sessionState') ?? el('notice'), null, { toggleHidden: true });
+
   sessionList = res.data.sessions ?? [];
   longMemory = res.data.longMemory ?? '';
 
@@ -2338,7 +2346,12 @@ async function loadSessions({ prefer = null } = {}) {
   // A first run has no sessions at all, and a Chat tab with no conversation is
   // not a state worth showing — it has no working directory and nowhere to put
   // a transcript. So the empty case makes one rather than asking.
-  if (!wanted && sessionList.length === 0) return void (await newSession({ silent: true }));
+  //
+  // Not silent, and that is the point: this is the *only* thing that gives a
+  // fresh profile its first conversation, and when it failed quietly the Chat
+  // tab was left with an empty picker, a disabled name box and nothing said —
+  // which reads as a New button that does not work.
+  if (!wanted && sessionList.length === 0) return void (await newSession());
 
   renderSessionPicker();
   /*
@@ -2503,10 +2516,10 @@ function renderTranscript() {
   renderPromptRail();
 }
 
-async function newSession({ silent = false } = {}) {
+async function newSession() {
   const res = await send(MSG.SESSION_NEW, {});
   if (!res.ok) {
-    if (!silent) showError(el('notice'), `Could not start a conversation: ${explainReply(res)}`, { toggleHidden: true });
+    showError(el('notice'), `Could not start a conversation: ${explainReply(res)}`, { toggleHidden: true });
     return;
   }
   session = res.data;

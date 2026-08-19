@@ -33,6 +33,9 @@
 
 import { CdpSession, browserSocketUrl } from './cdp.mjs';
 
+/** The manifest name, which is how AIDA's worker is told from a profile's others. */
+const EXTENSION_NAME = 'AIDA';
+
 const argv = process.argv.slice(2);
 const HEADLESS = argv.includes('--headless');
 const HEADED = argv.includes('--headed');
@@ -59,13 +62,60 @@ let pageTargetId = null;
 
 try {
   const { targetInfos } = await session.send('Target.getTargets');
-  const worker = targetInfos.find(
+  const workers = targetInfos.filter(
     (t) =>
       t.type === 'service_worker' &&
       t.url.startsWith('chrome-extension://') &&
       (!WANT_ID || t.url.includes(WANT_ID)),
   );
-  if (!worker) throw new Error('no extension service worker found - load the extension first');
+  if (!workers.length) throw new Error('no extension service worker found - load the extension first');
+
+  /**
+   * Ask each worker its own name, exactly as `load-extension.mjs` does.
+   *
+   * Taking the first `chrome-extension://` service worker is only correct in a
+   * profile that holds one extension, and the second browser's profile does
+   * not: React DevTools, Docs Offline and three others ride along in a seeded
+   * copy. `Target.getTargets` returned React DevTools first, so the name was
+   * written to a page that has an `options/index.html` of its own and none of
+   * AIDA's storage — 30s of polling, then a failure naming a "Keep/Remove"
+   * review prompt that was never there.
+   *
+   * That is what made this look like a 19223-only fault: browser A's profile
+   * carried one component extension with no options page, browser B's carried
+   * five real ones.
+   */
+  const named = async (worker) => {
+    try {
+      const { sessionId } = await session.send('Target.attachToTarget', {
+        targetId: worker.targetId,
+        flatten: true,
+      });
+      const probe = await session.send(
+        'Runtime.evaluate',
+        { expression: 'chrome.runtime.getManifest().name', returnByValue: true },
+        sessionId,
+      );
+      return probe.result?.value ?? null;
+    } catch {
+      // A worker that dies mid-probe is not the one we are looking for.
+      return null;
+    }
+  };
+
+  let worker = null;
+  for (const candidate of workers) {
+    if ((await named(candidate)) === EXTENSION_NAME) { worker = candidate; break; }
+  }
+  // An explicit `--id` is the caller stating which one it means, so honour it
+  // even if the manifest probe could not answer — the id came from
+  // `Extensions.loadUnpacked` and is better evidence than a race with boot.
+  if (!worker && WANT_ID) worker = workers[0];
+  if (!worker) {
+    throw new Error(
+      `no ${EXTENSION_NAME} service worker among ${workers.length} extension worker(s) - load the extension first`,
+    );
+  }
 
   const extensionId = worker.url.slice('chrome-extension://'.length).split('/')[0];
 

@@ -1,0 +1,24 @@
+# Line endings, pinned — because the tests read source as text.
+#
+# Git for Windows installs with `core.autocrlf=true`, so a fresh clone checked
+# out CRLF while the repository itself stores LF. Nothing in the product minds,
+# but a large part of this suite asserts on *source text* — `panelJs.includes(...)`
+# over two lines, with a `\n` in the assertion — and `\n` does not match `\r\n`.
+# Measured on a default Windows clone: eight tests failed before anything ran,
+# in five files, all of them for this and none of them for a real defect. That
+# is the worst shape a failure can take on a first run: it points at the feature
+# named in the test rather than at the checkout.
+#
+# Pinning `eol=lf` costs nothing here. The blobs are already LF, so this changes
+# no content — only what a checkout writes.
+* text=auto eol=lf
+
+# The one reader that wants the other convention. cmd.exe is unreliable with
+# LF-only batch files, and these two `.bat` launchers exist precisely for the
+# user who has never opened a terminal.
+*.bat text eol=crlf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.gguf binary

@@ -108,6 +108,54 @@ function Test-Endpoint([string]$url, [int]$tries = 20, [int]$delayMs = 500) {
     return $false
 }
 
+<#
+    Run one of the cdp/*.mjs helpers and hand back everything it printed,
+    together with the exit code it meant.
+
+    `2>&1` is what these three calls need - the helpers say the useful half on
+    stderr - and it is also what makes them fatal. In Windows PowerShell 5.1 a
+    native command's stderr, redirected this way, arrives as an ErrorRecord,
+    and `$ErrorActionPreference = 'Stop'` above promotes it to a *terminating*
+    error. So the script died on the line, before `$LASTEXITCODE` was ever
+    looked at, and printed the helper's own message as the fatal one.
+
+    That is not a hypothetical: `load-extension.mjs` writes its
+    `Extensions.loadUnpacked failed - asking the extension to reload itself`
+    note on stderr and then succeeds by the other route. The launcher reported
+    a failure for a reload that had worked, and none of the careful handling
+    below - the exit-code check, the message naming what actually went wrong -
+    could run, because the throw happened first.
+
+    So the preference is dropped for the length of the call and put straight
+    back, and the exit code is returned to be judged rather than inferred from
+    whether anything reached stderr.
+#>
+function Invoke-Node([string]$script, [string[]]$nodeArgs = @()) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        # Unwrapped back to plain text on the way through. Left as ErrorRecords
+        # they print with the whole 5.1 apparatus around them - `node.exe :`,
+        # a caret pointing at this file, CategoryInfo, FullyQualifiedErrorId -
+        # which makes one explanatory line from a helper look like a stack
+        # trace from the launcher. The regexes below read this string too, and
+        # they should be reading what the helper said.
+        $text = & node $script @nodeArgs 2>&1 |
+            ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { $_ } } |
+            Out-String
+        return [pscustomobject]@{ Output = $text; ExitCode = $LASTEXITCODE }
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
+<# Echo a helper's captured output the way the inline pipelines used to. #>
+function Write-NodeOutput([string]$text) {
+    foreach ($line in ($text -split "`r?`n")) {
+        if ($line.Trim()) { Write-Host "  $line" -ForegroundColor DarkGray }
+    }
+}
+
 Write-Host "=== AIDA startup ===" -ForegroundColor White
 Write-Host "    agent :$AgentPort  chrome :$Port  root $Root" -ForegroundColor DarkGray
 
@@ -243,8 +291,9 @@ if (Test-Endpoint "http://127.0.0.1:$Port/json/version" 1 0) {
 # because loadUnpacked does not survive a browser restart.
 Step 3 "Reloading the AIDA extension (--load-extension no longer works)..."
 $env:CHROME_PORT = "$Port"
-$loadOut = & node (Join-Path $Cdp 'load-extension.mjs') 2>&1 | Out-String
-$loadFailed = $LASTEXITCODE -ne 0
+$load = Invoke-Node (Join-Path $Cdp 'load-extension.mjs')
+$loadOut = $load.Output
+$loadFailed = $load.ExitCode -ne 0
 Write-Host $loadOut.TrimEnd() -ForegroundColor DarkGray
 if ($loadOut -match 'chrome-extension://([a-p]{32})') { $extId = $Matches[1] } else { $extId = $null }
 $verb = if ($loadOut -match 'extension (loaded|reloaded):') { $Matches[1] } else { 'loaded' }
@@ -268,13 +317,20 @@ Ok "extension $verb ($extId)"
 # Fatal only when a name was requested. Headed, this is a labelling nicety and
 # not worth failing a working environment over; with -Instance it is the thing
 # that stops two browsers answering to one name.
+#
+# `--id` is passed because step 3 already knows it. Without it the helper takes
+# the first extension service worker in the profile, and a seeded profile has
+# several - browser B's carries React DevTools, which has an options page of
+# its own and none of AIDA's storage. The name went there, polled for 30s, and
+# failed naming a review prompt that did not exist.
 $nameArgs = @()
 if ($Instance) { $nameArgs += $Instance }
 $nameArgs += $(if ($Headless) { '--headless' } else { '--headed' })
+if ($extId) { $nameArgs += @('--id', $extId) }
 
-& node (Join-Path $Cdp 'set-instance.mjs') @nameArgs 2>&1 |
-    ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray }
-$nameFailed = ($LASTEXITCODE -ne 0)
+$named = Invoke-Node (Join-Path $Cdp 'set-instance.mjs') $nameArgs
+Write-NodeOutput $named.Output
+$nameFailed = ($named.ExitCode -ne 0)
 
 # Land on Setup rather than a blank new tab. Chrome has to be started before
 # the extension exists, so the id is only knowable here - which is why this is
@@ -290,8 +346,7 @@ $nameFailed = ($LASTEXITCODE -ne 0)
 # Skipped headless: there is no window to show it in, and the tab would sit
 # there as a target for the rest of the session for nobody to read.
 if (-not $Headless) {
-    & node (Join-Path $Cdp 'open-options.mjs') $extId 2>&1 |
-        ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray }
+    Write-NodeOutput (Invoke-Node (Join-Path $Cdp 'open-options.mjs') @($extId)).Output
 }
 
 if ($nameFailed -and $Instance) {

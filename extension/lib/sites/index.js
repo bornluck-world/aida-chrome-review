@@ -767,8 +767,8 @@ export async function pageSubmit(sel, prompt) {
    * **Compared with the whitespace taken out of both sides**, because what a
    * rich-text editor reports is not the string that was put into it. Lexical
    * wraps every line in its own paragraph, and `innerText` puts a blank line
-   * between block elements - so `1
-  2
+   * between block elements - so `1
+  2
   3` goes in and `1
 
   2

@@ -147,6 +147,10 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D137](#d137) | A refused message is offered again as a paste | 2026-08-19 |
 | [D138](#d138) | The editor is asked what it holds with the whitespace taken out | 2026-08-19 |
 | [D139](#d139) | Only a function's source is injected, and a disabled control is an answer | 2026-08-19 |
+| [D142](#d142) | A helper explaining itself on stderr is not a failure, and PowerShell disagreed | 2026-08-20 |
+| [D143](#d143) | The extension is chosen by name, because a seeded profile carries five | 2026-08-20 |
+| [D144](#d144) | The first conversation is the panel's to make, and its failure is not silent | 2026-08-20 |
+| [D145](#d145) | Line endings are pinned, because the tests read source as text | 2026-08-20 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -4979,3 +4983,192 @@ Measured on chatgpt.com, which is where the number comes from:
 Verified live at both sizes, in the conversation it failed in: 200 KB went as a
 plain message, the 286,914-character sample went as a file card and ChatGPT
 replied to its contents, and an ordinary short message still goes as a message.
+
+## D142
+### A helper explaining itself on stderr is not a failure, and PowerShell disagreed
+
+`start-aida-19223.ps1` died at step 3 for a first-time user. The message named
+the extension, so that is where the looking happened; the extension was fine.
+
+**What it actually was.** `cdp/start-aida.ps1` sets
+`$ErrorActionPreference = 'Stop'` at the top, and called its three node helpers
+as `& node <script> 2>&1 | Out-String`. In Windows PowerShell 5.1 a native
+command's stderr, redirected that way, arrives as an `ErrorRecord` — and `Stop`
+promotes it to a **terminating** error. So the script died *on the line*,
+whatever the process exited with. Measured directly:
+
+```
+THREW: RemoteException: Extensions.loadUnpacked failed (x) - asking the
+extension to reload itself
+```
+
+That string is a **success** path. `load-extension.mjs` prints it when
+`Extensions.loadUnpacked` fails and it recovers through `chrome.runtime.reload()`,
+then exits 0. The launcher reported a fatal error for a reload that had worked.
+
+**The damage is wider than the one message.** Everything written to handle the
+failure properly sits *below* the call — `$loadFailed = $LASTEXITCODE -ne 0`,
+and the `Write-Error "the extension did not reload - Chrome is running whatever
+was loaded before, not the code on disk"` that names the real consequence. None
+of it can run, because the throw happens first. The considered error path was
+unreachable from the moment `2>&1` was written above it, and the `exit 1` that
+follows it never fired either: `Stop` had already terminated the script. It also
+aborts before `open-options.mjs`, so the Setup page — the one place a user can
+fix anything by hand — never opens. [D34](#d34)'s ordering fix was defeated from
+further up.
+
+**Chosen:** one `Invoke-Node` helper that drops the preference for the length of
+the call, restores it in a `finally`, and returns the exit code to be *judged*
+rather than inferred from whether anything reached stderr.
+
+`ErrorRecord`s are unwrapped to their message on the way through. Left alone
+they print with the whole 5.1 apparatus around them — `node.exe :`, a caret
+pointing into this file, `CategoryInfo`, `FullyQualifiedErrorId` — so one
+explanatory line from a helper reads as a stack trace from the launcher. The
+regexes below it read that same string, and they should be reading what the
+helper said.
+
+**Rejected:** dropping `2>&1`. The helpers say the *useful* half on stderr —
+which extension id, which URL, what to check — and losing it would trade a false
+failure for a silent one.
+
+**Rejected:** removing `$ErrorActionPreference = 'Stop'`. It is doing real work
+everywhere else in the script; the fault was never the preference but applying
+it to a stream that carries prose.
+
+**The general shape, worth keeping:** exit codes are the contract, stderr is
+commentary, and any `2>&1` under `Stop` conflates them. All three call sites
+were converted, not just the one that was observed failing — the other two had
+the identical bug and had simply not been unlucky yet.
+
+Verified in Windows PowerShell 5.1.19041.6456: the helper survives stderr at
+exit 0, still reports exit 1 as a failure, the launcher's
+`chrome-extension://([a-p]{32})` and `extension (loaded|reloaded):` regexes
+still match the cleaned text, and both launchers run to `exit 0`.
+
+## D143
+### The extension is chosen by name, because a seeded profile carries five
+
+Found by the retest of [D142](#d142), and the reason the launcher had something
+to fail on in the first place. With the throw gone, step 3 printed what it had
+been dying of:
+
+```
+could not set the instance name: the options page never bound chrome.storage —
+5 attempt(s) over 30s, last URL
+chrome-extension://fmkadmapgofadopljbjfkapdkoienihi/options/index.html
+```
+
+That id is **React Developer Tools**. `set-instance.mjs` took the first
+`chrome-extension://` service worker `Target.getTargets` handed back and used
+its id, so it opened another extension's `options/index.html`, waited for AIDA's
+`chrome.storage` to appear on a page that has none, and gave up after 30 seconds
+blaming a "Keep/Remove" review prompt that was not there.
+
+**This is the whole of the 19222-versus-19223 asymmetry**, and it is on disk:
+
+| profile | extensions |
+| --- | --- |
+| `isolated-19222c` | 1 — a Chrome component with no options page |
+| `isolated-19223c` | **5** — React DevTools, Docs Offline, and three more |
+
+Browser A had nothing to trip over. Browser B was seeded from a real profile and
+carries whatever that profile had. Nothing about the second browser's
+*configuration* differed, which is why it read as a port-specific fault.
+
+**Chosen:** ask each worker its own name — `chrome.runtime.getManifest().name` —
+and take the one that answers `AIDA`.
+
+**This fix already existed, in another file.** `load-extension.mjs` has
+`findAidaWorker`, and a comment saying why: *"Matching on `background.js` alone
+would happily pick up any other unpacked extension in the profile."* It was
+written for exactly this and never reached `set-instance.mjs`. A reasoning
+comment protects the file it is in and nothing else.
+
+The launcher also passes `--id $extId` now. The flag already existed and was
+never used; step 3 has known the id since the line above, and an id that came
+back from `Extensions.loadUnpacked` is better evidence than a probe racing the
+worker's boot. An explicit `--id` therefore wins even when the manifest probe
+cannot answer.
+
+Measured on browser B: 30s and a failure, against **0.8s** and the right
+extension. Verified both through the launcher and standalone with no `--id`,
+which is the harder case.
+
+## D144
+### The first conversation is the panel's to make, and its failure is not silent
+
+A fresh profile opened the Chat tab and found an empty picker, a disabled name
+box, and `Could not load conversations: not_found`. New appeared to do nothing.
+
+`loadSessions()` is the **only** thing that gives a fresh profile its first
+conversation — the `sessionList.length === 0` branch that calls `newSession()`
+rather than asking. When the `GET /sessions` call failed for any reason it
+showed an error and returned, skipping that branch, and the tab was left with
+`session = null`: nothing to type into, nowhere for a script to run, no
+transcript.
+
+Two things kept it that way.
+
+**The error outlived its cause.** The success path never cleared the notice, and
+`loadSessions` re-runs on every entry to the Chat tab — so a failure at boot,
+against an agent that was not up yet, stayed on screen through every later
+success. Read live: the message was displayed while the same call was returning
+`ok: true`. An error that survives its own fix is worse than no error, because
+it sends the reader after a problem that is already gone.
+
+**The first attempt was silent.** `newSession({ silent: true })` meant that when
+the one thing responsible for the first conversation failed, nothing was said at
+all. The flag is gone; there is no case where this should fail quietly.
+
+**And the 404 named no route.** `not_found` is the unmatched-route fallback, and
+`/sessions` is mounted unconditionally — so the message described something that
+could not happen in the build being read. `notFound` logged nothing, so the
+agent window, which exists to be the place failures show up, had no trace of it
+either. It now logs `route_not_found` with method and path. A 404 on this port
+means a caller and this build disagree about the surface, and the usual reason
+is a **stale agent still listening on 8787**: step 1 of the launcher leaves an
+existing agent alone, checks only `relayEnabled`, and `/health` reports a
+hardcoded version, so nothing on either side can tell which build is answering.
+
+Verified against the real condition rather than a mock — the agent emptied of
+sessions, the extension reloaded, the Chat tab entered: a conversation is
+created, the picker names it, the name box is live, and there is no notice.
+
+## D145
+### Line endings are pinned, because the tests read source as text
+
+A fresh clone on Windows failed eight tests before anything ran.
+
+Git for Windows installs with `core.autocrlf=true`. The repository stores LF, so
+a default clone checks out CRLF — and a large part of this suite asserts on
+*source text*, `panelJs.includes(...)` across two lines with a `\n` in the
+assertion. `\n` does not match `\r\n`. Measured: 5,425 CRLF pairs and 0 bare LF
+in the working copy of `panel.js`, against a blob holding 5,412 LF and no CRLF.
+
+**Chosen:** a `.gitattributes` pinning `* text=auto eol=lf`, with `*.bat` kept at
+CRLF because cmd.exe is unreliable without it and those two launchers exist for
+the user who has never opened a terminal.
+
+**Why it matters more than a whitespace preference.** The failures named
+features — "a panel with nothing stored still opens a conversation", "a quote
+keeps the whole message" — so a first run pointed at five files of product code
+and never at the checkout. That is the worst shape a failure can take on a first
+run, and it is the same complaint [PLAN.md](PLAN.md) §0 makes about
+source-string assertions from the other direction: they cannot tell whether a
+branch is reachable, and they cannot tell a line ending from a defect either.
+
+**Rejected:** normalising in the tests, by stripping `\r` as each file is read.
+It works, it is twelve edits across twelve files, and it leaves the working tree
+disagreeing with the repository for everything *else* that reads these files.
+The checkout is the thing that was wrong.
+
+One file was committed with CRLF — `extension/lib/sites/index.js`, alone among
+158 — and renormalises with the change. `git diff --ignore-all-space` on it is
+empty; the content is untouched.
+
+Result: **515 passing and 8 failing, to 524 passing and 0 failing.** What remains
+is one file-level timeout in `browser-tabs.test.js`, whose own eighteen
+assertions all pass — it leaks a handle and keeps the event loop alive, which
+cancels seven `mcp.test.js` subtests as collateral. That one is older than this
+change and is tracked in [PLAN.md](PLAN.md) §14.2.

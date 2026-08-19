@@ -1,6 +1,15 @@
 import { log } from '../logger.js';
 
+/**
+ * Nothing matched. Said in the log as well as on the wire, because `not_found`
+ * on its own names no route: the panel reported "Could not load conversations:
+ * not_found" for a `/sessions` that plainly exists in the source being read,
+ * and the agent window had nothing in it to say which path had missed. A 404
+ * here means a caller and this build disagree about the surface — a stale agent
+ * still listening on the port is the usual reason — and that is worth one line.
+ */
 export function notFound(req, res) {
+  log.warn('route_not_found', { method: req.method, path: req.path });
   res.status(404).json({ error: 'not_found' });
 }
 
