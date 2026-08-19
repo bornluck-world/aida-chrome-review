@@ -8,15 +8,15 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | --- | --- | --- |
 | [D1](#d1) | Local HTTP agent, not Chrome Native Messaging | 2026-07-28 |
 | [D2](#d2) | Agent-with-approval, not propose-only chat | 2026-07-28 |
-| [D3](#d3) | Two front-ends: extension + local web portal | 2026-07-28 |
+| [D3](#d3) | Two front-ends: Chrome extension + local web portal | 2026-07-28 |
 | [D4](#d4) | Execution off by default; `approve` is the working mode | 2026-07-28 |
 | [D5](#d5) | Baton-passed duplex, not free-running | 2026-07-28 |
 | [D6](#d6) | Stateless workers — spawn per turn | 2026-07-28 |
 | [D7](#d7) | Browser tools scoped per peer; Codex gets none | 2026-07-28 |
 | [D8](#d8) | Scope fixed at 15 cases, 4 families | 2026-07-28 |
-| [D9](#d9) | ~~Web bridge build order: D3 → D1 → D4~~ — superseded by [D11](#d11) | 2026-07-28 |
+| [D9](#d9) | ~~Web bridge build order: D3 → D1 → D4~~ | 2026-07-28 |
 | [D10](#d10) | Explicitly out of scope | 2026-07-28 |
-| [D11](#d11) | D4 built first; web bridge is in scope, experimental | 2026-07-29 |
+| [D11](#d11) | D4 built first; the web bridge is in scope, experimental | 2026-07-29 |
 | [D12](#d12) | Transport is per site, not global — extension **and** CDP | 2026-07-29 |
 | [D13](#d13) | Pause is a turn boundary; stop is the mid-stream control | 2026-07-29 |
 | [D14](#d14) | Adapters are verified against live Chrome, not mocks | 2026-07-29 |
@@ -25,12 +25,31 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D17](#d17) | Extension mode is the default for relay peers; CDP is the fallback | 2026-07-29 |
 | [D18](#d18) | `maxTurns: 0` means unlimited — the turn cap is opt-out | 2026-07-29 |
 | [D19](#d19) | Turn completion needs two signals, not a message count | 2026-07-29 |
+| [D20](#d20) | Stop and pause unwind the loop differently, so only one of them was safe | 2026-07-29 |
+| [D21](#d21) | The next prompt belongs to the run, not to the loop | 2026-07-29 |
+| [D22](#d22) | `stop` answers "what do I click", not "is it still generating" | 2026-07-29 |
+| [D23](#d23) | The thinking summary shares the answer's node, so no choice of node could fix it | 2026-07-29 |
+| [D24](#d24) | A timeout should say which way it failed | 2026-07-29 |
+| [D25](#d25) | A union of nested selectors is not a "message", and the outermost one talks | 2026-07-29 |
+| [D26](#d26) | An attribute selector cannot test a value the site never sets | 2026-07-29 |
+| [D27](#d27) | "What can AIDA reach" is a question you ask before starting a run | 2026-07-29 |
+| [D28](#d28) | Two ways to type into a rich editor, and both were firing | 2026-07-29 |
+| [D29](#d29) | Two more sites, and neither calls it "Send" | 2026-07-29 |
+| [D30](#d30) | Whether a site needs an account is the first thing to know, and the probe cannot see it | 2026-07-30 |
+| [D31](#d31) | Grant and revoke belong in the panel, because a panel click is user activation | 2026-07-30 |
+| [D32](#d32) | Picking up a conversation already in progress | 2026-07-30 |
+| [D33](#d33) | A completion rule with a vacuous clause, and how to notice | 2026-07-30 |
+| [D34](#d34) | Grabbing and launching are two acts, not one | 2026-07-30 |
 | [D35](#d35) | Startup is resumable and model tabs open only on demand | 2026-07-30 |
+| [D36](#d36) | A composer is not readiness when the site is signed out | 2026-07-30 |
+| [D37](#d37) | ChatGPT's signed-out mobile-web layout is a separate adapter shape | 2026-07-30 |
 | [D38](#d38) | Chat replaces provider chat with a checkpointed ChatGPT → PowerShell Flow | 2026-07-30 |
 | [D39](#d39) | Runtime state lives in the repository-local `.aida` directory | 2026-07-30 |
+| [D140](#d140) | PowerShell jobs use a configurable visible, close-paused console | 2026-07-30 |
+| [D141](#d141) | Flow calls are retained as inspectable PowerShell scripts | 2026-07-30 |
 | [D40](#d40) | A pause outranks every progress state, enforced in `transition()` | 2026-07-30 |
 | [D41](#d41) | Flow waits for the command to exit, not for the window to be closed | 2026-07-30 |
-| [D42](#d42) | The extension reloads on every Chrome start; a failed reload is fatal | 2026-07-31 |
+| [D42](#d42) | The extension is reloaded on every Chrome start, and a failed reload is fatal | 2026-07-31 |
 | [D43](#d43) | `config.json` is a committed project file at the repository root | 2026-07-31 |
 | [D44](#d44) | A Flow call runs *in* its script directory | 2026-07-31 |
 | [D45](#d45) | Site routing is editable from the panel, live and persisted | 2026-07-31 |
@@ -70,16 +89,71 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D79](#d79) | Weights are deleted by the agent's refusal, not the button's | 2026-08-15 |
 | [D80](#d80) | A key can be typed into the panel, and one provider is rebuilt around it | 2026-08-15 |
 | [D81](#d81) | Colour for the panel, plain text for the model | 2026-08-15 |
-| [D82](#d82) | A hosted model gets its own shell ceiling, and never inherits auto | 2026-08-15 |
-| [D83](#d83) | A skill for a small model picks commands whose output is the answer | 2026-08-15 |
+| [D82](#d82) | A hosted model gets its own shell ceiling, and never inherits `auto` | 2026-08-15 |
+| [D83](#d83) | A skill for a small model picks commands whose output *is* the answer | 2026-08-15 |
 | [D84](#d84) | Relay fails fast on a silent peer, and reloads a busy one | 2026-08-15 |
 | [D85](#d85) | Flow and Relay serve skills as instructions only | 2026-08-15 |
 | [D86](#d86) | Qwen3.5 does call tools; MiniCPM5 does not, and now for a reason | 2026-08-15 |
 | [D87](#d87) | Effort is per model; a compacted conversation lives in the prompt, not in a faked turn | 2026-08-15 |
 | [D88](#d88) | A native crash cannot be caught, so the agent is supervised | 2026-08-15 |
+| [D89](#d89) | One `effort` for a provider is one too few | 2026-08-17 |
+| [D90](#d90) | An empty file is a better instruction than a README | 2026-08-17 |
+| [D91](#d91) | A tooltip that fits is still 200px of width | 2026-08-17 |
+| [D92](#d92) | The chip is the button | 2026-08-17 |
+| [D93](#d93) | An error you cannot clear stops being an error | 2026-08-17 |
+| [D94](#d94) | The agent owns conversations, and `/chat` stays stateless | 2026-08-17 |
+| [D95](#d95) | A synthetic user gesture reopens the side panel | 2026-08-17 |
+| [D96](#d96) | Six panels, because the transcript was losing an argument with its settings | 2026-08-17 |
+| [D97](#d97) | A field can be dropped between panel and agent with nothing to show for it | 2026-08-17 |
+| [D98](#d98) | One working directory per conversation | 2026-08-17 |
+| [D99](#d99) | Page and Tabs read through the debug port, not through a permission | 2026-08-17 |
+| [D100](#d100) | The approval ceiling is a dropdown, and defaults to `auto` | 2026-08-17 |
+| [D101](#d101) | A route that persists must be told where | 2026-08-17 |
+| [D102](#d102) | Attach a tab's identity, not its contents | 2026-08-17 |
+| [D103](#d103) | A conversation you cannot name is one you cannot find | 2026-08-17 |
+| [D104](#d104) | The composer grows four lines, then it is yours | 2026-08-17 |
+| [D105](#d105) | `max_tokens` counts thinking, so Compact was spending its whole budget on it | 2026-08-17 |
+| [D106](#d106) | Clear is gone; New already did it, without the destruction | 2026-08-18 |
+| [D107](#d107) | The transcript's scrollbar becomes a rail of the questions you asked | 2026-08-18 |
+| [D108](#d108) | Overview shows the body that goes out, not its system half | 2026-08-18 |
+| [D109](#d109) | Two rows, one shape: the model row is built like the session row | 2026-08-18 |
+| [D110](#d110) | Two bugs the session picker was hiding | 2026-08-18 |
+| [D111](#d111) | Delete asks first, and says what it is taking | 2026-08-18 |
+| [D112](#d112) | Selector marks the element rather than describing it | 2026-08-18 |
+| [D113](#d113) | The scrollbar comes back, and the rail stops needing protection | 2026-08-18 |
+| [D114](#d114) | The context line counts, and 90% compacts itself | 2026-08-18 |
+| [D115](#d115) | A mark, and how to find the element when the mark is gone | 2026-08-18 |
+| [D116](#d116) | The preview names the skills that actually went in | 2026-08-18 |
+| [D117](#d117) | Picking a conversation hands you its name; New hands you the composer | 2026-08-18 |
+| [D118](#d118) | The mark lasts as long as you can see what it marks | 2026-08-18 |
+| [D119](#d119) | The transcript remembers which model wrote each reply | 2026-08-18 |
+| [D120](#d120) | Attach moves out of the composer and into a bordered bar | 2026-08-18 |
+| [D121](#d121) | Every tooltip on an edge opens back into the panel | 2026-08-18 |
+| [D122](#d122) | A finished reply comes back to you, ten seconds later | 2026-08-18 |
+| [D123](#d123) | The grace period looks back, not forward | 2026-08-18 |
+| [D124](#d124) | The chat bar is two groups, and the right one wraps whole | 2026-08-18 |
+| [D125](#d125) | Tabs and picked elements are two sections, and either drops one at a time | 2026-08-18 |
+| [D126](#d126) | Tool loops end on repetition, not on a round count | 2026-08-18 |
+| [D127](#d127) | Compaction has a deadline, and says how long it has been going | 2026-08-18 |
+| [D128](#d128) | Every message can be quoted, copied, or branched from | 2026-08-18 |
+| [D129](#d129) | A rate limit is waited out, not failed | 2026-08-19 |
+| [D130](#d130) | Clear-everything goes; each attachment already drops on its own | 2026-08-19 |
+| [D131](#d131) | A file is attached by path, and the path is all that is sent | 2026-08-19 |
+| [D132](#d132) | A message can carry a picture, in a shape that is nobody's dialect | 2026-08-19 |
+| [D133](#d133) | A screenshot is measured in the page and taken from outside it | 2026-08-19 |
+| [D134](#d134) | Screens, not just pages | 2026-08-19 |
+| [D135](#d135) | The screenshot script is the thing the malware signature describes | 2026-08-19 |
+| [D136](#d136) | A large paste stays text in ChatGPT | 2026-08-19 |
+| [D137](#d137) | A refused message is offered again as a paste | 2026-08-19 |
+| [D138](#d138) | The editor is asked what it holds with the whitespace taken out | 2026-08-19 |
+| [D139](#d139) | Only a function's source is injected, and a disabled control is an answer | 2026-08-19 |
 
-> **The index is incomplete** — D20–D34, D36 and D37 exist in the file but have
-> no row here. Fix pending.
+> **Ordered as the file is**, which is the order the decisions were taken — so
+> the number is an identifier, not a position. Two of them read oddly for that
+> reason: **D140 and D141 sit between D39 and D42**, because they were written
+> as a second D40 and D41 and carried those numbers for three weeks. Every
+> inbound link meant the *other* pair, so the duplicates were the ones renumbered
+> and they kept their place in the sequence.
 
 ---
 
@@ -642,7 +716,7 @@ paired extension, so no re-pair is required. Deleting the checkout now also
 deletes AIDA's local state unless `.aida/` is backed up first. Windows ACL
 hardening remains unimplemented; gitignore prevents commits, not local reads.
 
-## D40
+## D140
 ### PowerShell jobs use a configurable visible, close-paused console
 
 **Chosen:** `visiblePowerShell` defaults to `true` and applies to every job
@@ -668,7 +742,7 @@ it without turning a successful command into a timeout. The job remains
 does not return the result to ChatGPT prematurely. Output caps and Stop still
 kill the entire launcher/host/command process tree.
 
-## D41
+## D141
 ### Flow calls are retained as inspectable PowerShell scripts
 
 **Chosen:** every policy-approved Flow `aida_call` is materialized as a
@@ -964,7 +1038,7 @@ same as a user picking one in front of a banner that says what it means, and
 the most permissive mode is the wrong thing to infer from silence.
 
 **Why hidden by default:** the visible runner leaves each finished console on
-screen at a close prompt ([D41](#d41)). That is useful for one call and a pile
+screen at a close prompt ([D41](#d140)). That is useful for one call and a pile
 of windows to dismiss for a chain of them, which is what Flow produces. Per-run
 opt-in survives; only the default flipped.
 
@@ -1456,8 +1530,8 @@ and DeepSeek is asked for its `aida_call` as plain text rather than in a code
 fence.
 
 **The finding that decided the shape.** DeepSeek truncates a rendered code block
-in the DOM. Proven with an A/B inside a single message: the same JSON in a
-```json fence rendered as `{"id":"probe-1","command":"Get` — 30 characters —
+in the DOM. Proven with an A/B inside a single message: the same JSON in
+a ```` ```json ```` fence rendered as `{"id":"probe-1","command":"Get` — 30 characters —
 while the plain-prose copy beside it arrived complete. The whole
 `.md-code-block`, Copy/Download banner included, was 46 characters, so no
 selector recovers the rest. Unfenced, the same call landed whole at 111
@@ -1538,8 +1612,8 @@ all, and a 1,255-character JSON block elsewhere in the transcript measured
 `innerText.length === textContent.length` with `scrollHeight === clientHeight`.
 Nothing is clipped.
 
-What it does instead is **replace the language tag with its own label**. A
-```aida_call fence arrives through `innerText` as:
+What it does instead is **replace the language tag with its own label**.
+An ```` ```aida_call ```` fence arrives through `innerText` as:
 
     Code snippet
     {"id":"probe-ab-1","command":"Get-ChildItem …"}
@@ -1749,9 +1823,10 @@ site that attaches perfectly well. Unit tests would not have found it; the first
 live call did, in 16ms. It now lives inside `selectors`, with a test asserting
 it is not on the site object.
 
-**`aidaResultPrompt` was site-blind.** Its part-request example was a hardcoded
-```aida_call fence on every site, while the setup prompt beside it was already
-site-aware — so it told DeepSeek to send a block it truncates and Gemini to send
+**`aidaResultPrompt` was site-blind.** Its part-request example
+hardcoded an ```` ```aida_call ```` fence on every site, while the
+setup prompt beside it was already site-aware — so it told DeepSeek to
+send a block it truncates and Gemini to send
 one whose language tag it replaces. It now renders through `CALL_FORMS`. This
 matters more now, not less: the chain is the last rung, so when it is reached at
 all it is because everything else has already failed.
@@ -4367,6 +4442,69 @@ Image and Screenshot were **left out of the menu** rather than shipped disabled.
 They are the next two commits, and the panel's own guard — every button id must
 be named in `panel.js` ([D130](#d130)) — refused them, correctly: a control that
 does nothing is worse than one that is not there yet.
+
+---
+
+## D132
+### A message can carry a picture, in a shape that is nobody's dialect
+
+**Chosen:** message content may be a string, as before, or an array of house
+parts — `{ type: 'text', text }` and `{ type: 'image', mediaType, data }`, with
+`data` base64 and no `data:` prefix. Each adapter translates it on the way out.
+
+**The cheap way is the one that hurts later.** Adopting whichever vendor shape
+arrived first and passing it through costs nothing today. The bill comes when
+the second adapter is written: OpenAI wants
+`{ type: 'image_url', image_url: { url } }`, Anthropic wants
+`{ type: 'image', source: { type: 'base64', media_type, data } }`, and a local
+model wants neither — so every other adapter becomes a translator *of the first
+vendor* rather than of AIDA, inheriting that vendor's future changes as its own
+problem. A house shape that nobody owns is the same decision tools already took
+([D72](#d72)).
+
+**A string stays a string.** Wrapping every turn in a one-element array to
+support the minority that carry a picture would change every request AIDA makes,
+for the benefit of a few; the plain form is the one every server agrees on.
+
+**Images go before the text**, so the question arrives about something already
+seen.
+
+**Capability is per model and measured**, not inherited from a model card:
+`images: true` comes from OpenRouter's own `input_modalities`, queried rather
+than assumed. Local weights never qualify. The menu entry greys out and the
+attachment bar names the model that cannot see — *where the attachment is*,
+rather than at send time, which is the moment it can still be acted on.
+
+**But the adapters flatten rather than let a vendor refuse the whole request**,
+because the model can be switched after the attachment and the panel's warning
+is advice, not a lock. Flattening leaves `[an image was attached here]`:
+dropping it silently would leave "what does this say?" referring to nothing,
+which reads as the user being incoherent rather than as something having been
+removed.
+
+**Refused before the vendor sees it.** `contentProblem` is shared by `/chat` and
+`/sessions`, because a transcript one accepts and the other rejects is a
+conversation you can hold but never save. It checks the parts, the media type,
+that the data really is base64, at most four images, and 5MB each — on the
+*decoded* size, since base64 is 4/3 of the real number and a limit nobody can
+compute in their head is a limit nobody respects. A malformed payload passed
+onward returns an opaque 400 about the whole request, minutes and one billed
+call later.
+
+**Resized to 1568px on the long edge in the panel**, which is the only party
+with a canvas — about 460 tokens against 1,100 for a 4K capture. PNG and WebP
+keep their encoding; JPEG would put ringing around every glyph of a screenshot.
+
+**An image is spent by sending it.** It rides in the message rather than as a
+reference in its text, so it is not re-sent on every later turn at full price.
+
+Found live: `applyChatModel` did not redraw the attachment bar, so a capability
+that belongs to the model kept its previous answer after a switch.
+
+Verified against a recording endpoint: a 2400x1400 PNG attached as
+`bands.png · 1568x915`, switching to LFM2.5 raised the warning, and switching
+back and sending put it in the transcript and delivered `image_url` with a PNG
+data URI followed by the text.
 
 ---
 

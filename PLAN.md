@@ -9,12 +9,14 @@ AI assistant that lives in Chrome and can reach the local machine.
 > **Picking this up cold?** Read in this order: §0 (state of play) and §0.1 (what is written but unproven), §15 (how to get a working environment — this is the part that costs a day if you improvise), §14.2 (what's left, per phase), §10 (open questions), then §16 (traps that have already bitten, with symptoms).
 >
 > **Just want it running?** [INSTRUCTION.md](INSTRUCTION.md) is the five-minute path and assumes nothing. This file is why each of those steps exists.
+>
+> **§ references point at numbered items too.** `§10.1` is item 1 of §10, not a heading — sections that are plain numbered lists are referred to the same way as ones with subheadings.
 
 ---
 
 ## 0. State of play
 
-Last verified: **2026-07-29**, live against two signed-in Chrome instances.
+Last verified: **2026-08-19**, live against a signed-in Chrome instance, and for the relay legs two.
 
 | | Status |
 | --- | --- |
@@ -22,12 +24,14 @@ Last verified: **2026-07-29**, live against two signed-in Chrome instances.
 | Phase 5 (delegation) | ⛔ blocked — no `codex` CLI installed |
 | Phase 6 (orchestration) | ⛔ blocked — Desktop-vs-Claude-Code decision (§10.1) |
 | Phase 7 / D4 relay | 🟡 works end to end; D1 and D3 blocked on no `claude` CLI. **No run has reached task completion** — §0.1 P1 |
-| ChatGPT → PowerShell Flow | ✅ verified live: rendered call → PowerShell exit 0 → focus restored → result in same conversation |
+| ChatGPT → PowerShell Flow | ✅ verified live: rendered call → PowerShell exit 0 → focus restored → result in the same conversation. A result that is too big for a chat box now gets there anyway - 256 KB goes in the composer and anything heavier goes as a pasted file card, with the site's own refusals caught three ways behind that ([D137](SUMMARIZE.md#d137), [D139](SUMMARIZE.md#d139)); verified live at 200 KB and at 286,914 characters. An ordinary large paste **stays text**, because a file card takes the words out of the transcript the run reads ([D136](SUMMARIZE.md#d136)). |
 | Chat surface | ✅ local weights and two hosted vendors, chosen from one dropdown; the whole outgoing **body** is visible — system, transcript and unsent draft — and the instruction editable ([D67](SUMMARIZE.md#d67), [D69](SUMMARIZE.md#d69), [D70](SUMMARIZE.md#d70), [D76](SUMMARIZE.md#d76), [D108](SUMMARIZE.md#d108)). Verified live 2026-08-15: LFM2.5 ran PowerShell from a skill and answered from stdout; OpenRouter and Agnes each answered a turn. The transcript navigates by a rail of your own prompts rather than a scrollbar ([D107](SUMMARIZE.md#d107)); verified live 2026-08-18 at three prompts and at forty. Context attaches as a tab, a set of tabs, or **one element you click**, which carries how to find it again after a re-render ([D112](SUMMARIZE.md#d112), [D115](SUMMARIZE.md#d115)) and sits in its own section of the attachment bar, droppable one at a time ([D125](SUMMARIZE.md#d125)); a file on the machine attaches by path, checked before it lands ([D131](SUMMARIZE.md#d131)); Delete asks first ([D111](SUMMARIZE.md#d111)). The context line counts `used / limit` and compacts itself at 90% ([D114](SUMMARIZE.md#d114)), and compaction is bounded and counted rather than a frozen label ([D127](SUMMARIZE.md#d127)) — verified live at 96% on a 1,792-token window. Attach and Compact share one bordered bar, which folds the controls onto their own row when the panel is too narrow to hold both ([D120](SUMMARIZE.md#d120), [D124](SUMMARIZE.md#d124)), and a reopened transcript still names the model that wrote each reply ([D119](SUMMARIZE.md#d119)). Any message can be quoted into the composer, copied, or branched into a new conversation that keeps the history up to it ([D128](SUMMARIZE.md#d128)). Tooltips on the panel's edges open inward ([D121](SUMMARIZE.md#d121)), and a reply that lands while you are not scrolling brings the view to it at once, tool rounds included ([D122](SUMMARIZE.md#d122), [D123](SUMMARIZE.md#d123)) — both verified live 2026-08-18. |
 | Tools on hosted models | ✅ [D72](SUMMARIZE.md#d72). A rate limit is waited out on the server's own terms rather than failing the turn ([D129](SUMMARIZE.md#d129)). A turn runs as many rounds as the work needs, and ends on repetition rather than on a count ([D126](SUMMARIZE.md#d126)). Verified live 2026-08-15: Luna listed the open tabs, then rewrote an `h1` and filled an input on a scratch page — confirmed by reading the DOM back independently, not from the model's account of it. |
 | Skills | ✅ one folder, per-surface scoping, and capability auto-enable ([D65](SUMMARIZE.md#d65), [D73](SUMMARIZE.md#d73)). `browser-control` reaches LFM2.5, both OpenRouter models and Agnes; MiniCPM5 and Qwen3.5 meet neither requirement and are left alone. |
 | Models view | ✅ three sources — **Web**, Local, API — listed one row per model, with the live one tinted ([D71](SUMMARIZE.md#d71)). It describes; Chat chooses. |
-| Tests | verified 2026-08-19: **479 total, 479 passing**. Covers skills scoping and capability auto-enable, provider presets, key resolution order, model switching without a restart, streamed tool-call accumulation, the prompt preview, and the Chat tab's own markup — the prompt rail, the two button pairs, the session picker's two fixes, the delete confirmation, the element picker — including that its injected script cleans up every listener it adds — and two guards on the skill budget: every shipped skill must fit it alone, and a trimmed skill must never be reported as used. Four more assert that every tooltip on a panel edge opens back inward and carries exactly one label, and that the catch-up scroll fires at every boundary unless the reader has just scrolled ([D121](SUMMARIZE.md#d121), [D123](SUMMARIZE.md#d123)). |
+| Attachments | ✅ the composer takes a file by path, checked before it lands ([D131](SUMMARIZE.md#d131)); an image in a shape that is nobody's dialect and translated per adapter, refused early for a model that cannot see ([D132](SUMMARIZE.md#d132)); and a screenshot - a dragged box or the whole scrolling page - measured in the page and taken from outside it ([D133](SUMMARIZE.md#d133)). Browser sources stay on the bar; the composer gets a paperclip. |
+| Desktop capture | 🟡 **on hold, at your call.** Region, active window, whole desktop and per-monitor, through PowerShell and GDI, as a panel action and never a tool ([D134](SUMMARIZE.md#d134)). Script side verified live including a real drag and four error paths; the **panel-driven pass has never been run** - §0.1 P4. Written with no P/Invoke at all, because that is what Defender matches, and it recommends no exclusion ([D135](SUMMARIZE.md#d135)). |
+| Tests | verified 2026-08-19: **530 total, 530 passing**, across 43 files. Covers skills scoping and capability auto-enable, provider presets, key resolution order, model switching without a restart, streamed tool-call accumulation, the prompt preview, and the Chat tab's own markup - the prompt rail, the two button pairs, the session picker's two fixes, the delete confirmation, and the element picker, including that its injected script cleans up every listener it adds - plus two guards on the skill budget: every shipped skill must fit it alone, and a trimmed skill must never be reported as used. Newer: a rate limit read from the server's own headers ([D129](SUMMARIZE.md#d129)), a tool loop that ends on repetition rather than on a count ([D126](SUMMARIZE.md#d126)), an image refused before it reaches a model that cannot see ([D132](SUMMARIZE.md#d132)), `POST /files/stat` returning metadata and never contents ([D131](SUMMARIZE.md#d131)), the capture script carrying no P/Invoke and recommending no antivirus exclusion ([D135](SUMMARIZE.md#d135)), and every panel button id being named in `panel.js` ([D130](SUMMARIZE.md#d130)). **`page-submit.test.js` is the shape to copy**: it compiles `pageSubmit` from its own source and runs it against a fake page on a clock the test drives, because a source-string assertion is satisfied by the code written to satisfy it and cannot tell whether a branch is reachable ([D139](SUMMARIZE.md#d139)). |
 
 **What works right now**, verified live rather than inferred:
 
@@ -55,19 +59,20 @@ claude      extension  claude  READY  (signed in  - conversation pinned)
 
 ### 0.1 Pending — carried, not forgotten
 
-Two items are written and reviewed but **have never been observed working**. Neither is blocked on code: each needs a live condition that cannot be manufactured from this side. They are listed here so the gap stays visible, because the failure mode of an unverified path is that it gets quietly counted as done.
+P1, P2 and P4 are written and reviewed but **have never been observed working**. None is blocked on code: each needs a live condition that cannot be manufactured from this side. They are listed here so the gap stays visible, because the failure mode of an unverified path is that it gets quietly counted as done.
 
-**P3 joins them, and it is a decision rather than a wait** — see the table below.
+**P3 sits with them and is a decision rather than a wait** — see the table below.
 
 | # | Pending | What it needs | Why it cannot be closed alone |
 | --- | --- | --- | --- |
 | P1 | **A relay run reaching task completion.** Turns alternate and a 4-turn run has finished (§0), but no relay has ever driven a task to its *end state*. | One dependably signed-in second peer. | The peers are not available: Gemini accepts a prompt and never speaks, DeepSeek is signed out, and Kimi/Grok/Perplexity/Claude have no tab open. Signing in is a human action in a real browser. |
 | P3 | **The two shipped skills do not fit in one prompt.** `browser-control` (5,481 chars) and `machine-facts` (2,133) are 7,614 against a 6,000-character budget, so on any turn that chooses both, the second is dropped whole — measured: `browser-control` is the one that goes. | A decision about the budget, not a wait. | It is a real trade: the budget exists because LFM2.5 is 230M and a long prompt makes it measurably worse ([D65](SUMMARIZE.md#d65)), and a 1M-token hosted model has no business answering to the same 6k ceiling. The options are a per-capability budget, splitting `browser-control`, or raising the flat number. All three are judgement calls with costs, so none was taken unilaterally. **Visible now** rather than silent: Overview names dropped skills ([D116](SUMMARIZE.md#d116)). |
 | P2 | **`busy_after_reload` firing.** The *first* refusal is verified — a `busy` submit reloads the conversation and retries ([D66](SUMMARIZE.md#d66)). The second refusal, the one that gives up, has never executed. | A page that is still busy *after* a reload. | It only appears when a site pins its Stop control through a full page load. That is a site bug appearing on someone else's timetable; forcing it would mean faking `generating`, which tests the fake and not the path. |
+| P4 | **The desktop capture panel pass.** Region, window, desktop and per-monitor all work from the script ([D134](SUMMARIZE.md#d134)); none has been taken through the panel button that calls them. | One pass at four buttons on an unlocked machine. | Not blocked - it was interrupted. The machine locked itself mid-session, and a locked screen is the one thing this cannot photograph; the work was then put on hold. The route, the agent side and the image pipeline are each verified, which is exactly the shape that gets counted as done. |
 
-**Do not close P1 or P2 from a test.** A unit test can assert the branch exists — several do — and that is not the same claim. P1 is done when a run reports completion against a real peer; P2 when the `busy_after_reload` error is seen in a real log. Until then this table stays.
+**Do not close P1, P2 or P4 from a test.** A unit test can assert the branch exists - several do - and that is not the same claim. P1 is done when a run reports completion against a real peer; P2 when the `busy_after_reload` error is seen in a real log; P4 when four buttons have each produced a picture. Until then this table stays.
 
-**Standing rule these two are an instance of:** the last commit shipped a supervisor whose restart log printed before the restart happened, and the restart never happened ([D88](SUMMARIZE.md#d88), §16). A path that has only been read is a path that has not been run.
+**Standing rule these are an instance of:** the last commit shipped a supervisor whose restart log printed before the restart happened, and the restart never happened ([D88](SUMMARIZE.md#d88), §16). A path that has only been read is a path that has not been run.
 
 ---
 
@@ -100,35 +105,40 @@ Native Messaging was considered and rejected — see [D1](SUMMARIZE.md#d1). The 
 
 ## 2. Repo layout
 
+The shape, not the contents — §11 is every file.
+
 ```
 aida-chrome/
-├── PLAN.md
-├── agent/                     # Node + Express
+├── PLAN.md · SUMMARIZE.md · README.md · INSTRUCTION.md
+├── config.json                # committed; shell policy, relay routing, providers, no secrets
+├── skills/                    # instructions a surface may hand a model
+├── agent/                     # ── Node + Express, the privileged half
 │   ├── src/
 │   │   ├── server.js          # app wiring, listen on 127.0.0.1
-│   │   ├── auth.js            # bearer token middleware
-│   │   ├── config.js          # config.json (repo root) + env
-│   │   ├── routes/
-│   │   │   ├── health.js
-│   │   │   ├── chat.js        # POST /chat  (SSE)
-│   │   │   ├── exec.js        # PowerShell jobs
-│   │   │   └── providers.js   # list / test configured providers
-│   │   ├── providers/
-│   │   │   ├── index.js       # registry + resolve(name)
-│   │   │   ├── base.js        # the adapter contract
-│   │   │   ├── anthropic.js   # @anthropic-ai/sdk
-│   │   │   └── openai-compat.js  # any base_url + key
-│   │   └── shell/
-│   │       ├── runner.js      # spawn, stream, kill, timeout
-│   │       └── policy.js      # allowlist / approval rules
-│   └── package.json
-└── extension/                 # MV3
-    ├── manifest.json
-    ├── background.js          # service worker: all agent traffic
-    ├── sidepanel/             # index.html, panel.js, panel.css
-    ├── content/               # content-script.js (page extraction)
-    └── options/               # pairing, provider + policy config
+│   │   ├── middleware/        # auth, paired-origin allowlist, error shaping
+│   │   ├── routes/            # one file per group in §5
+│   │   ├── providers/         # the adapter layer — the only place a vendor name appears
+│   │   ├── shell/             # PowerShell: resolve, run, gate, audit
+│   │   ├── tools/             # what a model may call, and the guard on the loop
+│   │   ├── flow/              # the ChatGPT → PowerShell loop
+│   │   ├── relay/             # two-peer runs, over the extension or over CDP
+│   │   ├── browser/ desktop/  # the machine and the browser, behind routes
+│   │   ├── sessions/ skills/  # chat state and the instructions it may carry
+│   │   ├── mcp/               # AIDA as an MCP server
+│   │   └── portal/            # the local web UI
+│   └── test/                  # node:test, 43 files
+├── extension/                 # ── Chrome MV3, the unprivileged half
+│   ├── background.js          # service worker: all agent traffic
+│   ├── lib/sites/index.js     # ⚠ all third-party DOM coupling, in one file
+│   ├── content/               # the one content script, chatgpt.com only
+│   ├── sidepanel/             # Chat, Flow, Relay, Models
+│   └── options/               # pairing, browser name, per-site grants
+└── cdp/                       # live verification harness — adapters are not mocked (D14)
 ```
+
+Two boundaries worth keeping intact: **`agent/src/providers/` is the only place a
+vendor name appears**, and **`extension/` never holds a key** — it holds the
+pairing token and nothing else.
 
 ---
 
@@ -225,28 +235,63 @@ Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` i
 | --- | --- | --- |
 | `GET` | `/health` | version, PowerShell binary found, provider count, `browsers` (attached extensions, by name) and `frontends` (paired origins — **not** a liveness signal) |
 | `POST` | `/pair` | one-time token handshake (see §6) |
+| `GET` | `/whoami` | which caller the request authenticated as — mounted on the app itself, after the auth guard |
 | `GET` | `/` | web portal UI, same origin as the API (§14 Phase 3) |
 | `POST` | `/portal/login` | pairing token → session cookie |
-| `GET` | `/providers` | configured providers, no secrets |
+| `POST` | `/portal/logout` | drop the session |
+| **Providers** | | |
+| `GET` | `/providers` | configured providers, **asserted never to return key material** ([D51](SUMMARIZE.md#d51)) |
 | `POST` | `/providers/:name/test` | round-trip check |
-| `POST` | `/chat` | SSE stream of `StreamEvent` |
+| `PUT`&nbsp;/&nbsp;`DELETE` | `/providers/:name/key` | write or remove a key file under `.aida/keys/` — never `config.json` ([D77](SUMMARIZE.md#d77)) |
+| `POST` | `/providers/:name/key/test` | does this key work, before it is saved |
+| `POST` | `/providers/:name/model` | switch model without a restart |
+| `POST` | `/providers/:name/options` | per-model knobs, resolved against what the model offers ([D89](SUMMARIZE.md#d89)) |
+| `POST` | `/providers/:name/download` | fetch local weights, with progress |
+| `DELETE` | `/providers/:name/weights` | delete them again |
+| `POST` | `/providers/:name/{load,unload}` | bring a local model up or put it down |
+| `POST` | `/providers/:name/device` | GPU or CPU for a local model; persisted, then reloaded |
+| **Chat** | | |
+| `POST` | `/chat` | SSE stream of `StreamEvent`, including the agentic tool loop |
+| `POST` | `/chat/preview` | the exact outgoing body — system, transcript, unsent draft ([D108](SUMMARIZE.md#d108)) |
+| `POST` | `/chat/compact` | summarise the transcript into the prompt rather than a faked turn ([D87](SUMMARIZE.md#d87)) |
+| `GET`&nbsp;/&nbsp;`POST`&nbsp;/&nbsp;`PATCH`&nbsp;/&nbsp;`DELETE` | `/sessions[/:id]` | chat sessions: list, create, read, rename or re-point, delete (§17) |
+| `GET`&nbsp;/&nbsp;`PUT` | `/memory` | the memory file behind §17.6 |
+| `GET` | `/skills` | every skill folder, **including the ones that failed to parse** — a typo in `skill.json` must not become a skill that silently never runs |
+| **Shell** | | |
 | `POST` | `/exec` | create a shell job |
+| `GET` | `/exec/:id` | job snapshot |
 | `GET` | `/exec/:id/stream` | SSE stream of job output |
 | `POST` | `/exec/:id/decision` | approve or deny a pending command |
 | `POST` | `/exec/:id/kill` | stop a job |
-| `POST` | `/flow/start` | bind the active ChatGPT conversation and start its PowerShell protocol monitor |
-| `GET` | `/flow/:id` | durable Flow state, current request, buffered-result flag, and history |
-| `GET` | `/flow/:id/stream` | Flow state/history events over SSE |
-| `POST` | `/flow/:id/{pause,resume,stop}` | checkpoint, continue, or terminate the ChatGPT → PowerShell loop |
-| `POST` | `/flow/:id/decision` | approve or deny the exact pending Flow command |
+| `GET`&nbsp;/&nbsp;`POST` | `/policy/shell` | read or set the execution mode, within the configured ceiling |
+| **The machine** | | |
+| `POST` | `/files/stat` | metadata for an absolute path — size, mtime, kind. **Never contents** ([D131](SUMMARIZE.md#d131)) |
+| `GET` | `/desktop/monitors` | what displays there are to choose from |
+| `POST` | `/desktop/shot` | capture desktop, one monitor, the active window, or a dragged region ([D134](SUMMARIZE.md#d134)). A panel action; **not a tool** |
+| **The browser** | | |
+| `GET` | `/browser/tabs` | open tabs, through CDP |
+| `POST` | `/browser/page` | read one page's text |
+| `POST` | `/browser/pick` | click one element and get back how to find it again ([D115](SUMMARIZE.md#d115)) |
+| `POST` | `/browser/shot` | photograph a dragged rectangle or the whole scrolling page ([D133](SUMMARIZE.md#d133)) |
 | `GET` | `/bridge/stream?instance=<name>` | extension ⇄ agent channel — SSE down, `POST /bridge/response` back. `instance` names the browser ([D15](SUMMARIZE.md#d15)) |
 | `ALL` | `/mcp` | Streamable HTTP MCP transport — 404 unless `mcp.enabled` (§12.1) |
-| `POST` | `/relay` | start a two-peer relay run (§13.5). `conversations` seeds each peer's chat id ([D16](SUMMARIZE.md#d16)); `limits.maxTurns: 0` means unlimited ([D18](SUMMARIZE.md#d18)) |
+| **Flow** | | |
+| `GET` | `/flow` | every Flow run |
+| `POST` | `/flow/start` | bind the active ChatGPT conversation and start its PowerShell protocol monitor |
+| `POST` | `/flow/conversation` | re-bind to a different conversation |
+| `GET` | `/flow/:id` | durable Flow state, current request, buffered-result flag, and history |
+| `GET` | `/flow/:id/stream` | Flow state/history events over SSE |
+| `POST` | `/flow/:id/{pause,stop}` | checkpoint or terminate the ChatGPT → PowerShell loop |
+| `POST` | `/flow/:id/resume` | continue it, optionally changing mode or console visibility |
+| `POST` | `/flow/:id/decision` | approve or deny the exact pending Flow command |
+| **Relay** | | |
+| `GET`&nbsp;/&nbsp;`POST` | `/relay` | list runs, or start a two-peer run (§13.5). `conversations` seeds each peer's chat id ([D16](SUMMARIZE.md#d16)); `limits.maxTurns: 0` means unlimited ([D18](SUMMARIZE.md#d18)) |
 | `GET` | `/relay/sites` | probe every site adapter against its live page; available even when relay runs are disabled |
 | `POST` | `/relay/open/:site` | open one selected model site in its configured browser; startup opens none; available even when relay runs are disabled |
 | `POST` | `/relay/site/:site/instance` | re-point one site at a different browser. Mutates `config.relay.sites` **in place** so the routed transport sees it without a restart, and writes it back to `config.json` so it survives one ([D45](SUMMARIZE.md#d45)) |
 | `GET` | `/relay/last/:site` | the reply currently on that site's page, read through `webchat.poll` so it extracts exactly as a relayed turn would. Backs *Grab last* ([D34](SUMMARIZE.md#d34)) |
 | `POST` | `/relay/ping` | ping-pong between two attached browsers — transport only, no chat UI, available even when relay runs are disabled. Body `{from, to}` optional; defaults to the first two attached |
+| `GET` | `/relay/:id` | one run's snapshot |
 | `GET` | `/relay/:id/stream` | SSE: turns, progress, state changes; replays the transcript |
 | `POST` | `/relay/:id/{pause,resume,stop,end}` | the §13.7 controls — 404 unless `relay.enabled` |
 
@@ -410,10 +455,10 @@ Roughly in the order I'd pick them up. Flagging these as proposals since the ori
 
 1. **Claude Desktop or Claude Code?** Gates Phase 6. Desktop can call out but can't be made to take a turn, so C3/C4 lose autonomous turns and enforceable stop. Assumed Claude Code until decided — it's a topology choice, not a setting.
 2. **Distribution** — Chrome Web Store, or unpacked/internal? Store review has opinions about extensions that talk to a local shell server, and the listing will need to justify the host permission.
-3. **Packaging the agent** — does the user run `npm start`, or does AIDA install as a background service on login?
-4. **Provider strategy** — keep both adapters, or go Anthropic-only (drops the abstraction) or fully vendor-neutral raw HTTP (loses typed tool use and prompt caching)? **Built as both** in Phase 1 under this assumption; still worth an explicit decision before tool use lands in Phase 5, since that's where the two adapters stop being interchangeable.
+3. **Packaging the agent** — *answered in practice, not by decision.* `start-aida-19222.ps1` brings up the agent, its browser and the extension together, and `supervisor.js` restarts the agent when a native crash kills it ([D88](SUMMARIZE.md#d88)). What is still open is whether that becomes a login service; nothing so far has needed it.
+4. **Provider strategy** — *settled by building the third one.* There are now three adapter families — `anthropic`, `openai-compat` and `local` — and the abstraction has been paid for twice over: tools took a house shape rather than a vendor's ([D72](SUMMARIZE.md#d72)) and so did image content ([D132](SUMMARIZE.md#d132)). Going Anthropic-only would now mean deleting local weights, which is not on the table. The live question is narrower: **what a capability means when only one vendor reports it**, which is why `images` and `supportsTools` are measured per model rather than inherited from a card.
 5. **Refusal fallbacks** — `claude-opus-5` can decline with `stop_reason: "refusal"`; the adapter surfaces this as an error event. Server-side `fallbacks: "default"` would auto-retry on another model inside the same call. Not wired up — decide whether that belongs in the adapter or is the caller's business.
-6. **Thinking summaries are indistinguishable from answers.** A peer with visible reasoning renders its summary in a block carrying the same class and the same `message-row` ancestry as the real reply, so "last match wins" can relay the summary instead of the answer — observed live on Claude. The settle rule (stop control gone + text stable) doesn't help: a thinking block settles on its own. This likely needs a different **completion signal**, not a different selector. Affects any peer with visible reasoning, so it's a family-D question rather than a Claude one. Recorded in `extension/lib/sites/index.js` next to the selector.
+6. ~~**Thinking summaries are indistinguishable from answers.**~~ **Settled** — a peer with visible reasoning rendered its summary in a block carrying the same class and the same `message-row` ancestry as the real reply, so "last match wins" relayed the summary; the settle rule did not help, because a thinking block settles on its own. Fixed by a completion signal rather than a selector ([D23](SUMMARIZE.md#d23)), and the reasoning is pinned in `extension/lib/sites/index.js` next to the selector it belongs to.
 7. **To verify before building, not decide** — Codex CLI's non-interactive subcommand and flags against the installed version; MCP sampling support in the actual clients; whether `mcp_toolset` per-tool enablement is contractual or incidental.
 
 ---
@@ -427,18 +472,27 @@ aida-chrome/
 ├── PLAN.md                         # this file — open questions, unbuilt work
 ├── SUMMARIZE.md                    # decisions already made, with rationale
 ├── README.md                       # setup: npm install, load unpacked, pair
-├── .gitignore                      # node_modules, .env, *.log, cdp/profiles/
+├── INSTRUCTION.md                  # the five-minute path, assumes nothing
+├── .gitignore                      # node_modules, .env, *.log, cdp/profiles/, models/
 ├── config.json                     # committed: shell policy, relay routing, providers (no secrets)
 ├── package.json                    # workspace root; scripts: start, test, chrome:*
-├── start-aida-19222.ps1             # entry point: browser A, port 19222, slot "19222c"
-├── start-aida-19223.ps1           # entry point: browser B, port 19223, slot "19223c"
+├── start-aida-19222.ps1 / .bat     # entry point: browser A, port 19222, slot "19222c"
+├── start-aida-19223.ps1 / .bat     # entry point: browser B, port 19223, slot "19223c"
+├── stop-aida.ps1                   # stop the agent and its browsers
+├── sync-fork.ps1                   # pull upstream into the fork
+│
+├── skills/                         # ── instructions a surface may hand a model (§14.2 P8)
+│   ├── browser-control/            # SKILL.md + skill.json — 5,481 chars (P3)
+│   └── machine-facts/              # SKILL.md + skill.json — 2,133 chars (P3)
 │
 ├── agent/                          # ── Node + Express (privileged half)
 │   ├── package.json
 │   ├── src/
 │   │   ├── index.js                # entrypoint: load config, resolve pwsh, banner, listen
+│   │   ├── supervisor.js           # restarts the agent; a native crash cannot be caught (D88)
 │   │   ├── server.js               # createContext + createApp; middleware order
 │   │   ├── config.js               # config.json (repo root) + env merge, loopback enforced
+│   │   ├── paths.js                # where .aida, keys, scripts and models live
 │   │   ├── token.js                # token generation, safeEqual, pairing window
 │   │   ├── logger.js               # structured logs; redacts key-shaped values only
 │   │   ├── sse.js                  # shared SSE writer: heartbeat, flush, client cleanup
@@ -448,20 +502,33 @@ aida-chrome/
 │   │   │   ├── origin.js           # paired-origin allowlist (§6.4–6.5)
 │   │   │   └── errors.js           # error → JSON, never leaks stack or key material
 │   │   │
-│   │   ├── routes/
+│   │   ├── routes/                 # ── one file per group in §5
 │   │   │   ├── health.js           # GET  /health
 │   │   │   ├── pair.js             # POST /pair — startup-window handshake
-│   │   │   ├── providers.js        # GET  /providers, POST /providers/:name/test
-│   │   │   ├── chat.js             # POST /chat (SSE) + the agentic tool loop
+│   │   │   ├── providers.js        # the whole /providers/:name/* surface
+│   │   │   ├── chat.js             # POST /chat (SSE), /chat/preview, /chat/compact
+│   │   │   ├── sessions.js         # /sessions, /memory, /skills (§17)
 │   │   │   ├── exec.js             # POST /exec, GET /exec/:id[/stream], /decision, /kill
+│   │   │   ├── policy.js           # GET/POST /policy/shell — mode, within the ceiling
+│   │   │   ├── files.js            # POST /files/stat — metadata only, never contents (D131)
+│   │   │   ├── browser.js          # /browser/{tabs,page,pick,shot} over CDP
+│   │   │   ├── desktop.js          # /desktop/{monitors,shot} — panel action, not a tool (D134)
+│   │   │   ├── flow.js             # the ChatGPT → PowerShell loop and its controls
 │   │   │   ├── bridge.js           # extension ⇄ agent channel (SSE down, POST back)
-│   │   │   └── relay.js            # POST /relay, /relay/:id/{pause,resume,stop,end}
+│   │   │   └── relay.js            # two-peer runs, site routing, ping, grab-last
 │   │   │
 │   │   ├── providers/              # ── the adapter layer (§3)
 │   │   │   ├── index.js            # registry, resolve(name) → Provider
 │   │   │   ├── base.js             # Provider contract + StreamEvent typedefs
 │   │   │   ├── anthropic.js        # @anthropic-ai/sdk, claude-opus-5, adaptive thinking
-│   │   │   └── openai-compat.js    # any baseUrl speaking /v1/chat/completions SSE
+│   │   │   ├── openai-compat.js    # any baseUrl speaking /v1/chat/completions SSE
+│   │   │   ├── local.js            # node-llama-cpp; grammar-constrained function calls
+│   │   │   ├── content.js          # the house content shape, translated per adapter (D132)
+│   │   │   ├── rate-limit.js       # wait a 429 out on the server's own terms (D129)
+│   │   │   ├── keys.js             # .aida/keys/<name> or env — never config.json (D77)
+│   │   │   ├── api-catalog.js      # what each hosted model offers, measured not inherited
+│   │   │   ├── model-store.js      # local weights on disk: download, delete, size
+│   │   │   └── accelerators.js     # what this machine can actually run
 │   │   │
 │   │   ├── mcp/                    # ── AIDA as an MCP server (§12)
 │   │   │   ├── server.js           # tool registration, scoped per peer identity
@@ -474,10 +541,31 @@ aida-chrome/
 │   │   │   ├── runner.js           # spawn, stream, timeout, taskkill /T process tree
 │   │   │   ├── jobs.js             # job registry, output cap, TTL, approval state
 │   │   │   ├── policy.js           # off | approve | allowlist | auto; remote ceilings
+│   │   │   ├── scripts.js          # Flow calls kept as inspectable .ps1 files (D141)
+│   │   │   ├── ansi.js             # strip terminal control codes out of captured output
 │   │   │   └── audit.js            # append-only .aida/audit.log, origin-tagged
 │   │   │
 │   │   ├── tools/
-│   │   │   └── shell-tool.js       # run_powershell as a model tool + approval round-trip
+│   │   │   ├── shell-tool.js       # run_powershell as a model tool + approval round-trip
+│   │   │   └── loop-guard.js       # a turn ends on repetition, not on a round count (D126)
+│   │   │
+│   │   ├── skills/
+│   │   │   └── index.js            # load, validate, scope per surface; a broken skill is listed
+│   │   │
+│   │   ├── sessions/
+│   │   │   ├── store.js            # chat sessions on disk
+│   │   │   └── workdir.js          # each session's working directory (§17.2)
+│   │   │
+│   │   ├── browser/
+│   │   │   └── tabs.js             # CDP tab enumeration behind /browser/tabs
+│   │   │
+│   │   ├── desktop/                # ── capture outside the browser (D134, D135)
+│   │   │   ├── capture.js          # spawn, parse, name the attachment, delete the PNG
+│   │   │   └── capture.ps1         # ⚠ no P/Invoke, by measurement — see its header
+│   │   │
+│   │   ├── flow/                   # ── ChatGPT → PowerShell (§14.2 Phase 8)
+│   │   │   ├── flow.js             # the checkpointed loop, states, approvals, buffering
+│   │   │   └── protocol.js         # the rendered-call format and its parser
 │   │   │
 │   │   ├── relay/                  # ── D4 web relay (§13.5, Phase 7)
 │   │   │   ├── relay.js            # baton loop, run states, caps, pause/stop/resume
@@ -486,22 +574,19 @@ aida-chrome/
 │   │   │
 │   │   └── portal/                 # ── local web UI (Phase 3)
 │   │       ├── routes.js           # static serve, session login, CSRF
-│   │       └── public/             # index.html, app.js, app.css
+│   │       └── public/             # index.html, app.js, app.css, vendor/vue.min.js
 │   │
-│   └── test/                       # node:test — 102 passing
+│   └── test/                       # node:test — 43 files, 530 passing
 │       ├── helpers.js              # app fixture; closes keep-alive sockets
-│       ├── auth.test.js            # 401 without token; timing-safe compare
-│       ├── origin.test.js          # cross-site request is rejected
-│       ├── policy.test.js          # each mode gates; off blocks everything; clamp holds
-│       ├── exec.test.js            # timeout, kill, truncation, approval, audit
-│       ├── chat.test.js            # stream mapping, abort, tool loop
-│       ├── providers.test.js       # registry; asserted never to return key material
-│       ├── portal.test.js          # session cookie + CSRF
-│       ├── mcp.test.js             # per-peer scoping, bridge timeout, HTTP gating
-│       ├── relay.test.js           # baton, caps, pause/stop/resume semantics
-│       ├── sites.test.js           # adapter shape; selectors are NOT mocked (D14)
-│       ├── transport-routing.test.js  # per-site routing; backendUnavailable ≠ ungranted
-│       └── cdp-transport.test.js
+│       ├── auth · origin · policy · policy-route     # who may ask, and for what
+│       ├── exec · runner · shell-tool · scripts · ansi · power
+│       ├── chat · chat-ui · openai-tools · content · rate-limit · loop-guard
+│       ├── providers · local-provider · config · sessions · files-route
+│       ├── skills · skill-surfaces · portal · mcp · supervisor
+│       ├── flow · flow-routes · flow-protocol · flow-ui
+│       ├── relay · relay-routes · transport-routing · cdp-transport · message-skew
+│       ├── sites · page-submit · chatgpt-paste       # the site adapters (D14, D139)
+│       └── browser-tabs · webchat-bind · webchat-tab · desktop-capture
 │
 ├── extension/                      # ── Chrome MV3 (unprivileged half)
 │   ├── manifest.json               # MV3; host_permissions per chat site (D49)
@@ -510,30 +595,35 @@ aida-chrome/
 │   ├── vendor/                     # third-party CSS, pinned and committed
 │   │   ├── balloon.min.css         # balloon.css 1.2.0 (MIT) — pure-CSS tooltips
 │   │   └── balloon.LICENSE.txt     # MIT notice, kept with the file it covers
+│   ├── content/
+│   │   └── chatgpt-paste.js        # keeps a large paste text, on chatgpt.com only (D136)
 │   ├── lib/
 │   │   ├── agent-client.js         # fetch + SSE against 127.0.0.1, attaches bearer token
 │   │   ├── bridge.js               # long-lived channel to the agent; reconnects
 │   │   ├── messages.js             # typed message contract: panel/content ↔ worker
 │   │   ├── storage.js              # chrome.storage.local (token, port, browser name)
 │   │   ├── page.js                 # page extraction: selection, title, readable text
+│   │   ├── power.js                # keep the machine awake while a run is going
 │   │   ├── webchat.js              # submit/poll/stop — injects into the MAIN world
 │   │   └── sites/
 │   │       └── index.js            # ⚠ ALL third-party DOM coupling lives here
-│   ├── sidepanel/                  # Flow + relay + models (status, transcript, controls)
+│   ├── sidepanel/                  # Chat, Flow, Relay, Models — panel.js, panel.css
 │   └── options/                    # pairing, browser name, per-site grants
 │
 ├── cdp/                            # ── live verification harness (D14)
-│   ├── start-chrome-cdp.ps1        # launch Chrome with a debug port; -Slot, -NoKill
+│   ├── start-chrome-cdp.ps1 / .bat / .js   # launch Chrome with a debug port; -Slot, -NoKill
 │   ├── cdp.mjs                     # dependency-free CDP client on global WebSocket
 │   ├── start-aida.ps1              # shared launcher implementation (agent → chrome → extension)
-│   ├── load-extension.mjs          # loads *and reloads*; --load-extension is ignored
+│   ├── load-extension.mjs          # loads *and reloads*; reads CHROME_PORT, not CDP_PORT (§16)
 │   ├── run-relay-demo.mjs          # scripted two-peer relay run
 │   ├── verify-selectors.mjs        # probe an adapter against the live DOM
 │   ├── verify-turn.mjs             # drive one full turn end to end
+│   ├── verify-headless.mjs         # the same, with no window
 │   ├── test-transport.mjs          # exercise the 19222 → aida → 19223 topology
-│   ├── grant-site.mjs / inspect-page.mjs
+│   ├── grant-site.mjs · inspect-page.mjs · open-options.mjs · set-instance.mjs
 │   └── profiles/†                  # copied Chrome profiles — gitignored, credential-bearing
 │
+├── models/†                        # local weights — hundreds of MB, reproducible from a URL
 └── docs/○
     ├── security.md○                # threat model, why approve-mode exists
     └── providers.md○               # how to add an adapter
@@ -545,14 +635,19 @@ aida-chrome/
 <repo>/.aida/
 ├── token†                          # bearer token, generated at first launch (0600)
 ├── paired.json†                    # pinned pairing origins
-└── audit.log†                      # every command, decision, exit code, timestamp
+├── audit.log†                      # every command, decision, exit code, timestamp
+├── keys/†                          # one file per provider — the only key store on disk (D77)
+├── sessions/†                      # chat sessions (§17)
+└── memory.json†                    # the memory behind §17.6
+
+<repo>/aida-temp-script/†           # the .ps1 a Flow call actually ran, kept to be read (D141)
 ```
 
-`config.json` is deliberately **not** in that list. It holds no secrets — provider
-keys come from the environment only, and `GET /providers` is asserted never to
-return key material — so it lives at the repository root as a committed project
-file that can be read, diffed and reviewed. `.aida/` keeps only what must never
-be committed.
+`config.json` is deliberately **not** in that list. It holds no secrets — a
+provider key comes from the environment or from `.aida/keys/<name>`, never from
+`config.json`, and `GET /providers` is asserted never to return key material — so
+it lives at the repository root as a committed project file that can be read,
+diffed and reviewed. `.aida/` keeps only what must never be committed.
 
 Two boundaries the layout is built to enforce, worth keeping intact as it grows:
 
@@ -1031,6 +1126,52 @@ Note that **D4 shipped without any of this** ([D11](SUMMARIZE.md#d11)): web peer
 
 What made it hard to place: the *same page functions worked over CDP the whole time*, because `Runtime.evaluate` runs in the main world by default. That asymmetry made it look like a transport bug. Fix is one line — `world: 'MAIN'` — and the reasoning is pinned in `extension/lib/webchat.js` so it doesn't get "cleaned up".
 
+**Phase 8 — Flow, the Chat workspace, and the machine** · 🟡 **built and in use**, with §0.1 P3 and P4 open
+
+Not in the original build order. Phases 0–7 were written before there was a
+product to use daily, and this is what using it asked for: somewhere to keep a
+conversation, something to put in one, and a way to hand a result back to a
+chat UI that was never designed to receive one.
+
+*Flow — ChatGPT drives, the machine answers* ([D38](SUMMARIZE.md#d38))
+
+- [x] The `aida_call` protocol and its parser, in `agent/src/flow/protocol.js` — not ChatGPT-specific; every relay site already has an adapter
+- [x] Checkpointed loop: pause is a turn boundary, approvals survive a pause, results buffer while paused
+- [x] Conversation-id gating, focus restored to where you were, and repository-local run state
+- [x] Calls kept as inspectable `.ps1` files under `./aida-temp-script` ([D141](SUMMARIZE.md#d141)); the console is hidden by default because a chain of them is a pile of windows to dismiss ([D140](SUMMARIZE.md#d140))
+- [x] **A result too big for a chat box still gets there.** 256 KB goes in the composer and anything heavier goes as a pasted file card, with three independent catches behind that line ([D137](SUMMARIZE.md#d137), [D139](SUMMARIZE.md#d139))
+- [x] An ordinary large paste **stays text**, because a file card takes the words out of the transcript a run reads ([D136](SUMMARIZE.md#d136))
+
+*The Chat workspace* (§17)
+
+- [x] Sessions on disk, each with its own working directory, plus a memory file
+- [x] One dropdown over three sources — local weights, hosted vendors, and the web ([D71](SUMMARIZE.md#d71))
+- [x] The whole outgoing **body** is visible and the instruction editable ([D108](SUMMARIZE.md#d108)); the context line counts `used / limit` and compacts at 90% ([D114](SUMMARIZE.md#d114), [D127](SUMMARIZE.md#d127))
+- [x] Navigation by a rail of your own prompts rather than a scrollbar ([D107](SUMMARIZE.md#d107))
+- [x] Any message can be quoted, copied, or branched into a conversation that keeps the history up to it ([D128](SUMMARIZE.md#d128))
+- [x] Tools on hosted models ([D72](SUMMARIZE.md#d72)), as many rounds as the work needs, ending on repetition rather than a count ([D126](SUMMARIZE.md#d126))
+- [x] A rate limit waited out on the server's own terms, with the wait shown in the bubble that is waiting ([D129](SUMMARIZE.md#d129))
+
+*Skills* ([D65](SUMMARIZE.md#d65), [D73](SUMMARIZE.md#d73), [D85](SUMMARIZE.md#d85))
+
+- [x] One folder, per-surface scoping, capability auto-enable; a broken `skill.json` is **listed**, not silently skipped
+- [x] Flow and Relay serve skills as instructions only — a skill may request a tool, never grant one
+- [ ] **P3: the two shipped skills do not fit in one prompt.** A decision, not a wait — §0.1
+
+*What a message can carry*
+
+- [x] A file by path, checked before it lands; `POST /files/stat` returns metadata and **never** contents ([D131](SUMMARIZE.md#d131))
+- [x] An image, in a house shape that is nobody's dialect, translated per adapter and refused early for a model that cannot see ([D132](SUMMARIZE.md#d132))
+- [x] A screenshot — a dragged box or the whole scrolling page — measured in the page and taken from outside it ([D133](SUMMARIZE.md#d133))
+- [x] Region, window, desktop and per-monitor capture through PowerShell and GDI, as a panel action and **never** a tool ([D134](SUMMARIZE.md#d134)); written with no P/Invoke, because that is what Defender matches ([D135](SUMMARIZE.md#d135))
+- [ ] **P4: the desktop capture panel pass has never been run** — §0.1. On hold at the owner's call
+
+*Known weak points, not yet failures*
+
+- **The 256 KB line is drawn under the smallest refusal measured, not at a discovered boundary.** The real limit is contextual — what is full is sometimes the conversation, which is how a 2,333-character result came to be refused. Being under the line is not a promise, which is why every check behind it stays ([D139](SUMMARIZE.md#d139)).
+- **`refusalTurn` costs six seconds on every ChatGPT turn that is not refused.** It polls for a refusal that usually is not there. Cheap against turns that take minutes, and worth revisiting if Flow ever runs short ones in a loop.
+- **The site adapters are still one file against eight third parties.** `GET /relay/sites` makes rot checkable on demand; nothing makes it visible on its own timetable.
+
 ### 14.3 Cut lines
 
 | Scope | Delivers |
@@ -1039,6 +1180,7 @@ What made it hard to place: the *same page functions worked over CDP the whole t
 | **+ 3–4** | B1–B3 — external agents get browser + shell |
 | **+ 5–6** | C1–C4 — orchestration, the ambitious version |
 | **+ 7** | D1–D4 — cross-vendor, experimental |
+| **+ 8** | the daily driver — a place to keep a conversation, and a way to hand a result back |
 
 If Phase 6 slips, Phases 0–4 still stand alone. Nothing after Phase 2 is load-bearing for what came before.
 
@@ -1289,13 +1431,7 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | Antivirus refuses to run a PowerShell script AIDA ships | A screenshot script *is* what the signature for screenshot malware describes: Defender matched `capture.ps1` as `HackTool:PowerShell/EmpireGetScreenshot.B` and blocked it at parse time, which surfaces as a `ParserError` about a file the user did not write. Removing every `DllImport` was necessary but not sufficient — it also took removing several label strings, none of which mattered alone, so it is a similarity score rather than a rule. Keep such scripts minimal, put every string that can live in Node in Node, and report the block as a block ([D135](SUMMARIZE.md#d135)). | `agent/src/desktop/capture.ps1` |
 | Cancelling a site's event at `document` does not stop the site | Listener order within a phase is registration order, and the page registered first — so a capture-phase `stopImmediatePropagation` on `document` ran *after* ChatGPT's own paste handler and changed nothing. `window` is the first stop in the capture phase; blocking there is what actually prevents the site from seeing the event ([D136](SUMMARIZE.md#d136)). | `extension/content/chatgpt-paste.js` |
 | A message is reported as sent and no reply ever comes | ChatGPT refuses an over-long message *server-side*, clears the composer, and writes the refusal into the transcript as a turn attributed to the **user** - so both "it landed" signals fire and the run waits forever. The limit is contextual and invisible: the send control stays enabled at 80,000 characters, 300,000 went through in a fresh conversation and 360,000 was refused in a long one. Check the transcript for the refusal after a send that appears to land, and re-offer the text as a paste so the site makes it a file ([D137](SUMMARIZE.md#d137)). | `extension/lib/sites/index.js` |
-| A multi-line prompt is typed, and nothing is ever sent | What a rich-text editor reports is not what was put into it: Lexical wraps each line in a paragraph and `innerText` doubles the newlines between blocks, so `1
-2
-3` reads back as `1
-
-2
-
-3` and an `includes` check fails while the text is on screen. The wait then eats the whole budget, the send control is declared missing, the untrusted-Enter fallback is ignored by Lexical, and `pageSubmit` returns `ok: true` with a warning. Compare with the whitespace removed from both sides ([D138](SUMMARIZE.md#d138)). | `extension/lib/sites/index.js` |
+| A multi-line prompt is typed, and nothing is ever sent | What a rich-text editor reports is not what was put into it: Lexical wraps each line in its own paragraph and `innerText` puts a blank line between blocks, so three CRLF-separated digits read back LF-LF separated - two differences at once. An `includes` check then fails while the text is on screen, the wait eats the whole budget, the send control is declared missing, the untrusted-Enter fallback is ignored by Lexical, and `pageSubmit` returns `ok: true` with a warning. Compare with the whitespace removed from both sides ([D138](SUMMARIZE.md#d138)). | `extension/lib/sites/index.js` |
 | A page function throws ReferenceError the first time it runs for real | Both transports inject it as `fn.toString()`, so a helper beside it in the module is simply not there. Prose at the top of `sites/index.js` says so and three commits broke it anyway, because source-text tests cannot see it and an ad-hoc live check had inlined the helpers by hand. Everything a `page*` function needs lives inside it, and a test compiles each one from its own source ([D139](SUMMARIZE.md#d139)). | `extension/lib/sites/index.js` |
 | A large result is typed in full and the send button never enables | ChatGPT refuses an over-long message in the browser, before any request: the control renders `aria-disabled="true"` and stays there while the text is in the composer. That is indistinguishable from a control that has not mounted unless you look for it, so the old loop fell through to the untrusted-Enter fallback and returned `ok: true` with a warning. Treat a control that renders and stays disabled as a refusal ([D139](SUMMARIZE.md#d139)). | `extension/lib/sites/index.js` |
 | A pasted file card sits staged with nothing sent | The tile renders when the paste is accepted, not when the upload finishes, and send stays disabled in between - so the press goes out against a disabled button. `.click()` does not send either, for the same reason it never did ([D133](SUMMARIZE.md#d133)). Wait for send to be enabled, then press it with the pointer sequence ([D139](SUMMARIZE.md#d139)). | `extension/lib/sites/index.js` |
