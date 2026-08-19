@@ -78,14 +78,25 @@ export class CdpSession {
     this.#handlers.get(method).push(fn);
   }
 
-  send(method, params = {}, sessionId) {
+  /**
+   * @param {string} method
+   * @param {object} [params]
+   * @param {string} [sessionId]
+   * @param {{ timeoutMs?: number }} [options] a longer wait, for a call that
+   *   is waiting on a *person*: an injected overlay that resolves when the user
+   *   clicks or drags takes as long as the user takes. Twenty seconds is right
+   *   for a call the browser answers on its own and wrong for one it does not,
+   *   and the mismatch is invisible until somebody hesitates — the element
+   *   picker documented forty-five seconds of patience and had twenty.
+   */
+  send(method, params = {}, sessionId, { timeoutMs = 20_000 } = {}) {
     const id = ++this.#id;
     return new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve, reject });
       this.#ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
       setTimeout(() => {
         if (this.#pending.delete(id)) reject(new Error(`${method} timed out`));
-      }, 20_000).unref?.();
+      }, timeoutMs).unref?.();
     });
   }
 

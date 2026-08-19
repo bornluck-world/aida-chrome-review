@@ -4367,3 +4367,62 @@ Image and Screenshot were **left out of the menu** rather than shipped disabled.
 They are the next two commits, and the panel's own guard — every button id must
 be named in `panel.js` ([D130](#d130)) — refused them, correctly: a control that
 does nothing is worse than one that is not there yet.
+
+---
+
+## D133
+### A screenshot is measured in the page and taken from outside it
+
+**Chosen:** two entries in the Attach menu — `Screenshot`, which drags a box,
+and `Full page`, which takes the whole scrolling thing. Both go through the
+agent over CDP, and both arrive as ordinary image attachments
+([D132](#d132)).
+
+**Through the agent, not the extension.** `chrome.tabs.captureVisibleTab` needs
+host permission for the page's URL — AIDA lists eight chat sites, so it would
+work on those and quietly fail everywhere else, exactly the trap Page hit
+([D112](#d112)) — and it cannot see past the viewport, which rules out the
+whole-page case outright.
+
+**The page measures; CDP captures.** The drag overlay is a sibling of the
+element picker: an overlay, a promise, one global so a second call replaces the
+first. It returns a *rectangle* and never an image, so nothing the page draws
+can forge the picture, and a page that covers the overlay is still photographed
+as it is. A click rather than a drag is `cancelled: 'too_small'` — capturing an
+8px box is a picture of nothing that still costs a turn to look at. A cancel is
+a 200, for the reason `/browser/pick` gives.
+
+The clip is passed with `scale: 1` because `captureScreenshot` clips in **CSS
+pixels**, which is the unit the overlay measured in. The device ratio is
+reported rather than applied — a 480×280 drag on this 1.5× display comes back
+as a 720×420 bitmap, which is the sharper image and the right one; scaling here
+would have counted the ratio twice.
+
+**Three bugs found doing it, two of them latent and older than this feature.**
+
+1. **`${SHOT_TIMEOUT_MS}` shipped as literal text.** A stray quoting layer made
+   the template emit the placeholder instead of the number, and it surfaced as
+   `SyntaxError: missing ) after argument list` — from inside somebody else's
+   page, three layers from the mistake. The existing tests read the *source* of
+   the template, so they could not see it. Both injected scripts are now
+   exported and **parsed** by a test, which is exact and costs nothing;
+   confirmed by reintroducing the typo and watching it fail.
+2. **The transport gave up before the human did.** `CdpSession.send` had a flat
+   20-second timeout, and the element picker documents *forty-five* seconds of
+   patience. Anyone who hesitated got `Runtime.evaluate timed out` instead of
+   the wait the comment promised — latent since the picker shipped, invisible
+   because a test never hesitates. `send` now takes a per-call timeout, and both
+   calls that wait on a person set one past their own deadline.
+3. **A backgrounded tab captures slowly or not at all.** Chrome throttles the
+   renderer, and `captureBeyondViewport` on a 2,800px page intermittently
+   exceeded the CDP timeout — which reads as "screenshots sometimes fail". The
+   target is brought to the front first, which for `rect` is the whole premise
+   anyway: you cannot drag a box over a page you cannot see.
+
+Verified live against a 2,800px four-band page: `Full page` attached
+`full page · 717×1568 ↓` — the whole scroll height, downscaled on its long edge
+— and a drag from (120,120) to (600,400) attached `screenshot · 720×420`
+containing exactly that region. While the overlay was up the menu entry read
+`Drag a box…`, because for `rect` the panel is waiting on *you*, in another
+window, with nothing else on screen to say so. Sending delivered both as
+`image_url` parts followed by the text.

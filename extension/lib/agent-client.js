@@ -197,6 +197,18 @@ export async function compactChat({ provider, messages }) {
 }
 
 /**
+ * A picture of a page: a box the user drags, or the whole scrolling thing.
+ *
+ * Captured by the agent over CDP rather than by the extension, for the reason
+ * reading a page is: `chrome.tabs.captureVisibleTab` needs host permission for
+ * the URL and cannot reach past the viewport, and neither limit belongs in
+ * "take a screenshot".
+ */
+export async function shotPage({ id, mode } = {}) {
+  return request('/browser/shot', { method: 'POST', body: { id: id ?? null, mode: mode ?? 'rect' } });
+}
+
+/**
  * Does this path exist, and how big is it?
  *
  * Metadata only — attaching a file attaches its *path*, and the contents are

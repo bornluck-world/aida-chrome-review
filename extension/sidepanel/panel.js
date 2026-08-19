@@ -1610,6 +1610,17 @@ function setAttachMenu(open) {
   const menu = el('attachMenu');
   const button = el('attachMore');
   if (!menu || !button) return;
+  // Decided as the menu opens rather than once at load: the model can change
+  // between two openings, and an entry that was right a minute ago is not a
+  // reason to let you attach something that will be dropped.
+  const sighted = modelTakesImages();
+  const name = displayModelName(selectedProvider ?? defaultProvider);
+  for (const id of ['attachImage', 'attachShotRect', 'attachShotPage']) {
+    const option = el(id);
+    if (!option) continue;
+    option.disabled = !sighted;
+    option.title = sighted ? '' : `${name ?? 'This model'} cannot read images`;
+  }
   menu.hidden = !open;
   button.setAttribute('aria-expanded', String(open));
   if (!open) return;
@@ -1737,6 +1748,59 @@ function blobToBase64(blob) {
     reader.readAsDataURL(blob);
   });
 }
+
+/**
+ * Take a picture of the page in front, and attach it.
+ *
+ * Captured by the agent over CDP rather than by the extension.
+ * `chrome.tabs.captureVisibleTab` needs host permission for the URL — AIDA
+ * lists eight chat sites, so it would work on those and quietly fail elsewhere,
+ * the same trap Page hit ([D112](../../SUMMARIZE.md#d112)) — and it cannot see
+ * past the viewport, which rules out the whole-page case entirely.
+ *
+ * The drag runs in the page and the capture does not: the overlay reports only
+ * a rectangle, so nothing the page draws can forge the image.
+ */
+async function captureScreen(mode, button) {
+  setAttachMenu(false);
+  if (!modelTakesImages()) return;
+
+  // Says what it is waiting on, because for `rect` it is waiting on *you*,
+  // over in another window, with this panel showing no sign of it.
+  const was = button?.textContent;
+  if (button) button.textContent = mode === 'rect' ? 'Drag a box…' : 'Capturing…';
+  const res = await send(MSG.BROWSER_SHOT, { mode });
+  if (button) button.textContent = was;
+
+  if (!res.ok) {
+    const why = {
+      browser_not_connected: 'This browser has no debug port. Start it with the AIDA launcher.',
+      no_tab: 'No open tab to capture.',
+      page_unreadable: 'That page would not take the overlay.',
+      shot_timeout: 'The page stopped answering — it may have navigated mid-capture.',
+      not_paired: 'Not paired with the agent.',
+    };
+    return notice(why[res.error] ?? `Could not capture the page: ${explainReply(res)}`);
+  }
+  // Escape, a click rather than a drag, or forty-five seconds of not choosing.
+  // All answers rather than failures, so none of them gets an error card.
+  if (res.data?.cancelled) return;
+
+  try {
+    const blob = await (await fetch(`data:${res.data.mediaType};base64,${res.data.data}`)).blob();
+    const name = mode === 'page' ? 'full page' : 'screenshot';
+    // Through the same resizer a picked file goes through: a full-page capture
+    // of a long site is the largest image this panel will ever handle.
+    attachedTabsContext = [...attachedTabsContext, await prepareImage(blob, name)];
+    updateAttachmentUI();
+    el('input')?.focus();
+  } catch {
+    notice('The capture came back unreadable.');
+  }
+}
+
+el('attachShotRect')?.addEventListener('click', (event) => captureScreen('rect', event.currentTarget));
+el('attachShotPage')?.addEventListener('click', (event) => captureScreen('page', event.currentTarget));
 
 el('attachImage')?.addEventListener('click', () => {
   setAttachMenu(false);

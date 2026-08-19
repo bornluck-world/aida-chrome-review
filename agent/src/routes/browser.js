@@ -66,5 +66,26 @@ export function browserRoutes(ctx) {
     }
   });
 
+  /**
+   * A picture of the page — a dragged box, or the whole scrolling thing.
+   *
+   * A cancel is a 200 with `cancelled`, for the reason `/browser/pick` gives.
+   */
+  router.post('/browser/shot', async (req, res) => {
+    const id = req.body?.id;
+    const mode = req.body?.mode ?? 'rect';
+    if (id !== undefined && id !== null && typeof id !== 'string') {
+      return res.status(400).json({ error: 'invalid_request', detail: 'id must be a string' });
+    }
+    if (mode !== 'rect' && mode !== 'page') {
+      return res.status(400).json({ error: 'invalid_request', detail: 'mode must be rect or page' });
+    }
+    try {
+      res.json(await ctx.browser.shot({ port: req.body?.port, id: id ?? null, mode }));
+    } catch (err) {
+      failed(res, err);
+    }
+  });
+
   return router;
 }

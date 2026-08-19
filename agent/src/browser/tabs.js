@@ -103,6 +103,8 @@ const READ_PAGE = `(() => {
 
 /** How long the page waits for a click before giving up and cleaning itself up. */
 const PICK_TIMEOUT_MS = 45_000;
+/** The same patience the element picker gets: this waits on a person too. */
+const SHOT_TIMEOUT_MS = 45_000;
 
 /**
  * Let the user point at an element, and leave a mark on it.
@@ -126,6 +128,108 @@ const PICK_TIMEOUT_MS = 45_000;
  * `Runtime.evaluate`, and a regex would be one escaping layer away from a
  * syntax error inside the page rather than here.
  */
+/**
+ * Let the user drag a rectangle, and hand back the box in CSS pixels.
+ *
+ * A sibling of `PICK_ELEMENT` and the same shape of thing: an overlay, a
+ * promise, and one global so a second call replaces the first rather than
+ * stacking two of them. Also **no backslashes** — this string is one escaping
+ * layer away from being a syntax error inside somebody else's page, and the
+ * test that pins that applies here for the same reason.
+ *
+ * The box is returned, not the picture. Capturing is CDP's job and it does it
+ * from outside the page, so nothing the page can do affects what comes out —
+ * a page that draws over the overlay cannot forge the result.
+ *
+ * `devicePixelRatio` rides along because `Page.captureScreenshot` clips in CSS
+ * pixels but the browser may hand back a bitmap at a different scale, and the
+ * caller needs both numbers to say what it actually captured.
+ */
+const DRAG_RECT = `(() => {
+  const MINE = 'data-aida-shot';
+  if (window.__aidaShotCancel) window.__aidaShotCancel('restarted');
+
+  return new Promise((resolve) => {
+    const veil = document.createElement('div');
+    veil.setAttribute(MINE, '');
+    veil.style.cssText = 'position:fixed;inset:0;z-index:2147483647;cursor:crosshair;background:rgba(16,16,16,0.22)';
+    const box = document.createElement('div');
+    box.setAttribute(MINE, '');
+    box.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;display:none;border:2px solid #f0a45a;background:rgba(240,164,90,0.12)';
+    const hint = document.createElement('div');
+    hint.setAttribute(MINE, '');
+    hint.textContent = 'AIDA — drag a box to capture. Esc to cancel.';
+    hint.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;left:12px;bottom:12px;padding:6px 10px;border-radius:4px;background:rgba(16,16,16,0.92);color:#fff;font:12px/1.4 system-ui,sans-serif';
+    document.documentElement.append(veil, box, hint);
+
+    let from = null;
+    let timer = null;
+    let finished = false;
+
+    const draw = (a, b) => {
+      const left = Math.min(a.x, b.x);
+      const top = Math.min(a.y, b.y);
+      box.style.left = left + 'px';
+      box.style.top = top + 'px';
+      box.style.width = Math.abs(a.x - b.x) + 'px';
+      box.style.height = Math.abs(a.y - b.y) + 'px';
+      box.style.display = 'block';
+    };
+
+    const done = (value) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      window.removeEventListener('mousedown', onDown, true);
+      window.removeEventListener('mousemove', onMove, true);
+      window.removeEventListener('mouseup', onUp, true);
+      window.removeEventListener('keydown', onKey, true);
+      veil.remove();
+      box.remove();
+      hint.remove();
+      delete window.__aidaShotCancel;
+      resolve(value);
+    };
+
+    const onDown = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      from = { x: e.clientX, y: e.clientY };
+      draw(from, from);
+    };
+    const onMove = (e) => {
+      if (from) draw(from, { x: e.clientX, y: e.clientY });
+    };
+    const onUp = (e) => {
+      if (!from) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const to = { x: e.clientX, y: e.clientY };
+      const rect = {
+        x: Math.min(from.x, to.x),
+        y: Math.min(from.y, to.y),
+        width: Math.abs(from.x - to.x),
+        height: Math.abs(from.y - to.y),
+      };
+      // A click rather than a drag is "none of it", the same answer Escape
+      // gives. Capturing a 2px box would be a picture of nothing that still
+      // costs a turn to look at.
+      if (rect.width < 8 || rect.height < 8) return done({ cancelled: 'too_small' });
+      done({ rect: rect, ratio: window.devicePixelRatio || 1 });
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') done({ cancelled: 'escape' });
+    };
+
+    window.addEventListener('mousedown', onDown, true);
+    window.addEventListener('mousemove', onMove, true);
+    window.addEventListener('mouseup', onUp, true);
+    window.addEventListener('keydown', onKey, true);
+    window.__aidaShotCancel = (why) => done({ cancelled: why || 'restarted' });
+    timer = setTimeout(() => done({ cancelled: 'timeout' }), ${SHOT_TIMEOUT_MS});
+  });
+})()`;
+
 const PICK_ELEMENT = `(() => {
   const KEY = 'data-aida-selector';
   const MINE = 'data-aida-picker';
@@ -273,6 +377,16 @@ const PICK_ELEMENT = `(() => {
   });
 })()`;
 
+/**
+ * The two scripts this module injects, exported so a test can parse them.
+ *
+ * Reading the file instead would test the *template* rather than the string
+ * that is sent — and an interpolation typo is invisible in the template. One
+ * shipped `${SHOT_TIMEOUT_MS}` as literal text and came back as a syntax error
+ * from inside somebody else's page.
+ */
+export const SCRIPTS = { PICK_ELEMENT, DRAG_RECT };
+
 export function createBrowserTabs(config, { connect: connectFn = connect } = {}) {
   const portFor = (port) => Number(port) || config.relay?.port || DEFAULT_PORT;
 
@@ -413,7 +527,10 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
               expression: PICK_ELEMENT,
               returnByValue: true,
               awaitPromise: true,
-            }, sessionId),
+              // Same as the capture below: the picker waits on a person, and
+              // the transport's twenty seconds silently overrode the
+              // forty-five this documents.
+            }, sessionId, { timeoutMs: PICK_TIMEOUT_MS + 10_000 }),
             new Promise((_, reject) => setTimeout(
               () => reject(fail('pick_timeout', 'The page stopped answering — it may have navigated mid-pick.')),
               PICK_TIMEOUT_MS + 5_000,
@@ -434,6 +551,93 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
           cancelled: out.cancelled ?? null,
         });
         return { port: resolved, id: target.targetId, ...out };
+      });
+    },
+
+    /**
+     * A picture of a page: the whole scrolling thing, or a box the user drags.
+     *
+     * **Captured by CDP, from outside the page.** The drag overlay only reports
+     * a rectangle — the page never produces the image, so nothing it draws can
+     * forge one, and a page that covers the overlay still gets photographed as
+     * it is.
+     *
+     * Like `pick`, a cancel is a **200 with `cancelled`**: "none of it" is a
+     * legitimate answer to "which part?", and a red card for a decision the
+     * user made on purpose is noise.
+     */
+    async shot({ port, id = null, mode = 'rect' } = {}) {
+      return withSession(port, async (session, resolved) => {
+        const { targetInfos } = await session.send('Target.getTargets');
+        const tabs = targetInfos.filter(isTab);
+        if (tabs.length === 0) throw fail('no_tab', `No open tabs on port ${resolved}.`);
+        const target = await resolve(session, tabs, id);
+
+        const { sessionId } = await session.send('Target.attachToTarget', {
+          targetId: target.targetId,
+          flatten: true,
+        });
+
+        try {
+          // Forward first, and not as a nicety.
+          //
+          // For `rect` it is the whole premise: you cannot drag a box over a
+          // page you cannot see. For `page` it is about the renderer — Chrome
+          // throttles a backgrounded tab, and `captureBeyondViewport` on a
+          // 2,800px page then took long enough to trip the CDP send timeout,
+          // intermittently, which reads as "screenshots sometimes fail".
+          await session.send('Page.bringToFront', {}, sessionId).catch(() => {});
+
+          let clip = null;
+          if (mode === 'rect') {
+            const answer = await Promise.race([
+              session.send('Runtime.evaluate', {
+                expression: DRAG_RECT,
+                returnByValue: true,
+                awaitPromise: true,
+                // The transport's default is twenty seconds, and this is
+                // waiting on a person: it must outlive the overlay's own
+                // deadline or the race is decided by the wrong clock.
+              }, sessionId, { timeoutMs: SHOT_TIMEOUT_MS + 10_000 }),
+              new Promise((_, reject) => setTimeout(
+                () => reject(fail('shot_timeout', 'The page stopped answering — it may have navigated mid-capture.')),
+                SHOT_TIMEOUT_MS + 5_000,
+              )),
+            ]);
+            if (answer.exceptionDetails) {
+              throw fail('page_unreadable', answer.exceptionDetails.exception?.description ?? 'the page refused the overlay');
+            }
+            const out = answer.result?.value ?? {};
+            if (out.cancelled) {
+              log.info('shot_cancelled', { port: resolved, id: target.targetId, why: out.cancelled });
+              return { port: resolved, id: target.targetId, cancelled: out.cancelled };
+            }
+            // `captureScreenshot` clips in CSS pixels, which is the unit the
+            // overlay measured in — so the ratio is reported rather than
+            // applied. Scaling here would double-count it on a HiDPI display.
+            clip = { ...out.rect, scale: 1 };
+          }
+
+          const shot = await session.send('Page.captureScreenshot', {
+            format: 'png',
+            ...(clip ? { clip } : { captureBeyondViewport: true }),
+          }, sessionId);
+
+          log.info('page_captured', {
+            port: resolved, id: target.targetId, mode, bytes: Math.round((shot.data?.length ?? 0) * 0.75),
+          });
+          return {
+            port: resolved,
+            id: target.targetId,
+            title: target.title,
+            url: target.url,
+            mode,
+            mediaType: 'image/png',
+            data: shot.data,
+          };
+        } finally {
+          await session.send('Target.detachFromTarget', { sessionId }).catch(() => {});
+        }
       });
     },
   };

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createBrowserTabs } from '../src/browser/tabs.js';
+import { createBrowserTabs, SCRIPTS } from '../src/browser/tabs.js';
 
 /**
  * A CDP session that answers from a script.
@@ -330,3 +330,71 @@ test('the picker script leaves nothing behind but the attribute', async () => {
   assert.ok(!script.includes(String.fromCharCode(92)), 'the injected script carries no escapes');
 });
 
+
+test('the drag overlay reports a box and never an image', async () => {
+  // The page measures; CDP captures. Nothing the page draws can forge the
+  // picture, and a page that covers the overlay is still photographed as it is.
+  const src = await import('node:fs').then((fs) => fs.readFileSync(
+    new URL('../src/browser/tabs.js', import.meta.url), 'utf8'));
+  const script = src.slice(src.indexOf('const DRAG_RECT'), src.indexOf('const PICK_ELEMENT'));
+
+  assert.ok(!script.includes('toDataURL') && !script.includes('captureStream'),
+    'the page must not produce the image');
+  assert.match(script, /resolve\(value\)/);
+  assert.match(script, /ratio: window\.devicePixelRatio/, 'the caller needs the scale to say what it captured');
+
+  // Every listener it adds, it removes.
+  for (const event of ['mousedown', 'mousemove', 'mouseup', 'keydown']) {
+    assert.ok(script.includes(`window.addEventListener('${event}'`), `${event} is listened for`);
+    assert.ok(script.includes(`window.removeEventListener('${event}'`), `${event} is released`);
+  }
+  assert.ok(script.includes('veil.remove()') && script.includes('box.remove()') && script.includes('hint.remove()'));
+  assert.ok(script.includes('delete window.__aidaShotCancel'), 'and the global with it');
+  // A second call replaces the first rather than stacking two overlays.
+  assert.ok(script.includes("if (window.__aidaShotCancel) window.__aidaShotCancel('restarted')"));
+  // A click rather than a drag is "none of it" — capturing a 2px box would be
+  // a picture of nothing that still costs a turn to look at.
+  assert.match(script, /rect\.width < 8 \|\| rect\.height < 8/);
+  // A backslash here would be one escaping layer away from a syntax error
+  // inside somebody's page.
+  assert.ok(!script.includes(String.fromCharCode(92)), 'the injected script carries no escapes');
+});
+
+test('a full-page capture asks for the part below the fold', async () => {
+  // The reason this goes through the agent at all: the extension API cannot
+  // see past the viewport, and needs host permission for the URL besides.
+  const src = await import('node:fs').then((fs) => fs.readFileSync(
+    new URL('../src/browser/tabs.js', import.meta.url), 'utf8'));
+  const at = src.indexOf('async shot(');
+  assert.ok(at > 0, 'the capture method exists');
+  const shot = src.slice(at, at + 3500);
+  assert.match(shot, /captureBeyondViewport: true/);
+  // A clip is in CSS pixels, which is what the overlay measured in — scaling
+  // it here would count the device ratio twice on a HiDPI display.
+  assert.match(shot, /clip = \{ \.\.\.out\.rect, scale: 1 \}/);
+  // A cancel comes back as an answer, not an error.
+  assert.match(shot, /return \{ port: resolved, id: target\.targetId, cancelled: out\.cancelled \}/);
+});
+
+test('both injected scripts are valid JavaScript once built', () => {
+  // The one check the two tests above cannot make: they read the *source* of
+  // the template, so an interpolation that produces broken output reads fine
+  // to them. A `${'${X}'}` typo shipped `${X}` as literal text into the page
+  // and came back as "SyntaxError: missing ) after argument list" — from
+  // somebody else's page, three layers away from the mistake.
+  //
+  // Building the string and parsing it costs nothing and is exact.
+  const build = (name) => {
+    const src = String(name);
+    assert.doesNotThrow(() => new Function(`return ${src};`), `${src.slice(0, 40)}… does not parse`);
+  };
+  // Reached through the module's own exports rather than by re-reading the
+  // file, so what is tested is what is sent.
+  const shot = SCRIPTS.DRAG_RECT;
+  const pick = SCRIPTS.PICK_ELEMENT;
+  for (const script of [shot, pick]) {
+    assert.equal(typeof script, 'string');
+    assert.ok(!script.includes('${'), 'nothing was left uninterpolated');
+    build(script);
+  }
+});
