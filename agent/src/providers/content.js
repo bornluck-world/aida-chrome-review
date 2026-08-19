@@ -1,0 +1,110 @@
+/**
+ * A message's content, when it is more than a string.
+ *
+ * Until now `content` was a string everywhere and every layer could treat it as
+ * one. Images change that, and the cheap way to do it — adopt whichever vendor
+ * shape came first and pass it through — is the way that hurts later: OpenAI
+ * wants `{ type: 'image_url', image_url: { url } }`, Anthropic wants
+ * `{ type: 'image', source: { type: 'base64', media_type, data } }`, and a
+ * local model wants no such thing at all. Passing one vendor's shape through
+ * makes every other adapter a translator *of that vendor* rather than of AIDA.
+ *
+ * So there is a house shape, the same decision tools already took
+ * ([D72](../../../SUMMARIZE.md#d72)): `{ type: 'text', text }` and
+ * `{ type: 'image', mediaType, data }`, with `data` base64 and no data-URI
+ * prefix. Each adapter maps it on the way out.
+ */
+
+/** What the panel may send, and no more: a picture is not a video or a PDF. */
+export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+
+/**
+ * Caps, in the units the abuse actually arrives in.
+ *
+ * Images are resized in the panel before they are sent, so anything past these
+ * is a bug or a caller that is not the panel. The bytes limit is on the decoded
+ * size rather than the base64, because base64 is 4/3 of the real number and a
+ * limit nobody can compute in their head gets ignored.
+ */
+export const MAX_IMAGES_PER_MESSAGE = 4;
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+/** Roughly how many bytes a base64 string decodes to, without decoding it. */
+export function base64Bytes(text) {
+  const padding = text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((text.length * 3) / 4) - padding);
+}
+
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * Check one message's content. Returns a reason, or null when it is fine.
+ *
+ * Shared by `/chat` and `/sessions` so the two cannot disagree about what a
+ * message is — a transcript that the chat route accepts and the store rejects
+ * is a conversation you can hold but never save.
+ */
+export function contentProblem(content) {
+  if (typeof content === 'string') return content ? null : 'content must not be empty';
+  if (!Array.isArray(content) || content.length === 0) return 'content must be a string or a non-empty array of parts';
+
+  let images = 0;
+  let hasText = false;
+  for (const part of content) {
+    if (part?.type === 'text') {
+      if (typeof part.text !== 'string') return 'a text part needs a string `text`';
+      if (part.text) hasText = true;
+      continue;
+    }
+    if (part?.type !== 'image') return 'a part must be {type:"text"} or {type:"image"}';
+
+    images += 1;
+    if (images > MAX_IMAGES_PER_MESSAGE) return `at most ${MAX_IMAGES_PER_MESSAGE} images per message`;
+    if (!IMAGE_TYPES.includes(part.mediaType)) {
+      return `mediaType must be one of ${IMAGE_TYPES.join(', ')}`;
+    }
+    if (typeof part.data !== 'string' || !part.data) return 'an image part needs base64 `data`';
+    // Rejected here rather than at the vendor: a malformed payload comes back
+    // from them as an opaque 400 about the whole request, minutes and one
+    // billed call later.
+    if (!BASE64.test(part.data)) return 'image data must be base64, without a data: prefix';
+    if (base64Bytes(part.data) > MAX_IMAGE_BYTES) {
+      return `each image must be at most ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)}MB`;
+    }
+  }
+  if (!hasText && images === 0) return 'content must say something';
+  return null;
+}
+
+/** Does this message carry a picture? */
+export function hasImage(content) {
+  return Array.isArray(content) && content.some((part) => part?.type === 'image');
+}
+
+/**
+ * The text of a message, whatever shape it arrived in.
+ *
+ * Used wherever something needs a transcript rather than a request: compaction,
+ * a log line, a model that cannot see. An image becomes a note that one was
+ * there — dropping it silently would leave a question like "what does this say"
+ * with nothing it refers to, which reads as the user being incoherent rather
+ * than as something having been removed.
+ */
+export function flatten(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((part) => (part?.type === 'image' ? '[an image was attached here]' : part?.text ?? ''))
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** How many characters a message costs a size check. Images count as their bytes. */
+export function contentChars(content) {
+  if (typeof content === 'string') return content.length;
+  if (!Array.isArray(content)) return 0;
+  return content.reduce(
+    (total, part) => total + (part?.type === 'image' ? base64Bytes(part.data ?? '') : (part?.text?.length ?? 0)),
+    0,
+  );
+}

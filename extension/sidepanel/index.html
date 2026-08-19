@@ -79,8 +79,14 @@
       a submenu has nowhere to open, and "drag" versus "full page" is a choice
       about the screenshot rather than a second kind of thing.
     -->
+    <!-- Off screen, opened by the menu: a file input is the only way a page
+         gets bytes from disk, and the browser owns the dialog. -->
+    <input type="file" id="imageFileInput" class="hidden-input" multiple
+      accept="image/png,image/jpeg,image/webp,image/gif" />
+
     <div class="attach-menu" id="attachMenu" hidden>
       <button type="button" class="attach-option" id="attachFile">File…<span>by path, read on demand</span></button>
+      <button type="button" class="attach-option" id="attachImage">Image…<span>from this computer</span></button>
     </div>
 
     <div class="modal-popover confirm-popover" id="filePathModal" hidden>
@@ -760,6 +766,13 @@
             <span class="attach-label">Files</span>
             <span class="attach-tags" id="attachFileTags"></span>
           </div>
+          <div class="attach-group" id="attachImagesGroup" hidden>
+            <span class="attach-label">Images</span>
+            <span class="attach-tags" id="attachImageTags"></span>
+          </div>
+          <!-- Said where the attachment is, not at send time: you should find out
+               a model cannot see while you are still choosing one. -->
+          <span class="attach-stranded" id="attachStranded" hidden></span>
         </div>
 
         <form class="composer" id="composer">

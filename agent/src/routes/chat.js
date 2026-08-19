@@ -3,6 +3,7 @@ import { openStream } from '../sse.js';
 import { errorEvent } from '../providers/base.js';
 import { shellToolDefinition, runShellTool } from '../tools/shell-tool.js';
 import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard.js';
+import { contentProblem, contentChars, flatten, hasImage } from '../providers/content.js';
 import { skillsFor, composeSkills } from '../skills/index.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 import { lowestEffort } from '../providers/api-catalog.js';
@@ -53,8 +54,9 @@ function validateTranscript(body) {
   let chars = 0;
   for (const m of messages) {
     if (m?.role !== 'user' && m?.role !== 'assistant') return 'each message needs role user|assistant';
-    if (typeof m.content !== 'string' || !m.content) return 'each message needs non-empty string content';
-    chars += m.content.length;
+    const bad = contentProblem(m.content);
+    if (bad) return `each message needs valid content — ${bad}`;
+    chars += contentChars(m.content);
   }
   if (chars > MAX_CHARS) return 'conversation too large';
   if (body.system !== undefined && typeof body.system !== 'string') return 'system must be a string';

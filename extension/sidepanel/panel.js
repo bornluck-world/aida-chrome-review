@@ -47,7 +47,29 @@ function turn(role, text = '', modelName = '', index = null) {
 
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
-  bubble.textContent = text;
+  // `content` may be parts rather than a string. The pictures are drawn above
+  // the words, in the order they were sent — a transcript that showed only the
+  // text would make "what does this say" look like a question about nothing.
+  if (Array.isArray(text)) {
+    for (const part of text) {
+      if (part?.type !== 'image') continue;
+      const img = document.createElement('img');
+      img.className = 'bubble-image';
+      // A data URI built from fields the panel produced itself. Never `src`
+      // from anything a page or a peer sent.
+      img.src = `data:${part.mediaType};base64,${part.data}`;
+      img.alt = 'attached image';
+      bubble.append(img);
+    }
+    const words = text.filter((part) => part?.type === 'text').map((part) => part.text).join('\n');
+    if (words) {
+      const line = document.createElement('div');
+      line.textContent = words;
+      bubble.append(line);
+    }
+  } else {
+    bubble.textContent = text;
+  }
 
   wrap.append(who, bubble);
   // Errors and notes are the panel talking, not the conversation: there is
@@ -793,9 +815,37 @@ function setBusy(busy) {
   syncChatBar();
 }
 
+/**
+ * The user's turn, as content the wire understands.
+ *
+ * A plain string when there is no picture, which is nearly always: wrapping
+ * every turn in a one-element array to support a minority of them changes every
+ * request, and the plain form is the one every server agrees on.
+ *
+ * Images come *before* the text. Asking "what does this say" after the picture
+ * reads in the order it was meant; the other way round the question arrives
+ * about something the model has not seen yet.
+ */
+function composeUserContent(text) {
+  const images = modelTakesImages() ? attachedTabsContext.filter((item) => item.image) : [];
+  if (images.length === 0) return text;
+  return [
+    ...images.map(({ mediaType, data }) => ({ type: 'image', mediaType, data })),
+    { type: 'text', text },
+  ];
+}
+
 function ask(text) {
-  messages.push({ role: 'user', content: text });
-  turn('user', text, '', messages.length - 1);
+  const content = composeUserContent(text);
+  messages.push({ role: 'user', content });
+  turn('user', content, '', messages.length - 1);
+  // Images are spent. They travel *in* the message rather than as a reference
+  // in its text, so leaving them attached would re-send every picture on every
+  // later turn — silently, and at full price each time.
+  if (Array.isArray(content)) {
+    attachedTabsContext = attachedTabsContext.filter((item) => !item.image);
+    updateAttachmentUI();
+  }
   syncChatBar();
 
   const { wrap, bubble, model: modelLabel } = turn('assistant');
@@ -1442,16 +1492,57 @@ function displayModelName(providerName) {
  * Every badge drops on its own. Clear was the only exit before, so one wrong
  * tab in a set of five cost you the other four.
  */
+/**
+ * Can the model that would answer read a picture?
+ *
+ * Per *model*, not per provider: one endpoint serves models that differ on
+ * this, exactly as `tools` does. Local weights never can — none of the three
+ * shipped here has an image encoder — so the type answers before the catalogue
+ * is consulted.
+ *
+ * Measured, from OpenRouter's own `input_modalities`, not from a model card.
+ */
+function modelTakesImages(providerName = selectedProvider ?? defaultProvider, model = null) {
+  const item = providerCache.find((p) => p.name === providerName);
+  if (!item || item.type === 'local') return false;
+  const chosen = model ?? item.model;
+  return item.models?.find((m) => (m.id ?? m) === chosen)?.images === true;
+}
+
+/**
+ * Attachments the model cannot use, named.
+ *
+ * Switching model is allowed to strand an image — you may have attached it
+ * before choosing who answers. What is not allowed is sending it in silence:
+ * the vendor would refuse the whole request, or worse, answer about a picture
+ * it never received.
+ */
+function strandedImages() {
+  return modelTakesImages() ? [] : attachedTabsContext.filter((item) => item.image);
+}
+
 function updateAttachmentUI() {
   const bar = el('attachmentBar');
-  const tabs = attachedTabsContext.filter((item) => !item.element && !item.file);
+  const tabs = attachedTabsContext.filter((item) => !item.element && !item.file && !item.image);
   const picks = attachedTabsContext.filter((item) => item.element);
   const files = attachedTabsContext.filter((item) => item.file);
+  const images = attachedTabsContext.filter((item) => item.image);
 
   bar.hidden = attachedTabsContext.length === 0;
   fillAttachGroup('attachTabsGroup', 'attachTabTags', tabs);
   fillAttachGroup('attachElementsGroup', 'attachElementTags', picks);
   fillAttachGroup('attachFilesGroup', 'attachFileTags', files);
+  fillAttachGroup('attachImagesGroup', 'attachImageTags', images);
+  // Said where the attachment is, not at send time: you should find out that
+  // this model cannot see the picture while you are still choosing a model.
+  const stranded = strandedImages();
+  const warn = el('attachStranded');
+  if (warn) {
+    warn.hidden = stranded.length === 0;
+    warn.textContent = stranded.length
+      ? `${displayModelName(selectedProvider ?? defaultProvider) ?? 'This model'} cannot read images — ${stranded.length === 1 ? 'it' : 'they'} will not be sent.`
+      : '';
+  }
 }
 
 function fillAttachGroup(groupId, tagsId, items) {
@@ -1472,10 +1563,12 @@ function fillAttachGroup(groupId, tagsId, items) {
       ? `#${item.picked.index} ${item.picked.describes}`.slice(0, 24)
       : item.file
         ? `${item.name} · ${formatBytes(item.bytes)}`
-        : (item.title ? item.title.slice(0, 20) + '…' : item.url.slice(0, 20));
+        : item.image
+          ? `${item.name.slice(0, 16)} · ${item.width}×${item.height}${item.resized ? ' ↓' : ''}`
+          : (item.title ? item.title.slice(0, 20) + '…' : item.url.slice(0, 20));
 
     const badge = document.createElement('span');
-    badge.className = `tag-badge${item.element ? ' is-element' : ''}${item.file ? ' is-file' : ''}`;
+    badge.className = `tag-badge${item.element ? ' is-element' : ''}${item.file ? ' is-file' : ''}${item.image ? ' is-image' : ''}`;
     // `textContent`, not markup: every part of this — the title, the URL, the
     // description of the element — is text the *page* chose.
     const text = document.createElement('span');
@@ -1586,6 +1679,86 @@ el('filePathAdd')?.addEventListener('click', async () => {
   box.focus();
 });
 
+/**
+ * The longest edge an image is allowed to arrive at.
+ *
+ * Vendors stop gaining accuracy above roughly this and start charging for
+ * pixels: a 3840×2160 capture is about 1,100 tokens where the same picture at
+ * 1568 wide is about 460, and nothing legible is lost. Resizing happens here
+ * rather than at the agent because the panel is the only party with a canvas,
+ * and sending 4K over the message port to have it thrown away is the one
+ * ordering that costs on both sides.
+ */
+const IMAGE_MAX_EDGE = 1568;
+
+/** What a canvas can be asked for, so a PNG does not come back as a JPEG. */
+const IMAGE_KEEP = ['image/png', 'image/webp'];
+
+/**
+ * A picture, at a size worth sending.
+ *
+ * Photographs go out as JPEG and everything else keeps its own encoding:
+ * re-encoding a screenshot of text as JPEG puts ringing around every glyph,
+ * which is exactly the content a screenshot is usually taken for.
+ */
+async function prepareImage(blob, name) {
+  const bitmap = await createImageBitmap(blob);
+  const scale = Math.min(1, IMAGE_MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+
+  const mediaType = IMAGE_KEEP.includes(blob.type) ? blob.type : 'image/jpeg';
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext('2d');
+  context.drawImage(bitmap, 0, 0, width, height);
+  bitmap.close();
+
+  const out = await canvas.convertToBlob({ type: mediaType, quality: 0.9 });
+  const data = await blobToBase64(out);
+  return {
+    image: true,
+    name: name || 'image',
+    mediaType,
+    data,
+    width,
+    height,
+    bytes: out.size,
+    resized: scale < 1,
+    from: `${bitmap.width}×${bitmap.height}`,
+  };
+}
+
+/** Base64 without the `data:` prefix, which is what the wire shape carries. */
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('could not read the image'));
+    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+    reader.readAsDataURL(blob);
+  });
+}
+
+el('attachImage')?.addEventListener('click', () => {
+  setAttachMenu(false);
+  el('imageFileInput')?.click();
+});
+
+el('imageFileInput')?.addEventListener('change', async (event) => {
+  const files = [...(event.target.files ?? [])];
+  // The input keeps its value, so picking the same file twice in a row would
+  // otherwise fire `change` once and look broken the second time.
+  event.target.value = '';
+  for (const file of files) {
+    try {
+      attachedTabsContext = [...attachedTabsContext, await prepareImage(file, file.name)];
+    } catch {
+      notice(`Could not read ${file.name}.`);
+    }
+  }
+  updateAttachmentUI();
+  el('input')?.focus();
+});
+
 // Multi-Tab Modal
 el('multiTabBtn')?.addEventListener('click', async () => {
   const modal = el('tabPickerModal');
@@ -1651,7 +1824,7 @@ el('confirmTabSelection')?.addEventListener('click', async () => {
   // Tabs replace *tabs*. This was a plain assignment, which also threw away any
   // element you had picked — a separate section, a separate decision, and one
   // that vanished without a word the moment you attached a page after it.
-  attachedTabsContext = [...attachedTabsContext.filter((item) => item.element || item.file), ...pages];
+  attachedTabsContext = [...attachedTabsContext.filter((item) => item.element || item.file || item.image), ...pages];
   updateAttachmentUI();
 
   /*
@@ -2708,6 +2881,12 @@ async function applyChatModel() {
   renderProviderLabel();
   renderContextLimit(provider, model);
   syncChatModelButtons();
+  // Whether an attachment can be used is a property of the model, so changing
+  // the model changes it. Without this the bar keeps yesterday's answer: an
+  // image attached to a model that could see it stays quietly attached after a
+  // switch to one that cannot, and the first sign is a reply about a picture
+  // nobody sent.
+  updateAttachmentUI();
   // A different model can qualify for different skills, so the body that
   // would be sent is not the same body it was a moment ago.
   if (overviewOpen()) refreshSentBody();

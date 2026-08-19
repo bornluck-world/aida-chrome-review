@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { flatten } from './content.js';
 import { ProviderError, textEvent, thinkingEvent, doneEvent, retryableStatus } from './base.js';
 
 const DEFAULT_MODEL = 'claude-opus-5';
@@ -18,6 +19,26 @@ export function createAnthropicProvider({ name, config, apiKey }) {
 
   const model = config.model ?? DEFAULT_MODEL;
   const client = new Anthropic({ apiKey });
+
+  /**
+   * The house content shape, in Anthropic's.
+   *
+   * Base64 in a `source` block rather than a data URI — this API takes the
+   * media type as its own field, which is why the house shape keeps them apart
+   * instead of storing the URI a different vendor happens to want.
+   *
+   * Assistant turns already carry Anthropic's own block arrays through the tool
+   * loop ([D72](../../../SUMMARIZE.md#d72)), so only *our* part arrays are
+   * translated: anything whose entries are not house parts is passed untouched.
+   */
+  function asContent(content) {
+    if (typeof content === 'string') return content;
+    if (!Array.isArray(content)) return content;
+    if (!content.every((part) => part?.type === 'text' || part?.type === 'image')) return content;
+    return content.map((part) => (part.type === 'image'
+      ? { type: 'image', source: { type: 'base64', media_type: part.mediaType, data: part.data } }
+      : { type: 'text', text: part.text }));
+  }
 
   async function* stream({ messages, system, tools, maxTokens, effort, signal }) {
     let handle;

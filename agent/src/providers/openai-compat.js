@@ -1,6 +1,7 @@
 import { ProviderError, textEvent, thinkingEvent, doneEvent, retryableStatus, keyEnvVar } from './base.js';
 import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard.js';
 import { waitFor, sleep, tooLong, MAX_ATTEMPTS } from './rate-limit.js';
+import { flatten } from './content.js';
 import { log } from '../logger.js';
 
 /**
@@ -327,9 +328,34 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
    * still lands in the caller's `runShellTool` with its approval card and
    * `shellMode` ceiling.
    */
+  /**
+   * The house content shape, in this dialect.
+   *
+   * A string stays a string: most turns have no picture in them, and wrapping
+   * every one in a single-element array is a change to every request in order
+   * to support a minority of them — servers on this dialect vary in how well
+   * they take it, and the plain form is the one they all agree on.
+   *
+   * Images are sent as data URIs. Every OpenAI-dialect server that accepts an
+   * image accepts one, and it needs no upload round trip or hosted URL.
+   */
+  function asContent(content, takesImages) {
+    if (typeof content === 'string') return content;
+    if (!takesImages) return flatten(content);
+    return content.map((part) => (part.type === 'image'
+      ? { type: 'image_url', image_url: { url: `data:${part.mediaType};base64,${part.data}` } }
+      : { type: 'text', text: part.text }));
+  }
+
   async function* stream({ messages, system, maxTokens, signal, tools, executeTool, effort = null }) {
     const useTools = Boolean(tools?.length) && typeof executeTool === 'function';
-    const conversation = system ? [{ role: 'system', content: system }, ...messages] : [...messages];
+    // A model that cannot see gets the text and a note where the picture was,
+    // rather than a request the vendor rejects wholesale. The panel does not
+    // let you attach one to such a model, but a model can be *switched* after
+    // the image is already in the transcript.
+    const takesImages = entry()?.images === true;
+    const shaped = messages.map((m) => ({ ...m, content: asContent(m.content, takesImages) }));
+    const conversation = system ? [{ role: 'system', content: system }, ...shaped] : [...shaped];
 
     const guard = createLoopGuard();
     for (;;) {

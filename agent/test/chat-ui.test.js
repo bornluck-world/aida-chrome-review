@@ -391,7 +391,12 @@ test('tabs and picked elements are attached in separate sections', () => {
   for (const id of ['attachTabsGroup', 'attachTabTags', 'attachElementsGroup', 'attachElementTags']) {
     assert.match(panelHtml, new RegExp(`id="${id}"`), `${id} is in the bar`);
   }
-  assert.match(panelJs, /const tabs = attachedTabsContext\.filter\(\(item\) => !item\.element && !item\.file\)/);
+  // Asserted as the rule rather than as the literal expression: a fourth kind
+  // of attachment should not break a test about the first two.
+  const tabsFilter = panelJs.match(/const tabs = attachedTabsContext\.filter\(\(item\) => ([^)]*)\)/)?.[1] ?? '';
+  for (const kind of ['element', 'file', 'image']) {
+    assert.ok(tabsFilter.includes(`!item.${kind}`), `a tab is not a ${kind}: ${tabsFilter}`);
+  }
   assert.match(panelJs, /const picks = attachedTabsContext\.filter\(\(item\) => item\.element\)/);
   // An empty section is not an empty label sitting in the bar.
   assert.match(panelJs, /group\.hidden = items\.length === 0;/);
@@ -421,11 +426,22 @@ test('attaching tabs does not throw away a picked element', () => {
   // It was a plain assignment over the whole list, so a page attached after an
   // element removed the element — silently, and the composer still carried the
   // reference line telling the model to use a mark that was no longer sent.
-  assert.match(
-    panelJs,
-    /attachedTabsContext = \[\.\.\.attachedTabsContext\.filter\(\(item\) => item\.element \|\| item\.file\), \.\.\.pages\]/,
-  );
+  assert.ok(keptOnTabAttach().includes('item.element'), 'a picked element survives a tab attach');
 });
+
+/**
+ * What the tab picker promises to keep when it replaces the tab list.
+ *
+ * Found by walking back from `, ...pages]` rather than by matching the whole
+ * assignment: the list of kinds grows every time a section is added, and a
+ * test that pins the literal breaks on work it has nothing to say about.
+ */
+function keptOnTabAttach() {
+  const end = panelJs.indexOf(', ...pages]');
+  if (end === -1) return '';
+  const arrow = panelJs.lastIndexOf('(item) => ', end);
+  return arrow === -1 ? '' : panelJs.slice(arrow + '(item) => '.length, end).replace(/\)+$/, '');
+}
 
 test('every message can be quoted, copied and branched from', () => {
   assert.match(panelJs, /function turnActions\(wrap, bubble\)/);
@@ -522,9 +538,56 @@ test('files are their own section, and tabs do not evict them', () => {
   assert.match(panelHtml, /id="attachFilesGroup"/);
   assert.match(panelJs, /const files = attachedTabsContext\.filter\(\(item\) => item\.file\)/);
   // The tab picker replaces tabs. It has already eaten one kind of attachment
-  // by being a plain assignment; a second section is a second chance to.
-  assert.match(
-    panelJs,
-    /attachedTabsContext\.filter\(\(item\) => item\.element \|\| item\.file\), \.\.\.pages\]/,
-  );
+  // by being a plain assignment; every new section is another chance to.
+  const kept = keptOnTabAttach();
+  for (const kind of ['element', 'file', 'image']) {
+    assert.ok(kept.includes(`item.${kind}`), `attaching tabs must not evict a ${kind}: ${kept}`);
+  }
+});
+
+test('an image is offered only to a model that can read one', () => {
+  // Per model, not per provider: one endpoint serves models that differ on
+  // this. Local weights never can — none of the three has an image encoder.
+  const fn = panelJs.slice(panelJs.indexOf('function modelTakesImages'));
+  const body = fn.slice(0, fn.indexOf('\n}'));
+  assert.match(body, /item\.type === 'local'\) return false/);
+  assert.match(body, /\.images === true/);
+  // And it is said where the attachment is, not at send time — you should find
+  // out while you are still choosing a model.
+  assert.match(panelJs, /function strandedImages\(\)/);
+  assert.match(panelHtml, /id="attachStranded"/);
+});
+
+test('a picture is shrunk before it is sent, and the panel says so', () => {
+  // Vendors stop gaining accuracy above about this and start charging for
+  // pixels; 3840x2160 is roughly 1,100 tokens against 460 at 1568.
+  assert.match(panelJs, /const IMAGE_MAX_EDGE = 1568;/);
+  const fn = panelJs.slice(panelJs.indexOf('async function prepareImage'));
+  const body = fn.slice(0, fn.indexOf('\n}'));
+  assert.match(body, /Math\.min\(1, IMAGE_MAX_EDGE \/ Math\.max\(bitmap\.width, bitmap\.height\)\)/);
+  // A screenshot of text re-encoded as JPEG gets ringing around every glyph,
+  // which is the content a screenshot is usually taken for.
+  assert.match(panelJs, /const IMAGE_KEEP = \['image\/png', 'image\/webp'\]/);
+  assert.match(body, /resized: scale < 1/);
+});
+
+test('images ride in the message and are spent by sending it', () => {
+  // They travel *in* the turn rather than as a reference in its text, so
+  // leaving them attached would re-send every picture on every later turn —
+  // silently, and at full price each time.
+  const fn = panelJs.slice(panelJs.indexOf('function composeUserContent'));
+  const body = fn.slice(0, fn.indexOf('\n}'));
+  assert.match(body, /if \(images\.length === 0\) return text;/, 'a plain turn stays a plain string');
+  // The picture comes first: the question arrives about something already seen.
+  assert.ok(body.indexOf('type: \'image\'') < body.indexOf('type: \'text\''));
+  const ask = panelJs.slice(panelJs.indexOf('function ask(text)'));
+  assert.match(ask.slice(0, 900), /attachedTabsContext\.filter\(\(item\) => !item\.image\)/);
+});
+
+test('a transcript shows the picture, from data the panel made itself', () => {
+  // Never `src` from anything a page or a peer sent.
+  assert.match(panelJs, /img\.src = `data:\$\{part\.mediaType\};base64,\$\{part\.data\}`/);
+  const rule = panelCss.match(/\.bubble-image \{[^}]*\}/s)?.[0] ?? '';
+  assert.match(rule, /max-height: \d+px/, 'a tall screenshot must not become the whole scroller');
+  assert.match(rule, /max-width: 100%/);
 });

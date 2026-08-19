@@ -1007,6 +1007,27 @@ body.panel {
 .attach-option:disabled { opacity: 0.4; cursor: default; }
 .attach-option:disabled:hover { background: none; }
 
+/* The browser owns the file dialog; this is only how it is opened. */
+.hidden-input { position: absolute; width: 0; height: 0; opacity: 0; pointer-events: none; }
+
+/* A picture in the transcript. Capped so a tall screenshot does not become the
+   whole scroller, and clickable-looking it is not — the bubble is a record of
+   what was sent, not a viewer. */
+.bubble-image {
+  display: block;
+  max-width: 100%;
+  max-height: 220px;
+  width: auto;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  margin-bottom: 6px;
+  object-fit: contain;
+}
+.tag-badge.is-image { border-left: 2px solid var(--ok); }
+/* Not an error — the attachment is fine and the model is the wrong one for it. */
+.attach-stranded { flex: 1 1 100%; color: var(--warn); font-size: 10.5px; }
+.attach-stranded[hidden] { display: none; }
+
 /* A path is not prose: monospace, and wide enough to see the end of one. */
 .path-input {
   width: 100%;

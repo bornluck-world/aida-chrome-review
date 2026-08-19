@@ -65,6 +65,10 @@ export const API_CATALOG = {
         vendor: 'openai',
         contextTokens: 1_050_000,
         // `supported_parameters` from OpenRouter's own /models listing.
+        // `input_modalities` from OpenRouter's own /models listing, queried
+        // 2026-08-19: text, image, file. Measured the same way `tools` is, and
+        // for the same reason — a model card is not a capability.
+        images: true,
         tools: true,
         // Reasoning budget, passed as `reasoning: { effort }`. The ladder and
         // its default are the model's, not a house convention -- Gemini offers
@@ -80,6 +84,10 @@ export const API_CATALOG = {
         vendor: 'openai',
         contextTokens: 1_050_000,
         // `supported_parameters` from OpenRouter's own /models listing.
+        // `input_modalities` from OpenRouter's own /models listing, queried
+        // 2026-08-19: text, image, file. Measured the same way `tools` is, and
+        // for the same reason — a model card is not a capability.
+        images: true,
         tools: true,
         efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
         defaultEffort: 'max',
@@ -91,6 +99,10 @@ export const API_CATALOG = {
         label: 'Gemini 3.7 Flash',
         vendor: 'google',
         contextTokens: 1_048_576,
+        // `input_modalities` from OpenRouter's own /models listing, queried
+        // 2026-08-19: text, image, file. Measured the same way `tools` is, and
+        // for the same reason — a model card is not a capability.
+        images: true,
         tools: true,
         efforts: ['low', 'medium', 'high'],
         defaultEffort: 'high',

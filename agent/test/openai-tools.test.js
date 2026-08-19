@@ -500,3 +500,56 @@ test('Stop during a wait ends the turn like any other abort', async () => {
     },
   );
 });
+
+const PIXEL = Buffer.alloc(24, 3).toString('base64');
+const seeing = () => createOpenAICompatProvider({
+  name: 'test', apiKey: 'k',
+  config: { baseUrl: 'https://example.test/v1', model: 'm', models: [{ id: 'm', images: true }] },
+});
+const blind = () => createOpenAICompatProvider({
+  name: 'test', apiKey: 'k',
+  config: { baseUrl: 'https://example.test/v1', model: 'm', models: [{ id: 'm' }] },
+});
+
+test('a picture reaches a model that can see it, as a data URI', async () => {
+  await withFetch([() => sse([delta({ content: 'a cat' }, 'stop')])], async (seen) => {
+    await drain(seeing().stream({
+      messages: [{ role: 'user', content: [
+        { type: 'image', mediaType: 'image/png', data: PIXEL },
+        { type: 'text', text: 'what is this?' },
+      ] }],
+    }));
+    const parts = seen[0].messages.at(-1).content;
+    assert.equal(parts[0].type, 'image_url');
+    assert.equal(parts[0].image_url.url, `data:image/png;base64,${PIXEL}`);
+    assert.deepEqual(parts[1], { type: 'text', text: 'what is this?' });
+  });
+});
+
+test('a model that cannot see gets the words and a note, not a rejected request', async () => {
+  // The panel will not let you attach one to such a model — but a model can be
+  // *switched* after the image is already in the transcript, and the vendor
+  // refuses the whole request rather than the part it does not understand.
+  await withFetch([() => sse([delta({ content: 'ok' }, 'stop')])], async (seen) => {
+    await drain(blind().stream({
+      messages: [{ role: 'user', content: [
+        { type: 'image', mediaType: 'image/png', data: PIXEL },
+        { type: 'text', text: 'what is this?' },
+      ] }],
+    }));
+    const content = seen[0].messages.at(-1).content;
+    assert.equal(typeof content, 'string');
+    assert.match(content, /\[an image was attached here\]/);
+    assert.match(content, /what is this\?/);
+    assert.ok(!content.includes(PIXEL), 'the bytes must not be sent as prose');
+  });
+});
+
+test('a turn with no picture is sent exactly as it always was', async () => {
+  // Wrapping every message in a one-element array to support a minority of
+  // them changes every request; the plain form is what every server agrees on.
+  await withFetch([() => sse([delta({ content: 'hi' }, 'stop')])], async (seen) => {
+    await drain(seeing().stream({ messages: [{ role: 'user', content: 'hello' }] }));
+    assert.equal(seen[0].messages.at(-1).content, 'hello');
+  });
+});

@@ -1,4 +1,5 @@
 import { ProviderError, textEvent, thinkingEvent, doneEvent } from './base.js';
+import { flatten } from './content.js';
 import { DEFAULT_MODEL, catalogEntry, modelPath, modelStatus } from './model-store.js';
 import { log } from '../logger.js';
 
@@ -218,11 +219,17 @@ export function createLocalProvider({ name, config }) {
     await release;
 
     try {
+      // Flattened, unconditionally: none of these weights can see, and
+      // `setChatHistory` wants a string. A message carrying a picture keeps its
+      // words and gains a note where the picture was — the panel will not let
+      // you attach one to a local model, but switching *to* one afterwards
+      // leaves images already in the transcript, and a `[object Object]` in
+      // the history is worse than an honest gap.
       session.setChatHistory([
         ...(system ? [{ type: 'system', text: system }] : []),
         ...messages.slice(0, -1).map((m) => (m.role === 'user'
-          ? { type: 'user', text: m.content }
-          : { type: 'model', response: [m.content] })),
+          ? { type: 'user', text: flatten(m.content) }
+          : { type: 'model', response: [flatten(m.content)] })),
       ]);
 
       const chunks = [];
@@ -249,7 +256,7 @@ export function createLocalProvider({ name, config }) {
       const functions = await buildFunctions(tools, executeTool);
 
       const running = session
-        .prompt(messages.at(-1).content, {
+        .prompt(flatten(messages.at(-1).content), {
           // The catalog's value before the generic default: a reasoning model
           // that runs out mid-thought answers with nothing at all.
           maxTokens: maxTokens ?? config.maxTokens ?? entry?.maxTokens ?? 512,

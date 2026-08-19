@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { contentProblem } from '../providers/content.js';
 import { isSessionId, MAX_MESSAGES, MEMORY_LIMIT } from '../sessions/store.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 import { allToolNames } from './chat.js';
@@ -42,7 +43,11 @@ function invalidPatch(body) {
     if (body.messages.length > MAX_MESSAGES) return `messages must be at most ${MAX_MESSAGES} entries`;
     for (const m of body.messages) {
       if (m?.role !== 'user' && m?.role !== 'assistant') return 'each message needs role user|assistant';
-      if (typeof m.content !== 'string') return 'each message needs string content';
+      // The same check the chat route runs, from the same place. A transcript
+      // the one accepts and the other rejects is a conversation you can hold
+      // and never save.
+      const bad = contentProblem(m.content);
+      if (bad) return `each message needs valid content — ${bad}`;
       // Which model wrote it, kept so a reopened transcript can still say. The
       // panel's own bookkeeping — it is never sent to a provider — but it is
       // stored, so it is checked like anything else that gets written to disk.
