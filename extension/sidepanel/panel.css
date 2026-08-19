@@ -746,6 +746,19 @@ body.panel {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/** When it was said. Pushed to the far edge so the row reads name, model, time
+    — and so the model name, which is the variable-width part, keeps the middle
+    and ellipsises there rather than shoving the clock off the panel. */
+.who .who-time {
+  margin-left: auto;
+  padding-left: 6px;
+  font-family: var(--mono);
+  font-weight: 400;
+  letter-spacing: 0;
+  opacity: 0.65;
+  white-space: nowrap;
+  flex: none;
+}
 
 .bubble {
   white-space: pre-wrap;

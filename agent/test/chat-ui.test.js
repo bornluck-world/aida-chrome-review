@@ -258,10 +258,10 @@ test('a restored transcript still says which model wrote each reply', () => {
   // Live, the label comes from the `start` event. Reopened, it has to come from
   // the message — with five providers configured, "which model said this" is
   // the first question you ask of an answer you did not expect.
-  assert.match(panelJs, /function turn\(role, text = '', modelName = '', index = null\)/);
+  assert.match(panelJs, /function turn\(role, text = '', modelName = '', index = null, at = null\)/);
   assert.match(panelJs, /model\.textContent = modelName;/);
   assert.match(panelJs, /messages\.push\(\{ role: 'assistant', content: answer, model: turnModel/);
-  assert.match(panelJs, /turn\(m\.role === 'user' \? 'user' : 'assistant', m\.content, m\.model \?\? '', i\)/);
+  assert.match(panelJs, /turn\(m\.role === 'user' \? 'user' : 'assistant', m\.content, m\.model \?\? '', i, m\.at \?\? null\)/);
 
   // And it never reaches a provider: an adapter has no use for it, and sending
   // fields a strict vendor does not expect is how turns start being rejected
@@ -590,4 +590,68 @@ test('a transcript shows the picture, from data the panel made itself', () => {
   const rule = panelCss.match(/\.bubble-image \{[^}]*\}/s)?.[0] ?? '';
   assert.match(rule, /max-height: \d+px/, 'a tall screenshot must not become the whole scroller');
   assert.match(rule, /max-width: 100%/);
+});
+
+test('every message carries when it was said, and it never reaches a provider', () => {
+  // A transcript reopened tomorrow should say when each turn happened, not only
+  // when the session was last touched. Same shape as the model label: panel
+  // bookkeeping, stored on disk, stripped at the wire.
+  assert.match(panelJs, /messages\.push\(\{ role: 'user', content, at: Date\.now\(\) \}\)/);
+  assert.match(panelJs, /messages\.push\(\{ role: 'assistant', content: answer, model: turnModel \?\? undefined, at \}\)/);
+  assert.match(panelJs, /\.\.\.\(Number\.isFinite\(m\.at\) \? \{ at: m\.at \} : \{\}\)/);
+
+  // Stamped when it finished, not when the bubble was created — an agentic
+  // reply can be written over an hour and the start time would be a lie.
+  const done = panelJs.slice(panelJs.indexOf("case 'done':"));
+  assert.ok(
+    done.indexOf('const at = Date.now();') < done.indexOf("messages.push({ role: 'assistant'"),
+    'the assistant turn is stamped at completion',
+  );
+
+  // The wire still carries role and content only.
+  assert.match(panelJs, /messages: messages\.map\(\(\{ role, content \}\) => \(\{ role, content \}\)\)/);
+  const sessions = readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
+  assert.match(sessions, /message at must be a timestamp in milliseconds/);
+});
+
+test('a long run says how long it has been, not only which round', () => {
+  // The round number says work is happening; the clock is what decides whether
+  // to press Stop, and on an hour-long run it is the only one that does.
+  const chat = readFileSync(new URL('../src/routes/chat.js', import.meta.url), 'utf8');
+  assert.match(chat, /type: 'tool_round', round: seen\.round, ms: Date\.now\(\) - started/);
+  assert.match(panelJs, /`Round \$\{event\.round\}\$\{elapsed\(event\.ms\)\} — Stop ends it`/);
+
+  // Coarsest unit that is still true: seconds, then minutes, then hours.
+  assert.match(panelJs, /if \(s < 60\) return ` · \$\{s\}s`;/);
+  assert.match(panelJs, /if \(m < 60\) return ` · \$\{m\}m \$\{s % 60\}s`;/);
+  assert.match(panelJs, /return ` · \$\{Math\.floor\(m \/ 60\)\}h \$\{m % 60\}m`;/);
+});
+
+test('a chat tool card renders shell colour instead of printing the escapes', () => {
+  // PowerShell 7 writes SGR into a pipe, so an error arrived as `[31;1m…`.
+  // Flow has rendered this since it shipped, through this very function; Chat
+  // never called it.
+  assert.match(panelJs, /if \(raw\.includes\(ESC\)\) renderAnsi\(pre, raw\);/);
+
+  // Buffered, because a pipe splits wherever it likes and half an escape
+  // sequence is unparseable on its own.
+  assert.match(panelJs, /const raw = \(rawOutput\.get\(event\.jobId\) \?\? ''\) \+ event\.text;/);
+  assert.match(panelJs, /rawOutput\.set\(event\.jobId, raw\)/);
+
+  // And the model still gets it stripped — a context window is not for colour.
+  const shellTool = readFileSync(new URL('../src/tools/shell-tool.js', import.meta.url), 'utf8');
+  assert.match(shellTool, /stripAnsi\(ctx\.jobs\.output\(job\)\)/);
+});
+
+test('the message cap is one constant, and the route does not keep its own', () => {
+  // Two declarations of 200 with nothing holding them equal is how a transcript
+  // becomes saveable but unsendable. `contentProblem` was already shared for
+  // exactly this reason; the count was not.
+  const chat = readFileSync(new URL('../src/routes/chat.js', import.meta.url), 'utf8');
+  assert.match(chat, /import \{ MAX_MESSAGES \} from '\.\.\/sessions\/store\.js';/);
+  assert.ok(!/^const MAX_MESSAGES = /m.test(chat), 'the route no longer declares its own');
+
+  // And "too large" names what filled it, because it is usually one screenshot
+  // rather than the conversation the message blames.
+  assert.match(chat, /most of it is attached images/);
 });

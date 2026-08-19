@@ -6,11 +6,30 @@ import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard
 import { contentProblem, contentChars, flatten, hasImage } from '../providers/content.js';
 import { skillsFor, composeSkills } from '../skills/index.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
+// Imported, not re-declared. There were two of these — one here and one in the
+// store — with the same value and nothing keeping them equal. `contentProblem`
+// is shared between these two routes precisely so they cannot disagree about
+// what a message is; the count was left duplicated, and a transcript one
+// accepts and the other rejects is a conversation you can hold and never send.
+import { MAX_MESSAGES } from '../sessions/store.js';
 import { lowestEffort } from '../providers/api-catalog.js';
 import { log } from '../logger.js';
 
-const MAX_MESSAGES = 200;
-const MAX_CHARS = 400_000;
+/**
+ * The weight of one request, images included — `contentChars` counts decoded
+ * image *bytes*, so a screenshot spends this and not just its own space.
+ *
+ * Raised from 400,000, which one full-page capture could fill on its own, and
+ * which then reported the whole conversation as too large. Like `MAX_MESSAGES`
+ * this is a backstop rather than the working limit: compaction at 90% of the
+ * model's window is what keeps a long conversation sendable, and it knows the
+ * model's real capacity where a character count cannot.
+ *
+ * Not removed, because that 90% needs a provider that reports a window. One
+ * that reports none gets no usage line and no auto-compaction, and this is all
+ * that stands between it and a request nothing will accept.
+ */
+const MAX_CHARS = 4_000_000;
 /**
  * From here on the panel says which round it is on, so a long agentic run is
  * visible rather than a Stop button and silence. Below it the count is noise —
@@ -52,13 +71,25 @@ function validateTranscript(body) {
   if (messages.length > MAX_MESSAGES) return `messages must be at most ${MAX_MESSAGES} entries`;
 
   let chars = 0;
+  let pictureBytes = 0;
   for (const m of messages) {
     if (m?.role !== 'user' && m?.role !== 'assistant') return 'each message needs role user|assistant';
     const bad = contentProblem(m.content);
     if (bad) return `each message needs valid content — ${bad}`;
     chars += contentChars(m.content);
+    if (Array.isArray(m.content)) pictureBytes += contentChars(m.content.filter((p) => p?.type === 'image'));
   }
-  if (chars > MAX_CHARS) return 'conversation too large';
+  // Named, because "conversation too large" describes the conversation and the
+  // cause is often one attachment: images are counted as decoded bytes and share
+  // this budget with the words, so a couple of screenshots can fill it while the
+  // transcript itself is short. A message about the wrong thing sends someone
+  // deleting history that was never the problem.
+  if (chars > MAX_CHARS) {
+    const share = pictureBytes > chars / 2
+      ? ` — most of it is attached images (${Math.round(pictureBytes / 1024)} KB of ${Math.round(chars / 1024)} KB)`
+      : '';
+    return `conversation too large: ${Math.round(chars / 1024)} KB against a ${Math.round(MAX_CHARS / 1024)} KB limit${share}`;
+  }
   if (body.system !== undefined && typeof body.system !== 'string') return 'system must be a string';
   return null;
 }
@@ -418,11 +449,15 @@ export function chatRoutes(ctx) {
       tools: tools.map((t) => t.name),
     });
 
+    // Outside the loop, because the round that *ends* the turn is the one whose
+    // reason matters and the loop discards its locals every pass.
+    let stopReason = null;
+
     try {
       for (;;) {
         const toolCalls = [];
         let assistantContent = null;
-        let stopReason = null;
+        stopReason = null;
 
         for await (const event of provider.stream({
           messages: conversation,
@@ -470,7 +505,13 @@ export function chatRoutes(ctx) {
         if (stream.closed || toolCalls.length === 0) break;
 
         const seen = guard.saw(toolCalls);
-        if (seen.round >= ROUNDS_WORTH_SAYING) stream.send({ type: 'tool_round', round: seen.round });
+        // `ms` from the top of the turn, not since the last round. What the
+        // reader is deciding is whether to keep waiting, and that is a question
+        // about the whole turn — on an hour-long run the round number alone
+        // says a lot is happening and nothing about how long it has been.
+        if (seen.round >= ROUNDS_WORTH_SAYING) {
+          stream.send({ type: 'tool_round', round: seen.round, ms: Date.now() - started });
+        }
         if (seen.stuck) {
           log.warn('tool_loop_stuck', {
             provider: provider.name, round: seen.round, repeats: seen.repeats,
@@ -518,12 +559,21 @@ export function chatRoutes(ctx) {
         stream.send(errorEvent(err));
       }
     } finally {
+      // `stopReason` and `aborted` together are what tell a turn that *ended*
+      // from a turn that was *cut*, and the four silent `break`s above make
+      // that distinction impossible to draw from anywhere else. A run that
+      // stops with no error is one of these two, and the log used to name
+      // neither: `aborted: true` is the client going away — an MV3 worker
+      // killed mid-run takes its port, and its fetch, with it — while
+      // `max_tokens` with `aborted: false` is the model running out of output
+      // budget, which in a tool loop reads as a decision to stop.
       log.info('chat_finished', {
         provider: provider.name,
         model: provider.model,
         ms: Date.now() - started,
         chars: textChars,
         toolIterations: guard.rounds,
+        stopReason,
         aborted: stream.closed,
       });
       stream.close();

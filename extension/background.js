@@ -1,7 +1,7 @@
 import { MSG, PORT_CHAT } from './lib/messages.js';
 import * as agent from './lib/agent-client.js';
 import { startBridge, stopBridge } from './lib/bridge.js';
-import { restoreKeepAwake } from './lib/power.js';
+import { keepAwake, restoreKeepAwake } from './lib/power.js';
 // `page.js` still serves the bridge — Flow and the relay drive a page through
 // the extension, where a host permission is exactly what makes that possible.
 // What left is the panel's own Page and Tabs buttons, which now go through the
@@ -179,7 +179,30 @@ chrome.runtime.onConnect.addListener((port) => {
     try {
       for await (const event of agent.chat({ ...msg.payload, signal: controller.signal })) {
         if (controller.signal.aborted) break;
+        // Forwarded first, and every type including `ping`. The post is the
+        // keepalive: a port message is an extension API call, which is what
+        // resets this worker's ~30s idle timer. A turn that shells out has no
+        // other traffic for as long as the command runs, and a pending fetch
+        // does not count as activity — so before this, a long tool round could
+        // end with the worker collected and both ends silently assuming the
+        // other had finished.
         port.postMessage(event);
+
+        if (event.type !== 'ping') continue;
+        /*
+         * A turn that is still going after 15 seconds keeps the machine up.
+         *
+         * Taken on the ping rather than at `start`, which makes the rule fall
+         * out for free: pings only begin once a turn has run longer than the
+         * agent's heartbeat, so an ordinary question never touches the power
+         * state and an hour-long agentic run holds it the whole way.
+         *
+         * Refreshed, never released. The hold is one request shared with Flow
+         * ([D57](../SUMMARIZE.md#d57)) and releasing here would drop a Flow run's
+         * hold along with this turn's. Its 5-minute TTL is the designed way out:
+         * stop refreshing and the keepalive alarm drops it.
+         */
+        keepAwake({ level: 'system' }).catch((err) => console.warn('[aida] keepAwake', err));
       }
     } catch (err) {
       if (!controller.signal.aborted) {

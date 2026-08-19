@@ -387,11 +387,32 @@ export async function* chat({ messages, system, provider, sessionId, signal }) {
       while ((idx = buffer.indexOf('\n\n')) !== -1) {
         const frame = buffer.slice(0, idx);
         buffer = buffer.slice(idx + 2);
+        let carried = false;
         for (const line of frame.split('\n')) {
-          if (!line.startsWith('data:')) continue; // ': keepalive' and friends
+          if (!line.startsWith('data:')) continue;
           const payload = line.slice(5).trim();
-          if (payload) yield JSON.parse(payload);
+          if (payload) { carried = true; yield JSON.parse(payload); }
         }
+        /*
+         * A frame with no data line is the agent's 15s `: keepalive` comment,
+         * and it is surfaced rather than dropped — it is the only thing moving
+         * while a tool runs, and something has to be moving.
+         *
+         * An MV3 service worker is killed after ~30s with no extension-API
+         * activity, and a pending `fetch` is not activity. A turn that shells
+         * out therefore had a silent window as long as the command — up to the
+         * 300s command timeout — in which the worker could be collected, taking
+         * the port and the fetch with it. The agent saw the socket close and
+         * broke out of its loop; the panel saw the port disconnect and stopped
+         * its cursor. Neither said anything, because from each end it looked
+         * like the other had finished.
+         *
+         * Consuming this is what keeps the worker alive: the caller forwards it
+         * over the port, and a port message *is* an extension API call, which
+         * is what resets the idle timer. 15s against a 30s timeout is a two-fold
+         * margin, and it costs one empty message a quarter-minute.
+         */
+        if (!carried) yield { type: 'ping' };
       }
     }
   } finally {

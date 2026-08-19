@@ -26,8 +26,22 @@ import { log } from '../logger.js';
 const DIR = 'sessions';
 const MEMORY_FILE = 'memory.json';
 
-/** Transcript ceiling, matching `/chat`'s own — a session cannot hold more than a turn may send. */
-export const MAX_MESSAGES = 200;
+/**
+ * Transcript ceiling — a session cannot hold more than a turn may send, which
+ * is why `/chat` imports this rather than declaring its own.
+ *
+ * Deliberately far above what a conversation reaches in practice. It was 200,
+ * which is a length real work passes on an ordinary afternoon, and hitting it
+ * dropped the oldest messages silently. The thing that is *supposed* to manage
+ * a long conversation is compaction at 90% of the model's own context window
+ * ([D114](../../../SUMMARIZE.md#d114)) — a measure of what the model can
+ * actually hold, where a message count is a proxy for it that knows neither the
+ * model nor the size of a message.
+ *
+ * So this is no longer the working limit; it is the guard that stops an
+ * unbounded array, and it should never be the thing a user meets.
+ */
+export const MAX_MESSAGES = 2_000;
 
 /**
  * Memory goes into the system prompt of every request, so its size is a tax on

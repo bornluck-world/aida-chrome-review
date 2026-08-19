@@ -151,6 +151,11 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D143](#d143) | The extension is chosen by name, because a seeded profile carries five | 2026-08-20 |
 | [D144](#d144) | The first conversation is the panel's to make, and its failure is not silent | 2026-08-20 |
 | [D145](#d145) | Line endings are pinned, because the tests read source as text | 2026-08-20 |
+| [D146](#d146) | A turn ends when the task ends or the connection drops, and nowhere in between | 2026-08-20 |
+| [D147](#d147) | The message cap stops being the limit; compaction is | 2026-08-20 |
+| [D148](#d148) | Every turn says when it was said | 2026-08-20 |
+| [D149](#d149) | A long run says how long it has been, not only which round | 2026-08-20 |
+| [D150](#d150) | Chat renders shell colour, which Flow had been doing all along | 2026-08-20 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -5172,3 +5177,178 @@ is one file-level timeout in `browser-tabs.test.js`, whose own eighteen
 assertions all pass — it leaks a handle and keeps the event loop alive, which
 cancels seven `mcp.test.js` subtests as collateral. That one is older than this
 change and is tracked in [PLAN.md](PLAN.md) §14.2.
+
+## D146
+### A turn ends when the task ends or the connection drops, and nowhere in between
+
+Long agentic turns were stopping on their own. Not at a round count — there is
+no round cap ([D126](#d126)) and nothing in AIDA counts to fifty — and not with
+an error. They simply ended.
+
+**There were two silences, and they looked identical.**
+
+The loop has four `if (stream.closed) break;` exits and a fifth on no tool
+calls, and every one of them ended the turn without sending anything. The panel
+saw a stream stop; the agent saw a socket close. Each end read the other as
+having finished.
+
+**Silence one: the model said why, and nothing was listening.** `done` carries
+`stopReason`, and the panel's handler had never read it. A reply truncated by
+the output cap therefore arrived as an ordinary completed turn — text stops,
+bubble closes, nothing said. Worst inside a tool loop, where a round cut off
+mid-call parses to *no* call, the loop ends because nothing asked for another
+round, and the stop looks like a decision. Now surfaced as a note:
+`max_tokens`/`length`, `refusal`, `content_filter`, `pause_turn`. Normal
+endings stay quiet, or the announcement would be on every reply.
+
+**Silence two: the worker was collected mid-run.** An MV3 service worker is
+killed after ~30s with no extension-API activity, and **a pending `fetch` is not
+activity**. While a tool runs there is no other traffic — and a command may run
+for the full 300s timeout. The worker goes, its port goes, the fetch is aborted,
+the socket closes, and the loop breaks silently at one of those four points.
+
+**The fix was already on the wire and was being thrown away.** `sse.js` writes
+`: keepalive` every 15s; the chat parser dropped it one line before it could do
+any good — `if (!line.startsWith('data:')) continue;`. It is now surfaced as a
+`ping` and forwarded over the port, and **the forwarding is the keepalive**: a
+port message is an extension API call, which is what resets the idle timer. 15s
+against 30s is a two-fold margin, for one empty message a quarter-minute.
+
+**Chosen, and it falls out rather than needing a rule:** a turn still going
+after 15 seconds also holds the machine awake. The hold is taken on the *ping*
+rather than at `start`, so an ordinary question never touches the power state
+and an hour-long run holds it the whole way. It is refreshed and **never
+released** — the hold is one request shared with Flow ([D57](#d57)), and
+releasing at the end of a chat turn would drop a live Flow run's hold with it.
+The 5-minute TTL is the designed way out.
+
+**And a dropped connection now says so.** `port.onDisconnect` ran `finish()`,
+which stops the cursor and clears the busy state — exactly what a completed
+reply looks like. A clean end always arrives as `closed` first and `finish()`
+nulls the port, so a port still set at disconnect means the turn never got to
+say goodbye. That case gets a note saying the turn was cut, not completed.
+
+Agent-side, `chat_finished` now logs `stopReason` beside `aborted`, which is
+what separates the two silences from the one place that can see both.
+
+Driven rather than read: `chat-keepalive.test.js` imports the real `chat()` and
+feeds it the exact bytes `sse.js` writes, including a keepalive split across two
+reads — a pipe breaks wherever it likes, and half an escape or half a frame is
+unparseable alone. Reverting the parser fails two of its five.
+
+## D147
+### The message cap stops being the limit; compaction is
+
+`MAX_MESSAGES` was 200 — a length real work passes in an afternoon — and going
+over dropped the oldest messages silently.
+
+**Chosen:** raise it to 2,000 and let compaction at 90% of the model's own
+context window ([D114](#d114)) be what manages a long conversation. That number
+knows the model and the size of a message; a message count is a proxy for it
+that knows neither.
+
+So the cap is no longer the working limit. It is the guard against an unbounded
+array, and it should never be the thing a user meets.
+
+**There were two of it.** `chat.js` declared its own `const MAX_MESSAGES = 200`
+rather than importing the store's, with nothing keeping them equal —
+`contentProblem` is shared between exactly these two routes *precisely* so they
+cannot disagree about what a message is, and the count was left duplicated. A
+transcript one accepts and the other rejects is a conversation you can hold and
+never send. Now imported. The test that guards the cap was asserting the literal
+`200` too, and now asserts against the exported constant, because a limit
+verified by copy is a limit nobody can raise.
+
+`MAX_CHARS` went from 400,000 to 4,000,000 for the same reason, and it is
+**not** removed: the 90% rule needs a provider that reports a window, and one
+that reports none gets no usage line and no auto-compaction. This is all that
+stands between it and a request nothing will accept.
+
+**It also stopped blaming the wrong thing.** `contentChars` counts decoded image
+*bytes*, so pictures spend this budget alongside the words — one full-page
+screenshot could fill 400,000 on its own, and the message said "conversation too
+large". It now names the weight and says when most of it is attachments, because
+a message about the conversation sends someone deleting history that was never
+the problem.
+
+## D148
+### Every turn says when it was said
+
+A transcript recorded when the *session* was last touched and nothing about when
+anything in it happened — which is unreadable the moment a conversation spans a
+break, and worse once a single turn can take an hour.
+
+**Chosen:** an `at` on every message, rendered at the right of the `who` row.
+
+Same shape as the model label ([D119](#d119)), deliberately: panel bookkeeping,
+stored on disk, and **stripped at the wire** — the panel already sends
+`{ role, content }` only, so no adapter ever sees it and no strict vendor
+rejects a turn over a field it did not expect.
+
+**Stamped when the reply finished, not when its bubble was created.** An
+agentic answer may be written across an hour of tool rounds, and the moment the
+turn started is not when the thing you are reading was said.
+
+**Time alone for today, date and time before it.** The case that needs a date is
+a transcript reopened days later; the case that must not carry one is a
+conversation held this afternoon. The full date is on hover, since the line
+itself is abbreviated to fit 345px. The clock is pushed to the far edge with
+`margin-left: auto` so the model name — the variable-width part — keeps the
+middle and ellipsises there rather than shoving the time off the panel.
+
+Verified live on a reopened transcript: a message 90 hours old rendered
+`Aug 16 01:08 PM` and one from today `07:08 AM`, both with the full timestamp on
+hover.
+
+## D149
+### A long run says how long it has been, not only which round
+
+The panel announced `Round 12 — Stop ends it` from the eighth round on. The
+round number says work is happening; it says nothing about how much of your
+afternoon it has had, and that is the half the Stop button is a decision about.
+
+**Chosen:** elapsed time beside the count, measured from the top of the turn
+rather than since the last round — what is being decided is about the whole
+turn, not the current step.
+
+Coarsest unit that is still true: seconds under a minute, minutes under an hour,
+hours beyond. A run measured to the second reads as precision nobody asked for,
+and one still counting in seconds at the fortieth minute is a number the reader
+has to divide themselves.
+
+## D150
+### Chat renders shell colour, which Flow had been doing all along
+
+A PowerShell error arrived in the Chat transcript as this:
+
+```
+[31;1mGet-Content: [0m
+[31;1m[36;1mLine |[0m
+```
+
+PowerShell 7 writes SGR sequences into a pipe — `$PSStyle` is not consulted when
+nothing is attached — and the chat tool card appended them as text. Unreadable,
+and worse than unreadable: it looks like AIDA mangling the output rather than
+the shell colouring it.
+
+**Nothing needed writing.** `renderAnsi` was already there, with the CSS
+variables and the xterm-256 cube and grey ramp behind it, and had been rendering
+Flow's output pane correctly since it shipped. It was called in exactly one
+place. Chat simply never called it — the same shape as [D143](#d143), where the
+fix for one file had never reached the other.
+
+**Buffered, not appended.** Colour cannot be parsed a chunk at a time: a pipe
+breaks wherever it likes, so `ESC[31;` can arrive in one message and `1m` in the
+next, and neither half means anything alone. That is the split that needed a
+`StringDecoder` in the runner, met again a layer up. Plain output is still
+appended, which keeps the common case linear; only once an escape has appeared
+is the buffer re-rendered whole, which is the only way a split sequence
+resolves.
+
+**The model is unaffected either way.** `shell-tool.js` has always stripped
+escapes out of the `tool_result` it composes ([D53](#d53) territory) — a context
+window should not be spent on colour. This was only ever the panel's half.
+
+`ESC` is now one constant in `panel.js` instead of `String.fromCharCode(27)`
+written out four times, for the reason `ansi.js` already gives: a literal escape
+byte in source is invisible to whoever reads it next.

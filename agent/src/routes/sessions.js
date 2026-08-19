@@ -53,6 +53,10 @@ function invalidPatch(body) {
       // stored, so it is checked like anything else that gets written to disk.
       if (m.model !== undefined && typeof m.model !== 'string') return 'message model must be a string';
       if (typeof m.model === 'string' && m.model.length > 120) return 'message model is too long';
+      // When it was said. The panel's bookkeeping like `model` is — stripped
+      // before the wire, kept on disk — so a reopened transcript can still put
+      // a time against each turn instead of only against the session.
+      if (m.at !== undefined && !Number.isFinite(m.at)) return 'message at must be a timestamp in milliseconds';
     }
   }
   return null;

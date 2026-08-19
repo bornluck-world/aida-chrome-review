@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createSessionStore, isSessionId, newSessionId, MEMORY_LIMIT } from '../src/sessions/store.js';
+import { createSessionStore, isSessionId, newSessionId, MEMORY_LIMIT, MAX_MESSAGES } from '../src/sessions/store.js';
 import { sessionWorkdir, flowWorkdir, safeSegment } from '../src/sessions/workdir.js';
 
 function withHome(fn) {
@@ -95,11 +95,16 @@ test('the transcript is capped from the front', () => {
   withHome((home) => {
     const store = createSessionStore({ home });
     const s = store.create();
-    const many = Array.from({ length: 260 }, (_, i) => ({ role: 'user', content: `m${i}` }));
+    // Against the exported constant, not a copy of its value. The number was
+    // written out here and in two places in `src`, and a cap that is asserted
+    // by literal is a cap nobody can raise without a test failing for no
+    // reason — which is exactly what happened when it went from 200 to 2,000.
+    const over = MAX_MESSAGES + 60;
+    const many = Array.from({ length: over }, (_, i) => ({ role: 'user', content: `m${i}` }));
     store.update(s.id, { messages: many });
     const kept = store.get(s.id).messages;
-    assert.equal(kept.length, 200);
-    assert.equal(kept.at(-1).content, 'm259', 'the recent end is the part still in play');
+    assert.equal(kept.length, MAX_MESSAGES);
+    assert.equal(kept.at(-1).content, `m${over - 1}`, 'the recent end is the part still in play');
   });
 });
 

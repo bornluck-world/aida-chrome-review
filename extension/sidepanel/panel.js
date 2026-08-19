@@ -5,13 +5,58 @@ import { SITES } from '../lib/sites/index.js';
 const el = (id) => document.getElementById(id);
 const log = el('log');
 
+/**
+ * The escape byte, written as a code point.
+ *
+ * A literal ESC in source is invisible to whoever reads it next — the same
+ * reason `agent/src/shell/ansi.js` spells it this way. Shared by the SGR
+ * renderer below and by the tool-output card that feeds it.
+ */
+const ESC = String.fromCharCode(27);
+
 /** Conversation history sent to the agent — the API is stateless. */
 const messages = [];
 let port = null;
 
 /* ---------- rendering ---------- */
 
-function turn(role, text = '', modelName = '', index = null) {
+/**
+ * When a turn was said, short enough to sit in a 345px header.
+ *
+ * Time alone for today, date and time before that. A transcript reopened days
+ * later is the case that needs the date, and a conversation held this afternoon
+ * is the case that must not be cluttered with one.
+ */
+function stamp(at) {
+  if (!Number.isFinite(at)) return '';
+  const d = new Date(at);
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const today = new Date();
+  const sameDay = d.getFullYear() === today.getFullYear()
+    && d.getMonth() === today.getMonth()
+    && d.getDate() === today.getDate();
+  return sameDay ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+}
+
+/**
+ * How long a turn has been going, in the coarsest unit that is still true.
+ *
+ * Seconds under a minute, minutes under an hour, hours beyond — an agentic run
+ * measured to the second reads as precision nobody asked for, and one measured
+ * in seconds at the fortieth minute is a number you have to divide yourself.
+ * Empty for a turn with no elapsed time reported, so the caller can append it
+ * unconditionally.
+ */
+function elapsed(ms) {
+  if (!Number.isFinite(ms) || ms < 1_000) return '';
+  const s = Math.round(ms / 1000);
+  if (s < 60) return ` · ${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return ` · ${m}m ${s % 60}s`;
+  return ` · ${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+function turn(role, text = '', modelName = '', index = null, at = null) {
   el('empty')?.remove();
   const wrap = document.createElement('div');
   wrap.className = `turn ${role}`;
@@ -43,7 +88,15 @@ function turn(role, text = '', modelName = '', index = null) {
   // is a transcript you cannot audit, and with five configured that is the
   // first question you ask of an answer you did not expect.
   model.textContent = modelName;
-  who.append(label, model);
+  // Its own element for the same reason the model name is: it arrives at a
+  // different moment. A turn is drawn the instant it starts and stamped when it
+  // has something to stamp, so this is filled in rather than baked into `who`.
+  const when = document.createElement('span');
+  when.className = 'who-time';
+  when.textContent = stamp(at);
+  // The full date on hover, since the line itself is abbreviated to fit.
+  if (Number.isFinite(at)) when.title = new Date(at).toLocaleString();
+  who.append(label, model, when);
 
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
@@ -82,7 +135,7 @@ function turn(role, text = '', modelName = '', index = null) {
   // A prompt of yours is a new dot; anything else can still shift the ones
   // already there, so the rail is redrawn either way.
   renderPromptRail();
-  return { wrap, bubble, model };
+  return { wrap, bubble, model, when };
 }
 
 /**
@@ -837,8 +890,8 @@ function composeUserContent(text) {
 
 function ask(text) {
   const content = composeUserContent(text);
-  messages.push({ role: 'user', content });
-  turn('user', content, '', messages.length - 1);
+  messages.push({ role: 'user', content, at: Date.now() });
+  turn('user', content, '', messages.length - 1, messages.at(-1).at);
   // Images are spent. They travel *in* the message rather than as a reference
   // in its text, so leaving them attached would re-send every picture on every
   // later turn — silently, and at full price each time.
@@ -855,6 +908,15 @@ function ask(text) {
   let think = null;
   let live = null; // the turn currently being written into
   const cards = new Map(); // jobId → approval/output card
+  /**
+   * jobId → the raw bytes of that job's output, escapes and all.
+   *
+   * Kept because colour cannot be parsed a chunk at a time: a pipe breaks
+   * wherever it likes, so `ESC[31;` can arrive in one message and `1m` in the
+   * next, and neither half means anything alone. The same split that needed a
+   * `StringDecoder` in the runner needs a buffer here.
+   */
+  const rawOutput = new Map();
   setBusy(true);
 
   port = chrome.runtime.connect({ name: PORT_CHAT });
@@ -946,10 +1008,32 @@ function ask(text) {
         break;
       }
 
+      /**
+       * Live output from a running command, coloured as the terminal meant it.
+       *
+       * PowerShell 7 writes SGR sequences into a pipe — `$PSStyle` is not
+       * consulted when nothing is attached — so an error came through as
+       * `[31;1mGet-Content: [0m` and a wall of `[36;1m`, which is unreadable
+       * and, worse, looks like AIDA mangling the output rather than the shell
+       * colouring it. Flow has rendered this properly since it shipped, through
+       * `renderAnsi`, and Chat simply never called it: the renderer, the CSS
+       * variables and the xterm-256 ramp were all already here.
+       *
+       * The model is unaffected either way — `shell-tool.js` strips escapes out
+       * of the `tool_result` it composes, because a context window should not
+       * be spent on colour.
+       */
       case 'tool_output': {
         const card = cards.get(event.jobId);
         if (card) {
-          toolOutputEl(card).textContent += event.text;
+          const pre = toolOutputEl(card);
+          const raw = (rawOutput.get(event.jobId) ?? '') + event.text;
+          rawOutput.set(event.jobId, raw);
+          // Plain output is appended, which is what keeps this linear; only
+          // once an escape has appeared is the buffer re-rendered whole, and
+          // re-rendering whole is the only way a split sequence resolves.
+          if (raw.includes(ESC)) renderAnsi(pre, raw);
+          else pre.textContent = raw;
           scroll();
         }
         break;
@@ -987,7 +1071,11 @@ function ask(text) {
 
       case 'tool_round': {
         const hint = document.querySelector('.composer-hint');
-        if (hint) hint.textContent = `Round ${event.round} — Stop ends it`;
+        // Elapsed beside the count, because they answer different questions.
+        // The round number says work is happening; the clock says how much of
+        // your afternoon it has had, and only the second one decides whether
+        // to press Stop.
+        if (hint) hint.textContent = `Round ${event.round}${elapsed(event.ms)} — Stop ends it`;
         break;
       }
 
@@ -1012,13 +1100,24 @@ function ask(text) {
         // `model` rides with the message so the label survives a reload, a
         // session switch, and the panel being closed and reopened.
         if (answer) {
-          messages.push({ role: 'assistant', content: answer, model: turnModel ?? undefined });
+          // Stamped when it finished, which is the honest time for a reply that
+          // may have been written over an hour of tool rounds. The bubble was
+          // created when the turn started and has had no time on it until now.
+          const at = Date.now();
+          t.when.textContent = stamp(at);
+          t.when.title = new Date(at).toLocaleString();
+          messages.push({ role: 'assistant', content: answer, model: turnModel ?? undefined, at });
           // Now, not at creation: the reply had no place in `messages` while it
           // was still being written, and Branch needs somewhere to cut.
           markTurn(t.wrap, messages.length - 1);
         }
         else if (cards.size === 0) t.bubble.textContent = '(no content returned)';
         else t.wrap.remove();
+        // Said as a note rather than an error, because nothing failed: the
+        // model stopped for a reason it reported, and the reader needs the
+        // reason to know whether the answer is complete.
+        const why = STOP_REASONS[event.stopReason];
+        if (why) turn('note', why);
         // After the chain, not inside it: the history has just changed, so
         // Clear and Compact become meaningful.
         syncChatBar();
@@ -1046,13 +1145,40 @@ function ask(text) {
         break;
       }
 
+      // The agent's 15s heartbeat, forwarded so the service worker has traffic
+      // to stay alive on while a tool runs. Nothing to draw — but it is load
+      // bearing on the way here, so it is named rather than left to fall
+      // through as an unknown type somebody later "cleans up".
+      case 'ping':
+        break;
+
       case 'closed':
         finish();
         break;
     }
   });
 
-  port.onDisconnect.addListener(finish);
+  /*
+   * A channel that goes away underneath a running turn is not a finished turn.
+   *
+   * `finish()` alone stops the cursor and clears the busy state, which is
+   * exactly what a completed reply looks like — so a worker collected mid-run,
+   * or an agent that went away, read as the model having simply stopped. That
+   * is the whole of "it stopped suddenly with no error": there was no error,
+   * and nothing was watching for its absence.
+   *
+   * `finish()` nulls `port`, and a clean end always arrives as `closed` first,
+   * so a port still set here means the turn never got to say goodbye.
+   */
+  port.onDisconnect.addListener(() => {
+    const cut = port !== null;
+    finish();
+    if (cut) {
+      turn('note', 'The connection to the agent dropped before the reply finished — '
+        + 'the turn was cut, not completed. Check the agent window; a command it had '
+        + 'already started is still running there.');
+    }
+  });
   port.postMessage({
     type: 'start',
     payload: {
@@ -1099,6 +1225,32 @@ function explain(event) {
 const STALE_WORKER =
   'The extension’s background worker is running an older build. '
   + 'Reload AIDA in chrome://extensions, then try again.';
+
+/**
+ * Why a turn ended, when the answer is not "because it was finished".
+ *
+ * A reply truncated by the output cap arrives as a perfectly ordinary `done`:
+ * the text simply stops, the bubble closes, and nothing anywhere says so. That
+ * is what "it stopped suddenly with no error" is — there was no error, and the
+ * reason was riding on the event this handler had been dropping. It is worst
+ * in a tool loop, where a round cut off mid-call parses to no call at all, the
+ * loop ends because nothing asked for another round, and the stop looks like a
+ * decision the model made.
+ *
+ * Both dialects, because they disagree on the spelling and on nothing else.
+ * Anything not named here — `end_turn`, `stop`, `stop_sequence`, `tool_use`,
+ * `tool_calls`, or no reason given — is a turn that ended because it was over,
+ * and announcing that would be noise on every reply.
+ */
+const TRUNCATED = 'The reply hit the model’s output limit and was cut off mid-answer. '
+  + 'Ask it to continue, or give this model a larger output budget in Models.';
+const STOP_REASONS = {
+  max_tokens: TRUNCATED,
+  length: TRUNCATED,
+  refusal: 'The model declined to carry on with this reply.',
+  content_filter: 'The provider stopped this reply on a content filter.',
+  pause_turn: 'The provider paused this turn. Send again to pick it up where it left off.',
+};
 
 /** Turn any {ok:false} reply into something worth reading. */
 function explainReply(res) {
@@ -2456,7 +2608,7 @@ async function openSession(id) {
   // what dropped it: the transcript reopened with every reply unattributed
   // while the store had known all along which model wrote it.
   for (const m of session.messages ?? []) {
-    messages.push({ role: m.role, content: m.content, ...(m.model ? { model: m.model } : {}) });
+    messages.push({ role: m.role, content: m.content, ...(m.model ? { model: m.model } : {}), ...(Number.isFinite(m.at) ? { at: m.at } : {}) });
   }
   // Short-term memory travels with the conversation: a session compacted last
   // week reopens still knowing what the summary said.
@@ -2500,7 +2652,7 @@ function renderTranscript() {
     return;
   }
   messages.forEach((m, i) => {
-    turn(m.role === 'user' ? 'user' : 'assistant', m.content, m.model ?? '', i);
+    turn(m.role === 'user' ? 'user' : 'assistant', m.content, m.model ?? '', i, m.at ?? null);
   });
   // At the end, where the conversation is. `scroll()` follows along only while
   // the view is near the bottom, so on a transcript longer than about a screen
@@ -4565,8 +4717,8 @@ function renderFlowDetected() {
  * Anything that is not a colour — cursor moves, erases, private modes — is
  * dropped rather than rendered, since there is no cursor here to move.
  */
-const SGR = new RegExp(`${String.fromCharCode(27)}\\[([0-9;]*)m`, 'g');
-const OTHER_ESCAPES = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, 'g');
+const SGR = new RegExp(`${ESC}\\[([0-9;]*)m`, 'g');
+const OTHER_ESCAPES = new RegExp(`${ESC}\\[[0-?]*[ -/]*[@-~]`, 'g');
 const ANSI_BASE = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'];
 
 /** SGR parameters folded into the classes and inline colours for one run of text. */
@@ -4631,7 +4783,7 @@ const cssColour = (value) => {
 
 function renderAnsi(host, text) {
   host.replaceChildren();
-  if (!text.includes(String.fromCharCode(27))) {
+  if (!text.includes(ESC)) {
     host.textContent = text;
     return;
   }
