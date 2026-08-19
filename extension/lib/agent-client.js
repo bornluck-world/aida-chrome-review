@@ -209,6 +209,22 @@ export async function shotPage({ id, mode } = {}) {
 }
 
 /**
+ * A photograph of the screen: the desktop, one display, the window in front,
+ * or a box the user drags over everything.
+ *
+ * The browser has its own capture over CDP; this is for everything that is not
+ * a page — an editor, a terminal, a PDF viewer, a design tool.
+ */
+export async function shotDesktop({ mode, monitor } = {}) {
+  return request('/desktop/shot', { method: 'POST', body: { mode: mode ?? 'desktop', monitor: monitor ?? 0 } });
+}
+
+/** The displays there are, so the panel only offers a choice when there is one. */
+export async function desktopMonitors() {
+  return request('/desktop/monitors');
+}
+
+/**
  * Does this path exist, and how big is it?
  *
  * Metadata only — attaching a file attaches its *path*, and the contents are

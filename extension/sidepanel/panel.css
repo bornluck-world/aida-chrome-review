@@ -1028,6 +1028,18 @@ body.panel {
 .attach-stranded { flex: 1 1 100%; color: var(--warn); font-size: 10.5px; }
 .attach-stranded[hidden] { display: none; }
 
+/* Pages above, screens below. A label rather than a bare rule, because the
+   difference between them is not obvious from the entries themselves. */
+.attach-divider {
+  margin: 4px 8px 2px;
+  padding-top: 5px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
 /* A path is not prose: monospace, and wide enough to see the end of one. */
 .path-input {
   width: 100%;

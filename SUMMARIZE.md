@@ -4426,3 +4426,78 @@ containing exactly that region. While the overlay was up the menu entry read
 `Drag a box…`, because for `rect` the panel is waiting on *you*, in another
 window, with nothing else on screen to say so. Sending delivered both as
 `image_url` parts followed by the text.
+
+---
+
+## D134
+### Screens, not just pages
+
+**Chosen:** the Attach menu gains a second group — `Screen region`, `Active
+window`, `Whole desktop`, and one entry per display when there is more than one
+— captured by Windows through PowerShell and GDI, and attached as ordinary
+images ([D132](#d132)).
+
+CDP can only photograph a page ([D133](#d133)). An editor, a terminal, a PDF
+viewer, a design tool and the desktop itself are the things people most often
+want to show a model, and none of them is a page.
+
+**This is a panel action and never a tool.** It is not in `toolsFor` and no
+model can call it: a desktop capture takes in whatever happens to be visible,
+including windows with nothing to do with the conversation. It also grants a
+model nothing — anything with `run_powershell` could already photograph the
+screen, behind the approval card, which is the right gate for a capture a model
+asked for rather than a person.
+
+**The bytes travel as a file.** A full-screen PNG is a megabyte or two and the
+shell runner caps output on purpose, so the script writes the image and prints
+only its size and where it went; Node reads it and deletes it, in a `finally`,
+because a picture of somebody's screen must not be left in the temp directory
+just because a read threw.
+
+**A locked screen says so.** A locked workstation and a disconnected remote
+session both fail deep inside GDI with `CopyFromScreen ... "The handle is
+invalid."` — which says nothing about the cause and reads like a bug in AIDA. It
+is neither: there is no desktop to look at, and the fix is to unlock rather than
+to retry. `OpenInputDesktop` is the honest test, costs nothing, and fails for
+exactly the same reason the capture would. Found the way these things are
+found: the machine locked itself halfway through building this, and two captures
+that had worked twenty minutes earlier started failing with a GDI handle error.
+
+**The overlay leaves before the shutter.** Otherwise its own 30% tint is in the
+picture — wrong, and the kind of wrong nobody notices until they wonder why a
+screenshot looks washed out. The form is disposed, the screen is given 250ms to
+repaint, and only then is the region copied.
+
+**A window is measured by its visible frame.** Windows 10 and 11 draw an
+invisible resize border outside it, so `GetWindowRect` is several pixels large on
+every side and puts a rim of whatever is behind the window into every capture.
+`DWMWA_EXTENDED_FRAME_BOUNDS` is the real edge, with `GetWindowRect` as the
+fallback for a window that is not composited.
+
+**Everything the script prints is ASCII.** PowerShell hands stdout back in the
+console's encoding, and the first em dash in an error message came through as a
+replacement character. Comments may say what they like; a test pins the rest.
+
+**One display means no choice.** With a single monitor, "Display 1" and "Whole
+desktop" are the same picture, and an entry that is a synonym for the one above
+it is a choice you have to read before discovering there was nothing to choose.
+The list is asked for once, when the menu first opens — it costs a PowerShell
+start-up, and displays do not come and go while a menu is open. PowerShell
+collapses a one-element array into the element, which is the classic way this
+breaks on exactly the machines most people have, so the reply is normalised.
+
+**What `Active window` actually captures, stated plainly.** There is no delay
+before a capture — that was the chosen behaviour — so the foreground window at
+the moment you click is *the one you clicked in*: the browser. Alt-tab first, or
+drag a region. The mode is honest about what it does; it is the ordering that
+makes it surprising.
+
+Verified live, script side: `desktop` and `monitor 0` captured 960x1405 of the
+real screen; a real mouse drag from (200,300) to (700,640) produced exactly a
+500x340 region with **no tint from the overlay**; `window` captured the
+foreground frame; a monitor index that does not exist, an unknown mode, a
+missing PowerShell and a locked screen each came back as their own error. **Not
+yet verified: the panel-driven path for these four modes** — the machine locked
+before that pass and a locked screen cannot be photographed. The browser modes
+and the image pipeline they reuse were verified through the panel in
+[D132](#d132) and [D133](#d133).

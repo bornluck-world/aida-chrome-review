@@ -13,8 +13,10 @@ import { ensureKeyFiles } from './providers/keys.js';
 import { createSessionStore } from './sessions/store.js';
 import { sessionRoutes } from './routes/sessions.js';
 import { createBrowserTabs } from './browser/tabs.js';
+import { createDesktopCapture } from './desktop/capture.js';
 import { browserRoutes } from './routes/browser.js';
 import { fileRoutes } from './routes/files.js';
+import { desktopRoutes } from './routes/desktop.js';
 import { policyRoutes } from './routes/policy.js';
 import { loadSkills } from './skills/index.js';
 import { resolvePowerShell } from './shell/resolve.js';
@@ -83,6 +85,9 @@ export function createContext(config, { pairing, powershell } = {}) {
     // Tabs read through the debug port instead of through `<all_urls>`. Also
     // the only way to see a *second* browser's tabs, which an extension cannot.
     browser: createBrowserTabs(config),
+    // Screens rather than pages. A panel action only — it is not in
+    // `toolsFor`, and no model can reach it.
+    desktop: createDesktopCapture({ powershell: ps }),
     powershell: ps,
     policy,
     audit,
@@ -149,6 +154,7 @@ export function createApp(ctx) {
   app.use(sessionRoutes(ctx));
   app.use(browserRoutes(ctx));
   app.use(fileRoutes(ctx));
+  app.use(desktopRoutes(ctx));
   app.use(policyRoutes(ctx));
   app.use(chatRoutes(ctx));
   app.use(execRoutes(ctx));

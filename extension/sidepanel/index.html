@@ -89,6 +89,16 @@
       <button type="button" class="attach-option" id="attachImage">Image…<span>from this computer</span></button>
       <button type="button" class="attach-option" id="attachShotRect">Screenshot<span>drag a box on the page</span></button>
       <button type="button" class="attach-option" id="attachShotPage">Full page<span>the whole scrolling page</span></button>
+      <!-- Outside the browser. A separate group because the ones above are
+           pages and these are screens: what AIDA can reach through the debug
+           port, and what it has to ask Windows for. -->
+      <div class="attach-divider" role="separator">On this screen</div>
+      <button type="button" class="attach-option" id="attachShotRegion">Screen region<span>drag a box over anything</span></button>
+      <button type="button" class="attach-option" id="attachShotWindow">Active window<span>whatever is in front</span></button>
+      <button type="button" class="attach-option" id="attachShotDesktop">Whole desktop<span>every display at once</span></button>
+      <!-- Filled in only when there is more than one display: with a single
+           monitor "Display 1" and "Whole desktop" are the same picture. -->
+      <span id="attachMonitors"></span>
     </div>
 
     <div class="modal-popover confirm-popover" id="filePathModal" hidden>

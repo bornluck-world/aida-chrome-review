@@ -1615,12 +1615,19 @@ function setAttachMenu(open) {
   // reason to let you attach something that will be dropped.
   const sighted = modelTakesImages();
   const name = displayModelName(selectedProvider ?? defaultProvider);
-  for (const id of ['attachImage', 'attachShotRect', 'attachShotPage']) {
-    const option = el(id);
+  const pictures = [
+    ...['attachImage', 'attachShotRect', 'attachShotPage', 'attachShotRegion', 'attachShotWindow', 'attachShotDesktop']
+      .map((id) => el(id)),
+    ...(el('attachMonitors')?.querySelectorAll('.attach-option') ?? []),
+  ];
+  for (const option of pictures) {
     if (!option) continue;
     option.disabled = !sighted;
     option.title = sighted ? '' : `${name ?? 'This model'} cannot read images`;
   }
+  // Only when it is about to be shown, and only once: this costs a PowerShell
+  // start-up, and displays do not come and go while a menu is open.
+  if (open) listMonitors();
   menu.hidden = !open;
   button.setAttribute('aria-expanded', String(open));
   if (!open) return;
@@ -1797,6 +1804,98 @@ async function captureScreen(mode, button) {
   } catch {
     notice('The capture came back unreadable.');
   }
+}
+
+/**
+ * Take a picture of the screen, and attach it.
+ *
+ * The browser's capture goes through CDP and can only see pages
+ * ([D133](../../SUMMARIZE.md#d133)). This is everything else — an editor, a
+ * terminal, a PDF viewer — which only Windows can photograph, so it goes to the
+ * agent and comes back the same way an image from disk does.
+ *
+ * No delay and no hiding: what is on screen when you press it is what you get,
+ * this panel included. **Which makes `window` the browser most of the time** —
+ * the foreground window at the moment you click is the one you clicked in. Alt-
+ * tab first, or drag a region instead.
+ */
+async function captureDesktop(mode, button, monitor = 0) {
+  setAttachMenu(false);
+  if (!modelTakesImages()) return;
+
+  // The *first* node, not `textContent`: these options carry a caption in a
+  // `<span>`, and assigning textContent would replace the caption along with
+  // the label and never put it back.
+  const label = button?.firstChild;
+  const was = label?.nodeValue;
+  // `region` waits on you, over on the desktop, with this panel showing no
+  // sign of it. The others are over before the label is read.
+  if (label) label.nodeValue = mode === 'region' ? 'Drag a box…' : 'Capturing…';
+  const res = await send(MSG.DESKTOP_SHOT, { mode, monitor });
+  if (label) label.nodeValue = was;
+
+  if (!res.ok) {
+    const why = {
+      no_powershell: 'No PowerShell on this machine, so the screen cannot be captured.',
+      // The most likely reason of all, and the one a raw GDI error hides: a
+      // locked workstation fails deep inside CopyFromScreen with "the handle
+      // is invalid", which reads like a bug rather than like a lock screen.
+      screen_locked: 'The screen is locked, so there is nothing on it to photograph.',
+      no_window: 'Nothing has the foreground right now.',
+      no_monitor: 'That display is no longer there.',
+      not_paired: 'Not paired with the agent.',
+    };
+    return notice(why[res.error] ?? `Could not capture the screen: ${explainReply(res)}`);
+  }
+  if (res.data?.cancelled) return;
+
+  try {
+    const blob = await (await fetch(`data:${res.data.mediaType};base64,${res.data.data}`)).blob();
+    attachedTabsContext = [...attachedTabsContext, await prepareImage(blob, res.data.label || mode)];
+    updateAttachmentUI();
+    el('input')?.focus();
+  } catch {
+    notice('The capture came back unreadable.');
+  }
+}
+
+el('attachShotRegion')?.addEventListener('click', (event) => captureDesktop('region', event.currentTarget));
+el('attachShotWindow')?.addEventListener('click', (event) => captureDesktop('window', event.currentTarget));
+el('attachShotDesktop')?.addEventListener('click', (event) => captureDesktop('desktop', event.currentTarget));
+
+/**
+ * One entry per display, and none at all when there is one.
+ *
+ * With a single monitor "Display 1" and "Whole desktop" are the same picture,
+ * and an entry that is a synonym for the one above it is a choice you have to
+ * read before discovering there was nothing to choose.
+ *
+ * Asked once. Displays change when somebody docks, which is rare enough that
+ * paying a PowerShell start-up on every menu open would be the wrong trade.
+ */
+let monitorsAsked = false;
+
+async function listMonitors() {
+  if (monitorsAsked) return;
+  monitorsAsked = true;
+  const host = el('attachMonitors');
+  if (!host) return;
+  const res = await send(MSG.DESKTOP_MONITORS, {});
+  const monitors = res.ok ? (res.data?.monitors ?? []) : [];
+  if (monitors.length < 2) return;
+
+  host.replaceChildren();
+  monitors.forEach((display, index) => {
+    const option = document.createElement('button');
+    option.type = 'button';
+    option.className = 'attach-option';
+    option.textContent = `Display ${index + 1}`;
+    const detail = document.createElement('span');
+    detail.textContent = `${display.width}×${display.height}${display.primary ? ' · primary' : ''}`;
+    option.append(detail);
+    option.addEventListener('click', () => captureDesktop('monitor', option, index));
+    host.append(option);
+  });
 }
 
 el('attachShotRect')?.addEventListener('click', (event) => captureScreen('rect', event.currentTarget));

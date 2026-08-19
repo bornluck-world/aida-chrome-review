@@ -31,6 +31,8 @@ export const MSG = {
   CHAT_COMPACT: 'aida/chatCompact',
   FILE_STAT: 'aida/fileStat',
   BROWSER_SHOT: 'aida/browserShot',
+  DESKTOP_SHOT: 'aida/desktopShot',
+  DESKTOP_MONITORS: 'aida/desktopMonitors',
   // Conversations and what was chosen for each. Held by the agent, not here:
   // the working directory, the memory and the identity all have to outlive a
   // side panel that Chrome may close at any moment.
