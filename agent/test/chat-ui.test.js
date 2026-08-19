@@ -655,3 +655,28 @@ test('the message cap is one constant, and the route does not keep its own', () 
   // rather than the conversation the message blames.
   assert.match(chat, /most of it is attached images/);
 });
+
+test('the live turn and the first turn are the same shape, so stamping cannot throw', () => {
+  // `target()` used to fall back to a hand-built `{ wrap, bubble }`, which is a
+  // copy of what `turn()` returns that nobody keeps up to date. Adding the
+  // timestamp broke exactly the common case — a reply with no tool call, where
+  // `live` is null — because that literal had no `when`. Stamping threw, and it
+  // took the rest of the `done` handler with it: no transcript save, no
+  // `finish()`, so the cursor never stopped either.
+  //
+  // The fix is structural rather than another field in the literal: hand back
+  // the real turn, so anything `turn()` grows is something `target()` has.
+  assert.match(panelJs, /const first = turn\('assistant'\);/);
+  assert.match(panelJs, /const target = \(\) => live \?\? first;/);
+  assert.ok(
+    !/const target = \(\) => live \?\? \{/.test(panelJs),
+    'target() never rebuilds a turn by hand',
+  );
+
+  // Both sources of a target come from `turn()`, which is what makes the
+  // guarantee hold: `live` is assigned from it too.
+  assert.match(panelJs, /live = turn\('assistant'\);/);
+
+  // And `turn()` really does return the element the `done` handler stamps.
+  assert.match(panelJs, /return \{ wrap, bubble, model, when \};/);
+});

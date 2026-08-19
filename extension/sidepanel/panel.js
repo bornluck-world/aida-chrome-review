@@ -901,7 +901,15 @@ function ask(text) {
   }
   syncChatBar();
 
-  const { wrap, bubble, model: modelLabel } = turn('assistant');
+  // Kept whole, not only destructured. `target()` falls back to this, and a
+  // fallback assembled by hand is a copy of `turn()`'s shape that nobody
+  // updates: adding the timestamp element gave every reply *without* a tool
+  // call a `target()` with no `when` on it, so stamping it threw and took the
+  // rest of the `done` handler — the transcript save and `finish()` — with it.
+  // Handing back the real object means a field added to a turn is a field
+  // `target()` already has.
+  const first = turn('assistant');
+  const { wrap, bubble, model: modelLabel } = first;
   bubble.classList.add('cursor');
 
   let answer = '';
@@ -937,7 +945,7 @@ function ask(text) {
     return live;
   };
 
-  const target = () => live ?? { wrap, bubble };
+  const target = () => live ?? first;
 
   // Who is answering *this* turn. The usage that arrives with `done` has to be
   // measured against the window of the model that produced it, and the picker
