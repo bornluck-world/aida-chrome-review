@@ -1837,6 +1837,10 @@ async function captureDesktop(mode, button, monitor = 0) {
   if (!res.ok) {
     const why = {
       no_powershell: 'No PowerShell on this machine, so the screen cannot be captured.',
+      // Antivirus refused to let the script run. Worth naming precisely: the
+      // alternative is a PowerShell ParserError in the panel, telling you your
+      // syntax is wrong about a file you did not write.
+      capture_blocked: 'Your antivirus blocked the screen-capture script. It reads the screen and writes one PNG, which is the shape the rules are written for.',
       // The most likely reason of all, and the one a raw GDI error hides: a
       // locked workstation fails deep inside CopyFromScreen with "the handle
       // is invalid", which reads like a bug rather than like a lock screen.

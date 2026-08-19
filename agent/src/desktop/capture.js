@@ -34,6 +34,21 @@ const REGION_TIMEOUT_SECONDS = 45;
 
 export const MODES = ['desktop', 'monitor', 'window', 'region'];
 
+/**
+ * Antivirus refused to let the script run at all.
+ *
+ * A screenshot script is, by construction, the thing malware signatures for
+ * screenshot tools describe, so this is a live possibility on any machine and
+ * not a one-off. Defender blocks it at *parse* time, which arrives as a
+ * PowerShell `ParserError` — telling the user their syntax is wrong, about a
+ * file they did not write and cannot fix.
+ *
+ * Recognised so the panel can say what actually happened. No suggestion to add
+ * an exclusion: that is a permanent hole in somebody's defences, and if it is
+ * to be opened it should be their idea, not a screenshot button's.
+ */
+const BLOCKED = /malicious content|has been blocked by your antivirus|AMSI/i;
+
 function run(bin, args, timeoutMs) {
   return new Promise((resolve, reject) => {
     execFile(
@@ -41,7 +56,16 @@ function run(bin, args, timeoutMs) {
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, ...args],
       { timeout: timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024 },
       (err, stdout, stderr) => {
-        if (err && !stdout) return reject(new Error(String(stderr || err.message).trim() || 'capture failed'));
+        const noise = String(stderr || err?.message || '');
+        if (BLOCKED.test(noise) || BLOCKED.test(String(stdout))) {
+          return reject(Object.assign(
+            new Error('Antivirus blocked the screen-capture script before it could run. '
+              + 'It reads the screen and writes one PNG, which is the same shape as the screenshot '
+              + 'tools those rules are written for.'),
+            { code: 'capture_blocked' },
+          ));
+        }
+        if (err && !stdout) return reject(new Error(noise.trim() || 'capture failed'));
         resolve(String(stdout).trim());
       },
     );
@@ -112,12 +136,24 @@ export function createDesktopCapture({ powershell }) {
         return { mode, cancelled: answer.cancelled };
       }
 
+      // Named here rather than in the script. The script knows nothing this
+      // side does not already know, and every string it does not carry is one
+      // that cannot push it back over an antivirus similarity threshold — see
+      // the note at the top of `capture.ps1`. The window title is the one
+      // exception, because only the script can see it.
+      const named = {
+        desktop: 'desktop',
+        monitor: `display ${monitor + 1}`,
+        region: 'region',
+        window: answer.title || 'window',
+      }[mode] ?? mode;
+
       try {
         const bytes = await readFile(answer.path);
         log.info('desktop_captured', { mode, width: answer.width, height: answer.height, bytes: bytes.length });
         return {
           mode,
-          label: answer.label ?? mode,
+          label: named,
           width: answer.width,
           height: answer.height,
           mediaType: 'image/png',

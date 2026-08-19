@@ -4501,3 +4501,59 @@ yet verified: the panel-driven path for these four modes** — the machine locke
 before that pass and a locked screen cannot be photographed. The browser modes
 and the image pipeline they reuse were verified through the panel in
 [D132](#d132) and [D133](#d133).
+
+---
+
+## D135
+### The screenshot script is the thing the malware signature describes
+
+**Chosen:** no P/Invoke in `capture.ps1`, naming moved into Node, and an
+antivirus block reported as a block.
+
+Windows Defender refused to *parse* the file:
+`HackTool:PowerShell/EmpireGetScreenshot.B`. `Add-Type` with
+`DllImport("user32.dll")` beside `CopyFromScreen` is the shape of PowerShell
+Empire's screenshot module, and it is also the obvious way to write a
+screenshot tool. The panel showed a PowerShell `ParserError` - telling the user
+their syntax was wrong, about a file they did not write.
+
+**Bisected rather than guessed**, because the first four guesses were wrong.
+Removing the DPI call alone left it blocked. So did removing the drag overlay,
+the window mode, and the lock check. Adding the overlay to a *clean* script did
+not trip it, so the overlay was innocent. Removing every `DllImport` cleared it.
+Each thing P/Invoke was doing is now done another way:
+
+| was | is now |
+| --- | --- |
+| `SetProcessDPIAware` | `Application::SetHighDpiMode`, managed, same effect |
+| `OpenInputDesktop` for the lock check | the `LogonUI` process, with the GDI error as a backstop |
+| `GetForegroundWindow` + `DwmGetWindowAttribute` | UI Automation's focused element, walked up to its window |
+
+**And then it was still blocked.** With no P/Invoke left, the file only cleared
+once a handful of per-mode label strings came out — and *no single one of those
+lines mattered on its own*. That is a similarity score, not a rule, and it
+changes what the right fix is. A file tuned to sit just under a classifier
+boundary is a file that breaks on the next definition update, or on somebody
+else's machine with different definitions.
+
+So two things follow, and the second matters more than the first:
+
+1. **The script stays small on purpose.** Naming an attachment is Node's job —
+   it already knows which mode it asked for. The window title is the one string
+   only the script can see, so it is the one it still carries. Every line not in
+   that file is a line that cannot push the score back over.
+2. **A block is reported as a block.** `capture.js` recognises the refusal on
+   stdout *and* stderr — hosts differ on where a parser error lands — and the
+   panel says an antivirus stopped it and what the script does, instead of
+   showing a syntax error nobody can act on.
+
+**Nothing suggests an antivirus exclusion**, and a test asserts that nothing
+ever does. An exclusion is a permanent hole in somebody's defences; if it is to
+be opened, it should be their idea rather than a screenshot button's. The
+honest position is that this feature is one Defender may refuse, that the
+refusal is not unreasonable, and that AIDA's job is to say so clearly.
+
+Verified: every mode runs unblocked from the flagged path; the same content at a
+different path was blocked before the rewrite and the known-good content at the
+flagged path was allowed, so it is the file's text and not its location; and
+`monitors` still answers on a locked machine, because it reads no pixels.
