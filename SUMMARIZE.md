@@ -4557,3 +4557,287 @@ Verified: every mode runs unblocked from the flagged path; the same content at a
 different path was blocked before the rewrite and the known-good content at the
 flagged path was allowed, so it is the file's text and not its location; and
 `monitors` still answers on a locked machine, because it reads no pixels.
+
+---
+
+## D136
+### A large paste stays text in ChatGPT
+
+**Chosen:** one content script on `chatgpt.com` that cancels a plain-text paste
+into the composer and re-inserts the same text with `execCommand('insertText')`.
+
+Above roughly ten thousand characters ChatGPT swallows a pasted block into a
+file card: the words leave the message and become an attachment. For a person
+that is often tidier. For a Flow conversation it is not — the transcript no
+longer holds what was sent, and the run reads the transcript.
+
+**The first four theories were wrong, and measuring is what settled it.** The
+report was "pasted large text is changed", which could have been truncation,
+lost line breaks, or AIDA's own large-result attachment ([D133](#d133)). It was
+none of those. Measured in a signed-in session:
+
+| how the text arrives | 12,000 chars | 100,000 chars |
+| --- | --- | --- |
+| `execCommand('insertText')` — what AIDA types with | stays text | stays text |
+| a real paste event | **file card**, composer empty | file card |
+
+So AIDA's own typing was never the problem, and the fix is not in `pageSubmit`
+at all. It is the user's own Ctrl+V, by hand, in a conversation Flow is driving.
+
+**The listener is on `window`, and that is the load-bearing detail.** On
+`document` with capture, cancelling the event *still* produced the file card:
+ChatGPT's handler is on `document` too and was registered first, so it had
+already run. `window` is the first stop in the capture phase and nothing of
+ChatGPT's is there, so stopping propagation from it means the site's handler is
+never reached.
+
+```
+document capture, blocked   -> 12,000 chars, composer empty, 1 file card
+window   capture, blocked   -> 12,000 chars, composer empty, 0 file cards
+window   capture, replaced  -> 40,000 chars, all in the composer, 0 cards
+```
+
+**Files pass through untouched**, and the order of the two guards matters:
+copying a file from Explorer puts *both* a file and its name on the clipboard —
+measured, `types` is `["text/plain", "Files"]` with `files.length` of 1 — so
+checking the text first would paste the file's name instead of attaching it. An
+image alone carries no `text/plain`, so it is caught twice over.
+
+**Only chatgpt.com, and only its composer.** No other site here converts a
+paste, so there is nothing to correct on them; and within ChatGPT the selector
+is deliberately narrow, so a paste into the search box or a rename field stays
+an ordinary paste. The host permission was already held, so this adds no access
+the extension did not have.
+
+Verified live in a signed-in session with the extension loaded: 200 characters,
+12,000, 300 lines of 19,688, and 60,000 all landed in the composer complete,
+with no file card in any case — where 12,000 produced an empty composer and one
+card before the fix.
+
+---
+
+## D137
+### A refused message is offered again as a paste
+
+**Chosen:** after a send that appears to land, ChatGPT's transcript is checked
+for its refusal sentence; if it is there, the same text is put in again as a
+**paste**, which the site turns into a file card, and that is sent instead.
+
+**"It landed" and "it was accepted" are not the same thing**, and everything
+here assumed they were. ChatGPT refuses an over-long message server-side,
+**clears the composer**, and writes the refusal into the transcript as a turn
+carrying `data-message-author-role="user"` — as though you had said it. So both
+signals `pageSubmit` waits on fire: the composer no longer holds the prompt, and
+the transcript changed. A refused turn was reported as sent, and the run waited
+for a reply that was never coming.
+
+**The limit cannot be predicted, only reacted to.** Measured: the send control
+stays enabled at 80,000 characters, nothing on the page hints at a limit, 300,000
+characters went through in a fresh conversation, and 360,000 was refused in a
+long one — then 407,000 went through in that same conversation minutes later. It
+is server-side and it depends on the conversation, so any threshold AIDA
+carried would be wrong in both directions.
+
+**The fallback is ChatGPT's own behaviour, turned around.** A large paste
+becomes a file card ([D136](#d136)) and a file is not measured against the
+message limit — which is exactly what that conversion is *for*. So the refusal
+handler pastes rather than types. `execCommand` cannot substitute: the
+conversion is bound to the paste event, not to how much text the editor ends up
+holding, which is the same measurement that made [D136](#d136) possible.
+
+**Which puts the two features in direct opposition**, so they are told apart
+explicitly. [D136](#d136)'s content script cancels a plain-text paste to stop it
+becoming a file; this one needs it to become one. A `data-aida-paste` attribute
+on `documentElement` marks the deliberate paste, and the content script stands
+aside for it — a DOM attribute rather than a property on the event, because the
+two may not share a JavaScript world and an attribute is the one channel that
+always crosses.
+
+Only ChatGPT declares a `refusal`, because only ChatGPT has been measured for
+it. A site that says nothing keeps the old behaviour exactly.
+
+Verified live: the refusal reproduced in a real conversation — composer cleared
+to 0 characters, the sentence present in a fresh user turn, `data-testid`
+`conversation-turn-175`; and the fallback produces what it should — 420,000
+characters pasted became one file card reading `AIDA result payload… Pasted
+text`, composer empty, send control ready, with the content script correctly
+standing aside.
+
+---
+
+## D138
+### The editor is asked what it holds with the whitespace taken out
+
+**Chosen:** every check of what the composer contains compares text with all
+whitespace removed from both sides.
+
+The reported failure was "ChatGPT says the message is too long". The sample that
+failed was **2,333 characters**. Nothing about it is long, and the conversation
+it failed in had two turns in it — so neither the message nor the context was
+near any limit, and [D137](#d137)'s refusal handling was answering a question
+nobody had asked.
+
+**What a rich-text editor reports is not the string that was put into it.**
+Lexical wraps every line in its own paragraph, and `innerText` puts a blank line
+between block elements. Measured on that exact sample:
+
+```
+typed in    1\r\n2\r\n3\r\n4\r\n5\r\nAIDA_RESULT ...
+read back   1\n\n2\n\n3\n\n4\n\n5\n\nAIDA_RESULT ...
+```
+
+Two differences at once — the line endings and the doubling — so
+`composerText.includes(prompt.slice(0, 20))` was **false while the text was
+sitting right there**. That broke for every multi-line prompt, which is nearly
+every result AIDA sends.
+
+**And the failure was silent in the worst way.** The wait for the editor spent
+its entire five-second budget, which left nothing for the wait after it, so the
+send control was declared missing; the last-resort untrusted `Enter` did nothing
+because Lexical ignores synthetic key events; and `pageSubmit` returned
+`ok: true` with a `warning` field nobody reads. Nothing was sent, and the run
+waited for a reply that could not come.
+
+It also disabled the refusal check silently: an editor that never "holds" the
+prompt reads as one that has already cleared it, so `landed` was true on the
+first tick of every turn.
+
+**Four comparisons, not one.** The two that decide whether `execCommand` worked
+were wrong too — and the second of those is what triggers the ProseMirror
+fallback, so every multi-line prompt on ChatGPT was also being rebuilt with
+`replaceChildren` behind Lexical's back. A test asserts all four go through the
+same helper, because one left behind is one multi-line prompt still broken.
+
+The signature is the first twenty **non-whitespace** characters, so a prompt
+that opens with short lines still has something specific to match on.
+
+**[D137](#d137) is narrowed rather than removed.** The refusal is real and was
+reproduced; it is simply not what this was. When it does fire and the text is
+too small for ChatGPT to convert a paste into a file — which is any result under
+roughly ten thousand characters — the paste cannot help, so the turn is handed
+back as `send_rejected` and Flow attaches a proper named file, which it already
+knows how to do. A paste that does not convert is cleared rather than left in
+the composer in front of whatever is tried next.
+
+Verified live with the sample that failed, in a real conversation: before, `send
+control never appeared` and nothing reached the transcript; after, the message
+landed and ChatGPT replied with the next `aida_call`.
+
+## D139
+### Only a function's source is injected, and a disabled control is an answer
+
+**Chosen:** the helpers `pageSubmit` needs live *inside* it; a send control that
+renders and stays disabled is treated as the site refusing the text, not as a
+control that has not appeared yet; and a pasted card is confirmed sent by its
+**remove button** going away.
+
+Four defects, found by retesting one 286,914-character sample end to end.
+
+**1. A function converted to a string leaves its module behind.** Both
+transports inject these the same way - `(${fn.toString()})(...)` over CDP,
+`executeScript({ func })` in the extension - so a module-scope helper parses,
+ships, and throws `ReferenceError` on the first real turn. [D137](#d137) added
+`refusalTurn` and `pasteAsFile` beside `pageSubmit`; [D138](#d138) added
+`signatureOf` and `holds`. Every ChatGPT, Claude and Gemini submit was broken on
+both transports, on all three of those commits.
+
+Nothing caught it. The file says the rule in prose in its first ten lines, the
+unit tests read the source as text, and the live check that was meant to prove
+[D138](#d138) had inlined the helpers by hand - so it exercised code that does
+not ship. A test now compiles each `page*` function from its own source and
+fails on any name it reaches for that is not injected with it.
+
+**2. A control that stays disabled is not a control that is missing.** ChatGPT
+refuses an over-long message *in the browser*, before any request: the send
+button renders `aria-disabled="true"` and stays there for as long as the text is
+in the composer. Measured with the sample - the text was all there, the button
+was there, `aria-disabled` never moved off `true`.
+
+The loop could not tell that from a button that had not mounted yet, so it fell
+through to the untrusted-`Enter` fallback, which Lexical ignores, and returned
+`ok: true` with a warning nobody reads. This is the *client-side* refusal, and
+it is the one a large result actually hits; [D137](#d137)'s is a different
+thing, about a conversation being full rather than a message being big. Both now
+end in the same place: offer it as a paste, and hand it back for a real
+attachment if that does not take either.
+
+**3. `.click()` still does not send, and a card is staged before it is
+uploaded.** [D133](#d133) established that ChatGPT's send handler is bound to
+pointer events; `pasteAsFile` used `send.click()` anyway. And the tile renders
+as soon as the paste is accepted, while the bytes are still going up, with send
+disabled until they land - so even the right press went out against a disabled
+button. The card sat staged in the composer with nothing sent: the same silent
+hang this path exists to avoid, one step further along. The press is now the
+shared pointer sequence, and it waits for send to be enabled first.
+
+**4. Counting turns does not work on a virtualized transcript, and a sent card
+is still a card.** Two wrong answers to "did it go", in order. `attach.tile`
+matches a sent attachment in the transcript as well as a staged one, so waiting
+for that count to reach zero waits for something that never happens. Counting
+turns attributed to the user fails differently: sending unmounted the oldest
+turn in the same frame, so the count went 3 -> 3 while the message was landing -
+the mistake this file already warns about for `pageSubmit`'s own baseline. Only
+a **staged** card can be removed, so the remove button is the signal. Measured:
+two sent cards and one staged gave three tiles and exactly one remove button.
+
+Both false failures reported `paste_not_sent` for a message that had gone
+through and been answered - which is the expensive direction, because the caller
+re-sends.
+
+**The tests are behavioural, not textual.** The rest of the site tests assert on
+the source string, which is the right tool for "does this adapter declare a send
+selector" and the wrong one for "does this branch do anything" - a textual
+assertion is satisfied by the code written to satisfy it. `pageSubmit` is now
+compiled from its own source and called against a small fake page that models
+what the real one does: a send button that ignores a press while disabled, an
+upload that finishes after its card appears, a sent card that stays in the
+transcript, and a turn count that does not move. Every one of those was verified
+to fail without its fix.
+
+**5. And the wait for a message to land has to scale with the message.** The
+site holds the text in the composer until the server accepts it, so that wait is
+an upload, and one number is right for exactly one size. Measured: a
+204,800-character result kept every character for **25.9 seconds** after the
+press, with the node still mounted and the same one - then cleared, and the
+reply arrived. The fifteen-second window reported that as `send_rejected`,
+twice, for a message that had gone through and been answered. Worse than a false
+failure on its own: the branch that reports it wipes the composer on the way
+out, which means reaching in and clearing a message the site is still uploading.
+The window is now `15s + 1ms per 4 bytes`, capped at two minutes - about four
+times slower than what was measured, which is the direction to be wrong in.
+
+### The standard: 256 KB in the composer, more than that as a file
+
+A site declares the weight it will take as a message, and anything heavier goes
+straight to a paste without the composer being touched. ChatGPT's is
+`pasteOverBytes: 256 * 1024`.
+
+**Bytes, not characters.** It is what the site receives, and a result is not
+always ASCII - a stack trace with box-drawing, a path with CJK in it, a log with
+emoji. Counting characters lets a message a third over the line read as
+comfortably under it.
+
+Everything above can recover from a refusal, and does; the point of the ceiling
+is that recovering costs a full round trip. Type a quarter of a megabyte, wait
+five seconds for a send control that is never going to enable, then paste. A
+size known to be refused is known before any of that.
+
+**It is a shortcut, not a verdict.** The exact limit is not observable from here
+and is contextual anyway - what is full is sometimes the conversation, which is
+how a 2,333-character result came to be refused. So the line is drawn under the
+smallest refusal seen rather than at a discovered boundary, and being under it
+is not a promise: every check below it stays exactly as it was. All three ways
+of deciding a message must go as a file - over the ceiling, a send control that
+stays disabled, a refusal turn - now give one answer through one function.
+
+Measured on chatgpt.com, which is where the number comes from:
+
+| size | what happened |
+| --- | --- |
+| 153,600 chars | accepted as an ordinary message |
+| 204,800 chars | accepted as an ordinary message; composer held it 25.9s |
+| 286,914 chars | refused in the browser, send control never enabled |
+
+Verified live at both sizes, in the conversation it failed in: 200 KB went as a
+plain message, the 286,914-character sample went as a file card and ChatGPT
+replied to its contents, and an ordinary short message still goes as a message.

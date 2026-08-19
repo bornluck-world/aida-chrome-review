@@ -75,6 +75,41 @@ test('a ChatGPT conversation is found inside a project or custom GPT too', () =>
   assert.equal(conversationIdFrom('chatgpt', 'https://chatgpt.com/g/g-p-abc-project'), null);
 });
 
+test('a page function carries everything it needs, because only its source is injected', async () => {
+  // Both transports inject these the same way - `(${fn.toString()})(...)` over
+  // CDP, `executeScript({ func })` in the extension - and a function converted
+  // to a string leaves its module behind. A module-scope helper therefore
+  // parses, ships, and throws ReferenceError on the first real turn.
+  //
+  // Written after doing it three commits in a row. `signatureOf`, `holds`,
+  // `refusalTurn` and `pasteAsFile` all sat beside pageSubmit rather than
+  // inside it, and every ChatGPT, Claude and Gemini submit was broken on both
+  // transports. Nothing caught it: the file says the rule in prose at the top,
+  // the unit tests read the source as text, and the live check that was meant
+  // to prove it had inlined the helpers by hand - so it exercised code that
+  // does not ship.
+  const pageFns = Object.entries(await import('../../extension/lib/sites/index.js'))
+    .filter(([name, value]) => name.startsWith('page') && typeof value === 'function');
+  assert.ok(pageFns.length >= 5, 'found the page functions');
+
+  // Anything declared at the top level of the module is out of reach.
+  const moduleScope = [...sitesSource.matchAll(/^(?:export )?(?:async )?(?:function|const|let|var) ([A-Za-z_$][\w$]*)/gm)]
+    .map((m) => m[1]);
+  assert.ok(moduleScope.includes('SITES'), 'the scan finds module-scope names');
+
+  for (const [name, fn] of pageFns) {
+    // Comments name other functions freely; only code counts.
+    const code = fn.toString().replace(/\/\*[^]*?\*\//g, ' ').replace(/^\s*\/\/.*$/gm, ' ');
+    for (const outside of moduleScope) {
+      if (outside === name) continue;
+      // Doubled: in a template literal a single \\b is a backspace, not a boundary.
+      const used = new RegExp(`\\b${outside}\\b`).test(code);
+      const owned = new RegExp(`(?:const|let|var|function)\\s+${outside}\\b`).test(code);
+      assert.ok(!used || owned, `${name} reaches ${outside}, which is not injected with it`);
+    }
+  }
+});
+
 test('pageSubmit verifies the send instead of trusting the click', () => {
   // Clicking send is not the message being accepted. A site refuses an
   // over-long message by leaving it in the composer, which used to report as
@@ -87,7 +122,7 @@ test('pageSubmit verifies the send instead of trusting the click', () => {
   // Two independent success signals. Requiring both to be absent is what stops
   // a site that someday stops clearing its composer from turning every good
   // turn into a false failure.
-  assert.match(body, /composerText\.includes\(head\)/, 'composer-cleared signal');
+  assert.ok(body.includes('holds(composerText, head)'), 'composer-cleared signal');
   assert.match(body, /now\.length !== before\.count/, 'transcript-changed signal');
 
   // The refused text must not be left behind, or it is prepended to whatever
@@ -103,8 +138,22 @@ test('pageSubmit verifies the send instead of trusting the click', () => {
   // change on a short message, and Chrome clamps setTimeout in a backgrounded
   // tab to about one tick a second, so the wall-clock budget buys far fewer
   // samples than the 100ms interval suggests.
-  const window = Number(body.match(/const sendDeadline = Date\.now\(\) \+ ([\d_]+)/)?.[1].replace(/_/g, ''));
-  assert.ok(window >= 10_000, `the send-confirmation window must outlast a slow site, got ${window}ms`);
+  //
+  // And it scales with the message, because the site holds the text in the
+  // composer until the server accepts it - so the wait is an upload, and one
+  // number is right for one size. Measured: a 204,800-character result kept
+  // every character for 25.9 seconds after the press.
+  // Read without a regex: the numbers are separated by punctuation this file
+  // has to escape twice over, and the escaping is where these break.
+  const deadline = body.slice(body.indexOf('sendDeadline = Date.now()'));
+  const [cap, base] = deadline.slice(deadline.indexOf('Math.min(') + 9, deadline.indexOf(');'))
+    .split(',').map((part) => Number(part.replace(/[^0-9]/g, '')));
+  assert.ok(base >= 10_000, `the send-confirmation window must outlast a slow site, got ${base}ms`);
+  // 200 KB has to clear the 25.9 seconds that was measured, and nothing may
+  // hold a turn for more than two minutes.
+  const per = Number(deadline.slice(deadline.indexOf('prompt.length /') + 15, deadline.indexOf(');')).trim());
+  assert.ok(base + (200 * 1024) / per > 25_900, `a 200 KB upload gets ${base + (200 * 1024) / per}ms`);
+  assert.ok(cap > 0 && cap <= 120_000, `capped at ${cap}ms`);
 });
 
 test('pageAttach confirms the upload landed before reporting success', () => {
@@ -229,4 +278,152 @@ test('any two distinct adapters can be relay peers', async () => {
   });
 
   assert.deepEqual(seen, ['gemini', 'deepseek']);
+});
+
+test('ChatGPT says how it refuses a message, and no other site claims to', () => {
+  // The limit is server-side and contextual - measured, 300,000 characters went
+  // through in a fresh conversation and 360,000 was refused in a long one - and
+  // nothing on the page hints at it beforehand. It cannot be predicted by
+  // counting; it can only be reacted to.
+  assert.equal(SITES.chatgpt.selectors.refusal.retryAsPaste, true);
+  assert.match(SITES.chatgpt.selectors.refusal.phrase, /too long/);
+  for (const [id, site] of Object.entries(SITES)) {
+    if (id === 'chatgpt') continue;
+    assert.equal(site.selectors.refusal, undefined, `${id} has not been measured for this`);
+  }
+});
+
+test('landing is not the same as being accepted', () => {
+  // ChatGPT clears the composer on a refusal and writes the refusal into the
+  // transcript as a turn attributed to the *user*. Both signals that say "it
+  // went" therefore fire, and the run waits for a reply that is never coming.
+  const src = readFileSync(new URL('../../extension/lib/sites/index.js', import.meta.url), 'utf8');
+  const submit = src.slice(src.indexOf('export async function pageSubmit'));
+  const landed = submit.indexOf('if (!landed) {');
+  const refusal = submit.indexOf('const refused = await refusalTurn(sel, before);');
+  assert.ok(landed > 0 && refusal > landed, 'the refusal is checked after landing, not before');
+  // Only among turns that appeared after this submit: an older message quoting
+  // the sentence is somebody talking about the limit, not hitting it.
+  assert.ok(src.includes('said: document.querySelectorAll('), 'the user turns are counted first');
+  assert.ok(src.includes('turns.length > before.said'), 'and only newer ones are searched');
+});
+
+test('a message past the ceiling a site declares never touches the composer', () => {
+  // Everything downstream can recover from a refusal, and does - but it costs
+  // a full round trip to find out: type a quarter of a megabyte, wait five
+  // seconds for a send control that is never going to enable, and only then
+  // paste. A size known to be refused is known before any of that.
+  //
+  // The behaviour of each path is covered in page-submit.test.js, against a
+  // fake page. What is asserted here is the shape a site declares.
+  const chatgpt = SITES.chatgpt.selectors.refusal;
+  assert.equal(chatgpt.pasteOverBytes, 256 * 1024);
+  for (const [id, site] of Object.entries(SITES)) {
+    if (id === 'chatgpt') continue;
+    assert.equal(site.selectors.refusal, undefined, `${id} declares no ceiling it cannot enforce`);
+  }
+
+  const src = readFileSync(new URL('../../extension/lib/sites/index.js', import.meta.url), 'utf8');
+  const submit = src.slice(src.indexOf('export async function pageSubmit'));
+  const body = submit.slice(0, submit.indexOf(String.fromCharCode(10) + 'export '));
+
+  // Bytes, not characters: it is what the site receives, and a result is not
+  // always ASCII.
+  assert.match(body, /new TextEncoder\(\)\.encode\(prompt\)\.length > ceiling/);
+  // Checked before anything is typed, which is the whole point of it.
+  assert.ok(body.indexOf('pasteOverBytes') < body.indexOf("execCommand('insertText'"));
+
+  // All three ways of deciding a message must go as a file give one answer.
+  const calls = body.match(/sendAsFile\(\)/g) ?? [];
+  assert.ok(calls.length >= 4, `over the ceiling, disabled send, and a refusal turn: ${calls.length}`);
+});
+
+test('a refused message is offered again as a paste, which the site turns into a file', () => {
+  // ChatGPT's own way around its own limit. execCommand cannot do this: the
+  // conversion is bound to the paste event, not to how much text the editor
+  // ends up holding.
+  const src = readFileSync(new URL('../../extension/lib/sites/index.js', import.meta.url), 'utf8');
+  const fn = src.slice(src.indexOf('async function pasteAsFile'));
+  // Nested in pageSubmit now, so the closing brace is indented.
+  const body = fn.slice(0, fn.search(new RegExp('\\n  }')));
+  assert.ok(body.includes("new ClipboardEvent('paste'"));
+  // AIDA's content script cancels plain-text pastes to stop them becoming
+  // files. This one wants exactly that, so it says so.
+  assert.ok(body.includes("setAttribute('data-aida-paste', '1')"));
+  assert.ok(body.includes("removeAttribute('data-aida-paste')"), 'and always takes it back off');
+  // The upload is server-side, so the card takes a moment; sending before it
+  // lands sends an empty composer.
+  assert.ok(body.indexOf('paste_not_converted') < body.indexOf('pressSend(send)'));
+  // And pressed the way a mouse presses it. `.click()` was measured doing
+  // nothing here: the file card stayed staged beside an enabled send button.
+  assert.ok(!body.includes('send.click()'), 'a bare .click() does not send on ChatGPT');
+});
+
+test('the content script stands aside for AIDA own paste', () => {
+  const script = readFileSync(new URL('../../extension/content/chatgpt-paste.js', import.meta.url), 'utf8');
+  assert.ok(script.includes("const DELIBERATE = 'data-aida-paste'"));
+  assert.ok(script.includes('if (document.documentElement.hasAttribute(DELIBERATE)) return;'));
+  // First thing in the handler, before any other decision.
+  const handler = script.slice(script.indexOf("'paste',"));
+  assert.ok(handler.indexOf('DELIBERATE') < handler.indexOf('clipboardData'));
+});
+
+test('the editor is asked what it holds with the whitespace taken out', () => {
+  // What a rich-text editor reports is not the string that was put into it.
+  // Lexical wraps every line in a paragraph and innerText puts a blank line
+  // between blocks, so CRLF-separated digits come back LF-LF separated: two
+  // differences at once, the line endings and the doubling. Comparing raw text
+  // therefore failed for every multi-line prompt, which is nearly every result.
+  const src = readFileSync(new URL('../../extension/lib/sites/index.js', import.meta.url), 'utf8');
+  const grab = (name) => {
+    // Indented now: these live inside pageSubmit, because only its source ships.
+    const line = src.split(/\r?\n/).find((l) => l.trim().startsWith(`const ${name} =`));
+    assert.ok(line, `${name} is defined`);
+    return line;
+  };
+  // The real definitions, evaluated, not a copy of them.
+  const { signatureOf, holds } = new Function(
+    [grab('SIGNATURE_CHARS'), grab('squash'), grab('signatureOf'), grab('holds'),
+      'return { squash, signatureOf, holds };'].join(';'),
+  )();
+
+  const CRLF = String.fromCharCode(13, 10);
+  const LF = String.fromCharCode(10);
+  const digits = ['1', '2', '3', '4', '5'];
+  const tail = 'AIDA_RESULT - treat this as the result';
+  // What AIDA types, and what the composer says it holds.
+  const prompt = digits.join(CRLF) + CRLF + tail;
+  const reported = digits.join(LF + LF) + LF + LF + tail;
+
+  assert.equal(reported.includes(prompt.slice(0, 20)), false, 'this is what used to be compared');
+  assert.equal(holds(reported, signatureOf(prompt)), true, 'and this is what is compared now');
+  // An empty composer must still read as empty, or a refusal is never noticed.
+  assert.equal(holds('', signatureOf(prompt)), false);
+  assert.equal(holds('something else entirely', signatureOf(prompt)), false);
+  // A single-line prompt keeps working exactly as it did.
+  assert.equal(holds('hello world', signatureOf('hello world')), true);
+});
+
+test('every check of what the composer holds goes through it', () => {
+  // Four places compared raw text: the two deciding whether execCommand worked,
+  // the wait for the editor, and the wait for the message to leave. One left
+  // behind is one multi-line prompt still broken.
+  const src = readFileSync(new URL('../../extension/lib/sites/index.js', import.meta.url), 'utf8');
+  const submit = src.slice(src.indexOf('export async function pageSubmit'));
+  assert.equal((submit.match(/holds\(/g) || []).length, 4, 'all four comparisons');
+  assert.ok(!/includes\(prompt\.slice\(/.test(submit), 'and none of them raw');
+});
+
+test('a refusal too small to become a file is handed back for a real attachment', () => {
+  // A 2,333-character result was refused in a conversation with two turns in
+  // it: what is full is the conversation, not the message. ChatGPT only
+  // converts a paste above roughly ten thousand characters, so there is no file
+  // card to be had that way - the caller attaches a real one, as it already does.
+  const src = readFileSync(new URL('../../extension/lib/sites/index.js', import.meta.url), 'utf8');
+  assert.ok(src.includes("error: 'send_rejected', before, refused: true, detail: asFile.error"));
+  // And a paste that did not convert is cleared, so it is not left sitting in
+  // front of whatever the caller tries next.
+  const fn = src.slice(src.indexOf('async function pasteAsFile'));
+  const upTo = fn.indexOf('paste_not_converted');
+  assert.ok(fn.lastIndexOf("document.execCommand('delete')", upTo) > 0, 'the composer is cleared first');
 });

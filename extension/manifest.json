@@ -22,6 +22,18 @@
     "https://grok.com/*",
     "https://www.perplexity.ai/*"
   ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*"
+      ],
+      "js": [
+        "content/chatgpt-paste.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
   "background": {
     "service_worker": "background.js",
     "type": "module"

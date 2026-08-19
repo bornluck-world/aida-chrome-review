@@ -94,6 +94,48 @@ export const SITES = {
         tile: '[class*="group/file-tile"]',
         remove: 'button[aria-label^="Remove file"]',
       },
+      /**
+       * How ChatGPT refuses a message that is too long, and what to do about it.
+       *
+       * The limit is **server-side and contextual** - measured: 300,000
+       * characters went through in a fresh conversation and 360,000 was refused
+       * in a long one, and nothing on the page hints at it beforehand. The send
+       * control stays enabled at 80,000 characters. So this cannot be predicted
+       * by counting; it can only be reacted to.
+       *
+       * The refusal is not a toast. ChatGPT inserts a turn into the transcript
+       * carrying this sentence - with `data-message-author-role="user"`, as
+       * though you had said it - **and clears the composer**. Clearing is what
+       * made it dangerous: `pageSubmit` reads an empty composer as "it went",
+       * so a refused turn was reported as sent and the run waited for a reply
+       * that was never coming.
+       *
+       * `retryAsPaste` is the way out, and it is ChatGPT's own: a large *paste*
+       * becomes a file card, and a file is not subject to the message limit.
+       * So the same text is offered again as a paste and goes as an attachment.
+       */
+      refusal: {
+        phrase: 'too long, please submit something shorter',
+        retryAsPaste: true,
+        /**
+         * Above this, go straight to a file and do not try the composer.
+         *
+         * **UTF-8 bytes, not characters.** It is what the site receives, and a
+         * result is not always ASCII - a stack trace with box-drawing, a path
+         * with CJK in it, a log with emoji all weigh more on the wire than
+         * they measure in `length`.
+         *
+         * Measured on chatgpt.com: 153,600 and 204,800 characters were both
+         * accepted as ordinary messages, and 286,914 was refused in the
+         * browser with the send control disabled before any request went out.
+         * The exact ceiling is not observable from here and is contextual
+         * anyway - what is full is sometimes the conversation - so this is a
+         * line drawn under the smallest refusal seen, not a discovered limit.
+         * Being wrong low costs a file card; being wrong high costs the round
+         * trip below.
+         */
+        pasteOverBytes: 256 * 1024,
+      },
     },
   },
 
@@ -495,6 +537,263 @@ export async function pageAttach(sel, file) {
  * registers; contenteditable composers need `insertText` instead.
  */
 export async function pageSubmit(sel, prompt) {
+  /**
+   * Send it as a file instead, which is how the site gets around its own limit.
+   *
+   * The three ways of arriving here are the same answer to the same question -
+   * the message is more than this conversation will take as a message. Ahead of
+   * time, because it is over the site's declared ceiling; at the composer,
+   * because the send control renders disabled and stays that way; or after the
+   * fact, because the site wrote its refusal into the transcript.
+   *
+   * A refusal is not always about *this* message: a 2,333-character result was
+   * refused in a conversation with two turns in it, because what is full is the
+   * conversation. ChatGPT only converts a paste above roughly ten thousand
+   * characters, so for a small message there is no file card to be had this way
+   * - hand it back as a plain refusal and let the caller attach a real file,
+   * which it already knows how to do.
+   */
+  async function sendAsFile() {
+    if (!sel.refusal?.retryAsPaste) {
+      clearComposer();
+      return { ok: false, error: 'send_rejected', before, refused: true };
+    }
+    const asFile = await pasteAsFile(sel, prompt);
+    if (asFile.ok) return { ok: true, before, viaPaste: true };
+    clearComposer();
+    return { ok: false, error: 'send_rejected', before, refused: true, detail: asFile.error };
+  }
+  /** Turns the transcript attributes to the user - where a refusal is written. */
+  const userTurns = () =>
+    [...document.querySelectorAll('[data-message-author-role="user"], [data-message-role="user"]')];
+  /**
+   * Press the send control the way a mouse does.
+   *
+   * `send.click()` is not enough. Verified live on claude.ai: the button is
+   * present, visible and enabled, `.click()` returns without error - and
+   * nothing is sent. The composer keeps its text, the URL stays on /new, and
+   * the relay reports a turn timeout minutes later with no clue why. Verified
+   * again on chatgpt.com, where a pasted file card sat staged beside an
+   * enabled send button that `.click()` had already been called on.
+   *
+   * Its handler is bound to pointer/mouse events, which `.click()` never
+   * emits. Dispatching the full sequence works, and it works from *both*
+   * transports - the extension cannot produce trusted input at all (that needs
+   * chrome.debugger), so leaning on CDP's Input domain here would fix the CDP
+   * leg and leave the extension leg silently broken.
+   */
+  function pressSend(send) {
+    const r = send.getBoundingClientRect();
+    const init = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: window,
+      clientX: r.x + r.width / 2,
+      clientY: r.y + r.height / 2,
+      button: 0,
+      pointerId: 1,
+      pointerType: 'mouse',
+      isPrimary: true,
+    };
+    send.dispatchEvent(new PointerEvent('pointerover', { ...init, buttons: 0 }));
+    send.dispatchEvent(new PointerEvent('pointerenter', { ...init, buttons: 0 }));
+    send.dispatchEvent(new PointerEvent('pointerdown', { ...init, buttons: 1 }));
+    send.dispatchEvent(new MouseEvent('mousedown', { ...init, buttons: 1 }));
+    send.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0 }));
+    send.dispatchEvent(new MouseEvent('mouseup', { ...init, buttons: 0 }));
+    send.dispatchEvent(new MouseEvent('click', { ...init, buttons: 0 }));
+  }
+
+  /**
+   * Leave the tab clean.
+   *
+   * A refused message left in the composer is prepended to whatever is typed
+   * next - including AIDA's own retry, which then arrives as the two messages
+   * concatenated.
+   */
+  function clearComposer() {
+    if (composer.value !== undefined) {
+      const proto = composer.tagName === 'TEXTAREA'
+        ? window.HTMLTextAreaElement.prototype
+        : window.HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(composer, '');
+    } else {
+      composer.replaceChildren();
+    }
+    composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+  }
+
+
+  /**
+   * Did the site refuse the message rather than send it?
+   *
+   * Only asked where a site says how it refuses. The phrase is matched inside a
+   * turn attributed to the *user*, because that is where ChatGPT puts it, and
+   * only among turns that appeared after this submit - an older message quoting
+   * the same sentence is somebody talking about the limit, not hitting it.
+   *
+   * Given a moment first: the turn is rendered after the request comes back, so
+   * checking immediately finds nothing on a slow connection.
+   */
+  async function refusalTurn(sel, before) {
+    const phrase = sel.refusal?.phrase;
+    if (!phrase) return null;
+    const said = userTurns;
+    const deadline = Date.now() + 6000;
+    for (;;) {
+      const turns = said();
+      if (turns.length > before.said) {
+        const fresh = turns.slice(before.said);
+        const hit = fresh.find((t) => (t.innerText || '').toLowerCase().includes(phrase.toLowerCase()));
+        if (hit) return (hit.innerText || '').trim().slice(0, 200);
+      }
+      if (Date.now() > deadline) return null;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+
+  /**
+   * Put the text in as a paste, so the site turns it into a file, and send that.
+   *
+   * The attribute is how AIDA's own content script knows to keep its hands off:
+   * it cancels plain-text pastes to stop them becoming files, which is the exact
+   * opposite of what is wanted here.
+   *
+   * `execCommand` is not usable for this. The conversion is bound to the paste
+   * event, not to how much text the editor ends up holding - inserting the same
+   * content produces no file at all, which is the whole reason this works.
+   */
+  async function pasteAsFile(sel, prompt) {
+    const composer = document.querySelector(sel.composer);
+    if (!composer) return { ok: false, error: 'composer_not_found' };
+    /**
+     * Is a card sitting in the composer, waiting to be sent?
+     *
+     * The remove button, not the card. A sent attachment renders as a card in
+     * its own message, so `attach.tile` matches it in the transcript too -
+     * waiting for that count to reach zero waits for something that never
+     * happens, and reported a message that had gone through as
+     * `paste_not_sent`. Only a staged card can be removed. Measured on
+     * chatgpt.com: two sent cards and one staged gave three tiles and exactly
+     * one remove button.
+     */
+    const staged = () => (sel.attach?.remove ? document.querySelectorAll(sel.attach.remove).length : 0);
+
+    /**
+     * Give up without leaving a card staged.
+     *
+     * A half-sent attachment rides along with whatever is sent next - and
+     * what is sent next is the caller's fallback, which would then arrive
+     * carrying the same content twice.
+     */
+    const unstage = (error) => {
+      for (const button of document.querySelectorAll(sel.attach.remove)) button.click();
+      clearComposer();
+      return { ok: false, error };
+    };
+
+    composer.focus();
+    const range = document.createRange();
+    range.selectNodeContents(composer);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.execCommand('delete');
+
+    const data = new DataTransfer();
+    data.setData('text/plain', prompt);
+    document.documentElement.setAttribute('data-aida-paste', '1');
+    try {
+      composer.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    } finally {
+      document.documentElement.removeAttribute('data-aida-paste');
+    }
+
+    // The upload is server-side, so the card takes a moment. Without the wait the
+    // send below goes with an empty composer and no attachment.
+    const deadline = Date.now() + 30000;
+    while (staged() === 0) {
+      if (Date.now() > deadline) {
+        // Below the site's conversion threshold the paste is just text, and
+        // leaving it in the composer would put it in front of whatever the
+        // caller tries next.
+        clearComposer();
+        return { ok: false, error: 'paste_not_converted' };
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+
+    // The card appearing is not the upload finishing.
+    //
+    // The tile renders as soon as the paste is accepted, while the bytes are
+    // still going up, and the site keeps send disabled until they land.
+    // Measured on chatgpt.com with the 286,914-character sample: the press
+    // went out against a disabled button, `pasteAsFile` reported ok, and the
+    // card sat staged in the composer with nothing sent - the same silent hang
+    // this whole path exists to avoid, one step further along.
+    let send = null;
+    while (Date.now() < deadline) {
+      const found = document.querySelector(sel.send);
+      if (found && !found.disabled && found.getAttribute('aria-disabled') !== 'true') {
+        send = found;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    if (!send) return unstage('send_never_enabled_after_paste');
+
+    pressSend(send);
+
+    // And confirm it left, for the same reason the caller confirms a message
+    // left: pressing send is not the site accepting it.
+    //
+    // The card leaving the composer, not a turn appearing. ChatGPT virtualizes
+    // its transcript: sending this one unmounted the oldest turn in the same
+    // frame, so the user-turn count went 3 -> 3 while the message was landing,
+    // and a message that had gone through was reported as `paste_not_sent`.
+    // Counting turns is the mistake this file already warns about further up.
+    const gone = Date.now() + 15000;
+    while (Date.now() < gone) {
+      if (staged() === 0) return { ok: true };
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return unstage('paste_not_sent');
+  }
+
+  /**
+   * Does the editor hold this text?
+   *
+   * **Compared with the whitespace taken out of both sides**, because what a
+   * rich-text editor reports is not the string that was put into it. Lexical
+   * wraps every line in its own paragraph, and `innerText` puts a blank line
+   * between block elements - so `1
+  2
+  3` goes in and `1
+
+  2
+
+  3` comes
+   * back. Two differences at once: the line endings and the doubling.
+   *
+   * Comparing raw text therefore failed for **every multi-line prompt**, which is
+   * nearly every result AIDA sends. Measured on a 2,333-character result: the
+   * text was in the composer, `includes` said it was not. What followed was
+   * silent - the wait for the editor burned the whole five-second budget, the
+   * send control was declared missing, the untrusted-Enter fallback did nothing
+   * because Lexical ignores synthetic key events, and `pageSubmit` returned
+   * `ok: true` with a warning nobody reads. Nothing was sent and the run waited
+   * for a reply forever.
+   *
+   * It also silently disabled the refusal check below: an editor that never
+   * "holds" the prompt reads as an editor that has already cleared it, so a
+   * message was reported as landed the instant it was typed.
+   */
+  const SIGNATURE_CHARS = 20;
+  const squash = (text) => String(text ?? '').replace(/\s+/g, '');
+  const signatureOf = (text) => squash(text).slice(0, SIGNATURE_CHARS);
+  const holds = (text, signature) => (signature ? squash(text).includes(signature) : true);
+
   const composer = document.querySelector(sel.composer);
   if (!composer) return { ok: false, error: 'composer_not_found' };
 
@@ -518,8 +817,34 @@ export async function pageSubmit(sel, prompt) {
   const before = {
     count: messages.length,
     text: readReply(messages[messages.length - 1]),
+    // Only for spotting a refusal turn, which ChatGPT writes as though
+    // *you* had said it. Counted before the submit so an older message
+    // that happens to contain the same sentence is not mistaken for one.
+    said: document.querySelectorAll('[data-message-author-role="user"], [data-message-role="user"]').length,
   };
+
+  /*
+   * Past the site's ceiling, do not try the composer at all.
+   *
+   * Everything below can recover from a refusal, and did - but it costs a full
+   * round trip to find out: type a quarter of a megabyte, wait five seconds for
+   * a send control that is never going to enable, and only then paste. A size
+   * that is known to be refused is known before any of that.
+   *
+   * **Bytes, not characters.** It is what the site receives, and a result is
+   * not always ASCII.
+   *
+   * A shortcut, not a verdict: the checks below stay exactly as they were, for
+   * everything under the line. The line cannot be exact, because the real limit
+   * is contextual - a 2,333-character result was refused in a conversation that
+   * was full - so being under it is not a promise that a message will be taken.
+   */
+  const ceiling = sel.refusal?.pasteOverBytes;
+  if (ceiling && new TextEncoder().encode(prompt).length > ceiling) return sendAsFile();
+
   composer.focus();
+  // Whitespace-insensitive, for the reason `holds` gives.
+  const signature = signatureOf(prompt);
 
   if (composer.tagName === 'TEXTAREA' || composer.tagName === 'INPUT') {
     const proto =
@@ -549,7 +874,7 @@ export async function pageSubmit(sel, prompt) {
     // with the same prompt sitting in the composer three times over, never
     // sent. Firing this unconditionally was the cause.
     const afterExec = composer.innerText || composer.textContent || '';
-    if (!afterExec.includes(prompt.slice(0, 10))) {
+    if (!holds(afterExec, signature)) {
       composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: prompt }));
     }
 
@@ -564,7 +889,7 @@ export async function pageSubmit(sel, prompt) {
     // session. `textContent` cannot be parsed as markup, and the resulting DOM
     // is identical for the text case.
     const currentText = composer.innerText || composer.textContent || '';
-    if (!currentText.includes(prompt.slice(0, 10))) {
+    if (!holds(currentText, signature)) {
       const line = document.createElement('p');
       line.textContent = prompt;
       composer.replaceChildren(line);
@@ -590,7 +915,7 @@ export async function pageSubmit(sel, prompt) {
   // click reported success, and the turn died on the timeout.
   const composerHas = () => {
     const text = composer.value ?? composer.innerText ?? composer.textContent ?? '';
-    return text.includes(prompt.slice(0, 20));
+    return holds(text, signature);
   };
   while (Date.now() < deadline && !composerHas()) {
     await new Promise((r) => setTimeout(r, 50));
@@ -602,45 +927,41 @@ export async function pageSubmit(sel, prompt) {
   // clicking into a race we cannot observe.
   await new Promise((r) => setTimeout(r, 300));
 
+  /*
+   * The control staying *disabled* is not the control being missing.
+   *
+   * ChatGPT refuses an over-long message in the browser, before any request:
+   * the send button renders, and renders `aria-disabled="true"`, and stays
+   * that way for as long as the text is in the composer. Measured with the
+   * 286,914-character sample - the text was all there, the button was there,
+   * and its aria-disabled never moved off true.
+   *
+   * The old loop could not tell that from a button that had not mounted yet,
+   * so it fell through to the untrusted-Enter fallback - which Lexical
+   * ignores - and returned `ok: true` with a warning nobody reads. Nothing was
+   * sent and the run waited for a reply that was never coming. This is the
+   * *client-side* refusal, and it is the one a large result actually hits; the
+   * server-side refusal below is a different thing, about a conversation being
+   * full rather than a message being big.
+   */
   let send = null;
+  let refusedInPage = false;
   while (Date.now() < deadline) {
-    send = document.querySelector(sel.send);
-    if (send && !send.disabled && send.getAttribute('aria-disabled') !== 'true') break;
-    send = null;
+    const found = document.querySelector(sel.send);
+    if (found && !found.disabled && found.getAttribute('aria-disabled') !== 'true') {
+      send = found;
+      break;
+    }
+    // Only meaningful once the editor holds the prompt, which the wait above
+    // has already established - an empty composer disables send too.
+    if (found) refusedInPage = true;
     await new Promise((r) => setTimeout(r, 100));
   }
 
+  if (!send && refusedInPage) return sendAsFile();
+
   if (send) {
-    // `send.click()` is not enough. Verified live on claude.ai: the button is
-    // present, visible and enabled, `.click()` returns without error — and
-    // nothing is sent. The composer keeps its text, the URL stays on /new, and
-    // the relay reports a turn timeout minutes later with no clue why.
-    //
-    // Its handler is bound to pointer/mouse events, which `.click()` never
-    // emits. Dispatching the full sequence works, and it works from *both*
-    // transports — the extension cannot produce trusted input at all (that
-    // needs chrome.debugger), so leaning on CDP's Input domain here would fix
-    // the CDP leg and leave the extension leg silently broken.
-    const r = send.getBoundingClientRect();
-    const init = {
-      bubbles: true,
-      cancelable: true,
-      composed: true,
-      view: window,
-      clientX: r.x + r.width / 2,
-      clientY: r.y + r.height / 2,
-      button: 0,
-      pointerId: 1,
-      pointerType: 'mouse',
-      isPrimary: true,
-    };
-    send.dispatchEvent(new PointerEvent('pointerover', { ...init, buttons: 0 }));
-    send.dispatchEvent(new PointerEvent('pointerenter', { ...init, buttons: 0 }));
-    send.dispatchEvent(new PointerEvent('pointerdown', { ...init, buttons: 1 }));
-    send.dispatchEvent(new MouseEvent('mousedown', { ...init, buttons: 1 }));
-    send.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0 }));
-    send.dispatchEvent(new MouseEvent('mouseup', { ...init, buttons: 0 }));
-    send.dispatchEvent(new MouseEvent('click', { ...init, buttons: 0 }));
+    pressSend(send);
 
     // Clicking send is not the same as the message being accepted.
     //
@@ -680,12 +1001,31 @@ export async function pageSubmit(sel, prompt) {
     // The cost of the larger window falls only on a genuine refusal, which is
     // rare, already an error path, and measured against turns that take
     // minutes.
-    const sendDeadline = Date.now() + 15_000;
-    const head = prompt.slice(0, 20);
+    //
+    // **And it scales with the message.** The site holds the text in the
+    // composer until the server accepts it, so the wait is an upload, and a
+    // fixed number is a number that is right for one size. Measured on
+    // chatgpt.com with a 204,800-character result: the composer kept every
+    // character for **25.9 seconds** after the press, with the node still
+    // mounted and the same one - then cleared, and the reply arrived. Fifteen
+    // seconds reported that as `send_rejected`, twice, for a message that had
+    // gone through and been answered.
+    //
+    // Worse than a false failure on its own: the branch below wipes the
+    // composer on the way out, which means reaching in and clearing a message
+    // the site is still uploading.
+    //
+    // A quarter of a millisecond per character is roughly four times slower
+    // than what was measured, which is the direction to be wrong in - the cost
+    // of waiting falls only on a genuine refusal, and a refusal at this size
+    // is answered by the paste path anyway. Capped, because no message should
+    // hold a turn for two minutes.
+    const sendDeadline = Date.now() + Math.min(120_000, 15_000 + prompt.length / 4);
+    const head = signature;
     let landed = false;
     while (Date.now() < sendDeadline) {
       const composerText = composer.value ?? composer.innerText ?? composer.textContent ?? '';
-      if (!composerText.includes(head)) { landed = true; break; }
+      if (!holds(composerText, head)) { landed = true; break; }
       const now = document.querySelectorAll(sel.message);
       if (now.length !== before.count || readReply(now[now.length - 1]) !== before.text) {
         landed = true;
@@ -695,20 +1035,21 @@ export async function pageSubmit(sel, prompt) {
     }
 
     if (!landed) {
-      // Leave the tab clean. A refused message sitting in the composer would be
-      // prepended to whatever is typed next — including AIDA's own retry, which
-      // would then be the two messages concatenated.
-      if (composer.value !== undefined) {
-        const proto = composer.tagName === 'TEXTAREA'
-          ? window.HTMLTextAreaElement.prototype
-          : window.HTMLInputElement.prototype;
-        Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(composer, '');
-      } else {
-        composer.replaceChildren();
-      }
-      composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+      clearComposer();
       return { ok: false, error: 'send_rejected', before };
     }
+
+    /*
+     * Landed is not the same as accepted.
+     *
+     * ChatGPT refuses an over-long message server-side, **clears the
+     * composer**, and writes the refusal into the transcript as a turn
+     * attributed to the user. Every signal above therefore says the message
+     * went: the composer is empty and the transcript changed. It did not go,
+     * and the run then waits for a reply that is never coming.
+     */
+    const refused = await refusalTurn(sel, before);
+    if (refused) return sendAsFile();
 
     return { ok: true, before };
   }
