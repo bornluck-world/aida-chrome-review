@@ -204,8 +204,8 @@ export async function compactChat({ provider, messages }) {
  * the URL and cannot reach past the viewport, and neither limit belongs in
  * "take a screenshot".
  */
-export async function shotPage({ id, mode } = {}) {
-  return request('/browser/shot', { method: 'POST', body: { id: id ?? null, mode: mode ?? 'rect' } });
+export async function shotPage({ id, mode, port } = {}) {
+  return request('/browser/shot', { method: 'POST', body: { id: id ?? null, mode: mode ?? 'rect', port: await ownPort(port) } });
 }
 
 /**
@@ -284,12 +284,31 @@ export async function listSkills() {
  * would mean asking for `<all_urls>`. CDP needs no grant, and it can see a
  * *second* browser's tabs, which an extension never can.
  */
+/**
+ * This browser's own CDP port, unless the caller named another.
+ *
+ * Resolved here rather than at each button, because there are five call sites
+ * and a browser read is only correct if *every* one of them carries a port —
+ * one that forgets falls back to the agent's default and quietly reads a
+ * different machine's Chrome. Doing it in the one place that already loads
+ * settings makes that impossible to get wrong, and any browser call added later
+ * inherits it.
+ *
+ * Null when the launcher has not written one, which leaves the agent's default
+ * exactly as it was.
+ */
+async function ownPort(port) {
+  if (port) return port;
+  return (await getSettings()).debugPort ?? undefined;
+}
+
 export async function browserTabs({ port } = {}) {
-  return request(`/browser/tabs${port ? `?port=${encodeURIComponent(port)}` : ''}`);
+  const p = await ownPort(port);
+  return request(`/browser/tabs${p ? `?port=${encodeURIComponent(p)}` : ''}`);
 }
 
 export async function browserPage({ id, port, text } = {}) {
-  return request('/browser/page', { method: 'POST', body: { id, port, text } });
+  return request('/browser/page', { method: 'POST', body: { id, port: await ownPort(port), text } });
 }
 
 /**
@@ -300,7 +319,7 @@ export async function browserPage({ id, port, text } = {}) {
  * only side that knows whether the overlay is still up.
  */
 export async function browserPick({ id, port } = {}) {
-  return request('/browser/pick', { method: 'POST', body: { id, port } });
+  return request('/browser/pick', { method: 'POST', body: { id, port: await ownPort(port) } });
 }
 
 /**

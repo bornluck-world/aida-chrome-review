@@ -156,6 +156,9 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D148](#d148) | Every turn says when it was said | 2026-08-20 |
 | [D149](#d149) | A long run says how long it has been, not only which round | 2026-08-20 |
 | [D150](#d150) | Chat renders shell colour, which Flow had been doing all along | 2026-08-20 |
+| [D151](#d151) | Stopping is double-clickable too, and still leaves your browsers alone | 2026-08-20 |
+| [D152](#d152) | A browser is named by its launcher, and the name stopped being only a label | 2026-08-20 |
+| [D153](#d153) | The Chat tab reads the browser it is running in | 2026-08-20 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -5352,3 +5355,99 @@ window should not be spent on colour. This was only ever the panel's half.
 `ESC` is now one constant in `panel.js` instead of `String.fromCharCode(27)`
 written out four times, for the reason `ansi.js` already gives: a literal escape
 byte in source is invisible to whoever reads it next.
+
+## D151
+### Stopping is double-clickable too, and still leaves your browsers alone
+
+`start-aida-19222.bat` and `start-aida-19223.bat` exist because a fresh Windows
+install refuses to run an unsigned `.ps1` at all, and "change your machine's
+execution policy" is a poor first instruction from a tool whose whole purpose is
+running local commands. Stopping had no such wrapper, so the one action a user
+reaches for when something is wrong was the one that needed a terminal.
+
+**Chosen:** `stop-aida.bat`, the same shape as its siblings —
+`-ExecutionPolicy Bypass` scoped to one process, `%*` so `-Force` and
+`-AgentPort` pass straight through, and `pause` on failure because from Explorer
+the window closes over the error before it can be read.
+
+**It stops the agent and nothing else**, which is the `.ps1`'s existing position
+and worth restating rather than quietly widening: the AIDA browsers hold your
+tabs and your signed-in sessions, and "stop the agent" is not consent to close
+them. A wrapper is a convenience, not a place to add behaviour the thing it
+wraps does not have.
+
+Written with CRLF line endings. `.gitattributes` pins `*.bat text eol=crlf`
+([D145](#d145)) because cmd.exe is unreliable without them, and these two files
+exist precisely for the user least able to diagnose that.
+
+## D152
+### A browser is named by its launcher, and the name stopped being only a label
+
+The extension defaults to `19222c`, which is right for exactly one browser. The
+second had to be renamed by hand on the Setup page — a step §15.1 listed, and
+one that generally did not happen. Two browsers answering to one name is the
+collision the field exists to prevent, and it presents as intermittent
+`tab_closed` rather than as anything to do with naming.
+
+**Chosen:** derive it from the CDP port. 19222 becomes `19222c`, 19223 becomes
+`19223c`, where c is chrome. `-Instance` still overrides, for the headless case
+that named itself `19223h`.
+
+**And a naming failure is now fatal, headed included.** It used to be fatal only
+when `-Instance` was passed explicitly, on the stated reasoning that headed this
+is "a labelling nicety and not worth failing a working environment over". That
+reasoning was true when the name only routed relay turns. It stopped being true
+with [D153](#d153): the launcher now writes this browser's CDP port beside the
+name, and an unnamed browser is one whose Chat tab reads a different machine's
+Chrome. A nicety is exactly what this is not any more.
+
+The abort still comes *after* the Setup page is opened ([D34](#d34)), because
+the error tells you to set the name by hand and that is the page it is set on.
+
+**The port is not parsed out of the name.** `19222c` encodes it today, and
+reading it back would work right up until somebody renames a browser on the
+Setup page — at which point the panel would silently drive the wrong one, with
+the name still looking correct. A convention is a good default and a bad source
+of truth, so the port travels as its own value from `CHROME_PORT`, which the
+launcher knows for certain.
+
+## D153
+### The Chat tab reads the browser it is running in
+
+Page, Tabs, Selector and Screenshot all reach the machine through CDP, and all
+four sent **no port**. `portFor()` therefore fell back to
+`config.relay?.port || 19222`, so every panel read browser A — including the
+panel running inside browser B. "The page" meant somebody else's page.
+
+Nothing errors, which is why it lasted: reading *a* browser succeeds. It is only
+visible if a tab exists in one browser and not the other, which is why it went
+unnoticed until two browsers were routinely up.
+
+**Chosen:** each panel drives its own browser. The launcher writes this
+browser's CDP port into extension storage next to its name ([D152](#d152)), and
+the client fills it in.
+
+**Rejected:** a browser picker in the Chat tab. It buys reaching across from one
+panel to the other, which nothing has yet wanted, and costs a control in a bar
+that already holds Attach, Compact and four capture buttons. Page meaning *this*
+page needs no explaining; a dropdown that defaults to this page and can mean the
+other one does.
+
+**Resolved in one place, not at each button.** `ownPort()` sits in
+`agent-client.js`, in the function that already loads settings — so all four
+calls inherit it and so does any browser call added later. Five call sites each
+remembering to pass a port is four chances to read the wrong Chrome, and
+`shotPage` proves the point: it did not accept a port at all.
+
+Null falls back to the agent's default, so a profile predating this keeps
+working rather than losing the feature.
+
+**Verified with a tab that exists in only one browser**, because that is the
+only thing that can tell these apart. With the port cleared to reproduce the old
+build, 19223's panel listed `ONLY-IN-19222`; with it restored, `ONLY-IN-19223`.
+
+One trap worth keeping from the testing: the probe written to check this had the
+[D143](#d143) bug in it — it took the first `chrome-extension://` service worker
+and got React DevTools. And a worker cannot `chrome.runtime.sendMessage` to its
+own listener, so the check has to be driven from an extension page, which is
+what `set-instance.mjs` already does and says why.

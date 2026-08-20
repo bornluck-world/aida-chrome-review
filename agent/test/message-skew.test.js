@@ -55,8 +55,13 @@ test('the panel translates a stale worker into an instruction', () => {
  */
 test('the launcher opens Setup before it can abort on a naming failure', () => {
   const launcher = readFileSync(join(REPOSITORY_ROOT, 'cdp', 'start-aida.ps1'), 'utf8');
-  const opensSetup = launcher.indexOf("open-options.mjs");
-  const abortsOnName = launcher.indexOf('$nameFailed -and $Instance');
+  const opensSetup = launcher.indexOf('open-options.mjs');
+  // The condition, not its old spelling. This asserted `$nameFailed -and
+  // $Instance` — the guard as it read when naming was fatal only for an
+  // explicitly named browser — and failed the moment naming became fatal for
+  // every browser, which is a strengthening of the very thing it protects. The
+  // ordering is the property; how the abort is worded is not.
+  const abortsOnName = launcher.indexOf('if ($nameFailed)');
   assert.ok(opensSetup > 0 && abortsOnName > 0, 'both steps still exist');
   assert.ok(opensSetup < abortsOnName, 'Setup opens first, so a naming failure lands somewhere useful');
 });

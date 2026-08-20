@@ -680,3 +680,59 @@ test('the live turn and the first turn are the same shape, so stamping cannot th
   // And `turn()` really does return the element the `done` handler stamps.
   assert.match(panelJs, /return \{ wrap, bubble, model, when \};/);
 });
+
+test('a browser read goes to this browser, not to whichever the agent defaults to', () => {
+  const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
+  const storage = readFileSync(new URL('../../extension/lib/storage.js', import.meta.url), 'utf8');
+
+  // Written by the launcher, because nothing inside a browser can discover the
+  // port it is being debugged on.
+  assert.match(storage, /debugPort: null,/);
+
+  // Resolved once, in the one place that already loads settings. Doing it at
+  // each button means five call sites, and a browser read is only correct if
+  // every one of them carries a port — the one that forgets silently reads a
+  // different Chrome.
+  assert.match(client, /async function ownPort\(port\) \{/);
+  assert.match(client, /return \(await getSettings\(\)\)\.debugPort \?\? undefined;/);
+
+  // All four surfaces the Chat tab offers.
+  for (const call of [
+    /browserTabs[\s\S]{0,200}?await ownPort\(port\)/,
+    /browserPage[\s\S]{0,200}?port: await ownPort\(port\)/,
+    /browserPick[\s\S]{0,200}?port: await ownPort\(port\)/,
+    /shotPage[\s\S]{0,200}?port: await ownPort\(port\)/,
+  ]) assert.match(client, call);
+});
+
+test('the launcher names each browser after its port, and stops if it cannot', () => {
+  const launcher = readFileSync(new URL('../../cdp/start-aida.ps1', import.meta.url), 'utf8');
+  const setInstance = readFileSync(new URL('../../cdp/set-instance.mjs', import.meta.url), 'utf8');
+
+  // 19222 -> 19222c, 19223 -> 19223c. It used to be left unset so the second
+  // browser had to be renamed by hand, and generally was not.
+  assert.match(launcher, /if \(-not \$Instance\) \{ \$Instance = "\$\{Port\}c" \}/);
+
+  // Fatal now, headed included: the name routes relay turns *and* the port
+  // beside it decides which Chrome the Chat tab reads.
+  assert.match(launcher, /if \(\$nameFailed\) \{/);
+  assert.ok(!/if \(\$nameFailed -and \$Instance\)/.test(launcher), 'no longer conditional on an explicit name');
+
+  // The port is taken from the launcher's environment, not parsed out of the
+  // name — the convention is a good default and a bad source of truth.
+  assert.match(setInstance, /const PORT = Number\(process\.env\.CHROME_PORT\) \|\| null;/);
+  assert.match(setInstance, /\.\.\.\(PORT \? \{ debugPort: PORT \} : \{\}\)/);
+});
+
+test('stopping is double-clickable too, and still leaves the browsers alone', () => {
+  const bat = readFileSync(new URL('../../stop-aida.bat', import.meta.url), 'utf8');
+  // The whole point: a fresh Windows install will not run an unsigned .ps1.
+  assert.match(bat, /-ExecutionPolicy Bypass -File "%~dp0stop-aida\.ps1" %\*/);
+  // Arguments pass through, so -Force and -AgentPort still work.
+  assert.match(bat, /%\*/);
+  // And it pauses on failure, or the window closes over the error.
+  assert.match(bat, /pause/);
+  // cmd.exe wants CRLF, which is why .gitattributes pins it for this extension.
+  const attrs = readFileSync(new URL('../../.gitattributes', import.meta.url), 'utf8');
+  assert.match(attrs, /\*\.bat text eol=crlf/);
+});

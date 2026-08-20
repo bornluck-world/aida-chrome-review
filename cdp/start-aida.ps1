@@ -59,10 +59,15 @@
     a window. The profile persists, so it is a one-time cost.
 
 .PARAMETER Instance
-    Bridge name for this browser, e.g. '19223h'. Only needed headless, where the
-    options page cannot be reached to set it - and needed there, because two
-    browsers attaching under the same default name is a collision this project
-    has already hit once.
+    Bridge name for this browser. Defaults to the CDP port with a 'c' after it -
+    19222 becomes '19222c' - so the two standard launchers name themselves and
+    the second browser no longer has to be renamed by hand.
+
+    Pass one to override it, e.g. '19223h' for a headless second browser.
+
+    The name routes relay turns, and the panel's own CDP port is written beside
+    it, so Page, Tabs, Selector and Screenshot act on this browser rather than
+    on whichever one the agent defaults to. Failing to set it is fatal.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File start-aida-19222.ps1
@@ -314,17 +319,29 @@ Ok "extension $verb ($extId)"
 # visible browser hidden. The mode is always written; the name only when asked
 # for, so the options page stays the place you set it by hand.
 #
-# Fatal only when a name was requested. Headed, this is a labelling nicety and
-# not worth failing a working environment over; with -Instance it is the thing
-# that stops two browsers answering to one name.
+# The name is derived from the port when nothing else was asked for: 19222 ->
+# '19222c', 19223 -> '19223c', where c is chrome. It used to be left unset and
+# the extension's built-in default filled in - which is right for exactly one
+# browser and wrong for the second, so browser B had to be renamed by hand on
+# the Setup page and generally was not. Two browsers answering to one name is
+# the collision this field exists to prevent.
+#
+# It is also no longer only a label. The panel writes its own CDP port beside
+# the name, and Page, Tabs, Selector and Screenshot read the browser on that
+# port - so an unnamed or misnamed browser is one whose Chat tab drives someone
+# else's Chrome.
+#
+# Which is why a failure here is now fatal, headed included. It used to be
+# fatal only with an explicit -Instance, on the reasoning that naming is a
+# nicety; it is not one any more.
 #
 # `--id` is passed because step 3 already knows it. Without it the helper takes
 # the first extension service worker in the profile, and a seeded profile has
 # several - browser B's carries React DevTools, which has an options page of
 # its own and none of AIDA's storage. The name went there, polled for 30s, and
 # failed naming a review prompt that did not exist.
-$nameArgs = @()
-if ($Instance) { $nameArgs += $Instance }
+if (-not $Instance) { $Instance = "${Port}c" }
+$nameArgs = @($Instance)
 $nameArgs += $(if ($Headless) { '--headless' } else { '--headed' })
 if ($extId) { $nameArgs += @('--id', $extId) }
 
@@ -349,8 +366,8 @@ if (-not $Headless) {
     Write-NodeOutput (Invoke-Node (Join-Path $Cdp 'open-options.mjs') @($extId)).Output
 }
 
-if ($nameFailed -and $Instance) {
-    Write-Error "could not name this browser '$Instance' - it would attach under the default name and collide. Set the Browser name on the Setup page that just opened, or re-run with -Instance once Chrome has settled."
+if ($nameFailed) {
+    Write-Error "could not name this browser '$Instance'. It would attach under the extension's default name - colliding with the other browser if one is running - and its Chat tab would read whichever Chrome the agent defaults to rather than this one. Set the Browser name on the Setup page that just opened, then run this launcher again."
     exit 1
 }
 

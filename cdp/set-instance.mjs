@@ -48,11 +48,28 @@ if (!NAME && !HEADLESS && !HEADED) {
   process.exit(1);
 }
 
+/**
+ * The CDP port this browser is listening on, written where the panel can read it.
+ *
+ * Nothing inside a browser can discover the port it is being debugged on, and
+ * the panel needs it: Page, Tabs, Selector and Screenshot all reach the machine
+ * through CDP, and without a port they fall back to the agent's default and read
+ * whichever browser that happens to be. So the launcher — which knows the port
+ * for certain — hands it over here.
+ *
+ * Not derived from the name. `19222c` does encode it today, and parsing it would
+ * work right up until someone renames a browser on the Setup page, at which
+ * point the panel would quietly drive the wrong one. A convention is a good
+ * default and a bad source of truth.
+ */
+const PORT = Number(process.env.CHROME_PORT) || null;
+
 // Only touch what was asked for: a launcher that names the browser but says
 // nothing about the mode should not silently declare it headed.
 const patch = {
   ...(NAME ? { instance: NAME } : {}),
   ...(HEADLESS || HEADED ? { headless: HEADLESS } : {}),
+  ...(PORT ? { debugPort: PORT } : {}),
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -205,7 +222,7 @@ try {
         // takes effect on a fresh one. The keepalive alarm will not force it:
         // startBridge() no-ops while a stream is already running.
         const reply = await chrome.runtime.sendMessage({ type: 'aida/restartBridge', payload: {} });
-        const stored = await chrome.storage.local.get(['instance', 'headless']);
+        const stored = await chrome.storage.local.get(['instance', 'headless', 'debugPort']);
         return JSON.stringify({
           // A missing value here is not "unset in the extension": the default
           // lives in getSettings(), not in storage, so a browser that has
@@ -213,6 +230,7 @@ try {
           // (No backticks in this string — it is inside a template literal.)
           instance: stored.instance ?? null,
           headless: Boolean(stored.headless),
+          debugPort: stored.debugPort ?? null,
           restarted: reply?.ok !== false,
         });
       })()`,
@@ -236,6 +254,7 @@ try {
 
   console.log(`instance: ${outcome.instance ?? 'unset (the extension default applies)'} (${extensionId})`);
   console.log(`  mode    ${outcome.headless ? 'headless' : 'headed'}`);
+  console.log(`  cdp     ${outcome.debugPort ?? 'unset - the panel will fall back to the agent default'}`);
   console.log(`  bridge  ${outcome.restarted ? 'restarted' : 'restart not confirmed - it will reconnect on the next alarm'}`);
 } catch (err) {
   console.error(`could not set the instance name: ${err.message}`);

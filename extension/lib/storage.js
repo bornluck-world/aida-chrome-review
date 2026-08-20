@@ -7,6 +7,21 @@
 
 const DEFAULTS = {
   port: 8787,
+  /**
+   * This browser's own CDP port, written by the launcher through
+   * `cdp/set-instance.mjs`.
+   *
+   * Page, Tabs, Selector and Screenshot all reach the machine through CDP, and
+   * a request with no port lands on the agent's default — so every panel read
+   * browser 19222, including the panel running *inside* 19223. "The page" meant
+   * someone else's page.
+   *
+   * Nothing in a browser can discover the port it is debugged on, so this comes
+   * from outside. Null means the launcher has not written it — an older profile,
+   * or a Chrome started by hand — and the agent's default still applies, which
+   * is the behaviour that was there before.
+   */
+  debugPort: null,
   token: null,
   selectedProvider: null,
   /**
