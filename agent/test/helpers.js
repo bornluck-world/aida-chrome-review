@@ -3,6 +3,49 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig } from '../src/config.js';
 import { createApp, createContext } from '../src/server.js';
+import { SHELLS } from '../src/shell/shells.js';
+
+/**
+ * A machine's shells, described rather than probed.
+ *
+ * Every test about policy, approval, or which tool is offered is a test about
+ * plumbing, and none of them should depend on what the developer happens to
+ * have installed. Before this existed they did: `toolsFor` consulted a resolved
+ * PowerShell, so the same suite offered a shell tool on Windows and no shell
+ * tool on a Mac, and the assertions that noticed were the ones that had
+ * hardcoded a tool name.
+ *
+ * Anything that actually *spawns* a process still needs a real shell and still
+ * skips without one — a described shell has a `bin` that may not exist.
+ *
+ * @param {string[]} ids  which shells this fictional machine has, best first
+ * @param {string} [bin]  what the binary is called, for tests that read it
+ */
+export function fakeShells(ids = ['bash'], bin = null) {
+  const found = Object.fromEntries(ids.map((id) => [id, {
+    id,
+    label: SHELLS[id].label,
+    bin: bin ?? SHELLS[id].candidates[0],
+    major: 7,
+  }]));
+  return {
+    found,
+    ids: [...ids],
+    defaultId: ids[0] ?? null,
+    // Strict about a named shell, exactly as `resolveShells` is: asking for one
+    // this machine does not have resolves to nothing rather than quietly to
+    // another one.
+    get(id) {
+      if (id != null && id !== '' && !found[id]) return null;
+      const wanted = id || ids[0];
+      return wanted ? { ...SHELLS[wanted], bin: found[wanted].bin, major: found[wanted].major } : null;
+    },
+    list: () => ids.map((id) => ({ ...found[id] })),
+  };
+}
+
+/** A machine with nothing to run commands with. */
+export const NO_SHELLS = { found: {}, ids: [], defaultId: null, get: () => null, list: () => [] };
 
 /**
  * Spin up the real app against a throwaway AIDA_HOME on an ephemeral port.
@@ -23,7 +66,19 @@ export async function startTestAgent(overrides = {}, ctxOptions = {}) {
     home,
     ...overrides,
   };
-  const ctx = createContext(config, ctxOptions);
+  // `{ powershell: … }` is how tests said "this machine has a shell" before
+  // there were two. Translated rather than swept, because the call sites read
+  // correctly as they stand — a test named "approve mode waits for a decision"
+  // is not about which shell — and because leaving them meant they silently
+  // stopped injecting anything and picked up whatever the machine had.
+  const { powershell, shells, ...rest } = ctxOptions;
+  const resolved = shells ?? (powershell === undefined
+    ? undefined
+    : powershell
+      ? fakeShells(['powershell'], powershell.bin)
+      : NO_SHELLS);
+
+  const ctx = createContext(config, { ...rest, ...(resolved === undefined ? {} : { shells: resolved }) });
   const app = createApp(ctx);
 
   const server = await new Promise((resolve) => {

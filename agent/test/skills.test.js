@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadSkills, skillsFor, composeSkills, skillsDirectory, SKILL_CHAR_BUDGET } from '../src/skills/index.js';
+import { loadSkills, skillsFor, composeSkills, skillsDirectory, fillPlaceholders, SKILL_CHAR_BUDGET } from '../src/skills/index.js';
 
 /**
  * Skills are instructions plus a request for tools, scoped per surface.
@@ -264,7 +264,7 @@ test('the shipped browser-control skill auto-enables on a 1M or tool-using model
   const skill = skills.get('browser-control');
   assert.ok(skill, 'browser-control is on disk');
   assert.deepEqual(skill.surfaces, ['chat'], 'chat only — never typed into a third-party site');
-  assert.deepEqual(skill.tools, ['run_powershell']);
+  assert.deepEqual(skill.tools, ['run_shell']);
   assert.equal(skill.auto.match, 'any');
 
   const chosen = skillsFor({
@@ -300,6 +300,85 @@ test('every shipped skill fits the budget on its own', () => {
     assert.deepEqual(trimmed, [], `${skill.id} is over the ${SKILL_CHAR_BUDGET}-character budget`);
     assert.ok(text.length > 0, `${skill.id} composed to nothing`);
   }
+
+  // And it still fits on a machine whose checkout is nowhere near this one.
+  //
+  // A shipped skill's size stopped being a property of the repository alone
+  // when `{{AIDA_ROOT}}` arrived: it expands to wherever this clone lives, so a
+  // deep enough path pushes a skill over the budget on somebody's machine and
+  // nowhere else — and the symptom is a capability quietly not being there,
+  // which is the failure [D116](../../SUMMARIZE.md#d116) exists to stop.
+  //
+  // Measured rather than given a flat allowance: the cost is the token count
+  // times the path length, and a flat number is either too strict when a skill
+  // names the root once or useless when it names it six times.
+  const LONG_ROOT = 200;
+  const TOKEN = '{{AIDA_ROOT}}';
+  for (const id of readdirSync(skillsDirectory())) {
+    const file = join(skillsDirectory(), id, 'SKILL.md');
+    if (!existsSync(file)) continue;
+    const raw = readFileSync(file, 'utf8').trim();
+    const uses = raw.split(TOKEN).length - 1;
+    const worst = raw.length + uses * (LONG_ROOT - TOKEN.length);
+    assert.ok(
+      worst < SKILL_CHAR_BUDGET,
+      `${id} would be ${worst} characters in a checkout ${LONG_ROOT} characters deep, over the `
+      + `${SKILL_CHAR_BUDGET} budget — it names {{AIDA_ROOT}} ${uses} time(s) and is ${raw.length} raw`,
+    );
+  }
+});
+
+test('a skill is left out when its shell is not on the machine', () => {
+  // A table of PowerShell commands handed to bash is a model confidently
+  // running things that do not exist, and the exit code it reads back is a
+  // shell error it will try to debug as a command error. Narrowed the same way
+  // `providers` narrows, because it is the same kind of fact.
+  const skills = new Map([
+    ['ps', { id: 'ps', name: 'ps', body: 'Get-Date', surfaces: ['chat'], shells: ['powershell'], providers: null, auto: null }],
+    ['sh', { id: 'sh', name: 'sh', body: 'date', surfaces: ['chat'], shells: ['bash'], providers: null, auto: null }],
+    ['any', { id: 'any', name: 'any', body: 'node x.mjs', surfaces: ['chat'], shells: null, providers: null, auto: null }],
+  ]);
+  const pick = (shells) => skillsFor({
+    skills,
+    config: { skills: { chat: ['ps', 'sh', 'any'] } },
+    surface: 'chat',
+    capability: {},
+    shells,
+  }).map((s) => s.id).sort();
+
+  assert.deepEqual(pick(['bash']), ['any', 'sh']);
+  assert.deepEqual(pick(['powershell']), ['any', 'ps']);
+  assert.deepEqual(pick(['bash', 'powershell']), ['any', 'ps', 'sh']);
+  // Unknown is not a pass: with nothing to check against, a shell-specific
+  // skill stays out rather than being sent on the chance that it fits. The
+  // shell-neutral one is unaffected, which is what makes the default safe.
+  assert.deepEqual(pick([]), ['any']);
+  assert.deepEqual(pick(null), ['any']);
+});
+
+test('the shipped machine-facts skills are one per shell, and shell-scoped', () => {
+  // Two skills rather than one with a branch, because a skill is static prose
+  // and cannot ask what it landed on. Only one of them can ever load on a given
+  // machine, so this costs nothing against the budget.
+  const { skills } = loadSkills(skillsDirectory());
+  assert.deepEqual(skills.get('machine-facts')?.shells, ['powershell']);
+  assert.deepEqual(skills.get('machine-facts-unix')?.shells, ['bash']);
+  // And the shell-neutral one declares nothing, so it reaches both.
+  assert.equal(skills.get('browser-control')?.shells, null);
+});
+
+test('a skill\'s checkout path is filled in, and an unknown token is left alone', () => {
+  // `browser-control` carried `C:\\Development\\aida-chrome\\cdp\\cdp.mjs` written
+  // into it six times — right on one machine and wrong on every other.
+  const { skills } = loadSkills(skillsDirectory());
+  const body = skills.get('browser-control').body;
+  assert.ok(!body.includes('{{AIDA_ROOT}}'), 'the token is expanded');
+  assert.ok(!body.includes('C:\\Development'), 'and no checkout path is written down');
+  assert.match(body, /node \S+[\\/]cdp[\\/]cdp\.mjs/);
+
+  // An unknown token is left exactly as it is rather than blanked, so a typo
+  // shows up in Overview as itself instead of as a hole where a path should be.
+  assert.equal(fillPlaceholders('a {{NOPE}} b'), 'a {{NOPE}} b');
 });
 
 test('a skill that did not fit is not reported as used', () => {

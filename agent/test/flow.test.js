@@ -1,7 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { join } from 'node:path';
 import { createFlow, FLOW_STATE } from '../src/flow/flow.js';
+import { fakeShells } from './helpers.js';
+
+/**
+ * Flow's fixtures are Windows ones — `C:\AIDA`, PowerShell commands, a visible
+ * console — so the shell they describe is PowerShell, whatever machine the
+ * suite is running on. Described rather than probed for the reason `fakeShells`
+ * exists: a Flow test is about the loop, and it should pass identically on a
+ * box with no PowerShell installed.
+ */
+const FLOW_SHELLS = fakeShells(['powershell']);
+
+/**
+ * The fixture's script root, and the same `join` the product uses.
+ *
+ * Written as a literal `C:\AIDA\...` until it was run on a Mac, where
+ * `flowWorkdir` joins with `/` and the assertion compared a Windows separator
+ * against a POSIX one. The path in the fixture is still a Windows one — nothing
+ * touches the filesystem here, and keeping it is the point: a Flow run's
+ * directory is derived, not parsed, so it must survive a root in either shape.
+ */
+const SCRIPT_ROOT = join('C:\\AIDA', 'aida-temp-script');
+const workdir = (name) => join(SCRIPT_ROOT, name);
 
 const waitFor = async (predicate, timeoutMs = 2_000) => {
   const deadline = Date.now() + timeoutMs;
@@ -134,10 +157,11 @@ test('pause lets PowerShell finish, buffers the result, and Resume sends it', as
   const flow = createFlow({
     transport,
     jobs,
+    shells: FLOW_SHELLS,
     config: {
       shellMode: 'auto',
       webShellMode: 'auto',
-      flowScriptDirectory: 'C:\\AIDA\\aida-temp-script',
+      flowScriptDirectory: SCRIPT_ROOT,
       flow: { pollIntervalMs: 5, quietMs: 1 },
     },
   });
@@ -169,7 +193,7 @@ test('pause lets PowerShell finish, buffers the result, and Resume sends it', as
   // Per conversation, not one folder for all of Flow: two runs writing
   // `output.csv` used to overwrite each other with no clue but a nonsensical
   // result ([D98](../../SUMMARIZE.md#d98)).
-  assert.equal(jobs.created[0].scriptDirectory, 'C:\\AIDA\\aida-temp-script\\flow-chatgpt-conversation-1');
+  assert.equal(jobs.created[0].scriptDirectory, workdir('flow-chatgpt-conversation-1'));
   assert.equal(jobs.created[0].scriptName, 'call-1');
   flow.pause(run.id);
   assert.equal(run.state, FLOW_STATE.PAUSING);
@@ -201,10 +225,11 @@ test('a finished command reports at once; its window stays open and blocks nothi
   const flow = createFlow({
     transport,
     jobs,
+    shells: FLOW_SHELLS,
     config: {
       shellMode: 'auto',
       webShellMode: 'auto',
-      flowScriptDirectory: 'C:\\AIDA\\aida-temp-script',
+      flowScriptDirectory: SCRIPT_ROOT,
       flow: { pollIntervalMs: 5, quietMs: 1 },
     },
   });
@@ -258,10 +283,11 @@ test('a pause between calls holds, and no PowerShell is spawned', async () => {
   const flow = createFlow({
     transport,
     jobs,
+    shells: FLOW_SHELLS,
     config: {
       shellMode: 'auto',
       webShellMode: 'auto',
-      flowScriptDirectory: 'C:\\AIDA\\aida-temp-script',
+      flowScriptDirectory: SCRIPT_ROOT,
       flow: { pollIntervalMs: 5, quietMs: 1 },
     },
   });
@@ -331,10 +357,11 @@ test('execution mode can be changed while paused, and applies on resume', async 
   const flow = createFlow({
     transport,
     jobs,
+    shells: FLOW_SHELLS,
     config: {
       shellMode: 'auto',
       webShellMode: 'auto',
-      flowScriptDirectory: 'C:\\AIDA\\aida-temp-script',
+      flowScriptDirectory: SCRIPT_ROOT,
       flow: { pollIntervalMs: 5, quietMs: 1 },
     },
   });
@@ -376,10 +403,11 @@ test('the PowerShell window setting can be changed while paused', async () => {
   const flow = createFlow({
     transport,
     jobs,
+    shells: FLOW_SHELLS,
     config: {
       shellMode: 'auto',
       webShellMode: 'auto',
-      flowScriptDirectory: 'C:\\AIDA\\aida-temp-script',
+      flowScriptDirectory: SCRIPT_ROOT,
       flow: { pollIntervalMs: 5, quietMs: 1 },
     },
   });
@@ -427,10 +455,11 @@ test('a Flow call runs inside its script directory, not the repository root', as
   const flow = createFlow({
     transport,
     jobs,
+    shells: FLOW_SHELLS,
     config: {
       shellMode: 'auto',
       webShellMode: 'auto',
-      flowScriptDirectory: 'C:\\AIDA\\aida-temp-script',
+      flowScriptDirectory: SCRIPT_ROOT,
       flow: { pollIntervalMs: 5, quietMs: 1 },
     },
   });
@@ -451,7 +480,7 @@ test('a Flow call runs inside its script directory, not the repository root', as
   // The setup prompt promises the model that a relative path lands in the
   // script directory. That is only true if the job actually runs there — and
   // the directory is this conversation's, not one shared by every run.
-  assert.equal(jobs.created[0].cwd, 'C:\\AIDA\\aida-temp-script\\flow-chatgpt-conversation-1');
+  assert.equal(jobs.created[0].cwd, workdir('flow-chatgpt-conversation-1'));
 
   flow.stop(run.id);
 });
@@ -462,6 +491,7 @@ test('a paused run cannot use resume to escape the configured ceiling', async ()
   const flow = createFlow({
     transport,
     jobs,
+    shells: FLOW_SHELLS,
     // Ceiling is approve: the Flow UI may go stricter, never looser.
     config: { shellMode: 'approve', webShellMode: 'approve', flow: { pollIntervalMs: 5, quietMs: 1 } },
   });
@@ -497,6 +527,7 @@ test('a closed bound conversation pauses instead of failing the flow', async () 
   const flow = createFlow({
     transport,
     jobs: controlledJobs(),
+    shells: FLOW_SHELLS,
     config: {
       shellMode: 'approve',
       webShellMode: 'approve',
@@ -532,6 +563,7 @@ test('resume hands the extension the binding to steer back to', async () => {
   const flow = createFlow({
     transport,
     jobs: controlledJobs(),
+    shells: FLOW_SHELLS,
     config: { shellMode: 'approve', webShellMode: 'approve', flow: { pollIntervalMs: 5 } },
   });
 
@@ -563,6 +595,7 @@ test('Flow refuses a ChatGPT tab without a conversation id', async () => {
   const flow = createFlow({
     transport,
     jobs: controlledJobs(),
+    shells: FLOW_SHELLS,
     config: { shellMode: 'approve', webShellMode: 'approve' },
   });
   await assert.rejects(flow.start({ mode: 'approve' }), { code: 'conversation_required' });
@@ -615,6 +648,7 @@ test('the wire log records both directions and drops unchanged polls', async (t)
   const flow = createFlow({
     transport,
     jobs: controlledJobs(),
+    shells: FLOW_SHELLS,
     config: { shellMode: 'approve', webShellMode: 'approve', flow: { pollIntervalMs: 5 } },
   });
   const run = await flow.start({ mode: 'approve', instance: '19222c' });
@@ -728,6 +762,7 @@ function partsFlow({ output, transport = fakeTransport(), maxChars = 100 } = {})
   const flow = createFlow({
     transport,
     jobs,
+    shells: FLOW_SHELLS,
     config: {
       shellMode: 'auto',
       webShellMode: 'auto',
@@ -824,6 +859,7 @@ test('a page that reports itself busy is reloaded once, and the run continues', 
   const flow = createFlow({
     transport,
     jobs: controlledJobs(),
+    shells: FLOW_SHELLS,
     config: { shellMode: 'auto', webShellMode: 'auto', flow: { pollIntervalMs: 5, quietMs: 1 } },
   });
 
@@ -846,6 +882,7 @@ test('a page still busy after the reload fails by a different name', async () =>
   const flow = createFlow({
     transport,
     jobs: controlledJobs(),
+    shells: FLOW_SHELLS,
     config: { shellMode: 'auto', webShellMode: 'auto', flow: { pollIntervalMs: 5, quietMs: 1 } },
   });
 
@@ -1128,6 +1165,7 @@ test('the event count keeps climbing past the retained history window', async ()
   const flow = createFlow({
     transport,
     jobs: controlledJobs(),
+    shells: FLOW_SHELLS,
     // A tiny window, so the trim happens after a handful of events rather than
     // a hundred.
     config: { shellMode: 'auto', webShellMode: 'auto', flow: { pollIntervalMs: 5, quietMs: 1, maxHistory: 3 } },
@@ -1202,6 +1240,7 @@ function flakyPollFlow({ fail, transientGraceMs }) {
   const flow = createFlow({
     transport,
     jobs: controlledJobs(),
+    shells: FLOW_SHELLS,
     config: {
       shellMode: 'approve',
       webShellMode: 'approve',
@@ -1293,6 +1332,7 @@ test('a failed submit parks at once — a send is never retried behind the user'
   const flow = createFlow({
     transport,
     jobs,
+    shells: FLOW_SHELLS,
     config: {
       shellMode: 'auto',
       webShellMode: 'auto',
@@ -1446,6 +1486,7 @@ test('a refusal re-reads the message before it buries it', async () => {
   const flow = createFlow({
     transport,
     jobs,
+    shells: FLOW_SHELLS,
     config: {
       shellMode: 'auto',
       webShellMode: 'auto',
@@ -1517,6 +1558,7 @@ test('a browser that will not hold the machine awake does not fail the run', asy
   const flow = createFlow({
     transport,
     jobs,
+    shells: FLOW_SHELLS,
     config: {
       shellMode: 'auto',
       webShellMode: 'auto',
@@ -1584,6 +1626,7 @@ test('the setup prompt greets the site it is actually attached to', async () => 
   const flow = createFlow({
     transport,
     jobs: controlledJobs(),
+    shells: FLOW_SHELLS,
     config: { shellMode: 'auto', webShellMode: 'auto', flow: { pollIntervalMs: 5 } },
   });
 

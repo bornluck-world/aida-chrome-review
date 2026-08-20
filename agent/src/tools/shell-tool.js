@@ -4,35 +4,100 @@ import { commandScriptName } from '../shell/scripts.js';
 import { ensureWorkdir } from '../sessions/workdir.js';
 
 /**
- * The `run_powershell` tool, and the approval round trip that gates it.
+ * The `run_shell` tool, and the approval round trip that gates it.
  *
  * The tool definition is deliberately plain. It is read by a model, so it
  * describes what the tool does and when to reach for it — and says nothing
  * that could be mistaken for an instruction to the caller.
+ *
+ * **The definition is built from what the machine has**, rather than written
+ * down. A tool that offers a shell this machine cannot run is a tool that
+ * produces a command in the wrong dialect and an error the model cannot act
+ * on; the enum is the one place that can be prevented, because it is the only
+ * part of the request a model cannot argue with.
  */
-export const shellToolDefinition = {
-  name: 'run_powershell',
-  description:
-    'Run a PowerShell command on the user\'s machine and return its output. ' +
-    'Use this when the task needs local system state or local files — for example ' +
-    'listing a directory, checking a version, or inspecting a config file. ' +
-    'The user reviews and approves each command before it runs, so prefer one ' +
-    'clear command over several speculative ones. Output is truncated if very large.',
-  input_schema: {
-    type: 'object',
-    properties: {
-      command: {
-        type: 'string',
-        description: 'The PowerShell command to run.',
+export const SHELL_TOOL_NAME = 'run_shell';
+
+/**
+ * `run_powershell` was this tool's name until there was a second shell.
+ *
+ * Kept as an accepted alias rather than a rename with a sweep, because the name
+ * appears in three places outside this repository's control: a `tools` array in
+ * a skill manifest a user may have written, a `config.json` a user may have
+ * edited, and the tick-boxes of a saved session ([D96](../../../SUMMARIZE.md#d96)).
+ * All three narrow rather than grant, so the worst a stale name can do is
+ * silently switch a capability *off* — which is precisely the failure
+ * [D116](../../../SUMMARIZE.md#d116) is about: something that stops happening,
+ * with nothing to trace.
+ */
+export const TOOL_ALIASES = new Map([['run_powershell', SHELL_TOOL_NAME]]);
+
+/** Resolve any name a caller may still be using to the one the tool has now. */
+export function canonicalToolName(name) {
+  return TOOL_ALIASES.get(name) ?? name;
+}
+
+/**
+ * How the shell is described to the model.
+ *
+ * Naming the dialect is the point of the field, more than choosing between
+ * two. The commonest way for this tool to fail is a model writing PowerShell
+ * at a bash machine — `Get-ChildItem` is not a typo bash can recover from, it
+ * is a command that does not exist — and a model that can *see* which shells
+ * are on the table writes for one of them. On a machine with a single shell
+ * there is nothing to pick and the field still earns its place by saying which
+ * language to write.
+ */
+function shellField(available, defaultId) {
+  const ids = available.map((s) => s.id);
+  const names = available.map((s) => `${s.id} (${s.label})`).join(', ');
+  return {
+    type: 'string',
+    enum: ids,
+    description: ids.length > 1
+      ? `Which shell to run the command in: ${names}. Defaults to ${defaultId}. `
+        + 'Write the command in that shell\'s own language — they do not share syntax.'
+      : `The shell on this machine: ${names}. Write the command in that shell's own language.`,
+  };
+}
+
+/**
+ * @param {{ list: () => Array<{id,label}>, defaultId: string|null }} shells
+ * @returns {object|null} the tool as a model sees it, or null when the machine
+ *   has no shell at all — in which case there is no tool to offer rather than
+ *   one that always fails.
+ */
+export function buildShellTool(shells) {
+  const available = shells?.list?.() ?? [];
+  if (!available.length) return null;
+  const defaultId = shells.defaultId ?? available[0].id;
+  const defaultLabel = available.find((s) => s.id === defaultId)?.label ?? defaultId;
+
+  return {
+    name: SHELL_TOOL_NAME,
+    description:
+      `Run a ${defaultLabel} command on the user's machine and return its output. `
+      + 'Use this when the task needs local system state or local files — for example '
+      + 'listing a directory, checking a version, or inspecting a config file. '
+      + 'The user reviews and approves each command before it runs, so prefer one '
+      + 'clear command over several speculative ones. Output is truncated if very large.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        command: {
+          type: 'string',
+          description: `The command to run, written for ${defaultLabel} unless another shell is named.`,
+        },
+        shell: shellField(available, defaultId),
+        purpose: {
+          type: 'string',
+          description: 'One short sentence explaining why this command is needed, shown to the user with the approval prompt.',
+        },
       },
-      purpose: {
-        type: 'string',
-        description: 'One short sentence explaining why this command is needed, shown to the user with the approval prompt.',
-      },
+      required: ['command'],
     },
-    required: ['command'],
-  },
-};
+  };
+}
 
 const MAX_RESULT_CHARS = 24_000;
 
@@ -49,6 +114,20 @@ export async function runShellTool({ ctx, input, emit, signal, origin = 'local',
     return { content: 'Error: no command supplied.', isError: true };
   }
 
+  // A shell the model invented is refused by name rather than run in whatever
+  // the default happens to be. Silently substituting means a PowerShell command
+  // handed to bash, whose errors read as a broken command rather than as a
+  // wrong shell — and the model then rewrites a command that was never wrong,
+  // which is [D53](../../../SUMMARIZE.md#d53)'s treadmill in a different coat.
+  const shell = typeof input?.shell === 'string' && input.shell.trim() ? input.shell.trim() : null;
+  if (shell && !ctx.shells?.found?.[shell]) {
+    const have = (ctx.shells?.ids ?? []).join(', ') || 'none';
+    return {
+      content: `Error: ${shell} is not available on this machine. Shells here: ${have}.`,
+      isError: true,
+    };
+  }
+
   // One directory per conversation, created on first use rather than when the
   // session is made — a conversation that never runs a command leaves nothing
   // on disk. Without a session the job falls back to the agent's own working
@@ -61,20 +140,28 @@ export async function runShellTool({ ctx, input, emit, signal, origin = 'local',
     }
   }
 
-  // Every command is written to a `.ps1` and run from there, the way Flow has
-  // always run its calls. Not decoration: the command used to be handed to
-  // PowerShell as an argv entry, and Windows caps a process command line at
-  // 32,767 characters — measured here at 32,439 characters of command with the
+  // Every command is written to a script file and run from there, the way Flow
+  // has always run its calls. Not decoration: the command used to be handed to
+  // the shell as an argv entry, and Windows caps a process command line at
+  // 32,767 characters — measured at 32,439 characters of command with the
   // encoding preamble in front, and about 1,019 with a visible console, whose
-  // launcher base64s the command twice. Past that the spawn is refused outright
-  // and the turn dies with `ENAMETOOLONG`. That was survivable while a reply
-  // could only be 4,096 tokens long; a model that may now write 128,000 of them
-  // can put a whole file in a here-string.
+  // launcher base64s the command twice. POSIX has its own `ARG_MAX` a little
+  // further out. Past either the spawn is refused outright and the turn dies
+  // with `ENAMETOOLONG`. That was survivable while a reply could only be 4,096
+  // tokens long; a model that may now write 128,000 of them can put a whole
+  // file in a here-string.
+  //
+  // The extension follows the shell, so the file is not a `.ps1` full of bash
+  // ([D160](../../../SUMMARIZE.md#d160)) — a filename is a claim about its
+  // contents, and these files exist to be read afterwards.
   //
   // The script goes in the conversation's own directory, beside the files the
   // commands act on, so a run leaves a trail that can be read afterwards. A
-  // caller with no conversation — MCP — gets the shared root instead, which is
-  // where Flow's own scripts sat before runs were given a directory each.
+  // caller with no conversation falls back to the shared root, which is where
+  // Flow's own scripts sat before runs were given a directory each. MCP does
+  // the same thing at its own call site rather than through here — it never
+  // reaches this function, which is why the ceiling this removes was still
+  // there for an MCP peer until it was closed separately.
   //
   // Named after the round it ran in and what the model said it was for, since
   // Chat has no call id to use as Flow does: `r02-get-todays-date` rather than
@@ -83,6 +170,7 @@ export async function runShellTool({ ctx, input, emit, signal, origin = 'local',
   const scriptDirectory = cwd ?? ctx.config?.flowScriptDirectory ?? null;
   const job = ctx.jobs.create({
     command,
+    shell,
     origin,
     cwd: cwd ?? undefined,
     scriptDirectory,
@@ -111,11 +199,25 @@ export async function runShellTool({ ctx, input, emit, signal, origin = 'local',
     };
   }
 
+  // A machine with no shell at all. `start` fails the job before anything is
+  // written or spawned, so this is reachable only here and is worth answering
+  // in words the model can act on — there is nothing to retry and no command
+  // that would work.
+  if (job.state === STATE.FAILED) {
+    emit({ type: 'tool_denied', jobId: job.id, command, reason: job.error });
+    return { content: `Command not run: ${job.error}.`, isError: true };
+  }
+
   if (job.state === STATE.AWAITING_APPROVAL) {
     emit({
       type: 'approval_required',
       jobId: job.id,
       command,
+      // Which shell is on the card, not only in the log. The same text means
+      // different things to each, so an approval that does not say which one
+      // is not an informed one.
+      shell: job.shellId,
+      shellLabel: job.shellLabel,
       purpose: typeof input.purpose === 'string' ? input.purpose : null,
       mode: job.mode,
     });
@@ -135,7 +237,7 @@ export async function runShellTool({ ctx, input, emit, signal, origin = 'local',
     // `decide` starts an approved job itself, so nothing to do here.
   }
 
-  emit({ type: 'tool_started', jobId: job.id, command });
+  emit({ type: 'tool_started', jobId: job.id, command, shell: job.shellId, shellLabel: job.shellLabel });
 
   const onEvent = (event) => {
     if (event.type === 'stdout' || event.type === 'stderr') {
@@ -166,12 +268,23 @@ function formatResult(ctx, job, result) {
   // 136 characters of escape sequence — 27% of the payload, spent out of a
   // window a 230M model has 32k of. The `tool_output` events the panel draws
   // are emitted above, untouched; only the tool_result text is cleaned.
+  //
+  // Bash reaches this too. Most Unix tools drop colour into a pipe on their
+  // own, but `CLICOLOR_FORCE`/`FORCE_COLOR` are set for the panel's benefit
+  // and the ones that honour them arrive here coloured.
   let output = stripAnsi(ctx.jobs.output(job)).trim();
   if (output.length > MAX_RESULT_CHARS) {
     output = `${output.slice(0, MAX_RESULT_CHARS)}\n…[output truncated]`;
   }
 
-  const lines = [`exit code: ${result.exitCode ?? 'none'}`];
+  // The shell leads the result for the same reason it leads the approval card.
+  // A model that asked for one shell and reads output from another has no way
+  // to tell from the text, and the failure it produces — rewriting a correct
+  // command — is expensive and silent.
+  const lines = [
+    `shell: ${job.shellLabel ?? job.shellId ?? 'unknown'}`,
+    `exit code: ${result.exitCode ?? 'none'}`,
+  ];
   // A job that never became a process has no exit code and no output, which on
   // its own reads as a command that ran and said nothing. The model has to be
   // told the difference or it reports an empty answer as a result.

@@ -2,7 +2,7 @@
 
 AI assistant that lives in Chrome and can reach the local machine.
 
-A local Node/Express **agent** holds the provider keys and (later) runs PowerShell; a Chrome MV3 **extension** is the UI and the page-context surface. The extension can't spawn processes, which is why the agent exists.
+A local Node/Express **agent** holds the provider keys and runs shell commands — PowerShell on Windows, bash elsewhere; a Chrome MV3 **extension** is the UI and the page-context surface. The extension can't spawn processes, which is why the agent exists.
 
 - **[INSTRUCTION.md](INSTRUCTION.md) — start here if you have never run AIDA.** Pin, pair, and get one command running in about five minutes.
 - [PLAN.md](PLAN.md) — architecture, the 15 supported cases, build order. Open questions and unbuilt work.
@@ -13,11 +13,11 @@ A local Node/Express **agent** holds the provider keys and (later) runs PowerShe
 | | |
 | --- | --- |
 | ✅ **Agent** | auth, pairing, streaming chat through a pluggable provider layer |
-| ✅ **PowerShell** | job model, four policy modes, approval gate, audit log — **off by default** |
+| ✅ **Shell** | PowerShell and bash, probed at startup; job model, four policy modes, approval gate, audit log — **off by default** |
 | ✅ **Two front-ends** | extension side panel (page context) + local web portal |
 | ✅ **MCP server** | stdio + Streamable HTTP, per-peer tool scoping, fail-closed approval |
 | ✅ **Web relay (D4)** | `chatgpt web ⇄ aida ⇄ claude web`, across two Chrome instances, with relay controls in the side panel |
-| ✅ **Flow** | a chat site emits strict `aida_call` JSON → AIDA runs PowerShell → returns `aida_result`. Proven end to end on **ChatGPT, DeepSeek and Gemini** |
+| ✅ **Flow** | a chat site emits strict `aida_call` JSON → AIDA runs the command → returns `aida_result`. Proven end to end on **ChatGPT, DeepSeek and Gemini**, on PowerShell |
 | ⏳ **Delegation, orchestration** | Phases 5–6, blocked on the `codex` / `claude` CLIs |
 
 **344 tests, all passing.** Flow protocol and per-site call forms, rendered-code
@@ -498,6 +498,50 @@ waits for it to unwind before reporting — without that wait, a quick resume
 started a *second* loop over the same run, and the turn counter climbed with
 nothing being recorded.
 
+## Which shell
+
+AIDA probes for every shell it knows at startup and reports what it found:
+
+```sh
+curl -s localhost:8787/health | jq '{shells, defaultShell}'
+# { "shells": [ { "id": "bash", "label": "Bash", "bin": "bash", "major": 3 } ],
+#   "defaultShell": "bash" }
+```
+
+The **platform decides the preference order** — PowerShell first on Windows,
+bash first elsewhere — and what is actually installed decides the answer, so a
+Windows machine with git-bash and a Mac with `pwsh` both get what they have.
+`"defaultShell": "bash"` in `config.json` pins one; naming a shell that is not
+installed falls back rather than leaving the machine with none.
+
+The model calls **`run_shell`**, whose `shell` field is an enum built from that
+list. The point is less about choosing between two than about naming the
+dialect: a model that can see it is writing for bash does not reach for
+`Get-ChildItem`. `run_powershell` is still accepted as a name, so a skill or a
+saved session written before the rename keeps working.
+
+**A shell that is not installed is refused, never substituted.** Silently
+running a PowerShell command through bash produces `command not found`, which
+reads as a broken command rather than as a wrong shell — and the model then
+rewrites something that was never wrong.
+
+Which shell ran a command is on the approval card, in the tool result, and on
+both audit lines: `rm -rf .` and `Remove-Item -Recurse .` are the same
+instruction to different machines, so the command text alone stopped being an
+answer to "what ran" the moment there were two.
+
+**A Flow run is pinned to one shell**, chosen at Start, and its setup prompt is
+written in that shell's language. The page cannot name a shell for the same
+reason it cannot name a working directory or a policy mode.
+
+**Not everything crosses.** The visible-console runner is PowerShell on Windows
+only — the mechanism is `Start-Process -WindowStyle Normal` holding a window
+open on a `Read-Host`, and the panel disables the checkbox elsewhere rather than
+offering one that does nothing. Screen capture works on both, through GDI on
+Windows and `screencapture` on macOS, and the launchers in §*Getting it running*
+are Windows-only: off Windows, `node agent/src/index.js` gives you the whole
+agent side without the browser half.
+
 ## Chat site → PowerShell Flow
 
 The side panel's **Flow** tab replaces the old provider-chat navigation, and is
@@ -818,7 +862,8 @@ skills/<id>/SKILL.md       the instructions themselves
 
 ```json
 { "name": "machine-facts", "surfaces": ["chat"],
-  "tools": ["run_powershell"], "providers": ["lfm2.5-230m"] }
+  "tools": ["run_shell"], "shells": ["powershell"],
+  "providers": ["lfm2.5-230m"] }
 ```
 
 Two gates, and both must pass. The **skill** declares the surfaces it can run on
@@ -833,6 +878,18 @@ then says what is actually enabled:
 Config can narrow and never widen: enabling a skill for a surface it does not
 declare leaves it off, the same rule as `webShellMode`. A malformed skill folder
 is skipped with a warning rather than stopping the agent.
+
+**`shells` narrows the same way**, and for a concrete reason: a table of
+PowerShell commands handed to bash is a model confidently running things that do
+not exist. Absent means "any", which is right for a skill whose commands are
+shell-neutral — `browser-control` runs `node`, and `node` is `node`. That is why
+`machine-facts` is two skills, one per shell: a skill is static prose and cannot
+ask what it landed on, and only one of them can ever load on a given machine.
+
+**A skill can also stop writing down where the repository is.** `{{AIDA_ROOT}}`
+expands to this checkout's path — one placeholder and no expression language, so
+a skill stays prose rather than becoming a template with its own syntax errors.
+An unknown token is left as it is rather than blanked.
 
 **Or a skill can ask for a capability instead of naming models.** Listing model
 ids goes stale the moment one is added; what a skill usually needs is a model
@@ -863,14 +920,13 @@ there is a refusal that beats both routes:
 
 **A skill never ships executable code.** It may only *request* tools that
 already exist, and those still pass through the same approval card and
-`shellMode` ceiling — a skill can ask for `run_powershell` and can never grant
-it. Loading JS from a skill folder would be a new unreviewed execution path.
+`shellMode` ceiling — a skill can ask for `run_shell` and can never grant it. Loading JS from a skill folder would be a new unreviewed execution path.
 
 Verified end to end on the 230M model, the only local one of the three that
 reliably calls tools:
 
 ```
-start: model=LFM2.5-230M skills=["machine-facts"] tools=["run_powershell"]
+start: model=LFM2.5-230M skills=["machine-facts"] tools=["run_shell"]
 tool_started: Get-Date          tool_finished: exit=0
 "The current date and time on this machine is Friday, August 14, 2026 …"
 ```
@@ -878,9 +934,10 @@ tool_started: Get-Date          tool_finished: exit=0
 #### `browser-control`
 
 The shipped skill that reads and changes pages, by driving the DevTools
-Protocol from PowerShell — `node cdp/cdp.mjs eval "<fragment>" "<js>"`. It
-needs no MCP client and no new tools: `run_powershell` already reaches the CDP
-client this repository ships. `cdp.mjs active` answers "which tab am I looking
+Protocol from the shell — `node cdp/cdp.mjs eval "<fragment>" "<js>"`. It
+needs no MCP client and no new tools: `run_shell` already reaches the CDP
+client this repository ships, and the command is `node` either way, so the skill
+declares no `shells` of its own. `cdp.mjs active` answers "which tab am I looking
 at", and `eval` prefers the focused or visible match when several tabs match a
 fragment.
 
@@ -997,7 +1054,9 @@ The four Flow settings, since none of them is obvious from its name:
 | `flowResultMaxChars` | size of a part, used **only** after a result has been refused whole and a file was unavailable. Not a pre-emptive split — see [D60](SUMMARIZE.md#d60) |
 
 `visiblePowerShell: true` opens every `/exec`, MCP, provider-tool, and Flow
-command in its own normal PowerShell window. Output is still captured by AIDA,
+command in its own normal PowerShell window — **Windows PowerShell only**; a
+bash job ignores it and runs hidden, which is what it would have done anyway.
+Output is still captured by AIDA,
 and after execution completes the window waits at **Press Enter to close this
 window**. The execution timeout no longer runs during that close pause.
 

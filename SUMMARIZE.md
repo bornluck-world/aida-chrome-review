@@ -165,6 +165,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D157](#d157) | A turn is written down as it happens, and says what it cost | 2026-08-21 |
 | [D158](#d158) | The harness can watch the traffic, not only the DOM | 2026-08-21 |
 | [D159](#d159) | The harness can export a session; nothing above it can | 2026-08-21 |
+| [D160](#d160) | A shell is a described thing, and bash is the second one | 2026-08-21 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -5538,6 +5539,7 @@ and no configured provider here, and a local model's cap is one AIDA sets rather
 than one a vendor imposes. Both still report `stopReason` and still get the
 note.
 
+
 ## D155
 ### A reopened turn brings back its reasoning and its commands, and a long one is drawn from its end
 
@@ -5893,3 +5895,288 @@ the jar), `--domain google.com` pulled 38 cookies across `.google.com` and its
 subdomains, and `--cookies` read them with no page attached. The formatting and
 the host rule are pinned by tests over synthetic cookies, each checked to fail
 without its fix. 589 tests passing.
+## D160
+### A shell is a described thing, and bash is the second one
+
+AIDA's privileged half was PowerShell all the way down. `resolve.js` probed
+`pwsh` and nothing else, the runner hardcoded `-NoProfile -NonInteractive
+-Command` and a `$PSStyle` preamble, `scripts.js` wrote `.ps1` with a BOM, and
+the tool was called `run_powershell`. On Windows that reads as a design. On a
+Mac it reads as a product with no shell at all: `ctx.powershell` is null,
+`toolsFor` returns nothing, `/health` says `powershell: null`, and Flow, MCP
+shell, `/exec` and desktop capture are all quietly absent with nothing saying
+why.
+
+**Chosen:** a shell becomes a *described* thing — one descriptor per shell in
+`agent/src/shell/shells.js`, the same shape the provider adapters already take.
+A third shell is an entry in that file and nothing else, which is the test of
+whether the layer is paying for itself.
+
+A descriptor answers the five questions that turned out to differ once the
+assumption was pulled out: which binaries to probe and how to ask a version;
+what must be said to the shell before the user's command so captured output is
+readable; how to invoke a command and how to invoke a saved script; what a saved
+script is called and what goes at the top of it; and how its process tree is
+killed. Nothing in it knows about policy, approval or jobs — a descriptor is a
+statement about a shell, not about what AIDA will let it do.
+
+**Measured, never inherited from the platform.** It would be shorter to say
+"win32 means PowerShell" and skip the probing, and it is wrong in both
+directions: Windows machines have git-bash and WSL, Macs have `pwsh` from
+Homebrew. The platform decides the *preference order*; what is installed decides
+the answer. Same rule the model catalogue already follows for `tools` and
+`images` — a capability is checked for, not read off a card.
+
+### One tool, and the enum is the interesting part
+
+`run_powershell` becomes **`run_shell`**, with an optional `shell` field whose
+enum is built from what resolved at startup. On this Mac that enum is `["bash"]`.
+
+The point is not choosing between two. It is **naming the dialect**: the
+commonest way for this tool to fail is a model writing PowerShell at a bash
+machine, and `Get-ChildItem` is not a typo bash recovers from — it is a command
+that does not exist. A model that can see which shells are on the table writes
+for one of them. On a single-shell machine there is nothing to pick and the
+field still earns its place by saying which language to write.
+
+**A named shell that is not installed resolves to nothing, never to another
+one.** Falling back is the friendlier-looking behaviour and the wrong one: a
+PowerShell command handed to bash fails with `command not found`, which reads as
+a broken command rather than as a wrong shell, so the model rewrites something
+that was never wrong. That is [D53](#d53)'s treadmill arriving from a different
+direction. Only an *absent* request takes the default, because absent means "you
+choose".
+
+**The old name is kept as an alias.** `run_powershell` appears in skill
+manifests, saved sessions and `config.json` files this repository does not
+control, and all three only ever *narrow*. A stale name matching nothing would
+switch a capability off silently, which is exactly the failure
+[D116](#d116) exists to stop — something that stops happening, with nothing to
+trace.
+
+**A machine with no shell offers no tool at all**, rather than one that always
+fails. A tool a model can call and never succeed with spends a round trip to
+learn what the schema could have said.
+
+### What bash actually needed, and what it did not
+
+Most of the PowerShell preamble has no counterpart, and the asymmetries are
+worth stating rather than leaving as empty strings somebody later "fixes".
+
+| | PowerShell | Bash |
+| --- | --- | --- |
+| Encoding | a preamble, or .NET encodes for a console nobody is watching | nothing — it passes the command's bytes through |
+| Colour | on by default; had to be *stopped* from being dropped | off by default; two documented `*_FORCE` variables and nothing else |
+| Profile | `-NoProfile` | `--noprofile --norc` |
+| No input | `-NonInteractive` | no flag, and none needed — the runner gives the child no stdin, so a `read` gets EOF |
+| Saved script | invoked from a `-Command` wrapper, because the preamble cannot go inside the file | run as itself |
+| Kill | `taskkill /T` | the process group |
+
+Two of those are more than trivia. **A bash script runs as the file that was
+approved**, byte for byte, which PowerShell cannot manage: `param()` and
+`#Requires` must be a file's first statement, so the preamble has to wrap the
+script from outside. And **the process group is a real bug that was fixed on the
+way past**: `killTree`'s POSIX branch signals `-pid`, which needs the child to
+lead a group of its own, and the runner was not spawning `detached`. Without it
+the negative pid has nothing to signal, the fallback kills one process, and the
+children carry on holding the pipes open so `close` never fires. Verified by
+killing a job with a `sleep 1` grandchild and confirming the marker file it
+would have written never appeared.
+
+**A shell script gets a shebang and explicitly no BOM**, which is the mirror of
+the rule that gives PowerShell one. A BOM before `#!` means the kernel never
+sees a shebang, and the file stops being runnable on its own — which is the
+whole reason [D141](#d141) keeps these files. It is also written `0755`, so the
+file the user is invited to inspect is one they can run. And `.gitattributes`
+now pins `*.sh` to LF for the same class of reason [D145](#d145) pinned
+everything else: a CRLF checkout puts `\r` on the end of the shebang and the
+kernel reports `bad interpreter: /usr/bin/env bash^M`, about a file the user did
+not write.
+
+**No visible-console runner for bash, and that is a decision.** The Windows one
+is `Start-Process -WindowStyle Normal` holding a console open on a `Read-Host`;
+the honest equivalent is driving Terminal.app, which is a different feature with
+its own failure modes rather than a flag on this one. `visibleFor()` is two
+conditions — the shell has such a runner *and* this is the platform it was
+written for — so a bash job with `visible: true` runs hidden, which is what it
+would have done anyway, and the panel disables the checkbox and says why rather
+than leaving a control wired to nothing ([D130](#d130)).
+
+### Which shell is on the approval card, and in the audit line
+
+With one shell, the command text said which interpreter ran it. With two it does
+not: `rm -rf .` and `Remove-Item -Recurse .` are the same instruction to
+different machines. So the shell is resolved at `jobs.create` rather than at
+`start` — before the approval card is drawn, because a person approving a
+command is approving it *in a shell*, and an approval that does not say which
+one is not an informed one. It rides on the card, on the tool result the model
+reads, and on **both** audit lines.
+
+Both, not just `requested`, because the two are read independently: a review
+that starts from a non-zero exit and works backwards should not have to join to
+another line to learn which interpreter produced it. The `shell_not_found` path
+also writes a `finished` line now — the old `powershell_not_found` wrote none at
+all, so a machine with no shell produced an audit log full of dangling requests.
+
+### Flow is pinned to one shell for the length of a run
+
+The setup prompt is the only place in AIDA that teaches a model to *write* a
+command rather than run one it was handed, so every example in it is a claim
+about syntax. It now renders in the run's own shell — the example, the script
+extension, the "never wait for input" line, the append idiom, and the sentence
+about what a constraint applies to.
+
+**The page cannot name the shell**, for the same reason it cannot name a cwd, a
+timeout or a policy mode ([D38](#d38)): those are the operator's settings, and a
+payload that could pick its own interpreter would be choosing which rules its
+command answers to. It is also the honest shape — a conversation was taught one
+language, and a model switching dialects mid-run against a prompt that says
+otherwise is a failure with nothing to point at. So it is a picker at Start,
+filled from what the agent reports it has, and fixed once the run begins.
+
+Refused **before the browser is touched**: verified live, `shell: "powershell"`
+on this Mac returns `shell_not_found` at 400 without a tab being bound, while the
+default gets past that check and fails on `browser_not_connected`, which is the
+correct next failure with no Chrome running.
+
+### A skill can say which shell it is written for
+
+`machine-facts` is a table of commands. A table of PowerShell commands handed to
+bash is a model confidently running things that do not exist — so a skill
+manifest may now declare `shells`, narrowing exactly as `providers` and
+`surfaces` already do, because the machine's shells are the same kind of fact.
+
+Absent means "any", which is right for `browser-control`: it runs `node`, and
+`node` is `node`. **Unknown is not a pass** — with no shell list to check
+against, a shell-specific skill stays out rather than being sent on the chance
+it fits ([D73](#d73)'s rule, and the safe direction when the cost of being wrong
+is a model running commands from the wrong language). A relay peer therefore
+gets neither: a chat site has no shell at all, and what AIDA can run is not what
+the peer can.
+
+So `machine-facts` splits into two skills rather than one with a branch, because
+a skill is static prose and cannot ask what it landed on. Only one can ever load
+on a given machine, so it costs nothing against the budget. Verified live on
+this Mac: `/chat/preview` composed `machine-facts-unix` and left the PowerShell
+one out.
+
+**And a skill stopped writing down where the repository is.** `browser-control`
+had `C:\Development\aida-chrome\cdp\cdp.mjs` in it six times — right on the
+machine it was written on and wrong on every other, including this one. That is
+not a bash problem as such; adding a second platform is simply what made it
+visible. One placeholder, `{{AIDA_ROOT}}`, and no expression language: a skill
+is prose a model reads, and the moment this grows conditionals it becomes a
+template language nobody asked for, with its own syntax errors landing inside
+somebody else's system prompt. An unknown token is left as it is rather than
+blanked, so a typo shows up in Overview as itself instead of as a hole.
+
+That created a hazard worth naming, because it is the first time a shipped
+skill's size has not been a property of the repository alone: the token expands
+to wherever the clone lives, so a deep enough path pushes a skill over the
+6,000-character budget on one machine and nowhere else — and the symptom is a
+capability quietly not being there. The skill now names the root once and
+defines a `CDP` prefix for the rest, and a test computes the worst case at a
+200-character checkout path rather than allowing a flat margin, since the cost
+is the token count times the path length.
+
+### Screens on macOS, through `screencapture`
+
+CDP can only photograph a page ([D133](#d133)), and the rest — an editor, a
+terminal, a PDF viewer, the desktop — came from Windows through GDI. There is
+now a macOS half in `capture.sh`, answering the same one-line-JSON contract, so
+`capture.js` parses both and cannot tell which one replied.
+
+**It is not a port.** `screencapture` already does what the Windows file had to
+build out of GDI, so almost none of that file has a counterpart: no bitmap, no
+overlay form, no DPI call, and no P/Invoke to avoid — which means none of
+[D135](#d135)'s antivirus problem either. What is left is choosing arguments and
+reporting honestly. Three genuine differences, stated rather than smoothed over:
+
+1. **No "whole virtual desktop" capture exists.** `screencapture` writes one
+   file per screen and has no flag for the union. With several displays,
+   `desktop` therefore captures the *main* display and says so in `scope`, which
+   is the one field the script may use to correct Node's label. Per-display
+   entries cover the rest and the panel already offers them.
+2. **No non-interactive "the window in front".** Windows takes the foreground
+   window, which D134 records as surprising — at the moment you click, the
+   window in front is the browser. macOS starts its own window picker instead,
+   so the user points at the one they mean. Better behaviour, arrived at by not
+   having the other option.
+3. **Screen Recording permission cannot be tested for.** Without it macOS hands
+   back a picture of the wallpaper with every window missing — a capture that
+   succeeds and is wrong, which is the failure this whole area is written
+   against. There is no CLI probe that survives SIP, so it is not guessed at;
+   the panel says what the symptom looks like instead. This is [D135](#d135)'s
+   position on the Defender block, reached for a different reason: report what
+   can be reported, and do not pretend about the rest.
+
+The two "this machine cannot" refusals are kept apart — `capture_unsupported`
+for an operating system with no script, `no_capture_shell` for one that has a
+script and not the shell to run it — because they send you somewhere different,
+and collapsing them is what [D12](#d12) argues against. Both are 503 rather than
+502: nothing failed, the capability is absent. `no_powershell` is unchanged on
+Windows, because the panel already maps that code to a sentence and a screenshot
+button is a poor place to discover that a string was renamed underneath it.
+
+### Tests describe a machine instead of running on one
+
+Every test about policy, approval or which tool is offered is a test about
+plumbing, and none should depend on what the developer has installed. They did:
+`toolsFor` consulted a resolved PowerShell, so the suite offered a shell tool on
+Windows and none on a Mac, and the assertions that noticed were the ones that
+had hardcoded a tool name. `fakeShells(['bash'])` describes a machine; anything
+that actually spawns still needs a real shell and still skips without one.
+
+Two pre-existing macOS failures were fixed on the way past, both the same shape:
+a Flow fixture asserted a Windows path separator against a `join` that produces
+`/` off Windows. The fixture root stays a Windows path — nothing there touches
+the filesystem, and that is the point, since a Flow run's directory is derived
+rather than parsed.
+
+**Merged with [D156](#d156) and [D157](#d157), which landed while this was being
+built and meet it in the same three files.** Every chat command now travels as a
+script file rather than as an argv entry, so the extension question stopped
+being cosmetic: the file that runs is the file that was approved, and a `.ps1`
+full of bash is a filename that lies to every editor and every person who opens
+the directory afterwards. Three things fell out of the join.
+
+*The two branches reported a pre-spawn failure differently*, and one file cannot
+hold two conventions. D156's `failBeforeStart` joined the reason and the detail
+into `error`; this one kept `error` as a bare code and put the detail beside it.
+Neither is wrong and both readers are real, so they are now separate fields:
+`error` is prose and reaches a model, which needs the detail to know that
+`ENAMETOOLONG` is not something to retry, and `errorCode` is the bare reason a
+route branches on. Joining them and matching with a regex is how a code stops
+being a code.
+
+*MCP still passed its command on the command line.* D156 removed that ceiling
+for the chat tool and `mcp/server.js` calls `jobs.create` directly, so an MCP
+peer's over-long command still died as `ENAMETOOLONG` — and the exposure is if
+anything larger there, since an external model composes the command and nothing
+in this process bounds its length. Closed at that call site, with the shared
+root and a name from `purpose`, because a peer has no conversation to put a
+script in.
+
+*And `shell-tool.test.js` was passing vacuously off Windows.* Its tests said
+`Write-Output` and gave up with a bare `return` when there was no PowerShell, so
+on a Mac they reported a tick having asserted nothing — the shape this file
+spends most of its effort removing, and it was hiding exactly the guarantee this
+decision needed checked. They are about the tool path, not about a dialect, so
+they now run against whatever shell the machine has; the one that is genuinely
+Windows-only — a command line long enough for Windows to refuse, which POSIX
+`ARG_MAX` does not — skips visibly instead.
+
+**Verified live** on this Mac, through the real HTTP surface rather than in
+tests: `/health` reporting bash where it used to report `powershell: null`;
+`/exec` running `printf` with `中文字 · café · 🚀` intact and `exit 4`
+propagated; both audit lines carrying `shell=bash`; `/skills` and
+`/chat/preview` selecting the unix skill and excluding the PowerShell one;
+`/desktop/monitors` enumerating the display through `capture.sh`; and Flow
+refusing an absent shell before binding a tab.
+
+**Not verified, and tracked rather than counted as done:** no picture has been
+taken through `capture.sh` — only `monitors`, which reads no pixels. Taking one
+means photographing the user's screen, and the panel-driven pass this belongs
+with is already open as §0.1 P4. Flow has not been driven end to end on bash
+either, for the ordinary reason: it needs a signed-in chat site.
+

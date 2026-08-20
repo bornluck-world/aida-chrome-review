@@ -76,6 +76,10 @@ export function createRelay({ bridge, config, skills = null }) {
       config,
       surface: 'relay',
       capability: {},
+      // A relay peer is a chat site with no shell at all, so a skill written for
+      // one has nothing to run it. Empty rather than the machine's list: what
+      // AIDA can run is not what the peer can.
+      shells: [],
     });
     if (chosen.length === 0) return '';
     const { text } = composeSkills(chosen);

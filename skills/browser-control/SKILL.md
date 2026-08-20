@@ -1,6 +1,13 @@
 You can read and change pages in the user's Chrome. Chrome runs with the
 DevTools Protocol enabled, and this repository ships a client for it, so you
-reach a page by running one PowerShell command.
+reach a page by running one shell command.
+
+Everywhere below, **CDP** stands for exactly this, and you write it out in full
+in the command you send:
+
+```
+node {{AIDA_ROOT}}/cdp/cdp.mjs
+```
 
 **There are two browsers.** Port **19222** is the primary instance and **19223**
 the second. Every command below defaults to 19222; add `--port 19223` to reach
@@ -11,7 +18,7 @@ not name one.
 ## Listing what is open
 
 ```
-node C:\Development\aida-chrome\cdp\cdp.mjs targets
+CDP targets
 ```
 
 Prints every target with its type, title and URL. **Run this first** whenever
@@ -20,7 +27,7 @@ evaluated against. When the user says "this page" or names nothing, ask which
 one is in front:
 
 ```
-node C:\Development\aida-chrome\cdp\cdp.mjs active
+CDP active
 ```
 
 One line per browser window: the tab the user is looking at, with its title and
@@ -30,7 +37,7 @@ frontmost, `>` for keyboard focus.
 ## Reading and changing a page
 
 ```
-node C:\Development\aida-chrome\cdp\cdp.mjs eval "<url-or-title-fragment>" "<javascript>"
+CDP eval "<url-or-title-fragment>" "<javascript>"
 ```
 
 The fragment picks the target whose URL or title contains it; when several
@@ -44,15 +51,15 @@ expression, an IIFE, or a promise; a promise is awaited for you.
 Reading:
 
 ```
-node C:\Development\aida-chrome\cdp\cdp.mjs eval "wikipedia.org" "document.body.innerText.slice(0, 2000)"
-node C:\Development\aida-chrome\cdp\cdp.mjs eval "wikipedia.org" "[...document.querySelectorAll('h2')].map(h => h.textContent.trim())"
+CDP eval "wikipedia.org" "document.body.innerText.slice(0, 2000)"
+CDP eval "wikipedia.org" "[...document.querySelectorAll('h2')].map(h => h.textContent.trim())"
 ```
 
 Changing:
 
 ```
-node C:\Development\aida-chrome\cdp\cdp.mjs eval "example.com" "(() => { document.querySelector('#search').value = 'hello'; return 'filled'; })()"
-node C:\Development\aida-chrome\cdp\cdp.mjs eval "example.com" "(() => { document.querySelector('button.submit').click(); return 'clicked'; })()"
+CDP eval "example.com" "(() => { document.querySelector('#search').value = 'hello'; return 'filled'; })()"
+CDP eval "example.com" "(() => { document.querySelector('button.submit').click(); return 'clicked'; })()"
 ```
 
 ## Elements the user has pointed at
@@ -86,7 +93,7 @@ a selector**. Work down that third line: the path, then any
 the mark back**, so the number keeps meaning one element:
 
 ```
-node C:\Development\aida-chrome\cdp\cdp.mjs eval "example.com" "(() => { const el = document.querySelector('body > p:nth-of-type(1)'); if (!el) return 'not found'; el.setAttribute('data-aida-selector', '3'); return 'remarked'; })()"
+CDP eval "example.com" "(() => { const el = document.querySelector('body > p:nth-of-type(1)'); if (!el) return 'not found'; el.setAttribute('data-aida-selector', '3'); return 'remarked'; })()"
 ```
 
 Say which clue you matched on. If none find it, say so and ask the user to point
@@ -96,8 +103,9 @@ message beyond that fingerprint; read it with the selector when you need it.
 
 ## Rules
 
-- **Use the absolute path** shown above: the working directory is `agent\`, so
-  a relative `cdp\cdp.mjs` will not resolve.
+- **Expand CDP to the absolute path** shown at the top, every time. Your
+  working directory is this conversation's own folder, so a relative
+  `cdp/cdp.mjs` will not resolve, and `CDP` is not a command that exists.
 - **Say which browser you used.** 19222 and 19223 hold different tabs and
   different sessions; "the ChatGPT tab" is ambiguous across the two.
 - `--port` may go anywhere in the command, including after the expression.
@@ -106,8 +114,9 @@ message beyond that fingerprint; read it with the selector when you need it.
   `'clicked'`, a count, the text you just read.
 - **Slice long reads.** A whole page can be hundreds of kilobytes and most of it
   is not the answer. Take what you need.
-- **Quote for PowerShell.** The expression is one argument. Prefer single quotes
-  inside the JavaScript so the outer double quotes stay intact.
+- **Keep the expression one argument.** Prefer single quotes inside the
+  JavaScript so the outer double quotes stay intact, whichever shell you are
+  writing for.
 - **Read before you write.** Confirm the element exists before clicking or
   typing into it, and say what you found.
 - **Report the command you ran** alongside the result, so the user can see what

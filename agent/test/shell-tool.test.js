@@ -5,6 +5,31 @@ import { runShellTool } from '../src/tools/shell-tool.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { STATE } from '../src/shell/jobs.js';
+import { SHELLS } from '../src/shell/shells.js';
+
+/**
+ * A command that prints one word, written for whichever shell this machine has.
+ *
+ * These tests said `Write-Output` and skipped themselves with a bare `return`
+ * when there was no PowerShell — so on a Mac they reported a tick having
+ * asserted nothing, which is the shape this repository spends most of its
+ * effort removing. They are about the *tool path* — that a command is
+ * materialized, that a refused spawn ends the job, that a script is named after
+ * its round — and none of that is a claim about PowerShell.
+ */
+const say = (shellId, word) => (shellId === 'powershell'
+  ? `Write-Output ${word}`
+  : `printf %s ${word}`);
+
+/** The machine's own shell, or a visible skip. Never a silent one. */
+function shellFor(agent, t) {
+  const id = agent.ctx.shells.defaultId;
+  if (!id) {
+    t.skip('no shell on this machine');
+    return null;
+  }
+  return { id, extension: SHELLS[id].scriptExtension };
+}
 
 /**
  * The tool path that Chat and MCP both run commands through.
@@ -20,12 +45,13 @@ import { STATE } from '../src/shell/jobs.js';
 test('an auto-mode command actually runs', async (t) => {
   const agent = await startTestAgent({ shellMode: 'auto' });
   t.after(() => agent.close());
-  if (!agent.ctx.powershell) return; // no shell on this machine; nothing to prove
+  const shell = shellFor(agent, t);
+  if (!shell) return;
 
   const events = [];
   const result = await runShellTool({
     ctx: agent.ctx,
-    input: { command: 'Write-Output tool-ok' },
+    input: { command: say(shell.id, 'tool-ok') },
     emit: (e) => events.push(e.type),
   });
 
@@ -104,33 +130,44 @@ ESC[36;1mC:ESC[0m  785GB`.replaceAll('ESC', 'XESCX');
 test('a chat command runs from a file in the conversation directory', async (t) => {
   const agent = await startTestAgent({ shellMode: 'auto' });
   t.after(() => agent.close());
-  if (!agent.ctx.powershell) return; // no shell on this machine; nothing to prove
+  const shell = shellFor(agent, t);
+  if (!shell) return;
 
   const cwd = join(agent.ctx.config.flowScriptDirectory, 'conversation-scripted');
   const result = await runShellTool({
     ctx: agent.ctx,
-    input: { command: 'Write-Output from-a-script' },
+    input: { command: say(shell.id, 'from-a-script') },
     emit: () => {},
     cwd,
   });
 
   assert.match(result.content, /from-a-script/, 'the command still runs and still answers');
-  const scripts = readdirSync(cwd).filter((name) => name.endsWith('.ps1'));
+  // The extension follows the shell, because a filename is a claim about its
+  // contents — a `.ps1` full of bash lies to every editor and every person who
+  // opens the directory afterwards.
+  const scripts = readdirSync(cwd).filter((name) => name.endsWith(shell.extension));
   assert.equal(scripts.length, 1, 'and it was materialized rather than passed on the command line');
-  assert.match(readFileSync(join(cwd, scripts[0]), 'utf8'), /Write-Output from-a-script/);
+  assert.match(readFileSync(join(cwd, scripts[0]), 'utf8'), /from-a-script/);
 });
 
 test('a command far longer than a command line still runs', async (t) => {
   const agent = await startTestAgent({ shellMode: 'auto' });
   t.after(() => agent.close());
-  if (!agent.ctx.powershell) return;
+  const shell = shellFor(agent, t);
+  if (!shell) return;
 
   // One here-string is all it takes. Survivable while a reply could only be
   // 4,096 tokens long; a model that may now write 128,000 reaches this easily.
+  // Windows caps a command line at 32,767 characters and POSIX has its own
+  // ARG_MAX - a larger number rather than an absent one - so the guarantee is
+  // the same on both: argv carries a path, never the command.
   const filler = 'a'.repeat(40_000);
+  const command = shell.id === 'powershell'
+    ? `$text = '${filler}'\nWrite-Output "len=$($text.Length)"`
+    : `text='${filler}'\nprintf 'len=%s' "\${#text}"`;
   const result = await runShellTool({
     ctx: agent.ctx,
-    input: { command: `$text = '${filler}'\nWrite-Output "len=$($text.Length)"` },
+    input: { command },
     emit: () => {},
     cwd: join(agent.ctx.config.flowScriptDirectory, 'conversation-long'),
   });
@@ -143,10 +180,14 @@ test('a spawn the platform refuses ends the job instead of throwing', async (t) 
   // The backstop, not the fix. `start` used to throw out of `decide`, which
   // returns before releasing the promise the chat turn waits on: the approval
   // request answered 500 and the turn hung forever with its buttons gone.
-  if (process.platform !== 'win32') return; // only Windows refuses this size
+  // Only Windows refuses a command line at this size - POSIX ARG_MAX is
+  // measured in hundreds of kilobytes - so this is the one test here that is
+  // genuinely about one platform. Skipped visibly rather than returned from,
+  // so it is not counted as a pass that asserted nothing.
+  if (process.platform !== 'win32') return t.skip('only Windows refuses a command line this size');
   const agent = await startTestAgent({ shellMode: 'approve' });
   t.after(() => agent.close());
-  if (!agent.ctx.powershell) return;
+  if (!agent.ctx.shells.found.powershell) return t.skip('no PowerShell on this machine');
 
   // No script directory, so the command goes on the command line — which is
   // exactly what an over-long one cannot fit on.
@@ -184,21 +225,25 @@ test('a job that never started says so instead of reporting no output', async (t
 test('the script is named after the round it ran in and what it was for', async (t) => {
   const agent = await startTestAgent({ shellMode: 'auto' });
   t.after(() => agent.close());
-  if (!agent.ctx.powershell) return;
+  const shell = shellFor(agent, t);
+  if (!shell) return;
 
   const cwd = join(agent.ctx.config.flowScriptDirectory, 'conversation-named');
   await runShellTool({
     ctx: agent.ctx,
-    input: { command: 'Write-Output named', purpose: "Get today's date from the machine." },
+    input: { command: say(shell.id, 'named'), purpose: "Get today's date from the machine." },
     emit: () => {},
     cwd,
     round: 2,
   });
 
-  const [name] = readdirSync(cwd).filter((f) => f.endsWith('.ps1'));
+  const [name] = readdirSync(cwd).filter((f) => f.endsWith(shell.extension));
   // Local clock, round, purpose, and the job id once - not a UUID written out
   // twice with a UTC timestamp in front of it.
-  assert.match(name, /^\d{8}-\d{6}-r02-get-todays-date-from-machine-[0-9a-f]{8}\.ps1$/, name);
+  const pattern = new RegExp(
+    `^\\d{8}-\\d{6}-r02-get-todays-date-from-machine-[0-9a-f]{8}\\${shell.extension}$`,
+  );
+  assert.match(name, pattern, name);
 });
 
 test('an adapter that runs its own tools still numbers its rounds', async (t) => {

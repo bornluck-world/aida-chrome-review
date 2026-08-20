@@ -1,5 +1,6 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { SHELLS } from './shells.js';
 
 const MAX_STEM_LENGTH = 96;
 
@@ -58,30 +59,63 @@ export function commandScriptName({ round = null, purpose = '' } = {}) {
 }
 
 /**
- * Choose a unique, Windows-safe path without using any page-authored text as
+ * Choose a unique, filesystem-safe path without using any page-authored text as
  * a directory. The job id prevents calls from separate Flow runs overwriting
- * one another even when ChatGPT reuses a call id.
+ * one another even when a site reuses a call id.
+ *
+ * The extension comes from the shell rather than being hardcoded `.ps1`,
+ * because it is the one part of the filename that is a claim about the
+ * contents: a bash script called `.ps1` is a file that lies to every editor,
+ * every syntax highlighter and every person who opens the directory afterwards
+ * — which is the audience these files exist for ([D141](../../../SUMMARIZE.md#d141)).
  */
-export function flowScriptPath(directory, callId, jobId, date = new Date()) {
+export function flowScriptPath(directory, callId, jobId, date = new Date(), shell = SHELLS.powershell) {
   const root = resolve(directory);
   const suffix = String(jobId).replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'job';
-  return join(root, `${timestamp(date)}-${safeStem(callId)}-${suffix}.ps1`);
+  const extension = shell?.scriptExtension ?? '.ps1';
+  return join(root, `${timestamp(date)}-${safeStem(callId)}-${suffix}${extension}`);
 }
 
 /**
- * Persist exactly the approved command. UTF-8 BOM keeps non-ASCII scripts
- * readable to both Windows PowerShell 5.1 and modern PowerShell.
+ * Persist exactly the approved command.
+ *
+ * What goes around it is the shell's business and is described on the
+ * descriptor: PowerShell gets a UTF-8 BOM so Windows PowerShell 5.1 reads
+ * non-ASCII correctly, and bash gets a shebang and explicitly **no** BOM — a
+ * BOM before `#!` means the kernel never sees a shebang and the file stops
+ * being runnable on its own, which is the reason it is kept.
+ *
+ * `wx` stays: a call id that collides with one already on disk is a bug worth
+ * failing on, not one to overwrite past.
  */
-export function materializePowerShellScript(path, command) {
+export function materializeScript(path, command, shell = SHELLS.powershell) {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `\uFEFF${command}`, { encoding: 'utf8', flag: 'wx' });
+  const contents = shell?.scriptContents ? shell.scriptContents(command) : command;
+  writeFileSync(path, contents, { encoding: 'utf8', flag: 'wx' });
+  if (shell?.scriptMode != null) {
+    try {
+      chmodSync(path, shell.scriptMode);
+    } catch {
+      // A mode is a convenience — the file is invoked by naming the shell, not
+      // by executing it — and a filesystem that will not take one (a mounted
+      // share, a Windows path) must not fail a call that is otherwise fine.
+    }
+  }
   return path;
 }
 
 /**
+ * The old name, kept because it says PowerShell and three call sites outside
+ * this module still read as if that were the only option. Nothing new should
+ * use it.
+ */
+export const materializePowerShellScript = (path, command) =>
+  materializeScript(path, command, SHELLS.powershell);
+
+/**
  * Where a call's full output is kept when it is too large to hand back in one
  * message. Same naming as the script that produced it, so the two sit together
- * and a run leaves a readable trail rather than a directory of `.ps1` files
+ * and a run leaves a readable trail rather than a directory of script files
  * whose output vanished into a chat window.
  */
 export function flowOutputPath(directory, callId, jobId, date = new Date()) {
@@ -95,7 +129,7 @@ export function flowOutputPath(directory, callId, jobId, date = new Date()) {
  *
  * Deliberately not `wx` like the script: an output file is derived from the run
  * rather than authored by the model, so a rerun overwriting its own earlier
- * output is correct, and failing the call over it would not be. No BOM \u2014 this
+ * output is correct, and failing the call over it would not be. No BOM — this
  * is read by tooling and by the model, not executed.
  */
 export function writeFlowOutput(path, output) {

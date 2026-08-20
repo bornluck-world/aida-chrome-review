@@ -4,6 +4,10 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { REPOSITORY_ROOT } from './paths.js';
 import { MODEL_CATALOG, DEFAULT_MODEL_ID } from './providers/model-store.js';
 import { API_CATALOG } from './providers/api-catalog.js';
+// Ids only, and `shells.js` imports nothing at all — the same property
+// `paths.js` was created for. A module with no dependencies of its own cannot
+// take part in the import cycle that once deadlocked this file.
+import { SHELL_IDS } from './shell/shells.js';
 
 // Re-exported: this was defined here, and plenty already imports it from here.
 export { REPOSITORY_ROOT };
@@ -67,6 +71,20 @@ const DEFAULTS = {
   // chain turns into a pile of windows to dismiss. Opt in per run from the
   // panel, or set this to true to make it the default again.
   visiblePowerShell: false,
+  /**
+   * Which shell a command gets when nobody names one.
+   *
+   * `null` means "whatever this machine prefers" — PowerShell on Windows, bash
+   * everywhere else — decided by `preferredShellOrder` against what is actually
+   * installed. Set it to `powershell` or `bash` to pin one.
+   *
+   * A **request, not an override.** Naming a shell that is not on the machine
+   * falls back to the platform order rather than leaving the agent with no
+   * shell, because the alternative is a config typo silently disabling every
+   * shell surface at once — and the symptom of that is a missing tool, which is
+   * the hardest kind of failure to trace back to its cause.
+   */
+  defaultShell: null,
   // Hold the machine awake for the length of a Flow run.
   //
   // On. A Flow run is unattended work by definition, and a machine that sleeps
@@ -208,6 +226,13 @@ function validate(config) {
   }
   if (typeof config.visiblePowerShell !== 'boolean') {
     problems.push(`visiblePowerShell must be true or false, got ${JSON.stringify(config.visiblePowerShell)}`);
+  }
+  // Refused at startup rather than at the first command. An unknown value here
+  // resolves to the platform default and would work — which is exactly why it
+  // has to be rejected: a typo that behaves correctly is one nobody finds until
+  // they wonder why the shell they pinned is not the one running.
+  if (config.defaultShell !== null && !SHELL_IDS.includes(config.defaultShell)) {
+    problems.push(`defaultShell must be null or one of ${SHELL_IDS.join(', ')}, got ${JSON.stringify(config.defaultShell)}`);
   }
   // Validated because it is a knob people reach for, and the failure is silent
   // and total: a string or a float reaches `setTimeout` as NaN, which fires on
@@ -351,6 +376,7 @@ export function loadConfig({ home = aidaHome(), configFile = configPath() } = {}
   const fromEnv = {};
   if (process.env.AIDA_PORT) fromEnv.port = Number.parseInt(process.env.AIDA_PORT, 10);
   if (process.env.AIDA_SHELL_MODE) fromEnv.shellMode = process.env.AIDA_SHELL_MODE;
+  if (process.env.AIDA_DEFAULT_SHELL) fromEnv.defaultShell = process.env.AIDA_DEFAULT_SHELL;
   if (process.env.AIDA_VISIBLE_POWERSHELL) {
     fromEnv.visiblePowerShell = /^(1|true|yes)$/i.test(process.env.AIDA_VISIBLE_POWERSHELL);
   }

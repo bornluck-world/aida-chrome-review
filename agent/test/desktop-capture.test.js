@@ -2,9 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createDesktopCapture, MODES } from '../src/desktop/capture.js';
-import { startTestAgent } from './helpers.js';
+import { startTestAgent, fakeShells, NO_SHELLS } from './helpers.js';
 
 const script = readFileSync(new URL('../src/desktop/capture.ps1', import.meta.url), 'utf8');
+const shScript = readFileSync(new URL('../src/desktop/capture.sh', import.meta.url), 'utf8');
+
+/** The shell each platform's capture script is written for. */
+const CAPTURE_SHELL = { win32: 'powershell', darwin: 'bash' }[process.platform] ?? null;
 
 test('a screen capture is a panel action and never a tool', async (t) => {
   // A desktop shot takes in whatever is visible — other windows, a password
@@ -66,16 +70,39 @@ test('the image travels as a file, not down a pipe', () => {
   assert.match(js, /\} finally \{[\s\S]*unlink\(answer\.path\)/);
 });
 
-test('a missing PowerShell is a clear answer, not a crash', async () => {
-  const capture = createDesktopCapture({ powershell: null });
-  await assert.rejects(capture.shot({ mode: 'desktop' }), (err) => {
+test('a missing shell is a clear answer, not a crash', async () => {
+  // Two distinct refusals, and they send you somewhere different: Windows keeps
+  // `no_powershell` because the panel already maps that code to a sentence.
+  const win = createDesktopCapture({ shells: NO_SHELLS, platform: 'win32' });
+  await assert.rejects(win.shot({ mode: 'desktop' }), (err) => {
     assert.equal(err.code, 'no_powershell');
+    return true;
+  });
+
+  const mac = createDesktopCapture({ shells: NO_SHELLS, platform: 'darwin' });
+  await assert.rejects(mac.shot({ mode: 'desktop' }), (err) => {
+    assert.equal(err.code, 'no_capture_shell');
+    assert.match(err.message, /bash/);
+    return true;
+  });
+});
+
+test('an operating system with no capture script says so, rather than failing', async () => {
+  // Distinct from "the shell is missing" on purpose. One is fixable by
+  // installing something; the other is a capability that was never written, and
+  // reporting them alike sends someone hunting for a shell that would not help.
+  const capture = createDesktopCapture({ shells: fakeShells(['bash']), platform: 'linux' });
+  await assert.rejects(capture.monitors(), (err) => {
+    assert.equal(err.code, 'capture_unsupported');
+    assert.match(err.message, /linux/);
+    // And it says what still works, because the browser capture is unaffected.
+    assert.match(err.message, /debug port/);
     return true;
   });
 });
 
 test('an unknown mode is refused before anything is spawned', async () => {
-  const capture = createDesktopCapture({ powershell: { bin: 'pwsh' } });
+  const capture = createDesktopCapture({ shells: fakeShells(['powershell']), platform: 'win32' });
   await assert.rejects(capture.shot({ mode: 'everything' }), (err) => {
     assert.equal(err.code, 'invalid_request');
     assert.match(err.message, /desktop, monitor, window, region/);
@@ -86,8 +113,18 @@ test('an unknown mode is refused before anything is spawned', async () => {
 
 test('one display comes back as a list, not as an object', async (t) => {
   // PowerShell collapses a one-element array into the element, which is the
-  // classic way this breaks on exactly the machines most people have.
-  const capture = createDesktopCapture({ powershell: { bin: 'pwsh' } });
+  // classic way this breaks on exactly the machines most people have. The macOS
+  // script builds its JSON by hand and cannot do that, so this also pins that
+  // the two scripts answer in the same shape.
+  //
+  // Runs the real script for whichever platform this is. `monitors` reads no
+  // pixels — it is the one mode that is safe to run in a test suite, and the
+  // one that still answers on a locked machine.
+  if (!CAPTURE_SHELL) return t.skip(`no capture script for ${process.platform}`);
+  const shells = (await import('../src/shell/resolve.js')).resolveShells();
+  if (!shells.found[CAPTURE_SHELL]) return t.skip(`no ${CAPTURE_SHELL} on this machine`);
+
+  const capture = createDesktopCapture({ shells });
   const { monitors } = await capture.monitors();
   assert.ok(Array.isArray(monitors), 'always an array');
   assert.ok(monitors.length >= 1);
@@ -189,4 +226,44 @@ test('an attachment is named by Node, which already knows the mode', () => {
   assert.match(js, /monitor: `display \$\{monitor \+ 1\}`/);
   assert.match(js, /window: answer\.title \|\| 'window'/);
   assert.ok(!script.includes("label = 'desktop'"), 'the script no longer names anything but the window');
+});
+
+
+test('the macOS script answers in the same shape as the Windows one', () => {
+  // One contract, two scripts: `capture.js` parses both and cannot tell which
+  // one answered. Every branch has to print JSON and exit 0 — a script that
+  // exits non-zero with nothing on stdout is reported as "capture failed",
+  // which loses the reason it had.
+  assert.match(shScript, /fail\(\) \{[\s\S]*"ok":false[\s\S]*exit 0/);
+  assert.match(shScript, /cancelled\(\) \{[\s\S]*"ok":true,"cancelled"[\s\S]*exit 0/);
+  assert.match(shScript, /"ok":true,"monitors":/);
+  assert.match(shScript, /"ok":true,"width":/);
+});
+
+test('the macOS script is bash 3.2, because that is what macOS ships', () => {
+  // A capture script that needs a newer bash is one that fails on the machine
+  // it was written for. These are the 4.x-only constructs that would.
+  assert.ok(!/declare -A/.test(shScript), 'no associative arrays');
+  assert.ok(!/\$\{[A-Za-z_]+,,\}|\$\{[A-Za-z_]+\^\^\}/.test(shScript), 'no case conversion');
+  assert.ok(!/\bmapfile\b|\breadarray\b/.test(shScript), 'no mapfile');
+  assert.match(shScript, /^#!\/usr\/bin\/env bash/);
+});
+
+test('a region drag is mouse selection only, and an interactive capture has an end', () => {
+  // Without `-s`, space toggles into window selection — so a drag meant to be a
+  // region comes back as somebody's whole window, captured successfully. That
+  // is the wrong picture rather than a failure, which is the worse outcome.
+  assert.match(shScript, /region\)[\s\S]*ARGS="-x -i -s"/);
+  // And nobody is coming: a crosshair left on a stranger's screen is worse than
+  // a cancelled capture. Same reasoning as the Windows overlay's own timeout.
+  assert.match(shScript, /waited" -ge "\$TIMEOUT"[\s\S]*cancelled timeout/);
+  // The shutter is silenced in every mode — a capture the panel took on
+  // somebody's behalf should not announce itself across the room.
+  assert.ok(!/ARGS="(?!-x)/.test(shScript), 'every mode passes -x');
+});
+
+test('the display index is converted once, next to the flag it belongs to', () => {
+  // `screencapture -D` is 1-based and the rest of AIDA counts from zero. An
+  // off-by-one here is a photograph of the wrong screen, taken successfully.
+  assert.match(shScript, /-D \$\(\(MONITOR \+ 1\)\)/);
 });

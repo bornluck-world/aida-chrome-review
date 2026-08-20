@@ -1,6 +1,6 @@
 When the user asks something about **this computer** — its disks, its memory,
 the OS version, the time, whether a program is installed, what is in a folder —
-you cannot know it. Call `run_powershell` and answer from what comes back.
+you cannot know it. Call `run_shell` and answer from what comes back.
 
 ## Pick the command by the question
 

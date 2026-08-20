@@ -2169,6 +2169,9 @@ async function captureDesktop(mode, button, monitor = 0) {
   if (!res.ok) {
     const why = {
       no_powershell: 'No PowerShell on this machine, so the screen cannot be captured.',
+      no_capture_shell: 'The shell AIDA captures the screen with is not installed on this machine.',
+      capture_unsupported: 'AIDA has no screen capture for this operating system. The browser can still be captured with Screenshot and Full page.',
+      no_capture_tool: 'This machine has no screencapture command, so the screen cannot be photographed.',
       // Antivirus refused to let the script run. Worth naming precisely: the
       // alternative is a PowerShell ParserError in the panel, telling you your
       // syntax is wrong about a file you did not write.
@@ -3996,6 +3999,17 @@ async function chooseSkills() {
   if (res.ok) session = { ...session, ...res.data };
 }
 
+/**
+ * What this machine's shells are called, for prose.
+ *
+ * Read from the agent rather than written down: the answer is different on
+ * every machine, and a hardcoded "PowerShell" was exactly the assumption that
+ * made the whole shell half of the panel read as broken on a Mac.
+ */
+function shellNames() {
+  return (skillCatalog?.shells ?? []).map((s) => s.label).join(' and ');
+}
+
 function renderTools() {
   const host = el('toolList');
   if (!host || !skillCatalog) return;
@@ -4022,8 +4036,11 @@ function renderTools() {
     label.textContent = name;
     const note = document.createElement('span');
     note.className = 'section-item-note';
-    note.textContent = name === 'run_powershell'
-      ? 'Runs PowerShell on this machine.'
+    // Named from what the agent reported, not from a literal. `/health` says
+    // which shells resolved, so the note is a fact about this machine rather
+    // than a guess that reads wrong on half of them.
+    note.textContent = name === 'run_shell'
+      ? `Runs ${shellNames() || 'shell'} commands on this machine.`
       : 'A tool the model may call.';
     text.append(label, note);
 
@@ -4032,7 +4049,7 @@ function renderTools() {
     block.append(row);
     // The approval ceiling is a property of the shell, so it belongs under the
     // shell tool and nowhere else.
-    if (name === 'run_powershell') block.append(approvalRow());
+    if (name === 'run_shell') block.append(approvalRow());
     host.append(block);
   }
 }
@@ -4996,7 +5013,7 @@ function stopRelayPolling() {
   relayTimer = null;
 }
 
-/* ---------- ChatGPT → PowerShell flow ---------- */
+/* ---------- chat site → local shell flow ---------- */
 
 const flowApi = async (path = '', method = 'GET', body) => {
   const res = await send(MSG.FLOW, { path, method, body });
@@ -5008,24 +5025,40 @@ const flowApi = async (path = '', method = 'GET', body) => {
   return res.data;
 };
 
+/**
+ * What the run's shell is called, in a history row.
+ *
+ * From the run, because a history is a record of what happened rather than of
+ * what is configured now, and a machine with both shells can have finished one
+ * run in each. `started` carries its own label for exactly that reason; every
+ * other row falls back to the live run, and to the neutral word when there is
+ * none — a row that says "PowerShell exited" about a bash script is a small lie
+ * that costs somebody a real minute.
+ */
+function flowShellLabel(entry) {
+  return entry?.shellLabel ?? currentFlowRun?.shellLabel ?? 'The shell';
+}
+
 function flowHistoryLabel(entry) {
+  const shell = flowShellLabel(entry);
   switch (entry.type) {
     case 'started':
-      return `Started in ${entry.mode} mode · PowerShell ${entry.visiblePowerShell ? 'visible' : 'hidden'}`;
+      return `Started in ${entry.mode} mode · ${entry.shellLabel ?? shell}${
+        entry.visiblePowerShell ? ' · visible window' : ''}`;
     case 'call': return `ChatGPT requested ${entry.callId}`;
     case 'approval_required': return 'Waiting for your approval';
     case 'job_started':
       return !entry.scriptPath
-        ? 'PowerShell started'
+        ? `${shell} started`
         : entry.scriptCreated
-          ? `PowerShell started · ${entry.scriptPath}`
-          : 'PowerShell script failed to save';
+          ? `${shell} started · ${entry.scriptPath}`
+          : `${shell} script failed to save`;
     case 'job_finished':
       // A timeout is a non-zero exit like any other on the wire, and reading it
       // as "the script failed" sends you debugging the wrong thing.
       return entry.timedOut
-        ? 'PowerShell stopped at the time limit'
-        : `PowerShell exited ${entry.exitCode ?? 'without a code'}${
+        ? `${shell} stopped at the time limit`
+        : `${shell} exited ${entry.exitCode ?? 'without a code'}${
           entry.windowOpen ? ' · window left open' : ''}`;
     // "ChatGPT" here was wrong the moment Flow gained a second site.
     case 'result_sent':
@@ -5034,7 +5067,7 @@ function flowHistoryLabel(entry) {
         : entry.parts
           ? `Result returned as part 1 of ${entry.parts} (${entry.status})`
           : `Result returned to the conversation (${entry.status})`;
-    case 'assistant_message': return 'The model replied without a PowerShell call';
+    case 'assistant_message': return 'The model replied without a command call';
     // Both rungs of the long-result ladder. Worth a row each: they are the only
     // signal that a result took the slow path, and why.
     case 'send_rejected':
@@ -5050,7 +5083,7 @@ function flowHistoryLabel(entry) {
     case 'call_rejected': return `Call rejected: ${entry.reason}`;
     case 'mode_changed': return `Execution mode ${entry.from} → ${entry.to}`;
     case 'window_changed':
-      return `PowerShell window ${entry.to ? 'visible' : 'hidden'} from the next call`;
+      return `${shell} window ${entry.to ? 'visible' : 'hidden'} from the next call`;
     // The browser stopped answering and the run is sitting it out rather than
     // parking. Worth a row: the run looks idle for up to a minute either way,
     // and these two say which kind of idle it is.
@@ -5346,6 +5379,7 @@ function renderFlow(run) {
   // from the next call. Resume is what commits it.
   el('flowMode').disabled = live && !paused;
   el('flowVisiblePowerShell').disabled = live && !paused;
+  syncVisibleWindow();
   // Unlike the others this is not editable on resume: the hold is taken when
   // the run starts and renewed from the loop, so there is no point in the run
   // where changing it would mean anything useful.
@@ -5354,6 +5388,10 @@ function renderFlow(run) {
   // rebinding to a different conversation.
   el('flowSite').disabled = live;
   if (live && run.site) el('flowSite').value = run.site;
+  // The shell is the run's binding too: fixed by the setup prompt that taught
+  // its syntax, so it cannot change without starting again.
+  renderFlowShells();
+  renderFlowShellArrow(run);
   // Same rule as the site: the browser is the run's binding, not a preference.
   el('flowInstance').disabled = live;
   if (live && run.instance) el('flowInstance').value = run.instance === localInstance ? '' : run.instance;
@@ -5454,10 +5492,10 @@ function renderFlow(run) {
       ? `Paused: ${run.error?.message ?? 'the bound conversation is not open.'} Resume steers the bound tab back to it — reopen the conversation yourself only if that tab was closed.`
       : 'Paused. No call or buffered result will be sent until Resume.';
   } else if (run?.state === 'pausing') {
-    note.textContent = 'Pausing after the current PowerShell process exits.';
+    note.textContent = `Pausing after the current ${currentFlowRun?.shellLabel ?? 'shell'} process exits.`;
   } else if (run?.state === 'running' && run.awaitingWindowClose) {
     note.textContent =
-      'PowerShell finished; its window is waiting for you to close it. Flow has already moved on.';
+      `${currentFlowRun?.shellLabel ?? 'The shell'} finished; its window is waiting for you to close it. Flow has already moved on.`;
   } else if (run) {
     note.textContent = 'Monitoring the bound ChatGPT conversation for aida_call blocks.';
   } else {
@@ -5518,9 +5556,19 @@ function renderFlow(run) {
   if (grew) history.scrollTop = history.scrollHeight;
 }
 
+/**
+ * The shells the agent reports, and which one it would pick unasked.
+ *
+ * Held rather than re-derived because two controls read it — the picker and the
+ * header's arrow — and they must not disagree about what this machine has.
+ */
+let flowShells = { list: [], defaultId: null };
+
 async function refreshFlow() {
   try {
-    const { runs = [] } = await flowApi('');
+    const { runs = [], shells = [], defaultShell = null } = await flowApi('');
+    flowShells = { list: shells, defaultId: defaultShell };
+    renderFlowShells();
     const active = runs.find((run) => !run.endedAt) ?? null;
     renderFlow(active ?? runs[runs.length - 1] ?? null);
   } catch (err) {
@@ -5533,6 +5581,81 @@ async function refreshFlow() {
       key: `flow-status:${err.message}`,
     });
   }
+}
+
+/**
+ * The shell picker, built from what the machine actually has.
+ *
+ * An empty list is not an empty dropdown: a select with no options is a control
+ * that looks broken, and "there is no shell here" is a fact worth reading.
+ * Start is disabled alongside it, because a run with no shell cannot begin and
+ * finding that out after the setup prompt has been typed into a conversation is
+ * the expensive way to learn it.
+ */
+function renderFlowShells() {
+  const select = el('flowShell');
+  if (!select) return;
+  const live = currentFlowRun && !currentFlowRun.endedAt;
+  // Never rebuilt under a live run: the shell is fixed once the setup prompt has
+  // taught its syntax, and a control that appears to offer a change it cannot
+  // make is worse than one that is plainly disabled.
+  select.disabled = live || flowShells.list.length === 0;
+  if (live) {
+    select.replaceChildren(new Option(currentFlowRun.shellLabel ?? currentFlowRun.shell ?? 'shell',
+      currentFlowRun.shell ?? ''));
+    select.value = currentFlowRun.shell ?? '';
+    return;
+  }
+
+  const chosen = select.value;
+  select.replaceChildren();
+  if (!flowShells.list.length) {
+    select.append(new Option('No shell on this machine', ''));
+    return;
+  }
+  for (const shell of flowShells.list) select.append(new Option(shell.label, shell.id));
+  select.value = flowShells.list.some((s) => s.id === chosen) ? chosen : (flowShells.defaultId ?? '');
+  syncVisibleWindow();
+}
+
+/**
+ * The visible-console checkbox belongs to PowerShell on Windows and to nothing
+ * else.
+ *
+ * A visible run is `Start-Process -WindowStyle Normal` holding a console open on
+ * a `Read-Host`; there is no bash equivalent short of driving Terminal.app,
+ * which is a different feature. So under bash the box is disabled and says why,
+ * rather than sitting there tickable and doing nothing — a control wired to
+ * nothing claims a capability and stays silent when it is not there
+ * ([D130](../../SUMMARIZE.md#d130)).
+ */
+function syncVisibleWindow() {
+  const box = el('flowVisiblePowerShell');
+  if (!box) return;
+  const live = currentFlowRun && !currentFlowRun.endedAt;
+  const id = live ? currentFlowRun.shell : el('flowShell')?.value;
+  const supported = !id || id === 'powershell';
+  if (!supported) box.checked = false;
+  box.disabled = live || !supported;
+  // Set directly rather than through `setTooltip`, which exists for the
+  // "only while the text is clipped" case and removes the label otherwise. This
+  // one is always wanted; the markup carries `data-balloon-pos` already.
+  const label = box.closest('.flow-window-toggle') ?? box;
+  label.setAttribute(
+    'aria-label',
+    supported
+      ? 'Visible: the window stays open after the script finishes, and Flow moves on without waiting'
+      : 'Only PowerShell on Windows has a visible console runner.',
+  );
+}
+
+/** The header's `→ Bash`, named from the run or from the machine's default. */
+function renderFlowShellArrow(run) {
+  const arrow = el('flowShellArrow');
+  if (!arrow) return;
+  const live = run && !run.endedAt ? run.shellLabel : null;
+  const picked = flowShells.list.find((s) => s.id === el('flowShell')?.value);
+  arrow.textContent = `→ ${live ?? picked?.label ?? 'shell'}`;
 }
 
 /**
@@ -5614,7 +5737,15 @@ function updateFlowAutoWarning() {
  */
 function updateFlowPolicySummary() {
   const mode = el('flowMode').value;
-  const bits = [mode, el('flowVisiblePowerShell').checked ? 'visible' : 'hidden'];
+  const bits = [mode];
+  const shell = flowShells.list.find((entry) => entry.id === el('flowShell')?.value);
+  if (shell) bits.push(shell.label);
+  // The window checkbox only means something for a shell that has a visible
+  // runner. Reporting "hidden" for bash would describe a setting that is not
+  // there — [D130](../../SUMMARIZE.md#d130)'s dead control, in a summary line.
+  if (!shell || shell.id === 'powershell') {
+    bits.push(el('flowVisiblePowerShell').checked ? 'visible' : 'hidden');
+  }
   if (el('flowKeepAwake').checked) bits.push('awake');
   // Only worth a word when it is off, because on is the default and the digest
   // is for what differs from it. Off is the one that costs a long chain.
@@ -5642,6 +5773,13 @@ el('flowMode')?.addEventListener('change', updateFlowAutoWarning);
 // The two checkboxes ride in the same digest, so the summary has to follow them
 // as well — otherwise folding the card away shows a stale answer.
 el('flowVisiblePowerShell')?.addEventListener('change', updateFlowPolicySummary);
+// The header says which shell the run will be in before it is one, so choosing
+// a different one is visible without opening the fold that was just used.
+el('flowShell')?.addEventListener('change', () => {
+  renderFlowShellArrow(currentFlowRun);
+  syncVisibleWindow();
+  updateFlowPolicySummary();
+});
 el('flowKeepAwake')?.addEventListener('change', updateFlowPolicySummary);
 el('flowResultAsFile')?.addEventListener('change', updateFlowPolicySummary);
 
@@ -5691,6 +5829,10 @@ el('flowStart')?.addEventListener('click', async () => {
       site: el('flowSite').value,
       mode: el('flowMode').value,
       instance: flowInstance(),
+      // Empty means "the machine's default", which is what a picker with
+      // nothing in it also means. Sent as null rather than as an empty string
+      // so the agent reads it as absent rather than as a shell called "".
+      shell: el('flowShell')?.value || null,
       visiblePowerShell: el('flowVisiblePowerShell').checked,
       keepAwake: el('flowKeepAwake').checked,
       resultAsFile: el('flowResultAsFile').checked,

@@ -1,0 +1,8 @@
+{
+  "name": "machine-facts-unix",
+  "description": "Answer questions about this macOS or Linux machine by running one short shell command instead of guessing.",
+  "surfaces": ["chat"],
+  "tools": ["run_shell"],
+  "shells": ["bash"],
+  "providers": ["lfm2.5-230m"]
+}

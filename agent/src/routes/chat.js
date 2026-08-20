@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { openStream } from '../sse.js';
 import { errorEvent } from '../providers/base.js';
-import { shellToolDefinition, runShellTool } from '../tools/shell-tool.js';
+import { buildShellTool, canonicalToolName, runShellTool, SHELL_TOOL_NAME } from '../tools/shell-tool.js';
 import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard.js';
 import { contentProblem, contentChars, flatten, hasImage } from '../providers/content.js';
 import { skillsFor, composeSkills } from '../skills/index.js';
@@ -127,20 +127,31 @@ function shellOrigin(provider) {
 }
 
 function toolsFor(ctx, provider, requested = null, selected = null) {
-  const enabled = ctx.config.shellMode !== 'off' && ctx.powershell && provider.supportsTools;
+  // Built per call rather than held as a constant: the enum of shells is
+  // measured from the machine, so the definition is a fact about *this* agent
+  // and not a literal. `null` when nothing is installed, which is the honest
+  // answer — a tool that can only ever fail is worse than an absent one.
+  const shellTool = buildShellTool(ctx.shells);
+  const enabled = ctx.config.shellMode !== 'off' && shellTool && provider.supportsTools;
   if (!enabled) return [];
-  let available = [shellToolDefinition];
-  if (requested) available = available.filter((tool) => requested.includes(tool.name));
+  let available = [shellTool];
+  // Names from a skill manifest or a saved session may predate the rename, and
+  // both of these lists only ever *narrow*. A stale `run_powershell` matching
+  // nothing would switch a capability off silently, which is the one failure
+  // shape [D116](../../../SUMMARIZE.md#d116) exists to stop.
+  const asked = requested?.map(canonicalToolName);
+  const ticked = Array.isArray(selected) ? selected.map(canonicalToolName) : null;
+  if (asked) available = available.filter((tool) => asked.includes(tool.name));
   // A session's tick-boxes, and the same rule as everywhere else: narrowing
   // only. `null` is "no opinion"; an empty array is "none", which is what
   // unticking every box means and must not be read as unset.
-  if (Array.isArray(selected)) available = available.filter((tool) => selected.includes(tool.name));
+  if (ticked) available = available.filter((tool) => ticked.includes(tool.name));
   return available;
 }
 
 /** Every tool the panel could offer to tick, before any narrowing. */
 export function allToolNames() {
-  return [shellToolDefinition.name];
+  return [SHELL_TOOL_NAME];
 }
 
 /**
@@ -197,6 +208,9 @@ function composeSystem(ctx, provider, requestSystem, session = null) {
     config: ctx.config,
     surface: 'chat',
     provider: provider.name,
+    // What this machine can run, so a skill whose commands are one shell's
+    // language is left out on a machine that speaks the other.
+    shells: ctx.shells.ids,
     // The session's own tick-boxes, when it has an opinion. Narrowing only.
     selected: session?.skills ?? null,
     // What this provider can actually do, so a skill can ask for a capability
@@ -474,7 +488,7 @@ export function chatRoutes(ctx) {
           // inside each function handler. Either way execution lands in the
           // same `runShellTool`, with the same approval card and ceiling.
           executeTool: async ({ name, input }) => {
-            if (name !== shellToolDefinition.name) {
+            if (canonicalToolName(name) !== SHELL_TOOL_NAME) {
               return { content: `Unknown tool: ${name}`, isError: true };
             }
             return runShellTool({
@@ -537,7 +551,7 @@ export function chatRoutes(ctx) {
         for (const call of toolCalls) {
           if (stream.closed) break;
           const result =
-            call.name === shellToolDefinition.name
+            canonicalToolName(call.name) === SHELL_TOOL_NAME
               ? await runShellTool({
                 ctx,
                 input: call.input,

@@ -177,7 +177,7 @@ const wireIn = (result) => ({
   ...(result?.tabId != null ? { tabId: result.tabId } : {}),
 });
 
-export function createFlow({ transport, jobs, config, skills = null }) {
+export function createFlow({ transport, jobs, config, skills = null, shells = null }) {
   /**
    * Skill text for the Flow surface, appended to the setup prompt.
    *
@@ -190,13 +190,17 @@ export function createFlow({ transport, jobs, config, skills = null }) {
    * chatgpt.com or gemini.google.com. That is exactly why `surfaces` has no
    * default and why a skill has to name `flow` to appear here.
    */
-  function flowSkillText(site) {
+  function flowSkillText(site, shell = null) {
     if (!skills?.skills?.size) return '';
     const chosen = skillsFor({
       skills: skills.skills,
       config,
       surface: 'flow',
       provider: site,
+      // The run's own shell, not the machine's list: a Flow run is pinned to
+      // one, and a skill for the other one would be teaching commands this run
+      // cannot execute.
+      shells: shell ? [shell] : [],
       // A web model's window and tool support are the site's business, not
       // something the agent can measure, so capability gates never match here.
       capability: {},
@@ -221,6 +225,8 @@ ${text}` : '';
       id: run.id,
       site: run.site,
       siteLabel: run.siteLabel,
+      shell: run.shell,
+      shellLabel: run.shellLabel,
       state: run.state,
       stateSince: run.stateSince,
       mode: run.mode,
@@ -466,11 +472,29 @@ ${text}` : '';
     site = 'chatgpt',
     mode = 'approve',
     instance = null,
+    shell = null,
     visiblePowerShell = config.visiblePowerShell ?? false,
     keepAwake = config.flowKeepAwake ?? false,
     resultAsFile = config.flowResultAsFile ?? true,
   } = {}) {
     assertMode(mode);
+    // Fixed for the run, not chosen per call. The page cannot name a shell for
+    // the same reason it cannot name a cwd, a timeout or a policy mode
+    // ([D38](../../../SUMMARIZE.md#d38)): those are the operator's settings, and
+    // a payload that could pick its own interpreter would be choosing which
+    // rules its command answers to. It is also the honest shape — the setup
+    // prompt teaches one shell's syntax for the whole conversation, and a model
+    // switching dialects mid-run against a prompt that says otherwise is a
+    // failure with nothing to point at.
+    const resolvedShell = shells?.get?.(shell) ?? null;
+    if (!resolvedShell) {
+      throw Object.assign(
+        new Error(shell
+          ? `${shell} is not installed on this machine`
+          : 'no supported shell is installed on this machine'),
+        { code: 'shell_not_found', shells: shells?.ids ?? [] },
+      );
+    }
     if (typeof visiblePowerShell !== 'boolean') {
       throw Object.assign(new Error('visiblePowerShell must be true or false'), {
         code: 'invalid_visible_powershell',
@@ -530,6 +554,9 @@ ${text}` : '';
        */
       stateSince: Date.now(),
       mode,
+      /** Which shell every call in this run is written for, and executed by. */
+      shell: resolvedShell.id,
+      shellLabel: resolvedShell.label,
       visiblePowerShell,
       /** Whether this run asks the browser to keep the machine awake. */
       keepAwake,
@@ -627,7 +654,8 @@ ${text}` : '';
           scriptDirectory: run.scriptDirectory,
           commandTimeoutMs: config.commandTimeoutMs,
           siteLabel: run.siteLabel,
-        }) + flowSkillText(run.site),
+          shell: resolvedShell,
+        }) + flowSkillText(run.site, resolvedShell.id),
         null,
       );
     } catch (err) {
@@ -640,6 +668,8 @@ ${text}` : '';
     record(run, {
       type: 'started',
       mode,
+      shell: run.shell,
+      shellLabel: run.shellLabel,
       visiblePowerShell,
       keepAwake,
       resultAsFile: run.resultAsFile && run.canAttach,
@@ -824,7 +854,7 @@ ${text}` : '';
     // it is cheap, because it is only reached by messages that were too big
     // anyway.
     try {
-      await submitToConversation(run, aidaResultPrompt(wire, { siteLabel: run.siteLabel }));
+      await submitToConversation(run, aidaResultPrompt(wire, { siteLabel: run.siteLabel, shellLabel: run.shellLabel }));
       return settleDelivered(run, result, {});
     } catch (err) {
       if (CONVERSATION_ERRORS.has(err?.code)) {
@@ -843,7 +873,7 @@ ${text}` : '';
     // bind rather than from a list kept here.
     if (run.resultAsFile && run.canAttach && wire.status !== 'rejected' && wire.output) {
       try {
-        await submitToConversation(run, aidaResultPrompt(asFileResult(wire), { siteLabel: run.siteLabel }), {
+        await submitToConversation(run, aidaResultPrompt(asFileResult(wire), { siteLabel: run.siteLabel, shellLabel: run.shellLabel }), {
           attachment: {
             name: attachmentName(result.callId),
             text: wire.output,
@@ -876,7 +906,7 @@ ${text}` : '';
     // last part, at the next command, or at stop().
     if (parts.length > 1) run.pendingParts = { callId: result.callId, parts, sent: 0 };
     try {
-      await submitToConversation(run, aidaResultPrompt(parts[0], { siteLabel: run.siteLabel }));
+      await submitToConversation(run, aidaResultPrompt(parts[0], { siteLabel: run.siteLabel, shellLabel: run.shellLabel }));
     } catch (err) {
       if (CONVERSATION_ERRORS.has(err?.code)) {
         pauseForConversation(run, err);
@@ -961,7 +991,7 @@ ${text}` : '';
       ...(result.scriptPath ? { scriptPath: result.scriptPath } : {}),
     };
     try {
-      await submitToConversation(run, aidaResultPrompt(notice, { siteLabel: run.siteLabel }));
+      await submitToConversation(run, aidaResultPrompt(notice, { siteLabel: run.siteLabel, shellLabel: run.shellLabel }));
     } catch (noticeErr) {
       if (CONVERSATION_ERRORS.has(noticeErr?.code)) {
         pauseForConversation(run, noticeErr);
@@ -1018,7 +1048,7 @@ ${text}` : '';
     const part = pending.parts[request.part - 1];
     transition(run, FLOW_STATE.SENDING_RESULT);
     try {
-      await submitToConversation(run, aidaResultPrompt(part, { siteLabel: run.siteLabel }));
+      await submitToConversation(run, aidaResultPrompt(part, { siteLabel: run.siteLabel, shellLabel: run.shellLabel }));
     } catch (err) {
       if (CONVERSATION_ERRORS.has(err?.code)) {
         pauseForConversation(run, err);
@@ -1203,6 +1233,9 @@ ${text}` : '';
       command: call.command,
       origin: 'web',
       mode: run.mode,
+      // The run's shell, never the call's. Pinned at start with the prompt that
+      // taught its syntax.
+      shell: run.shell,
       visiblePowerShell: run.visiblePowerShell,
       scriptDirectory: run.scriptDirectory,
       scriptName: call.id,

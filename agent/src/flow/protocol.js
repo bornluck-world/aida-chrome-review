@@ -289,7 +289,7 @@ export function parseAidaCall(text) {
  * non-final part states the instruction plainly and gives the exact request that
  * fetches the next one.
  */
-export function aidaResultPrompt(result, { siteLabel = 'ChatGPT' } = {}) {
+export function aidaResultPrompt(result, { siteLabel = 'ChatGPT', shellLabel = 'PowerShell' } = {}) {
   const parts = Number.isInteger(result?.parts) ? result.parts : 1;
   const part = Number.isInteger(result?.part) ? result.part : 1;
   const final = part >= parts;
@@ -340,8 +340,8 @@ export function aidaResultPrompt(result, { siteLabel = 'ChatGPT' } = {}) {
     : attached
       ? `AIDA_RESULT — the complete output was too long for a message, so it is ATTACHED to this one as ${attached}.`
       : parts > 1
-        ? `AIDA_RESULT — part ${part} of ${parts} of the result of your requested local PowerShell call.`
-        : 'AIDA_RESULT — treat this as the result of your requested local PowerShell call.';
+        ? `AIDA_RESULT — part ${part} of ${parts} of the result of your requested local ${shellLabel} call.`
+        : `AIDA_RESULT — treat this as the result of your requested local ${shellLabel} call.`;
 
   const tail = rejected
     ? [
@@ -353,7 +353,7 @@ export function aidaResultPrompt(result, { siteLabel = 'ChatGPT' } = {}) {
       `Read the attached file ${attached} for the complete output — all ${result.outputChars} characters of it${
         Number.isInteger(result.outputLines) ? `, ${result.outputLines} lines` : ''}.`,
       'The "output" field above is only the first and last few lines, so that you can see what arrived without opening the file. Nothing was lost and nothing was truncated.',
-      'Continue the task using the attachment. Emit another aida_call only if another PowerShell command is required.',
+      `Continue the task using the attachment. Emit another aida_call only if another ${shellLabel} command is required.`,
     ]
     : parts > 1 && !final
     ? [
@@ -377,7 +377,7 @@ export function aidaResultPrompt(result, { siteLabel = 'ChatGPT' } = {}) {
     ]
     : parts > 1
       ? ['That was the final part. You now have the complete output — continue the task.']
-      : ['Continue the task using this result. Emit another aida_call only if another PowerShell command is required.'];
+      : [`Continue the task using this result. Emit another aida_call only if another ${shellLabel} command is required.`];
 
   // The notice goes before the tail: "continue the task" is the wrong first
   // instruction to read when the command did not run to completion.
@@ -481,9 +481,58 @@ const FENCED_FORM = {
   how: null,
 };
 
-export function flowSetupPrompt({ scriptDirectory, commandTimeoutMs = 300_000, siteLabel = 'ChatGPT' } = {}) {
+/**
+ * What a shell is called in the prompt, and the handful of things the prompt has
+ * to say in its own language.
+ *
+ * The setup prompt is the only place in AIDA that teaches a model to *write* a
+ * command rather than merely running one it was given, so every example in it
+ * is a claim about syntax. Left as PowerShell on a bash machine the model
+ * writes `Write-Output`, the command fails with `command not found`, and it
+ * spends the run debugging a language nothing here can run — the same treadmill
+ * [D53](../../../SUMMARIZE.md#d53) records for the timeout, arriving from a
+ * different direction.
+ *
+ * Kept to the lines that genuinely differ. Everything about the protocol — the
+ * marker, the JSON, one call per step, the plan list — is the same either way
+ * and is written once below.
+ */
+const SHELL_PROMPT = {
+  powershell: {
+    label: 'PowerShell',
+    example: 'Write-Output hello',
+    // `-NonInteractive` makes a prompt fail fast rather than hang. Named
+    // because a model that assumes a terminal writes `Read-Host` and the step
+    // then waits forever against a run that has no way to answer it.
+    noInput: 'The script runs -NonInteractive: never use Read-Host, pause, or anything that waits for input.',
+    streams: 'Write output to the standard streams (Write-Output, Write-Error). That output is what is returned to you.',
+    append: 'Add-Content',
+  },
+  bash: {
+    label: 'Bash',
+    example: 'echo hello',
+    // No flag to name here — the runner gives the child no stdin at all, so a
+    // `read` gets EOF rather than hanging. Said as the consequence rather than
+    // as the mechanism, because the consequence is what changes what to write.
+    noInput: 'The script runs with no stdin: never use read, or anything that waits for input — it will see end-of-file immediately.',
+    streams: 'Write output to the standard streams (echo, printf; errors to >&2). That output is what is returned to you.',
+    append: '>>',
+  },
+};
+
+export function flowSetupPrompt({
+  scriptDirectory,
+  commandTimeoutMs = 300_000,
+  siteLabel = 'ChatGPT',
+  shell = null,
+} = {}) {
   const where = scriptDirectory || './aida-temp-script';
   const limit = Math.round((commandTimeoutMs || 300_000) / 1000);
+  // Defaults to PowerShell so a caller written before there were two shells
+  // produces the prompt it always produced.
+  const id = shell?.id ?? 'powershell';
+  const lang = SHELL_PROMPT[id] ?? SHELL_PROMPT.powershell;
+  const extension = shell?.scriptExtension ?? '.ps1';
   // The shape this site is asked for, and why. Naming the actual reason costs
   // one clause and is the difference between an instruction a model follows and
   // one it decides it knows better than.
@@ -492,23 +541,27 @@ export function flowSetupPrompt({ scriptDirectory, commandTimeoutMs = 300_000, s
   return [
     `AIDA Flow is attached to this ${siteLabel} conversation.`,
     form.how
-      ? `When local PowerShell is required, respond with exactly this shape — ${form.how}`
-      : 'When local PowerShell is required, respond with exactly one fenced block in this form:',
+      ? `When a local ${lang.label} command is required, respond with exactly this shape — ${form.how}`
+      : `When a local ${lang.label} command is required, respond with exactly one fenced block in this form:`,
     ...open,
-    '{"id":"unique-call-id","command":"Write-Output hello","purpose":"Why this command is needed","toDoList":[{"task":"What this step does","isDone":false}]}',
+    `{"id":"unique-call-id","command":"${lang.example}","purpose":"Why this command is needed","toDoList":[{"task":"What this step does","isDone":false}]}`,
     ...close,
     'Use a new id for every call. The payload must be strict JSON and may contain only id, command, purpose, and toDoList.',
     'Send the block as a message containing nothing else. A block that is not at the start of your message is not run — put any explanation in a separate message before it.',
     'Do not claim the command ran. Wait for the AIDA_RESULT message, then continue the task.',
-    'If PowerShell is not needed, answer normally and do not emit an aida_call block.',
+    `If a ${lang.label} command is not needed, answer normally and do not emit an aida_call block.`,
     '',
-    `Each approved command is saved as its own .ps1 file under ${where} and executed with`,
-    `PowerShell as a script file, using ${where} as the working directory. So:`,
+    // The shell is stated as a fact about the machine rather than as an option,
+    // because it is not one: the run is pinned to it and a command in the other
+    // language cannot be executed by asking.
+    `Every command in this conversation is ${lang.label}, and only ${lang.label}. This machine runs it; write for it and for nothing else.`,
+    `Each approved command is saved as its own ${extension} file under ${where} and executed with`,
+    `${lang.label} as a script file, using ${where} as the working directory. So:`,
     '- Multi-line scripts are fine, and are better than chaining with ";". Write each line break as \\n inside the JSON string: a real line break inside a JSON string is invalid JSON and the whole call is rejected. Backslashes and double quotes must be escaped too.',
-    '- The script runs -NonInteractive: never use Read-Host, pause, or anything that waits for input.',
+    `- ${lang.noInput}`,
     `- ${where} is your workspace. Anything the script creates with a relative path -- output files, downloads, a scratch folder -- is written there. Keep work there unless the user names another location, and use an absolute path when they do.`,
-    '- Write output to the standard streams (Write-Output, Write-Error). That output is what is returned to you.',
-    '- Each call gets a fresh .ps1 named after its call id. Files you create do persist between calls; the script files themselves are not something to depend on.',
+    `- ${lang.streams}`,
+    `- Each call gets a fresh ${extension} named after its call id. Files you create do persist between calls; the script files themselves are not something to depend on.`,
     '',
     'If the task is long-running or has several distinct stages, split it into steps:',
     '- Emit one aida_call per step or sub-step, and wait for its result before deciding the next one.',
@@ -519,14 +572,14 @@ export function flowSetupPrompt({ scriptDirectory, commandTimeoutMs = 300_000, s
     '- toDoList is optional and nothing is refused for lacking it, but on multi-step work it is the only place the plan is readable outside this conversation.',
     '',
     'A constraint from the user describes the artifact they asked for, not the script that builds it.',
-    '- "100 buttons, no for loop" is a rule about the HTML: the page must contain 100 literal buttons and no loop. The PowerShell that writes that page may loop, and should.',
+    `- "100 buttons, no for loop" is a rule about the HTML: the page must contain 100 literal buttons and no loop. The ${lang.label} that writes that page may loop, and should.`,
     '- Apply a constraint to the command itself only when the user is talking about the command -- "do not use Invoke-Expression", "keep the script short".',
     '- When the reading is genuinely ambiguous, say which one you used in your prose before the call.',
     '',
     'There is no length limit on a command. A long plan or document may be written in one call:',
     '- Content with any pattern -- repeated elements, sequences, generated markup -- is still best produced by a loop. That stays a short command however large the file gets.',
     '- Irreducible content such as prose or a long plan goes in one call whenever it fits in one reply. Do not split what fits.',
-    '- Split only when the content will not fit in a single reply of yours: the first call creates the file, each later call appends with Add-Content. Report the final length when it is complete.',
+    `- Split only when the content will not fit in a single reply of yours: the first call creates the file, each later call appends with ${lang.append}. Report the final length when it is complete.`,
     '- The limit that binds is your own reply length, not anything AIDA imposes. A reply cut off mid-JSON arrives as invalid_call_json -- if you see that on a large call, split it rather than reformatting it.',
     '',
     'Output too large for one message comes back to you in parts, which you pull one at a time:',
@@ -537,6 +590,6 @@ export function flowSetupPrompt({ scriptDirectory, commandTimeoutMs = 300_000, s
     ...close,
     '- A part request must not carry a command. If you also need to run something, emit that as its own separate call.',
     '- Do not answer from a partial result. Keep requesting until the part you receive is the last one, unless you already have what the task needs -- stopping early is allowed and nothing more is sent.',
-    '- Every part also carries outputPath, the file holding the complete output. Reading that file with PowerShell is often faster than pulling every part, and it stays on disk either way.',
+    `- Every part also carries outputPath, the file holding the complete output. Reading that file with ${lang.label} is often faster than pulling every part, and it stays on disk either way.`,
   ].join('\n');
 }

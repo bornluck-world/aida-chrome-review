@@ -70,6 +70,9 @@ function readSkill(dir, id) {
   if (manifest.providers !== undefined && !Array.isArray(manifest.providers)) {
     throw new Error('providers must be an array of provider names');
   }
+  if (manifest.shells !== undefined && !Array.isArray(manifest.shells)) {
+    throw new Error('shells must be an array of shell ids');
+  }
   const auto = manifest.auto ?? null;
   if (auto !== null) {
     if (typeof auto !== 'object' || Array.isArray(auto)) {
@@ -83,7 +86,7 @@ function readSkill(dir, id) {
     }
   }
 
-  const body = readFileSync(bodyPath, 'utf8').trim();
+  const body = fillPlaceholders(readFileSync(bodyPath, 'utf8').trim());
   if (!body) throw new Error('SKILL.md is empty');
 
   return {
@@ -95,10 +98,57 @@ function readSkill(dir, id) {
     // Absent means "any provider". Narrowing is what config is for; this is
     // the author saying a skill only makes sense on particular models.
     providers: manifest.providers ?? null,
+    /**
+     * Which shells this skill's commands are written for.
+     *
+     * Absent means "any", which is right for a skill whose commands are
+     * shell-neutral — `browser-control` runs `node`, and `node` is `node`.
+     * `machine-facts` is the other kind: it is a table of commands, and a table
+     * of PowerShell commands handed to bash is a model confidently running
+     * things that do not exist.
+     *
+     * The same shape as `providers` and `surfaces` on purpose. A skill narrows
+     * itself by facts about where it will land, and the machine's shells are
+     * one of those facts — measured at startup like everything else here.
+     */
+    shells: manifest.shells ?? null,
     // Absent means "only when config names it" — the original behaviour.
     auto,
     body,
   };
+}
+
+/**
+ * The handful of facts a skill cannot know when it is written.
+ *
+ * `browser-control` had `C:\\Development\\aida-chrome\\cdp\\cdp.mjs` written into
+ * it six times — correct on the machine it was written on and wrong on every
+ * other, including this one. That is not a bash problem as such; it is the same
+ * class of assumption, and adding a second platform is what made it visible.
+ *
+ * Deliberately **one token and no expression language**. A skill is prose a
+ * model reads, and the moment this grows conditionals it becomes a template
+ * language nobody asked for, with its own syntax errors landing inside somebody
+ * else's system prompt. An unknown token is left exactly as it is rather than
+ * blanked, so a typo shows up in the Overview pane as itself instead of as a
+ * hole where a path should be.
+ *
+ * No separator token either, and that is a decision rather than an omission:
+ * these paths are arguments to `node`, which takes forward slashes on Windows
+ * as readily as on anything else. A skill writes `{{AIDA_ROOT}}/cdp/cdp.mjs`
+ * and it is correct on both. The trailing separator is trimmed here so the
+ * skill can put one in and read as a path rather than as a concatenation.
+ */
+const PLACEHOLDERS = {
+  '{{AIDA_ROOT}}': () => REPOSITORY_ROOT.replace(/[\\/]+$/, ''),
+};
+
+export function fillPlaceholders(text) {
+  let out = text;
+  for (const [token, value] of Object.entries(PLACEHOLDERS)) {
+    if (out.includes(token)) out = out.replaceAll(token, value());
+  }
+  return out;
 }
 
 /**
@@ -173,7 +223,7 @@ export function loadSkills(directory = skillsDirectory()) {
  * model without anyone naming it, so there has to be a way to say no that does
  * not involve editing the skill.
  */
-export function skillsFor({ skills, config, surface, provider, capability, selected = null }) {
+export function skillsFor({ skills, config, surface, provider, capability, shells = null, selected = null }) {
   const enabled = config?.skills?.[surface];
   const named = Array.isArray(enabled) ? enabled : [];
   const disabled = new Set(config?.skills?.disabled ?? []);
@@ -213,6 +263,13 @@ export function skillsFor({ skills, config, surface, provider, capability, selec
       continue;
     }
     if (skill.providers && provider && !skill.providers.includes(provider)) continue;
+    // A skill written for a shell this machine does not have is left out
+    // silently, the same as a provider mismatch. Unknown is not a pass: with no
+    // shell list to check against, a shell-specific skill stays out rather than
+    // being sent on the chance it fits — the [D73](../../../SUMMARIZE.md#d73)
+    // rule, and the safe direction when the cost of being wrong is a model
+    // running commands from the wrong language.
+    if (skill.shells && !skill.shells.some((id) => shells?.includes(id))) continue;
     chosen.push(skill);
   }
   return chosen;

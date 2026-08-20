@@ -8,7 +8,7 @@ import { log } from '../logger.js';
  *
  * **Metadata only. This route never returns file contents**, and that is the
  * whole of its security story: attaching a file in Chat attaches its *path*,
- * and the model reads what it needs through `run_powershell` — behind the
+ * and the model reads what it needs through `run_shell` — behind the
  * approval card and the `shellMode` ceiling, where a file read belongs. A route
  * that handed back contents would be a way around that gate, reachable by
  * anything holding the token, and it is not needed for what the panel does.

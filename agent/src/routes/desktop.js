@@ -14,9 +14,14 @@ import { log } from '../logger.js';
 export function desktopRoutes(ctx) {
   const router = Router();
 
+  // 503, not 502, for the three "this machine cannot" answers: nothing failed,
+  // the capability is absent. A 502 says the capture was attempted and went
+  // wrong, which sends someone looking for a fault that is not there.
+  const UNAVAILABLE = new Set(['no_powershell', 'no_capture_shell', 'capture_unsupported']);
+
   const failed = (res, err) => {
     log.warn('desktop_capture_failed', { code: err?.code, message: err?.message });
-    return res.status(err?.code === 'no_powershell' ? 503 : 502).json({
+    return res.status(UNAVAILABLE.has(err?.code) ? 503 : 502).json({
       error: err?.code ?? 'capture_failed',
       detail: err?.message ?? 'could not capture the screen',
     });

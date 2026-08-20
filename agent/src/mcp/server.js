@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { STATE } from '../shell/jobs.js';
+import { commandScriptName } from '../shell/scripts.js';
 import { VERSION } from '../server.js';
 import { log } from '../logger.js';
 
@@ -43,22 +44,56 @@ export function createMcpServer(ctx, { clientName } = {}) {
 }
 
 function registerShellTools(server, ctx, profile) {
+  // Described from what this machine has, not from a literal. An MCP peer is a
+  // model in somebody else's process with no way to see the tool fail and
+  // adjust — so the shells it may name, and the dialect it should write, have
+  // to be in the schema rather than discovered by getting it wrong.
+  const shellIds = ctx.shells.ids;
+  const defaultShell = ctx.shells.defaultId;
+  const defaultLabel = ctx.shells.found[defaultShell]?.label ?? defaultShell ?? 'shell';
+  const shellNames = ctx.shells.list().map((s) => `${s.id} (${s.label})`).join(', ') || 'none';
+
   server.registerTool(
-    'run_powershell',
+    'run_shell',
     {
-      title: 'Run PowerShell',
+      title: 'Run a shell command',
       description:
-        'Run a PowerShell command on the user\'s machine and return its output. ' +
+        `Run a ${defaultLabel} command on the user's machine and return its output. ` +
+        `Shells available here: ${shellNames}. Write the command in that shell's own language. ` +
         'Subject to the user\'s execution policy: the command may require their ' +
         'approval before it runs, and may be refused. Long-running commands ' +
         'return a job id — poll get_job_output for the result.',
       inputSchema: {
-        command: z.string().describe('The PowerShell command to run.'),
+        command: z.string().describe(`The command to run, written for ${defaultLabel} unless another shell is named.`),
+        shell: shellIds.length
+          ? z.enum(shellIds).optional().describe(`Which shell to use. Defaults to ${defaultShell}.`)
+          : z.string().optional().describe('No shell is installed on this machine.'),
         purpose: z.string().optional().describe('One short sentence shown to the user with the approval prompt.'),
       },
     },
-    async ({ command }) => {
-      const job = ctx.jobs.create({ command, origin: 'mcp' });
+    async ({ command, shell = null, purpose = '' }) => {
+      if (shell && !ctx.shells.found[shell]) {
+        return fail(`Refused: ${shell} is not available on this machine. Shells here: ${shellIds.join(', ') || 'none'}.`);
+      }
+      // Through a script file, the same as a chat command
+      // ([D156](../../../SUMMARIZE.md#d156)). That was written for the chat tool
+      // and this call site was left handing the command to the shell as an argv
+      // entry — so the command-line ceiling it removed was still there for an
+      // MCP peer, and an over-long command still died as `ENAMETOOLONG`. The
+      // exposure is if anything larger here: an external model composes the
+      // command, and nothing in this process bounds how long it may be.
+      //
+      // The shared root rather than a conversation directory, because an MCP
+      // peer has no conversation — which is where Flow's own scripts sat before
+      // runs were given a directory each. Named from `purpose` for the same
+      // reason a chat script is; there is no round to number it by.
+      const job = ctx.jobs.create({
+        command,
+        shell,
+        origin: 'mcp',
+        scriptDirectory: ctx.config?.flowScriptDirectory ?? null,
+        scriptName: commandScriptName({ purpose }),
+      });
 
       // Same omission the chat tool had: `create` decides, `start` spawns, and
       // a job allowed outright arrives RUNNING with nothing having started it.
@@ -72,6 +107,12 @@ function registerShellTools(server, ctx, profile) {
             ? 'Refused: shell execution is disabled for external clients. The user must enable it in AIDA.'
             : `Refused: ${job.reason}.`,
         );
+      }
+
+      // No shell on the machine at all. There is nothing here for a peer to
+      // retry, so it is said plainly rather than reported as a command failure.
+      if (job.state === STATE.FAILED) {
+        return fail(`Refused: ${job.error}.`);
       }
 
       if (job.state === STATE.AWAITING_APPROVAL) {
@@ -98,6 +139,7 @@ function registerShellTools(server, ctx, profile) {
             type: 'text',
             text: [
               `job: ${job.id}`,
+              `shell: ${job.shellLabel ?? job.shellId ?? 'unknown'}`,
               `exit code: ${result.exitCode ?? 'none'}`,
               result.truncated ? 'output truncated' : null,
               result.killed ? 'stopped before finishing' : null,
@@ -117,8 +159,8 @@ function registerShellTools(server, ctx, profile) {
     'get_job_output',
     {
       title: 'Get job output',
-      description: 'Read the current state and output of a command started by run_powershell.',
-      inputSchema: { job_id: z.string().describe('The job id returned by run_powershell.') },
+      description: 'Read the current state and output of a command started by run_shell.',
+      inputSchema: { job_id: z.string().describe('The job id returned by run_shell.') },
     },
     async ({ job_id: id }) => {
       const job = ctx.jobs.get(id);
@@ -132,7 +174,7 @@ function registerShellTools(server, ctx, profile) {
     'kill_job',
     {
       title: 'Kill job',
-      description: 'Stop a running command started by run_powershell.',
+      description: 'Stop a running command started by run_shell.',
       inputSchema: { job_id: z.string() },
     },
     async ({ job_id: id }) => {

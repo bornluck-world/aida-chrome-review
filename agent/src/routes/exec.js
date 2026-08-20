@@ -14,7 +14,20 @@ export function execRoutes(ctx) {
       return res.status(400).json({ error: 'invalid_request', detail: 'command too long' });
     }
 
-    const job = ctx.jobs.create({ command, origin: 'local' });
+    // A shell the caller named must exist. Refused here rather than resolved
+    // to the default, because substituting silently means running a command in
+    // a language it was not written in, and the error that produces reads as a
+    // broken command rather than as a wrong shell.
+    const shell = req.body?.shell ?? null;
+    if (shell !== null && (typeof shell !== 'string' || !ctx.shells.found[shell])) {
+      return res.status(400).json({
+        error: 'unknown_shell',
+        detail: `shell must be one of ${ctx.shells.ids.join(', ') || 'none — no shell is installed'}`,
+        shells: ctx.shells.ids,
+      });
+    }
+
+    const job = ctx.jobs.create({ command, shell, origin: 'local' });
 
     // A denial is not an error — the policy worked. Report it as state so the
     // caller can tell "refused" from "failed".
@@ -22,6 +35,16 @@ export function execRoutes(ctx) {
       return res.status(403).json({ ...ctx.jobs.snapshot(job), error: job.reason });
     }
     if (job.state === STATE.RUNNING) ctx.jobs.start(job);
+
+    // `start` fails a job outright when the machine has no shell at all. A 201
+    // carrying a failed job would read as accepted work.
+    if (job.state === STATE.FAILED) {
+      // The stable code goes in `error` and the prose in `detail`, matching
+      // every other route here: a caller branches on the first and shows the
+      // second. `job.error` is already the two joined, which is the right shape
+      // for a model reading a tool result and the wrong one for a switch.
+      return res.status(503).json({ ...ctx.jobs.snapshot(job), error: job.errorCode, detail: job.error });
+    }
 
     return res.status(201).json(ctx.jobs.snapshot(job));
   });

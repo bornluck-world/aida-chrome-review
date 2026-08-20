@@ -10,16 +10,22 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { SHELLS, PS_CAPTURE_PREAMBLE, PS_UTF8_PREAMBLE, psPath, visibleFor } from './shells.js';
 
 /**
- * PowerShell process runner.
+ * Shell process runner.
  *
  * `spawn` with an argument array — never `exec`, never a shell string. The
  * command text is model- or user-supplied and is passed as a single argv
  * entry, so there is no second layer of shell parsing to escape out of.
  *
- * `-NoProfile`   keeps the user's profile scripts out of the execution path.
- * `-NonInteractive` makes a prompt fail fast instead of hanging forever.
+ * **Which shell is a parameter, not an assumption.** Everything that used to be
+ * PowerShell-specific here — the profile flags, the encoding preamble, the
+ * colour and width settings — now lives on the shell descriptor
+ * ([shells.js](./shells.js)), and this file only knows that a shell can turn a
+ * command into argv and may want some environment set. What is left is the part
+ * that is genuinely the same for both: output capping, chunk decoding, the
+ * timeout, and killing the tree.
  */
 
 /** Fallback for `config.commandTimeoutMs`; kept equal to it so the two cannot disagree. */
@@ -27,78 +33,20 @@ const DEFAULT_TIMEOUT_MS = 300_000;
 const DEFAULT_MAX_OUTPUT = 256 * 1024;
 
 /**
- * Make the child emit UTF-8.
+ * Run a command, or a script that was materialized for it.
  *
- * .NET defaults `Console.OutputEncoding` to the machine's ANSI/OEM code page
- * when stdout is **redirected**, which is always the case here — so PowerShell
- * encodes its output for a console nobody is looking at. Measured on both hosts
- * before this existed: `中文字 · café · 🚀` came back as `??? � caf� � ??`.
+ * @param {{
+ *   shell?: object, bin?: string, command: string, cwd?: string,
+ *   timeoutMs?: number, maxOutputBytes?: number, env?: object,
+ *   visible?: boolean, scriptPath?: string|null,
+ * }} options
  *
- * Note the two failure modes are not the same. `café` survived as mangled bytes
- * and could in principle be re-decoded; `中文字` came back as literal `?` — the
- * encoder replaced what it could not represent, destroying the characters
- * before Node ever saw them. That is why this has to be fixed *in the child*
- * and cannot be patched by decoding differently on our side.
- *
- * `$OutputEncoding` is the separate setting governing what PowerShell sends
- * *to* native commands, and it is what makes `cmd /c echo …` round-trip too.
- *
- * Wrapped in try/catch because assigning `[Console]::OutputEncoding` can throw
- * when there is no console handle at all, and a shell that cannot set its
- * encoding must still run the command.
+ * `shell` defaults to PowerShell so that a caller written before this existed —
+ * and every test that passes a bare `bin` — keeps working unchanged.
  */
-const UTF8_PREAMBLE =
-  'try { $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch { }';
-
-/**
- * Everything a shell whose output AIDA *captures* needs set.
- *
- * Beyond encoding, two things make captured output unreadable:
- *
- * `ANSI` keeps PowerShell 7's colour on. It would be simpler to turn it off
- * here with `PlainText`, and that is what this did first — but colour is
- * genuinely useful in the panel, which can render it, and once suppressed at
- * the source it cannot be recovered. So it is captured and stripped at the
- * edges that cannot use it: the `aida_result` the model reads, and the spilled
- * output file. Guarded because `$PSStyle` does not exist before 7.2, where
- * there is no colour to ask for anyway.
- *
- * The buffer width stops `Format-Table` wrapping at the 120 columns PowerShell
- * assumes when there is no console. A wide table wrapped its trailing columns
- * onto a second header block — `pageMenuOpened` split into `pageMenuOp` and
- * `ened` — which is worse than a long line, because the panel and the model
- * both wrap soft anyway. This is not applied to the visible host, whose console
- * is a real window someone is looking at.
- */
-const CAPTURE_PREAMBLE = [
-  UTF8_PREAMBLE,
-  "try { if ($PSStyle) { $PSStyle.OutputRendering = 'ANSI' } } catch { }",
-  'try { $Host.UI.RawUI.BufferSize = [Management.Automation.Host.Size]::new(500, 50) } catch { }',
-].join('\n');
-
-/** Single-quoted PowerShell literal — the only safe way to embed a path. */
-const psPath = (value) => `'${String(value).replaceAll("'", "''")}'`;
-
-/**
- * Run a materialized script with the encoding preamble in front of it.
- *
- * `-File` cannot be used once a preamble is needed, and the preamble cannot go
- * *inside* the script: `param()`, `#Requires` and `[CmdletBinding()]` must be
- * the first statement in a file, so prepending would break any script that uses
- * them — and the file is meant to be exactly what the user approved.
- *
- * `exit $LASTEXITCODE` restores what `-File` does for a script that calls
- * `exit N`; without it an explicit exit code is flattened to 1. The one place
- * this differs from `-File` is a script whose last statement is a *native*
- * command that failed: `-File` reports 0 and this reports the native code.
- * That is the more useful answer — Flow derives ok/error from the exit code,
- * and a step whose last command failed is not a step that succeeded.
- */
-const scriptInvocation = (scriptPath) =>
-  `${CAPTURE_PREAMBLE}\n& ${psPath(scriptPath)}\nexit $LASTEXITCODE`;
-
 export function runCommand({
-  bin,
+  shell = SHELLS.powershell,
+  bin = shell?.bin,
   command,
   cwd,
   timeoutMs = DEFAULT_TIMEOUT_MS,
@@ -107,20 +55,36 @@ export function runCommand({
   visible = false,
   scriptPath = null,
 }) {
-  if (visible && process.platform === 'win32') {
+  // A visible console is a Windows PowerShell feature and says so, rather than
+  // being silently ignored or silently attempted. `visibleFor` is two
+  // conditions — the shell has such a runner, and this is the platform it was
+  // written for — and a bash job simply runs hidden, which is what it would
+  // have done anyway.
+  if (visibleFor(shell, visible)) {
     return runVisibleCommand({ bin, command, cwd, timeoutMs, maxOutputBytes, env, scriptPath });
   }
 
   const emitter = new EventEmitter();
   const started = Date.now();
 
-  const args = scriptPath
-    ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', scriptInvocation(scriptPath)]
-    : ['-NoProfile', '-NonInteractive', '-Command', `${CAPTURE_PREAMBLE}\n${command}`];
+  const args = scriptPath ? shell.scriptArgs(scriptPath) : shell.commandArgs(command);
   const child = spawn(bin, args, {
     cwd,
-    env,
+    // Whatever the shell needs set for its output to arrive readable. Empty for
+    // PowerShell, which says all of it in a preamble instead, because a
+    // PowerShell setting is a property of the session rather than of the
+    // environment it was started in.
+    env: Object.keys(shell.captureEnv ?? {}).length ? { ...env, ...shell.captureEnv } : env,
     windowsHide: true,
+    // The child leads its own process group, so `kill(-pid)` reaches everything
+    // it started rather than only the shell itself. Without this, killTree's
+    // POSIX branch fails and falls through to killing one pid — which on a
+    // shell means the children carry on, holding the pipes open, and `close`
+    // never fires. `taskkill /T` is what does the same job on Windows, where
+    // `detached` means a console rather than a process group and must not be
+    // set. Note the child is deliberately never `unref`'d: it is the thing we
+    // are waiting for.
+    detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
@@ -197,6 +161,12 @@ export function runCommand({
  * command has finished, the execution timeout is cleared and the host waits
  * for Enter. The job only exits after that window is closed, so Flow cannot
  * send the result while the user is still reading it.
+ *
+ * PowerShell-only, and not because nobody has got round to the other one: the
+ * mechanism *is* `Start-Process -WindowStyle Normal` holding a console open on
+ * a `Read-Host`. The equivalent elsewhere is driving Terminal.app or an X
+ * terminal, which is a separate feature with its own failure modes rather than
+ * a parameter on this one.
  */
 function runVisibleCommand({
   bin,
@@ -357,7 +327,7 @@ function runVisibleCommand({
   };
 }
 
-const psLiteral = (value) => `'${String(value).replaceAll("'", "''")}'`;
+const psLiteral = psPath;
 const encodedPowerShell = (script) => Buffer.from(script, 'utf16le').toString('base64');
 
 /**
@@ -376,12 +346,15 @@ export function createVisiblePowerShellScripts({
   // the same reason: its stdout is a pipe into the host below, so .NET picks
   // the ANSI code page and mangles anything non-ASCII before the host can write
   // it to the output file.
+  const inner = scriptPath
+    ? `${PS_CAPTURE_PREAMBLE}\n& ${psLiteral(scriptPath)}\nexit $LASTEXITCODE`
+    : `${PS_CAPTURE_PREAMBLE}\n${command}`;
   const userArgs = scriptPath
-    ? `@('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', ${psLiteral(encodedPowerShell(scriptInvocation(scriptPath)))})`
-    : `@('-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', ${psLiteral(encodedPowerShell(`${CAPTURE_PREAMBLE}\n${command}`))})`;
+    ? `@('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', ${psLiteral(encodedPowerShell(inner))})`
+    : `@('-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', ${psLiteral(encodedPowerShell(inner))})`;
   const visibleScript = `
 $ErrorActionPreference = 'Continue'
-${UTF8_PREAMBLE}
+${PS_UTF8_PREAMBLE}
 $utf8 = [Text.UTF8Encoding]::new($false)
 $outputPath = ${psLiteral(outputPath)}
 $resultPath = ${psLiteral(resultPath)}
@@ -433,9 +406,16 @@ try {
 /**
  * Kill the whole process tree.
  *
- * PowerShell spawns children, and `child.kill()` only signals the shell
- * itself — leaving its children running and, on Windows, holding the pipes
- * open so 'close' never fires. `taskkill /T` is what actually stops the tree.
+ * A shell spawns children, and `child.kill()` only signals the shell itself —
+ * leaving its children running and, on Windows, holding the pipes open so
+ * 'close' never fires.
+ *
+ * Two mechanisms, one per platform. `taskkill /T` walks the Windows tree.
+ * Elsewhere the negative pid signals the whole **process group**, which only
+ * works because the runner spawns `detached` and the child therefore leads a
+ * group of its own; without that the group is the agent's and a `-pid` would
+ * mean something else entirely. The single-pid fallback below it is for a
+ * child that has already gone.
  */
 export function killTree(pid) {
   if (!pid) return;

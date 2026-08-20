@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startTestAgent } from './helpers.js';
+import { startTestAgent, fakeShells } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -248,7 +248,7 @@ test('the preview is the same composition the real request uses', async (t) => {
   const agent = await startTestAgent({ shellMode: 'auto', skills: {} });
   t.after(() => agent.close());
   agent.ctx.skills = loadSkills(dir);
-  agent.ctx.powershell = { bin: 'pwsh', major: 7 };
+  agent.ctx.shells = fakeShells(['powershell']);
   withProvider(agent, { ...stubProvider([]), supportsTools: true, contextTokens: 1_050_000 });
 
   const { status, body } = await postJson(agent, '/chat/preview', { provider: 'stub', system: 'Mine.' });
@@ -256,7 +256,11 @@ test('the preview is the same composition the real request uses', async (t) => {
   assert.match(body.system, /^Mine\./, "the caller's text leads");
   assert.match(body.system, /Be demonstrative\./, 'and the skill is appended after it');
   assert.deepEqual(body.skills, ['demo']);
-  assert.deepEqual(body.tools, ['run_powershell']);
+  // The skill above asked for `run_powershell`, which is the tool's old name.
+  // It still narrows to the tool rather than matching nothing, which is the
+  // point of the alias: a stale name in somebody's skill folder must not
+  // silently switch the capability off.
+  assert.deepEqual(body.tools, ['run_shell']);
   assert.equal(body.ownSystem, 'Mine.', 'so the panel can tell the two apart');
 });
 
@@ -363,7 +367,7 @@ test('a session may narrow skills and tools, and may not widen them', async (t) 
   const agent = await startTestAgent({ shellMode: 'auto', skills: {} });
   t.after(() => agent.close());
   agent.ctx.skills = loadSkills(dir);
-  agent.ctx.powershell = { bin: 'pwsh', major: 7 };
+  agent.ctx.shells = fakeShells(['powershell']);
   withProvider(agent, { ...stubProvider([]), supportsTools: true, contextTokens: 1_050_000 });
 
   const s = agent.ctx.sessions.create();
@@ -373,21 +377,21 @@ test('a session may narrow skills and tools, and may not widen them', async (t) 
   agent.ctx.sessions.update(s.id, { skills: ['alpha', 'flowonly'] });
   const narrowed = await postJson(agent, '/chat/preview', { provider: 'stub', sessionId: s.id });
   assert.deepEqual(narrowed.body.skills, ['alpha'], 'beta is dropped; flowonly never had this surface');
-  assert.deepEqual(narrowed.body.tools, ['run_powershell']);
+  assert.deepEqual(narrowed.body.tools, ['run_shell']);
 
   // The empty array is a real answer — "none" — and must not read as unset.
   agent.ctx.sessions.update(s.id, { skills: [], tools: [] });
   const none = await postJson(agent, '/chat/preview', { provider: 'stub', sessionId: s.id });
   assert.deepEqual(none.body.skills, []);
   assert.deepEqual(none.body.tools, []);
-  assert.deepEqual(none.body.availableTools, ['run_powershell'],
+  assert.deepEqual(none.body.availableTools, ['run_shell'],
     'the panel still needs the full list to draw boxes for what was unticked');
 });
 
 test('a chat command runs in its own conversation directory, and is told so', async (t) => {
   const agent = await startTestAgent({ shellMode: 'auto', skills: {} });
   t.after(() => agent.close());
-  agent.ctx.powershell = { bin: 'pwsh', major: 7 };
+  agent.ctx.shells = fakeShells(['powershell']);
   withProvider(agent, { ...stubProvider([]), supportsTools: true });
 
   const s = agent.ctx.sessions.create();
@@ -410,7 +414,7 @@ test('ticking a tool cannot raise the shell ceiling', async (t) => {
   // With execution off there is no tool to offer, whatever the session says.
   const agent = await startTestAgent({ shellMode: 'off', skills: {} });
   t.after(() => agent.close());
-  agent.ctx.powershell = { bin: 'pwsh', major: 7 };
+  agent.ctx.shells = fakeShells(['powershell']);
   withProvider(agent, { ...stubProvider([]), supportsTools: true });
 
   const s = agent.ctx.sessions.create();
@@ -440,13 +444,13 @@ test('the skills route lists what the panel has to draw, broken ones included', 
   // it out is how a typo in skill.json becomes a skill that silently never runs.
   assert.deepEqual(body.broken.map((b) => b.id), ['bad']);
   assert.deepEqual(body.disabled, ['good'], 'so the panel can draw a box that cannot lie');
-  assert.deepEqual(body.tools, ['run_powershell']);
+  assert.deepEqual(body.tools, ['run_shell']);
 });
 
 test('a preview for a provider that cannot use tools offers none', async (t) => {
   const agent = await startTestAgent({ shellMode: 'auto', skills: {} });
   t.after(() => agent.close());
-  agent.ctx.powershell = { bin: 'pwsh', major: 7 };
+  agent.ctx.shells = fakeShells(['powershell']);
   withProvider(agent, { ...stubProvider([]), supportsTools: false });
 
   const { body } = await postJson(agent, '/chat/preview', { provider: 'stub', system: 'Hi.' });

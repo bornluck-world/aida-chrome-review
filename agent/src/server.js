@@ -19,7 +19,7 @@ import { fileRoutes } from './routes/files.js';
 import { desktopRoutes } from './routes/desktop.js';
 import { policyRoutes } from './routes/policy.js';
 import { loadSkills } from './skills/index.js';
-import { resolvePowerShell } from './shell/resolve.js';
+import { resolveShells } from './shell/resolve.js';
 import { createPolicy } from './shell/policy.js';
 import { createAudit } from './shell/audit.js';
 import { createJobs } from './shell/jobs.js';
@@ -39,7 +39,13 @@ export const VERSION = '0.0.1';
  * Build the request context. Kept separate from listening so tests can drive
  * the app in-process without binding a port.
  */
-export function createContext(config, { pairing, powershell } = {}) {
+/**
+ * @param {{ pairing?: object, shells?: object }} deps
+ *   `shells` is injectable so tests can describe a machine rather than being
+ *   run on one — a suite that only passes where PowerShell happens to be
+ *   installed is a suite that tests the developer's laptop.
+ */
+export function createContext(config, { pairing, shells } = {}) {
   let paired = readPairedOrigins(config.home);
   // The portal is served from the agent's own origin, so it is same-origin by
   // construction. Listing it keeps the allowlist explicit rather than relying
@@ -50,7 +56,12 @@ export function createContext(config, { pairing, powershell } = {}) {
   // disabled everywhere — which is the default, and the common case in tests.
   const shellEnabled =
     config.shellMode !== 'off' || config.mcpShellMode !== 'off' || config.webShellMode !== 'off';
-  const ps = powershell !== undefined ? powershell : shellEnabled ? resolvePowerShell() : null;
+  // Every shell this machine has, probed once. `config.defaultShell` is a
+  // request rather than an override: naming a shell that is not installed must
+  // not leave the machine with none at all.
+  const resolvedShells = shells !== undefined
+    ? shells
+    : resolveShells({ preferred: config.defaultShell ?? null, probeShells: shellEnabled });
 
   const policy = createPolicy(config);
   const audit = createAudit(config.home);
@@ -87,11 +98,15 @@ export function createContext(config, { pairing, powershell } = {}) {
     browser: createBrowserTabs(config),
     // Screens rather than pages. A panel action only — it is not in
     // `toolsFor`, and no model can reach it.
-    desktop: createDesktopCapture({ powershell: ps }),
-    powershell: ps,
+    desktop: createDesktopCapture({ shells: resolvedShells }),
+    // What this machine can run. `powershell` is kept beside it because two
+    // callers still mean PowerShell specifically rather than "a shell", and
+    // collapsing them would make that distinction unsayable.
+    shells: resolvedShells,
+    powershell: resolvedShells.found?.powershell ?? null,
     policy,
     audit,
-    jobs: createJobs({ config, policy, audit, powershell: ps }),
+    jobs: createJobs({ config, policy, audit, shells: resolvedShells }),
     bridge: createBridge(),
     allowedOrigins: () => [...paired, ...portalOrigins],
     pairedOrigins: () => paired,
@@ -105,7 +120,7 @@ export function createContext(config, { pairing, powershell } = {}) {
   const relayTransport = createRelayTransport(config, { bridge: ctx.bridge });
   ctx.relayTransport = relayTransport;
   ctx.relay = createRelay({ bridge: relayTransport, config, skills: ctx.skills });
-  ctx.flow = createFlow({ transport: ctx.bridge, jobs: ctx.jobs, config, skills: ctx.skills });
+  ctx.flow = createFlow({ transport: ctx.bridge, jobs: ctx.jobs, config, skills: ctx.skills, shells: resolvedShells });
   ctx.portal = createPortal(ctx);
   return ctx;
 }

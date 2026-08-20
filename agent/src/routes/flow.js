@@ -4,7 +4,16 @@ import { openStream } from '../sse.js';
 export function flowRoutes(ctx) {
   const router = Router();
 
-  router.get('/flow', (_req, res) => res.json({ runs: ctx.flow.list() }));
+  router.get('/flow', (_req, res) => res.json({
+    runs: ctx.flow.list(),
+    // What the Start form may offer. Sent with the runs rather than fetched
+    // separately because the panel already polls this — and because a picker
+    // built from a hardcoded list is one that offers a shell the machine does
+    // not have, which is a run that fails at `shell_not_found` after the setup
+    // prompt has already been typed into somebody's conversation.
+    shells: ctx.shells.list(),
+    defaultShell: ctx.shells.defaultId,
+  }));
 
   router.post('/flow/start', async (req, res) => {
     try {
@@ -15,6 +24,9 @@ export function flowRoutes(ctx) {
         site: req.body?.site ?? 'chatgpt',
         mode: req.body?.mode ?? 'approve',
         instance,
+        // Null means "this machine's default", which is the common case and the
+        // one a panel that has never heard of shells still produces.
+        shell: typeof req.body?.shell === 'string' ? req.body.shell : null,
         visiblePowerShell: req.body?.visiblePowerShell ?? ctx.config.visiblePowerShell,
         keepAwake: req.body?.keepAwake ?? ctx.config.flowKeepAwake,
         resultAsFile: req.body?.resultAsFile ?? ctx.config.flowResultAsFile,
@@ -24,6 +36,7 @@ export function flowRoutes(ctx) {
       const status = err.code === 'flow_already_active' ? 409
         : err.code === 'flow_mode_not_allowed' ? 403
           : err.code === 'conversation_required' ? 409
+          : err.code === 'shell_not_found' ? 400
           : err.code?.startsWith('invalid_') ? 400
             : 503;
       res.status(status).json({ error: err.code ?? 'flow_start_failed', detail: err.message });

@@ -18,6 +18,14 @@
 # user who has never opened a terminal.
 *.bat text eol=crlf
 
+# Not a preference either, and the failure is more total than the tests one
+# above: a shell script checked out CRLF has `\r` on the end of its shebang, so
+# the kernel looks for an interpreter called `bash\r` and reports
+# `bad interpreter: /usr/bin/env bash^M` — about a file the user did not write.
+# `text=auto eol=lf` above already covers it; this line is here so that removing
+# that rule cannot quietly take this with it.
+*.sh text eol=lf
+
 *.png binary
 *.jpg binary
 *.ico binary

@@ -14,7 +14,18 @@ export function healthRoutes(ctx) {
       ok: true,
       name: 'aida-agent',
       version: ctx.version,
+      // Kept as it was, because the launchers and the Setup page read it, and
+      // because "is PowerShell here" is still a distinct question from "is
+      // there a shell" — desktop capture on Windows can only answer to the
+      // first one.
       powershell: ctx.powershell ? { bin: ctx.powershell.bin, major: ctx.powershell.major } : null,
+      // Every shell that resolved, and which one a command gets when nobody
+      // says. This is the field that answers "why is there no shell tool?"
+      // before anyone runs anything — an empty list is the whole explanation,
+      // and it used to be reported as `powershell: null` on a machine that had
+      // a perfectly good bash.
+      shells: ctx.shells.list(),
+      defaultShell: ctx.shells.defaultId,
       providers: ctx.providers.size,
       defaultProvider: ctx.providers.default?.name ?? null,
       shellMode: ctx.config.shellMode,

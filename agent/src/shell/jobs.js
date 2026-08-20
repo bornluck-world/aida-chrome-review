@@ -3,7 +3,8 @@ import { EventEmitter } from 'node:events';
 import { runCommand, DEFAULT_TIMEOUT_MS, DEFAULT_MAX_OUTPUT } from './runner.js';
 import { DECISION } from './policy.js';
 import { log } from '../logger.js';
-import { flowScriptPath, materializePowerShellScript } from './scripts.js';
+import { flowScriptPath, materializeScript } from './scripts.js';
+import { visibleFor } from './shells.js';
 
 /**
  * Job registry.
@@ -26,7 +27,16 @@ const JOB_TTL_MS = 30 * 60_000;
 /** How long a job may sit unanswered before it fails closed. */
 const APPROVAL_TIMEOUT_MS = 5 * 60_000;
 
-export function createJobs({ config, policy, audit, powershell }) {
+/**
+ * @param {{ shells: import('./resolve.js').ResolvedShells }} deps
+ *   `shells` is what the machine actually has, resolved once at startup. A job
+ *   names the shell it wants and gets that one; a job that names nothing gets
+ *   the machine's default. Naming a shell that is not installed is a *job*
+ *   failure with a reason, never a silent fall back to a different shell —
+ *   running `Get-ChildItem` through bash would report a shell error as a
+ *   command error, and the model would go and debug its command.
+ */
+export function createJobs({ config, policy, audit, shells }) {
   const jobs = new Map();
 
   const sweep = setInterval(() => {
@@ -54,12 +64,15 @@ export function createJobs({ config, policy, audit, powershell }) {
       ms: job.ms,
       createdAt: job.createdAt,
       approvalPaused: job.approvalPaused,
+      shell: job.shellId,
+      shellLabel: job.shellLabel,
       visiblePowerShell: job.visiblePowerShell,
       awaitingWindowClose: job.awaitingWindowClose,
       commandExitCode: job.commandExitCode,
       scriptPath: job.scriptPath,
       scriptCreated: job.scriptCreated,
       error: job.error,
+      errorCode: job.errorCode,
     };
   }
 
@@ -73,12 +86,18 @@ export function createJobs({ config, policy, audit, powershell }) {
     origin = 'local',
     cwd,
     mode = null,
+    shell = null,
     visiblePowerShell = null,
     scriptDirectory = null,
     scriptName = null,
   }) {
     const verdict = policy.decide(command, origin, mode);
     const id = randomUUID();
+    // Resolved here rather than at `start`, so the shell is on the job before
+    // the approval card is drawn. A person approving a command is approving it
+    // *in a shell* — the same text means different things to each — and an
+    // approval that does not say which one is not an informed one.
+    const resolved = shells?.get?.(shell) ?? null;
     const job = {
       id,
       command,
@@ -105,7 +124,14 @@ export function createJobs({ config, policy, audit, powershell }) {
       approvalDeadline: null,
       approvalRemainingMs: APPROVAL_TIMEOUT_MS,
       approvalPaused: false,
-      visiblePowerShell: visiblePowerShell ?? config.visiblePowerShell ?? false,
+      shell: resolved,
+      // What was asked for, kept beside what resolved, so `shell_not_found`
+      // can name the shell the caller wanted rather than reporting that some
+      // unspecified shell is missing.
+      requestedShell: shell ?? null,
+      shellId: resolved?.id ?? shell ?? null,
+      shellLabel: resolved?.label ?? null,
+      visiblePowerShell: visibleFor(resolved, visiblePowerShell ?? config.visiblePowerShell ?? false),
       awaitingWindowClose: false,
       // The command's own exit, which for a visible job happens well before
       // the job's: the console stays alive at its "press Enter to close"
@@ -114,10 +140,11 @@ export function createJobs({ config, policy, audit, powershell }) {
       commandExitCode: null,
       commandFinishedAt: null,
       scriptPath: scriptDirectory
-        ? flowScriptPath(scriptDirectory, scriptName ?? id, id)
+        ? flowScriptPath(scriptDirectory, scriptName ?? id, id, new Date(), resolved ?? undefined)
         : null,
       scriptCreated: false,
       error: null,
+      errorCode: null,
     };
 
     if (verdict.decision === DECISION.DENY) {
@@ -130,6 +157,10 @@ export function createJobs({ config, policy, audit, powershell }) {
       id: job.id,
       command,
       origin,
+      // Which shell, in the audit line, for the same reason it is on the
+      // approval card: the record has to answer what ran, and the command text
+      // alone stopped being that answer the moment there were two shells.
+      shell: job.shellId,
       decision: verdict.decision,
       mode: verdict.mode,
       reason: verdict.reason,
@@ -172,18 +203,28 @@ export function createJobs({ config, policy, audit, powershell }) {
   function failBeforeStart(job, reason, detail = null) {
     job.state = STATE.FAILED;
     job.finishedAt = Date.now();
+    // Two fields, because two different readers want two different things.
+    // `error` is prose and reaches a model, which needs the detail to know that
+    // `ENAMETOOLONG` is not something to retry; `errorCode` is the bare reason
+    // and is what a route or a caller branches on. Joining them into one field
+    // and matching it with a regex is how a code stops being a code.
+    job.errorCode = reason;
     job.error = detail ? `${reason}: ${detail}` : reason;
     emit(job, {
       type: 'exit',
       exitCode: null,
       signal: null,
       error: job.error,
+      errorCode: reason,
       truncated: false,
       killed: false,
     });
     audit.finished({
       id: job.id,
       origin: job.origin,
+      // Which shell it would have been. Present even here, because a job that
+      // never became a process still answers "what was going to run".
+      shell: job.shellId,
       exitCode: null,
       signal: null,
       ms: Date.now() - job.createdAt,
@@ -196,34 +237,43 @@ export function createJobs({ config, policy, audit, powershell }) {
 
   function start(job) {
     if (job.state !== STATE.RUNNING) return job;
+    // The shell is checked before the script is written, not after. A file
+    // materialized for a shell that is not there is a `.sh` or `.ps1` left on
+    // disk for a call that never ran, which reads as a call that did.
+    // Through the same path as every other failure before the spawn, so a job
+    // that never became a process always ends the same way: an `exit` event
+    // that releases whoever is awaiting it, and a `finished` line that closes
+    // the audit trail. The old `powershell_not_found` did neither — it emitted
+    // an event with no `truncated`/`killed` and wrote nothing to the log, so a
+    // machine with no shell produced a log full of dangling requests.
+    if (!job.shell) {
+      return failBeforeStart(job, 'shell_not_found', job.requestedShell
+        ? `${job.requestedShell} is not installed on this machine`
+        : 'no supported shell is installed on this machine');
+    }
+
     if (job.scriptPath) {
       try {
-        materializePowerShellScript(job.scriptPath, job.command);
+        materializeScript(job.scriptPath, job.command, job.shell);
         job.scriptCreated = true;
       } catch (err) {
         return failBeforeStart(job, 'script_write_failed', err.message);
       }
     }
 
-    if (!powershell) {
-      job.state = STATE.FAILED;
-      job.finishedAt = Date.now();
-      job.error = 'powershell_not_found';
-      emit(job, { type: 'exit', exitCode: null, error: job.error });
-      return job;
-    }
-
     // A spawn does not always fail asynchronously, and the runner's
     // `child.on('error')` only ever sees the ones that do. Windows caps a
-    // process command line at 32,767 characters; libuv rejects a longer one
-    // before any process exists, and Node reports that by *throwing*. Left
-    // unwrapped it escapes through `decide`, which then never resolves the
-    // promise the chat turn is waiting on — the approval request 500s and the
-    // turn hangs forever. Materializing the script is what stops that case
-    // arising at all; this is the backstop for whatever else a spawn refuses.
+    // process command line at 32,767 characters and POSIX has its own `ARG_MAX`;
+    // libuv rejects a longer one before any process exists, and Node reports
+    // that by *throwing*. Left unwrapped it escapes through `decide`, which then
+    // never resolves the promise the chat turn is waiting on — the approval
+    // request 500s and the turn hangs forever. Materializing the script is what
+    // stops that case arising at all; this is the backstop for whatever else a
+    // spawn refuses.
     try {
       job.handle = runCommand({
-        bin: powershell.bin,
+        shell: job.shell,
+        bin: job.shell.bin,
         command: job.command,
         cwd: job.cwd,
         timeoutMs: config.commandTimeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -266,11 +316,13 @@ export function createJobs({ config, policy, audit, powershell }) {
         audit.finished({
           id: job.id,
           origin: job.origin,
+          shell: job.shellId,
           exitCode: job.exitCode,
           signal: job.signal,
           ms: job.ms,
           truncated: job.truncated,
           killed: job.killed,
+          error: job.error,
         });
       }
       emit(job, event);

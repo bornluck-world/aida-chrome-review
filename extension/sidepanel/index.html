@@ -386,7 +386,12 @@
             <select id="flowSite" aria-label="Which chat site drives Flow">
               <option value="chatgpt" selected>ChatGPT</option>
             </select>
-            <strong>→ PowerShell</strong>
+            <!--
+              Named from the run, or from the machine's default before there is
+              one. It used to be the literal word PowerShell, which is the whole
+              header of a feature reading wrong on any machine that has none.
+            -->
+            <strong id="flowShellArrow">→ PowerShell</strong>
           </div>
           <!--
             The elapsed time sits directly under the state pill rather than
@@ -444,6 +449,19 @@
         <select id="flowInstance" aria-label="Which browser runs the Flow conversation">
           <option value="" selected>This browser</option>
         </select>
+        <label for="flowShell">Shell</label>
+        <!--
+          Fixed for the run, not per call. The setup prompt teaches one shell's
+          syntax for the whole conversation, so this is chosen once at Start and
+          the page can never name a different one — the same rule that keeps a
+          payload from choosing its own cwd or policy mode.
+
+          Filled in by `panel.js` from what the agent reports it actually has. A
+          picker built from a written-down list would offer a shell that is not
+          installed, and the run would fail after the setup prompt had already
+          been typed into somebody's conversation.
+        -->
+        <select id="flowShell" aria-label="Which shell this run's commands are written for"></select>
         <label for="flowMode">Execution mode</label>
         <!--
           Auto is the panel's default. It is only ever reachable when the

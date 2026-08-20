@@ -158,6 +158,11 @@ export function sessionRoutes(ctx) {
       // here is off everywhere, and the panel must not offer a box that lies.
       disabled: ctx.config.skills?.disabled ?? [],
       tools: allToolNames(),
+      // What `run_shell` would actually run. Sent beside the tool list because
+      // that is where the panel draws its note, and a note written from a
+      // literal reads wrong on half the machines this runs on.
+      shells: ctx.shells.list(),
+      defaultShell: ctx.shells.defaultId,
     });
   });
 

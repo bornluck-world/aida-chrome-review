@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { aidaResultPrompt, flowSetupPrompt, parseAidaCall, payloadIncomplete } from '../src/flow/protocol.js';
+import { SHELLS } from '../src/shell/shells.js';
 
 test('aida_call accepts one strict JSON payload', () => {
   assert.deepEqual(
@@ -597,4 +598,56 @@ test('the unfenced form parses exactly as the fenced one does', () => {
     purpose: 'prove a plain-text block survives the DOM',
     toDoList: null,
   });
+});
+
+/* ---------- the setup prompt teaches one shell's language ---------- */
+
+test('the setup prompt is written in the shell the run will actually use', () => {
+  // This is the only place in AIDA that teaches a model to *write* a command
+  // rather than run one it was handed, so every example in it is a claim about
+  // syntax. Left as PowerShell on a bash machine the model writes
+  // `Write-Output`, it fails with "command not found", and it spends the run
+  // debugging a language nothing here can run.
+  const bash = flowSetupPrompt({ scriptDirectory: '/tmp/work', shell: SHELLS.bash });
+
+  assert.match(bash, /command":"echo hello"/, 'the example is bash');
+  assert.ok(!bash.includes('Write-Output'), 'and no PowerShell survives in it');
+  assert.ok(!bash.includes('Read-Host'));
+  assert.ok(!bash.includes('Add-Content'));
+  assert.ok(!bash.includes('.ps1'));
+  assert.match(bash, /\.sh file under \/tmp\/work/);
+  // Stated as a fact about the machine rather than as an option, because it is
+  // not one: the run is pinned to it and a command in the other language cannot
+  // be executed by asking.
+  assert.match(bash, /Every command in this conversation is Bash, and only Bash/);
+});
+
+test('the PowerShell prompt is unchanged by the shell becoming a parameter', () => {
+  // A caller written before there were two shells must produce the prompt it
+  // always produced — this one has been through several live runs and its
+  // wording is load-bearing.
+  const before = flowSetupPrompt({ scriptDirectory: 'C:\\work' });
+  const explicit = flowSetupPrompt({ scriptDirectory: 'C:\\work', shell: SHELLS.powershell });
+  assert.equal(before, explicit, 'PowerShell is still the default');
+  assert.match(before, /command":"Write-Output hello"/);
+  assert.match(before, /Read-Host/);
+  assert.match(before, /\.ps1 file under C:\\work/);
+});
+
+test('each shell is told how to wait for nothing, in its own terms', () => {
+  // PowerShell has a flag to name; bash has none and needs none, because the
+  // runner gives the child no stdin at all. Said as the consequence rather than
+  // the mechanism, because the consequence is what changes what to write.
+  assert.match(flowSetupPrompt({ shell: SHELLS.powershell }), /-NonInteractive: never use Read-Host/);
+  assert.match(flowSetupPrompt({ shell: SHELLS.bash }), /no stdin: never use read/);
+});
+
+test('a result prompt names the shell the call was run in', () => {
+  // A model that asked for one shell and reads output attributed to another has
+  // no way to tell from the text.
+  const wire = { callId: 'c1', status: 'ok', output: 'hi' };
+  assert.match(aidaResultPrompt(wire, { shellLabel: 'Bash' }), /your requested local Bash call/);
+  assert.match(aidaResultPrompt(wire, { shellLabel: 'Bash' }), /another Bash command is required/);
+  // Default unchanged, for the same reason the setup prompt's is.
+  assert.match(aidaResultPrompt(wire), /your requested local PowerShell call/);
 });
