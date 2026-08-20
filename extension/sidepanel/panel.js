@@ -1077,6 +1077,26 @@ function ask(text) {
         break;
       }
 
+      /*
+       * A reply that met the output cap and is being asked for the rest.
+       *
+       * In the hint rather than in the transcript, because the answer is one
+       * answer that the wire split - a note between the halves would break the
+       * bubble the join exists to keep whole, and a code fence across the seam
+       * would render as two broken blocks. The hint is where "this is still
+       * going, and Stop ends it" already lives.
+       */
+      case 'continued': {
+        const hint = document.querySelector('.composer-hint');
+        if (hint) {
+          const cap = event.cap ? ` of ${compact(event.cap)}` : '';
+          hint.textContent = event.times === 1
+            ? `Hit the output limit${cap} — continuing. Stop ends it`
+            : `Continuing past the output limit (${event.times}×) — Stop ends it`;
+        }
+        break;
+      }
+
       case 'tool_round': {
         const hint = document.querySelector('.composer-hint');
         // Elapsed beside the count, because they answer different questions.
@@ -1250,8 +1270,8 @@ const STALE_WORKER =
  * `tool_calls`, or no reason given — is a turn that ended because it was over,
  * and announcing that would be noise on every reply.
  */
-const TRUNCATED = 'The reply hit the model’s output limit and was cut off mid-answer. '
-  + 'Ask it to continue, or give this model a larger output budget in Models.';
+const TRUNCATED = 'The reply stopped at the model’s output limit and added nothing further. '
+  + 'Ask it to carry on if the answer looks unfinished.';
 const STOP_REASONS = {
   max_tokens: TRUNCATED,
   length: TRUNCATED,

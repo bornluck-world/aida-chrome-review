@@ -736,3 +736,23 @@ test('stopping is double-clickable too, and still leaves the browsers alone', ()
   const attrs = readFileSync(new URL('../../.gitattributes', import.meta.url), 'utf8');
   assert.match(attrs, /\*\.bat text eol=crlf/);
 });
+
+test('a truncated reply is continued, and the note stops naming a control that does not exist', () => {
+  // The old note ended "…or give this model a larger output budget in Models."
+  // The Models tab only *displays* `maxOutputTokens`; there has never been a
+  // field there to change. Advice that sends the reader somewhere to do
+  // something that is not there is worse than no advice.
+  assert.ok(!panelJs.includes('larger output budget in Models'),
+    'the note must not send anyone to a control that is not there');
+  assert.ok(!panelHtml.includes('larger output budget'));
+
+  // The continuation is reported in the hint, not in the transcript: the two
+  // halves are one answer that the wire split, and a note between them would
+  // break the bubble the join exists to keep whole — a code fence across the
+  // seam would render as two broken blocks.
+  assert.match(panelJs, /case 'continued': \{/);
+  const arm = panelJs.slice(panelJs.indexOf("case 'continued': {"));
+  const body = arm.slice(0, arm.indexOf('break;'));
+  assert.match(body, /composer-hint/);
+  assert.ok(!/turn\('note'/.test(body), 'never a note, or the answer stops being one bubble');
+});

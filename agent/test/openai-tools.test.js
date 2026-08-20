@@ -553,3 +553,102 @@ test('a turn with no picture is sent exactly as it always was', async () => {
     assert.equal(seen[0].messages.at(-1).content, 'hello');
   });
 });
+
+/**
+ * A reply cut off at the output cap is asked for the rest.
+ *
+ * The cap is not the context window and is nowhere near it, so a long answer
+ * meets it while the conversation is nowhere near full. Before this the turn
+ * simply stopped mid-sentence and the only sign was a `stopReason` the panel
+ * had to explain.
+ */
+test('a truncated reply is continued, and the halves arrive as one run of text', async () => {
+  await withFetch(
+    [
+      () => sse([delta({ content: 'function handle(req, r' }), delta({}, 'length')]),
+      () => sse([delta({ content: 'es) { return 1; }' }), delta({}, 'stop')]),
+    ],
+    async (sent) => {
+      const p = provider([{ id: 'm', maxOutputTokens: 128_000 }]);
+      const events = await drain(p.stream({ messages: [{ role: 'user', content: 'write it' }] }));
+
+      const text = events.filter((e) => e.type === 'text').map((e) => e.text).join('');
+      assert.equal(text, 'function handle(req, res) { return 1; }', 'joined, and in order');
+
+      // One `done`, and it reports why it *actually* ended rather than the
+      // truncation that was recovered from.
+      const done = events.filter((e) => e.type === 'done');
+      assert.equal(done.length, 1);
+      assert.equal(done[0].stopReason, 'stop');
+
+      const said = events.find((e) => e.type === 'continued');
+      assert.ok(said, 'the panel is told, so the hint can say it is still going');
+      assert.equal(said.times, 1);
+      assert.equal(said.cap, 128_000);
+
+      // The second request carries the half already written and asks for the
+      // rest — an assistant message left trailing reads as a finished turn on
+      // this dialect rather than as something to extend.
+      assert.equal(sent.length, 2);
+      const tail = sent[1].messages.slice(-2);
+      assert.deepEqual(tail[0], { role: 'assistant', content: 'function handle(req, r' });
+      assert.equal(tail[1].role, 'user');
+      assert.match(tail[1].content, /cut off at the output limit/);
+      assert.match(tail[1].content, /Do not repeat anything/);
+    },
+  );
+});
+
+test('continuing is unbounded, and stops when a continuation adds nothing', async () => {
+  // No round cap, by decision: what ends it is the model finishing, the user
+  // pressing Stop, or a continuation that adds nothing — the one case where
+  // asking again cannot help. A count would have to be wrong in one direction
+  // or the other, which is the argument loop-guard already makes for tools.
+  await withFetch(
+    [
+      () => sse([delta({ content: 'a' }), delta({}, 'length')]),
+      () => sse([delta({ content: 'b' }), delta({}, 'length')]),
+      () => sse([delta({ content: 'c' }), delta({}, 'length')]),
+      () => sse([delta({ content: 'd' }), delta({}, 'length')]),
+      () => sse([delta({}, 'length')]),          // nothing further — give up
+    ],
+    async (sent) => {
+      const p = provider([{ id: 'm' }]);
+      const events = await drain(p.stream({ messages: [{ role: 'user', content: 'go' }] }));
+
+      assert.equal(events.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'abcd');
+      assert.equal(events.filter((e) => e.type === 'continued').length, 4, 'past any round cap');
+      assert.equal(sent.length, 5);
+
+      // And it says so: the turn ended truncated, which is what the panel's
+      // note is for.
+      const done = events.find((e) => e.type === 'done');
+      assert.equal(done.stopReason, 'length');
+    },
+  );
+});
+
+test('an ordinary reply is not continued', async () => {
+  await withFetch(
+    [() => sse([delta({ content: 'short answer' }), delta({}, 'stop')])],
+    async (sent) => {
+      const p = provider([{ id: 'm' }]);
+      const events = await drain(p.stream({ messages: [{ role: 'user', content: 'hi' }] }));
+      assert.equal(events.filter((e) => e.type === 'continued').length, 0);
+      assert.equal(sent.length, 1);
+    },
+  );
+});
+
+test('a model with no published cap no longer gets a flat 4,096', async () => {
+  // Every OpenRouter model fell through to it, on windows of a million tokens:
+  // 4,096 against Luna's real 128,000 is a thirty-first of what it will write.
+  await withFetch(
+    [() => sse([delta({ content: 'ok' }), delta({}, 'stop')])],
+    async (sent) => {
+      const p = provider([{ id: 'm', maxOutputTokens: 128_000 }]);
+      await drain(p.stream({ messages: [{ role: 'user', content: 'hi' }] }));
+      assert.equal(sent[0].max_tokens, 128_000);
+    },
+  );
+});

@@ -11,6 +11,29 @@ import { log } from '../logger.js';
 const ROUNDS_WORTH_SAYING = 8;
 
 /**
+ * The finish reasons that mean "there was more to say".
+ *
+ * Two spellings for one condition: OpenAI's dialect says `length`, and enough
+ * gateways pass through the vendor's own `max_tokens` that both have to be
+ * read. Anything else - `stop`, `tool_calls`, or nothing at all - is a reply
+ * that ended because it was over.
+ */
+const TRUNCATED = new Set(['length', 'max_tokens']);
+
+/**
+ * What to say to get the rest.
+ *
+ * Deliberately about the *seam*. Left to itself a model re-introduces the
+ * answer, or restarts the list, and the join reads as a stutter - which is
+ * worse than the truncation, because it looks like the model rambling rather
+ * than like a limit being met.
+ */
+const CONTINUE = 'Your previous message was cut off at the output limit. '
+  + 'Continue from exactly where it stopped, mid-word if that is where it ended. '
+  + 'Do not repeat anything, do not summarise what you already wrote, and do not '
+  + 'add a preamble - the two halves are joined verbatim.';
+
+/**
  * The escape hatch: anything speaking the widely-cloned
  * `POST /v1/chat/completions` SSE shape — self-hosted gateways, local
  * runtimes, internal proxies. One adapter instead of one per vendor.
@@ -358,6 +381,8 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     const conversation = system ? [{ role: 'system', content: system }, ...shaped] : [...shaped];
 
     const guard = createLoopGuard();
+    let contentLength = 0;
+    let continued = 0;
     for (;;) {
       const collected = { text: '', calls: [], finishReason: null, usage: null };
       yield* round(
@@ -377,6 +402,37 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
 
       const calls = collected.calls.filter(Boolean);
       if (!useTools || calls.length === 0) {
+        /*
+         * A reply cut off at the output cap is half an answer, so ask for the
+         * rest rather than handing it over.
+         *
+         * The cap is not the context window and is nowhere near it - 128,000
+         * against 1,050,000 on Luna - so a long answer meets it while the
+         * conversation is nowhere near full. Before this the turn simply
+         * stopped mid-sentence, and the only sign was a `stopReason` the panel
+         * had to explain.
+         *
+         * **No round cap**, by decision. What ends it is the model finishing,
+         * the user pressing Stop, or a continuation that adds nothing - the
+         * last being the only case where continuing again cannot help, and a
+         * progress check rather than a count ([D126] makes the same
+         * distinction for tool loops).
+         *
+         * The panel sees an unbroken run of `text` events, so the answer
+         * arrives as one bubble: it is one answer that the wire split, and a
+         * code fence cut across the seam has to render as one block.
+         */
+        if (TRUNCATED.has(collected.finishReason) && collected.text) {
+          contentLength += collected.text.length;
+          yield { type: 'continued', times: ++continued, chars: contentLength, cap: entry()?.maxOutputTokens ?? null };
+          // Pushed as its own turn, then asked to carry on. An assistant
+          // message left trailing is read as a finished turn by this dialect
+          // rather than as something to extend, so the instruction has to be
+          // explicit.
+          conversation.push({ role: 'assistant', content: collected.text });
+          conversation.push({ role: 'user', content: CONTINUE });
+          continue;
+        }
         yield doneEvent(collected.finishReason ?? 'end_turn', collected.usage);
         return;
       }

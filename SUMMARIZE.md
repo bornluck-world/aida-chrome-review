@@ -159,6 +159,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D151](#d151) | Stopping is double-clickable too, and still leaves your browsers alone | 2026-08-20 |
 | [D152](#d152) | A browser is named by its launcher, and the name stopped being only a label | 2026-08-20 |
 | [D153](#d153) | The Chat tab reads the browser it is running in | 2026-08-20 |
+| [D154](#d154) | The output cap is its own number, and a reply cut off by it asks for the rest | 2026-08-20 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -5451,3 +5452,84 @@ One trap worth keeping from the testing: the probe written to check this had the
 and got React DevTools. And a worker cannot `chrome.runtime.sendMessage` to its
 own listener, so the check has to be driven from an extension page, which is
 what `set-instance.mjs` already does and says why.
+
+## D154
+### The output cap is its own number, and a reply cut off by it asks for the rest
+
+**Chosen:** every hosted model declares `maxOutputTokens`, refreshed from
+OpenRouter at startup; a turn gets the vendor's whole cap; and a reply that ends
+on that cap is continued automatically into the same bubble.
+
+**The cap is not the context window and is nowhere near it.** Luna reads
+1,050,000 tokens and writes at most 128,000 of them. Three of the four hosted
+models declared no output cap at all, so `max_tokens` fell through to a flat
+`4096` — **a thirty-first** of what Luna will actually emit, and a sixteenth of
+Gemini Flash's 65,536. Agnes was the only one with a real number, from
+[D77](#d77), which fixed exactly this bug for exactly one model and did not
+generalise.
+
+| model | window | real output cap | was sending |
+| --- | --- | --- | --- |
+| GPT-5.6 Luna | 1,050,000 | 128,000 | 4,096 |
+| GPT-5.6 Luna Pro | 1,050,000 | 128,000 | 4,096 |
+| Gemini 3.7 Flash | 1,048,576 | 65,536 | 4,096 |
+| Agnes 2.5 Flash | 512,000 | 65,500 | 65,500 |
+
+**Queried, not only written down.** The measured values sit in the catalogue as
+the answer when the network is not there, and `refreshApiCatalog` asks
+OpenRouter's public `/api/v1/models` at startup for
+`top_provider.max_completion_tokens`. Same reasoning [D67](#d67) gives for
+prices: a cap has a shelf life, and a vendor that raises one should reach a
+running AIDA without an edit. Unauthenticated — no key is spent on a public
+listing, and a test asserts the request carries none.
+
+**It never blocks startup and never throws.** It refines numbers that already
+exist, so an unreachable listing is a log line and the previous answer. Absent
+is also not zero: `max_completion_tokens` is optional on their side and null for
+some routes, and a null read as a cap would be a model that can emit nothing.
+
+**The whole cap, not a ration.** A cap exists to stop a request being rejected,
+not to budget: a model writes what the answer needs and stops, and you pay for
+tokens produced rather than tokens allowed. A ceiling below the vendor's would
+re-create this same bug further out, where a long file or a large refactor is a
+real answer cut at an arbitrary line.
+
+### Continuing is unbounded, and stops on progress rather than on a count
+
+A reply that hits the cap is half an answer. The adapter pushes what was written
+as its own turn, asks for the rest, and keeps going.
+
+**No round cap, by decision.** What ends it is the model finishing, the user
+pressing Stop, or **a continuation that adds nothing** — the one case where
+asking again cannot help. That is a progress check, not a count, which is the
+same distinction [D126](#d126) makes for tool loops: eight rounds was wrong in
+both directions there for the same reason a number would be wrong here.
+
+**One bubble.** It is one answer that the wire split, so the panel receives an
+unbroken run of `text` events and the halves join. A note between them would
+break exactly what the join is for — a code fence cut across the seam would
+render as two broken blocks, and Copy would get you half an answer. So the
+notice goes in the composer hint instead, beside the round counter, which is
+already where "this is still going and Stop ends it" lives.
+
+**The continue instruction is about the seam.** Left to itself a model
+re-introduces the answer or restarts the list, and the join reads as a stutter —
+worse than the truncation, because it looks like the model rambling rather than
+like a limit being met. And an assistant message left trailing is read by this
+dialect as a *finished* turn rather than as something to extend, so the
+instruction has to be an explicit user turn rather than a prefill.
+
+**The note that remains stopped naming a control that does not exist.** It read
+"…or give this model a larger output budget in Models" — and the Models tab only
+*displays* `maxOutputTokens`. There has never been a field there. Advice that
+sends the reader somewhere to do something that is not there is worse than no
+advice, and it is [D130](#d130)'s complaint in prose form. With the real cap in
+place and continuation automatic, the note now fires only when a continuation
+added nothing, and says that.
+
+**Not wired to Anthropic or to local weights**, for the reason
+[D129](#d129) gives about its own retry: `anthropic.js` has its own request path
+and no configured provider here, and a local model's cap is one AIDA sets rather
+than one a vendor imposes. Both still report `stopReason` and still get the
+note.
+

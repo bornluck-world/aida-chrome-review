@@ -58,6 +58,12 @@ export const API_CATALOG = {
     models: [
       {
         id: 'openai/gpt-5.6-luna',
+        // The **output** cap, which is not the context window and is nowhere
+        // near it. Refreshed from OpenRouter at startup; this is the value
+        // measured 2026-08-20, kept as the answer when the network is not
+        // there. Without it the flat 4,096 fallback applied - a thirty-first
+        // of what this model will actually write.
+        maxOutputTokens: 128_000,
         // What a person calls it. The id is the wire name; this is the one
         // shown beside the wordmark, where "openrouter" said nothing about
         // which model was about to answer.
@@ -80,6 +86,12 @@ export const API_CATALOG = {
       },
       {
         id: 'openai/gpt-5.6-luna-pro',
+        // The **output** cap, which is not the context window and is nowhere
+        // near it. Refreshed from OpenRouter at startup; this is the value
+        // measured 2026-08-20, kept as the answer when the network is not
+        // there. Without it the flat 4,096 fallback applied - a thirty-first
+        // of what this model will actually write.
+        maxOutputTokens: 128_000,
         label: 'GPT-5.6 Luna Pro',
         vendor: 'openai',
         contextTokens: 1_050_000,
@@ -96,6 +108,12 @@ export const API_CATALOG = {
       },
       {
         id: 'google/gemini-3.7-flash',
+        // The **output** cap, which is not the context window and is nowhere
+        // near it. Refreshed from OpenRouter at startup; this is the value
+        // measured 2026-08-20, kept as the answer when the network is not
+        // there. Without it the flat 4,096 fallback applied - a thirty-first
+        // of what this model will actually write.
+        maxOutputTokens: 65_536,
         label: 'Gemini 3.7 Flash',
         vendor: 'google',
         contextTokens: 1_048_576,
@@ -186,4 +204,61 @@ export function resolveApiEntry(name, entry) {
 export function apiKeyEnv(name) {
   const preset = API_CATALOG[name];
   return keyEnvVar(name, preset?.type ?? 'openai-compat');
+}
+
+/**
+ * Ask OpenRouter what its models will actually write.
+ *
+ * The **output** cap is a separate number from the context window and nowhere
+ * near it: a model with a 1,050,000-token window emits at most 128,000 in one
+ * reply. Neither is guessable, and getting it wrong is silent — a budget
+ * smaller than the answer truncates mid-sentence and reports nothing but a
+ * `stopReason` nobody used to read.
+ *
+ * Queried rather than only written down, for the reason [D67] gives about
+ * prices: a cap has a shelf life. A vendor that raises one should reach a
+ * running AIDA without an edit here. The measured values stay in the entries
+ * as the answer when this cannot run — offline, behind a proxy, or on a
+ * vendor having a bad morning — because a stale real number beats the flat
+ * 4,096 fallback by a factor of thirty.
+ *
+ * Unauthenticated: `/api/v1/models` is a public listing and no key is spent on
+ * it. Nothing is sent but the request.
+ *
+ * **Never throws and never blocks startup.** This is a refinement of numbers
+ * that already exist, so a failure is a log line and the previous answer, not
+ * an agent that will not start.
+ */
+const OPENROUTER_MODELS_URL = 'https://openrouter.ai/api/v1/models';
+const REFRESH_TIMEOUT_MS = 8_000;
+
+export async function refreshApiCatalog({ fetchImpl = fetch, log = null } = {}) {
+  const preset = API_CATALOG.openrouter;
+  if (!preset?.models?.length) return { updated: [] };
+
+  const stop = AbortSignal.timeout(REFRESH_TIMEOUT_MS);
+  let listing;
+  try {
+    const res = await fetchImpl(OPENROUTER_MODELS_URL, { signal: stop });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    listing = await res.json();
+  } catch (err) {
+    log?.info?.('catalog_refresh_skipped', { why: err.message });
+    return { updated: [], why: err.message };
+  }
+
+  const byId = new Map((listing?.data ?? []).map((m) => [m.id, m]));
+  const updated = [];
+  for (const model of preset.models) {
+    const live = byId.get(model.id);
+    // `max_completion_tokens` is optional on their side and null for some
+    // routes. Absent is not zero: keep what is already known.
+    const cap = live?.top_provider?.max_completion_tokens;
+    if (!Number.isInteger(cap) || cap <= 0) continue;
+    if (cap === model.maxOutputTokens) continue;
+    updated.push({ id: model.id, was: model.maxOutputTokens, now: cap });
+    model.maxOutputTokens = cap;
+  }
+  if (updated.length) log?.info?.('catalog_refreshed', { updated });
+  return { updated };
 }

@@ -1,6 +1,7 @@
 import { loadConfig } from './config.js';
 import { createApp, createContext, VERSION } from './server.js';
 import { reportAccelerators } from './providers/accelerators.js';
+import { refreshApiCatalog } from './providers/api-catalog.js';
 import { log } from './logger.js';
 
 function banner(ctx) {
@@ -56,6 +57,11 @@ function main() {
         npu: info.npu.present ? info.npu.name : null,
       }))
       .catch(() => {});
+
+    // Same shape, and for the same reason: a vendor's output cap is a fact
+    // that can change, and no turn should wait on the network to learn it.
+    // The measured values in the catalogue answer until this comes back.
+    refreshApiCatalog({ log }).catch(() => {});
   });
 
   server.on('error', (err) => {
