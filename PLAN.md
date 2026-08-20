@@ -615,7 +615,7 @@ aida-chrome/
 │
 ├── cdp/                            # ── live verification harness (D14)
 │   ├── start-chrome-cdp.ps1 / .bat / .js   # launch Chrome with a debug port; -Slot, -NoKill
-│   ├── cdp.mjs                     # dependency-free CDP client on global WebSocket
+│   ├── cdp.mjs                     # dependency-free CDP client on global WebSocket; also `network`, the traffic watcher (D158)
 │   ├── start-aida.ps1              # shared launcher implementation (agent → chrome → extension)
 │   ├── load-extension.mjs          # loads *and reloads*; reads CHROME_PORT, not CDP_PORT (§16)
 │   ├── run-relay-demo.mjs          # scripted two-peer relay run
@@ -1350,6 +1350,22 @@ curl -s -H "Authorization: Bearer $(cat .aida/token)" \
 - `browsers` missing a name → that extension's worker is dead, unpaired, or unnamed. **`frontends` is not a liveness signal** — it counts paired origins and read `1` for an entire session with nothing connected.
 - `/relay/ping` (or the panel's **Ping** button) is the transport-only check: it carries a nonce to one browser and that browser's answer to the other, touching no page and no site adapter. It is deliberately step two — when a turn fails, this is what separates "the browser leg is broken" from "a chat UI is not cooperating", which otherwise costs a debugging cycle every time. A pass also proves the two are addressable as *distinct* peers, which a pair of independent pings would not.
 - `/relay/sites` gives a distinct reason per failure: `extension_not_connected:<name>`, `permission_not_granted`, `no_tab`, `site_layout_changed`. These are deliberately not collapsed; each sends you somewhere different.
+
+**And when all three pass and something is still wrong, watch the traffic**
+([D158](SUMMARIZE.md#d158)). The three checks above ask the agent what it
+thinks; this shows what actually left the browser:
+
+```sh
+node cdp/cdp.mjs network background.js --filter 127.0.0.1 --sse   # AIDA's own stream
+node cdp/cdp.mjs network chatgpt.com --filter /backend-api/       # what a relay site does
+```
+
+It attaches to any target — a page, or the extension's **service worker**,
+which is where the SSE stream to the agent lives. A request with no end is
+reported as *open*, because a stream held for four minutes is the ordinary case
+here and a summary that omitted it would report silence. `--sse` prints the
+payloads, including the `: keepalive` comment [D146](SUMMARIZE.md#d146) added —
+whose absence was the bug.
 
 ### 15.3 Config
 

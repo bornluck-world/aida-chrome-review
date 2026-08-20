@@ -163,6 +163,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D155](#d155) | A reopened turn brings back its reasoning and its commands, and a long one is drawn from its end | 2026-08-21 |
 | [D156](#d156) | A command is a file, not a command line | 2026-08-21 |
 | [D157](#d157) | A turn is written down as it happens, and says what it cost | 2026-08-21 |
+| [D158](#d158) | The harness can watch the traffic, not only the DOM | 2026-08-21 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -5779,3 +5780,61 @@ local timestamps, the panel reading `AIDA · openai/gpt-5.6-luna · 3 rounds ·
 Aug 21 05:48 AM`; and a seeded cut turn reopening as its commands, its count,
 and the sentence saying the reply never arrived. Each fix was checked to fail
 without itself. 573 tests passing.
+
+## D158
+### The harness can watch the traffic, not only the DOM
+
+**Chosen:** `cdp.mjs network <target>` — one line per request as it starts and
+as it ends, streams reported as *open* rather than missing, and `--sse` printing
+the payloads of a body read by `fetch`.
+
+**Every hard measurement here has been a network question asked through a
+keyhole.** Whether ChatGPT had accepted a 200 KB message or was still holding
+it ([D139](#d139)) was answered by pressing send and counting seconds to 25.9.
+Whether an SSE stream was alive or its worker had been collected
+([D146](#d146)) was answered by adding a keepalive and watching the symptom
+stop. Both were directly observable and neither was observed, because the
+harness could evaluate in a page and nothing else. `verify-selectors` and
+`verify-turn` ask what the DOM *looks like*; this asks what the page **did**.
+
+**A fold over events, not a printer.** `createNetworkLog` takes CDP events and
+returns the entries worth showing, so the accounting runs against synthetic
+events in a test and against Chrome at a keyboard, and only the formatting is
+left to be looked at. The counting is the part that can be quietly wrong.
+
+**Three distinctions the accounting makes, each one a wrong answer avoided:**
+
+- **Open is not missing.** A request with no `loadingFinished` is a stream, and
+  a stream held for four minutes is the ordinary shape of an AIDA turn. Listing
+  it as *open 4m00s, 41 messages* is the answer; dropping it reports silence.
+- **Cancelled is not failed.** A page navigating away and a stream the user
+  stopped raise the same event as a DNS failure. Counted together, the summary
+  cries wolf on every reload — and the exit code with it, which is what a
+  script greps.
+- **A redirect closes the hop it replaces.** Chrome reuses the request id, so
+  without that the first hop stays open forever and a 301 is reported as a hang.
+
+**`--sse` had to mean what it says.** Chrome emits
+`eventSourceMessageReceived` only for a real `EventSource`, and AIDA reads its
+own stream with `fetch` and a reader — so the flag was silent on precisely the
+stream worth watching. The body is now asked for with
+`Network.streamResourceContent` and parsed here: frames buffered, because a
+chunk boundary falls inside a JSON object as readily as inside a character, and
+the `: keepalive` comment printed, since its absence was [D146](#d146)'s bug.
+Only for a stream, only when asked, and only past the filter — forwarding
+response bodies is not free.
+
+**It attaches to a service worker as readily as a page**, which is the half
+that makes it worth having: AIDA's own conversation with its agent lives in the
+extension's worker, and until now nothing could see it. The target rule is
+shared with `eval` so the two cannot disagree about what "chatgpt" means with
+four tabs open; `eval` stays page-only, because evaluating in a worker by
+accident runs the expression somewhere surprising.
+
+Verified live on both: a reload of chatgpt.com/library gave 202 requests in
+12 seconds, 18 MB, a WebSocket with its frames counted and ten connections
+still open at the end; and a real chat turn through the extension worker showed
+`POST /chat` → `200 text/event-stream` in 2.2s with its payloads —
+`{"type":"text","text":"pong"}`, then the `done` event with its usage — followed
+by the transcript PATCH. Each accounting rule was checked to fail without
+itself. 586 tests passing.
