@@ -14,8 +14,12 @@ const panelCss = readFileSync(new URL('../../extension/sidepanel/panel.css', imp
  * the exact thing they exist to protect.
  */
 function assistantPush(src) {
-  const from = src.indexOf("role: 'assistant',", src.indexOf("case 'done': {"));
-  return src.slice(from, src.indexOf('});', from));
+  // `recordTurn`, not the `done` handler: a turn is now written down at every
+  // round boundary and rewritten in place, so the one place the stored message
+  // is composed is that function. Which is the point of locating it rather than
+  // spelling it out - the fact is "there is exactly one composer", and it moved.
+  const from = src.indexOf("role: 'assistant',", src.indexOf('const recordTurn'));
+  return src.slice(from, src.indexOf('\n    };', from));
 }
 const tabsJs = readFileSync(new URL('../src/browser/tabs.js', import.meta.url), 'utf8');
 
@@ -282,7 +286,7 @@ test('a restored transcript still says which model wrote each reply', () => {
   // And it never reaches a provider: an adapter has no use for it, and sending
   // fields a strict vendor does not expect is how turns start being rejected
   // for a reason nobody can see.
-  assert.match(panelJs, /messages: messages\.map\(\(\{ role, content \}\) => \(\{ role, content \}\)\)/);
+  assert.match(panelJs, /messages: forWire\(messages\)/);
   const sessions = readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
   assert.match(sessions, /message model must be a string/);
 
@@ -485,7 +489,7 @@ test('Branch appears only once the message has a place in the history', () => {
   assert.match(panelCss, /\.turn-actions\.has-branch \.turn-act:last-child \{ display: inline; \}/);
   // Marked when the reply lands, not when its bubble is created.
   const done = panelJs.slice(panelJs.indexOf("case 'done': {"));
-  assert.match(done.slice(0, done.indexOf("case 'error'")), /markTurn\(t\.wrap, messages\.length - 1\)/);
+  assert.match(done.slice(0, done.indexOf("case 'error'")), /markTurn\(t\.wrap, turnIndex\)/);
 });
 
 test('a branch carries the history up to that message, and the memory with it', () => {
@@ -617,16 +621,18 @@ test('every message carries when it was said, and it never reaches a provider', 
   assert.match(stamped, /^\s*at,$/m);
   assert.match(panelJs, /\.\.\.\(Number\.isFinite\(m\.at\) \? \{ at: m\.at \} : \{\}\)/);
 
-  // Stamped when it finished, not when the bubble was created — an agentic
-  // reply can be written over an hour and the start time would be a lie.
-  const done = panelJs.slice(panelJs.indexOf("case 'done':"));
+  // Stamped when it was written down, not when the bubble was created — an
+  // agentic reply can be written over an hour and the start time would be a
+  // lie. The stamp moves with each round, so the last one wins.
+  const record = panelJs.slice(panelJs.indexOf('const recordTurn'));
   assert.ok(
-    done.indexOf('const at = Date.now();') < done.indexOf('messages.push({'),
-    'the assistant turn is stamped at completion',
+    record.indexOf('const at = Date.now();') < record.indexOf("role: 'assistant',"),
+    'the assistant turn is stamped as it is recorded',
   );
 
   // The wire still carries role and content only.
-  assert.match(panelJs, /messages: messages\.map\(\(\{ role, content \}\) => \(\{ role, content \}\)\)/);
+  assert.match(panelJs, /messages: forWire\(messages\)/);
+  assert.match(panelJs, /\.map\(\(\{ role, content \}\) => \(\{ role, content \}\)\)/);
   const sessions = readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
   assert.match(sessions, /message at must be a timestamp in milliseconds/);
 });
@@ -695,7 +701,10 @@ test('the live turn and the first turn are the same shape, so stamping cannot th
   assert.match(panelJs, /live = turn\('assistant'\);/);
 
   // And `turn()` really does return the element the `done` handler stamps.
-  assert.match(panelJs, /return \{ wrap, bubble, model, when \};/);
+  // Open at the end: a turn that grows a field is a turn `target()` grows it
+  // too, which is the guarantee. Pinning the exact list would make adding one
+  // a test failure, which is the mistake this file has already made twice.
+  assert.match(panelJs, /return \{ wrap, bubble, model, when[^}]*\};/);
 });
 
 test('a browser read goes to this browser, not to whichever the agent defaults to', () => {
@@ -785,8 +794,7 @@ test('a reopened turn brings back its reasoning and the commands it ran', () => 
   // is lossy — a status line reads `Exit 0 · output truncated` and cannot say
   // which of the two it was.
   assert.match(panelJs, /const toolRuns = new Map\(\);/);
-  const done = panelJs.slice(panelJs.indexOf("case 'done': {"));
-  const push = done.slice(0, done.indexOf('markTurn'));
+  const push = assistantPush(panelJs);
   assert.match(push, /thinking: think\.body\.textContent/);
   assert.match(push, /tools: storableRuns\(toolRuns\)/);
 
@@ -827,4 +835,94 @@ test('a long transcript is drawn from its end, and says there is more above', ()
   assert.match(fn, /log\.scrollTop \+= log\.scrollHeight - was/);
   assert.match(fn, /loadingEarlier/, 'and the prepend cannot re-enter it');
   assert.match(panelJs, /renderPromptRail\(\);/);
+});
+
+test('a turn is written down at every round, not only when it finishes', () => {
+  // A turn's evidence used to exist nowhere but the DOM until `done` arrived,
+  // so an hour of commands ended by a dropped connection, a closed panel or a
+  // Stop left nothing behind — the shape of turn whose record is worth most is
+  // exactly the shape that had none.
+  assert.match(panelJs, /const recordTurn = \(\) => \{/);
+  const ask = panelJs.slice(panelJs.indexOf('function ask(text)'));
+  const body = ask.slice(0, ask.indexOf('\nfunction explain('));
+
+  // Every boundary calls it: both round endings, the end of the turn, the
+  // error, and the disconnect that is the whole reason it exists.
+  const finished = body.slice(body.indexOf("case 'tool_finished'"), body.indexOf("case 'done'"));
+  assert.match(finished, /recordTurn\(\)/, 'a finished round writes itself down');
+  const denied = body.slice(body.indexOf("case 'tool_denied'"), body.indexOf("case 'tool_started'"));
+  assert.match(denied, /recordTurn\(\)/, 'a denied one too — it is still what happened');
+  assert.match(body.slice(body.indexOf("case 'done'")), /const at = recordTurn\(\);/);
+  assert.match(body.slice(body.indexOf("case 'error'")), /recordTurn\(\)/);
+  assert.match(body.slice(body.indexOf('port.onDisconnect')), /recordTurn\(\)/);
+
+  // One turn however many rounds it takes: rewritten in place, not appended.
+  const record = body.slice(body.indexOf('const recordTurn'));
+  assert.match(record.slice(0, record.indexOf('\n  };')), /messages\[turnIndex\] = message;/);
+  assert.match(record.slice(0, record.indexOf('\n  };')), /turnIndex = messages\.length - 1;/);
+});
+
+test('what a model says before a tool call is kept, not overwritten', () => {
+  // `continueTurn` starts a fresh bubble and resets `answer`, so only the last
+  // segment ever reached `messages` — which is also what was sent back on the
+  // next turn. A record written at every round makes that fatal rather than
+  // merely lossy: each round would overwrite the last one's words with nothing.
+  const ask = panelJs.slice(panelJs.indexOf('function ask(text)'));
+  const cont = ask.slice(ask.indexOf('const continueTurn'));
+  assert.match(cont.slice(0, cont.indexOf('\n  };')), /if \(answer\) segments\.push\(answer\);/);
+  const record = ask.slice(ask.indexOf('const recordTurn'));
+  assert.match(record.slice(0, record.indexOf('\n  };')), /\[\.\.\.segments, answer\]/);
+});
+
+test('a turn cut before it spoke is kept on disk and dropped at the wire', () => {
+  // Its content is empty and its commands are not. On disk that is the record;
+  // on the wire an assistant message with no content is a vendor error.
+  const sessions = readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
+  assert.match(sessions, /const evidenceOnly = m\.role === 'assistant'/);
+  assert.match(sessions, /Array\.isArray\(m\.tools\) && m\.tools\.length > 0/);
+  assert.match(panelJs, /filter\(\(m\) => !\(m\.role === 'assistant' && !m\.content\)\)/);
+
+  // And it is drawn as what it is, rather than as an empty bubble under two
+  // tool cards, which reads as a reply that failed to render.
+  const draw = panelJs.slice(panelJs.indexOf('function drawTurns('));
+  assert.match(draw.slice(0, draw.indexOf('\n}')), /bubble-cut/);
+  assert.match(panelCss, /\.bubble-cut \{/);
+});
+
+test('a reply says how many rounds it took, beside who wrote it', () => {
+  // The composer hint carries the count while the turn runs and loses it the
+  // moment the turn ends, which is the wrong half of a conversation's life.
+  assert.match(panelJs, /function roundsLabel\(n\)/);
+  assert.match(panelJs, /rounds\.className = 'who-rounds'/);
+  assert.match(panelCss, /\.who \.who-rounds \{/);
+
+  // Stored, so a reread a week later says it too.
+  assert.match(assistantPush(panelJs), /\.\.\.\(rounds \? \{ rounds \} : \{\}\)/);
+  const draw = panelJs.slice(panelJs.indexOf('function drawTurns('));
+  assert.match(draw.slice(0, draw.indexOf('\n}')), /t\.rounds\.textContent = roundsLabel\(m\.rounds\)/);
+  const sessions = readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
+  assert.match(sessions, /message rounds must be a whole number/);
+
+  // A later bubble carries its model and its round too: a fourth-round turn
+  // labelled only "AIDA" is one you cannot tell from a fresh reply.
+  const ask = panelJs.slice(panelJs.indexOf('function ask(text)'));
+  const cont = ask.slice(ask.indexOf('const continueTurn'));
+  assert.match(cont.slice(0, cont.indexOf('\n  };')), /live\.rounds\.textContent = roundsLabel\(rounds\)/);
+  assert.match(cont.slice(0, cont.indexOf('\n  };')), /live\.model\.textContent = turnModel/);
+});
+
+test('every turn says its date, not only its time', () => {
+  // Time alone is right for a conversation you are in the middle of and wrong
+  // for every other kind: a panel left open across midnight, a tab reopened
+  // tomorrow, a transcript read back to work out when something ran.
+  const fn = panelJs.slice(panelJs.indexOf('function stamp(at)'));
+  const body = fn.slice(0, fn.indexOf('\n}'));
+  assert.match(body, /toLocaleDateString/);
+  assert.ok(!/sameDay/.test(body), 'the date is not dropped for today any more');
+
+  // Flow's history is the same clock. It is the surface most likely to be read
+  // the morning after — it is built to be left going.
+  const flow = panelJs.slice(panelJs.indexOf('flow-event-time'));
+  assert.match(flow.slice(0, 400), /stamp\(entry\.at\)/);
+  assert.match(panelCss, /grid-template-columns: 76px minmax\(0, 1fr\)/);
 });

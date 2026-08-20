@@ -746,6 +746,21 @@ body.panel {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/** How many tool rounds the reply took. Beside the model rather than out at the
+    edge with the clock: both answer "what produced this", and the count is only
+    there on the turns that had one, so a row that ends up crowded is a row
+    about a long agentic turn — which is the one worth crowding. */
+.who .who-rounds {
+  font-weight: 400;
+  letter-spacing: 0;
+  opacity: 0.7;
+  white-space: nowrap;
+  flex: none;
+}
+.who .who-rounds:not(:empty)::before {
+  content: '· ';
+  opacity: 0.6;
+}
 /** When it was said. Pushed to the far edge so the row reads name, model, time
     — and so the model name, which is the variable-width part, keeps the middle
     and ellipsises there rather than shoving the clock off the panel. */
@@ -765,6 +780,13 @@ body.panel {
   overflow-wrap: anywhere;
   font-size: 12px;
   line-height: 1.5;
+}
+
+/** A turn whose commands survived and whose words never arrived. The panel
+    saying what happened, not the model — so it reads as the note it is. */
+.bubble-cut {
+  font-style: italic;
+  opacity: 0.7;
 }
 
 .turn.user .bubble {
@@ -2134,7 +2156,10 @@ body.panel {
 .flow-history { flex: 1; min-height: 0; overflow-y: auto; }
 .flow-event {
   display: grid;
-  grid-template-columns: 42px minmax(0, 1fr);
+  /* 42px held a bare `05:27`. The stamp carries its date now — a Flow run is
+     built to be left going and is usually read the morning after — and a column
+     narrower than the thing in it wraps the date onto its own line. */
+  grid-template-columns: 76px minmax(0, 1fr);
   gap: 7px;
   border-left: 2px solid var(--line);
   padding: 4px 0 4px 7px;

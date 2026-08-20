@@ -17,6 +17,8 @@ import { log } from '../logger.js';
 const THINKING_LIMIT = 100_000;
 const TOOL_RUN_LIMIT = 40_000;
 const TOOLS_PER_MESSAGE = 100;
+/** A tool loop has no round cap (D126). The number written to disk has one. */
+const MAX_ROUNDS = 10_000;
 
 /**
  * A session is settings plus a transcript, so the shapes are checked here and
@@ -59,7 +61,19 @@ function invalidPatch(body) {
       // The same check the chat route runs, from the same place. A transcript
       // the one accepts and the other rejects is a conversation you can hold
       // and never save.
-      const bad = contentProblem(m.content);
+      //
+      // With one exception, and it is the reason a turn survives being cut:
+      // every tool round is written to the session as it finishes, and until
+      // the model writes its first word after one, the only thing that message
+      // has is the commands it ran. An assistant turn carrying tool runs and no
+      // words is a real record — of a turn the connection or the panel ended
+      // early — and refusing it would throw away exactly the evidence worth
+      // keeping. It is dropped before the wire, where an empty assistant turn
+      // is a vendor error rather than a record.
+      const evidenceOnly = m.role === 'assistant'
+        && m.content === ''
+        && Array.isArray(m.tools) && m.tools.length > 0;
+      const bad = evidenceOnly ? null : contentProblem(m.content);
       if (bad) return `each message needs valid content — ${bad}`;
       // Which model wrote it, kept so a reopened transcript can still say. The
       // panel's own bookkeeping — it is never sent to a provider — but it is
@@ -70,6 +84,13 @@ function invalidPatch(body) {
       // before the wire, kept on disk — so a reopened transcript can still put
       // a time against each turn instead of only against the session.
       if (m.at !== undefined && !Number.isFinite(m.at)) return 'message at must be a timestamp in milliseconds';
+      // How many tool rounds the reply took, shown beside the model name. A
+      // count, not a duration: three rounds is what makes an answer that took
+      // four minutes explicable when you read it back a week later.
+      if (m.rounds !== undefined) {
+        if (!Number.isInteger(m.rounds) || m.rounds < 0) return 'message rounds must be a whole number';
+        if (m.rounds > MAX_ROUNDS) return `message rounds must be at most ${MAX_ROUNDS}`;
+      }
       // What the model reasoned, and what it ran, so a reopened conversation is
       // the same conversation rather than the answers with the working removed.
       // Panel bookkeeping like `model` and `at`, and bounded here for the same

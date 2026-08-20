@@ -437,6 +437,9 @@ export function chatRoutes(ctx) {
     // times running is, and that is what this watches for.
     const guard = createLoopGuard();
     let textChars = 0;
+    // Calls run by the adapter itself rather than handed back as tool_use.
+    // Outside the loop because that runtime has no loop here to count with.
+    let executed = 0;
 
     // Which model is answering, before it says anything. The panel labels the
     // reply with it, and that is most useful while the reply is being written
@@ -481,6 +484,15 @@ export function chatRoutes(ctx) {
               signal: stream.signal,
               origin: shellOrigin(provider),
               cwd,
+              // Which round this call belongs to, so its script is named after
+              // it. The loop guard counts rounds of the *other* path — the one
+              // that hands `tool_use` back to be executed here — and never
+              // advances on this one, so `guard.rounds + 1` named every script
+              // in a five-call turn `r01`. Caught live on LFM2.5, which is the
+              // only adapter that takes this path. A call is its own round
+              // here: this runtime executes them one at a time as it goes,
+              // and there is no round for it to belong to.
+              round: (executed += 1),
             });
           },
         })) {
@@ -533,6 +545,7 @@ export function chatRoutes(ctx) {
                 signal: stream.signal,
                 origin: shellOrigin(provider),
                 cwd,
+                round: seen.round,
               })
               : { content: `Unknown tool "${call.name}".`, isError: true };
 

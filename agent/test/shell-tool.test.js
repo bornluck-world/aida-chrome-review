@@ -180,3 +180,37 @@ test('a job that never started says so instead of reporting no output', async (t
   assert.match(result.content, /could not be started/);
   assert.match(result.content, /ENAMETOOLONG/);
 });
+
+test('the script is named after the round it ran in and what it was for', async (t) => {
+  const agent = await startTestAgent({ shellMode: 'auto' });
+  t.after(() => agent.close());
+  if (!agent.ctx.powershell) return;
+
+  const cwd = join(agent.ctx.config.flowScriptDirectory, 'conversation-named');
+  await runShellTool({
+    ctx: agent.ctx,
+    input: { command: 'Write-Output named', purpose: "Get today's date from the machine." },
+    emit: () => {},
+    cwd,
+    round: 2,
+  });
+
+  const [name] = readdirSync(cwd).filter((f) => f.endsWith('.ps1'));
+  // Local clock, round, purpose, and the job id once - not a UUID written out
+  // twice with a UTC timestamp in front of it.
+  assert.match(name, /^\d{8}-\d{6}-r02-get-todays-date-from-machine-[0-9a-f]{8}\.ps1$/, name);
+});
+
+test('an adapter that runs its own tools still numbers its rounds', async (t) => {
+  // The loop guard counts rounds of the path that hands `tool_use` back to the
+  // route; the local adapter executes calls itself and never advances it, so
+  // `guard.rounds + 1` named every script in a five-call turn `r01`. Caught
+  // live on LFM2.5, which is the only adapter that takes that path.
+  const chat = readFileSync(new URL('../src/routes/chat.js', import.meta.url), 'utf8');
+  const from = chat.indexOf('executeTool:');
+  const call = chat.slice(from, chat.indexOf('});', from));
+  // The line, not the block: the block explains the bug and therefore contains
+  // the wrong spelling on purpose.
+  const line = call.split('\n').find((l) => l.trim().startsWith('round:'));
+  assert.match(line, /round: \(executed \+= 1\),/);
+});

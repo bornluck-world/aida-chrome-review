@@ -320,10 +320,68 @@ test('none of it reaches a provider', () => {
   // at the wire. A strict vendor that rejects a turn over a field it did not
   // expect would be rejecting one nothing needed to send.
   const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
-  const sends = panelJs.match(/messages\.map\(\(\{[^}]*\}\) => \(\{[^}]*\}\)\)/g) ?? [];
+  // One function does the stripping now, so there is one thing to check rather
+  // than one per call site — and both call sites go through it.
+  const sends = panelJs.match(/messages: forWire\(messages\)/g) ?? [];
   assert.ok(sends.length >= 2, 'the chat and compact paths both map the transcript down');
-  for (const send of sends) {
-    assert.ok(!send.includes('thinking'), send);
-    assert.ok(!send.includes('tools'), send);
+  const fn = panelJs.slice(panelJs.indexOf('function forWire('));
+  const body = fn.slice(0, fn.indexOf('\n}'));
+  assert.match(body, /\.map\(\(\{ role, content \}\) => \(\{ role, content \}\)\)/);
+  for (const field of ['thinking', 'tools', 'rounds', 'model', 'at']) {
+    assert.ok(!body.includes(`${field}:`), `${field} must not reach the wire`);
   }
+  // And a turn cut before it said anything is dropped whole: it is a record of
+  // what ran, and an assistant message with no content is a vendor error.
+  assert.match(body, /filter\(\(m\) => !\(m\.role === 'assistant' && !m\.content\)\)/);
+});
+
+test('a turn cut before it spoke is stored for what it ran', async (t) => {
+  // Every tool round is written to the session as it finishes, so a turn ended
+  // by a dropped connection or a closed panel keeps its commands. Until the
+  // model writes its first word, the only thing that message has is those.
+  const { startTestAgent } = await import('./helpers.js');
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+  const created = await (await agent.fetch('/sessions', { method: 'POST', headers: auth, body: '{}' })).json();
+  const patch = async (message) => (await agent.fetch(`/sessions/${created.id}`, {
+    method: 'PATCH', headers: auth, body: JSON.stringify({ messages: [message] }),
+  })).status;
+
+  const cut = { role: 'assistant', content: '', rounds: 2, tools: [{ command: 'Get-Date', output: '2026-08-21' }] };
+  assert.equal(await patch(cut), 200, 'commands and no words is a record');
+
+  // And it is the *evidence* that earns the exception, not the empty string.
+  assert.equal(await patch({ role: 'assistant', content: '' }), 400);
+  assert.equal(await patch({ role: 'assistant', content: '', tools: [] }), 400);
+  assert.equal(await patch({ role: 'user', content: '' }), 400);
+
+  // What comes back is what went in.
+  const back = await (await agent.fetch(`/sessions/${created.id}`, { headers: auth })).json();
+  assert.equal(back.messages.at(-1).content, '');
+  assert.equal(back.messages.at(-1).tools[0].command, 'Get-Date');
+});
+
+test('a stored turn says how many rounds it took', async (t) => {
+  const { startTestAgent } = await import('./helpers.js');
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+  const created = await (await agent.fetch('/sessions', { method: 'POST', headers: auth, body: '{}' })).json();
+  const patch = async (message) => (await agent.fetch(`/sessions/${created.id}`, {
+    method: 'PATCH', headers: auth,
+    body: JSON.stringify({ messages: [{ role: 'assistant', content: 'ok', ...message }] }),
+  })).status;
+
+  assert.equal(await patch({ rounds: 4 }), 200);
+  assert.equal(await patch({ rounds: 0 }), 200);
+  assert.equal(await patch({ rounds: -1 }), 400);
+  assert.equal(await patch({ rounds: 2.5 }), 400);
+  assert.equal(await patch({ rounds: '4' }), 400);
+  assert.equal(await patch({ rounds: 10_001 }), 400);
+
+  const back = await (await agent.fetch(`/sessions/${created.id}`, { headers: auth })).json();
+  assert.equal(back.messages.at(-1).rounds, 0);
 });

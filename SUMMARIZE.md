@@ -162,6 +162,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D154](#d154) | The output cap is its own number, and a reply cut off by it asks for the rest | 2026-08-20 |
 | [D155](#d155) | A reopened turn brings back its reasoning and its commands, and a long one is drawn from its end | 2026-08-21 |
 | [D156](#d156) | A command is a file, not a command line | 2026-08-21 |
+| [D157](#d157) | A turn is written down as it happens, and says what it cost | 2026-08-21 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -5696,3 +5697,85 @@ the approval is released. Each was checked to fail without its fix. Not driven
 from a real OpenRouter turn emitting a 40,000-character command, which would
 spend a large generation to prove what the spawn already proves. 562 tests
 passing.
+
+## D157
+### A turn is written down as it happens, and says what it cost
+
+**Chosen:** every tool round writes the turn into the session as it finishes;
+an assistant message carries `rounds`; and a `.ps1` is named after the round it
+ran in and what the model said it was for, on the local clock.
+
+**A record that only exists at the end is not a record.** [D155](#d155) gave a
+turn its reasoning and its commands, and wrote them at `done` — so an hour of
+commands ended by a dropped connection, a closed panel or Stop left nothing
+behind at all. The shape of turn whose evidence is worth most was exactly the
+shape that had none. Each round now writes the whole turn, rewritten in place:
+one turn however many rounds it takes, and `saveTranscript` is debounced, so a
+burst of rounds is still one PATCH.
+
+**Which forced a decision about an empty turn.** Until the model writes its
+first word after a command, the message has nothing but the commands — and
+`contentProblem` refuses empty content everywhere, for the good reason that a
+vendor rejects an empty assistant turn. So the two questions are separated:
+on disk, an assistant message carrying tool runs and no words is a real record
+and is accepted; at the wire it is dropped whole by `forWire`. It is drawn as
+what it is — *This turn ended before the reply was written* — rather than as an
+empty bubble under two tool cards, which reads as a reply that failed to
+render.
+
+**And it fixed the gap [D155](#d155) recorded rather than folded in.** A record
+written every round *has* to keep every segment of prose: `continueTurn` resets
+`answer`, so each round would otherwise overwrite the last one's words with
+nothing. Segments are kept and joined, which means what a model says before a
+tool call is now stored — and therefore sent back on the next turn, which is
+the wire change that made it worth deciding rather than doing quietly.
+
+### The count, beside the name
+
+`rounds` rides on the message like `model` and `at` do. The composer hint has
+carried the count since [D149](#d149) and loses it the moment the turn ends,
+which is the wrong half of a conversation's life: an answer that took four
+rounds and four minutes is indistinguishable, a week later, from one the model
+simply knew. A later bubble carries the model name and the count too — a
+fourth-round turn labelled only "AIDA" is one you cannot tell from a fresh
+reply.
+
+**Every turn says its date now, not only its time.** Dropping the date for
+today is right for a conversation you are in the middle of and wrong for every
+other kind: a panel left open across midnight, a tab reopened tomorrow, a
+transcript read back to work out when something ran. Flow's history rows take
+the same stamp, being the surface most likely to be read the morning after.
+
+### A script named after what it is
+
+Chat had no call id to use as Flow's stem, so the name fell back to the job id —
+which is also the suffix. The result was 84 characters carrying one UUID twice
+and nothing about the command:
+
+    20260820212139-3f2a1c88-9d1e-4b77-a0c5-6e2b8f4d1a09-3f2a1c889d1e.ps1
+    20260821-054836-r01-run-first-requested-command-retrieve-current-ef53b045.ps1
+
+`purpose` is already required reading — the approval card shows it — so naming
+the file after it costs the model nothing new. And the stamp is **local**: it
+was `toISOString()`, so a command run at 05:27 named itself 2126 the previous
+day, a date and eight hours away from the stamp the panel puts beside the same
+turn. Sorting is what the date part is for, and it sorts identically either way
+on one machine.
+
+**Two things only the live run could find.** The panel rebuilds each message
+field by field on load, and `rounds` was written to disk, returned by the
+route, and dropped on the way in — the comment above that list says exactly
+this happened once before with `model`. And the loop guard counts rounds of the
+path that hands `tool_use` back to the route; the local adapter runs its calls
+itself and never advances it, so `guard.rounds + 1` named every script in a
+three-call turn `r01`. Both halves were correct on their own, which is why the
+source-string tests could not see either.
+
+Verified live, driving real turns in the real side panel: on LFM2.5, two rounds
+where the session file on disk held `rounds: 1` with the first command and
+empty content **while the second was still running**, then `rounds: 2` with
+both and the prose; on Luna, three rounds landing as `r01`, `r02`, `r03` with
+local timestamps, the panel reading `AIDA · openai/gpt-5.6-luna · 3 rounds ·
+Aug 21 05:48 AM`; and a seeded cut turn reopening as its commands, its count,
+and the sentence saying the reply never arrived. Each fix was checked to fail
+without itself. 573 tests passing.

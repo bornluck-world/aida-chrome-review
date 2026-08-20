@@ -1,5 +1,6 @@
 import { STATE } from '../shell/jobs.js';
 import { stripAnsi } from '../shell/ansi.js';
+import { commandScriptName } from '../shell/scripts.js';
 import { ensureWorkdir } from '../sessions/workdir.js';
 
 /**
@@ -42,7 +43,7 @@ const MAX_RESULT_CHARS = 24_000;
  * the approval prompt and live output. The returned value is the tool_result
  * content the model sees.
  */
-export async function runShellTool({ ctx, input, emit, signal, origin = 'local', cwd = null }) {
+export async function runShellTool({ ctx, input, emit, signal, origin = 'local', cwd = null, round = null }) {
   const command = typeof input?.command === 'string' ? input.command : '';
   if (!command.trim()) {
     return { content: 'Error: no command supplied.', isError: true };
@@ -74,8 +75,19 @@ export async function runShellTool({ ctx, input, emit, signal, origin = 'local',
   // commands act on, so a run leaves a trail that can be read afterwards. A
   // caller with no conversation — MCP — gets the shared root instead, which is
   // where Flow's own scripts sat before runs were given a directory each.
+  //
+  // Named after the round it ran in and what the model said it was for, since
+  // Chat has no call id to use as Flow does: `r02-get-todays-date` rather than
+  // a UUID written out twice. `purpose` is already required reading — it is
+  // what the approval card shows — so this costs the model nothing new.
   const scriptDirectory = cwd ?? ctx.config?.flowScriptDirectory ?? null;
-  const job = ctx.jobs.create({ command, origin, cwd: cwd ?? undefined, scriptDirectory });
+  const job = ctx.jobs.create({
+    command,
+    origin,
+    cwd: cwd ?? undefined,
+    scriptDirectory,
+    scriptName: commandScriptName({ round, purpose: input?.purpose }),
+  });
 
   // `create` decides; it does not spawn. Approval calls `start` for us when the
   // user says yes, but a job that is allowed outright — auto mode, or an

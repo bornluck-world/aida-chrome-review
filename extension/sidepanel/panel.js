@@ -21,21 +21,35 @@ let port = null;
 /* ---------- rendering ---------- */
 
 /**
- * When a turn was said, short enough to sit in a 345px header.
+ * When a turn was said: the date and the time, always both.
  *
- * Time alone for today, date and time before that. A transcript reopened days
- * later is the case that needs the date, and a conversation held this afternoon
- * is the case that must not be cluttered with one.
+ * It used to drop the date for anything said today, on the reasoning that a
+ * conversation held this afternoon should not be cluttered with one. That is
+ * true of a conversation you are in the middle of and wrong of every other
+ * kind: a panel left open across midnight, a tab reopened tomorrow, and a
+ * transcript being read back to work out when something ran all show `05:27`
+ * and leave you to guess the day. Guessing is the failure; six more characters
+ * is not.
  */
 function stamp(at) {
   if (!Number.isFinite(at)) return '';
   const d = new Date(at);
   const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const today = new Date();
-  const sameDay = d.getFullYear() === today.getFullYear()
-    && d.getMonth() === today.getMonth()
-    && d.getDate() === today.getDate();
-  return sameDay ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+  return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+}
+
+/**
+ * How many tool rounds a reply took, said beside the model that wrote it.
+ *
+ * The composer hint carries this while the turn runs and loses it the moment
+ * the turn ends ([D149](../../SUMMARIZE.md#d149)) — which is the wrong half of
+ * the conversation's life. An answer that took four rounds and four minutes is
+ * indistinguishable, a week later, from one the model simply knew; the count
+ * is what makes the reread explicable. Empty below one, because "0 rounds" is
+ * an ordinary reply with a number bolted to it.
+ */
+function roundsLabel(n) {
+  return Number.isInteger(n) && n > 0 ? `${n} round${n === 1 ? '' : 's'}` : '';
 }
 
 /**
@@ -96,7 +110,12 @@ function turn(role, text = '', modelName = '', index = null, at = null) {
   when.textContent = stamp(at);
   // The full date on hover, since the line itself is abbreviated to fit.
   if (Number.isFinite(at)) when.title = new Date(at).toLocaleString();
-  who.append(label, model, when);
+  // How much work the answer took, in the one unit that survives a reload. It
+  // arrives later than the model name and earlier than the time — the count
+  // moves while the turn runs — so, like both of those, its own element.
+  const rounds = document.createElement('span');
+  rounds.className = 'who-rounds';
+  who.append(label, model, rounds, when);
 
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
@@ -135,7 +154,7 @@ function turn(role, text = '', modelName = '', index = null, at = null) {
   // A prompt of yours is a new dot; anything else can still shift the ones
   // already there, so the rail is redrawn either way.
   renderPromptRail();
-  return { wrap, bubble, model, when };
+  return { wrap, bubble, model, when, rounds };
 }
 
 /**
@@ -359,6 +378,25 @@ function turnActions(wrap, bubble) {
     }),
   );
   return row;
+}
+
+/**
+ * The transcript as a provider sees it: role and content, and nothing else.
+ *
+ * The panel keeps `model`, `at`, `rounds`, `thinking` and `tools` on a message
+ * so a reopened conversation can say who wrote it, when, how long it took and
+ * what it ran. A provider has no use for any of that, and sending fields an
+ * adapter does not expect is how a strict vendor starts rejecting turns for a
+ * reason nobody can see.
+ *
+ * A turn cut before it said a word is dropped whole. It is kept on disk for the
+ * commands it ran; on the wire an assistant message with no content is not a
+ * record of anything, it is a 400 from the vendor.
+ */
+function forWire(list) {
+  return list
+    .filter((m) => !(m.role === 'assistant' && !m.content))
+    .map(({ role, content }) => ({ role, content }));
 }
 
 /** Tie a drawn turn to its place in `messages`, which is what Branch cuts at. */
@@ -948,6 +986,23 @@ function ask(text) {
     }
     return run;
   };
+  /**
+   * This turn's slot in `messages`, claimed at the first boundary worth
+   * keeping and rewritten at every boundary after it.
+   */
+  let turnIndex = null;
+  /** Tool rounds completed so far, shown beside the label and stored with it. */
+  let rounds = 0;
+  /**
+   * The prose of the whole turn, one entry per bubble.
+   *
+   * `answer` is a single bubble's worth and `continueTurn` resets it, so what a
+   * model says *before* a tool call used to be dropped: only the last segment
+   * was ever stored, and therefore only the last segment was sent back on the
+   * next turn. A record written at every round has to keep them all, or each
+   * round would overwrite the last one's words with nothing.
+   */
+  const segments = [];
   setBusy(true);
 
   port = chrome.runtime.connect({ name: PORT_CHAT });
@@ -962,10 +1017,58 @@ function ask(text) {
 
   /** After a tool runs the model keeps talking, so start a fresh bubble. */
   const continueTurn = () => {
+    // Kept, not discarded. What was said before the command is part of the
+    // answer, and the reader has it on screen already.
+    if (answer) segments.push(answer);
+    rounds += 1;
     live = turn('assistant');
+    // A later bubble names its model and its round for the same reason the
+    // first one names its model: this is the transcript from here on, and a
+    // turn that says "AIDA" and nothing else in its fourth round is a turn you
+    // cannot tell apart from a fresh reply.
+    live.model.textContent = turnModel ?? '';
+    live.rounds.textContent = roundsLabel(rounds);
     live.bubble.classList.add('cursor');
     answer = '';
     return live;
+  };
+
+  /**
+   * Write this turn into the conversation as it stands, and save it.
+   *
+   * At every round boundary, not only at the end. A turn's evidence used to
+   * exist nowhere but the DOM until `done` arrived, so an hour of commands
+   * ended by a dropped connection, a closed panel or a Stop left nothing
+   * behind at all — the one shape of turn whose record is worth most is
+   * exactly the shape that had none. The message is rewritten in place rather
+   * than appended, because it is one turn however many rounds it takes.
+   *
+   * `saveTranscript` is debounced, so a burst of rounds is still one PATCH.
+   */
+  const recordTurn = () => {
+    const prose = [...segments, answer].filter(Boolean).join('\n\n');
+    if (!prose && toolRuns.size === 0) return null;
+    const at = Date.now();
+    const message = {
+      role: 'assistant',
+      content: prose,
+      model: turnModel ?? undefined,
+      at,
+      ...(rounds ? { rounds } : {}),
+      // The reasoning and the commands that produced this reply, so a reopened
+      // conversation is the same conversation. Panel bookkeeping like `model`
+      // and `at` — stored on disk, stripped before the wire.
+      ...(think?.body.textContent ? { thinking: think.body.textContent } : {}),
+      ...(toolRuns.size ? { tools: storableRuns(toolRuns) } : {}),
+    };
+    if (turnIndex === null) {
+      messages.push(message);
+      turnIndex = messages.length - 1;
+    } else {
+      messages[turnIndex] = message;
+    }
+    saveTranscript();
+    return at;
   };
 
   const target = () => live ?? first;
@@ -1027,6 +1130,7 @@ function ask(text) {
           tone: 'bad',
         });
         continueTurn();
+        recordTurn();
         break;
       }
 
@@ -1154,39 +1258,34 @@ function ask(text) {
         // you were waiting for as much as the prose around it.
         catchUp();
         continueTurn();
+        // And a boundary is where the turn is written down: everything up to
+        // here survives whatever happens to the rest of it.
+        recordTurn();
         break;
       }
 
       case 'done': {
         const t = target();
-        // `model` rides with the message so the label survives a reload, a
-        // session switch, and the panel being closed and reopened.
+        // The last of many writes rather than the only one, and the one that
+        // knows the reply is finished. `model` rides with the message so the
+        // label survives a reload, a session switch, and the panel being closed
+        // and reopened.
+        const at = recordTurn();
         if (answer) {
           // Stamped when it finished, which is the honest time for a reply that
           // may have been written over an hour of tool rounds. The bubble was
           // created when the turn started and has had no time on it until now.
-          const at = Date.now();
           t.when.textContent = stamp(at);
           t.when.title = new Date(at).toLocaleString();
-          messages.push({
-            role: 'assistant',
-            content: answer,
-            model: turnModel ?? undefined,
-            at,
-            // The reasoning and the commands that produced this reply, so a
-            // reopened conversation is the same conversation. Both are the
-            // panel's bookkeeping like `model` and `at` are — stored on disk,
-            // stripped before the wire — and both were previously lost the
-            // moment the panel closed: the answer came back and everything
-            // that explained it did not.
-            ...(think?.body.textContent ? { thinking: think.body.textContent } : {}),
-            ...(toolRuns.size ? { tools: storableRuns(toolRuns) } : {}),
-          });
+          t.rounds.textContent = roundsLabel(rounds);
           // Now, not at creation: the reply had no place in `messages` while it
           // was still being written, and Branch needs somewhere to cut.
-          markTurn(t.wrap, messages.length - 1);
+          markTurn(t.wrap, turnIndex);
         }
-        else if (cards.size === 0) t.bubble.textContent = '(no content returned)';
+        else if (cards.size === 0 && segments.length === 0) t.bubble.textContent = '(no content returned)';
+        // A trailing bubble with nothing in it. The turn is recorded either
+        // way — what it ran and whatever it said in an earlier round — and an
+        // empty bubble under a tool card reads as a reply that failed.
         else t.wrap.remove();
         // Said as a note rather than an error, because nothing failed: the
         // model stopped for a reason it reported, and the reader needs the
@@ -1215,6 +1314,9 @@ function ask(text) {
         // doesn't keep a blank bubble that looks like a successful reply.
         const t = target();
         if (!answer) t.wrap.remove();
+        // What it managed before the error is still what it did. The last
+        // round already wrote itself down; this keeps anything said since.
+        recordTurn();
         turn('error', explain(event));
         finish();
         break;
@@ -1249,6 +1351,9 @@ function ask(text) {
     const cut = port !== null;
     finish();
     if (cut) {
+      // The case this record exists for. Whatever ran and whatever was said is
+      // written down before the note explaining that the rest never arrived.
+      recordTurn();
       turn('note', 'The connection to the agent dropped before the reply finished — '
         + 'the turn was cut, not completed. Check the agent window; a command it had '
         + 'already started is still running there.');
@@ -1262,7 +1367,7 @@ function ask(text) {
       // panel's bookkeeping — a provider has no use for it, and sending fields
       // an adapter does not expect is how a strict vendor starts rejecting
       // turns for a reason nobody can see.
-      messages: messages.map(({ role, content }) => ({ role, content })),
+      messages: forWire(messages),
       provider: selectedProvider ?? undefined,
       // Exactly what the Instruction pane shows. Memory is *not* folded in
       // here: the agent holds it, so sending a copy would let the two drift
@@ -2439,7 +2544,7 @@ async function compactChat({ auto = null } = {}) {
   tick();
   const ticking = setInterval(tick, 1_000);
 
-  const res = await send(MSG.CHAT_COMPACT, { provider, messages: messages.map(({ role, content }) => ({ role, content })) });
+  const res = await send(MSG.CHAT_COMPACT, { provider, messages: forWire(messages) });
   clearInterval(ticking);
   button.textContent = 'Compact';
 
@@ -2688,6 +2793,12 @@ async function openSession(id) {
       content: m.content,
       ...(m.model ? { model: m.model } : {}),
       ...(Number.isFinite(m.at) ? { at: m.at } : {}),
+      // Every field the store keeps has to be named here, and this list is the
+      // reason the comment above it exists — `rounds` was written to disk,
+      // returned by the route, and dropped on the way in, so a reopened turn
+      // said nothing about the work it took. Found live; the source-string
+      // tests could not see it, because each half was correct on its own.
+      ...(Number.isInteger(m.rounds) ? { rounds: m.rounds } : {}),
       ...(m.thinking ? { thinking: m.thinking } : {}),
       ...(Array.isArray(m.tools) && m.tools.length ? { tools: m.tools } : {}),
     });
@@ -2793,6 +2904,17 @@ function drawTurns(list, from = 0, { before = null } = {}) {
   list.forEach((m, offset) => {
     const i = from + offset;
     const t = turn(m.role === 'user' ? 'user' : 'assistant', m.content, m.model ?? '', i, m.at ?? null);
+    // How much work it took, beside who did it. Written by the turn that made
+    // the message, so a reread says "4 rounds" a week later exactly as the
+    // composer hint said it while the turn was running.
+    t.rounds.textContent = roundsLabel(m.rounds);
+    // A turn that was cut before it said anything: the commands survived and
+    // the words never existed. Said, rather than left as an empty bubble under
+    // two tool cards, which reads as a reply that failed to render.
+    if (m.role === 'assistant' && !m.content) {
+      t.bubble.textContent = 'This turn ended before the reply was written.';
+      t.bubble.classList.add('bubble-cut');
+    }
     if (m.thinking) {
       const think = thinkingBlock(t.wrap);
       think.body.textContent = m.thinking;
@@ -5381,7 +5503,11 @@ function renderFlow(run) {
     row.className = 'flow-event';
     const at = document.createElement('span');
     at.className = 'flow-event-time';
-    at.textContent = new Date(entry.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    // The same stamp a chat turn carries, date included. A Flow run is the
+    // thing most likely to be read the morning after — it is built to be left
+    // going — and `02:14` on its own does not say which night that was.
+    at.textContent = stamp(entry.at);
+    at.title = new Date(entry.at).toLocaleString();
     const text = document.createElement('span');
     text.textContent = flowHistoryLabel(entry);
     row.append(at, text);
