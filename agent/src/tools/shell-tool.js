@@ -60,7 +60,22 @@ export async function runShellTool({ ctx, input, emit, signal, origin = 'local',
     }
   }
 
-  const job = ctx.jobs.create({ command, origin, cwd: cwd ?? undefined });
+  // Every command is written to a `.ps1` and run from there, the way Flow has
+  // always run its calls. Not decoration: the command used to be handed to
+  // PowerShell as an argv entry, and Windows caps a process command line at
+  // 32,767 characters — measured here at 32,439 characters of command with the
+  // encoding preamble in front, and about 1,019 with a visible console, whose
+  // launcher base64s the command twice. Past that the spawn is refused outright
+  // and the turn dies with `ENAMETOOLONG`. That was survivable while a reply
+  // could only be 4,096 tokens long; a model that may now write 128,000 of them
+  // can put a whole file in a here-string.
+  //
+  // The script goes in the conversation's own directory, beside the files the
+  // commands act on, so a run leaves a trail that can be read afterwards. A
+  // caller with no conversation — MCP — gets the shared root instead, which is
+  // where Flow's own scripts sat before runs were given a directory each.
+  const scriptDirectory = cwd ?? ctx.config?.flowScriptDirectory ?? null;
+  const job = ctx.jobs.create({ command, origin, cwd: cwd ?? undefined, scriptDirectory });
 
   // `create` decides; it does not spawn. Approval calls `start` for us when the
   // user says yes, but a job that is allowed outright — auto mode, or an
@@ -145,6 +160,10 @@ function formatResult(ctx, job, result) {
   }
 
   const lines = [`exit code: ${result.exitCode ?? 'none'}`];
+  // A job that never became a process has no exit code and no output, which on
+  // its own reads as a command that ran and said nothing. The model has to be
+  // told the difference or it reports an empty answer as a result.
+  if (result.error) lines.push(`the command could not be started: ${result.error}`);
   if (result.killed) lines.push('the command was stopped before finishing');
   if (result.truncated) lines.push('output exceeded the limit and was truncated');
   lines.push('', output || '(no output)');

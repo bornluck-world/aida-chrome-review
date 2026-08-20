@@ -161,6 +161,39 @@ export function createJobs({ config, policy, audit, powershell }) {
     job.events.emit('event', event);
   }
 
+  /**
+   * End a job that never became a process.
+   *
+   * An `exit` event, not a silent state change: every caller learns that a job
+   * is over by hearing one, and `awaitCommandExit` resolves on it. A failure
+   * before the spawn that skipped the event would leave a chat turn waiting on
+   * a process that is never coming.
+   */
+  function failBeforeStart(job, reason, detail = null) {
+    job.state = STATE.FAILED;
+    job.finishedAt = Date.now();
+    job.error = detail ? `${reason}: ${detail}` : reason;
+    emit(job, {
+      type: 'exit',
+      exitCode: null,
+      signal: null,
+      error: job.error,
+      truncated: false,
+      killed: false,
+    });
+    audit.finished({
+      id: job.id,
+      origin: job.origin,
+      exitCode: null,
+      signal: null,
+      ms: Date.now() - job.createdAt,
+      truncated: false,
+      killed: false,
+      error: reason,
+    });
+    return job;
+  }
+
   function start(job) {
     if (job.state !== STATE.RUNNING) return job;
     if (job.scriptPath) {
@@ -168,28 +201,7 @@ export function createJobs({ config, policy, audit, powershell }) {
         materializePowerShellScript(job.scriptPath, job.command);
         job.scriptCreated = true;
       } catch (err) {
-        job.state = STATE.FAILED;
-        job.finishedAt = Date.now();
-        job.error = `script_write_failed: ${err.message}`;
-        emit(job, {
-          type: 'exit',
-          exitCode: null,
-          signal: null,
-          error: job.error,
-          truncated: false,
-          killed: false,
-        });
-        audit.finished({
-          id: job.id,
-          origin: job.origin,
-          exitCode: null,
-          signal: null,
-          ms: Date.now() - job.createdAt,
-          truncated: false,
-          killed: false,
-          error: 'script_write_failed',
-        });
-        return job;
+        return failBeforeStart(job, 'script_write_failed', err.message);
       }
     }
 
@@ -201,15 +213,27 @@ export function createJobs({ config, policy, audit, powershell }) {
       return job;
     }
 
-    job.handle = runCommand({
-      bin: powershell.bin,
-      command: job.command,
-      cwd: job.cwd,
-      timeoutMs: config.commandTimeoutMs ?? DEFAULT_TIMEOUT_MS,
-      maxOutputBytes: config.maxOutputBytes ?? DEFAULT_MAX_OUTPUT,
-      visible: job.visiblePowerShell,
-      scriptPath: job.scriptPath,
-    });
+    // A spawn does not always fail asynchronously, and the runner's
+    // `child.on('error')` only ever sees the ones that do. Windows caps a
+    // process command line at 32,767 characters; libuv rejects a longer one
+    // before any process exists, and Node reports that by *throwing*. Left
+    // unwrapped it escapes through `decide`, which then never resolves the
+    // promise the chat turn is waiting on — the approval request 500s and the
+    // turn hangs forever. Materializing the script is what stops that case
+    // arising at all; this is the backstop for whatever else a spawn refuses.
+    try {
+      job.handle = runCommand({
+        bin: powershell.bin,
+        command: job.command,
+        cwd: job.cwd,
+        timeoutMs: config.commandTimeoutMs ?? DEFAULT_TIMEOUT_MS,
+        maxOutputBytes: config.maxOutputBytes ?? DEFAULT_MAX_OUTPUT,
+        visible: job.visiblePowerShell,
+        scriptPath: job.scriptPath,
+      });
+    } catch (err) {
+      return failBeforeStart(job, 'spawn_failed', err.code ?? err.message);
+    }
 
     job.handle.emitter.on('event', (event) => {
       if (event.type === 'truncated') job.truncated = true;

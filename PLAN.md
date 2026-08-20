@@ -207,6 +207,8 @@ spawn(pwshPath, ['-NoProfile', '-NonInteractive', '-Command', script], { cwd, en
 
 Prefer `pwsh` (PowerShell 7) and fall back to `powershell.exe`; resolve once at startup and report which was found via `/health`. `-NoProfile` keeps user profile scripts out of the execution path; `-NonInteractive` makes a prompt fail fast instead of hanging forever.
 
+**The command itself does not travel on the command line.** Every command a model runs — Flow ([D141](SUMMARIZE.md#d141)), Chat and MCP ([D156](SUMMARIZE.md#d156)) — is written to a `.ps1` first and invoked by path, so argv carries a short filename. Windows caps a process command line at 32,767 characters and libuv refuses a longer one *before a process exists*, by throwing rather than by the runner's `error` event: measured at 32,439 characters of command, and 1,019 with a visible console, whose launcher base64s the command twice. A spawn refused anyway fails the job with an `exit` event; it must never throw out of `start`, which is called from `decide` before the waiting caller is released.
+
 **Job model** — commands are long-lived, so they get IDs rather than a blocking response:
 
 | Route | Does |
@@ -641,7 +643,7 @@ aida-chrome/
 ├── sessions/†                      # chat sessions (§17)
 └── memory.json†                    # the memory behind §17.6
 
-<repo>/aida-temp-script/†           # the .ps1 a Flow call actually ran, kept to be read (D141)
+<repo>/aida-temp-script/†           # the .ps1 every call actually ran, kept to be read (D141, D156)
 ```
 
 `config.json` is deliberately **not** in that list. It holds no secrets — a
@@ -1139,7 +1141,7 @@ chat UI that was never designed to receive one.
 - [x] The `aida_call` protocol and its parser, in `agent/src/flow/protocol.js` — not ChatGPT-specific; every relay site already has an adapter
 - [x] Checkpointed loop: pause is a turn boundary, approvals survive a pause, results buffer while paused
 - [x] Conversation-id gating, focus restored to where you were, and repository-local run state
-- [x] Calls kept as inspectable `.ps1` files under `./aida-temp-script` ([D141](SUMMARIZE.md#d141)); the console is hidden by default because a chain of them is a pile of windows to dismiss ([D140](SUMMARIZE.md#d140))
+- [x] Calls kept as inspectable `.ps1` files under `./aida-temp-script` ([D141](SUMMARIZE.md#d141)) — which Chat and MCP now do too, and which is what keeps a long command off the command line ([D156](SUMMARIZE.md#d156)); the console is hidden by default because a chain of them is a pile of windows to dismiss ([D140](SUMMARIZE.md#d140))
 - [x] **A result too big for a chat box still gets there.** 256 KB goes in the composer and anything heavier goes as a pasted file card, with three independent catches behind that line ([D137](SUMMARIZE.md#d137), [D139](SUMMARIZE.md#d139))
 - [x] An ordinary large paste **stays text**, because a file card takes the words out of the transcript a run reads ([D136](SUMMARIZE.md#d136))
 
@@ -1578,6 +1580,8 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | Page, Tabs, Selector and Screenshot read a browser you are not looking at | They reached the agent with **no port**, so `portFor()` fell back to `config.relay?.port \|\| 19222` — every panel drove browser A, including the one running inside browser B. Nothing errors, because reading *a* browser succeeds; it is simply the wrong one, and only a tab that exists in one of them tells you ([D153](SUMMARIZE.md#d153)). | `extension/lib/agent-client.js` |
 | A second browser attaches under the first one's name | The launcher never passed `-Instance`, so the extension's built-in `19222c` default applied to both and the second had to be renamed by hand on the Setup page. It is derived from the CDP port now, and failing to set it is fatal — the name routes relay turns *and* the port stored beside it decides which Chrome the Chat tab reads ([D152](SUMMARIZE.md#d152)). | `cdp/start-aida.ps1` |
 | A probe walks the extension workers and gets the wrong one | The same trap as [D143](SUMMARIZE.md#d143), met again while *testing* the fix for it: any ad-hoc script that takes the first `chrome-extension://` service worker reads React DevTools in a seeded profile. Ask for `chrome.runtime.getManifest().name`. | `cdp/` |
+| A turn dies with `ENAMETOOLONG`, a filesystem error, having touched no file | It is `spawn`, not a path: Windows caps a process command line at 32,767 characters and the command was travelling as an argv entry — 32,439 characters through, 32,440 refused, and 1,019 with a visible console. Harmless while a reply could be 4,096 tokens; [D154](SUMMARIZE.md#d154) raised that to 128,000 and one here-string reaches it. The command is materialized to a `.ps1` now, as Flow's always was ([D156](SUMMARIZE.md#d156)). | `agent/src/tools/shell-tool.js` |
+| A spawn failure the runner plainly handles takes down the caller instead | It handles the *asynchronous* half. libuv refuses an impossible command line before any process exists, so Node **throws** and `child.on('error')` never fires. The throw left `start`, left `decide` before `job.resolveDecision?.()`, and reached the route: 500 on the approval, and a chat turn waiting forever on a promise nothing would resolve ([D156](SUMMARIZE.md#d156)). | `agent/src/shell/jobs.js` |
 | `chrome.runtime.sendMessage` from the service worker reaches nothing | A worker cannot deliver a message to its own listener — the send resolves with "Receiving end does not exist" even though the listener is plainly registered. Drive it from an extension *page*, which is what `set-instance.mjs` already does and says why. | `extension/background.js` |
 
 **The meta-lesson, worth keeping:** every one of these was invisible to unit tests and most were invisible to the CDP path. **CDP working is not evidence the extension leg works** — `Runtime.evaluate` runs in the main world, in an active tab, with no permission model. The extension has none of those three advantages. Verify the leg you ship ([D14](SUMMARIZE.md#d14)).
@@ -1626,6 +1630,12 @@ files for the next one:
 - Flow: `aida-temp-script/flow-<vendor>-<chat-id>`
 
 Stated in the instruction the model receives, so it knows where to write.
+
+Each command's own `.ps1` lands here too, flat, beside the files it acts on
+([D156](SUMMARIZE.md#d156)) — so a listing of the working directory shows the
+scripts as well as the work, which is the honest picture. Nothing prunes them:
+deleting a conversation removes its `.json` and leaves the directory, because
+what is in it is mostly not scripts.
 
 ### 17.3 Page and Tabs come from CDP
 

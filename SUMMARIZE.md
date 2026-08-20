@@ -161,6 +161,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D153](#d153) | The Chat tab reads the browser it is running in | 2026-08-20 |
 | [D154](#d154) | The output cap is its own number, and a reply cut off by it asks for the rest | 2026-08-20 |
 | [D155](#d155) | A reopened turn brings back its reasoning and its commands, and a long one is drawn from its end | 2026-08-21 |
+| [D156](#d156) | A command is a file, not a command line | 2026-08-21 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -5627,3 +5628,71 @@ commands and no Run or Deny; the clipped one read `182,400 earlier characters
 were not kept`; and scrolling to the top twice grew it to 80 and then to 110,
 the rail going 20 → 40 → 55 dots and the control disappearing at the end.
 
+## D156
+### A command is a file, not a command line
+
+**Chosen:** every command a model runs through Chat or MCP is written to a
+`.ps1` in the conversation's own directory and run from there, and a spawn the
+platform refuses ends the job instead of throwing out of it.
+
+**A command line is not a place to put a payload.** Windows caps one at 32,767
+characters, and the argv path spent that budget on the command itself.
+Measured here: 32,439 characters of command went through with the encoding
+preamble in front of it, and 32,440 did not. With a visible console the ceiling
+was **1,019** — its launcher base64s the command once for the inner shell and
+again for the host, 12,704 characters of fixed scaffold plus 18.9 characters
+for every one of the command's.
+
+**Nothing about this was new; what changed is what a reply may contain.** A
+model that could write 4,096 tokens could not produce a 32,000-character tool
+argument. [D154](#d154) raised that to the vendor's real cap — 128,000 for Luna
+— and one here-string holding a file now reaches the limit comfortably. A cap
+raised in one place became a crash in another, which is the same shape as
+[D147](#d147): a budget is only local until something else grows into it.
+
+**Flow has run its calls from files since [D141](#d141)**, for reasons that had
+nothing to do with length: a call you can read afterwards, and a script that
+survives the chat window it came from. It turns out to also be the thing that
+makes size stop mattering — argv carries a path, and the path is short. The
+machinery was already there and already tested; Chat simply was not asking for
+it.
+
+**The conversation's own directory, flat.** `aida-temp-script/conversation-<id>`
+already exists as the working directory ([§17.2](PLAN.md)), created on first
+use, so the script sits beside the files the commands act on and a run leaves a
+trail that can be read afterwards. Flat, like Flow: a model listing its own
+working directory sees the scripts it wrote, and that is honest rather than
+noise. A caller with no conversation — MCP — gets the shared root, which is
+where Flow's own scripts sat before runs were given a directory each. Nothing
+cleans these up, deliberately: the directory holds work the commands produced,
+not just the scripts, and deleting it with the conversation would throw away a
+generated report along with the `.ps1` that generated it.
+
+**`spawn` does not always fail asynchronously.** This is the part worth
+remembering. The runner has handled spawn failures since it was written — but
+through `child.on('error')`, and libuv rejects an over-long command line
+*before a process exists*, so Node reports it by **throwing**. The throw left
+`start`, left `decide`, and reached the route, which answered 500 with
+`err.code` passed straight through — the panel printed `ENAMETOOLONG` and had
+nothing else to say. Worse than the message: `decide` throws before
+`job.resolveDecision?.(approved)`, so the chat turn waiting on that promise was
+never released. Approved command, buttons already removed, no exit event ever,
+turn hung until Stop. An error handler that only covers the asynchronous half
+of an operation is not an error handler for it.
+
+**A job that never became a process says so.** It has no exit code and no
+output, which on its own reads as a command that ran and said nothing — so the
+tool result now carries `the command could not be started: spawn_failed:
+ENAMETOOLONG`. The model has to be able to tell an empty answer from a failure,
+for the same reason [D139](#d139) gives about refusals: it can only adapt to
+what it is told.
+
+Verified with real processes through the real tool path: a chat command lands
+as one `.ps1` in the conversation directory and still answers; a 40,000-
+character command — a third again past what any command line here will carry —
+runs and reports `len=40000`; and an over-long command with no script directory
+now ends FAILED with `ENAMETOOLONG` in its error while the caller waiting on
+the approval is released. Each was checked to fail without its fix. Not driven
+from a real OpenRouter turn emitting a 40,000-character command, which would
+spend a large generation to prove what the spawn already proves. 562 tests
+passing.
