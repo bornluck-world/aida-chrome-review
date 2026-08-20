@@ -164,6 +164,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D156](#d156) | A command is a file, not a command line | 2026-08-21 |
 | [D157](#d157) | A turn is written down as it happens, and says what it cost | 2026-08-21 |
 | [D158](#d158) | The harness can watch the traffic, not only the DOM | 2026-08-21 |
+| [D159](#d159) | The harness can export a session; nothing above it can | 2026-08-21 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -5838,3 +5839,57 @@ still open at the end; and a real chat turn through the extension worker showed
 `{"type":"text","text":"pong"}`, then the `done` event with its usage — followed
 by the transcript PATCH. Each accounting rule was checked to fail without
 itself. 586 tests passing.
+
+## D159
+### The harness can export a session; nothing above it can
+
+**Chosen:** `cdp.mjs storage <target>` reads a site's cookies — httpOnly
+included — plus its local and session storage, and writes them as JSON or as a
+Netscape `cookies.txt`. It lives only in the harness, values and all, and says
+at every turn that its output is a credential.
+
+**HTTPS is not the boundary, and that is the whole point.** CDP runs inside the
+browser, past TLS termination — the same reason [D158](#d158)'s `--sse` could
+read a stream body. Measured on the real browser: `Storage.getCookies` returned
+**199 cookies across 48 domains with no page attached**, and for chatgpt.com,
+**11 of 22 were httpOnly** — precisely the ones `document.cookie` and every
+content script cannot see, which is where the session token lives. Verified by
+export: `__Secure-next-auth.session-token`, the split httpOnly session JWT, came
+out in full at 4.5 KB.
+
+**This is different in kind from everything else in the harness, and the
+difference decides where it lives.** `targets`, `eval` and `network` *observe*
+a browser AIDA already drives; this *exports the credential* that browser holds,
+which lets something outside Chrome be the signed-in user. That crosses AIDA's
+standing line — drive the page the user is signed into, never hold the user's
+site logins — so it is reachable only by a person at a keyboard. Nothing on the
+agent, the model, or the MCP surface touches it, for the same reason
+the rule since [D1](#d1) keeps key material out of `GET /providers`. The requirement
+was **asked and reaffirmed**: the user wants to carry a session out, with
+values, in the harness only.
+
+**None of this is a capability AIDA grants.** Anything that can reach the debug
+port can already do all of it — the port is credential-equivalent to every
+signed-in session in the profile, and §6 now says so as a ninth requirement.
+This command only makes the reach legible, and names it a password while doing
+so.
+
+**Two things done carefully because it is a credential:**
+
+- **Host matching, not substring.** A cookie belongs to a host or a parent
+  domain a leading dot opens to subdomains — so `chatgpt.com` pulls
+  `auth.chatgpt.com` and never `evil-chatgpt.com`. Loose in the wrong direction
+  is how an export leaks a neighbour's cookie.
+- **The warning goes to stderr.** So `> jar.txt` stays clean while the "this is
+  a live session, treat it as a password" line is still seen at a terminal. The
+  Netscape output keeps the `#HttpOnly_` prefix and the subdomain flag `curl`,
+  `wget` and `yt-dlp` rely on — drop either and the tool ignores the one cookie
+  that matters.
+
+Verified live end to end: the export carried the full httpOnly session token,
+the `cookies.txt` round-tripped through `curl -b` in the correct format (the
+`403` that came back is Cloudflare fingerprinting a bare `curl`, not a gap in
+the jar), `--domain google.com` pulled 38 cookies across `.google.com` and its
+subdomains, and `--cookies` read them with no page attached. The formatting and
+the host rule are pinned by tests over synthetic cookies, each checked to fail
+without its fix. 589 tests passing.

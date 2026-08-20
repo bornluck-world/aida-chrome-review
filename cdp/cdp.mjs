@@ -11,6 +11,7 @@ import { StringDecoder } from 'node:string_decoder';
  *   node cdp/cdp.mjs targets
  *   node cdp/cdp.mjs eval <url-substring> "<expression>"
  *   node cdp/cdp.mjs network <url-substring> [--seconds N] [--filter S] [--sse]
+ *   node cdp/cdp.mjs storage <url-substring> [--cookies] [--netscape] [--all]
  */
 
 /**
@@ -739,6 +740,139 @@ export async function watchNetwork(match, {
   return summary;
 }
 
+/* ---------- cookies and storage ---------- */
+
+/**
+ * Reading a signed-in session out of the browser.
+ *
+ * This is different in kind from everything above it, and the difference is the
+ * whole reason it lives *only* here. `targets`, `eval` and `network` observe a
+ * browser AIDA is already driving; this **exports the credential** that browser
+ * holds — the httpOnly session cookies a content script cannot see, which is
+ * exactly the half that lets something outside Chrome be the signed-in user.
+ *
+ * That is a deliberate line. AIDA's whole relay posture is "drive the page the
+ * user is signed into" rather than "hold the user's site logins", and nothing
+ * on the agent, the model, or the MCP surface reaches this — the same reason
+ * `GET /providers` never returns key material. A person at a keyboard on their
+ * own machine is the only caller, and the output is a password: it belongs in a
+ * file you would protect, not a transcript or a log.
+ *
+ * CDP sees it because CDP is inside the browser, past TLS termination — HTTPS
+ * protects the wire, and the debugger is on the far side of it. Anything that
+ * can reach the debug port can already do all of this; this only makes it
+ * legible.
+ */
+
+/**
+ * Cookies whose domain matches, by the rule a browser uses: an exact host, or
+ * a parent domain a leading dot makes apply to subdomains. Substring matching
+ * would pull `evil-chatgpt.com` in with `chatgpt.com`, which for a credential
+ * export is the wrong direction to be loose in.
+ */
+export function cookiesForDomain(cookies, domain) {
+  if (!domain) return cookies.slice();
+  const needle = String(domain).replace(/^\./, '').toLowerCase();
+  return cookies.filter((c) => {
+    const d = (c.domain || '').replace(/^\./, '').toLowerCase();
+    return d === needle || d.endsWith(`.${needle}`) || needle.endsWith(`.${d}`);
+  });
+}
+
+/**
+ * Cookies as a Netscape `cookies.txt` — what `curl -b`, `wget`, `yt-dlp` and
+ * most session-import tools read.
+ *
+ * The `#HttpOnly_` domain prefix and the leading-dot "include subdomains" flag
+ * are the two conventions those tools rely on; a session cookie is httpOnly and
+ * dropping the prefix makes curl ignore exactly the cookie that matters.
+ */
+export function cookiesToNetscape(cookies) {
+  const lines = [
+    '# Netscape HTTP Cookie File',
+    '# Exported by aida cdp.mjs — this is a live session. Treat it as a password.',
+    '',
+  ];
+  for (const c of cookies) {
+    const domain = c.domain || '';
+    const expiry = !c.expires || c.expires < 0 ? '0' : String(Math.floor(c.expires));
+    lines.push([
+      (c.httpOnly ? '#HttpOnly_' : '') + domain,
+      domain.startsWith('.') ? 'TRUE' : 'FALSE',
+      c.path || '/',
+      c.secure ? 'TRUE' : 'FALSE',
+      expiry,
+      c.name ?? '',
+      c.value ?? '',
+    ].join('\t'));
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+/**
+ * The signed-in state of one site: its cookies, and its local and session
+ * storage. Cookies come browser-wide and need no page; the two storages are
+ * per-origin and are read without running any script in the page.
+ */
+export async function readStorage(match, { domain = null, all = false, cookiesOnly = false } = {}) {
+  const session = await CdpSession.connect(await browserSocketUrl());
+  try {
+    const { cookies } = await session.send('Storage.getCookies');
+
+    if (cookiesOnly) {
+      // No page attached: `--domain`, or the match read as a domain.
+      const picked = all ? cookies : cookiesForDomain(cookies, domain ?? match);
+      return { cookies: picked };
+    }
+
+    const target = await pickTarget(session, match);
+    const { sessionId } = await session.send('Target.attachToTarget', {
+      targetId: target.targetId,
+      flatten: true,
+    });
+    const origin = new URL(target.url).origin;
+    const host = new URL(target.url).hostname;
+    const picked = all ? cookies : cookiesForDomain(cookies, domain ?? host);
+
+    await session.send('DOMStorage.enable', {}, sessionId).catch(() => {});
+    const read = async (isLocalStorage) => {
+      try {
+        const { entries } = await session.send(
+          'DOMStorage.getDOMStorageItems',
+          { storageId: { securityOrigin: origin, isLocalStorage } },
+          sessionId,
+        );
+        return Object.fromEntries(entries);
+      } catch {
+        // A page with an opaque origin (about:blank, a sandboxed frame) has no
+        // storage to read; an empty object is the honest answer, not a throw.
+        return {};
+      }
+    };
+    const bundle = {
+      url: target.url,
+      origin,
+      cookies: picked,
+      localStorage: await read(true),
+      sessionStorage: await read(false),
+    };
+    await session.send('Target.detachFromTarget', { sessionId }).catch(() => {});
+    return bundle;
+  } finally {
+    session.close();
+  }
+}
+
+/** A one-line count for stderr, so piped stdout stays clean and the warning is still seen. */
+export function storageWarning(bundle) {
+  const cookies = bundle.cookies ?? [];
+  const httpOnly = cookies.filter((c) => c.httpOnly).length;
+  const parts = [`${cookies.length} cookies (${httpOnly} httpOnly)`];
+  if (bundle.localStorage) parts.push(`${Object.keys(bundle.localStorage).length} localStorage keys`);
+  if (bundle.sessionStorage) parts.push(`${Object.keys(bundle.sessionStorage).length} sessionStorage keys`);
+  return `exported ${parts.join(', ')} — this is a live session, treat it as a password`;
+}
+
 /* ---------- CLI ---------- */
 
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('cdp.mjs')) {
@@ -810,6 +944,35 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
     // A failure in the page is a failure of the watch: a script that greps this
     // output should not have to parse it to find out nothing loaded.
     process.exitCode = summary.failed.length ? 1 : 0;
+  } else if (command === 'storage') {
+    // Same flag-plucking as `network`. This command exports a live session, so
+    // the values it prints are credentials — the warning goes to stderr, which
+    // keeps a redirect of stdout to a `.txt`/`.json` clean while still being
+    // seen at a terminal.
+    const flag = (name) => {
+      const i = rest.indexOf(name);
+      if (i === -1) return null;
+      const value = rest[i + 1];
+      rest.splice(i, 2);
+      return value;
+    };
+    const has = (name) => {
+      const i = rest.indexOf(name);
+      if (i === -1) return false;
+      rest.splice(i, 1);
+      return true;
+    };
+    const netscape = has('--netscape');
+    const all = has('--all');
+    const cookiesOnly = has('--cookies') || netscape;
+    const domain = flag('--domain');
+    const [match] = rest;
+    if (!match && !domain) throw new Error('storage needs a url/title substring, or --domain');
+
+    const bundle = await readStorage(match ?? domain, { domain, all, cookiesOnly });
+    console.error(storageWarning(bundle));
+    if (netscape) process.stdout.write(cookiesToNetscape(bundle.cookies));
+    else console.log(JSON.stringify(bundle, null, 2));
   } else {
     console.log([
       'usage:',
@@ -821,6 +984,12 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
       '      --filter S    only urls containing S',
       '      --sse         print each server-sent event and websocket frame',
       '      --json        one json object per line, then a summary object',
+      '  cdp.mjs storage <url-substring>      EXPORT a site\'s cookies + storage (a live session)',
+      '      --domain D    cookies for domain D, matched by host not substring',
+      '      --cookies     cookies only, no page needed',
+      '      --netscape    cookies as a cookies.txt for curl -b / yt-dlp (implies --cookies)',
+      '      --all         every cookie in the browser, not just this site\'s',
+      '                    ⚠ prints session cookies in full — the output is a password',
       '',
       'every command takes --port <n> to choose the browser (default 19222)',
     ].join('\n'));

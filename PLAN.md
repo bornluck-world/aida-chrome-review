@@ -411,6 +411,8 @@ A localhost port that runs PowerShell is a real attack surface. Any page in any 
 7. **Execution off by default**, `approve` as the recommended mode (§4).
 8. **Structured audit log** — every command, its policy decision, exit code, and timestamp, appended to `.aida/audit.log`.
 
+**The CDP debug port is a ninth requirement wearing the harness's clothes.** The browser runs with `--remote-debugging-port`, and anything that reaches `127.0.0.1:19222` can read every signed-in session in that profile — the httpOnly cookies included, because CDP is past TLS termination. This is not a hole in AIDA; it is a property of a debuggable browser, and it is why `cdp/cdp.mjs storage` ([D159](SUMMARIZE.md#d159)) — which exports exactly that — lives **only** in the harness. Nothing on the agent, the model, or the MCP surface reaches it, for the same reason `GET /providers` never returns a key: AIDA's relay posture is to *drive the page the user is signed into*, never to *hold the user's site logins*, and a cookie export crosses that line. The port itself is credential-equivalent; keep it on loopback, and treat a machine with it open the way you would treat one with the user logged into every one of those sites — which is what it is.
+
 ---
 
 ## 7. Extension notes
@@ -615,7 +617,7 @@ aida-chrome/
 │
 ├── cdp/                            # ── live verification harness (D14)
 │   ├── start-chrome-cdp.ps1 / .bat / .js   # launch Chrome with a debug port; -Slot, -NoKill
-│   ├── cdp.mjs                     # dependency-free CDP client on global WebSocket; also `network`, the traffic watcher (D158)
+│   ├── cdp.mjs                     # dependency-free CDP client; also `network` (D158) and `storage` — a session export (D159)
 │   ├── start-aida.ps1              # shared launcher implementation (agent → chrome → extension)
 │   ├── load-extension.mjs          # loads *and reloads*; reads CHROME_PORT, not CDP_PORT (§16)
 │   ├── run-relay-demo.mjs          # scripted two-peer relay run

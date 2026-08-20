@@ -266,3 +266,62 @@ test('a stream that is not SSE is read a line at a time', () => {
   });
   assert.deepEqual(out.map((e) => e.data), ['{"a":1}', '{"b":2}'], 'the incomplete tail waits for the rest');
 });
+
+/* ---------- cookie and storage export ---------- */
+
+import { cookiesForDomain, cookiesToNetscape, storageWarning } from '../../cdp/cdp.mjs';
+
+test('a domain filter matches by host, not by substring', () => {
+  // Loose in the wrong direction for a credential: substring matching would
+  // pull evil-chatgpt.com in with chatgpt.com. A cookie belongs to a host or a
+  // parent domain a leading dot opens to subdomains, and nothing else.
+  const cookies = [
+    { name: 'a', domain: 'chatgpt.com' },
+    { name: 'b', domain: '.chatgpt.com' },
+    { name: 'c', domain: 'auth.chatgpt.com' },
+    { name: 'd', domain: 'evil-chatgpt.com' },
+    { name: 'e', domain: 'chatgpt.com.evil.test' },
+  ];
+  const names = cookiesForDomain(cookies, 'chatgpt.com').map((c) => c.name);
+  assert.deepEqual(names, ['a', 'b', 'c'], 'host, dotted parent, and subdomain — not a lookalike');
+
+  // A leading dot on the query is normalised, and no filter is everything.
+  assert.equal(cookiesForDomain(cookies, '.chatgpt.com').length, 3);
+  assert.equal(cookiesForDomain(cookies, null).length, 5);
+});
+
+test('the netscape format keeps the two conventions curl relies on', () => {
+  const out = cookiesToNetscape([
+    { name: 'sess', value: 'secret', domain: '.chatgpt.com', path: '/', secure: true, httpOnly: true, expires: 1_800_000_000 },
+    { name: 'csrf', value: 'v', domain: 'chatgpt.com', path: '/', secure: true, httpOnly: false, expires: -1 },
+  ]);
+  const lines = out.trim().split('\n');
+  assert.match(lines[0], /^# Netscape HTTP Cookie File/);
+  assert.ok(lines.some((l) => l.includes('password')), 'it says what it is');
+
+  // httpOnly is carried by the #HttpOnly_ prefix, and a dotted domain sets the
+  // include-subdomains flag TRUE — drop either and curl ignores the cookie.
+  const sess = lines.find((l) => l.includes('\tsess\t'));
+  assert.match(sess, /^#HttpOnly_\.chatgpt\.com\tTRUE\t\/\tTRUE\t1800000000\tsess\tsecret$/);
+  // A session cookie (expires -1) is written 0, which is what "session" means
+  // in this format.
+  const csrf = lines.find((l) => l.includes('\tcsrf\t'));
+  assert.match(csrf, /^chatgpt\.com\tFALSE\t\/\tTRUE\t0\tcsrf\tv$/);
+});
+
+test('the warning counts what left the browser and says it is a password', () => {
+  const line = storageWarning({
+    cookies: [{ name: 'a', httpOnly: true }, { name: 'b', httpOnly: false }],
+    localStorage: { x: '1', y: '2' },
+    sessionStorage: { z: '3' },
+  });
+  assert.match(line, /2 cookies \(1 httpOnly\)/);
+  assert.match(line, /2 localStorage keys/);
+  assert.match(line, /1 sessionStorage keys/);
+  assert.match(line, /password/);
+
+  // Cookies-only export has no storage to count, and must not invent it.
+  const cookiesOnly = storageWarning({ cookies: [{ name: 'a', httpOnly: true }] });
+  assert.match(cookiesOnly, /1 cookies \(1 httpOnly\)/);
+  assert.ok(!cookiesOnly.includes('localStorage'));
+});
