@@ -2156,3 +2156,18 @@ body.panel {
   .composer-hint { display: none; }
   .composer-actions { align-items: flex-end; }
 }
+
+/*
+ * The control that says a conversation begins above what is drawn.
+ *
+ * Centred and full width so it reads as a boundary rather than as a message
+ * from anyone — the same argument `.turn-note` makes about AIDA's own
+ * bookkeeping not wearing a bubble.
+ */
+.load-earlier {
+  display: block;
+  width: 100%;
+  padding: 6px 0 10px;
+  text-align: center;
+  font-size: 11px;
+}

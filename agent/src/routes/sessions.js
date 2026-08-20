@@ -6,6 +6,19 @@ import { allToolNames } from './chat.js';
 import { log } from '../logger.js';
 
 /**
+ * What a turn may carry about how it was produced.
+ *
+ * Generous against what the panel writes — it caps stored output at 4,000
+ * characters a call — and a bound rather than a target. These exist so a caller
+ * that is not the panel cannot make a session file that is slow to open, which
+ * is the same argument `MEMORY_LIMIT` makes about a field that rides in every
+ * request.
+ */
+const THINKING_LIMIT = 100_000;
+const TOOL_RUN_LIMIT = 40_000;
+const TOOLS_PER_MESSAGE = 100;
+
+/**
  * A session is settings plus a transcript, so the shapes are checked here and
  * the store decides what is writable at all. Two layers, the same split
  * `setModel` uses: the route owns the contract, the thing behind it owns its
@@ -57,6 +70,30 @@ function invalidPatch(body) {
       // before the wire, kept on disk — so a reopened transcript can still put
       // a time against each turn instead of only against the session.
       if (m.at !== undefined && !Number.isFinite(m.at)) return 'message at must be a timestamp in milliseconds';
+      // What the model reasoned, and what it ran, so a reopened conversation is
+      // the same conversation rather than the answers with the working removed.
+      // Panel bookkeeping like `model` and `at`, and bounded here for the same
+      // reason `shortMemory` is: a session file is read and rewritten whole on
+      // every save, so one enormous field makes a conversation slow to open for
+      // the rest of its life.
+      if (m.thinking !== undefined) {
+        if (typeof m.thinking !== 'string') return 'message thinking must be a string';
+        if (m.thinking.length > THINKING_LIMIT) return `message thinking must be at most ${THINKING_LIMIT} characters`;
+      }
+      if (m.tools !== undefined) {
+        if (!Array.isArray(m.tools)) return 'message tools must be an array';
+        if (m.tools.length > TOOLS_PER_MESSAGE) return `at most ${TOOLS_PER_MESSAGE} tool calls per message`;
+        for (const run of m.tools) {
+          if (!run || typeof run !== 'object') return 'each tool run must be an object';
+          if (typeof run.command !== 'string') return 'each tool run needs a command string';
+          for (const field of ['purpose', 'output', 'status', 'tone']) {
+            if (run[field] !== undefined && typeof run[field] !== 'string') return `tool run ${field} must be a string`;
+          }
+          if (run.clipped !== undefined && !Number.isFinite(run.clipped)) return 'tool run clipped must be a number';
+          const size = (run.command?.length ?? 0) + (run.output?.length ?? 0);
+          if (size > TOOL_RUN_LIMIT) return `each tool run must be at most ${TOOL_RUN_LIMIT} characters`;
+        }
+      }
     }
   }
   return null;

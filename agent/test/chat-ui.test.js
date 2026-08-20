@@ -5,6 +5,18 @@ import { readFileSync } from 'node:fs';
 const panelHtml = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
 const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
 const panelCss = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+
+/**
+ * The object literal a finished reply is stored as.
+ *
+ * Located rather than spelled out: these assertions used to be pinned to a
+ * single-line push and broke the moment the message grew a field - which is
+ * the exact thing they exist to protect.
+ */
+function assistantPush(src) {
+  const from = src.indexOf("role: 'assistant',", src.indexOf("case 'done': {"));
+  return src.slice(from, src.indexOf('});', from));
+}
 const tabsJs = readFileSync(new URL('../src/browser/tabs.js', import.meta.url), 'utf8');
 
 test('the conversation is a box, and the panels beside it are not', () => {
@@ -260,8 +272,12 @@ test('a restored transcript still says which model wrote each reply', () => {
   // the first question you ask of an answer you did not expect.
   assert.match(panelJs, /function turn\(role, text = '', modelName = '', index = null, at = null\)/);
   assert.match(panelJs, /model\.textContent = modelName;/);
-  assert.match(panelJs, /messages\.push\(\{ role: 'assistant', content: answer, model: turnModel/);
-  assert.match(panelJs, /turn\(m\.role === 'user' \? 'user' : 'assistant', m\.content, m\.model \?\? '', i, m\.at \?\? null\)/);
+  // Read from the push itself rather than from one spelling of it: this
+  // assertion was pinned to a single-line object literal and broke the moment
+  // the message grew a field, which is the fact it exists to protect.
+  const push = assistantPush(panelJs);
+  assert.match(push, /model: turnModel/);
+  assert.match(panelJs, /m\.model \?\? '', i, m\.at \?\? null/);
 
   // And it never reaches a provider: an adapter has no use for it, and sending
   // fields a strict vendor does not expect is how turns start being rejected
@@ -597,14 +613,15 @@ test('every message carries when it was said, and it never reaches a provider', 
   // when the session was last touched. Same shape as the model label: panel
   // bookkeeping, stored on disk, stripped at the wire.
   assert.match(panelJs, /messages\.push\(\{ role: 'user', content, at: Date\.now\(\) \}\)/);
-  assert.match(panelJs, /messages\.push\(\{ role: 'assistant', content: answer, model: turnModel \?\? undefined, at \}\)/);
+  const stamped = assistantPush(panelJs);
+  assert.match(stamped, /^\s*at,$/m);
   assert.match(panelJs, /\.\.\.\(Number\.isFinite\(m\.at\) \? \{ at: m\.at \} : \{\}\)/);
 
   // Stamped when it finished, not when the bubble was created — an agentic
   // reply can be written over an hour and the start time would be a lie.
   const done = panelJs.slice(panelJs.indexOf("case 'done':"));
   assert.ok(
-    done.indexOf('const at = Date.now();') < done.indexOf("messages.push({ role: 'assistant'"),
+    done.indexOf('const at = Date.now();') < done.indexOf('messages.push({'),
     'the assistant turn is stamped at completion',
   );
 
@@ -755,4 +772,59 @@ test('a truncated reply is continued, and the note stops naming a control that d
   const body = arm.slice(0, arm.indexOf('break;'));
   assert.match(body, /composer-hint/);
   assert.ok(!/turn\('note'/.test(body), 'never a note, or the answer stops being one bubble');
+});
+
+test('a reopened turn brings back its reasoning and the commands it ran', () => {
+  // Rendered live and lost the moment the panel closed: the answer came back
+  // and everything that explained it did not.
+  assert.match(panelJs, /function drawTurns\(/);
+  assert.match(panelJs, /function replayToolCard\(/);
+  assert.match(panelJs, /function storableRuns\(/);
+
+  // Recorded from the events rather than read back off the card. The rendering
+  // is lossy — a status line reads `Exit 0 · output truncated` and cannot say
+  // which of the two it was.
+  assert.match(panelJs, /const toolRuns = new Map\(\);/);
+  const done = panelJs.slice(panelJs.indexOf("case 'done': {"));
+  const push = done.slice(0, done.indexOf('markTurn'));
+  assert.match(push, /thinking: think\.body\.textContent/);
+  assert.match(push, /tools: storableRuns\(toolRuns\)/);
+
+  // Folded on replay. Open is right while it is being written; forty open
+  // reasoning blocks on a transcript being reread is a wall.
+  const draw = panelJs.slice(panelJs.indexOf('function drawTurns('));
+  assert.match(draw.slice(0, draw.indexOf('\n}')), /think\.details\.open = false/);
+
+  // A receipt, not a question: the command already ran, and offering to
+  // approve it again would be a control that cannot do anything.
+  const replay = panelJs.slice(panelJs.indexOf('function replayToolCard('));
+  const body = replay.slice(0, replay.indexOf('\n}'));
+  assert.ok(!body.includes('tool-actions'), 'no Run/Deny on something already run');
+  assert.ok(!body.includes('EXEC_DECISION'));
+  assert.match(body, /run\.clipped/, 'and it says when output was not kept whole');
+});
+
+test('a long transcript is drawn from its end, and says there is more above', () => {
+  // Every turn now carries its reasoning and its commands, and a transcript is
+  // capped at 2,000 messages — so opening an old conversation could mean
+  // building tens of thousands of elements before the panel answers.
+  assert.match(panelJs, /const RENDER_WINDOW = \d+;/);
+  const render = panelJs.slice(panelJs.indexOf('function renderTranscript()'));
+  assert.match(render.slice(0, render.indexOf('\n}')), /messages\.length - RENDER_WINDOW/);
+
+  // Visible and counted. The prompt rail reads the DOM on purpose, so with a
+  // window drawn it covers the drawn part — and the rule is that it must not
+  // *quietly* omit prompts.
+  assert.match(panelJs, /function renderEarlierControl\(\)/);
+  assert.match(panelJs, /earlier message/);
+  assert.match(panelCss, /\.load-earlier \{/);
+
+  // Prepending changes scrollHeight, so without compensating the view jumps by
+  // the height of everything just added — further from what you were reading
+  // than not loading at all.
+  const earlier = panelJs.slice(panelJs.indexOf('function loadEarlier()'));
+  const fn = earlier.slice(0, earlier.indexOf('\n}\n'));
+  assert.match(fn, /log\.scrollTop \+= log\.scrollHeight - was/);
+  assert.match(fn, /loadingEarlier/, 'and the prepend cannot re-enter it');
+  assert.match(panelJs, /renderPromptRail\(\);/);
 });

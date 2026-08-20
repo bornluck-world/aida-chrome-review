@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -250,4 +250,80 @@ test('a session directory is only created when something is written to it', () =
     store.create();
     assert.equal(existsSync(join(home, 'sessions')), true);
   });
+});
+
+test('a turn stores how it was produced, and it survives a round trip', async (t) => {
+  // The answer used to come back and everything that explained it did not: the
+  // reasoning and the commands were rendered live and lost the moment the panel
+  // closed, so a reopened conversation was the conclusions with the working
+  // removed.
+  const { startTestAgent } = await import('./helpers.js');
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+  const created = await (await agent.fetch('/sessions', { method: 'POST', headers: auth, body: '{}' })).json();
+
+  const turn = {
+    role: 'assistant',
+    content: 'It is Friday.',
+    model: 'openai/gpt-5.6-luna',
+    at: 1_700_000_000_000,
+    thinking: 'The user asked for the date, so the shell is the way to answer it.',
+    tools: [{
+      command: 'Get-Date',
+      purpose: 'read the clock',
+      output: 'Friday, August 21, 2026',
+      status: 'Exit 0',
+      tone: 'ok',
+    }],
+  };
+  const patched = await (await agent.fetch(`/sessions/${created.id}`, {
+    method: 'PATCH', headers: auth,
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'what day is it' }, turn] }),
+  })).json();
+  assert.deepEqual(patched.messages[1], turn, 'stored whole, field for field');
+
+  const read = await (await agent.fetch(`/sessions/${created.id}`, { headers: auth })).json();
+  assert.deepEqual(read.messages[1], turn, 'and read back the same');
+});
+
+test('a caller cannot make a session file that is slow to open', async (t) => {
+  // A session is read and rewritten whole on every save, so one enormous field
+  // costs every later open. The panel caps stored output per call; these bound
+  // anything that is not the panel.
+  const { startTestAgent } = await import('./helpers.js');
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+  const created = await (await agent.fetch('/sessions', { method: 'POST', headers: auth, body: '{}' })).json();
+  const patch = async (message) => (await agent.fetch(`/sessions/${created.id}`, {
+    method: 'PATCH', headers: auth,
+    body: JSON.stringify({ messages: [{ role: 'assistant', content: 'ok', ...message }] }),
+  })).status;
+
+  assert.equal(await patch({ thinking: 'x'.repeat(100_001) }), 400);
+  assert.equal(await patch({ thinking: 'x'.repeat(100_000) }), 200);
+  assert.equal(await patch({ tools: [{ command: 'x', output: 'y'.repeat(40_000) }] }), 400);
+  assert.equal(await patch({ tools: Array.from({ length: 101 }, () => ({ command: 'x' })) }), 400);
+
+  // And the shapes are checked, not merely the sizes.
+  assert.equal(await patch({ thinking: 12 }), 400);
+  assert.equal(await patch({ tools: 'Get-Date' }), 400);
+  assert.equal(await patch({ tools: [{ purpose: 'no command' }] }), 400);
+  assert.equal(await patch({ tools: [{ command: 'x', clipped: 'lots' }] }), 400);
+});
+
+test('none of it reaches a provider', () => {
+  // Same rule as `model` and `at`: panel bookkeeping, stored on disk, stripped
+  // at the wire. A strict vendor that rejects a turn over a field it did not
+  // expect would be rejecting one nothing needed to send.
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  const sends = panelJs.match(/messages\.map\(\(\{[^}]*\}\) => \(\{[^}]*\}\)\)/g) ?? [];
+  assert.ok(sends.length >= 2, 'the chat and compact paths both map the transcript down');
+  for (const send of sends) {
+    assert.ok(!send.includes('thinking'), send);
+    assert.ok(!send.includes('tools'), send);
+  }
 });

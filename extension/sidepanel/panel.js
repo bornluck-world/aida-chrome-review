@@ -925,6 +925,29 @@ function ask(text) {
    * `StringDecoder` in the runner needs a buffer here.
    */
   const rawOutput = new Map();
+  /**
+   * jobId -> what that call was, kept so the transcript survives a reload.
+   *
+   * A `Map` rather than an array because the events arrive keyed by job and
+   * out of order — approval, started, output, finished — and insertion order
+   * is the order the calls were made, which is the order they have to be
+   * redrawn in.
+   *
+   * The card in `cards` is a DOM node and dies with the panel; this is the
+   * same call as data. They are kept apart deliberately: reading a record back
+   * off the DOM would mean parsing the thing that was rendered *from* it, and
+   * the rendering is lossy — a status line reads `Exit 0 · output truncated`
+   * and cannot say which of the two it was.
+   */
+  const toolRuns = new Map();
+  const runFor = (jobId) => {
+    let run = toolRuns.get(jobId);
+    if (!run) {
+      run = { command: '', purpose: '', output: '', status: '', tone: '' };
+      toolRuns.set(jobId, run);
+    }
+    return run;
+  };
   setBusy(true);
 
   port = chrome.runtime.connect({ name: PORT_CHAT });
@@ -988,14 +1011,21 @@ function ask(text) {
       case 'approval_required':
         target().bubble.classList.remove('cursor');
         cards.set(event.jobId, approvalCard(event));
+        Object.assign(runFor(event.jobId), { command: event.command, purpose: event.purpose ?? '' });
         break;
 
       case 'tool_denied': {
         const card = cards.get(event.jobId) ?? approvalCard({ ...event, mode: 'approve' });
         card.querySelector('.tool-actions')?.remove();
-        setToolStatus(card, event.reason === 'execution_disabled'
+        const why = event.reason === 'execution_disabled'
           ? 'Not run — execution is disabled.'
-          : 'Denied.', 'bad');
+          : 'Denied.';
+        setToolStatus(card, why, 'bad');
+        Object.assign(runFor(event.jobId), {
+          command: event.command ?? runFor(event.jobId).command,
+          status: why,
+          tone: 'bad',
+        });
         continueTurn();
         break;
       }
@@ -1013,6 +1043,9 @@ function ask(text) {
         // or deny it is meaningless.
         card.querySelector('.tool-actions')?.remove();
         setToolStatus(card, 'Running…');
+        // In `auto` mode this is the first event about the call, so it is also
+        // where the record learns what ran.
+        Object.assign(runFor(event.jobId), { command: event.command, purpose: event.purpose ?? '' });
         break;
       }
 
@@ -1042,6 +1075,10 @@ function ask(text) {
           // re-rendering whole is the only way a split sequence resolves.
           if (raw.includes(ESC)) renderAnsi(pre, raw);
           else pre.textContent = raw;
+          // Kept for the reload, and capped there rather than here: the live
+          // pane shows everything the job produced, and only what goes to disk
+          // is bounded.
+          runFor(event.jobId).output = raw;
           scroll();
         }
         break;
@@ -1109,13 +1146,10 @@ function ask(text) {
 
       case 'tool_finished': {
         const card = cards.get(event.jobId);
-        if (card) {
-          setToolStatus(
-            card,
-            `Exit ${event.exitCode ?? 'none'}${event.truncated ? ' · output truncated' : ''}`,
-            event.exitCode === 0 ? 'ok' : 'bad',
-          );
-        }
+        const status = `Exit ${event.exitCode ?? 'none'}${event.truncated ? ' · output truncated' : ''}`;
+        const tone = event.exitCode === 0 ? 'ok' : 'bad';
+        if (card) setToolStatus(card, status, tone);
+        Object.assign(runFor(event.jobId), { status, tone });
         // A tool round is a boundary like any other — its output is the thing
         // you were waiting for as much as the prose around it.
         catchUp();
@@ -1134,7 +1168,20 @@ function ask(text) {
           const at = Date.now();
           t.when.textContent = stamp(at);
           t.when.title = new Date(at).toLocaleString();
-          messages.push({ role: 'assistant', content: answer, model: turnModel ?? undefined, at });
+          messages.push({
+            role: 'assistant',
+            content: answer,
+            model: turnModel ?? undefined,
+            at,
+            // The reasoning and the commands that produced this reply, so a
+            // reopened conversation is the same conversation. Both are the
+            // panel's bookkeeping like `model` and `at` are — stored on disk,
+            // stripped before the wire — and both were previously lost the
+            // moment the panel closed: the answer came back and everything
+            // that explained it did not.
+            ...(think?.body.textContent ? { thinking: think.body.textContent } : {}),
+            ...(toolRuns.size ? { tools: storableRuns(toolRuns) } : {}),
+          });
           // Now, not at creation: the reply had no place in `messages` while it
           // was still being written, and Branch needs somewhere to cut.
           markTurn(t.wrap, messages.length - 1);
@@ -2636,7 +2683,14 @@ async function openSession(id) {
   // what dropped it: the transcript reopened with every reply unattributed
   // while the store had known all along which model wrote it.
   for (const m of session.messages ?? []) {
-    messages.push({ role: m.role, content: m.content, ...(m.model ? { model: m.model } : {}), ...(Number.isFinite(m.at) ? { at: m.at } : {}) });
+    messages.push({
+      role: m.role,
+      content: m.content,
+      ...(m.model ? { model: m.model } : {}),
+      ...(Number.isFinite(m.at) ? { at: m.at } : {}),
+      ...(m.thinking ? { thinking: m.thinking } : {}),
+      ...(Array.isArray(m.tools) && m.tools.length ? { tools: m.tools } : {}),
+    });
   }
   // Short-term memory travels with the conversation: a session compacted last
   // week reopens still knowing what the summary said.
@@ -2670,18 +2724,187 @@ async function openSession(id) {
  * were live objects tied to jobs that have long since exited, and a card
  * offering Approve for a job that ended yesterday would be a lie.
  */
+/**
+ * A tool call as it was, redrawn from the record rather than from a live job.
+ *
+ * Deliberately not `approvalCard`: that one is a *question*, with Run and Deny
+ * on it and a jobId behind them. This is a receipt. The command already ran,
+ * possibly weeks ago, and offering to approve it again would be a control that
+ * cannot do anything — which this panel has shipped once already
+ * ([D130](../../SUMMARIZE.md#d130)).
+ */
+function replayToolCard(run) {
+  const card = document.createElement('div');
+  card.className = 'tool';
+
+  const head = document.createElement('div');
+  head.className = 'tool-head';
+  head.textContent = 'Ran command';
+
+  const pre = document.createElement('pre');
+  pre.className = 'tool-cmd';
+  pre.textContent = run.command ?? '';
+  card.append(head, pre);
+
+  if (run.purpose) {
+    const why = document.createElement('div');
+    why.className = 'tool-why';
+    why.textContent = run.purpose;
+    card.append(why);
+  }
+
+  if (run.output) {
+    const out = document.createElement('pre');
+    out.className = 'tool-out';
+    // Same renderer the live pane uses. Colour is in the stored bytes because
+    // it was in the pipe, and stripping it on the way to disk would make a
+    // reopened transcript disagree with the one that was on screen.
+    if (run.output.includes(ESC)) renderAnsi(out, run.output);
+    else out.textContent = run.output;
+    card.append(out);
+  }
+  // Said, never implied: a pane holding the last four thousand characters
+  // looks like a command that produced exactly that much.
+  if (run.clipped > 0) {
+    const cut = document.createElement('div');
+    cut.className = 'tool-why';
+    cut.textContent = `${run.clipped.toLocaleString()} earlier characters were not kept.`;
+    card.append(cut);
+  }
+  if (run.status) setToolStatus(card, run.status, run.tone || '');
+  return card;
+}
+
+/**
+ * Draw a run of messages, with everything that was stored about each one.
+ *
+ * **The evidence goes inside the turn**, before the bubble: reasoning first,
+ * then the commands, then the answer. Live, a tool card is appended to the log
+ * as a sibling, because at the time it is written nobody knows which turn it
+ * will end up belonging to. Replaying from the record, that is known — and
+ * grouping it means a turn is one element, so Copy and Branch cut where the
+ * reader thinks they do.
+ *
+ * `before` prepends rather than appends, which is how older history arrives
+ * when it is loaded on demand.
+ */
+function drawTurns(list, from = 0, { before = null } = {}) {
+  const drawn = [];
+  list.forEach((m, offset) => {
+    const i = from + offset;
+    const t = turn(m.role === 'user' ? 'user' : 'assistant', m.content, m.model ?? '', i, m.at ?? null);
+    if (m.thinking) {
+      const think = thinkingBlock(t.wrap);
+      think.body.textContent = m.thinking;
+      // Folded. Open is right while it is being written, because a model that
+      // thinks for twenty seconds before its first word is otherwise
+      // indistinguishable from a hung request. On a transcript being reread it
+      // is history, and forty open reasoning blocks is a wall.
+      think.details.open = false;
+      think.summary.textContent = 'Thinking';
+    }
+    for (const run of m.tools ?? []) t.bubble.before(replayToolCard(run));
+    drawn.push(t.wrap);
+  });
+  // Prepending keeps the reader where they are; appending is the ordinary path.
+  if (before) for (const wrap of drawn) log.insertBefore(wrap, before);
+  return drawn;
+}
+
+/**
+ * How much of a conversation is drawn when it opens.
+ *
+ * A transcript is capped at 2,000 messages ([D147](../../SUMMARIZE.md#d147)),
+ * and each one now carries its reasoning and the commands it ran — so opening
+ * an old conversation could mean building tens of thousands of elements before
+ * the panel answers. The end is where the conversation is, and it is what the
+ * reader wants first.
+ *
+ * Forty rather than a screenful: a window sized to the viewport would have to
+ * be re-measured, and a side panel reports a height of zero until it has been
+ * laid out ([D104](../../SUMMARIZE.md#d104)) — which is a fact this file has
+ * been caught reading three times.
+ */
+const RENDER_WINDOW = 40;
+
+/** How far up the log counts as asking for more. */
+const EARLIER_TRIGGER_PX = 240;
+
+/** The index of the oldest message currently drawn. */
+let renderedFrom = 0;
+let loadingEarlier = false;
+
+/**
+ * The button that says there is more, and how much.
+ *
+ * Visible and counted, because the alternative is a transcript that silently
+ * begins in the middle of itself. The prompt rail reads the DOM on purpose
+ * ([D107](../../SUMMARIZE.md#d107)), so with a window drawn it covers the drawn
+ * part — and D107's own rule is that a rail must not *quietly* omit prompts.
+ * This is what stops it being quiet.
+ */
+function renderEarlierControl() {
+  log.querySelector('.load-earlier')?.remove();
+  if (renderedFrom <= 0) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'load-earlier linky';
+  button.textContent = `Show ${renderedFrom.toLocaleString()} earlier message${renderedFrom === 1 ? '' : 's'}`;
+  button.addEventListener('click', () => loadEarlier());
+  log.prepend(button);
+}
+
+/**
+ * Draw the previous window, keeping the reader exactly where they are.
+ *
+ * Prepending changes `scrollHeight`, so without the compensation below the
+ * view jumps by the height of everything just added — which lands you further
+ * from what you were reading than not loading at all.
+ */
+function loadEarlier() {
+  if (loadingEarlier || renderedFrom <= 0) return;
+  loadingEarlier = true;
+  try {
+    const from = Math.max(0, renderedFrom - RENDER_WINDOW);
+    log.querySelector('.load-earlier')?.remove();
+    const anchor = log.firstElementChild;
+    const was = log.scrollHeight;
+    drawTurns(messages.slice(from, renderedFrom), from, { before: anchor });
+    renderedFrom = from;
+    log.scrollTop += log.scrollHeight - was;
+    renderEarlierControl();
+    renderPromptRail();
+  } finally {
+    loadingEarlier = false;
+  }
+}
+
+/*
+ * Scrolling to the top is the other way to ask.
+ *
+ * Keyed to `scroll` rather than to input, which is the opposite of the
+ * catch-up clock ([D123](../../SUMMARIZE.md#d123)) and right for the opposite
+ * reason: that one must not be reset by the panel's own scrolling, and this one
+ * must fire however the view got to the top — a wheel, a drag, a rail dot, or
+ * Home. `loadingEarlier` is what stops the prepend re-entering it.
+ */
+log.addEventListener('scroll', () => {
+  if (log.scrollTop < EARLIER_TRIGGER_PX) loadEarlier();
+}, { passive: true });
+
 function renderTranscript() {
   const host = el('log');
   host.innerHTML = '';
+  renderedFrom = 0;
   if (messages.length === 0) {
     // An emptied log has no prompts, and `turn()` — which is what normally
     // redraws the rail — is never called on this path.
     renderPromptRail();
     return;
   }
-  messages.forEach((m, i) => {
-    turn(m.role === 'user' ? 'user' : 'assistant', m.content, m.model ?? '', i, m.at ?? null);
-  });
+  renderedFrom = Math.max(0, messages.length - RENDER_WINDOW);
+  drawTurns(messages.slice(renderedFrom), renderedFrom);
+  renderEarlierControl();
   // At the end, where the conversation is. `scroll()` follows along only while
   // the view is near the bottom, so on a transcript longer than about a screen
   // it stops following partway down and a reopened session used to land in the
@@ -2776,6 +2999,43 @@ async function deleteCurrentSession() {
  * and writing a file per token would be absurd. The delay is short enough that
  * closing the panel straight after a reply still keeps it.
  */
+/**
+ * Per-tool output kept on disk, and the reason there is a number at all.
+ *
+ * A command can produce a megabyte, the job registry caps it far above what a
+ * transcript wants, and a session file is read and rewritten whole on every
+ * save. Storing output verbatim would let one `Get-ChildItem -Recurse` make a
+ * conversation slow to open for the rest of its life.
+ *
+ * Kept from the **end**, not the start: a long run's last lines are the ones
+ * that say what happened — the error, the summary, the exit — and the head is
+ * what scrolled past unread at the time.
+ */
+const STORED_OUTPUT_CHARS = 4_000;
+
+/**
+ * The tool calls of one turn, as something a session file can hold.
+ *
+ * Insertion order is call order, which is the order they were drawn in and the
+ * order they have to come back in.
+ */
+function storableRuns(runs) {
+  return [...runs.values()].map((run) => {
+    const whole = run.output ?? '';
+    const kept = whole.length > STORED_OUTPUT_CHARS ? whole.slice(-STORED_OUTPUT_CHARS) : whole;
+    return {
+      command: run.command ?? '',
+      ...(run.purpose ? { purpose: run.purpose } : {}),
+      ...(kept ? { output: kept } : {}),
+      // Said rather than implied. A pane that silently holds the tail of the
+      // output looks like a command that produced exactly that much.
+      ...(kept.length < whole.length ? { clipped: whole.length - kept.length } : {}),
+      ...(run.status ? { status: run.status } : {}),
+      ...(run.tone ? { tone: run.tone } : {}),
+    };
+  });
+}
+
 function saveTranscript() {
   if (!session) return;
   if (transcriptTimer) clearTimeout(transcriptTimer);

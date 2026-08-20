@@ -160,6 +160,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D152](#d152) | A browser is named by its launcher, and the name stopped being only a label | 2026-08-20 |
 | [D153](#d153) | The Chat tab reads the browser it is running in | 2026-08-20 |
 | [D154](#d154) | The output cap is its own number, and a reply cut off by it asks for the rest | 2026-08-20 |
+| [D155](#d155) | A reopened turn brings back its reasoning and its commands, and a long one is drawn from its end | 2026-08-21 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -5532,4 +5533,97 @@ added nothing, and says that.
 and no configured provider here, and a local model's cap is one AIDA sets rather
 than one a vendor imposes. Both still report `stopReason` and still get the
 note.
+
+## D155
+### A reopened turn brings back its reasoning and its commands, and a long one is drawn from its end
+
+**Chosen:** an assistant message may carry `thinking` and `tools`, stored on
+disk and stripped at the wire; and a transcript opens with its last forty
+messages, with a counted control saying how many are above.
+
+**The answer came back and everything that explained it did not.** Reasoning
+blocks and tool cards were rendered from live events and belonged to the DOM
+alone, so closing the panel or switching conversation left the conclusions with
+the working removed - and the working is the half you reread a conversation
+*for*. `model` and `at` had already established the shape ([D119](#d119),
+[D148](#d148)): panel bookkeeping, kept on disk, never sent. These are the same
+thing about how a reply was produced rather than about who produced it.
+
+**Recorded from the events, not read back off the card.** A card is a rendering
+and the rendering is lossy — its status line reads `Exit 0 · output truncated`
+and cannot say which of the two it was. So the events fill a record keyed by
+job, and insertion order is call order, which is the order they were drawn in
+and the order they have to come back in.
+
+**Output is capped at 4,000 characters a call, kept from the end.** A session
+file is read and rewritten whole on every save, so one `Get-ChildItem -Recurse`
+stored verbatim would make a conversation slow to open for the rest of its
+life. The end rather than the start because a long run's last lines are the ones
+that say what happened — the error, the summary, the exit — and the head is what
+scrolled past unread at the time. **It says so** when it clips: a pane holding
+the last four thousand characters otherwise looks like a command that produced
+exactly that much.
+
+**A replayed card is a receipt, not a question.** It carries no Run and no Deny.
+The command already ran, possibly weeks ago, and a button offering to approve it
+again would be a control that cannot do anything — which this panel has shipped
+once already ([D130](#d130)).
+
+**Reasoning comes back folded.** Open is right while it is being written,
+because a model that thinks for twenty seconds before its first word is
+otherwise indistinguishable from a hung request ([D64](#d64)). On a transcript
+being reread it is history, and forty open reasoning blocks is a wall.
+
+**The evidence is drawn inside the turn**, before the bubble: reasoning, then
+the commands, then the answer. Live, a tool card is appended to the log as a
+sibling, because at the time it is written nobody knows which turn it will end
+up belonging to. Replaying from the record that is known, and grouping it means
+a turn is one element — so Copy and Branch cut where the reader thinks they do.
+
+### Drawn from the end, because every turn now costs more to draw
+
+A transcript is capped at 2,000 messages ([D147](#d147)) and each one now
+carries its reasoning and its commands, so opening an old conversation could
+mean building tens of thousands of elements before the panel answers. Forty are
+drawn, from the end, where the conversation is.
+
+**Forty rather than a screenful.** A window sized to the viewport has to be
+measured, and a side panel reports a height of zero until it has been laid out
+([D104](#d104)) — a fact this file has been caught reading as a value three
+times.
+
+**Counted, and said.** The control reads `Show 70 earlier messages`. The prompt
+rail reads the DOM on purpose ([D107](#d107)), so with a window drawn it covers
+the drawn part — and D107's own rule is that a rail must not *quietly* omit
+prompts. This is what stops it being quiet.
+
+**Scrolling to the top asks for more**, keyed to `scroll` rather than to input —
+the opposite of the catch-up clock ([D123](#d123)) and right for the opposite
+reason. That one must not be reset by the panel's own scrolling; this one must
+fire however the view reached the top, including a rail dot or Home.
+
+**Prepending compensates for its own height.** `scrollHeight` grows by
+everything just added, so without the adjustment the view jumps — landing
+further from what you were reading than not loading at all.
+
+**Two tests were pinned to a spelling rather than to a fact**, and broke the
+moment the stored message grew a field — which is the exact thing they exist to
+protect. They asserted `messages.push({ role: 'assistant', content: answer,
+model: turnModel …})` as one line. They now locate the push and read it, which
+is [D139](#d139)'s complaint about source-string assertions met from the other
+direction.
+
+**Known gap, not fixed here:** prose a model writes *before* a tool call is
+still dropped. `continueTurn()` starts a fresh bubble each round and resets the
+accumulator, so only the final segment is pushed to `messages` — which is also
+what gets sent back on the next turn. It predates this change and is a question
+about the wire as much as about the transcript, so it is recorded rather than
+folded in.
+
+Verified live in the real side panel against a seeded 110-message conversation:
+it opened with 40 turns drawn and `Show 70 earlier messages`, scrolled to the
+bottom; the reasoning came back folded; both tool cards came back with their
+commands and no Run or Deny; the clipped one read `182,400 earlier characters
+were not kept`; and scrolling to the top twice grew it to 80 and then to 110,
+the rail going 20 → 40 → 55 dots and the control disappearing at the end.
 
