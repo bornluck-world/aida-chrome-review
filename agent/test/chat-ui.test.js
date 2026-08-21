@@ -135,7 +135,12 @@ test('Overview is the body that goes out, not only its system half', () => {
   // compaction is not on the wire, and previewing it would report a request
   // several times the size of the one that goes out — the same class of lie in
   // the other direction.
-  assert.match(panelJs, /for \(const m of liveView\(\)\.tail\) blocks\.push\(/);
+  // Through `forWire`, which is what a turn actually sends: the prose *and*
+  // the evidence folded into it. Showing `m.content` straight off the message
+  // reported a request a fraction of the real size — the same failure this
+  // pane was widened to fix, one layer down — and left a collapsed run looking
+  // exactly like one still being carried whole.
+  assert.match(panelJs, /for \(const m of forWire\(liveView\(\)\.tail\)\) blocks\.push\(/);
   assert.ok(
     !/for \(const m of messages\) blocks\.push\(/.test(panelJs),
     'the archive is not what a turn sends',
@@ -649,7 +654,7 @@ test('every message carries when it was said, and it never reaches a provider', 
 
   // The wire still carries role and content only.
   assert.match(panelJs, /messages: forWire\(liveView\(\)\.tail\)/);
-  assert.match(panelJs, /\.map\(\(m\) => \(\{ role: m\.role, content: withEvidence\(m, \{ thinking \}\) \}\)\)/);
+  assert.match(panelJs, /\.map\(\(m\) => \(\{ role: m\.role, content: withEvidence\(m, \{[^}]*\}\) \}\)\)/);
   const sessions = readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
   assert.match(sessions, /message at must be a timestamp in milliseconds/);
 });
@@ -1002,4 +1007,99 @@ test('the typing caret sits at the end of the last line, not under it', () => {
   // children, so with markdown rendered it lands on a line of its own.
   assert.match(panelCss, /\.bubble\.md\.cursor::after \{ content: none; \}/);
   assert.match(panelCss, /\.bubble\.md\.cursor > :last-child::after/);
+});
+
+test('a tool run is a thing the record can name', () => {
+  // Minted where the run first exists. `recordTurn` rewrites the turn at every
+  // round boundary, so an id generated on the way to disk would be a different
+  // id on every save and a compaction covering it would point at nothing.
+  const runFor = panelJs.slice(panelJs.indexOf('const runFor = (jobId)'));
+  assert.match(runFor.slice(0, 400), /id: newId\('t'\), jobId,/);
+  // And carried, never regenerated, by the function that runs on every save.
+  const condense = panelJs.slice(panelJs.indexOf('function condenseRun('));
+  assert.match(condense.slice(0, 900), /\.\.\.\(run\.id \? \{ id: run\.id \} : \{\}\)/);
+  assert.match(condense.slice(0, 900), /\.\.\.\(run\.jobId \? \{ jobId: run\.jobId \} : \{\}\)/);
+  // The card says which run it draws, which is how a re-attached job finds it.
+  assert.match(panelJs, /card\.dataset\.run = run\.id/);
+});
+
+test('collapsing runs is a compaction of runs', () => {
+  const fn = panelJs.slice(panelJs.indexOf('async function collapseRuns('));
+  const body = fn.slice(0, fn.indexOf('\n}\n'));
+  // A record, like every other compaction — not a flag on the run. One answer
+  // to "is this covered", so the card and the wire cannot disagree.
+  assert.match(body, /kind: 'run'/);
+  // Every run the one record stands for. At eight hundred rounds a group per
+  // run would be eight hundred model calls and eight hundred lines on the wire.
+  assert.match(body, /covers: wanted\.map\(\(run\) => run\.id\)/);
+  assert.match(body, /previous: null/);
+  // The output is condensed on the way out: a live card holds everything the
+  // job printed, which on a build is megabytes.
+  assert.match(body, /output: condense\(run\.output \?\? '', KEPT_OUTPUT_CHARS\)\.text/);
+  // Redrawn by the caller, in place. Re-rendering the log would move the thing
+  // being read.
+  assert.match(body, /onDone\?\.\(res\.data\.description\)/);
+  assert.match(body, /saveTranscript\(\)/);
+  assert.match(panelJs, /card\.replaceWith\(collapsedToolCard\(run, said\)\)/);
+
+  // Offered only on a run that finished and that the record can name.
+  assert.match(panelJs, /if \(collapsible && run\.id && run\.status\) card\.append\(collapseControl\(run, card\)\)/);
+  // The archive keeps everything: the collapsed block holds every run behind it.
+  assert.match(panelJs, /for \(const run of list\) details\.append\(replayToolCard\(run, \{ collapsible: false \}\)\)/);
+  assert.ok(panelCss.includes('.tool-collapsed'));
+});
+
+test('a turn of hundreds of rounds collapses in one gesture, and draws in one screen', () => {
+  // Eight hundred rounds is a real turn here. Per-card collapse is not a
+  // control at that scale, and eight hundred cards is not a rendering.
+  assert.match(panelJs, /button\.textContent = `Collapse \$\{whole\.length\} commands`/);
+  assert.match(panelJs, /const RUNS_DRAWN = \d+/);
+  const draw = panelJs.slice(panelJs.indexOf('function drawRuns('));
+  const body = draw.slice(0, draw.indexOf('\n}\n'));
+  // Runs covered by one record are one block, not one fold each.
+  assert.match(body, /runs\.filter\(\(r\) => r\.id && group\.covers\.includes\(r\.id\)\)/);
+  assert.match(body, /blocks\.push\(collapsedToolCard\(mates, group\.summary\)\)/);
+  // The rest are counted and offered, never quietly dropped.
+  assert.match(body, /const shown = blocks\.slice\(-RUNS_DRAWN\)/);
+  assert.match(body, /Show \$\{hidden\.toLocaleString\(\)\} earlier command/);
+});
+
+test('a rejected save is said out loud', () => {
+  // The failure that made this necessary: past the hundredth tool call the
+  // route refused the patch, `saveTranscript` returned quietly, and the
+  // transcript on disk stopped mid-turn while the panel kept showing the rest.
+  const fn = panelJs.slice(panelJs.indexOf('function saveTranscript('));
+  const body = fn.slice(0, fn.indexOf('\n}\n'));
+  assert.ok(!/if \(!res\.ok\) return;/.test(body), 'a save that failed must not be swallowed');
+  assert.match(body, /This conversation is not being saved/);
+});
+
+test('a branch carries a collapsed run with the turn that ran it', () => {
+  // `covers` holds run ids as well as message ids, so the carried set has to
+  // hold both — otherwise a branch drops every run group and the turns it
+  // carries silently regain output the model had stopped being sent.
+  const fn = panelJs.slice(panelJs.indexOf('async function branchFrom('));
+  const body = fn.slice(0, fn.indexOf('\n}\n'));
+  assert.match(body, /\(m\.tools \?\? \[\]\)\.map\(\(run\) => run\.id\)\.filter\(Boolean\)/);
+  assert.match(body, /g\.covers\.every\(\(c\) => carried\.has\(c\)\)/);
+});
+
+test('a command that outlived the panel is caught up with, not abandoned', () => {
+  const fn = panelJs.slice(panelJs.indexOf('async function resumeLiveRuns('));
+  const body = fn.slice(0, fn.indexOf('\n}\n'));
+  // Exactly the runs that were started and never wrote down how they ended.
+  assert.match(body, /if \(run\.jobId && !run\.status\) pending\.push\(run\)/);
+  // Three answers, all drawn: gone, still going, finished while nobody looked.
+  assert.match(body, /markRunLost\(run\)/);
+  assert.match(body, /watchResumedRun\(run, opened\)/);
+  assert.match(body, /finishRunFrom\(run, job\)/);
+  // The conversation can move on while the agent is answering.
+  assert.match(body, /if \(session\?\.id !== opened\) return/);
+  // After the transcript is on screen, never in front of it.
+  assert.match(panelJs, /^\s*resumeLiveRuns\(\);$/m);
+
+  // A swept job is an ordinary answer, not a failure: the agent forgets a
+  // finished job after thirty minutes and all of them when it restarts.
+  const lost = panelJs.slice(panelJs.indexOf('function markRunLost('));
+  assert.match(lost.slice(0, 400), /the agent no longer has this job/);
 });

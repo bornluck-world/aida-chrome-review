@@ -204,6 +204,61 @@ export async function compactChat({ provider, messages, summary }) {
 }
 
 /**
+ * What one command established, in a line, so its output can be dropped.
+ *
+ * The small end of compaction: a turn's evidence is the largest thing in a
+ * conversation and the least interesting to re-read, and this is what stands
+ * in its place once somebody collapses it.
+ */
+export async function describeRun({ provider, runs }) {
+  // `runs` whole, not one run's fields spread out. An agentic turn can carry
+  // hundreds of commands and they are described together — one call, one set of
+  // notes — so a signature that named a single command's fields silently sent
+  // nothing at all and the route answered "each run needs a non-empty command".
+  return request('/chat/describe-run', { method: 'POST', body: { provider, runs } });
+}
+
+/** A job the agent may or may not still have: its state, and everything it printed. */
+export async function jobStatus(jobId) {
+  return request(`/exec/${encodeURIComponent(jobId)}`);
+}
+
+/**
+ * Attach to a job that is still going, and watch it finish.
+ *
+ * For a command that outlived the panel: closed, reloaded, or switched to
+ * another conversation while a build ran. The agent replays the job's buffer
+ * before it forwards anything new, so what arrives here is the whole run and
+ * not the tail of it — nothing is lost by attaching late.
+ */
+export async function* jobStream(jobId, { signal } = {}) {
+  const settings = await getSettings();
+  if (!settings.token) throw new AgentError('not_paired', 0);
+
+  const base = agentBase({ port: settings.port });
+  let res;
+  try {
+    res = await fetch(`${base}/exec/${encodeURIComponent(jobId)}/stream`, {
+      headers: { authorization: `Bearer ${settings.token}`, accept: 'text/event-stream' },
+      signal,
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+    throw new AgentError('agent_unreachable', 0);
+  }
+
+  // 404 is the ordinary answer for a job the agent swept — thirty minutes after
+  // it finished, or whenever it last restarted — and the caller says so on the
+  // card rather than treating it as a failure.
+  if (!res.ok) {
+    const data = safeParse(await res.text());
+    throw new AgentError(data?.error ?? `http_${res.status}`, res.status);
+  }
+
+  yield* sseEvents(res);
+}
+
+/**
  * A picture of a page: a box the user drags, or the whole scrolling thing.
  *
  * Captured by the agent over CDP rather than by the extension, for the reason
@@ -361,43 +416,13 @@ export async function execKill({ jobId }) {
 }
 
 /**
- * Stream a chat turn. Yields normalized StreamEvents from the agent.
+ * The events of an SSE response, as they arrive.
  *
- * `signal` matters: aborting it closes the socket, which the agent treats as
- * "client went away" and uses to abort the provider stream. Without it, a
- * closed panel keeps a model generating — and billing.
+ * One parser, two readers: a chat turn, and a job re-attached after the
+ * panel was closed. Frames are separated by a blank line and a frame can
+ * span chunks, which is why this is a reader rather than a split.
  */
-export async function* chat({ messages, system, provider, sessionId, signal }) {
-  const settings = await getSettings();
-  if (!settings.token) throw new AgentError('not_paired', 0);
-
-  const base = agentBase({ port: settings.port });
-  let res;
-  try {
-    res = await fetch(`${base}/chat`, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${settings.token}`,
-        'content-type': 'application/json',
-        accept: 'text/event-stream',
-      },
-      // `sessionId` is named explicitly rather than spread from the caller:
-      // the agent reads this conversation's memory, skills, tools and working
-      // directory from it, and a field silently dropped in transit is a turn
-      // composed against the wrong conversation with nothing to show for it.
-      body: JSON.stringify({ messages, system, provider, sessionId }),
-      signal,
-    });
-  } catch (err) {
-    if (err?.name === 'AbortError') return;
-    throw new AgentError('agent_unreachable', 0);
-  }
-
-  if (!res.ok) {
-    const data = safeParse(await res.text());
-    throw new AgentError(data?.error ?? `http_${res.status}`, res.status);
-  }
-
+async function* sseEvents(res) {
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -444,6 +469,47 @@ export async function* chat({ messages, system, provider, sessionId, signal }) {
   } finally {
     reader.cancel().catch(() => {});
   }
+}
+
+/**
+ * Stream a chat turn. Yields normalized StreamEvents from the agent.
+ *
+ * `signal` matters: aborting it closes the socket, which the agent treats as
+ * "client went away" and uses to abort the provider stream. Without it, a
+ * closed panel keeps a model generating — and billing.
+ */
+export async function* chat({ messages, system, provider, sessionId, signal }) {
+  const settings = await getSettings();
+  if (!settings.token) throw new AgentError('not_paired', 0);
+
+  const base = agentBase({ port: settings.port });
+  let res;
+  try {
+    res = await fetch(`${base}/chat`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${settings.token}`,
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+      },
+      // `sessionId` is named explicitly rather than spread from the caller:
+      // the agent reads this conversation's memory, skills, tools and working
+      // directory from it, and a field silently dropped in transit is a turn
+      // composed against the wrong conversation with nothing to show for it.
+      body: JSON.stringify({ messages, system, provider, sessionId }),
+      signal,
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+    throw new AgentError('agent_unreachable', 0);
+  }
+
+  if (!res.ok) {
+    const data = safeParse(await res.text());
+    throw new AgentError(data?.error ?? `http_${res.status}`, res.status);
+  }
+
+  yield* sseEvents(res);
 }
 
 /** Connection state for the UI, without throwing. */

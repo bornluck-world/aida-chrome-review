@@ -1,4 +1,4 @@
-import { MSG, PORT_CHAT } from './lib/messages.js';
+import { MSG, PORT_CHAT, PORT_JOB } from './lib/messages.js';
 import * as agent from './lib/agent-client.js';
 import { startBridge, stopBridge } from './lib/bridge.js';
 import { keepAwake, restoreKeepAwake } from './lib/power.js';
@@ -91,6 +91,8 @@ const handlers = {
   [MSG.SET_PROVIDER_MODEL]: ({ name, model }) => agent.setProviderModel({ name, model }),
   [MSG.CHAT_PREVIEW]: ({ provider, system, sessionId }) => agent.previewChat({ provider, system, sessionId }),
   [MSG.CHAT_COMPACT]: ({ provider, messages, summary }) => agent.compactChat({ provider, messages, summary }),
+  [MSG.CHAT_DESCRIBE_RUN]: (body) => agent.describeRun(body),
+  [MSG.EXEC_STATUS]: ({ jobId }) => agent.jobStatus(jobId),
   [MSG.FILE_STAT]: ({ path }) => agent.statFile({ path }),
   [MSG.BROWSER_SHOT]: ({ id, mode }) => agent.shotPage({ id, mode }),
   [MSG.DESKTOP_SHOT]: ({ mode, monitor }) => agent.shotDesktop({ mode, monitor }),
@@ -214,6 +216,54 @@ chrome.runtime.onConnect.addListener((port) => {
       }
     } finally {
       // The panel may already be gone; posting into a dead port throws.
+      try {
+        port.postMessage({ type: 'closed' });
+      } catch {
+        /* port already disconnected */
+      }
+    }
+  });
+});
+
+/**
+ * Watching a command that outlived the panel that started it.
+ *
+ * The turn is long over — the connection dropped, or the conversation was
+ * closed — but the agent kept running the command, and reopening that
+ * conversation should show it finishing rather than a card frozen where the
+ * panel stopped looking. `GET /exec/:id/stream` replays the job's buffer before
+ * it forwards anything new, so attaching late still shows the whole run.
+ *
+ * Everything is forwarded, `ping` included, for the reason the chat port
+ * forwards it: a port message is what resets this worker's idle timer, and a
+ * job nobody is talking to produces no other traffic.
+ */
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== PORT_JOB) return;
+
+  const controller = new AbortController();
+  let active = false;
+  port.onDisconnect.addListener(() => controller.abort());
+
+  port.onMessage.addListener(async (msg) => {
+    if (msg?.type === 'abort') return controller.abort();
+    if (msg?.type !== 'start' || active) return;
+    active = true;
+
+    try {
+      for await (const event of agent.jobStream(msg.jobId, { signal: controller.signal })) {
+        if (controller.signal.aborted) break;
+        port.postMessage(event);
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        port.postMessage({
+          type: 'error',
+          code: err?.code ?? 'failed',
+          message: err?.message ?? String(err),
+        });
+      }
+    } finally {
       try {
         port.postMessage({ type: 'closed' });
       } catch {

@@ -157,3 +157,96 @@ test('the live pane still shows the whole of what a command printed', () => {
   assert.match(body, /renderAnsi\(pre, raw\)/);
   assert.ok(!/condense/.test(body), 'nothing is cut on the way to the screen');
 });
+
+test('a run keeps the id it was given, however many times it is condensed', () => {
+  // The id is minted where the run first exists and only carried through here.
+  // One generated on the way to disk would be a different id on every save,
+  // and a compaction covering the previous one would point at nothing a moment
+  // later.
+  const condenseRun = lift(['condenseRun', 'condense']);
+  const run = {
+    id: 't-abc',
+    jobId: 'job-1',
+    command: 'node --version',
+    output: 'v22.14.0',
+    status: 'Exit 0',
+  };
+  const once = condenseRun(run);
+  assert.equal(once.id, 't-abc');
+  assert.equal(once.jobId, 'job-1', 'the job is remembered, so a live one can be found again');
+  assert.equal(condenseRun(once).id, 't-abc', 'and it survives being condensed again');
+});
+
+test('a collapsed run sends what it established, and says that is what it is', () => {
+  const withEvidence = lift('withEvidence');
+  const message = {
+    role: 'assistant',
+    content: 'Node is up to date.',
+    tools: [
+      { id: 't-1', command: 'node --version', status: 'Exit 0', output: 'v22.14.0' },
+      { id: 't-2', command: 'npm run build', status: 'Exit 0', output: 'x'.repeat(2_000) },
+    ],
+  };
+
+  const covered = new Set(['t-2']);
+  const describedBy = (id) => (id === 't-2' ? { id: 'k-1', summary: 'the build succeeded in 41s', covers: 1 } : null);
+  const wire = withEvidence(message, { covered, describedBy });
+
+  // The one that was not collapsed is untouched.
+  assert.match(wire, /\[ran\] node --version/);
+  assert.match(wire, /v22\.14\.0/);
+  // The one that was carries its line instead of its output.
+  assert.match(wire, /\[ran, compacted\] the build succeeded in 41s/);
+  assert.ok(!wire.includes('npm run build'), 'the command goes with the output');
+  assert.ok(!wire.includes('x'.repeat(100)), 'and the output is not on the wire');
+  assert.ok(wire.length < 500, 'which is the entire point');
+
+  // Marked, never passed off as the whole record: a model that cannot tell a
+  // summary from an output answers about the wrong thing.
+  assert.ok(!/\[ran\] the build succeeded/.test(wire));
+
+  // A run covered by a group that says nothing is still sent whole. Losing the
+  // evidence *and* the description would be the worst of both.
+  const empty = withEvidence(message, { covered, describedBy: () => ({ id: 'k-1', summary: '', covers: 1 }) });
+  assert.match(empty, /npm run build/);
+});
+
+test('a run with no id is never treated as collapsed', () => {
+  // Every run written before ids existed. `covered` holds ids, and a message
+  // whose runs have none must read as a message with nothing collapsed rather
+  // than as one where everything is.
+  const withEvidence = lift('withEvidence');
+  const message = {
+    role: 'assistant',
+    content: 'done',
+    tools: [{ command: 'node --version', status: 'Exit 0', output: 'v22.14.0' }],
+  };
+  const wire = withEvidence(message, { covered: new Set(['t-1']), describedBy: () => ({ id: 'k-1', summary: 'nope', covers: 1 }) });
+  assert.match(wire, /\[ran\] node --version/);
+  assert.ok(!wire.includes('compacted'));
+});
+
+test('one record covering many runs says its piece once', () => {
+  // The eight-hundred-round turn. A group covering every run in it is one
+  // description of what the turn established; repeating it per run would
+  // rebuild the wall it was written to replace.
+  const withEvidence = lift('withEvidence');
+  const tools = Array.from({ length: 300 }, (_, i) => ({
+    id: `t-${i}`,
+    command: `step ${i}`,
+    status: 'Exit 0',
+    output: 'x'.repeat(500),
+  }));
+  const message = { role: 'assistant', content: 'All done.', tools };
+
+  const group = { id: 'k-1', summary: 'built 300 targets; no failures', covers: 300 };
+  const wire = withEvidence(message, {
+    covered: new Set(tools.map((t) => t.id)),
+    describedBy: () => group,
+  });
+
+  assert.equal((wire.match(/\[ran, compacted/g) ?? []).length, 1, 'one block, not three hundred');
+  assert.match(wire, /300 commands\] built 300 targets; no failures/);
+  assert.match(wire, /All done\./);
+  assert.ok(wire.length < 300, `${wire.length} characters for a turn that carried 150,000`);
+});

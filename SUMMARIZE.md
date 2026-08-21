@@ -172,6 +172,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D164](#d164) | A turn keeps its working, condensed as it happens, and sends it | 2026-08-21 |
 | [D165](#d165) | Overview shows the parameters, resolved by the code that sends them | 2026-08-21 |
 | [D166](#d166) | The transcript reads the markdown it is written in | 2026-08-21 |
+| [D167](#d167) | A tool run is a thing you can name, collapse, and reconnect to | 2026-08-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -6646,3 +6647,108 @@ nested bulleted list, an ordered list, a blockquote, a rule, a fenced
 on the document and the log, the caret computed on the last block and not the
 bubble, `Source` round-tripping to the markdown that produced it and back, and
 the whole conversation redrawing from disk when it was reopened.
+
+## D167
+### A tool run is a thing you can name, collapse, and reconnect to
+
+A turn's tool evidence is the largest thing in a conversation and was the least
+addressable. A run existed only as an anonymous entry in a message's `tools`
+array: no id, so nothing could refer to it; no way to shrink it but to delete
+the turn around it; and no link back to the job that produced it, so a command
+still running when the panel closed was orphaned — the disconnect note said as
+much, and saying so was all anyone could do.
+
+"Long" turned out to mean two different things, and they need different
+answers. **Long in time** is a command that runs for minutes; **long in
+rounds** is a turn that runs eight hundred commands. Both were unhandled, and
+one of them was quietly breaking the record.
+
+**Chosen:** a run gets an id, minted where it first exists and carried
+unchanged through every save; `covers` accepts run ids alongside message ids;
+and a compaction record grows a `kind`.
+
+**The id is minted in `runFor`, not in `condenseRun`.** `recordTurn` rewrites
+the turn's message at every round boundary, so an id generated on the way to
+disk would be a different id on every save and a group covering the previous
+one would point at nothing a moment later. The agent's `jobId` rides beside it.
+
+**`kind: 'transcript' | 'run'`**, said by the record rather than read off the
+`m-`/`t-` prefixes in `covers` — those exist to be told apart by eye, and a
+derivation that works by eye is not one to branch on. Absent is `transcript`,
+so every group written before this is already correct. Only a transcript group
+can be `liveView().summary`: a run group's summary is one line about one
+command, and taking it as the session's short-term memory would make a note
+about `node --version` the thing the conversation remembers.
+
+### Long in rounds
+
+Three separate things broke at scale, and the first was the worst.
+
+- **`TOOLS_PER_MESSAGE` was 100, and it was a cliff rather than a bound.** A
+  turn that ran its 101st command failed `PATCH /sessions/:id` outright, so
+  every save from there on was refused and the record froze at round 100 while
+  the turn went on working. `saveTranscript` returned quietly on a rejected
+  save, so nothing said so. The cap is 2,000 now — above the turns this panel
+  is for rather than in the middle of them — and **a rejected save is said out
+  loud**, which is the half that matters: a conversation you believe is being
+  written down and is not is worse than one that admits it.
+- **One record covers many runs, and speaks once.** Collapsing eight hundred
+  commands one at a time would be eight hundred model calls producing eight
+  hundred lines — a wall of text standing in for a wall of text. A turn's runs
+  are described together, in one call, and `withEvidence` emits one
+  `[ran, compacted, N commands]` block per *group* rather than per run.
+- **A turn draws `RUNS_DRAWN` cards, not all of them.** The transcript's window
+  limits how many *messages* are drawn; a turn of eight hundred rounds is one
+  message, and it built eight hundred cards before the panel answered. The rest
+  are counted and offered — never quietly dropped, the same rule "Show earlier"
+  follows.
+
+### Long in time
+
+`GET /exec/:id/stream` already replays a job's buffer before forwarding
+anything new, so attaching late shows the whole run rather than the remainder.
+What was missing was on the panel's side, and it was the same lesson twice:
+
+- **A run is written down when it starts, not when it ends.** `recordTurn` ran
+  at round boundaries, so a panel reloaded during a two-minute command took its
+  whole context with it — the one run worth reconnecting to was the one run
+  never stored. Found live: the reload produced a session file with the
+  finished runs in it and no trace of the running one.
+- On reopening, a run with a `jobId` and no status is asked after once. Still
+  going, and the card comes back to life and finishes. Finished while nobody
+  watched, and the record is completed from the job. Gone, and the card says
+  so — a finished job is swept after thirty minutes and an agent restart
+  forgets all of them, so "the agent no longer has this job" is an ordinary
+  answer, not a failure. A job still *running* is never swept, which is exactly
+  the case this exists for.
+
+### The description
+
+Written by the summariser rather than composed from `purpose`, because the two
+say different things: `purpose` is intent — "check the node version" — and what
+survives being collapsed has to be the outcome — "node v22.14.0". A separate
+route from `/chat/compact` for exactly that reason; asked to "summarise this
+command" a model describes the command, which the transcript already says in
+the line above. The model call itself is shared with compaction, so the
+deadline, the lowest reasoning effort, the discard-on-timeout rule and the
+thought-but-wrote-nothing diagnosis exist once.
+
+Collapsing is manual, per card or per turn. Nothing collapses on its own: this
+throws away what the model can see, and doing that unasked is not a decision to
+take on someone's behalf.
+
+Two things fixed on the way past, both found by looking rather than by testing.
+**Overview was showing `m.content` straight off the message** — not what a turn
+sends, which is the prose *and* the evidence folded into it — so it reported a
+request a fraction of the real size, and a collapsed run looked identical to
+one still carried whole. It goes through `forWire` now. And **`/chat/compact`
+interpolated `${m.content}`**, so a turn carrying an image compacted as
+`User: [object Object]` and its words were lost from the summary; `flatten` was
+imported into that file and unused.
+
+Verified live, end to end: an 800-run turn saving (`200`, all 800 stored, where
+it was a `400` before); a three-command turn collapsing in one gesture into one
+group and one `[ran, compacted, 3 commands]` block, with Overview's count
+dropping accordingly; a 40-run turn drawing 12 cards and offering the other 28;
+and a 70-second command surviving a panel reload — reattached, filling with the
+output produced while the panel was gone, finishing, and written to disk.

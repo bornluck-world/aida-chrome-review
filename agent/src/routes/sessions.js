@@ -31,7 +31,20 @@ const ID_LIMIT = 64;
  */
 const SUMMARY_LIMIT = 40_000;
 const TOOL_RUN_LIMIT = 40_000;
-const TOOLS_PER_MESSAGE = 100;
+/**
+ * How many tool runs one turn may carry.
+ *
+ * Was 100, which was not a bound but a cliff: an agentic turn that ran its
+ * 101st command failed `PATCH /sessions/:id` outright, so *every* save from
+ * there on was rejected and the record froze at round 100 while the turn went
+ * on working. Turns of several hundred rounds are the case this panel exists
+ * for, and the number has to be above them rather than in the middle of them.
+ *
+ * The real limits are elsewhere and are the ones worth having: each run is
+ * capped at `TOOL_RUN_LIMIT` characters, and the whole request at `MAX_CHARS`.
+ * This only stops an array so long that reading the file becomes the problem.
+ */
+const TOOLS_PER_MESSAGE = 2_000;
 /** A tool loop has no round cap (D126). The number written to disk has one. */
 const MAX_ROUNDS = 10_000;
 
@@ -129,6 +142,16 @@ function invalidPatch(body) {
         for (const run of m.tools) {
           if (!run || typeof run !== 'object') return 'each tool run must be an object';
           if (typeof run.command !== 'string') return 'each tool run needs a command string';
+          // What names this run, and what names the job that produced it. The
+          // first is how a compaction says it stands for one run rather than a
+          // whole turn; the second is how a command still running after the
+          // panel closed is found again. Optional, so a session written before
+          // either existed still loads and acquires them on its next save.
+          for (const field of ['id', 'jobId']) {
+            if (run[field] === undefined) continue;
+            if (typeof run[field] !== 'string' || !run[field]) return `tool run ${field} must be a non-empty string`;
+            if (run[field].length > ID_LIMIT) return `tool run ${field} must be at most ${ID_LIMIT} characters`;
+          }
           for (const field of ['purpose', 'output', 'status', 'tone']) {
             if (run[field] !== undefined && typeof run[field] !== 'string') return `tool run ${field} must be a string`;
           }
@@ -163,10 +186,16 @@ function invalidPatch(body) {
       if (group.summary.length > SUMMARY_LIMIT) {
         return `compaction summary must be at most ${SUMMARY_LIMIT} characters`;
       }
-      if (!Array.isArray(group.covers)) return 'each compaction needs covers, an array of message ids';
+      // What the group stands for: a run of conversation, or one tool run
+      // inside a turn that is otherwise still live. Absent is `transcript`,
+      // which is what every group written before run groups existed is.
+      if (group.kind !== undefined && group.kind !== 'transcript' && group.kind !== 'run') {
+        return 'compaction kind must be transcript or run';
+      }
+      if (!Array.isArray(group.covers)) return 'each compaction needs covers, an array of ids';
       if (group.covers.length > MAX_MESSAGES) return `compaction covers must be at most ${MAX_MESSAGES} ids`;
       if (group.covers.some((id) => typeof id !== 'string' || !id || id.length > ID_LIMIT)) {
-        return 'compaction covers must be message ids';
+        return 'compaction covers must be message or tool run ids';
       }
       // Null is the first compaction of a conversation, and is not the same as
       // absent — a chain that cannot say where it starts cannot be walked.

@@ -60,6 +60,25 @@ const ROUNDS_WORTH_SAYING = 8;
 const COMPACT_DEADLINE_MS = 120_000;
 
 /**
+ * How long a single run's description may be.
+ *
+ * It replaces an output, so it has to be shorter than one to be worth having.
+ * Long enough for a version string, a path and a count in one sentence; short
+ * enough that collapsing forty runs does not rebuild the wall it removed.
+ */
+const MAX_DESCRIPTION = 300;
+
+/**
+ * How many runs may be described in one request.
+ *
+ * Above any turn anyone has run here and below a request that would not fit:
+ * the records go up as one message, and the character limit is the real
+ * ceiling. A turn with more runs than this collapses in more than one go,
+ * which is a slower answer rather than a refusal.
+ */
+const MAX_RUNS_DESCRIBED = 1_000;
+
+/**
  * The checks every conversation must pass, whatever is being done with it.
  *
  * Deliberately without "the last message must be from the user": that rule
@@ -278,6 +297,104 @@ function composeTurn(ctx, provider, requestSystem, session) {
   return { system: [system, workdir].filter(Boolean).join('\n\n'), tools, used, trimmed };
 }
 
+/**
+ * One model call that comes back with a short piece of prose, or a reason it did not.
+ *
+ * Shared by the two routes that summarise: `/chat/compact`, which replaces a
+ * run of conversation, and `/chat/describe-run`, which replaces one command's
+ * output. Everything below is the same argument in both cases and was worth
+ * having once — the wall-clock deadline, the lowest reasoning effort the model
+ * offers, no tools, discarding a partial answer, and saying which kind of
+ * nothing came back. Only the instruction differs, so only the instruction is
+ * passed in.
+ *
+ * Returns `{ summary }`, or `{ error, status, detail }` for the caller to send
+ * on. It never throws and never writes a response itself: two routes reporting
+ * the same failure two ways is how a panel ends up with two error messages for
+ * one cause.
+ */
+async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 4_096 }) {
+  let summary = '';
+  let thought = 0;
+  // Wall clock, not a token count. The budget below is about how much the
+  // model may *write*; this is about how long the user may be left looking at
+  // a disabled button, and only the second one was ever bounded.
+  const deadline = AbortSignal.timeout(ctx.compactDeadlineMs ?? COMPACT_DEADLINE_MS);
+  const startedAt = Date.now();
+  const tooSlow = () => ({
+    status: 504,
+    error: 'compact_timeout',
+    detail: `${provider.model} did not finish within ${Math.round((Date.now() - startedAt) / 1000)}s. ${advice}`,
+  });
+
+  try {
+    for await (const event of provider.stream({
+      signal: deadline,
+      messages: [{ role: 'user', content: text }],
+      system,
+      // No tools: this is a summarising turn, and a model reaching for the
+      // shell here would be acting on a conversation rather than describing it.
+      tools: [],
+      /**
+       * The least reasoning the model offers, and a budget four times what it
+       * was.
+       *
+       * `max_tokens` on this dialect counts **reasoning tokens too**. Luna's
+       * standing effort is `max`, so a 1,024-token budget was spent thinking
+       * about the summary and the request ended with `content` empty — which
+       * surfaced as "openai/gpt-5.6-luna returned nothing", a true statement
+       * about the wire and a useless one about the cause.
+       *
+       * Summarising is the wrong place to spend a reasoning budget anyway: the
+       * facts are all in the text and the task is to compress them, not to work
+       * anything out. An override, so the model's own setting is untouched for
+       * the next real turn.
+       */
+      effort: lowestEffort(provider.options?.efforts),
+      maxTokens,
+    })) {
+      if (event.type === 'text') summary += event.text;
+      if (event.type === 'thinking') thought += event.text?.length ?? 0;
+    }
+  } catch (err) {
+    // An abort here is the deadline, not the user: neither route has a client
+    // stream to disconnect. Reporting it as a provider failure would blame the
+    // model for a rule we imposed.
+    if (deadline.aborted) {
+      log.warn('summarise_timeout', { provider: provider.name, model: provider.model, ms: Date.now() - startedAt });
+      return tooSlow();
+    }
+    log.warn('summarise_failed', { provider: provider.name, code: err?.code, message: err?.message });
+    return { status: 502, error: err?.code ?? 'compact_failed', detail: err?.message };
+  }
+
+  // A local adapter turns an abort into a normal `done` rather than a throw, so
+  // the deadline is checked on the way out as well as in the catch. Whatever it
+  // wrote before the bell is *discarded*: this text replaces something, and half
+  // a summary cut mid-sentence is worse than none — it looks complete and is
+  // missing whatever came after the cut.
+  if (deadline.aborted) {
+    log.warn('summarise_timeout', { provider: provider.name, model: provider.model, ms: Date.now() - startedAt });
+    return tooSlow();
+  }
+
+  summary = summary.trim();
+  if (!summary) {
+    // Say which kind of nothing. A model that thought and never answered has
+    // run out of budget mid-reasoning; one that produced nothing at all has a
+    // different problem, and the two need different fixes.
+    log.warn('summarise_empty', { provider: provider.name, model: provider.model, thoughtChars: thought });
+    return {
+      status: 502,
+      error: 'empty_summary',
+      detail: thought
+        ? `${provider.model} spent the whole reply thinking (${thought.toLocaleString()} characters of reasoning) and wrote nothing. Lower its reasoning effort in Tools, or try a shorter one.`
+        : `${provider.model} returned nothing.`,
+    };
+  }
+  return { summary };
+}
+
 export function chatRoutes(ctx) {
   const router = Router();
 
@@ -387,115 +504,151 @@ export function chatRoutes(ctx) {
      */
     const earlier = (req.body.summary ?? '').trim();
     const lines = req.body.messages
-      .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
+      // `flatten`, not the value: content may be parts rather than a string,
+      // and interpolating an array of them gave `User: [object Object]` — the
+      // question's text lost from the summary, silently, on any turn that
+      // carried a picture. An image becomes a note that one was there, which
+      // is what stops "what does this say" reading as incoherence.
+      .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${flatten(m.content)}`)
       .join('\n\n');
     const transcript = earlier
       ? `Summary of earlier conversation:\n${earlier}\n\nConversation since:\n\n${lines}`
       : lines;
 
-    let summary = '';
-    let thought = 0;
-    // Wall clock, not a token count. The budget below is about how much the
-    // model may *write*; this is about how long the user may be left looking at
-    // a disabled button, and only the second one was unbounded.
-    const deadline = AbortSignal.timeout(ctx.compactDeadlineMs ?? COMPACT_DEADLINE_MS);
-    const startedAt = Date.now();
-    const tooSlow = () => ({
-      error: 'compact_timeout',
-      detail: `${provider.model} did not finish a summary within ${Math.round((Date.now() - startedAt) / 1000)}s. `
-        + 'Compact a shorter conversation, or switch to a faster model for this.',
+    /*
+     * The instruction, which is the only part of the call that differs
+     * between summarising a conversation and describing one command.
+     */
+    const system =
+      'Summarise the conversation below so it can replace the full transcript. '
+      + 'Keep decisions, facts established, file paths, names and numbers exactly. '
+      + 'Drop pleasantries and repetition. Write it as notes, not prose, and do not '
+      + 'add anything that is not in the transcript.'
+      // Evidence is on the wire now, so it is in front of this model: a
+      // turn carries what it ran and what came back. The distinction is
+      // the whole value of having it here — "checked the node version" is
+      // the note a summariser writes by default, and "node v22.14.0" is
+      // the one that stops the next turn running the command again.
+      + ' Where a turn records a command it ran, keep what the output'
+      + ' established — the version, the path, the error — rather than'
+      + ' noting that a command was run.'
+      + (earlier
+        // Superseding, not describing. Without this the model writes "the
+        // earlier summary covered setup", and one compaction later the
+        // conversation has forgotten what setup was.
+        ? ' The transcript opens with a summary of earlier conversation.'
+          + ' Carry its facts forward into your summary; do not describe it'
+          + ' or refer to it as a summary.'
+        : '');
+
+    const answer = await askForSummary(ctx, provider, {
+      text: transcript,
+      system,
+      advice: 'Compact a shorter conversation, or switch to a faster model for this.',
     });
-    try {
-      for await (const event of provider.stream({
-        signal: deadline,
-        messages: [{ role: 'user', content: transcript }],
-        system:
-          'Summarise the conversation below so it can replace the full transcript. '
-          + 'Keep decisions, facts established, file paths, names and numbers exactly. '
-          + 'Drop pleasantries and repetition. Write it as notes, not prose, and do not '
-          + 'add anything that is not in the transcript.'
-          // Evidence is on the wire now, so it is in front of this model: a
-          // turn carries what it ran and what came back. The distinction is
-          // the whole value of having it here — "checked the node version" is
-          // the note a summariser writes by default, and "node v22.14.0" is
-          // the one that stops the next turn running the command again.
-          + ' Where a turn records a command it ran, keep what the output'
-          + ' established — the version, the path, the error — rather than'
-          + ' noting that a command was run.'
-          + (earlier
-            // Superseding, not describing. Without this the model writes "the
-            // earlier summary covered setup", and one compaction later the
-            // conversation has forgotten what setup was.
-            ? ' The transcript opens with a summary of earlier conversation.'
-              + ' Carry its facts forward into your summary; do not describe it'
-              + ' or refer to it as a summary.'
-            : ''),
-        // No tools: this is a summarisation turn and a model reaching for the
-        // shell here would be acting on a conversation rather than describing
-        // it.
-        tools: [],
-        /**
-         * The least reasoning the model offers, and a budget four times what it
-         * was.
-         *
-         * `max_tokens` on this dialect counts **reasoning tokens too**. Luna's
-         * standing effort is `max`, so a 1,024-token budget was spent thinking
-         * about the summary and the request ended with `content` empty — which
-         * surfaced as "openai/gpt-5.6-luna returned nothing", a true statement
-         * about the wire and a useless one about the cause.
-         *
-         * Summarising is the wrong place to spend a reasoning budget anyway:
-         * the facts are all in the transcript and the task is to compress them,
-         * not to work anything out. An override, so the model's own setting is
-         * untouched for the next real turn.
-         */
-        effort: lowestEffort(provider.options?.efforts),
-        maxTokens: 4_096,
-      })) {
-        if (event.type === 'text') summary += event.text;
-        if (event.type === 'thinking') thought += event.text?.length ?? 0;
-      }
-    } catch (err) {
-      // An abort here is the deadline, not the user: this route has no client
-      // stream to disconnect. Reporting it as a provider failure would blame
-      // the model for a rule we imposed.
-      if (deadline.aborted) {
-        log.warn('compact_timeout', { provider: provider.name, model: provider.model, ms: Date.now() - startedAt });
-        return res.status(504).json(tooSlow());
-      }
-      log.warn('compact_failed', { provider: provider.name, code: err?.code, message: err?.message });
-      return res.status(502).json({ error: err?.code ?? 'compact_failed', detail: err?.message });
-    }
+    if (answer.error) return res.status(answer.status).json({ error: answer.error, detail: answer.detail });
 
-    // A local adapter turns an abort into a normal `done` rather than a throw,
-    // so the deadline has to be checked on the way out as well as in the catch.
-    // Whatever it wrote before the bell is *discarded*: compaction replaces the
-    // transcript, and half a summary cut mid-sentence is worse than no summary
-    // — it looks complete and is missing whatever came after the cut.
-    if (deadline.aborted) {
-      log.warn('compact_timeout', { provider: provider.name, model: provider.model, ms: Date.now() - startedAt });
-      return res.status(504).json(tooSlow());
-    }
-
-    summary = summary.trim();
-    if (!summary) {
-      // Say which kind of nothing. A model that thought and never answered has
-      // run out of budget mid-reasoning; one that produced nothing at all has a
-      // different problem, and the two need different fixes.
-      log.warn('compact_empty', { provider: provider.name, model: provider.model, thoughtChars: thought });
-      return res.status(502).json({
-        error: 'empty_summary',
-        detail: thought
-          ? `${provider.model} spent the whole reply thinking (${thought.toLocaleString()} characters of reasoning) and wrote no summary. Lower its reasoning effort in Tools, or compact a shorter conversation.`
-          : `${provider.model} returned nothing.`,
-      });
-    }
-
-    log.info('chat_compacted', { provider: provider.name, messages: req.body.messages.length, chars: summary.length });
+    log.info('chat_compacted', { provider: provider.name, messages: req.body.messages.length, chars: answer.summary.length });
     // Which model wrote it, so the compaction record can say. A summary that
     // lost half a conversation is first of all a question about who produced
     // it, and the picker has usually moved on by the time anyone asks.
-    res.json({ summary, replaced: req.body.messages.length, model: provider.model ?? null });
+    res.json({ summary: answer.summary, replaced: req.body.messages.length, model: provider.model ?? null });
+  });
+
+  /**
+   * Say what one command established, so its output can stop being carried.
+   *
+   * The counterpart of `/chat/compact` at the scale that actually fills a
+   * window: a turn's prose is two sentences and its evidence is forty thousand
+   * characters, and until now the only way to shed the second was to summarise
+   * the first along with it.
+   *
+   * The instruction is the whole point of having a separate route. Asked to
+   * "summarise this command" a model writes *what the command was* — which the
+   * transcript already says, in the line above. What is worth keeping is what
+   * running it settled: the version, the path, the error. "Checked the node
+   * version" costs a line and saves nothing; "node v22.14.0" is what stops the
+   * next turn running the command again.
+   */
+  router.post('/chat/describe-run', async (req, res) => {
+    /*
+     * One run, or a turn's worth of them.
+     *
+     * The batch is not a convenience. An agentic turn can run hundreds of
+     * commands — eight hundred is a real number here — and describing them one
+     * at a time would be eight hundred model calls producing eight hundred
+     * lines, which is a wall of text standing in for a wall of text. Asked
+     * together they come back as one set of notes about what the turn
+     * established, which is the thing worth keeping.
+     */
+    const runs = Array.isArray(req.body?.runs)
+      ? req.body.runs
+      : [{ command: req.body?.command, purpose: req.body?.purpose, status: req.body?.status, output: req.body?.output }];
+    if (runs.length === 0 || runs.length > MAX_RUNS_DESCRIBED) {
+      return res.status(400).json({ error: 'invalid_request', detail: `runs must be 1 to ${MAX_RUNS_DESCRIBED} entries` });
+    }
+    for (const run of runs) {
+      if (!run || typeof run.command !== 'string' || !run.command.trim()) {
+        return res.status(400).json({ error: 'invalid_request', detail: 'each run needs a non-empty command' });
+      }
+      for (const field of ['purpose', 'status', 'output']) {
+        if (run[field] !== undefined && typeof run[field] !== 'string') {
+          return res.status(400).json({ error: 'invalid_request', detail: `${field} must be a string` });
+        }
+      }
+    }
+
+    let provider;
+    try {
+      provider = ctx.providers.resolve(req.body?.provider);
+    } catch (err) {
+      return res.status(400).json({ error: err.code, detail: err.message });
+    }
+
+    // Labelled, because the model is being shown a record rather than asked a
+    // question, and an unlabelled wall of output reads as something to answer.
+    const text = runs.map((run, n) => [
+      runs.length > 1 ? `--- command ${n + 1} of ${runs.length} ---` : '',
+      `Command: ${run.command}`,
+      run.purpose ? `Purpose: ${run.purpose}` : '',
+      run.status ? `Result: ${run.status}` : '',
+      run.output ? `Output:\n${run.output}` : 'Output: (none)',
+    ].filter(Boolean).join('\n')).join('\n\n');
+
+    const answer = await askForSummary(ctx, provider, {
+      text,
+      system: runs.length === 1
+        ? 'A command was run and this is its record. Say in one line what it '
+          + 'established — the version, the path, the count, the error, whatever '
+          + 'the output settles. Quote the exact values; they are the reason this '
+          + 'line will exist after the output is gone. Do not describe what the '
+          + 'command was or that it was run, and do not add anything the output '
+          + 'does not say. If it established nothing, say so in a few words.'
+        : `${runs.length} commands were run in one turn and these are their records. `
+          + 'Say what they established, as a few short notes. Quote the exact '
+          + 'values — versions, paths, counts, errors — because these notes are '
+          + 'what remains after the outputs are gone. Do not list the commands or '
+          + 'narrate the sequence, and do not add anything the outputs do not say. '
+          + 'Where many commands established the same kind of thing, say it once.',
+      advice: 'Try again, or switch to a faster model for this.',
+      // Short by construction. This replaces the outputs, and a description
+      // longer than what it stands for is a compaction that made things worse.
+      // A batch is allowed more room, but far less than one line per command.
+      maxTokens: runs.length === 1 ? 512 : 2_048,
+    });
+    if (answer.error) return res.status(answer.status).json({ error: answer.error, detail: answer.detail });
+
+    // Trimmed rather than refused. A model that answered in three sentences
+    // still answered, and throwing that away to punish it for the shape would
+    // leave the run uncollapsible.
+    // Newlines survive a batch: a few notes are a few lines, and flattening
+    // them into one paragraph is how notes stop being readable.
+    const cap = runs.length === 1 ? MAX_DESCRIPTION : Math.min(MAX_DESCRIPTION * 6, MAX_DESCRIPTION * runs.length);
+    const description = (runs.length === 1
+      ? answer.summary.replace(/\s+/g, ' ')
+      : answer.summary.trim()).slice(0, cap);
+    log.info('run_described', { provider: provider.name, model: provider.model, runs: runs.length, chars: description.length });
+    res.json({ description, model: provider.model ?? null });
   });
 
   router.post('/chat', async (req, res) => {

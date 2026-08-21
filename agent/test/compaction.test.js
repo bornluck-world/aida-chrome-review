@@ -67,7 +67,7 @@ test('the live portion is what no compaction covers, under the newest summary', 
   const messages = [line('m-1'), line('m-2', 'assistant'), line('m-3'), line('m-4', 'assistant')];
   assert.deepEqual(
     liveView(messages, []),
-    { summary: null, tail: messages },
+    { summary: null, tail: messages, covered: new Set() },
     'with nothing compacted the live portion is the whole conversation',
   );
 
@@ -83,6 +83,27 @@ test('the live portion is what no compaction covers, under the newest summary', 
   assert.deepEqual(after.tail, [], 'and nothing is left to send');
   // The archive is untouched by any of it. This is the whole point.
   assert.equal(messages.length, 4);
+});
+
+test('a collapsed tool run is covered without its turn being compacted', () => {
+  const liveView = lift('liveView', 'messages', 'compactions');
+  const messages = [line('m-1'), line('m-2', 'assistant')];
+
+  // One command inside a turn that is otherwise still live. The message stays
+  // in the tail — its prose is still the conversation — and only the run is
+  // named as covered.
+  const run = { id: 'k-9', kind: 'run', covers: ['t-1'], previous: null, summary: 'node v22.14.0' };
+  const live = liveView(messages, [run]);
+  assert.deepEqual(live.tail.map((m) => m.id), ['m-1', 'm-2'], 'the turn is untouched');
+  assert.ok(live.covered.has('t-1'), 'and the run is covered');
+
+  // A run group is never the conversation's summary. Taking it as one would
+  // make a note about one command the thing this session remembers.
+  assert.equal(live.summary, null, 'a run group is not the conversation summary');
+
+  const notes = { id: 'k-1', covers: ['m-1'], previous: null, summary: 'notes' };
+  assert.equal(liveView(messages, [notes, run]).summary, notes, 'the newest transcript group is');
+  assert.equal(liveView(messages, [run, notes]).summary, notes, 'whichever order they were made in');
 });
 
 test('a summary is drawn where the last line it covers used to be', () => {
@@ -101,6 +122,12 @@ test('a summary is drawn where the last line it covers used to be', () => {
   // archive lands at the top of what is left, rather than nowhere.
   const orphan = boundaries(messages, [{ id: 'k-0', covers: ['m-gone'], summary: 's' }]);
   assert.deepEqual([...orphan.keys()], [0]);
+
+  // A run group stands above no position at all: the turn that ran the command
+  // is still there in full, with the card collapsed inside it, and a summary
+  // block in the log would be a second and wrong rendering of the same thing.
+  const inline = boundaries(messages, [{ id: 'k-9', kind: 'run', covers: ['t-1'], summary: 's' }]);
+  assert.deepEqual([...inline.keys()], [], 'a collapsed run draws no block of its own');
 });
 
 test('compacting no longer empties the transcript', () => {
@@ -196,6 +223,26 @@ test('a compaction record is checked like anything else written to disk', async 
   assert.equal((await patch([{ ...good, previous: 12 }])).status, 400);
   assert.equal((await patch([{ ...good, at: 'yesterday' }])).status, 400);
 
+  // What a group stands for. Absent is `transcript`, which is what every group
+  // written before run groups existed is.
+  assert.equal((await patch([{ ...good, kind: 'transcript' }])).status, 200);
+  assert.equal((await patch([{ ...good, kind: 'run', covers: ['t-1'] }])).status, 200);
+  assert.equal((await patch([{ ...good, kind: 'everything' }])).status, 400);
+
+  // The ids a run carries: what names it, and what names the job behind it.
+  const withRuns = (tools) => api(
+    agent,
+    `/sessions/${session.id}`,
+    { messages: [{ role: 'assistant', content: 'done', tools }] },
+    'PATCH',
+  );
+  assert.equal((await withRuns([{ id: 't-1', jobId: 'job-1', command: 'x' }])).status, 200);
+  // Optional, so a session written before either existed still loads.
+  assert.equal((await withRuns([{ command: 'x' }])).status, 200);
+  assert.equal((await withRuns([{ id: 12, command: 'x' }])).status, 400);
+  assert.equal((await withRuns([{ id: '', command: 'x' }])).status, 400);
+  assert.equal((await withRuns([{ jobId: 'x'.repeat(65), command: 'x' }])).status, 400);
+
   // And the line ids on the transcript itself.
   const message = { role: 'user', content: 'hello' };
   assert.equal((await api(agent, `/sessions/${session.id}`, { messages: [{ ...message, id: 'm-1' }] }, 'PATCH')).status, 200);
@@ -270,4 +317,149 @@ test('a summary is told to keep what a command established', async (t) => {
   await api(agent, '/chat/compact', { provider: 'stub', messages: [{ role: 'user', content: 'hello' }] });
   assert.match(asked.system, /keep what the output establishe/);
   assert.match(asked.system, /rather than noting that a command was run/);
+});
+
+
+test('a picture in a turn does not take the words with it', async (t) => {
+  // `${m.content}` on parts content gave `User: [object Object]` — the
+  // question's text lost from the summary, silently, on any turn that carried
+  // an image. `flatten` is what the transcript line was always meant to use.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  let asked = null;
+  withProvider(agent, {
+    name: 'stub',
+    type: 'stub',
+    model: 'stub-1',
+    async *stream(request) {
+      asked = request;
+      yield { type: 'text', text: 'notes' };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  });
+
+  await api(agent, '/chat/compact', {
+    provider: 'stub',
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'image', mediaType: 'image/png', data: 'AAAA' },
+        { type: 'text', text: 'what does this say' },
+      ],
+    }],
+  });
+
+  const sent = asked.messages[0].content;
+  assert.match(sent, /what does this say/, 'the words survive');
+  assert.match(sent, /an image was attached here/, 'and the picture is named rather than dropped');
+  assert.ok(!sent.includes('[object Object]'));
+});
+
+test('a run is described by what it established, not by what it was', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  let asked = null;
+  withProvider(agent, {
+    name: 'stub',
+    type: 'stub',
+    model: 'stub-1',
+    async *stream(request) {
+      asked = request;
+      yield { type: 'text', text: 'node v22.14.0 is on PATH' };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  });
+
+  const { status, body } = await api(agent, '/chat/describe-run', {
+    provider: 'stub',
+    command: 'node --version',
+    purpose: 'check the node version',
+    status: 'Exit 0',
+    output: 'v22.14.0',
+  });
+
+  assert.equal(status, 200);
+  assert.equal(body.description, 'node v22.14.0 is on PATH');
+  assert.equal(body.model, 'stub-1');
+
+  // The record, labelled, so a wall of output does not read as a question.
+  assert.match(asked.messages[0].content, /Command: node --version/);
+  assert.match(asked.messages[0].content, /Output:/);
+  // The instruction is the whole reason this is not `/chat/compact`.
+  assert.match(asked.system, /what it established/);
+  assert.match(asked.system, /Do not describe what the command was/);
+  // No tools, and the least reasoning: this compresses a record, it does not
+  // act on one.
+  assert.deepEqual(asked.tools, []);
+});
+
+test('a description that runs long is trimmed, not refused', async (t) => {
+  // It replaces an output. A description longer than what it stands for is a
+  // compaction that made things worse — but a model that answered in three
+  // sentences still answered, and throwing that away would leave the run
+  // uncollapsible.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, {
+    name: 'stub',
+    type: 'stub',
+    model: 'stub-1',
+    async *stream() {
+      yield { type: 'text', text: `${'word '.repeat(400)}` };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  });
+
+  const { status, body } = await api(agent, '/chat/describe-run', {
+    provider: 'stub',
+    command: 'x',
+    output: 'y',
+  });
+  assert.equal(status, 200);
+  const cap = Number(readFileSync(new URL('../src/routes/chat.js', import.meta.url), 'utf8')
+    .match(/const MAX_DESCRIPTION = (\d+);/)[1]);
+  assert.ok(body.description.length <= cap, `${body.description.length} is over ${cap}`);
+});
+
+test('a model that thinks and writes nothing says which kind of nothing', async (t) => {
+  // Shared with `/chat/compact`, and worth having once: a run out of budget
+  // mid-reasoning and a provider returning an empty string need different
+  // fixes, and "returned nothing" describes both.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, {
+    name: 'stub',
+    type: 'stub',
+    model: 'stub-1',
+    async *stream() {
+      yield { type: 'thinking', text: 'thinking about it at length' };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  });
+
+  const { status, body } = await api(agent, '/chat/describe-run', { provider: 'stub', command: 'x' });
+  assert.equal(status, 502);
+  assert.equal(body.error, 'empty_summary');
+  assert.match(body.detail, /spent the whole reply thinking/);
+});
+
+test('describe-run refuses a request with no command', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  withProvider(agent, {
+    name: 'stub', type: 'stub', model: 'stub-1',
+    async *stream() { yield { type: 'done', stopReason: 'end_turn' }; },
+    async test() { return { ok: true }; },
+  });
+  const { status, body } = await api(agent, '/chat/describe-run', { provider: 'stub', command: '  ' });
+  assert.equal(status, 400);
+  assert.equal(body.error, 'invalid_request');
 });

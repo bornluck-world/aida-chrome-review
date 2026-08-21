@@ -1,4 +1,4 @@
-import { MSG, PORT_CHAT, send } from '../lib/messages.js';
+import { MSG, PORT_CHAT, PORT_JOB, send } from '../lib/messages.js';
 import { getSettings, setSettings } from '../lib/storage.js';
 import { SITES } from '../lib/sites/index.js';
 import { renderMarkdown } from './markdown.js';
@@ -32,6 +32,20 @@ const messages = [];
  *
  * Append-only and chained through `previous`, so a summary can be traced back
  * to the transcript it replaced. Both halves are saved with the session.
+ *
+ * **`kind` says what a group stands for.** `transcript` is a run of
+ * conversation, replaced by its summary; `run` is one tool call inside a turn
+ * that is otherwise still live, replaced by a line about what it established
+ * ([D167](../../SUMMARIZE.md#d167)). Absent means `transcript`, which is what
+ * every group written before run groups existed is — and the distinction is
+ * read from this field rather than off the `m-`/`t-` prefixes in `covers`,
+ * because those exist to be told apart by eye and a derivation that works by
+ * eye is not one to branch on.
+ *
+ * Only a `transcript` group can be the conversation's summary. A run group's
+ * summary is one line about one command, and taking it as the session's short
+ * term memory would make a note about `node --version` the thing this
+ * conversation remembers.
  */
 const compactions = [];
 
@@ -56,14 +70,22 @@ const newId = (kind) => `${kind}-${crypto.randomUUID()}`;
  * sending something other than what it displays.
  *
  * `covered` is taken from every group rather than from the last, so the answer
- * stays right if anything ever compacts a range that is not the newest one.
+ * stays right if anything ever compacts a range that is not the newest one. It
+ * holds tool-run ids as well as message ids, and is handed back so callers can
+ * ask about a run: a collapsed run leaves its message in the tail and only its
+ * evidence is replaced ([D167](../../SUMMARIZE.md#d167)).
+ *
+ * `summary` is the newest group **of kind `transcript`**. A run group's summary
+ * is one line about one command; taking it as the conversation's would make a
+ * note about `node --version` the thing this session remembers.
  */
 function liveView() {
-  if (compactions.length === 0) return { summary: null, tail: messages };
+  if (compactions.length === 0) return { summary: null, tail: messages, covered: new Set() };
   const covered = new Set(compactions.flatMap((c) => c.covers));
   return {
-    summary: compactions.at(-1),
+    summary: compactions.filter((g) => (g.kind ?? 'transcript') === 'transcript').at(-1) ?? null,
     tail: messages.filter((m) => !covered.has(m.id)),
+    covered,
   };
 }
 
@@ -568,6 +590,10 @@ function condenseRun(run) {
   const output = condense(run.output ?? '', KEPT_OUTPUT_CHARS);
   const cut = (run.clipped ?? 0) + command.cut + output.cut;
   return {
+    // Carried, never regenerated: this function runs again on every save, and
+    // an id that changed there would break the one thing it exists for.
+    ...(run.id ? { id: run.id } : {}),
+    ...(run.jobId ? { jobId: run.jobId } : {}),
     command: command.text,
     ...(run.purpose ? { purpose: run.purpose } : {}),
     ...(output.text ? { output: output.text } : {}),
@@ -597,11 +623,30 @@ function condenseRun(run) {
  * asked what a turn was doing is the one reader for which it is worth the
  * tokens.
  */
-function withEvidence(m, { thinking = false } = {}) {
+function withEvidence(m, { thinking = false, covered = null, describedBy = null } = {}) {
   if (m.role !== 'assistant' || typeof m.content !== 'string') return m.content;
   const parts = [];
   if (thinking && m.thinking) parts.push(`[reasoning]\n${m.thinking}\n[/reasoning]`);
+  // Which collapse records have already spoken for something in this turn.
+  // A group covering three hundred runs says its piece **once**: it is one
+  // description of what those commands established, and repeating it per run
+  // would rebuild the wall it was written to replace.
+  const spoken = new Set();
   for (const run of m.tools ?? []) {
+    // A run somebody collapsed: what it established, in place of what it
+    // printed. Marked as compacted rather than passed off as the whole record,
+    // for the same reason the clipped note below exists - a model that cannot
+    // tell a summary from an output answers about the wrong thing.
+    if (run.id && covered?.has(run.id)) {
+      const group = describedBy?.(run.id);
+      if (group?.summary) {
+        if (spoken.has(group.id)) continue;
+        spoken.add(group.id);
+        const many = group.covers > 1 ? `, ${group.covers} commands` : '';
+        parts.push(`[ran, compacted${many}] ${group.summary}\n[/ran]`);
+        continue;
+      }
+    }
     const lines = [`[ran] ${run.command}`];
     if (run.purpose) lines.push(`[why] ${run.purpose}`);
     if (run.status) lines.push(`[result] ${run.status}`);
@@ -630,11 +675,20 @@ function withEvidence(m, { thinking = false } = {}) {
  * record of anything, it is a 400 from the vendor.
  */
 function forWire(list, { thinking = false } = {}) {
+  // Which runs have been collapsed, and what stands for each. Resolved once
+  // for the whole list rather than per message: `liveView` is a derivation, and
+  // calling it inside a loop is how a transcript comes out disagreeing with
+  // itself halfway down.
+  const { covered } = liveView();
+  const describedBy = (runId) => {
+    const group = compactions.find((g) => g.covers.includes(runId));
+    return group ? { id: group.id, summary: group.summary, covers: group.covers.length } : null;
+  };
   return list
     // A turn that said nothing *and* ran nothing. One that ran something is a
     // record of what it did, and now carries it in its content.
     .filter((m) => !(m.role === 'assistant' && !m.content && !m.tools?.length))
-    .map((m) => ({ role: m.role, content: withEvidence(m, { thinking }) }));
+    .map((m) => ({ role: m.role, content: withEvidence(m, { thinking, covered, describedBy }) }));
 }
 
 /**
@@ -710,7 +764,14 @@ async function branchFrom(id) {
    * archive is dropped by the same rule — its summary still reaches the model,
    * because `shortMemory` travels with the branch below.
    */
-  const carried = new Set(upto.map((m) => m.id));
+  // Runs as well as messages, so a group covering one collapsed command is
+  // carried when the turn that ran it is. One set, because `covers` does not
+  // distinguish the two and neither does the rule: a group comes along when
+  // everything it stands for comes along.
+  const carried = new Set([
+    ...upto.map((m) => m.id),
+    ...upto.flatMap((m) => (m.tools ?? []).map((run) => run.id).filter(Boolean)),
+  ]);
   const groups = compactions.filter((g) => g.covers.every((c) => carried.has(c)));
 
   const created = await send(MSG.SESSION_NEW, {});
@@ -1240,10 +1301,23 @@ function ask(text) {
    * and cannot say which of the two it was.
    */
   const toolRuns = new Map();
+  /**
+   * The record for one job, made once and kept.
+   *
+   * The id is minted **here**, at the moment the run first exists, and not on
+   * the way to disk. `recordTurn` rewrites this turn's message at every round
+   * boundary, so an id generated during `condenseRun` would be a different id
+   * on every save — and a compaction covering the previous one would point at
+   * nothing a moment later.
+   *
+   * `jobId` is the map's own key, kept on the record so it survives into the
+   * session file: it is what lets a command still running after the panel
+   * closed be found again ([D167](../../SUMMARIZE.md#d167)).
+   */
   const runFor = (jobId) => {
     let run = toolRuns.get(jobId);
     if (!run) {
-      run = { command: '', purpose: '', output: '', status: '', tone: '' };
+      run = { id: newId('t'), jobId, command: '', purpose: '', output: '', status: '', tone: '' };
       toolRuns.set(jobId, run);
     }
     return run;
@@ -1482,6 +1556,13 @@ function ask(text) {
         // A model that reasons before reaching for a shell has finished that
         // block here as surely as if it had started answering.
         keepThinking();
+        // Written down *now*, while it is still running, and not only when it
+        // ends. A record that exists only at the end is not a record: a panel
+        // reloaded during a two-minute command takes its whole context with it,
+        // so the one run worth reconnecting to was the one run never stored.
+        // `saveTranscript` is debounced, so a burst of rounds is still one
+        // PATCH ([D167](../../SUMMARIZE.md#d167)).
+        recordTurn();
         break;
       }
 
@@ -1597,6 +1678,12 @@ function ask(text) {
          * model on every turn for the rest of the conversation.
          */
         Object.assign(run, condenseRun(run));
+        // The command is over, so the trade is available: this output for a
+        // line about what it established. Offered on the live card as well as
+        // on a replayed one, because a card drawn during a turn stays on screen
+        // until something redraws the log, and until then it is the only
+        // rendering of that run there is.
+        if (card) card.append(collapseControl(run, card));
         // A tool round is a boundary like any other — its output is the thing
         // you were waiting for as much as the prose around it.
         catchUp();
@@ -1635,6 +1722,14 @@ function ask(text) {
         // way — what it ran and whatever it said in an earlier round — and an
         // empty bubble under a tool card reads as a reply that failed.
         else t.wrap.remove();
+        // A turn that ran more than one command is offered the trade for all of
+        // them, here rather than only on a transcript reopened later — at the
+        // scale this panel reaches, that offer is the difference between a
+        // conversation that can carry on and one that cannot.
+        const finished = [...toolRuns.values()].filter((run) => run.id && run.status);
+        if (finished.length > 1) {
+          log.append(collapseTurnControl(finished, { redraw: renderTranscript }));
+        }
         // Said as a note rather than an error, because nothing failed: the
         // model stopped for a reason it reported, and the reader needs the
         // reason to know whether the answer is complete.
@@ -3175,6 +3270,140 @@ async function renameSession() {
 }
 
 /** Load one conversation and put the panel into it. */
+/**
+ * Catch up with any command that outlived the conversation it ran in.
+ *
+ * A turn ended by a dropped connection, a closed panel or a switched session
+ * leaves its command running in the agent — the disconnect note says as much,
+ * and until now saying so was all anyone could do. A run stored with a `jobId`
+ * and no status is exactly that case: it was started, and nothing ever wrote
+ * down how it ended.
+ *
+ * Three answers, and all three are worth drawing. Still going, and the card
+ * comes back to life. Finished while nobody was watching, and the record is
+ * completed from the job. Gone, and the card says so — the agent sweeps a
+ * finished job after thirty minutes and forgets all of them when it restarts,
+ * so "the agent no longer has this" is an ordinary answer and not a failure.
+ */
+async function resumeLiveRuns() {
+  const opened = session?.id;
+  const pending = [];
+  for (const m of messages) {
+    for (const run of m.tools ?? []) {
+      if (run.jobId && !run.status) pending.push(run);
+    }
+  }
+
+  for (const run of pending) {
+    const res = await send(MSG.EXEC_STATUS, { jobId: run.jobId });
+    // The conversation moved on while we were asking. Whatever comes back
+    // belongs to a transcript that is no longer on screen.
+    if (session?.id !== opened) return;
+
+    if (!res.ok) {
+      markRunLost(run);
+      continue;
+    }
+    const job = res.data;
+    if (job.state === 'running') {
+      watchResumedRun(run, opened);
+      continue;
+    }
+    // Still waiting for a yes from a panel that no longer exists. Not attached
+    // to — the stream would sit there forever — and not reported as finished
+    // either, because it never started.
+    if (job.state === 'awaiting_approval') {
+      run.status = 'Never ran — it was still waiting for approval when the panel closed';
+      run.tone = 'bad';
+      redrawRun(run);
+      saveTranscript();
+      continue;
+    }
+    finishRunFrom(run, job);
+  }
+}
+
+/** Everything the card and the record need, once a job has an ending. */
+function finishRunFrom(run, job, { output = null } = {}) {
+  run.status = `Exit ${job.exitCode ?? 'none'}${job.truncated ? ' · output truncated' : ''}`;
+  run.tone = job.exitCode === 0 ? 'ok' : 'bad';
+  if (typeof output === 'string' && output) run.output = output;
+  else if (typeof job.output === 'string' && job.output) run.output = job.output;
+  Object.assign(run, condenseRun(run));
+  redrawRun(run);
+  saveTranscript();
+}
+
+/** The job is not there any more, which the card has to say rather than imply. */
+function markRunLost(run) {
+  run.status = 'Ended while the panel was away — the agent no longer has this job';
+  run.tone = 'bad';
+  redrawRun(run);
+  saveTranscript();
+}
+
+/** Swap the card drawn for a run with one drawn from the run as it now is. */
+function redrawRun(run) {
+  if (!run.id) return null;
+  const card = log.querySelector(`.tool[data-run="${run.id}"]`);
+  const fresh = replayToolCard(run);
+  if (card) card.replaceWith(fresh);
+  return card ? fresh : null;
+}
+
+/**
+ * Follow a job that is still going, into the card that was drawn for it.
+ *
+ * The agent replays the job's buffer before forwarding anything new, so the
+ * output that arrived while the panel was gone lands here too — the card fills
+ * with the whole run, not the remainder of it.
+ */
+function watchResumedRun(run, opened) {
+  const port = chrome.runtime.connect({ name: PORT_JOB });
+  let output = '';
+  let card = redrawRun(run);
+  const pane = () => card?.querySelector('.tool-out') ?? null;
+
+  port.onMessage.addListener((event) => {
+    if (session?.id !== opened) { port.disconnect(); return; }
+    switch (event.type) {
+      case 'stdout':
+      case 'stderr': {
+        output += event.text ?? '';
+        run.output = output;
+        // Redrawn rather than appended to, because the card may not have had an
+        // output pane when it was drawn: a run cut before it printed anything
+        // has nowhere to put the first line that arrives now.
+        if (!pane()) card = redrawRun(run) ?? card;
+        else if (output.includes(ESC)) renderAnsi(pane(), output);
+        else pane().textContent = output;
+        break;
+      }
+      case 'exit':
+        finishRunFrom(run, {
+          exitCode: event.exitCode,
+          truncated: event.truncated,
+        }, { output });
+        port.disconnect();
+        break;
+      case 'denied':
+        run.status = 'Denied.';
+        run.tone = 'bad';
+        redrawRun(run);
+        saveTranscript();
+        port.disconnect();
+        break;
+      case 'error':
+        markRunLost(run);
+        port.disconnect();
+        break;
+      default:
+        break;
+    }
+  });
+  port.postMessage({ type: 'start', jobId: run.jobId });
+}
+
 async function openSession(id) {
   if (!id) return;
   const res = await send(MSG.SESSION_GET, { id });
@@ -3246,6 +3475,9 @@ async function openSession(id) {
     renderSkills();
     renderTools();
   }
+  // Last, and not awaited: a command that outlived its turn is caught up with
+  // after the conversation is on screen, never in front of it.
+  resumeLiveRuns();
   if (chatSection === 'memory') renderMemory();
   if (overviewOpen()) refreshSentBody();
 }
@@ -3267,9 +3499,144 @@ async function openSession(id) {
  * cannot do anything — which this panel has shipped once already
  * ([D130](../../SUMMARIZE.md#d130)).
  */
-function replayToolCard(run) {
+/**
+ * What a run was collapsed into, or null while it is still carried whole.
+ *
+ * Read from the compaction record rather than from a flag on the run, so there
+ * is one answer to "is this covered" and `withEvidence` and the card are giving
+ * the same one. A run group's summary *is* the description — a group covering
+ * one thing is a summary of one thing.
+ */
+function collapsedAs(run) {
+  return groupCovering(run)?.summary ?? null;
+}
+
+/**
+ * The description, with the run it stands for one click behind it.
+ *
+ * Folded, not deleted. The archive still holds the command and the output; what
+ * changed is only what the *model* is given, and a card that vanished would
+ * make that look like data loss. The same shape a compacted stretch of
+ * conversation takes, which is behind "Show earlier" rather than gone.
+ */
+function collapsedToolCard(runs, said) {
+  const list = [].concat(runs);
+  const details = document.createElement('details');
+  details.className = 'tool tool-collapsed';
+  const head = document.createElement('summary');
+  // What it stands for, when it stands for more than one thing. Eight hundred
+  // commands behind one line is the case this exists for, and a fold that did
+  // not say how much was behind it would read as a single collapsed command.
+  head.textContent = list.length > 1 ? `${list.length} commands · ${said}` : said;
+  details.append(head);
+  // Built without their own collapse controls, and without consulting the
+  // record again — this *is* the collapsed rendering, and asking a second time
+  // would recurse.
+  for (const run of list) details.append(replayToolCard(run, { collapsible: false }));
+  return details;
+}
+
+/** The record that covers this run, if one does. */
+function groupCovering(run) {
+  if (!run?.id) return null;
+  return compactions.find((g) => g.kind === 'run' && g.covers.includes(run.id)) ?? null;
+}
+
+/**
+ * How many tool cards one turn draws before it offers the rest as a button.
+ *
+ * A turn is a message, and the message window only limits how many *messages*
+ * are drawn — one turn of eight hundred rounds is one message, and drawing it
+ * built eight hundred cards before the panel answered. The recent end is the
+ * part being read, the same rule the transcript itself follows.
+ */
+const RUNS_DRAWN = 12;
+
+/**
+ * Trade one run's output for a line about what it established.
+ *
+ * A model call for one command, which is the small end of the same mechanism
+ * compaction is: it writes a record into `compactions` covering the run's id,
+ * and from then on `forWire` sends the description in place of the evidence.
+ */
+async function collapseRuns(runs, button, { onDone = null } = {}) {
+  const provider = selectedProvider ?? defaultProvider;
+  const wanted = runs.filter((run) => run?.id);
+  if (!provider || wanted.length === 0) return;
+  const was = button.textContent;
+  button.disabled = true;
+  button.textContent = wanted.length > 1 ? `Collapsing ${wanted.length}…` : 'Collapsing…';
+  const res = await send(MSG.CHAT_DESCRIBE_RUN, {
+    provider,
+    // Condensed on the way out. A live card holds everything the job printed —
+    // megabytes, on a build — and `condense` is idempotent, so a run already
+    // condensed for the record passes through unchanged.
+    runs: wanted.map((run) => ({
+      command: run.command,
+      purpose: run.purpose,
+      status: run.status,
+      output: condense(run.output ?? '', KEPT_OUTPUT_CHARS).text,
+    })),
+  });
+  button.disabled = false;
+  button.textContent = was;
+  if (!res.ok) {
+    notice(`Could not collapse: ${explainReply(res)}`);
+    return;
+  }
+  compactions.push({
+    id: newId('k'),
+    // What makes this a record of one command rather than of the conversation.
+    // Without it `liveView().summary` would take a note about `node --version`
+    // as what this session remembers.
+    kind: 'run',
+    at: Date.now(),
+    // Every run this one record stands for. One group covering three hundred
+    // commands is one description on the wire, which is the only shape that
+    // works at the scale an agentic turn actually reaches.
+    covers: wanted.map((run) => run.id),
+    // A run group is not part of the summary chain: it supersedes nothing and
+    // nothing supersedes it. Null rather than absent, for the reason the
+    // transcript groups give — a chain that cannot say where it begins cannot
+    // be walked.
+    previous: null,
+    summary: res.data.description,
+    provider,
+    ...(res.data.model ? { model: res.data.model } : {}),
+  });
+  // In place rather than by redrawing the log: a transcript that jumps to the
+  // bottom because you collapsed something halfway up has moved the thing you
+  // were reading.
+  onDone?.(res.data.description);
+  saveTranscript();
+  if (overviewOpen()) refreshSentBody();
+}
+
+/** The control that offers the trade, on a run that has finished making one. */
+function collapseControl(run, card) {
+  const row = document.createElement('div');
+  row.className = 'tool-actions tool-collapse';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'linky';
+  button.textContent = 'Collapse';
+  button.setAttribute('aria-label', 'Replace this output with one line saying what it established');
+  button.addEventListener('click', () => collapseRuns([run], button, {
+    onDone: (said) => card.replaceWith(collapsedToolCard(run, said)),
+  }));
+  row.append(button);
+  return row;
+}
+
+function replayToolCard(run, { collapsible = true } = {}) {
+  const said = collapsible ? collapsedAs(run) : null;
+  if (said) return collapsedToolCard(run, said);
+
   const card = document.createElement('div');
   card.className = 'tool';
+  // How a re-attached job finds the card that draws it, and how a reader with
+  // the session file open matches what is on screen to what is on disk.
+  if (run.id) card.dataset.run = run.id;
 
   const head = document.createElement('div');
   head.className = 'tool-head';
@@ -3306,6 +3673,10 @@ function replayToolCard(run) {
     card.append(cut);
   }
   if (run.status) setToolStatus(card, run.status, run.tone || '');
+  // Only a run that has finished, and only one the record can name: there is
+  // nothing to describe about a command still going, and a description of a
+  // run with no id would cover nothing.
+  if (collapsible && run.id && run.status) card.append(collapseControl(run, card));
   return card;
 }
 
@@ -3357,7 +3728,11 @@ function compactionBoundaries() {
   const at = new Map();
   if (compactions.length === 0) return at;
   const indexOf = new Map(messages.map((m, i) => [m.id, i]));
-  for (const group of compactions) {
+  // Transcript groups only. A run group stands above no position in the
+  // archive — the turn that ran the command is still there in full, with the
+  // card collapsed inside it — and drawing a summary block for one would put a
+  // second, wrong rendering of it in the log.
+  for (const group of compactions.filter((g) => (g.kind ?? 'transcript') === 'transcript')) {
     let last = -1;
     for (const id of group.covers) {
       const i = indexOf.get(id);
@@ -3383,6 +3758,86 @@ function compactionBoundaries() {
  * `before` prepends rather than appends, which is how older history arrives
  * when it is loaded on demand.
  */
+/**
+ * One turn's tool cards, in front of the bubble they belong to.
+ *
+ * Three things happen here that a plain loop did not do. Runs covered by the
+ * same record are drawn as **one** block rather than as one fold each — a
+ * group standing for three hundred commands is one description, and three
+ * hundred copies of it is the wall it replaced. Only the most recent
+ * `RUNS_DRAWN` are built, because a turn can carry hundreds and the panel has
+ * to answer. And a turn with more than one run still whole is offered the
+ * trade for all of them at once, which is the only version of this control
+ * that is usable at that scale.
+ */
+function drawRuns(t, runs) {
+  const blocks = [];
+  const done = new Set();
+  for (const run of runs) {
+    if (run.id && done.has(run.id)) continue;
+    const group = groupCovering(run);
+    if (group) {
+      const mates = runs.filter((r) => r.id && group.covers.includes(r.id));
+      for (const r of mates) done.add(r.id);
+      blocks.push(collapsedToolCard(mates, group.summary));
+      continue;
+    }
+    blocks.push(replayToolCard(run));
+  }
+
+  const shown = blocks.slice(-RUNS_DRAWN);
+  const hidden = blocks.length - shown.length;
+  if (hidden > 0) {
+    // Counted and offered, never quietly dropped — the same rule the
+    // transcript's own "Show earlier" follows.
+    const more = document.createElement('button');
+    more.type = 'button';
+    // Its own class, not the transcript's. `renderEarlierControl` removes the
+    // first `.load-earlier` it finds in the log before drawing its own, so
+    // sharing the name meant this button was silently deleted on every render
+    // — the cards stayed hidden and nothing offered them.
+    more.className = 'show-runs linky';
+    more.textContent = `Show ${hidden.toLocaleString()} earlier command${hidden === 1 ? '' : 's'} in this turn`;
+    more.addEventListener('click', () => {
+      more.replaceWith(...blocks.slice(0, hidden));
+    });
+    t.bubble.before(more);
+  }
+  for (const block of shown) t.bubble.before(block);
+
+  // Whatever is still carried whole, offered as one gesture.
+  const whole = runs.filter((run) => run.id && run.status && !groupCovering(run));
+  if (whole.length > 1) {
+    t.bubble.before(collapseTurnControl(whole, {
+      // Redrawn rather than patched in place: what was several cards is now
+      // one block, and there is no single node to swap.
+      redraw: () => {
+        for (const node of t.wrap.querySelectorAll('.tool, .tool-collapse, .show-runs')) node.remove();
+        drawRuns(t, runs);
+      },
+    }));
+  }
+}
+
+/**
+ * Collapse everything this turn still carries whole, in one call.
+ *
+ * One record covering all of them, so the wire carries one description of
+ * what the turn established rather than one per command. At eight hundred
+ * rounds the per-card control is not a control at all.
+ */
+function collapseTurnControl(whole, { redraw }) {
+  const row = document.createElement('div');
+  row.className = 'tool-actions tool-collapse';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'linky';
+  button.textContent = `Collapse ${whole.length} commands`;
+  button.setAttribute('aria-label', 'Replace these outputs with a few notes on what they established');
+  button.addEventListener('click', () => collapseRuns(whole, button, { onDone: redraw }));
+  row.append(button);
+  return row;
+}
 function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
   const drawn = [];
   const boundaries = compactionBoundaries();
@@ -3420,7 +3875,7 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
       think.details.open = false;
       think.summary.textContent = 'Thinking';
     }
-    for (const run of m.tools ?? []) t.bubble.before(replayToolCard(run));
+    drawRuns(t, m.tools ?? []);
     drawn.push(t.wrap);
   });
   /*
@@ -3672,7 +4127,20 @@ function saveTranscript() {
       // lines that are not there.
       compactions: [...compactions],
     });
-    if (!res.ok) return;
+    if (!res.ok) {
+      /*
+       * A rejected save is said out loud, always.
+       *
+       * This used to return quietly, and the one thing that made it fail was
+       * the thing you would least want to lose: a turn past the hundredth tool
+       * call was refused by the route, so every save after it was refused too
+       * and the transcript on disk stopped at round 100 while the panel kept
+       * showing the rest. Silence is the whole failure — a conversation you
+       * believe is being written down and is not.
+       */
+      showError(el('notice'), `This conversation is not being saved: ${explainReply(res)}`, { toggleHidden: true });
+      return;
+    }
     // The agent may have named the conversation from its first line, so the
     // picker is re-rendered from what came back rather than from what was sent.
     session = { ...session, ...res.data };
@@ -4309,7 +4777,12 @@ function renderSentBody() {
   // times the size of the one that goes out — the compaction summary standing
   // for those lines is already here, inside `system`, where the agent put it
   // from this session's short-term memory.
-  for (const m of liveView().tail) blocks.push([m.role === 'user' ? 'you' : 'aida', m.content]);
+  // Through `forWire`, not straight off the message: what a turn sends is the
+  // prose *and* the evidence folded into it, and a pane that showed only the
+  // prose reported a request a fraction of the size of the real one — the same
+  // failure this pane was widened to fix, one layer down. It is also the only
+  // place a collapsed run can be seen to be collapsed.
+  for (const m of forWire(liveView().tail)) blocks.push([m.role === 'user' ? 'you' : 'aida', m.content]);
   const draft = input?.value.trim();
   /*
    * Marked as unsent: it is in the box, not in the history, and the difference

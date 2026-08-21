@@ -1147,6 +1147,40 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 }
 
 .tool-why { color: var(--muted); font-size: 12px; }
+
+/*
+  A run traded for a line about what it established.
+
+  Reads as a note, not as a card: the command and its output are still in
+  there, one click away, but what the model has now is the summary line — and
+  the styling should not suggest the output is still being carried.
+*/
+.tool-collapsed {
+  border: 1px dashed var(--line);
+  border-radius: 7px;
+  padding: 7px 9px;
+}
+.tool-collapsed > summary {
+  cursor: pointer;
+  list-style: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.tool-collapsed > summary::-webkit-details-marker { display: none; }
+.tool-collapsed > summary::before {
+  content: 'compacted · ';
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.tool-collapsed[open] > summary { margin-bottom: 8px; }
+/* The card inside carries the border already; a second one is a box in a box. */
+.tool-collapsed .tool { border: 0; padding: 0; }
+
+/* Quiet until the run is worth shrinking, like the turn controls are. */
+.tool-collapse { justify-content: flex-end; }
+.tool-collapse button { padding: 0; font-size: 11px; }
 .tool-actions { display: flex; gap: 8px; }
 .tool-actions button { padding: 6px 14px; font-size: 12.5px; }
 
@@ -2358,6 +2392,15 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
  * from anyone — the same argument `.turn-note` makes about AIDA's own
  * bookkeeping not wearing a bubble.
  */
+/* The commands of one turn that are not drawn yet. Sits with the cards it
+   stands for, unlike `.load-earlier`, which belongs to the whole transcript. */
+.show-runs {
+  display: block;
+  margin: 2px 0 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
 .load-earlier {
   display: block;
   width: 100%;

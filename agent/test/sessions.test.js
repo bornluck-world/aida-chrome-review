@@ -306,7 +306,11 @@ test('a caller cannot make a session file that is slow to open', async (t) => {
   assert.equal(await patch({ thinking: 'x'.repeat(100_001) }), 400);
   assert.equal(await patch({ thinking: 'x'.repeat(100_000) }), 200);
   assert.equal(await patch({ tools: [{ command: 'x', output: 'y'.repeat(40_000) }] }), 400);
-  assert.equal(await patch({ tools: Array.from({ length: 101 }, () => ({ command: 'x' })) }), 400);
+  // A turn of several hundred rounds is the case this panel exists for, so the
+  // cap has to be above them rather than in the middle of them: at 100 the
+  // 101st command made every later save fail and the record froze mid-turn.
+  assert.equal(await patch({ tools: Array.from({ length: 800 }, () => ({ command: 'x' })) }), 200);
+  assert.equal(await patch({ tools: Array.from({ length: 2_001 }, () => ({ command: 'x' })) }), 400);
 
   // And the shapes are checked, not merely the sizes.
   assert.equal(await patch({ thinking: 12 }), 400);
@@ -334,9 +338,15 @@ test('none of it reaches a provider', () => {
   const body = fn.slice(0, fn.indexOf('\n}'));
   // Role and content, and content alone is where the evidence goes: a sibling
   // field would slip past `validateTranscript`, which counts `m.content`.
-  assert.match(body, /\.map\(\(m\) => \(\{ role: m\.role, content: withEvidence\(m, \{ thinking \}\) \}\)\)/);
+  // Pinned to the shape rather than to the argument list, which grew a
+  // `covered` set the moment a run could be collapsed on its own.
+  assert.match(body, /\.map\(\(m\) => \(\{ role: m\.role, content: withEvidence\(m, \{[^}]*\}\) \}\)\)/);
+  // Read off the mapped object, not the whole function: the body also resolves
+  // which runs were collapsed, and that lookup legitimately mentions a group's
+  // `id`. What matters is that none of it reaches the object being sent.
+  const mapped = body.slice(body.indexOf('.map((m) =>'));
   for (const field of ['id', 'rounds', 'model', 'at']) {
-    assert.ok(!body.includes(`${field}:`), `${field} must not reach the wire`);
+    assert.ok(!mapped.includes(`${field}:`), `${field} must not reach the wire`);
   }
   // And a turn cut before it said anything is dropped whole: it is a record of
   // what ran, and an assistant message with no content is a vendor error.

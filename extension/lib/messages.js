@@ -29,6 +29,11 @@ export const MSG = {
   CHAT_PREVIEW: 'aida/chatPreview',
   // Summarise the conversation so the panel can drop the transcript.
   CHAT_COMPACT: 'aida/chatCompact',
+  // Say what one command established, so the panel can drop its output.
+  CHAT_DESCRIBE_RUN: 'aida/chatDescribeRun',
+  // Is this job still going? Asked when a conversation is reopened and a run
+  // in it never recorded an exit.
+  EXEC_STATUS: 'aida/execStatus',
   FILE_STAT: 'aida/fileStat',
   BROWSER_SHOT: 'aida/browserShot',
   DESKTOP_SHOT: 'aida/desktopShot',
@@ -87,6 +92,15 @@ export const MSG = {
  * provider stream (the agent watches for the socket closing).
  */
 export const PORT_CHAT = 'aida/chat';
+
+/**
+ * Watching a job that outlived the turn that started it.
+ *
+ * A port for the same reason the chat one is: the events arrive over time, and
+ * forwarding each one is what keeps the service worker awake while a command
+ * the panel is no longer driving runs to its end.
+ */
+export const PORT_JOB = 'aida/job';
 
 /** Every type this build of the extension knows how to send. */
 const KNOWN_TYPES = new Set(Object.values(MSG));

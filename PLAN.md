@@ -1628,6 +1628,10 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | Copy hands back the rendering instead of the message | Once a bubble renders markdown, `bubble.textContent` is the *prose*: a table flattened into a run of words, a fence with its fence gone, a link with its address dropped. Nothing errors and the panel looks right — the loss only shows up in whatever the paste lands in. Keep the source beside the node and read controls from that ([D166](SUMMARIZE.md#d166)). | `extension/sidepanel/panel.js` |
 | The typing caret drops onto a line of its own | `.cursor::after` is an inline box at the end of the bubble. While the bubble held one text node that put the caret after the last word; with block children it lands under a finished-looking reply. Move the rule to `> :last-child::after` ([D166](SUMMARIZE.md#d166)). | `extension/sidepanel/panel.css` |
 | A render that keeps up with the stream is quadratic | Markdown is parsed from the whole answer each time, so re-rendering per token parses the reply once per token — invisible on a short answer, tens of megabytes on a continued one ([D154](SUMMARIZE.md#d154)). Paint on a clock, and once more at every boundary that ends the bubble, so nothing depends on the last tick landing. | `extension/sidepanel/panel.js` |
+| A save is refused and the transcript quietly stops growing | `PATCH /sessions/:id` validates the whole body, so one message over a limit fails the *entire* save — and `saveTranscript` returned on `!res.ok` without a word. A turn past the hundredth tool call therefore froze the record mid-turn while the panel kept showing the rest, which looks exactly like everything working ([D167](SUMMARIZE.md#d167)). A cap that a real turn can cross is a cliff, not a bound; and a rejected save has to be said out loud. | `agent/src/routes/sessions.js` |
+| A record that only exists at the end is not a record | Evidence was written at round boundaries, so a panel reloaded *during* a command stored every finished run and no trace of the running one — the single run worth reconnecting to. Write a run down when it starts ([D167](SUMMARIZE.md#d167)). The same shape as the turn that only recorded itself at `done` ([D157](SUMMARIZE.md#d157)); this codebase has now learned it twice. | `extension/sidepanel/panel.js` |
+| A new control reuses a class another control sweeps | `renderEarlierControl` removes the first `.load-earlier` in the log before drawing its own. A per-turn "show more" button given the same class was therefore deleted on every render — no error, no missing element in the markup, just a button that was never there. | `extension/sidepanel/panel.js` |
+| A pane that claims to show the request shows something smaller | Overview drew `m.content` while a turn sends `withEvidence(m)`, so it reported a fraction of the real size and could not show a collapsed run as collapsed. One derivation, two readers — the same rule the parameters block already follows ([D165](SUMMARIZE.md#d165), [D167](SUMMARIZE.md#d167)). | `extension/sidepanel/panel.js` |
 | A counter that is right on one provider and stuck on another | The loop guard counts rounds of the path that hands `tool_use` back to the route. The local adapter executes calls inside its own runtime and never advances it, so `guard.rounds + 1` numbered every script in a three-call turn `r01` ([D157](SUMMARIZE.md#d157)). Anything derived from the round has to ask which path it is on. | `agent/src/routes/chat.js` |
 | A test breaks because a stored object grew a field | A source-string assertion pinned to `messages.push({ role: 'assistant', content: answer, model: turnModel …})` on one line fails the moment the message carries anything more - which is the exact thing it exists to protect. Locate the push and read it ([D139](SUMMARIZE.md#d139), [D155](SUMMARIZE.md#d155)). | `agent/test/chat-ui.test.js` |
 | A key is pasted into the right file and the provider stays broken | The failure is recorded **at construction**, so a provider with no key stays broken until something rebuilds it. The key dialog does; an editor does not. Matters more now the key files are created empty on purpose — the slot invites the gesture that had no listener ([D90](SUMMARIZE.md#d90)). | `agent/src/providers/index.js` |
@@ -1939,6 +1943,7 @@ at once — `messages.length = 0`, saved.
 | **Compact groups** | `session.compactions` — one record per compaction, naming the lines it covers and the compaction it was built on |
 | **Live view** | derived: the lines no group covers, under the newest summary. What is drawn, and what is sent |
 | **Evidence** | each turn's reasoning and commands, condensed as they stream back and folded into the assistant message's content on the wire ([D164](SUMMARIZE.md#d164)) |
+| **Runs** | each tool call carries an id and the agent's `jobId`. A compaction may cover a run rather than a turn — `kind: "run"` — so one turn's commands can be traded for a line about what they established while its prose stays live ([D167](SUMMARIZE.md#d167)) |
 
 `/chat/compact` takes the previous summary along with the transcript, so a
 second compaction **supersedes** the first rather than being appended to it —
@@ -1974,3 +1979,18 @@ attribute a message reaches**, held by an allowlist of `http`, `https` and
 While a reply streams, the bubble is repainted on a clock rather than per
 token: markdown is parsed from the whole answer each time, and a reply may run
 to 128,000 characters. Every boundary that ends a bubble paints it once more.
+
+### 17.10 What "a long run" means — settled 2026-08-22
+
+Two different things, needing two different answers
+([D167](SUMMARIZE.md#d167)).
+
+| | The problem | The answer |
+| --- | --- | --- |
+| **Long in time** | A command outlives the turn: the panel is reloaded or closed while it runs, and the job is orphaned in the agent | A run is written down when it *starts*, carrying the agent's `jobId`. Reopening the conversation asks `GET /exec/:id` once and re-attaches to the stream, which replays the buffer — so the output produced while the panel was gone arrives too |
+| **Long in rounds** | A turn runs hundreds of commands. Storage refused past 100, the wire carried every output on every later turn, and the panel drew a card for each | A cap above real turns rather than inside them, and a rejected save that says so; one collapse record covering many runs, emitting one block; and a per-turn render window with the rest counted and offered |
+
+Collapsing is manual — per card, or per turn in one gesture. A run's
+description is written by the summariser and says what the run *established*,
+not what it was: `purpose` is already in the transcript, and "node v22.14.0" is
+the line worth keeping after the output is gone.
