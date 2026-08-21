@@ -166,6 +166,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D158](#d158) | The harness can watch the traffic, not only the DOM | 2026-08-21 |
 | [D159](#d159) | The harness can export a session; nothing above it can | 2026-08-21 |
 | [D160](#d160) | A shell is a described thing, and bash is the second one | 2026-08-21 |
+| [D161](#d161) | A launcher that is not a PowerShell script | 2026-08-21 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -6180,3 +6181,96 @@ means photographing the user's screen, and the panel-driven pass this belongs
 with is already open as §0.1 P4. Flow has not been driven end to end on bash
 either, for the ordinary reason: it needs a signed-in chat site.
 
+
+## D161
+### A launcher that is not a PowerShell script
+
+[D160](#d160) made the agent side run off Windows, and left the browser half
+unreachable: the three steps that produce it — launch Chrome on a debug port,
+load the extension over CDP, name the instance — live in `cdp/start-aida.ps1`.
+`node agent/src/index.js` gave you a shell tool and nothing to point it at.
+§15.0 said as much and said none was planned, which was true for about a day.
+
+**Chosen:** `cdp/start-aida.sh`, with `start-aida-19222.sh`,
+`start-aida-19223.sh` and `stop-aida.sh` at the root — the same shape as the
+Windows set, a thin entry point over a shared implementation that sits with the
+tooling it drives.
+
+**The ordering is copied, not re-derived.** Dependencies, then the agent, then
+Chrome, then `Extensions.loadUnpacked`, then naming and verification. Every step
+in that sequence exists because skipping it produced a failure that looked like
+something else, and none of those reasons is about Windows: `--load-extension`
+is silently ignored on every platform, the extension still needs something to
+pair with the moment its worker starts, and a name is still what routes relay
+turns and decides which Chrome the Chat tab reads.
+
+**Three deliberate differences, each a decision rather than an omission.**
+
+*It never kills a browser.* The Windows script kills every Chrome on the machine
+unless `-NoKill` is passed — a footgun its own help text warns about, and one
+both entry points opt out of. There is no case where closing someone's browser
+is the helpful thing to do, so the behaviour is absent rather than opt-out.
+
+*Only the isolated profile.* The Windows script can sync a real Chrome profile
+by parsing `Local State`. Both entry points ask for `Isolated` anyway, and a
+copied profile arrives signed out regardless — App-Bound Encryption ties cookies
+to the profile path ([D62](#d62)) — so this creates one persistent directory per
+slot and then leaves it alone, which is what [D35](#d35) settled after
+re-copying on every launch overwrote the login made inside it.
+
+*The agent logs to a file rather than to a window of its own.* The Windows
+version opens a visible console because its log is the only place several
+failures show up at all, and that reasoning holds. The mechanism does not: the
+macOS equivalent is `osascript` driving Terminal, which needs an Automation
+permission prompt — a TCC dialog on a first run, which is the exact class of
+failure a launcher exists to prevent — and Linux has no terminal that can be
+assumed. So the log is a named file, its path and a `tail -f` for it are
+printed, and `--foreground` runs the agent in the current terminal instead.
+
+**No `.bat` counterpart is needed and that is the whole reason those exist.**
+[D61](#d61) added `start-aida-19222.bat` because a fresh Windows install refuses
+to run an unsigned `.ps1`, and "change your machine's execution policy" is a poor
+first instruction from a tool whose purpose is running local commands. A `.sh`
+has no such gate; it needs an executable bit, which git records.
+
+### The bug it shipped with for twenty minutes
+
+`( cd "$ROOT" && nohup node … >>"$LOG" 2>&1 & echo $! > pid )`
+
+`&` binds looser than `&&`, so that backgrounds the **whole list** and the
+redirection applies to the `node` alone. The subshell running the list keeps the
+launcher's own stdout, and it *waits* for node rather than exiting — so the
+launcher's stdout stays open for as long as the agent lives.
+
+Nothing hangs in a terminal, because nothing is waiting for EOF there. Pipe it
+into anything at all and the launcher appears never to finish, minutes after it
+has printed `=== ready ===`: `| tail`, `| tee`, a CI step, `$(…)`. It was found
+exactly that way, and the first look was at the wrong end — the agent was up,
+the extension was loaded, the tracing run with `--no-agent` completed cleanly,
+and only the process tree showed `node` still parented to the script.
+
+The fix is `exec` inside a subshell that is itself backgrounded, with all three
+descriptors redirected: nothing extra is left holding anything, `$!` is
+genuinely node's pid rather than a wrapper's, and `</dev/null` gives the agent
+the same guarantee the shell runner gives a job — a process nobody is watching
+must not be able to block on input.
+
+**The general shape, worth keeping:** a background job inherits every descriptor
+you did not redirect, and one of them is usually the pipe your caller is reading.
+"It works when I run it" and "it works when something reads its output" are
+different claims about a script that starts a daemon.
+
+**Verified live on macOS**, driving the real launcher rather than reading it:
+Chrome started on 19222 against a fresh persistent profile, the extension loaded
+and reloaded on a second run, the instance named `19222c` with its CDP port
+written beside it, the Setup page opened, the agent detached with PPID 1 and its
+real pid in `.aida/agent.pid`, `/health` reporting `relayEnabled true` and
+`shells: Bash (default bash)`, and `stop-aida.sh` stopping it and leaving the
+browser running. The run that exposed the bug above is the piped one, and it now
+completes.
+
+**Not verified:** Linux. The Chrome candidates and the UA string have a branch
+for it and nothing has run there. And `browsers` was `[]` throughout, because a
+freshly side-loaded extension holds its worker behind Chrome's Keep/Remove
+review prompt — the first-run step §15.1 already names, and the launcher says so
+rather than reporting success.

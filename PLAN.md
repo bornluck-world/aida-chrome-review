@@ -6,7 +6,7 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 > **Working document, written for handover.** Open questions and unbuilt work live here. Settled decisions move to [SUMMARIZE.md](SUMMARIZE.md) with their rationale and are removed from this file — so anything still here is either a question or a thing to build.
 >
-> **Picking this up cold?** Read in this order: §0 (state of play) and §0.1 (what is written but unproven), §15 (how to get a working environment — this is the part that costs a day if you improvise), §14.2 (what's left, per phase), §10 (open questions), then §16 (traps that have already bitten, with symptoms).
+> **Picking this up cold?** Read in this order: §0 (state of play), §0.1 (what is written but unproven) and §0.2 (everything open, as one index), §15 (how to get a working environment — this is the part that costs a day if you improvise), §14.2 (what's left, per phase), §10 (open questions), then §16 (traps that have already bitten, with symptoms).
 >
 > **Just want it running?** [INSTRUCTION.md](INSTRUCTION.md) is the five-minute path and assumes nothing. This file is why each of those steps exists.
 >
@@ -27,6 +27,7 @@ Last verified: **2026-08-19**, live against a signed-in Chrome instance, and for
 | Chat site → shell Flow | ✅ verified live: rendered call → PowerShell exit 0 → focus restored → result in the same conversation. A result that is too big for a chat box now gets there anyway - 256 KB goes in the composer and anything heavier goes as a pasted file card, with the site's own refusals caught three ways behind that ([D137](SUMMARIZE.md#d137), [D139](SUMMARIZE.md#d139)); verified live at 200 KB and at 286,914 characters. An ordinary large paste **stays text**, because a file card takes the words out of the transcript the run reads ([D136](SUMMARIZE.md#d136)). |
 | Chat surface | ✅ local weights and two hosted vendors, chosen from one dropdown; the whole outgoing **body** is visible — system, transcript and unsent draft — and the instruction editable ([D67](SUMMARIZE.md#d67), [D69](SUMMARIZE.md#d69), [D70](SUMMARIZE.md#d70), [D76](SUMMARIZE.md#d76), [D108](SUMMARIZE.md#d108)). Verified live 2026-08-15: LFM2.5 ran PowerShell from a skill and answered from stdout; OpenRouter and Agnes each answered a turn. The transcript navigates by a rail of your own prompts rather than a scrollbar ([D107](SUMMARIZE.md#d107)); verified live 2026-08-18 at three prompts and at forty. Context attaches as a tab, a set of tabs, or **one element you click**, which carries how to find it again after a re-render ([D112](SUMMARIZE.md#d112), [D115](SUMMARIZE.md#d115)) and sits in its own section of the attachment bar, droppable one at a time ([D125](SUMMARIZE.md#d125)); a file on the machine attaches by path, checked before it lands ([D131](SUMMARIZE.md#d131)); Delete asks first ([D111](SUMMARIZE.md#d111)). The context line counts `used / limit` and compacts itself at 90% ([D114](SUMMARIZE.md#d114)), and compaction is bounded and counted rather than a frozen label ([D127](SUMMARIZE.md#d127)) — verified live at 96% on a 1,792-token window. Attach and Compact share one bordered bar, which folds the controls onto their own row when the panel is too narrow to hold both ([D120](SUMMARIZE.md#d120), [D124](SUMMARIZE.md#d124)), and a reopened transcript still names the model that wrote each reply ([D119](SUMMARIZE.md#d119)). Any message can be quoted into the composer, copied, or branched into a new conversation that keeps the history up to it ([D128](SUMMARIZE.md#d128)). Tooltips on the panel's edges open inward ([D121](SUMMARIZE.md#d121)), and a reply that lands while you are not scrolling brings the view to it at once, tool rounds included ([D122](SUMMARIZE.md#d122), [D123](SUMMARIZE.md#d123)) — both verified live 2026-08-18. A turn now runs until the task ends or the connection drops and nothing in between: the 15s keepalive is forwarded so an MV3 worker survives a tool round, a turn still going after 15s holds the machine awake, an abnormal `stopReason` is said out loud, and a dropped port is no longer drawn as a finished reply ([D146](SUMMARIZE.md#d146)). The message cap stopped being the working limit - compaction at 90% is ([D147](SUMMARIZE.md#d147)). Every turn carries the time it was said ([D148](SUMMARIZE.md#d148)), a long run says how long it has been going ([D149](SUMMARIZE.md#d149)), and shell colour renders instead of printing as escapes ([D150](SUMMARIZE.md#d150)). A reopened turn brings back the reasoning and the commands that produced it, and a long transcript is drawn from its end with a counted control for the rest ([D155](SUMMARIZE.md#d155)) - verified live at 110 messages. A turn is written into the session at every tool round rather than at its end, so one cut by a dropped connection keeps what it ran, and a reply says how many rounds and what date it took ([D157](SUMMARIZE.md#d157)) - verified live at three rounds. |
 | Tools on hosted models | ✅ [D72](SUMMARIZE.md#d72). A reply that meets the model's output cap is continued into the same bubble until it finishes, and the cap itself is the vendor's own rather than a flat 4,096 - refreshed from OpenRouter at startup ([D154](SUMMARIZE.md#d154)). A rate limit is waited out on the server's own terms rather than failing the turn ([D129](SUMMARIZE.md#d129)). A turn runs as many rounds as the work needs, and ends on repetition rather than on a count ([D126](SUMMARIZE.md#d126)). Verified live 2026-08-15: Luna listed the open tabs, then rewrote an `h1` and filled an input on a scratch page — confirmed by reading the DOM back independently, not from the model's account of it. |
+| Launchers | ✅ Windows (`.ps1` / `.bat`) and **macOS/Linux (`.sh`)** — same five steps, same order, three stated differences ([D161](SUMMARIZE.md#d161)). Verified live on macOS 2026-08-21: Chrome on 19222 against a fresh persistent profile, the extension loaded and reloaded, the instance named `19222c` with its CDP port beside it, Setup opened, the agent detached with its real pid in `.aida/agent.pid`, `/health` reporting `relayEnabled true` and `shells: Bash (default bash)`, and `stop-aida.sh` stopping it while leaving the browser running. **Linux is unverified** — the Chrome candidates and the headless UA have a branch for it and nothing has run there. |
 | Shells | ✅ **PowerShell and bash**, described rather than assumed ([D160](SUMMARIZE.md#d160)). One descriptor per shell; the platform picks the preference order and what is installed decides the answer. The tool is `run_shell` with an enum measured from the machine, and `run_powershell` still resolves to it so a stale name in a skill or a saved session cannot switch a capability off silently. A named shell that is not installed is **refused, never substituted**. Which shell ran a command is on the approval card, in the tool result and on both audit lines. Flow is pinned to one shell for a run and its setup prompt is written in that shell's language; a skill may declare `shells` and `machine-facts` is now two skills, one per shell. Screens are captured through GDI on Windows and `screencapture` on macOS. Verified live on macOS 2026-08-20: `/health` reporting bash where it reported `powershell: null`, `/exec` round-tripping `中文字 · café · 🚀` with `exit 4`, both audit lines carrying the shell, the unix skill composed and the PowerShell one left out, `/desktop/monitors` enumerating the display, and Flow refusing an absent shell before binding a tab. **No picture has been taken through `capture.sh`** — §0.1 P4. |
 | Skills | ✅ one folder, per-surface scoping, and capability auto-enable ([D65](SUMMARIZE.md#d65), [D73](SUMMARIZE.md#d73)). `browser-control` reaches LFM2.5, both OpenRouter models and Agnes; MiniCPM5 and Qwen3.5 meet neither requirement and are left alone. A skill may also declare the **shells** its commands are written for, so `machine-facts` is two skills — one per shell, only ever one of them loading — and `browser-control` declares none because it runs `node` ([D160](SUMMARIZE.md#d160)). It also stopped writing the checkout path into itself: `{{AIDA_ROOT}}` is the one placeholder, and no expression language follows it. |
 | Models view | ✅ three sources — **Web**, Local, API — listed one row per model, with the live one tinted ([D71](SUMMARIZE.md#d71)). It describes; Chat chooses. |
@@ -74,6 +75,60 @@ P1, P2 and P4 are written and reviewed but **have never been observed working**.
 **Do not close P1, P2 or P4 from a test.** A unit test can assert the branch exists - several do - and that is not the same claim. P1 is done when a run reports completion against a real peer; P2 when the `busy_after_reload` error is seen in a real log; P4 when four buttons have each produced a picture, on each platform that claims to take one. Until then this table stays.
 
 **Standing rule these are an instance of:** the last commit shipped a supervisor whose restart log printed before the restart happened, and the restart never happened ([D88](SUMMARIZE.md#d88), §16). A path that has only been read is a path that has not been run.
+
+### 0.2 Everything open, in one list
+
+An index, not a second copy: each row points at the section that already holds
+the reasoning. It exists because the open work is spread across five places by
+the file's own structure — §0.1 for the unverified, §10 for the questions, §14.2
+for the phases — and "what is left?" was becoming a question you had to read the
+whole document to answer.
+
+**Blocked on a live condition** — none of these is code.
+
+| | | Where |
+| --- | --- | --- |
+| P1 | A relay run reaching task completion | §0.1 |
+| P2 | `busy_after_reload` firing for real | §0.1 |
+| P4 | The desktop capture panel pass, on **both** platforms. macOS has taken no picture at all — only `monitors`, which reads no pixels | §0.1 |
+| | Flow driven end to end on bash | §14.2 Phase 8 |
+| | The two-browser relay re-run with a signed-in ChatGPT, and its `stop` selector confirmed | §14.2 Phase 7 |
+| | Grok and Perplexity driven through a turn — both label send *Submit* | §14.2 Phase 7 |
+| | The launcher run on **Linux** ([D161](SUMMARIZE.md#d161)) | §15.0 |
+
+**Waiting on a decision** — these change what gets built, not how.
+
+| | | Where |
+| --- | --- | --- |
+| P3 | The skill budget. `browser-control` + `machine-facts-unix` are 7,919 against 6,000, so one is dropped whole every turn — confirmed live in `trimmedSkills` | §0.1 |
+| §10.1 | Claude Desktop or Claude Code. Gates all of Phase 6 | §10 |
+| §17.7 | Nothing compacts *within* a turn — the real ceiling for an hour-scale run | §17.7 |
+| §10.2 | Distribution: Web Store or unpacked | §10 |
+| §10.5 | Refusal fallbacks: adapter's business or the caller's | §10 |
+
+**Actionable now** — no dependency, just undone.
+
+| | Why it matters |
+| --- | --- |
+| **`exec.test.js` skips eight tests off Windows.** Allowlist, output truncation, kill, timeout and audit completeness are all gated on `resolvePowerShell()`, so `/exec`'s policy paths are **untested on bash**. Same shape as the `shell-tool.test.js` fix in [D160](SUMMARIZE.md#d160) and not carried through to this file. | These are the paths that decide whether a command runs at all |
+| **`browser-tabs.test.js` leaks a handle** and times out at file level, taking seven `mcp.test.js` subtests as `cancelled`. Has not reproduced in the last several runs | The reason the suite could exit non-zero while reporting `fail 0` |
+| **Windows ACL on `.aida/token`** — written `0600`, lands as `644` on NTFS | §6.2's stated gap; any local process can read it |
+| **Coverage for what live relay runs caught** — a turn settling on empty text, a broadcast reaching two browsers, `instance_required`, a pinned conversation id | Each was a real failure with no test |
+| **Lint config** | Deferred, not blocking |
+
+**Blocked on missing tooling**
+
+Phase 5 (delegation, six items) needs a `codex` CLI; Phase 6 (orchestration,
+twelve items) needs §10.1 answered; D1 and D3 need a `claude` binary. All three
+are listed in full in §14.2 and none is a code problem.
+
+**Known weak points, not yet failures** — carried in §14.2 under each phase
+rather than repeated here: the settle rule is still a quiet-window heuristic,
+two Claude selectors break loudly rather than degrade, `maxTurns: 0` removes the
+primary circuit breaker, the relay transcript is in memory only, `refusalTurn`
+costs six seconds on every ChatGPT turn that is not refused, the 256 KB line is
+drawn under the smallest refusal measured rather than at a discovered boundary,
+and the site adapters are one file against eight third parties.
 
 ---
 
@@ -509,9 +564,9 @@ aida-chrome/
 ├── .gitignore                      # node_modules, .env, *.log, cdp/profiles/, models/
 ├── config.json                     # committed: shell policy, relay routing, providers (no secrets)
 ├── package.json                    # workspace root; scripts: start, test, chrome:*
-├── start-aida-19222.ps1 / .bat     # entry point: browser A, port 19222, slot "19222c"
-├── start-aida-19223.ps1 / .bat     # entry point: browser B, port 19223, slot "19223c"
-├── stop-aida.ps1                   # stop the agent and its browsers
+├── start-aida-19222.ps1 / .bat / .sh   # entry point: browser A, port 19222, slot "19222c"
+├── start-aida-19223.ps1 / .bat / .sh   # entry point: browser B, port 19223, slot "19223c"
+├── stop-aida.ps1 / .bat / .sh      # stop the agent; the browsers keep your tabs (D151, D161)
 ├── sync-fork.ps1                   # pull upstream into the fork
 │
 ├── skills/                         # ── instructions a surface may hand a model (§14.2 P8)
@@ -649,6 +704,7 @@ aida-chrome/
 │   └── options/                    # pairing, browser name, per-site grants
 │
 ├── cdp/                            # ── live verification harness (D14)
+│   ├── start-aida.sh               # macOS/Linux launcher: agent → chrome → extension (D161)
 │   ├── start-chrome-cdp.ps1 / .bat / .js   # launch Chrome with a debug port; -Slot, -NoKill
 │   ├── cdp.mjs                     # dependency-free CDP client; also `network` (D158) and `storage` — a session export (D159)
 │   ├── start-aida.ps1              # shared launcher implementation (agent → chrome → extension)
@@ -1319,28 +1375,37 @@ checkout. `.gitattributes` pins `eol=lf` ([D145](SUMMARIZE.md#d145)). An
 --renormalize .` fixes it, and until then `npm test` will look broken in a way
 nothing in the product explains.
 
-### 15.0 Not on Windows
+### 15.0 On macOS and Linux
 
-Everything below is the Windows path, and it is the only one with launchers: the
-`.ps1`/`.bat` entry points start the agent, a CDP Chrome and the extension
-together, and they are PowerShell scripts. There is no macOS or Linux equivalent
-and none is planned here.
-
-What does work off Windows, since [D160](SUMMARIZE.md#d160):
+Same five steps, a different script ([D161](SUMMARIZE.md#d161)):
 
 ```sh
-npm install
-node agent/src/index.js          # prints a pairing code; note it
+./start-aida-19222.sh          # agent, Chrome on 19222, extension, name, verify
+./start-aida-19223.sh          # the second browser
+./stop-aida.sh                 # the agent only — browsers keep your tabs
 ```
 
-That gives the whole agent side — `/exec`, the `run_shell` tool, sessions,
-skills, MCP, and screen capture on macOS. The shell is bash, reported by
-`/health` as `shells` and `defaultShell`. What you do not get is the browser
-half, because the three steps that produce it — launch Chrome on a debug port,
-load the extension over CDP, name the instance — live in `cdp/start-aida.ps1`.
-`npm run chrome:debug` and `node cdp/load-extension.mjs` are the pieces to
-reimplement if that is wanted; nothing about them is Windows-specific except the
-script that calls them in order.
+Resumable in the same way: run either again and it reuses a live agent and a
+live CDP port, reloads the extension, and carries on. `--headless`,
+`--instance`, `--no-agent` and `--agent-port` mirror the PowerShell switches;
+`--foreground` runs the agent in the current terminal instead of detaching it.
+
+**The agent detaches and logs to `.aida/agent.log`**, whose path and a `tail -f`
+for it are printed at the end. That is the one place this differs from the
+Windows launcher on purpose rather than by omission — see
+[D161](SUMMARIZE.md#d161) for why a window of its own is the wrong mechanism
+here even though the reasoning behind it holds.
+
+**It never kills a browser**, and it only ever uses the persistent isolated
+profile. Both are decisions; the same entry.
+
+**No `.bat` counterpart is needed**, and that is exactly why those exist on the
+other side: a fresh Windows install refuses to run an unsigned `.ps1`
+([D61](SUMMARIZE.md#d61)), where a `.sh` needs only its executable bit, which
+git records.
+
+**Not verified on Linux.** The Chrome candidates and the headless UA have a
+branch for it and nothing has run there.
 
 ### 15.1 What you need running
 
@@ -1534,6 +1599,7 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | An attachment that was sent is reported as not sent | `attach.tile` matches a sent card in the transcript as well as a staged one, so its count never returns to zero; and counting user turns fails on ChatGPT's virtualized transcript, which unmounts the oldest turn as it mounts the new one. Only a staged card has a remove button ([D139](SUMMARIZE.md#d139)). | `extension/lib/sites/index.js` |
 | A big message is reported as refused, and it already went | The site holds the text in the composer until the server accepts it, so waiting for the composer to clear is waiting for an upload. Measured: 204,800 characters stayed in the composer for 25.9 seconds after the press. A fixed 15s window called that `send_rejected` - and the failure path wipes the composer, so it reaches in and clears a message still being uploaded. Scale the window with the payload ([D139](SUMMARIZE.md#d139)). | `extension/lib/sites/index.js` |
 | Deciding whether a result is too big for a chat box | Ask for bytes, not characters: it is what the site receives, and a result full of box-drawing, CJK or emoji weighs several times its `length`. ChatGPT takes 256 KB in the composer and anything heavier goes as a pasted file card; the line is drawn under the smallest refusal measured, not at a discovered boundary, because the real limit is contextual ([D139](SUMMARIZE.md#d139)). | `extension/lib/sites/index.js` |
+| A launcher prints `=== ready ===` and never exits, but only when something reads its output | A **background job inherits every descriptor you did not redirect**, and one of them is the pipe your caller is reading. `cmd1 && cmd2 >log &` backgrounds the *whole list* — the redirection binds to `cmd2` alone, so the subshell keeps the script's stdout and waits for the daemon rather than exiting. Nothing hangs in a terminal, because nothing there waits for EOF; `\| tail`, `\| tee`, `$(…)` or a CI step all hang for as long as the agent lives. `exec` inside a subshell that is itself backgrounded, with all three descriptors redirected ([D161](SUMMARIZE.md#d161)). | `cdp/start-aida.sh` |
 | A whole product half is missing, and nothing reports a fault | The capability was **inherited from one platform**. `resolvePowerShell()` returns null on a Mac, so `ctx.powershell` is null, `toolsFor` returns `[]`, and the shell tool, Flow, MCP shell and desktop capture are all simply absent — with `/health` answering `powershell: null`, which is a true statement about a question nobody asked. Report what there *is* ([D160](SUMMARIZE.md#d160)). | `agent/src/shell/resolve.js` |
 | A command fails with `command not found` and the model rewrites it, correctly, forever | The shell was **substituted rather than refused**. A named shell that is not installed used to fall back to the default, so a PowerShell command went to bash and the error it produced described the command instead of the interpreter. Indistinguishable from a broken command from where the model sits — [D53](SUMMARIZE.md#d53)'s treadmill in a different coat. Only an *absent* request may take the default. | `agent/src/shell/resolve.js` |
 | A killed job leaves its children running, and `close` never fires | `process.kill(-pid)` signals a **process group**, and a child only leads one if it was spawned `detached`. Without that the negative pid has nothing to signal, the fallback kills the shell alone, and its children keep the pipes open so the job never settles. `taskkill /T` is what does the same job on Windows, where `detached` means a console instead and must not be set. | `agent/src/shell/runner.js` |

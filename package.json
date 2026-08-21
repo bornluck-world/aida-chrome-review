@@ -25,6 +25,10 @@
     "start:aida": "powershell -ExecutionPolicy Bypass -File start-aida-19222.ps1",
     "start:aida:19222": "powershell -ExecutionPolicy Bypass -File start-aida-19222.ps1",
     "start:aida:19223": "powershell -ExecutionPolicy Bypass -File start-aida-19223.ps1",
-    "stop:aida": "powershell -ExecutionPolicy Bypass -File stop-aida.ps1"
+    "start:aida:sh": "./start-aida-19222.sh",
+    "start:aida:sh:19222": "./start-aida-19222.sh",
+    "start:aida:sh:19223": "./start-aida-19223.sh",
+    "stop:aida": "powershell -ExecutionPolicy Bypass -File stop-aida.ps1",
+    "stop:aida:sh": "./stop-aida.sh"
   }
 }
