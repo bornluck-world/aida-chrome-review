@@ -6664,8 +6664,29 @@ rounds** is a turn that runs eight hundred commands. Both were unhandled, and
 one of them was quietly breaking the record.
 
 **Chosen:** a run gets an id, minted where it first exists and carried
-unchanged through every save; `covers` accepts run ids alongside message ids;
-and a compaction record grows a `kind`.
+unchanged through every save; a compaction record grows a `kind`; and a
+collapsed run **names the record that describes it**, in the session file,
+beside the run itself.
+
+The link is written on the run — `compactId` — rather than as a `covers` array
+on the record, and only in that direction. Three reasons, and the third is the
+one that decided it:
+
+- It travels with the thing it describes. A branch that carries a turn carries
+  its runs' pointers; no trim can leave a record naming runs that are not there.
+- It is the only direction anything reads. Every caller arrives holding a
+  message and asks about its runs, never the reverse — `compactionBoundaries`,
+  the one function that maps records to positions, skips run records entirely.
+  A reverse array was a second encoding of one link with nothing keeping the
+  two in step.
+- One lookup, by id. `forWire` indexes the records once and reads
+  `run.compactId`; the scan-per-run it replaced was the shape that stops
+  working at exactly the scale collapsing exists for.
+
+So `covers` belongs to a transcript group and is *refused* on a run record: a
+summary that replaced a run of conversation has to say which lines it stands
+for, because there is nothing left of them to ask, and a run record is the
+other way round.
 
 **The id is minted in `runFor`, not in `condenseRun`.** `recordTurn` rewrites
 the turn's message at every round boundary, so an id generated on the way to
@@ -6754,6 +6775,17 @@ column while `overflow-x: hidden` quietly clipped the result. `align-self:
 stretch` on the card and `overflow-wrap: anywhere` on the text, measured at
 345px. A batch's notes keep their line breaks, because one note per fact is
 narrower and more readable than the paragraph they collapse into.
+
+Two defects found by pressing the button rather than by testing, both the same
+mistake. **The live run and the stored run are different objects**:
+`storableRuns` builds fresh ones through `condenseRun`, so a `compactId`
+written onto the run in `toolRuns` landed on nothing that is ever saved, and
+the record it named was orphaned the moment the turn was written down. The
+controls take the run from `messages[turnIndex].tools` now, and are attached
+*after* `recordTurn` has put it there. And **a second press wrote a second
+record** — a double click, or a control redrawn while the first call was still
+in flight — moving the runs onto it and leaving the first pointed at by
+nothing; a run that already names a record is no longer described again.
 
 Verified live, end to end: an 800-run turn saving (`200`, all 800 stored, where
 it was a `400` before); a three-command turn collapsing in one gesture into one

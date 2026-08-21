@@ -184,13 +184,13 @@ test('a collapsed run sends what it established, and says that is what it is', (
     content: 'Node is up to date.',
     tools: [
       { id: 't-1', command: 'node --version', status: 'Exit 0', output: 'v22.14.0' },
-      { id: 't-2', command: 'npm run build', status: 'Exit 0', output: 'x'.repeat(2_000) },
+      { id: 't-2', compactId: 'k-1', command: 'npm run build', status: 'Exit 0', output: 'x'.repeat(2_000) },
     ],
   };
 
-  const covered = new Set(['t-2']);
-  const describedBy = (id) => (id === 't-2' ? { id: 'k-1', summary: 'the build succeeded in 41s', covers: 1 } : null);
-  const wire = withEvidence(message, { covered, describedBy });
+  // The run says which record describes it; the lookup only resolves the id.
+  const describedBy = (run) => (run.compactId === 'k-1' ? { id: 'k-1', summary: 'the build succeeded in 41s' } : null);
+  const wire = withEvidence(message, { describedBy });
 
   // The one that was not collapsed is untouched.
   assert.match(wire, /\[ran\] node --version/);
@@ -207,21 +207,21 @@ test('a collapsed run sends what it established, and says that is what it is', (
 
   // A run covered by a group that says nothing is still sent whole. Losing the
   // evidence *and* the description would be the worst of both.
-  const empty = withEvidence(message, { covered, describedBy: () => ({ id: 'k-1', summary: '', covers: 1 }) });
+  const empty = withEvidence(message, { describedBy: () => ({ id: 'k-1', summary: '' }) });
   assert.match(empty, /npm run build/);
 });
 
-test('a run with no id is never treated as collapsed', () => {
-  // Every run written before ids existed. `covered` holds ids, and a message
-  // whose runs have none must read as a message with nothing collapsed rather
-  // than as one where everything is.
+test('a run that names no record is never treated as collapsed', () => {
+  // Every run written before any of this existed. A message whose runs point
+  // at nothing must read as a message with nothing collapsed rather than as
+  // one where everything is.
   const withEvidence = lift('withEvidence');
   const message = {
     role: 'assistant',
     content: 'done',
     tools: [{ command: 'node --version', status: 'Exit 0', output: 'v22.14.0' }],
   };
-  const wire = withEvidence(message, { covered: new Set(['t-1']), describedBy: () => ({ id: 'k-1', summary: 'nope', covers: 1 }) });
+  const wire = withEvidence(message, { describedBy: () => ({ id: 'k-1', summary: 'nope' }) });
   assert.match(wire, /\[ran\] node --version/);
   assert.ok(!wire.includes('compacted'));
 });
@@ -233,17 +233,15 @@ test('one record covering many runs says its piece once', () => {
   const withEvidence = lift('withEvidence');
   const tools = Array.from({ length: 300 }, (_, i) => ({
     id: `t-${i}`,
+    compactId: 'k-1',
     command: `step ${i}`,
     status: 'Exit 0',
     output: 'x'.repeat(500),
   }));
   const message = { role: 'assistant', content: 'All done.', tools };
 
-  const group = { id: 'k-1', summary: 'built 300 targets; no failures', covers: 300 };
-  const wire = withEvidence(message, {
-    covered: new Set(tools.map((t) => t.id)),
-    describedBy: () => group,
-  });
+  const group = { id: 'k-1', summary: 'built 300 targets; no failures' };
+  const wire = withEvidence(message, { describedBy: () => group });
 
   assert.equal((wire.match(/\[ran, compacted/g) ?? []).length, 1, 'one block, not three hundred');
   assert.match(wire, /300 commands\] built 300 targets; no failures/);

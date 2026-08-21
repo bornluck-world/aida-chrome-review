@@ -142,12 +142,13 @@ function invalidPatch(body) {
         for (const run of m.tools) {
           if (!run || typeof run !== 'object') return 'each tool run must be an object';
           if (typeof run.command !== 'string') return 'each tool run needs a command string';
-          // What names this run, and what names the job that produced it. The
-          // first is how a compaction says it stands for one run rather than a
-          // whole turn; the second is how a command still running after the
-          // panel closed is found again. Optional, so a session written before
-          // either existed still loads and acquires them on its next save.
-          for (const field of ['id', 'jobId']) {
+          // What names this run, what names the job that produced it, and what
+          // names the record describing it once it has been collapsed. The
+          // third is the whole link: a run points at its compaction, and
+          // nothing points back, so the two travel together through a branch
+          // or a trim. All optional, so a session written before any of them
+          // existed still loads and acquires them on its next save.
+          for (const field of ['id', 'jobId', 'compactId']) {
             if (run[field] === undefined) continue;
             if (typeof run[field] !== 'string' || !run[field]) return `tool run ${field} must be a non-empty string`;
             if (run[field].length > ID_LIMIT) return `tool run ${field} must be at most ${ID_LIMIT} characters`;
@@ -192,10 +193,23 @@ function invalidPatch(body) {
       if (group.kind !== undefined && group.kind !== 'transcript' && group.kind !== 'run') {
         return 'compaction kind must be transcript or run';
       }
-      if (!Array.isArray(group.covers)) return 'each compaction needs covers, an array of ids';
-      if (group.covers.length > MAX_MESSAGES) return `compaction covers must be at most ${MAX_MESSAGES} ids`;
-      if (group.covers.some((id) => typeof id !== 'string' || !id || id.length > ID_LIMIT)) {
-        return 'compaction covers must be message or tool run ids';
+      /*
+       * `covers` belongs to a transcript group and only to one.
+       *
+       * A summary that replaced a run of conversation has to say which lines it
+       * stands for — there is nothing left of them to ask. A run record is the
+       * other way round: the runs are still there, each naming it in its own
+       * `compactId`, so a reverse array here would be a second encoding of the
+       * same link with nothing to keep the two in step.
+       */
+      if (group.kind === 'run') {
+        if (group.covers !== undefined) return 'a run compaction is named by its runs, not by covers';
+      } else {
+        if (!Array.isArray(group.covers)) return 'each compaction needs covers, an array of message ids';
+        if (group.covers.length > MAX_MESSAGES) return `compaction covers must be at most ${MAX_MESSAGES} ids`;
+        if (group.covers.some((id) => typeof id !== 'string' || !id || id.length > ID_LIMIT)) {
+          return 'compaction covers must be message ids';
+        }
       }
       // Null is the first compaction of a conversation, and is not the same as
       // absent — a chain that cannot say where it starts cannot be walked.

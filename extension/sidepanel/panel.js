@@ -71,9 +71,9 @@ const newId = (kind) => `${kind}-${crypto.randomUUID()}`;
  *
  * `covered` is taken from every group rather than from the last, so the answer
  * stays right if anything ever compacts a range that is not the newest one. It
- * holds tool-run ids as well as message ids, and is handed back so callers can
- * ask about a run: a collapsed run leaves its message in the tail and only its
- * evidence is replaced ([D167](../../SUMMARIZE.md#d167)).
+ * holds message ids only: a collapsed *run* leaves its message in the tail and
+ * says so on the run itself, with a `compactId` naming the record that
+ * describes it ([D167](../../SUMMARIZE.md#d167)).
  *
  * `summary` is the newest group **of kind `transcript`**. A run group's summary
  * is one line about one command; taking it as the conversation's would make a
@@ -81,7 +81,10 @@ const newId = (kind) => `${kind}-${crypto.randomUUID()}`;
  */
 function liveView() {
   if (compactions.length === 0) return { summary: null, tail: messages, covered: new Set() };
-  const covered = new Set(compactions.flatMap((c) => c.covers));
+  // `?? []` because a run record has no `covers` at all — it is named by the
+  // runs that point at it, and `flatMap` over a missing field would seed this
+  // set with `undefined`.
+  const covered = new Set(compactions.flatMap((c) => c.covers ?? []));
   return {
     summary: compactions.filter((g) => (g.kind ?? 'transcript') === 'transcript').at(-1) ?? null,
     tail: messages.filter((m) => !covered.has(m.id)),
@@ -594,6 +597,10 @@ function condenseRun(run) {
     // an id that changed there would break the one thing it exists for.
     ...(run.id ? { id: run.id } : {}),
     ...(run.jobId ? { jobId: run.jobId } : {}),
+    // The record that describes this run, once one does. Carried like the ids
+    // are: this function runs again on every save, and a pointer dropped here
+    // would un-collapse the run the next time the turn was written down.
+    ...(run.compactId ? { compactId: run.compactId } : {}),
     command: command.text,
     ...(run.purpose ? { purpose: run.purpose } : {}),
     ...(output.text ? { output: output.text } : {}),
@@ -623,7 +630,7 @@ function condenseRun(run) {
  * asked what a turn was doing is the one reader for which it is worth the
  * tokens.
  */
-function withEvidence(m, { thinking = false, covered = null, describedBy = null } = {}) {
+function withEvidence(m, { thinking = false, describedBy = null } = {}) {
   if (m.role !== 'assistant' || typeof m.content !== 'string') return m.content;
   const parts = [];
   if (thinking && m.thinking) parts.push(`[reasoning]\n${m.thinking}\n[/reasoning]`);
@@ -637,12 +644,13 @@ function withEvidence(m, { thinking = false, covered = null, describedBy = null 
     // printed. Marked as compacted rather than passed off as the whole record,
     // for the same reason the clipped note below exists - a model that cannot
     // tell a summary from an output answers about the wrong thing.
-    if (run.id && covered?.has(run.id)) {
-      const group = describedBy?.(run.id);
+    if (run.compactId) {
+      const group = describedBy?.(run);
       if (group?.summary) {
         if (spoken.has(group.id)) continue;
         spoken.add(group.id);
-        const many = group.covers > 1 ? `, ${group.covers} commands` : '';
+        const count = (m.tools ?? []).filter((r) => r.compactId === group.id).length;
+        const many = count > 1 ? `, ${count} commands` : '';
         parts.push(`[ran, compacted${many}] ${group.summary}\n[/ran]`);
         continue;
       }
@@ -675,20 +683,17 @@ function withEvidence(m, { thinking = false, covered = null, describedBy = null 
  * record of anything, it is a 400 from the vendor.
  */
 function forWire(list, { thinking = false } = {}) {
-  // Which runs have been collapsed, and what stands for each. Resolved once
-  // for the whole list rather than per message: `liveView` is a derivation, and
-  // calling it inside a loop is how a transcript comes out disagreeing with
-  // itself halfway down.
-  const { covered } = liveView();
-  const describedBy = (runId) => {
-    const group = compactions.find((g) => g.covers.includes(runId));
-    return group ? { id: group.id, summary: group.summary, covers: group.covers.length } : null;
-  };
+  // Which record describes each collapsed run. Indexed once for the whole
+  // list rather than searched per run: a turn can carry hundreds of runs, and
+  // a scan inside the map is the shape that stops working at exactly the
+  // scale collapsing exists for.
+  const byId = new Map(compactions.map((g) => [g.id, g]));
+  const describedBy = (run) => byId.get(run.compactId) ?? null;
   return list
     // A turn that said nothing *and* ran nothing. One that ran something is a
     // record of what it did, and now carries it in its content.
     .filter((m) => !(m.role === 'assistant' && !m.content && !m.tools?.length))
-    .map((m) => ({ role: m.role, content: withEvidence(m, { thinking, covered, describedBy }) }));
+    .map((m) => ({ role: m.role, content: withEvidence(m, { thinking, describedBy }) }));
 }
 
 /**
@@ -764,15 +769,14 @@ async function branchFrom(id) {
    * archive is dropped by the same rule — its summary still reaches the model,
    * because `shortMemory` travels with the branch below.
    */
-  // Runs as well as messages, so a group covering one collapsed command is
-  // carried when the turn that ran it is. One set, because `covers` does not
-  // distinguish the two and neither does the rule: a group comes along when
-  // everything it stands for comes along.
-  const carried = new Set([
-    ...upto.map((m) => m.id),
-    ...upto.flatMap((m) => (m.tools ?? []).map((run) => run.id).filter(Boolean)),
-  ]);
-  const groups = compactions.filter((g) => g.covers.every((c) => carried.has(c)));
+  const carried = new Set(upto.map((m) => m.id));
+  // A run record comes along when a carried run points at it. Read off the
+  // runs rather than off the record, which is the only direction the link is
+  // written in — and the reason a branch cannot leave one dangling.
+  const pointedAt = new Set(upto.flatMap((m) => (m.tools ?? []).map((run) => run.compactId).filter(Boolean)));
+  const groups = compactions.filter((g) => (g.kind === 'run'
+    ? pointedAt.has(g.id)
+    : g.covers.every((c) => carried.has(c))));
 
   const created = await send(MSG.SESSION_NEW, {});
   if (!created.ok) {
@@ -1683,7 +1687,6 @@ function ask(text) {
         // on a replayed one, because a card drawn during a turn stays on screen
         // until something redraws the log, and until then it is the only
         // rendering of that run there is.
-        if (card) card.append(collapseControl(run, card));
         // A tool round is a boundary like any other — its output is the thing
         // you were waiting for as much as the prose around it.
         catchUp();
@@ -1691,6 +1694,19 @@ function ask(text) {
         // And a boundary is where the turn is written down: everything up to
         // here survives whatever happens to the rest of it.
         recordTurn();
+        /*
+         * The control goes on **after** the turn is written down, and against the
+         * stored copy of the run.
+         *
+         * `storableRuns` builds fresh objects through `condenseRun`, so the live
+         * record and the saved one are different objects with the same contents.
+         * A `compactId` written onto the live one lands on nothing that is ever
+         * saved, and the record it names is orphaned the moment the turn is
+         * written down — which is exactly what happened the first time this was
+         * tried live.
+         */
+        const kept = (messages[turnIndex]?.tools ?? []).find((r) => r.id === run.id);
+        if (card && kept) card.append(collapseControl(kept, card));
         break;
       }
 
@@ -1722,13 +1738,21 @@ function ask(text) {
         // way — what it ran and whatever it said in an earlier round — and an
         // empty bubble under a tool card reads as a reply that failed.
         else t.wrap.remove();
-        // A turn that ran more than one command is offered the trade for all of
-        // them, here rather than only on a transcript reopened later — at the
-        // scale this panel reaches, that offer is the difference between a
-        // conversation that can carry on and one that cannot.
-        const finished = [...toolRuns.values()].filter((run) => run.id && run.status);
-        if (finished.length > 1) {
-          log.append(collapseTurnControl(finished, { redraw: renderTranscript }));
+        /*
+         * A turn that ran more than one command is offered the trade for all of
+         * them, here rather than only on a transcript reopened later — at the
+         * scale this panel reaches, that offer is the difference between a
+         * conversation that can carry on and one that cannot.
+         *
+         * Taken from the **message**, not from `toolRuns`. `storableRuns` builds
+         * fresh objects through `condenseRun`, so the live records and the
+         * stored ones are different objects with the same contents: writing a
+         * `compactId` onto the live one set it on nothing that gets saved, and
+         * the record it named was orphaned the moment the turn was written down.
+         */
+        const stored = (messages[turnIndex]?.tools ?? []).filter((run) => run.id && run.status);
+        if (stored.length > 1) {
+          log.append(collapseTurnControl(stored, { redraw: renderTranscript }));
         }
         // Said as a note rather than an error, because nothing failed: the
         // model stopped for a reason it reported, and the reader needs the
@@ -3541,10 +3565,10 @@ function collapsedToolCard(runs, said) {
   return details;
 }
 
-/** The record that covers this run, if one does. */
+/** The record that describes this run, if one does. */
 function groupCovering(run) {
-  if (!run?.id) return null;
-  return compactions.find((g) => g.kind === 'run' && g.covers.includes(run.id)) ?? null;
+  if (!run?.compactId) return null;
+  return compactions.find((g) => g.id === run.compactId) ?? null;
 }
 
 /**
@@ -3566,7 +3590,11 @@ const RUNS_DRAWN = 12;
  */
 async function collapseRuns(runs, button, { onDone = null } = {}) {
   const provider = selectedProvider ?? defaultProvider;
-  const wanted = runs.filter((run) => run?.id);
+  // Already collapsed is already done. Without this a second press — a
+  // double click, or a control redrawn while the first call was still in
+  // flight — writes a second record and moves the runs onto it, leaving the
+  // first pointed at by nothing and paid for twice.
+  const wanted = runs.filter((run) => run?.id && !run.compactId);
   if (!provider || wanted.length === 0) return;
   const was = button.textContent;
   button.disabled = true;
@@ -3589,17 +3617,13 @@ async function collapseRuns(runs, button, { onDone = null } = {}) {
     notice(`Could not collapse: ${explainReply(res)}`);
     return;
   }
-  compactions.push({
+  const record = {
     id: newId('k'),
     // What makes this a record of one command rather than of the conversation.
     // Without it `liveView().summary` would take a note about `node --version`
     // as what this session remembers.
     kind: 'run',
     at: Date.now(),
-    // Every run this one record stands for. One group covering three hundred
-    // commands is one description on the wire, which is the only shape that
-    // works at the scale an agentic turn actually reaches.
-    covers: wanted.map((run) => run.id),
     // A run group is not part of the summary chain: it supersedes nothing and
     // nothing supersedes it. Null rather than absent, for the reason the
     // transcript groups give — a chain that cannot say where it begins cannot
@@ -3608,7 +3632,24 @@ async function collapseRuns(runs, button, { onDone = null } = {}) {
     summary: res.data.description,
     provider,
     ...(res.data.model ? { model: res.data.model } : {}),
-  });
+  };
+  compactions.push(record);
+  /*
+   * And the runs point at it, in the message that holds them.
+   *
+   * The link is written **on the run** rather than as a `covers` array on the
+   * record, so it travels with the thing it describes: a branch that carries a
+   * turn carries its runs' pointers with it, and no trim can leave a record
+   * naming runs that are not there. It is also the only direction anything
+   * reads — every caller arrives holding a message and asks about its runs,
+   * never the reverse — so the reverse array was a second encoding of one link
+   * with nothing to keep it in step.
+   *
+   * Mutated in place: these are the objects `messages[i].tools` holds, and for
+   * a live turn the ones `toolRuns` holds, which `condenseRun` copies through
+   * on the next save.
+   */
+  for (const run of wanted) run.compactId = record.id;
   // In place rather than by redrawing the log: a transcript that jumps to the
   // bottom because you collapsed something halfway up has moved the thing you
   // were reading.
@@ -3782,7 +3823,7 @@ function drawRuns(t, runs) {
     if (run.id && done.has(run.id)) continue;
     const group = groupCovering(run);
     if (group) {
-      const mates = runs.filter((r) => r.id && group.covers.includes(r.id));
+      const mates = runs.filter((r) => r.compactId === group.id);
       for (const r of mates) done.add(r.id);
       blocks.push(collapsedToolCard(mates, group.summary));
       continue;

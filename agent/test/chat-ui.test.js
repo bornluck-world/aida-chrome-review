@@ -521,7 +521,7 @@ test('a branch carries the history up to that message, and the memory with it', 
   assert.match(body, /shortMemory: conversationSummary/);
   // And the compactions it actually holds the lines for. A group half inside
   // the cut would be a summary standing for messages sitting there in full.
-  assert.match(body, /compactions\.filter\(\(g\) => g\.covers\.every\(\(c\) => carried\.has\(c\)\)\)/);
+  assert.match(body, /g\.covers\.every\(\(c\) => carried\.has\(c\)\)/);
   // And the original is untouched — no write to `messages` anywhere in here.
   assert.ok(!/messages\.length = 0|messages\.push|messages\.splice/.test(body), 'branching must not edit the source');
 });
@@ -1019,6 +1019,9 @@ test('a tool run is a thing the record can name', () => {
   const condense = panelJs.slice(panelJs.indexOf('function condenseRun('));
   assert.match(condense.slice(0, 900), /\.\.\.\(run\.id \? \{ id: run\.id \} : \{\}\)/);
   assert.match(condense.slice(0, 900), /\.\.\.\(run\.jobId \? \{ jobId: run\.jobId \} : \{\}\)/);
+  // And the record that describes it, once one does — dropped here, the run
+  // would un-collapse on the next save of its turn.
+  assert.match(condense.slice(0, 1_200), /\.\.\.\(run\.compactId \? \{ compactId: run\.compactId \} : \{\}\)/);
   // The card says which run it draws, which is how a re-attached job finds it.
   assert.match(panelJs, /card\.dataset\.run = run\.id/);
 });
@@ -1029,9 +1032,11 @@ test('collapsing runs is a compaction of runs', () => {
   // A record, like every other compaction — not a flag on the run. One answer
   // to "is this covered", so the card and the wire cannot disagree.
   assert.match(body, /kind: 'run'/);
-  // Every run the one record stands for. At eight hundred rounds a group per
-  // run would be eight hundred model calls and eight hundred lines on the wire.
-  assert.match(body, /covers: wanted\.map\(\(run\) => run\.id\)/);
+  // The link is written on the run, not as a reverse array on the record: it
+  // travels with the thing it describes, so a branch cannot leave it dangling
+  // and a trim cannot leave the record naming runs that are gone.
+  assert.match(body, /for \(const run of wanted\) run\.compactId = record\.id;/);
+  assert.ok(!/covers:/.test(body), 'a run record is named by its runs, not by a covers array');
   assert.match(body, /previous: null/);
   // The output is condensed on the way out: a live card holds everything the
   // job printed, which on a build is megabytes.
@@ -1057,7 +1062,7 @@ test('a turn of hundreds of rounds collapses in one gesture, and draws in one sc
   const draw = panelJs.slice(panelJs.indexOf('function drawRuns('));
   const body = draw.slice(0, draw.indexOf('\n}\n'));
   // Runs covered by one record are one block, not one fold each.
-  assert.match(body, /runs\.filter\(\(r\) => r\.id && group\.covers\.includes\(r\.id\)\)/);
+  assert.match(body, /runs\.filter\(\(r\) => r\.compactId === group\.id\)/);
   assert.match(body, /blocks\.push\(collapsedToolCard\(mates, group\.summary\)\)/);
   // The rest are counted and offered, never quietly dropped.
   assert.match(body, /const shown = blocks\.slice\(-RUNS_DRAWN\)/);
@@ -1075,12 +1080,14 @@ test('a rejected save is said out loud', () => {
 });
 
 test('a branch carries a collapsed run with the turn that ran it', () => {
-  // `covers` holds run ids as well as message ids, so the carried set has to
-  // hold both — otherwise a branch drops every run group and the turns it
-  // carries silently regain output the model had stopped being sent.
+  // Read off the runs, which is the only direction the link is written in.
+  // Otherwise a branch drops every run record and the turns it carries
+  // silently regain output the model had stopped being sent.
   const fn = panelJs.slice(panelJs.indexOf('async function branchFrom('));
   const body = fn.slice(0, fn.indexOf('\n}\n'));
-  assert.match(body, /\(m\.tools \?\? \[\]\)\.map\(\(run\) => run\.id\)\.filter\(Boolean\)/);
+  assert.match(body, /\(m\.tools \?\? \[\]\)\.map\(\(run\) => run\.compactId\)\.filter\(Boolean\)/);
+  assert.match(body, /pointedAt\.has\(g\.id\)/);
+  // And a transcript group is still carried by what it covers.
   assert.match(body, /g\.covers\.every\(\(c\) => carried\.has\(c\)\)/);
 });
 
@@ -1126,4 +1133,31 @@ test('a collapsed run fits the conversation, whatever the model quoted', () => {
 
   // A middot joins two things on one line; it does not introduce a list.
   assert.match(panelJs, /said\.includes\('\\n'\) \? '\\n' : ' · '/);
+});
+
+test('a collapse writes its pointer onto the run the session file holds', () => {
+  // `storableRuns` builds fresh objects through `condenseRun`, so a live run
+  // and its stored copy are different objects with the same contents. Setting
+  // `compactId` on the live one landed on nothing that is ever saved, and the
+  // record it named was orphaned the moment the turn was written down — found
+  // live, on the first collapse of a turn still on screen.
+  const ask = panelJs.slice(panelJs.indexOf('function ask(text)'));
+  assert.match(ask, /const kept = \(messages\[turnIndex\]\?\.tools \?\? \[\]\)\.find\(\(r\) => r\.id === run\.id\)/);
+  assert.match(ask, /const stored = \(messages\[turnIndex\]\?\.tools \?\? \[\]\)\.filter\(\(run\) => run\.id && run\.status\)/);
+  // And after the turn is written down, or there is no stored copy to find.
+  const finished = ask.slice(ask.indexOf("case 'tool_finished'"));
+  const body = finished.slice(0, finished.indexOf("case 'done'"));
+  assert.ok(
+    body.indexOf('recordTurn();') < body.indexOf('const kept ='),
+    'the record has to exist before the control can point at it',
+  );
+});
+
+test('collapsing twice does not pay twice, or orphan the first record', () => {
+  // A second press — a double click, or a control redrawn while the first call
+  // was still in flight — used to write a second record and move the runs onto
+  // it, leaving the first pointed at by nothing.
+  const fn = panelJs.slice(panelJs.indexOf('async function collapseRuns('));
+  const body = fn.slice(0, fn.indexOf('\n}\n'));
+  assert.match(body, /runs\.filter\(\(run\) => run\?\.id && !run\.compactId\)/);
 });

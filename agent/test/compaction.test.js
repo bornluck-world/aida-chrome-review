@@ -92,10 +92,12 @@ test('a collapsed tool run is covered without its turn being compacted', () => {
   // One command inside a turn that is otherwise still live. The message stays
   // in the tail — its prose is still the conversation — and only the run is
   // named as covered.
-  const run = { id: 'k-9', kind: 'run', covers: ['t-1'], previous: null, summary: 'node v22.14.0' };
+  // A run record carries no `covers` at all: the runs name it, in the message
+  // that holds them. `liveView` has to be about messages and survive that.
+  const run = { id: 'k-9', kind: 'run', previous: null, summary: 'node v22.14.0' };
   const live = liveView(messages, [run]);
   assert.deepEqual(live.tail.map((m) => m.id), ['m-1', 'm-2'], 'the turn is untouched');
-  assert.ok(live.covered.has('t-1'), 'and the run is covered');
+  assert.equal(live.covered.size, 0, 'and nothing is covered by it');
 
   // A run group is never the conversation's summary. Taking it as one would
   // make a note about one command the thing this session remembers.
@@ -126,7 +128,7 @@ test('a summary is drawn where the last line it covers used to be', () => {
   // A run group stands above no position at all: the turn that ran the command
   // is still there in full, with the card collapsed inside it, and a summary
   // block in the log would be a second and wrong rendering of the same thing.
-  const inline = boundaries(messages, [{ id: 'k-9', kind: 'run', covers: ['t-1'], summary: 's' }]);
+  const inline = boundaries(messages, [{ id: 'k-9', kind: 'run', summary: 's' }]);
   assert.deepEqual([...inline.keys()], [], 'a collapsed run draws no block of its own');
 });
 
@@ -226,7 +228,10 @@ test('a compaction record is checked like anything else written to disk', async 
   // What a group stands for. Absent is `transcript`, which is what every group
   // written before run groups existed is.
   assert.equal((await patch([{ ...good, kind: 'transcript' }])).status, 200);
-  assert.equal((await patch([{ ...good, kind: 'run', covers: ['t-1'] }])).status, 200);
+  // A run record is named by the runs that point at it, so a reverse array
+  // here is a second encoding of one link with nothing keeping the two in step.
+  assert.equal((await patch([{ ...good, kind: 'run', covers: undefined }])).status, 200);
+  assert.equal((await patch([{ ...good, kind: 'run', covers: ['t-1'] }])).status, 400);
   assert.equal((await patch([{ ...good, kind: 'everything' }])).status, 400);
 
   // The ids a run carries: what names it, and what names the job behind it.
@@ -236,12 +241,13 @@ test('a compaction record is checked like anything else written to disk', async 
     { messages: [{ role: 'assistant', content: 'done', tools }] },
     'PATCH',
   );
-  assert.equal((await withRuns([{ id: 't-1', jobId: 'job-1', command: 'x' }])).status, 200);
+  assert.equal((await withRuns([{ id: 't-1', jobId: 'job-1', compactId: 'k-1', command: 'x' }])).status, 200);
   // Optional, so a session written before either existed still loads.
   assert.equal((await withRuns([{ command: 'x' }])).status, 200);
   assert.equal((await withRuns([{ id: 12, command: 'x' }])).status, 400);
   assert.equal((await withRuns([{ id: '', command: 'x' }])).status, 400);
   assert.equal((await withRuns([{ jobId: 'x'.repeat(65), command: 'x' }])).status, 400);
+  assert.equal((await withRuns([{ compactId: 12, command: 'x' }])).status, 400);
 
   // And the line ids on the transcript itself.
   const message = { role: 'user', content: 'hello' };
