@@ -44,6 +44,16 @@ const MEMORY_FILE = 'memory.json';
 export const MAX_MESSAGES = 2_000;
 
 /**
+ * How many compactions one session may record.
+ *
+ * A compaction is a deliberate act — a button, or the 90% line crossed once per
+ * crossing ([D114](../../../SUMMARIZE.md#d114)) — so a conversation reaches a
+ * handful of these, not hundreds. Bounded for the same reason `MAX_MESSAGES` is:
+ * this is the guard against an unbounded array, not a working limit.
+ */
+export const MAX_COMPACTIONS = 200;
+
+/**
  * Memory goes into the system prompt of every request, so its size is a tax on
  * every turn rather than a one-off. 8,000 characters is roughly 2,000 tokens:
  * noticeable against a hosted model's million and a real bite out of a local
@@ -87,7 +97,19 @@ function emptySession(id, now) {
     shortMemory: '',
     /** Whether the shared long-term store applies here. A throwaway session can start clean. */
     useLongMemory: true,
+    /**
+     * The archive: every line ever said, in order, and never shortened by
+     * compaction. What a turn actually *sends* is derived from this and from
+     * `compactions` — the lines no compaction covers, under the latest summary.
+     */
     messages: [],
+    /**
+     * One record per compaction: which lines it stands for, which compaction it
+     * was built on top of, and what it produced. Append-only, and chained
+     * through `previous`, so a summary can always be traced back to the lines
+     * it replaced instead of being a paragraph with no provenance.
+     */
+    compactions: [],
   };
 }
 
@@ -98,8 +120,11 @@ function emptySession(id, now) {
  * dropdown, and the panel asks for the full session the moment one is chosen.
  */
 function summarise(session) {
-  const { messages, ...rest } = session;
-  return { ...rest, messageCount: messages.length };
+  const { messages, compactions, ...rest } = session;
+  // Compactions go the same way the transcript does, and for the same reason:
+  // each one carries a whole summary, so twenty sessions in a dropdown would
+  // drag every summary they have ever produced along with them.
+  return { ...rest, messageCount: messages.length, compactionCount: compactions?.length ?? 0 };
 }
 
 export function createSessionStore({ home = aidaHome() } = {}) {
@@ -127,7 +152,13 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (!entry.endsWith('.json')) continue;
       try {
         const session = JSON.parse(readFileSync(join(dir, entry), 'utf8'));
-        if (isSessionId(session?.id)) sessions.set(session.id, session);
+        // A session written before compactions existed has no such field. Given
+        // one here rather than at every reader, so `get` answers the same shape
+        // for an old conversation as for a new one.
+        if (isSessionId(session?.id)) {
+          if (!Array.isArray(session.compactions)) session.compactions = [];
+          sessions.set(session.id, session);
+        }
       } catch (err) {
         log.warn('session_unreadable', { file: entry, message: err?.message });
       }
@@ -178,9 +209,19 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (patch.tools === null || Array.isArray(patch.tools)) session.tools = patch.tools;
       if (typeof patch.shortMemory === 'string') session.shortMemory = patch.shortMemory;
       if (typeof patch.useLongMemory === 'boolean') session.useLongMemory = patch.useLongMemory;
+      if (Array.isArray(patch.compactions)) {
+        session.compactions = patch.compactions.slice(-MAX_COMPACTIONS);
+      }
       if (Array.isArray(patch.messages)) {
         // Trimmed from the front: the recent end of a conversation is the part
-        // still in play, and dropping the oldest is what compaction does too.
+        // still in play, and the front is the part a compaction has already
+        // summarised.
+        //
+        // A compact group whose `covers` names a line trimmed away here is
+        // **still valid** — its summary is what remains of that line, which is
+        // the whole point of recording the group. So `covers` is a record of
+        // what was summarised, not a set of live references, and nothing here
+        // tries to keep the two in step.
         session.messages = patch.messages.slice(-MAX_MESSAGES);
         // A conversation names itself from its first line, once, so a title
         // someone typed is never overwritten by a later edit of the history.

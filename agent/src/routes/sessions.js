@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { contentProblem } from '../providers/content.js';
-import { isSessionId, MAX_MESSAGES, MEMORY_LIMIT } from '../sessions/store.js';
+import { isSessionId, MAX_COMPACTIONS, MAX_MESSAGES, MEMORY_LIMIT } from '../sessions/store.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 import { allToolNames } from './chat.js';
 import { log } from '../logger.js';
@@ -15,6 +15,21 @@ import { log } from '../logger.js';
  * request.
  */
 const THINKING_LIMIT = 100_000;
+/**
+ * A line's id, and the ceiling on one.
+ *
+ * The panel mints these (`m-…`, `k-…` and a UUID), so this is not a shape
+ * check — it is the guard that stops a caller which is not the panel writing a
+ * megabyte where an identifier goes. Ids are internal: they exist so a compact
+ * group can say which lines it stands for, and they are never shown.
+ */
+const ID_LIMIT = 64;
+/**
+ * A compaction summary. Generous against what a 4,096-token reply can be, and
+ * bounded for the reason every other field here is: a session file is read and
+ * rewritten whole on every save.
+ */
+const SUMMARY_LIMIT = 40_000;
 const TOOL_RUN_LIMIT = 40_000;
 const TOOLS_PER_MESSAGE = 100;
 /** A tool loop has no round cap (D126). The number written to disk has one. */
@@ -75,6 +90,13 @@ function invalidPatch(body) {
         && Array.isArray(m.tools) && m.tools.length > 0;
       const bad = evidenceOnly ? null : contentProblem(m.content);
       if (bad) return `each message needs valid content — ${bad}`;
+      // The line's own id. Optional, because a session written before ids
+      // existed still has to be patchable — the panel gives one to every line
+      // it loads, so an old conversation acquires them on its next save.
+      if (m.id !== undefined) {
+        if (typeof m.id !== 'string' || !m.id) return 'message id must be a non-empty string';
+        if (m.id.length > ID_LIMIT) return `message id must be at most ${ID_LIMIT} characters`;
+      }
       // Which model wrote it, kept so a reopened transcript can still say. The
       // panel's own bookkeeping — it is never sent to a provider — but it is
       // stored, so it is checked like anything else that gets written to disk.
@@ -113,6 +135,58 @@ function invalidPatch(body) {
           if (run.clipped !== undefined && !Number.isFinite(run.clipped)) return 'tool run clipped must be a number';
           const size = (run.command?.length ?? 0) + (run.output?.length ?? 0);
           if (size > TOOL_RUN_LIMIT) return `each tool run must be at most ${TOOL_RUN_LIMIT} characters`;
+        }
+      }
+    }
+  }
+  /**
+   * The compaction record: which lines a summary stands for, and what it was
+   * built on.
+   *
+   * Checked as strictly as the transcript is, because it is the thing that
+   * makes a compacted conversation auditable. A group with no `covers` is a
+   * paragraph with no provenance — exactly the state this replaces — so the
+   * field is required rather than defaulted.
+   */
+  if (body.compactions !== undefined) {
+    if (!Array.isArray(body.compactions)) return 'compactions must be an array';
+    if (body.compactions.length > MAX_COMPACTIONS) {
+      return `compactions must be at most ${MAX_COMPACTIONS} entries`;
+    }
+    for (const group of body.compactions) {
+      if (!group || typeof group !== 'object') return 'each compaction must be an object';
+      if (typeof group.id !== 'string' || !group.id) return 'each compaction needs an id';
+      if (group.id.length > ID_LIMIT) return `compaction id must be at most ${ID_LIMIT} characters`;
+      if (typeof group.summary !== 'string' || !group.summary.trim()) {
+        return 'each compaction needs a summary';
+      }
+      if (group.summary.length > SUMMARY_LIMIT) {
+        return `compaction summary must be at most ${SUMMARY_LIMIT} characters`;
+      }
+      if (!Array.isArray(group.covers)) return 'each compaction needs covers, an array of message ids';
+      if (group.covers.length > MAX_MESSAGES) return `compaction covers must be at most ${MAX_MESSAGES} ids`;
+      if (group.covers.some((id) => typeof id !== 'string' || !id || id.length > ID_LIMIT)) {
+        return 'compaction covers must be message ids';
+      }
+      // Null is the first compaction of a conversation, and is not the same as
+      // absent — a chain that cannot say where it starts cannot be walked.
+      if (group.previous !== undefined && group.previous !== null) {
+        if (typeof group.previous !== 'string' || group.previous.length > ID_LIMIT) {
+          return 'compaction previous must be a compaction id or null';
+        }
+      }
+      if (group.at !== undefined && !Number.isFinite(group.at)) {
+        return 'compaction at must be a timestamp in milliseconds';
+      }
+      // Who produced the summary. Bookkeeping like a message's `model` is, and
+      // worth as much: a summary that lost half a conversation is a question
+      // about which model wrote it.
+      for (const field of ['provider', 'model']) {
+        if (group[field] !== undefined && typeof group[field] !== 'string') {
+          return `compaction ${field} must be a string`;
+        }
+        if (typeof group[field] === 'string' && group[field].length > 120) {
+          return `compaction ${field} is too long`;
         }
       }
     }

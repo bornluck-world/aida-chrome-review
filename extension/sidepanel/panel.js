@@ -14,8 +14,58 @@ const log = el('log');
  */
 const ESC = String.fromCharCode(27);
 
-/** Conversation history sent to the agent — the API is stateless. */
+/**
+ * The archive: every line of this conversation, in order.
+ *
+ * Not what gets sent. Compaction used to empty this array — the summary was all
+ * that survived, on screen and on disk, so a compacted conversation could never
+ * be read back or branched from before the cut. It is append-only now, and what
+ * a turn actually sends is `liveView()`: the lines no compaction covers, under
+ * the summary that stands for the ones it does.
+ */
 const messages = [];
+
+/**
+ * One record per compaction: the lines it stands for, the compaction it was
+ * built on, and what it produced.
+ *
+ * Append-only and chained through `previous`, so a summary can be traced back
+ * to the transcript it replaced. Both halves are saved with the session.
+ */
+const compactions = [];
+
+/**
+ * An id for a line, and for a compaction.
+ *
+ * Internal — it exists so a compact group can say which lines it covers, and it
+ * is never drawn. Prefixed because the two kinds end up beside each other in a
+ * session file, where `covers: ["m-…"]` and `previous: "k-…"` are worth telling
+ * apart by eye. `crypto.randomUUID` is available to an extension page, and the
+ * shape is deliberately not `newSessionId`'s: that one is the agent's, and it
+ * becomes a path.
+ */
+const newId = (kind) => `${kind}-${crypto.randomUUID()}`;
+
+/**
+ * What is in play: the lines no compaction covers, and the summary above them.
+ *
+ * The one derivation, used by everything that asks what a turn holds — the
+ * request, the compact button, Overview and the log. Two answers computed
+ * separately are two answers that drift, and the drift shows up as a panel
+ * sending something other than what it displays.
+ *
+ * `covered` is taken from every group rather than from the last, so the answer
+ * stays right if anything ever compacts a range that is not the newest one.
+ */
+function liveView() {
+  if (compactions.length === 0) return { summary: null, tail: messages };
+  const covered = new Set(compactions.flatMap((c) => c.covers));
+  return {
+    summary: compactions.at(-1),
+    tail: messages.filter((m) => !covered.has(m.id)),
+  };
+}
+
 let port = null;
 
 /* ---------- rendering ---------- */
@@ -371,8 +421,8 @@ function turnActions(wrap, bubble) {
       }
     }),
     act('Branch', 'Start a new conversation ending at this message', (button) => {
-      const at = Number(wrap.dataset.msg);
-      if (Number.isNaN(at)) return;
+      const at = wrap.dataset.msg;
+      if (!at) return;
       button.disabled = true;
       branchFrom(at).finally(() => { button.disabled = false; });
     }),
@@ -381,11 +431,125 @@ function turnActions(wrap, bubble) {
 }
 
 /**
+ * What the record keeps of one piece of a turn.
+ *
+ * The middle is what goes. A command's last lines say what happened — the
+ * error, the summary, the exit — and its first say what it was doing; the run
+ * of identical progress lines between them is the part nobody reads twice. The
+ * old rule kept the tail alone, which loses the command's own opening and, on a
+ * long build, the only line that says which target was being built.
+ *
+ * Weighted towards the tail two to one, for the reason the tail-only rule
+ * existed in the first place.
+ */
+const KEPT_OUTPUT_CHARS = 4_000;
+/** A command is short and *is* the record of what was done, so it is kept whole to here. */
+const KEPT_COMMAND_CHARS = 8_000;
+/**
+ * Reasoning is working, and the conclusion already reached the prose — so this
+ * is smaller than the 100,000 the session route will accept.
+ */
+const KEPT_THINKING_CHARS = 4_000;
+
+/**
+ * Head and tail, with the cut stated.
+ *
+ * Said rather than implied, always: a pane holding part of an output looks
+ * exactly like a command that produced that much, and there is nothing in the
+ * text to say otherwise.
+ */
+function condense(text, keep) {
+  const whole = typeof text === 'string' ? text : '';
+  if (whole.length <= keep) return { text: whole, cut: 0 };
+  const note = (n) => `\n… ${n.toLocaleString()} characters not kept …\n`;
+  /*
+   * The note counts against the budget rather than being added on top of it.
+   *
+   * Otherwise the result is longer than `keep` by exactly the length of the
+   * note, and condensing something already condensed takes another bite —
+   * which happens on every save of a turn whose command has exited. Sized
+   * against the whole length, which bounds the digits the note can carry, so
+   * the result is never over budget.
+   */
+  const room = Math.max(0, keep - note(whole.length).length);
+  const head = Math.floor(room / 3);
+  const tail = room - head;
+  const cut = whole.length - room;
+  return {
+    // `slice(-0)` is the whole string, which is the wrong answer at every size
+    // where it matters.
+    text: `${whole.slice(0, head)}${note(cut)}${whole.slice(whole.length - tail)}`,
+    cut,
+  };
+}
+
+/**
+ * One tool call, as small as it can be while still being evidence.
+ *
+ * Idempotent, because it runs twice: once when the command exits, which is the
+ * moment the record is fixed, and again on the way to disk for a call that
+ * never got to exit — a turn ended by a dropped connection or by Stop. A cut
+ * already made is carried rather than recounted.
+ */
+function condenseRun(run) {
+  const command = condense(run.command ?? '', KEPT_COMMAND_CHARS);
+  const output = condense(run.output ?? '', KEPT_OUTPUT_CHARS);
+  const cut = (run.clipped ?? 0) + command.cut + output.cut;
+  return {
+    command: command.text,
+    ...(run.purpose ? { purpose: run.purpose } : {}),
+    ...(output.text ? { output: output.text } : {}),
+    ...(cut ? { clipped: cut } : {}),
+    ...(run.status ? { status: run.status } : {}),
+    ...(run.tone ? { tone: run.tone } : {}),
+  };
+}
+
+/**
+ * What a turn *did*, written where a model will read it.
+ *
+ * A reply used to reach the next turn as prose alone: a model that ran
+ * `node --version` in turn 3 had, in turn 4, only whatever it happened to say
+ * about it — so it ran the command again. The commands and their output are
+ * already stored on the message; this is them going back out.
+ *
+ * Folded into `content` rather than added as a field or a role. Every adapter
+ * takes a string unchanged ([D132](../../SUMMARIZE.md#d132)), and — the reason
+ * that decides it — `validateTranscript` counts `contentChars(m.content)`, so
+ * evidence inside `content` is counted against the size limit automatically
+ * where a sibling field would slip past it silently ([D147](../../SUMMARIZE.md#d147)).
+ *
+ * Reasoning is left off the wire and included for **compaction** only. It is
+ * the working the model already spent to produce the prose, and replaying it on
+ * every turn pays twice for the least reusable part of a reply; a summariser
+ * asked what a turn was doing is the one reader for which it is worth the
+ * tokens.
+ */
+function withEvidence(m, { thinking = false } = {}) {
+  if (m.role !== 'assistant' || typeof m.content !== 'string') return m.content;
+  const parts = [];
+  if (thinking && m.thinking) parts.push(`[reasoning]\n${m.thinking}\n[/reasoning]`);
+  for (const run of m.tools ?? []) {
+    const lines = [`[ran] ${run.command}`];
+    if (run.purpose) lines.push(`[why] ${run.purpose}`);
+    if (run.status) lines.push(`[result] ${run.status}`);
+    if (run.output) lines.push('[output]', run.output);
+    // Stated on the wire too. A model that cannot tell a clipped output from a
+    // short one will read four thousand characters of a build log as the whole
+    // of it and answer about the wrong end.
+    if (run.clipped) lines.push(`[note] ${run.clipped.toLocaleString()} characters of this run were not kept`);
+    parts.push(`${lines.join('\n')}\n[/ran]`);
+  }
+  if (m.content) parts.push(m.content);
+  return parts.join('\n\n');
+}
+
+/**
  * The transcript as a provider sees it: role and content, and nothing else.
  *
- * The panel keeps `model`, `at`, `rounds`, `thinking` and `tools` on a message
- * so a reopened conversation can say who wrote it, when, how long it took and
- * what it ran. A provider has no use for any of that, and sending fields an
+ * The panel keeps `id`, `model`, `at`, `rounds`, `thinking` and `tools` on a
+ * message so a reopened conversation can say which line it is, who wrote it,
+ * when, how long it took and what it ran. A provider has no use for any of that, and sending fields an
  * adapter does not expect is how a strict vendor starts rejecting turns for a
  * reason nobody can see.
  *
@@ -393,15 +557,26 @@ function turnActions(wrap, bubble) {
  * commands it ran; on the wire an assistant message with no content is not a
  * record of anything, it is a 400 from the vendor.
  */
-function forWire(list) {
+function forWire(list, { thinking = false } = {}) {
   return list
-    .filter((m) => !(m.role === 'assistant' && !m.content))
-    .map(({ role, content }) => ({ role, content }));
+    // A turn that said nothing *and* ran nothing. One that ran something is a
+    // record of what it did, and now carries it in its content.
+    .filter((m) => !(m.role === 'assistant' && !m.content && !m.tools?.length))
+    .map((m) => ({ role: m.role, content: withEvidence(m, { thinking }) }));
 }
 
-/** Tie a drawn turn to its place in `messages`, which is what Branch cuts at. */
+/**
+ * Tie a drawn turn to the message it draws, which is what Branch cuts at.
+ *
+ * The id rather than the index. An index was right while the array was the
+ * conversation; it is a position in an archive that gets trimmed from the front
+ * at 2,000 messages, and a button holding a stale one cuts somewhere else
+ * without ever saying so.
+ */
 function markTurn(wrap, index) {
-  wrap.dataset.msg = String(index);
+  const id = messages[index]?.id;
+  if (!id) return;
+  wrap.dataset.msg = id;
   wrap.querySelector('.turn-actions')?.classList.add('has-branch');
 }
 
@@ -448,9 +623,23 @@ function quoteInComposer(text) {
  * for trying a second answer to a question you have already asked, without
  * losing the first.
  */
-async function branchFrom(index) {
-  const upto = messages.slice(0, index + 1);
+async function branchFrom(id) {
+  const cut = messages.findIndex((m) => m.id === id);
+  if (cut < 0) return;
+  const upto = messages.slice(0, cut + 1);
   if (upto.length === 0) return;
+  /*
+   * The compactions the branch inherits: the ones whose lines it actually
+   * carries.
+   *
+   * A group half inside the cut would be a summary standing for messages that
+   * are also sitting there in full, which is the one thing the archive exists to
+   * make impossible. A group whose lines were trimmed off the front of the
+   * archive is dropped by the same rule — its summary still reaches the model,
+   * because `shortMemory` travels with the branch below.
+   */
+  const carried = new Set(upto.map((m) => m.id));
+  const groups = compactions.filter((g) => g.covers.every((c) => carried.has(c)));
 
   const created = await send(MSG.SESSION_NEW, {});
   if (!created.ok) {
@@ -462,6 +651,7 @@ async function branchFrom(index) {
   const patch = await send(MSG.SESSION_PATCH, {
     id: created.data.id,
     messages: upto,
+    ...(groups.length ? { compactions: groups } : {}),
     ...(conversationSummary ? { shortMemory: conversationSummary } : {}),
     // Named after where it came from, so the picker does not fill with
     // conversations that all open with the same first line. Left unset when the
@@ -669,7 +859,7 @@ function layoutRail(rail, count) {
  * it stays on screen.
  *
  * Held as the element rather than an index, because indices move — a turn
- * arrives, a compaction empties the log — and a stale index would quietly point
+ * arrives, a compaction redraws the log — and a stale index would quietly point
  * the marker at somebody else's question.
  */
 let selectedPrompt = null;
@@ -928,7 +1118,7 @@ function composeUserContent(text) {
 
 function ask(text) {
   const content = composeUserContent(text);
-  messages.push({ role: 'user', content, at: Date.now() });
+  messages.push({ id: newId('m'), role: 'user', content, at: Date.now() });
   turn('user', content, '', messages.length - 1, messages.at(-1).at);
   // Images are spent. They travel *in* the message rather than as a reference
   // in its text, so leaving them attached would re-send every picture on every
@@ -985,6 +1175,21 @@ function ask(text) {
       toolRuns.set(jobId, run);
     }
     return run;
+  };
+  /**
+   * Reasoning as the record keeps it, fixed when the block ends.
+   *
+   * Condensed at each return rather than at save time: what is kept of a piece
+   * is decided the moment that piece is finished — the reasoning when the model
+   * starts answering, the command when it is made, the output when the process
+   * exits. The alternative is holding everything raw until `done` and deciding
+   * then, which is how a turn that never reaches `done` ends up keeping nothing
+   * at all.
+   */
+  let thinkingKept = '';
+  const keepThinking = () => {
+    const whole = think?.body.textContent ?? '';
+    if (whole) thinkingKept = condense(whole, KEPT_THINKING_CHARS).text;
   };
   /**
    * This turn's slot in `messages`, claimed at the first boundary worth
@@ -1046,10 +1251,19 @@ function ask(text) {
    * `saveTranscript` is debounced, so a burst of rounds is still one PATCH.
    */
   const recordTurn = () => {
+    // The backstop, not the rule: a turn cut mid-reasoning has a block that
+    // never ended, and the same argument covers a command that never exited in
+    // `storableRuns`. A block that did end was condensed when it did, and this
+    // reaches the same answer.
+    keepThinking();
     const prose = [...segments, answer].filter(Boolean).join('\n\n');
     if (!prose && toolRuns.size === 0) return null;
     const at = Date.now();
     const message = {
+      // Minted once and kept: this message is rewritten in place at every round
+      // boundary, and an id that changed with it would leave a compact group
+      // covering a line that no longer exists under that name.
+      id: turnIndex === null ? newId('m') : messages[turnIndex].id,
       role: 'assistant',
       content: prose,
       model: turnModel ?? undefined,
@@ -1058,7 +1272,7 @@ function ask(text) {
       // The reasoning and the commands that produced this reply, so a reopened
       // conversation is the same conversation. Panel bookkeeping like `model`
       // and `at` — stored on disk, stripped before the wire.
-      ...(think?.body.textContent ? { thinking: think.body.textContent } : {}),
+      ...(thinkingKept ? { thinking: thinkingKept } : {}),
       ...(toolRuns.size ? { tools: storableRuns(toolRuns) } : {}),
     };
     if (turnIndex === null) {
@@ -1094,8 +1308,12 @@ function ask(text) {
         const t = target();
         // The model has stopped reasoning and started answering, so fold the
         // reasoning away — it stays one click from view, and the answer is
-        // what the person is waiting for.
-        if (think?.details.open) think.details.open = false;
+        // what the person is waiting for. And that fold is the block ending,
+        // which is where the record of it is fixed.
+        if (think?.details.open) {
+          think.details.open = false;
+          keepThinking();
+        }
         answer += event.text;
         t.bubble.textContent = answer;
         scroll();
@@ -1148,8 +1366,13 @@ function ask(text) {
         card.querySelector('.tool-actions')?.remove();
         setToolStatus(card, 'Running…');
         // In `auto` mode this is the first event about the call, so it is also
-        // where the record learns what ran.
+        // where the record learns what ran — and the command and its purpose
+        // are kept whole, because they are short and they *are* the record of
+        // what was done. Only the output is ever condensed.
         Object.assign(runFor(event.jobId), { command: event.command, purpose: event.purpose ?? '' });
+        // A model that reasons before reaching for a shell has finished that
+        // block here as surely as if it had started answering.
+        keepThinking();
         break;
       }
 
@@ -1253,7 +1476,18 @@ function ask(text) {
         const status = `Exit ${event.exitCode ?? 'none'}${event.truncated ? ' · output truncated' : ''}`;
         const tone = event.exitCode === 0 ? 'ok' : 'bad';
         if (card) setToolStatus(card, status, tone);
-        Object.assign(runFor(event.jobId), { status, tone });
+        const run = runFor(event.jobId);
+        Object.assign(run, { status, tone });
+        /*
+         * The output is condensed here, where the command exits.
+         *
+         * The card keeps the whole of it — the live view is untouched, and the
+         * pane you watched is the pane that stays on screen. What changes is
+         * what is *kept*: from here on the panel holds a head, a tail and a
+         * count rather than a megabyte of build log it will send back to a
+         * model on every turn for the rest of the conversation.
+         */
+        Object.assign(run, condenseRun(run));
         // A tool round is a boundary like any other — its output is the thing
         // you were waiting for as much as the prose around it.
         catchUp();
@@ -1367,7 +1601,10 @@ function ask(text) {
       // panel's bookkeeping — a provider has no use for it, and sending fields
       // an adapter does not expect is how a strict vendor starts rejecting
       // turns for a reason nobody can see.
-      messages: forWire(messages),
+      // The live portion, not the archive. What a compaction covers is
+      // represented by its summary, which the agent adds to the system prompt
+      // from this session's short-term memory.
+      messages: forWire(liveView().tail),
       provider: selectedProvider ?? undefined,
       // Exactly what the Instruction pane shows. Memory is *not* folded in
       // here: the agent holds it, so sending a copy would let the two drift
@@ -2516,15 +2753,22 @@ function apiMetaRow(model) {
  */
 
 /**
- * Replace the conversation with a summary of it.
+ * Summarise what is in play, and stand the summary in front of it.
  *
- * The agent does the summarising because it holds the provider; the panel
- * holds the history, so the panel is what has to drop it. The summary then
- * rides in the system text, where the Instruction block shows it.
+ * The agent does the summarising because it holds the provider; the panel holds
+ * the history, so the panel is what decides what a turn carries. What it no
+ * longer does is *destroy* the history: the archive keeps every line, and this
+ * records a group saying which of them the new summary stands for and which
+ * summary it was built on. A compacted conversation can be read back, branched
+ * from before the cut, and traced from any summary to the lines it replaced.
  */
 async function compactChat({ auto = null } = {}) {
   const provider = selectedProvider ?? defaultProvider;
-  if (!provider || messages.length === 0) return;
+  // The live portion is what there is to compact. After a compaction the
+  // archive is still full and this is empty, which is the difference between
+  // "nothing has been said" and "nothing has been said *since*".
+  const { summary: previous, tail } = liveView();
+  if (!provider || tail.length === 0) return;
 
   const button = el('chatCompact');
   button.disabled = true;
@@ -2547,7 +2791,20 @@ async function compactChat({ auto = null } = {}) {
   tick();
   const ticking = setInterval(tick, 1_000);
 
-  const res = await send(MSG.CHAT_COMPACT, { provider, messages: forWire(messages) });
+  const res = await send(MSG.CHAT_COMPACT, {
+    provider,
+    // With the reasoning, which is the one reader it is worth the tokens for.
+    // A turn's own working does not go back to the model on every later turn —
+    // it already spent it — but a summariser deciding what a turn was *for*
+    // has nothing else to read it from.
+    messages: forWire(tail, { thinking: true }),
+    // The working copy rather than the record: what is under Memory is what
+    // this conversation is currently running on, and an edit made there is a
+    // correction the next summary has to inherit. The record keeps what the
+    // model originally wrote, so the two are both available and neither is
+    // guessed at.
+    ...(conversationSummary ? { summary: conversationSummary } : {}),
+  });
   clearInterval(ticking);
   button.textContent = 'Compact';
 
@@ -2557,31 +2814,63 @@ async function compactChat({ auto = null } = {}) {
     return;
   }
 
-  const { summary, replaced } = res.data;
-  // Appended, not replaced: compacting twice must not throw away what the
-  // first pass kept.
-  conversationSummary = conversationSummary ? `${conversationSummary}
-
-${summary}` : summary;
+  const { summary } = res.data;
+  /*
+   * The record, and it is written before anything acts on it.
+   *
+   * `covers` is the archive's own ids, so this group can still say what it
+   * stands for after those lines have scrolled a thousand messages up — or been
+   * trimmed off the front of a 2,000-message archive entirely, which is exactly
+   * when a summary is the only thing left of them.
+   */
+  const group = {
+    id: newId('k'),
+    at: Date.now(),
+    covers: tail.map((m) => m.id),
+    // Null is the first compaction of this conversation, and it is not the same
+    // as absent: a chain that cannot say where it begins cannot be walked.
+    previous: previous?.id ?? null,
+    summary,
+    provider,
+    ...(res.data.model ? { model: res.data.model } : {}),
+  };
+  compactions.push(group);
+  /*
+   * Superseded, not appended.
+   *
+   * This used to concatenate, because the summariser could not see the previous
+   * summary and keeping both was the only way not to lose the first. It can see
+   * it now — it goes up with the transcript — so the new summary stands for the
+   * whole conversation to date, and stacking them would send the same facts
+   * twice in slightly different words.
+   */
+  conversationSummary = summary;
   // The summary *is* this session's short-term memory — the same text, kept in
-  // the one place rather than in two that drift. Saved before the transcript
-  // it replaces, so a panel closed between the two loses the transcript and
-  // keeps the summary, which is the right way round.
+  // the one place rather than in two that drift. Saved before the transcript,
+  // so a panel closed between the two keeps the summary, which is the right way
+  // round.
   if (session) {
     send(MSG.SESSION_PATCH, { id: session.id, shortMemory: conversationSummary }).then((r) => {
       if (r.ok) session = { ...session, ...r.data };
     });
   }
-  messages.length = 0;
   if (session) saveTranscript();
-  el('log').innerHTML = '';
-  // Two facts the reader needs after the transcript has vanished: how many
-  // messages went, and where the summary is. Plus, when nobody pressed the
-  // button, that the panel did this and what made it.
-  const many = `${replaced} message${replaced === 1 ? '' : 's'}`;
+  // Redrawn rather than emptied: the log now shows the summary where the lines
+  // it covers used to be, with those lines still one "Show earlier" away.
+  renderTranscript();
+  // Open on the one just made. Folded is right for a summary being reread — it
+  // is history, and the same rule the reasoning blocks follow — but this one is
+  // the thing that just happened, and folding it would be the panel rewriting
+  // the conversation and showing nothing for it.
+  const block = log.querySelector(`.compacted[data-compaction="${group.id}"]`);
+  if (block) block.open = true;
+  // Two facts the reader needs: how many lines the summary now stands for, and
+  // where it is. Plus, when nobody pressed the button, that the panel did this
+  // and what made it.
+  const many = `${group.covers.length} message${group.covers.length === 1 ? '' : 's'}`;
   turn('note', auto
-    ? `Context reached ${Math.round(auto * 100)}% — compacted ${many} into a summary. It is under Memory, where you can edit it.`
-    : `Compacted ${many} into a summary. It is under Memory, where you can edit it.`);
+    ? `Context reached ${Math.round(auto * 100)}% — compacted ${many} into a summary. It is under Memory, where you can edit it; the messages themselves are kept.`
+    : `Compacted ${many} into a summary. It is under Memory, where you can edit it; the messages themselves are kept.`);
   renderContextUsage(null);
   if (overviewOpen()) refreshSentBody();
   syncChatBar();
@@ -2610,7 +2899,7 @@ function maybeAutoCompact(share) {
     autoCompacted = false;
     return;
   }
-  if (autoCompacted || turnInFlight || messages.length === 0) return;
+  if (autoCompacted || turnInFlight || liveView().tail.length === 0) return;
   autoCompacted = true;
   // The reason travels *into* compaction rather than being written here first:
   // compacting empties the log, which swallowed the note explaining why it was
@@ -2623,7 +2912,10 @@ function maybeAutoCompact(share) {
  * arriving, which would drop the history out from under it.
  */
 function syncChatBar() {
-  const empty = messages.length === 0;
+  // The live portion, not the archive: after a compaction there is a full
+  // archive and nothing to compact, and a button offering to summarise nothing
+  // would spend a model call producing a summary of a summary.
+  const empty = liveView().tail.length === 0;
   const compact = el('chatCompact');
   if (compact) compact.disabled = turnInFlight || empty;
   // Switching conversation mid-reply would leave the stream writing into a
@@ -2787,11 +3079,18 @@ async function openSession(id) {
   if (nameBox) nameBox.value = session.title ?? '';
 
   messages.length = 0;
+  compactions.length = 0;
+  for (const group of session.compactions ?? []) compactions.push(group);
   // `model` comes back with the message. Rebuilding each one field by field is
   // what dropped it: the transcript reopened with every reply unattributed
   // while the store had known all along which model wrote it.
   for (const m of session.messages ?? []) {
     messages.push({
+      // A conversation written before ids existed gets them here, and the next
+      // save persists them. Minted rather than derived from the position: an
+      // index is not an identity, and a compact group naming one would point at
+      // a different line the moment the archive is trimmed.
+      id: m.id || newId('m'),
       role: m.role,
       content: m.content,
       ...(m.model ? { model: m.model } : {}),
@@ -2882,11 +3181,72 @@ function replayToolCard(run) {
   if (run.clipped > 0) {
     const cut = document.createElement('div');
     cut.className = 'tool-why';
-    cut.textContent = `${run.clipped.toLocaleString()} earlier characters were not kept.`;
+    cut.textContent = `${run.clipped.toLocaleString()} characters from the middle were not kept.`;
     card.append(cut);
   }
   if (run.status) setToolStatus(card, run.status, run.tone || '');
   return card;
+}
+
+/**
+ * A summary standing where the lines it replaced used to be.
+ *
+ * Drawn in the log rather than only under Memory, because the summary *is* the
+ * conversation now as far as the model is concerned, and a transcript that
+ * jumps from March to June with a one-line note is a record of a gap. Folded on
+ * a reread — it is history, the same rule the reasoning blocks follow — and
+ * opened by the compaction that just made it.
+ */
+function compactedBlock(group) {
+  const details = document.createElement('details');
+  details.className = 'compacted';
+  // How `compactChat` finds the one it just wrote, and how a reader with the
+  // session file open can match what is on screen to what is on disk.
+  details.dataset.compaction = group.id;
+
+  const head = document.createElement('summary');
+  const many = `${group.covers.length} message${group.covers.length === 1 ? '' : 's'}`;
+  head.textContent = `Compacted ${many} into a summary`;
+
+  const body = document.createElement('div');
+  body.className = 'compacted-body';
+  body.textContent = group.summary;
+
+  // Who wrote it and when. A summary that lost half a conversation is first of
+  // all a question about which model produced it, and by the time anyone asks
+  // the picker has moved on.
+  const by = document.createElement('div');
+  by.className = 'compacted-by';
+  by.textContent = [group.model || group.provider, stamp(group.at)].filter(Boolean).join(' · ');
+
+  details.append(head, body);
+  if (by.textContent) details.append(by);
+  return details;
+}
+
+/**
+ * Where each compaction sits in the archive: the index its summary stands above.
+ *
+ * Computed from the ids rather than from a stored position, because positions
+ * move — the archive is trimmed from the front at 2,000 messages, and a branch
+ * copies a slice of it. A group whose lines have all been trimmed away lands at
+ * the top of what is left, which is exactly where its summary belongs.
+ */
+function compactionBoundaries() {
+  const at = new Map();
+  if (compactions.length === 0) return at;
+  const indexOf = new Map(messages.map((m, i) => [m.id, i]));
+  for (const group of compactions) {
+    let last = -1;
+    for (const id of group.covers) {
+      const i = indexOf.get(id);
+      if (i !== undefined && i > last) last = i;
+    }
+    const index = last + 1;
+    if (!at.has(index)) at.set(index, []);
+    at.get(index).push(group);
+  }
+  return at;
 }
 
 /**
@@ -2902,10 +3262,21 @@ function replayToolCard(run) {
  * `before` prepends rather than appends, which is how older history arrives
  * when it is loaded on demand.
  */
-function drawTurns(list, from = 0, { before = null } = {}) {
+function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
   const drawn = [];
+  const boundaries = compactionBoundaries();
+  // `turn()` appends as it goes, so a block has to be appended *before* the
+  // message it stands above rather than collected and inserted afterwards.
+  const blocksAt = (i) => {
+    for (const group of boundaries.get(i) ?? []) {
+      const block = compactedBlock(group);
+      log.append(block);
+      drawn.push(block);
+    }
+  };
   list.forEach((m, offset) => {
     const i = from + offset;
+    blocksAt(i);
     const t = turn(m.role === 'user' ? 'user' : 'assistant', m.content, m.model ?? '', i, m.at ?? null);
     // How much work it took, beside who did it. Written by the turn that made
     // the message, so a reread says "4 rounds" a week later exactly as the
@@ -2931,6 +3302,16 @@ function drawTurns(list, from = 0, { before = null } = {}) {
     for (const run of m.tools ?? []) t.bubble.before(replayToolCard(run));
     drawn.push(t.wrap);
   });
+  /*
+   * A compaction with nothing said since sits after the last line — which is
+   * where every compaction is the moment the button is pressed.
+   *
+   * Only the draw that reaches the end may emit it, and that is the caller's
+   * claim rather than an inference from `list.length`: loading earlier history
+   * hands over a slice that also ends at a boundary, and drawing it there again
+   * would put the same summary on screen twice.
+   */
+  if (trailing) blocksAt(from + list.length);
   // Prepending keeps the reader where they are; appending is the ordinary path.
   if (before) for (const wrap of drawn) log.insertBefore(wrap, before);
   return drawn;
@@ -3027,8 +3408,20 @@ function renderTranscript() {
     renderPromptRail();
     return;
   }
-  renderedFrom = Math.max(0, messages.length - RENDER_WINDOW);
-  drawTurns(messages.slice(renderedFrom), renderedFrom);
+  /*
+   * The live portion is where a reopened conversation starts.
+   *
+   * Not the last forty lines of the archive: after a compaction those are lines
+   * the model can no longer see, and drawing them would show a conversation the
+   * next turn does not have. What a compaction covers is behind "Show earlier",
+   * under the summary that stands for it — kept, and one click away, rather
+   * than deleted as it used to be.
+   */
+  const { tail } = liveView();
+  const first = tail[0];
+  const liveFrom = first ? messages.findIndex((m) => m.id === first.id) : messages.length;
+  renderedFrom = Math.max(liveFrom, messages.length - RENDER_WINDOW);
+  drawTurns(messages.slice(renderedFrom), renderedFrom, { trailing: true });
   renderEarlierControl();
   // At the end, where the conversation is. `scroll()` follows along only while
   // the view is near the bottom, so on a transcript longer than about a screen
@@ -3054,6 +3447,10 @@ async function newSession() {
   sessionList = [{ ...session, messageCount: 0 }, ...sessionList];
   await setSettings({ sessionId: session.id });
   messages.length = 0;
+  // With them, or a fresh conversation starts holding another one's
+  // compactions: a summary drawn above the first line you write, and a chain
+  // whose `previous` points into a session this is not.
+  compactions.length = 0;
   conversationSummary = '';
   renderTranscript();
   renderSessionPicker();
@@ -3125,47 +3522,35 @@ async function deleteCurrentSession() {
  * closing the panel straight after a reply still keeps it.
  */
 /**
- * Per-tool output kept on disk, and the reason there is a number at all.
- *
- * A command can produce a megabyte, the job registry caps it far above what a
- * transcript wants, and a session file is read and rewritten whole on every
- * save. Storing output verbatim would let one `Get-ChildItem -Recurse` make a
- * conversation slow to open for the rest of its life.
- *
- * Kept from the **end**, not the start: a long run's last lines are the ones
- * that say what happened — the error, the summary, the exit — and the head is
- * what scrolled past unread at the time.
- */
-const STORED_OUTPUT_CHARS = 4_000;
-
-/**
  * The tool calls of one turn, as something a session file can hold.
  *
  * Insertion order is call order, which is the order they were drawn in and the
  * order they have to come back in.
+ *
+ * The condensing itself happens when each command exits — this is the backstop
+ * for a call that never got to exit, and a no-op for every call that did. A
+ * command can produce a megabyte, the job registry caps it far above what a
+ * transcript wants, and a session file is read and rewritten whole on every
+ * save: storing output verbatim would let one `Get-ChildItem -Recurse` make a
+ * conversation slow to open for the rest of its life.
  */
 function storableRuns(runs) {
-  return [...runs.values()].map((run) => {
-    const whole = run.output ?? '';
-    const kept = whole.length > STORED_OUTPUT_CHARS ? whole.slice(-STORED_OUTPUT_CHARS) : whole;
-    return {
-      command: run.command ?? '',
-      ...(run.purpose ? { purpose: run.purpose } : {}),
-      ...(kept ? { output: kept } : {}),
-      // Said rather than implied. A pane that silently holds the tail of the
-      // output looks like a command that produced exactly that much.
-      ...(kept.length < whole.length ? { clipped: whole.length - kept.length } : {}),
-      ...(run.status ? { status: run.status } : {}),
-      ...(run.tone ? { tone: run.tone } : {}),
-    };
-  });
+  return [...runs.values()].map(condenseRun);
 }
 
 function saveTranscript() {
   if (!session) return;
   if (transcriptTimer) clearTimeout(transcriptTimer);
   transcriptTimer = setTimeout(async () => {
-    const res = await send(MSG.SESSION_PATCH, { id: session.id, messages: [...messages] });
+    const res = await send(MSG.SESSION_PATCH, {
+      id: session.id,
+      messages: [...messages],
+      // Saved together, because they are one fact in two halves: an archive
+      // without its compactions is a transcript whose summary stands for
+      // nothing, and compactions without the archive are provenance pointing at
+      // lines that are not there.
+      compactions: [...compactions],
+    });
     if (!res.ok) return;
     // The agent may have named the conversation from its first line, so the
     // picker is re-rendered from what came back rather than from what was sent.
@@ -3662,7 +4047,11 @@ const DEFAULT_INSTRUCTIONS =
 let instructions = DEFAULT_INSTRUCTIONS;
 
 /**
- * A summary standing in for messages that have been dropped.
+ * A summary standing in front of the messages it covers.
+ *
+ * The working copy of the newest compaction's result — the record of it lives
+ * in `compactions`, and this is the text the conversation is actually running
+ * on, which an edit under Memory can change without rewriting history.
  *
  * Carried in the **system** text rather than faked as a turn in the history.
  * Inventing an assistant message that nobody said would put words in the
@@ -3761,14 +4150,45 @@ async function refreshSentBody() {
  * is labelled and reproduced verbatim, so this stays a view of what goes out
  * rather than a second version of it.
  */
+/**
+ * The parameters the request carries, as lines.
+ *
+ * Resolved by the adapter that sends them ([D76](../../SUMMARIZE.md#d76)) — the
+ * panel only lays them out. Every field is named even when it is empty: "no
+ * reasoning effort is sent" is an answer, and a missing line reads as a
+ * parameter nobody thought about.
+ */
+function parameterLines(p) {
+  const lines = [`model: ${p.model}`];
+  if (Number.isFinite(p.maxOutputTokens)) lines.push(`max output: ${p.maxOutputTokens.toLocaleString()} tokens`);
+  // The window AIDA opens, where a provider allocates one. Not the model
+  // card's number ([D75](../../SUMMARIZE.md#d75)), which is usually larger and
+  // is not what this turn gets.
+  if (Number.isFinite(p.contextSize)) lines.push(`context: ${p.contextSize.toLocaleString()} tokens`);
+  lines.push(`reasoning effort: ${p.effort ?? 'none sent'}`);
+  const thinking = p.thinking === null || p.thinking === undefined
+    ? 'not set'
+    : p.thinking === true ? 'on' : p.thinking === false ? 'off' : String(p.thinking);
+  lines.push(`thinking: ${thinking}`);
+  if (Number.isFinite(p.temperature)) lines.push(`temperature: ${p.temperature}`);
+  lines.push(`tools offered: ${p.tools ?? 0}`);
+  lines.push(`stream: ${p.stream ? 'yes' : 'no'}`);
+  return lines.join('\n');
+}
+
 function renderSentBody() {
   const pre = el('sentText');
   if (!pre || !lastPreview) return;
-  const { system, tools, skills, trimmedSkills } = lastPreview;
+  const { system, tools, skills, trimmedSkills, parameters } = lastPreview;
 
   const blocks = [];
   if (system) blocks.push(['system', system]);
-  for (const m of messages) blocks.push([m.role === 'user' ? 'you' : 'aida', m.content]);
+  // The live portion, which is what a turn sends. The archive behind it is not
+  // on the wire, and a preview that showed it would report a request several
+  // times the size of the one that goes out — the compaction summary standing
+  // for those lines is already here, inside `system`, where the agent put it
+  // from this session's short-term memory.
+  for (const m of liveView().tail) blocks.push([m.role === 'user' ? 'you' : 'aida', m.content]);
   const draft = input?.value.trim();
   /*
    * Marked as unsent: it is in the box, not in the history, and the difference
@@ -3782,7 +4202,20 @@ function renderSentBody() {
   if (draft) blocks.push(['you · unsent', draft]);
 
   const body = blocks.map(([label, text]) => `── ${label} ──\n${text}`).join('\n\n');
-  pre.textContent = body || '(nothing — no instruction, no skills, nothing said)';
+  /*
+   * Above the body, and deliberately not part of it.
+   *
+   * These are fields on the request, not text inside it, so they are shown
+   * where the body is shown and left out of the count below — adding them to
+   * the character total would overstate what the conversation actually spends.
+   *
+   * A provider that does not report them says so. An unreported parameter read
+   * as an absent one is how a request grows a knob nobody knows about.
+   */
+  const head = parameters
+    ? `── parameters ──\n${parameterLines(parameters)}\n\n`
+    : '── parameters ──\nThis provider does not report what it sends.\n\n';
+  pre.textContent = head + (body || '(nothing — no instruction, no skills, nothing said)');
   // The size of the request, which is what a context limit is spent on — not
   // the size of the system block, which is a fraction of it once a
   // conversation is under way.

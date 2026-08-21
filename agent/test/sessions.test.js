@@ -321,18 +321,28 @@ test('none of it reaches a provider', () => {
   // expect would be rejecting one nothing needed to send.
   const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
   // One function does the stripping now, so there is one thing to check rather
-  // than one per call site — and both call sites go through it.
-  const sends = panelJs.match(/messages: forWire\(messages\)/g) ?? [];
-  assert.ok(sends.length >= 2, 'the chat and compact paths both map the transcript down');
+  // than one per call site — and both call sites go through it. Both send the
+  // live portion: a turn sends what no compaction covers, and compaction sends
+  // what it is about to cover.
+  assert.match(panelJs, /messages: forWire\(liveView\(\)\.tail\)/, 'a turn sends the live portion');
+  assert.match(panelJs, /messages: forWire\(tail, \{ thinking: true \}\)/, 'compaction summarises the live portion');
+  assert.ok(
+    !/forWire\(messages\)/.test(panelJs),
+    'nothing sends the archive — it is kept, not transmitted',
+  );
   const fn = panelJs.slice(panelJs.indexOf('function forWire('));
   const body = fn.slice(0, fn.indexOf('\n}'));
-  assert.match(body, /\.map\(\(\{ role, content \}\) => \(\{ role, content \}\)\)/);
-  for (const field of ['thinking', 'tools', 'rounds', 'model', 'at']) {
+  // Role and content, and content alone is where the evidence goes: a sibling
+  // field would slip past `validateTranscript`, which counts `m.content`.
+  assert.match(body, /\.map\(\(m\) => \(\{ role: m\.role, content: withEvidence\(m, \{ thinking \}\) \}\)\)/);
+  for (const field of ['id', 'rounds', 'model', 'at']) {
     assert.ok(!body.includes(`${field}:`), `${field} must not reach the wire`);
   }
   // And a turn cut before it said anything is dropped whole: it is a record of
   // what ran, and an assistant message with no content is a vendor error.
-  assert.match(body, /filter\(\(m\) => !\(m\.role === 'assistant' && !m\.content\)\)/);
+  // Cut *and* having run nothing. A turn that ran commands and never got to
+  // its words carries them in its content now, and that is worth sending.
+  assert.match(body, /filter\(\(m\) => !\(m\.role === 'assistant' && !m\.content && !m\.tools\?\.length\)\)/);
 });
 
 test('a turn cut before it spoke is stored for what it ran', async (t) => {

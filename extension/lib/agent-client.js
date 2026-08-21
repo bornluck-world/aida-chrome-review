@@ -191,9 +191,16 @@ export async function clearProviderKey(name) {
   return request(`/providers/${encodeURIComponent(name)}/key`, { method: 'DELETE' });
 }
 
-/** Summarise a conversation so the panel can replace what it keeps. */
-export async function compactChat({ provider, messages }) {
-  return request('/chat/compact', { method: 'POST', body: { provider, messages } });
+/**
+ * Summarise a conversation so the panel can replace what it keeps.
+ *
+ * `summary` is what the previous compaction of this conversation produced. It
+ * goes at the head of the transcript so the new summary *supersedes* it rather
+ * than being appended beside it — a chain of paragraphs, each describing the
+ * one before, is how a conversation forgets its own beginning.
+ */
+export async function compactChat({ provider, messages, summary }) {
+  return request('/chat/compact', { method: 'POST', body: { provider, messages, summary } });
 }
 
 /**

@@ -292,6 +292,24 @@ export function chatRoutes(ctx) {
    * Same functions the real request uses, so there is one composition and this
    * is a view of it.
    */
+  /**
+   * The knobs a turn carries, beside the text it carries.
+   *
+   * Asked of the adapter rather than assembled here: the values are per
+   * dialect, and a second resolution in the route is a second thing to keep in
+   * step. An adapter that does not answer gets `null` and the panel says so —
+   * an unreported parameter must not read as an absent one
+   * ([D73](../../../SUMMARIZE.md#d73)).
+   */
+  function describeTurn(provider, tools) {
+    const described = provider.describe?.();
+    if (!described) return null;
+    // The tool count belongs to the composition, not to the adapter: it is
+    // what *this* turn was narrowed down to, and the names are already beside
+    // it in the same pane.
+    return { ...described, tools: tools.length };
+  }
+
   router.post('/chat/preview', (req, res) => {
     let provider;
     try {
@@ -308,6 +326,11 @@ export function chatRoutes(ctx) {
     res.json({
       provider: provider.name,
       model: provider.model,
+      // What the request carries besides its words: the output cap, the
+      // reasoning effort actually being sent, the thinking toggle. Resolved by
+      // the same code the turn runs, so this is a view of the request rather
+      // than a second opinion about it.
+      parameters: describeTurn(provider, tools),
       system: system ?? '',
       skills: used,
       // Chosen for this turn and then dropped for want of room. Named rather
@@ -340,6 +363,11 @@ export function chatRoutes(ctx) {
   router.post('/chat/compact', async (req, res) => {
     const invalid = validateTranscript(req.body);
     if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });
+    // What the previous compaction of this conversation produced, if there was
+    // one. Optional, and checked like anything else that arrives over HTTP.
+    if (req.body.summary !== undefined && typeof req.body.summary !== 'string') {
+      return res.status(400).json({ error: 'invalid_request', detail: 'summary must be a string' });
+    }
 
     let provider;
     try {
@@ -348,9 +376,22 @@ export function chatRoutes(ctx) {
       return res.status(400).json({ error: err.code, detail: err.message });
     }
 
-    const transcript = req.body.messages
+    /**
+     * The earlier summary at the head of the transcript, under its own label.
+     *
+     * A compaction now supersedes the one before it rather than being appended
+     * to it: the panel sends what the last one produced, and what comes back
+     * stands for the whole conversation to date. Appending was a workaround for
+     * this being absent — with no way to carry the first summary forward,
+     * keeping both was the only way not to lose it.
+     */
+    const earlier = (req.body.summary ?? '').trim();
+    const lines = req.body.messages
       .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
       .join('\n\n');
+    const transcript = earlier
+      ? `Summary of earlier conversation:\n${earlier}\n\nConversation since:\n\n${lines}`
+      : lines;
 
     let summary = '';
     let thought = 0;
@@ -372,7 +413,23 @@ export function chatRoutes(ctx) {
           'Summarise the conversation below so it can replace the full transcript. '
           + 'Keep decisions, facts established, file paths, names and numbers exactly. '
           + 'Drop pleasantries and repetition. Write it as notes, not prose, and do not '
-          + 'add anything that is not in the transcript.',
+          + 'add anything that is not in the transcript.'
+          // Evidence is on the wire now, so it is in front of this model: a
+          // turn carries what it ran and what came back. The distinction is
+          // the whole value of having it here — "checked the node version" is
+          // the note a summariser writes by default, and "node v22.14.0" is
+          // the one that stops the next turn running the command again.
+          + ' Where a turn records a command it ran, keep what the output'
+          + ' established — the version, the path, the error — rather than'
+          + ' noting that a command was run.'
+          + (earlier
+            // Superseding, not describing. Without this the model writes "the
+            // earlier summary covered setup", and one compaction later the
+            // conversation has forgotten what setup was.
+            ? ' The transcript opens with a summary of earlier conversation.'
+              + ' Carry its facts forward into your summary; do not describe it'
+              + ' or refer to it as a summary.'
+            : ''),
         // No tools: this is a summarisation turn and a model reaching for the
         // shell here would be acting on a conversation rather than describing
         // it.
@@ -435,7 +492,10 @@ export function chatRoutes(ctx) {
     }
 
     log.info('chat_compacted', { provider: provider.name, messages: req.body.messages.length, chars: summary.length });
-    res.json({ summary, replaced: req.body.messages.length });
+    // Which model wrote it, so the compaction record can say. A summary that
+    // lost half a conversation is first of all a question about who produced
+    // it, and the picker has usually moved on by the time anyone asks.
+    res.json({ summary, replaced: req.body.messages.length, model: provider.model ?? null });
   });
 
   router.post('/chat', async (req, res) => {

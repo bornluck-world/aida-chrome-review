@@ -130,7 +130,16 @@ test('a hovered prompt is truncated rather than covering what you are reading', 
 test('Overview is the body that goes out, not only its system half', () => {
   // The conversation and the draft are the two parts that grow without bound;
   // a size that counts only the system block understates the request.
-  assert.match(panelJs, /for \(const m of messages\) blocks\.push\(/);
+  //
+  // The *live* conversation, which is what a turn sends. The archive behind a
+  // compaction is not on the wire, and previewing it would report a request
+  // several times the size of the one that goes out — the same class of lie in
+  // the other direction.
+  assert.match(panelJs, /for \(const m of liveView\(\)\.tail\) blocks\.push\(/);
+  assert.ok(
+    !/for \(const m of messages\) blocks\.push\(/.test(panelJs),
+    'the archive is not what a turn sends',
+  );
   assert.match(panelJs, /you · unsent/);
   assert.match(panelJs, /blocks\.reduce\(\(n, \[, text\]\) => n \+ text\.length, 0\)/);
   // Live: redrawn from the cache when the pane opens and again at every turn
@@ -286,7 +295,7 @@ test('a restored transcript still says which model wrote each reply', () => {
   // And it never reaches a provider: an adapter has no use for it, and sending
   // fields a strict vendor does not expect is how turns start being rejected
   // for a reason nobody can see.
-  assert.match(panelJs, /messages: forWire\(messages\)/);
+  assert.match(panelJs, /messages: forWire\(liveView\(\)\.tail\)/);
   const sessions = readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
   assert.match(sessions, /message model must be a string/);
 
@@ -484,7 +493,11 @@ test('Branch appears only once the message has a place in the history', () => {
   // A reply still being written is not part of the conversation yet, and there
   // is nothing to cut at.
   assert.match(panelJs, /function markTurn\(wrap, index\)/);
-  assert.match(panelJs, /wrap\.dataset\.msg = String\(index\);/);
+  // The message's id, not its position. The archive is trimmed from the front
+  // at 2,000 messages, and a button holding a stale index cuts somewhere else
+  // without saying so.
+  assert.match(panelJs, /const id = messages\[index\]\?\.id;/);
+  assert.match(panelJs, /wrap\.dataset\.msg = id;/);
   assert.match(panelCss, /\.turn-actions \.turn-act:last-child \{ display: none; \}/);
   assert.match(panelCss, /\.turn-actions\.has-branch \.turn-act:last-child \{ display: inline; \}/);
   // Marked when the reply lands, not when its bubble is created.
@@ -495,11 +508,15 @@ test('Branch appears only once the message has a place in the history', () => {
 test('a branch carries the history up to that message, and the memory with it', () => {
   const fn = panelJs.slice(panelJs.indexOf('async function branchFrom'));
   const body = fn.slice(0, fn.indexOf('\n}\n'));
-  // Up to *and including* the message you pressed it on.
-  assert.match(body, /messages\.slice\(0, index \+ 1\)/);
+  // Up to *and including* the message you pressed it on, found by id.
+  assert.match(body, /messages\.findIndex\(\(m\) => m\.id === id\)/);
+  assert.match(body, /messages\.slice\(0, cut \+ 1\)/);
   // A compacted session keeps what the summary knew, or the branch starts out
   // having forgotten the first half of its own history.
   assert.match(body, /shortMemory: conversationSummary/);
+  // And the compactions it actually holds the lines for. A group half inside
+  // the cut would be a summary standing for messages sitting there in full.
+  assert.match(body, /compactions\.filter\(\(g\) => g\.covers\.every\(\(c\) => carried\.has\(c\)\)\)/);
   // And the original is untouched — no write to `messages` anywhere in here.
   assert.ok(!/messages\.length = 0|messages\.push|messages\.splice/.test(body), 'branching must not edit the source');
 });
@@ -616,7 +633,7 @@ test('every message carries when it was said, and it never reaches a provider', 
   // A transcript reopened tomorrow should say when each turn happened, not only
   // when the session was last touched. Same shape as the model label: panel
   // bookkeeping, stored on disk, stripped at the wire.
-  assert.match(panelJs, /messages\.push\(\{ role: 'user', content, at: Date\.now\(\) \}\)/);
+  assert.match(panelJs, /messages\.push\(\{ id: newId\('m'\), role: 'user', content, at: Date\.now\(\) \}\)/);
   const stamped = assistantPush(panelJs);
   assert.match(stamped, /^\s*at,$/m);
   assert.match(panelJs, /\.\.\.\(Number\.isFinite\(m\.at\) \? \{ at: m\.at \} : \{\}\)/);
@@ -631,8 +648,8 @@ test('every message carries when it was said, and it never reaches a provider', 
   );
 
   // The wire still carries role and content only.
-  assert.match(panelJs, /messages: forWire\(messages\)/);
-  assert.match(panelJs, /\.map\(\(\{ role, content \}\) => \(\{ role, content \}\)\)/);
+  assert.match(panelJs, /messages: forWire\(liveView\(\)\.tail\)/);
+  assert.match(panelJs, /\.map\(\(m\) => \(\{ role: m\.role, content: withEvidence\(m, \{ thinking \}\) \}\)\)/);
   const sessions = readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
   assert.match(sessions, /message at must be a timestamp in milliseconds/);
 });
@@ -795,8 +812,14 @@ test('a reopened turn brings back its reasoning and the commands it ran', () => 
   // which of the two it was.
   assert.match(panelJs, /const toolRuns = new Map\(\);/);
   const push = assistantPush(panelJs);
-  assert.match(push, /thinking: think\.body\.textContent/);
+  // Condensed when the piece finished streaming rather than read raw at save
+  // time — the block when the model starts answering, the output when the
+  // command exits. What is kept of a turn is decided as the turn happens.
+  assert.match(push, /thinking: thinkingKept/);
   assert.match(push, /tools: storableRuns\(toolRuns\)/);
+  assert.match(panelJs, /const keepThinking = \(\) => \{/);
+  const finished = panelJs.slice(panelJs.indexOf("case 'tool_finished'"));
+  assert.match(finished.slice(0, finished.indexOf("case 'done'")), /Object\.assign\(run, condenseRun\(run\)\)/);
 
   // Folded on replay. Open is right while it is being written; forty open
   // reasoning blocks on a transcript being reread is a wall.
@@ -880,7 +903,10 @@ test('a turn cut before it spoke is kept on disk and dropped at the wire', () =>
   const sessions = readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
   assert.match(sessions, /const evidenceOnly = m\.role === 'assistant'/);
   assert.match(sessions, /Array\.isArray\(m\.tools\) && m\.tools\.length > 0/);
-  assert.match(panelJs, /filter\(\(m\) => !\(m\.role === 'assistant' && !m\.content\)\)/);
+  // Dropped only when it ran nothing either. A turn that ran commands and said
+  // no words now carries them in its content, and that is a record worth
+  // sending — it is the thing that stops the next turn running them again.
+  assert.match(panelJs, /filter\(\(m\) => !\(m\.role === 'assistant' && !m\.content && !m\.tools\?\.length\)\)/);
 
   // And it is drawn as what it is, rather than as an empty bubble under two
   // tool cards, which reads as a reply that failed to render.

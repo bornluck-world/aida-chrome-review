@@ -210,7 +210,35 @@ export function createLocalProvider({ name, config }) {
     return functions;
   }
 
+  /**
+   * The parameters a turn would be sent with, resolved without sending one.
+   *
+   * **It must not load the model.** `stream` starts with `ensureLoaded`, and a
+   * pane that opened a 700MB model onto the GPU because somebody looked at
+   * Overview would be a preview with a side effect — the one thing a preview
+   * cannot have. So this reads the same config and catalogue values the load
+   * would, and touches nothing.
+   *
+   * `contextSize` is the window AIDA *opens*, not the number on the model card
+   * ([D75](../../../SUMMARIZE.md#d75)) — the card's figure is on `meta`, and
+   * they are far apart: Qwen3.5 says 262,144 against an allocated 32,768.
+   */
+  function describe({ maxTokens = null } = {}) {
+    return {
+      model: label,
+      // The catalog's value before the generic default: a reasoning model that
+      // runs out mid-thought answers with nothing at all.
+      maxOutputTokens: maxTokens ?? config.maxTokens ?? entry?.maxTokens ?? 512,
+      stream: true,
+      effort: null,
+      thinking: null,
+      temperature: config.temperature ?? null,
+      contextSize: config.contextSize ?? entry?.contextSize ?? 4_096,
+    };
+  }
+
   async function* stream({ messages, system, maxTokens, signal, tools, executeTool }) {
+    const params = describe({ maxTokens });
     const { session, sequence, context } = await ensureLoaded();
 
     const release = queue;
@@ -259,8 +287,8 @@ export function createLocalProvider({ name, config }) {
         .prompt(flatten(messages.at(-1).content), {
           // The catalog's value before the generic default: a reasoning model
           // that runs out mid-thought answers with nothing at all.
-          maxTokens: maxTokens ?? config.maxTokens ?? entry?.maxTokens ?? 512,
-          ...(config.temperature === undefined ? {} : { temperature: config.temperature }),
+          maxTokens: params.maxOutputTokens,
+          ...(params.temperature === null ? {} : { temperature: params.temperature }),
           ...(functions ? { functions } : {}),
           signal,
           onResponseChunk(chunk) {
@@ -402,6 +430,7 @@ export function createLocalProvider({ name, config }) {
     get state() { return state; },
     get lastError() { return lastError; },
     contextSize: config.contextSize ?? entry?.contextSize ?? 4_096,
+    describe,
     stream,
     test,
     load,

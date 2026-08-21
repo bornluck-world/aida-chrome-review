@@ -40,19 +40,43 @@ export function createAnthropicProvider({ name, config, apiKey }) {
       : { type: 'text', text: part.text }));
   }
 
+  /**
+   * The parameters a turn would be sent with, resolved without sending one.
+   *
+   * The house shape every adapter answers in, so Overview can render one block
+   * rather than a branch per provider — and resolved *here* so the pane shows
+   * what the request carries rather than a second guess at it
+   * ([D76](../../../SUMMARIZE.md#d76)). `stream` reads it below.
+   */
+  function describe({ maxTokens = null, effort = null } = {}) {
+    return {
+      model,
+      maxOutputTokens: maxTokens ?? config.maxTokens ?? DEFAULT_MAX_TOKENS,
+      stream: true,
+      effort: effort ?? config.effort ?? DEFAULT_EFFORT,
+      // Not a toggle on this family: thinking is always on and always adaptive.
+      // Named anyway, because "no thinking field" and "thinking that cannot be
+      // turned off" are different facts about a request.
+      thinking: 'adaptive · summarized',
+      temperature: null,
+      contextSize: null,
+    };
+  }
+
   async function* stream({ messages, system, tools, maxTokens, effort, signal }) {
+    const params = describe({ maxTokens, effort });
     let handle;
     try {
       handle = client.messages.stream(
         {
-          model,
-          max_tokens: maxTokens ?? config.maxTokens ?? DEFAULT_MAX_TOKENS,
+          model: params.model,
+          max_tokens: params.maxOutputTokens,
           // Adaptive thinking is the current mode; a fixed token budget is
           // rejected on this model family. `summarized` because the panel
           // renders reasoning — the default returns empty thinking blocks,
           // which looks like a long stall before any output appears.
           thinking: { type: 'adaptive', display: 'summarized' },
-          output_config: { effort: effort ?? config.effort ?? DEFAULT_EFFORT },
+          output_config: { effort: params.effort },
           ...(system ? { system } : {}),
           ...(tools?.length ? { tools } : {}),
           messages,
@@ -111,7 +135,7 @@ export function createAnthropicProvider({ name, config, apiKey }) {
     }
   }
 
-  return { name, type: 'anthropic', model, supportsTools: true, stream, test };
+  return { name, type: 'anthropic', model, supportsTools: true, describe, stream, test };
 }
 
 function normalize(err) {

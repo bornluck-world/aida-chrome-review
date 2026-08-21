@@ -341,6 +341,42 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
   }
 
   /**
+   * The parameters a turn would be sent with, resolved without sending one.
+   *
+   * Overview showed no parameter at all while calling itself "the body that
+   * goes out" — no `max_tokens`, no effort, no thinking toggle. It could not
+   * show them honestly either: every value was computed inside the request
+   * literal in `stream`, so a preview would have had to restate the
+   * expressions, and a display that restates is a display that drifts. That is
+   * exactly [D77](../../../SUMMARIZE.md#d77)'s stale-effort divergence, where
+   * the request was right and only the pane was wrong.
+   *
+   * So the resolution lives here and `stream` reads it, which is what makes
+   * this a view of the request rather than a second opinion about it
+   * ([D76](../../../SUMMARIZE.md#d76)).
+   *
+   * Pure: no fetch, no model load, nothing mutated. Preview calls it on every
+   * keystroke-debounced refresh.
+   */
+  function describe({ maxTokens = null, effort = null } = {}) {
+    const body = knobs(effort);
+    return {
+      model,
+      // A model's own cap when it publishes one, rather than a flat 4,096 that
+      // silently truncates a vendor offering sixteen times that.
+      maxOutputTokens: maxTokens ?? config.maxTokens ?? entry()?.maxOutputTokens ?? 4096,
+      stream: true,
+      // What is *actually* going on the wire: an effort the model does not
+      // offer is dropped by `knobs`, and reporting the stored one would say a
+      // request carries something it does not.
+      effort: body.reasoning?.effort ?? null,
+      thinking: body.chat_template_kwargs?.enable_thinking ?? null,
+      temperature: null,
+      contextSize: null,
+    };
+  }
+
+  /**
    * `executeTool` rather than yielding `tool_use` for the route to loop on.
    *
    * The route's own loop speaks Anthropic's replay shape — an assistant turn
@@ -380,6 +416,9 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     const shaped = messages.map((m) => ({ ...m, content: asContent(m.content, takesImages) }));
     const conversation = system ? [{ role: 'system', content: system }, ...shaped] : [...shaped];
 
+    // The same resolution the preview shows. One place decides `max_tokens`.
+    const params = describe({ maxTokens, effort });
+
     const guard = createLoopGuard();
     let contentLength = 0;
     let continued = 0;
@@ -387,11 +426,9 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       const collected = { text: '', calls: [], finishReason: null, usage: null };
       yield* round(
         {
-          model,
-          stream: true,
-          // A model's own cap when it publishes one, rather than a flat 4,096
-          // that silently truncates a vendor offering sixteen times that.
-          max_tokens: maxTokens ?? config.maxTokens ?? entry()?.maxOutputTokens ?? 4096,
+          model: params.model,
+          stream: params.stream,
+          max_tokens: params.maxOutputTokens,
           messages: conversation,
           ...knobs(effort),
           ...(useTools ? { tools: asFunctions(tools) } : {}),
@@ -536,6 +573,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     },
     setOptions,
     setModel,
+    describe,
     stream,
     test,
   };

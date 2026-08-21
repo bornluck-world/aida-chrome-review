@@ -168,6 +168,9 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D160](#d160) | A shell is a described thing, and bash is the second one | 2026-08-21 |
 | [D161](#d161) | A launcher that is not a PowerShell script | 2026-08-21 |
 | [D162](#d162) | Skills are gated, not rationed; and the CDP skill catches up | 2026-08-21 |
+| [D163](#d163) | A session keeps every line it ever held; compaction is a record, not a deletion | 2026-08-21 |
+| [D164](#d164) | A turn keeps its working, condensed as it happens, and sends it | 2026-08-21 |
+| [D165](#d165) | Overview shows the parameters, resolved by the code that sends them | 2026-08-21 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -6402,3 +6405,168 @@ And through the agent: `/chat/preview` on `lfm2.5-230m` returns
 `skills: ["machine-facts-unix"]` with `trimmedSkills: []` — absent because it
 was refused, not because it did not fit, which is the whole of this decision in
 one field.
+
+---
+
+## D163
+### A session keeps every line it ever held; compaction is a record, not a deletion
+
+Compaction did `messages.length = 0` and saved that. The summary was the whole
+of what survived, on screen and on disk — so a conversation compacted once could
+never be read back, branched from before the cut, or summarised again from the
+source. Nothing recorded *which* lines a summary stood for either: a paragraph
+with no provenance, appended to the paragraph before it.
+
+**Chosen:** the transcript is an **archive**, append-only, and what a turn sends
+is derived from it.
+
+| | |
+| --- | --- |
+| **Every line has an id** | `m-<uuid>`, minted by the panel — it is what creates messages, and the agent holds no conversation state. **Internal**: it exists so a compaction can name the lines it covers, and it is never drawn |
+| **Each compaction is a group** | `{ id, at, covers: [line ids], previous: <compact id or null>, summary, provider, model }`, appended to `session.compactions` and chained through `previous` |
+| **The live portion** | `liveView()` — the lines no compaction covers, under the newest summary. One derivation, used by the request, the compact button, Overview and the log alike |
+| **On screen** | the compacted result, then whatever has been said since. The lines behind it are one "Show earlier" away rather than gone |
+
+**The previous summary is an input, not something to append to.** The group
+records `previous` because compaction #2 is given #1's *result* along with the
+new lines: `/chat/compact` takes an optional `summary`, puts it at the head of
+the transcript under its own label, and is told to carry its facts forward
+rather than describe it. So the new summary supersedes the old one. The
+concatenating that was there before — "compacting twice must not throw away what
+the first pass kept" — existed only because the summariser could not see the
+first pass; stacking paragraphs was the workaround, and the workaround is what
+made each one a description of the one before.
+
+**`shortMemory` stays the working copy.** It is the same text as the newest
+group's summary and it is what rides in the system prompt, editable under
+Memory. The group keeps what the model actually wrote; an edit corrects what the
+*next* compaction inherits without rewriting the record. Two fields, and neither
+is a guess at the other.
+
+**Branch cuts by id.** An index was right while the array *was* the
+conversation. It is now a position in an archive trimmed from the front at 2,000
+messages, and a button holding a stale one cuts somewhere else in silence. A
+branch carries the compact groups whose lines it actually holds — a group half
+inside the cut would be a summary standing for messages that are also sitting
+there in full.
+
+**A group whose lines have been trimmed away is still valid.** `covers` is a
+record of what was summarised, not a set of live references, and the front-trim
+at `MAX_MESSAGES` does not try to keep the two in step. That is the case where
+the summary is the only thing left of those lines, which is the whole reason to
+have written the group down.
+
+Verified live against a running agent: a four-message session compacted to cover
+two of them still holds all four on disk, with the group naming `m-1, m-2` and
+`shortMemory` carrying the summary. The lifted `liveView` and
+`compactionBoundaries` are run in the suite rather than matched as source
+([D139](#d139)), because a derivation this central asserted by its spelling is
+one satisfied by the code written to satisfy it.
+
+---
+
+## D164
+### A turn keeps its working, condensed as it happens, and sends it
+
+Two failures with one cause. `forWire` mapped every message to
+`{ role, content }`, so the reasoning and the commands a turn recorded were
+stripped at the wire: a model that ran `node --version` in turn 3 had, in turn
+4, only whatever prose it happened to write about it — and ran it again. The
+same strip meant `/chat/compact` never saw a command either, so a summary could
+say the assistant checked something and not what came back. That is
+[D155](#d155)'s phrase about reopened turns — *the answers with the working
+removed* — happening to the wire and to compaction.
+
+**Chosen:** each piece is condensed **as it streams back**, and the condensed
+evidence goes out with the turn.
+
+| piece | condensed | when |
+| --- | --- | --- |
+| reasoning | head + tail, 4,000 characters | when the block ends — the model starts answering, or reaches for a shell |
+| the call | `command` and `purpose` **whole** | when it is made. It is short, and it *is* the record of what was done |
+| the output | head + tail, 4,000 characters, with the cut stated | when the process exits |
+
+Condensing at each return rather than at save time is what makes a turn cut by
+a dropped connection keep what it had; `storableRuns` still condenses on the way
+to disk, as the backstop for a call that never exited. A model call per piece
+was never a candidate — three or more round trips per round, mid-turn, is not a
+thing to add to a turn. It is mechanical.
+
+**Head and tail, not the tail alone.** The old rule kept the last 4,000
+characters, on the reasoning that the end says what happened. It does — and the
+head says what the command was *doing*, which on a build log is the only line
+naming the target. Weighted two to one towards the end, which is where the old
+rule was right. The note about what was cut counts **inside** the budget rather
+than being added on top of it; otherwise every result is longer than the limit
+by exactly the note, and condensing an already-condensed piece takes another
+bite. Caught by the test that condenses twice and compares.
+
+**The evidence rides in `content`.** Not a new field, not a new role. Every
+adapter takes a string unchanged ([D132](#d132)); a role would need three
+adapters to shape it three ways. The deciding reason is smaller and harder:
+`validateTranscript` counts `contentChars(m.content)`, so evidence inside the
+content is counted against the size limit automatically, where a sibling field
+would ride to the vendor uncounted — [D147](#d147)'s finding, that a budget must
+measure what is actually sent.
+
+**Reasoning is not on the ordinary wire.** It goes to **compaction only**. A
+turn's own reasoning is working the model already spent to produce its prose,
+and replaying it every turn pays twice for the least reusable part of a reply; a
+summariser deciding what a turn was *for* is the one reader worth the tokens.
+
+**What this costs, said plainly.** A tool result is now paid for on every turn
+until the next compaction, and the 90% line will be met sooner. That is the
+trade — it is what stops a model re-running commands. And it extends
+[D159](#d159)/[D162](#d162): a `cdp.mjs storage` export is session cookies, and
+where it used to land in one tool result it is now replayed to the vendor on
+every following turn, and kept on disk after a compaction rather than deleted by
+one. Nothing here redacts tool output. Left as D162 left it — the user's
+business, stated rather than discovered.
+
+---
+
+## D165
+### Overview shows the parameters, resolved by the code that sends them
+
+Overview called itself "the body that goes out" and showed no parameter of it:
+no `max_tokens`, no reasoning effort, no thinking toggle, no temperature.
+
+It could not have shown them honestly either. Every value was resolved inside
+the request literal in `stream` — `max_tokens` a four-term expression,
+`reasoning` and `chat_template_kwargs` behind a private `knobs()` — so a pane
+would have had to restate the expressions, and a restatement drifts. That is
+[D77](#d77)'s stale-effort divergence exactly, in the direction where the
+request is right and only the display is wrong.
+
+**Chosen:** each adapter exposes `describe()`, which resolves the parameters,
+and `stream()` **reads it**. One resolution, two readers
+([D76](#d76)). `/chat/preview` returns it as `parameters`; the panel draws it as
+a labelled block above the body.
+
+The house shape, as every adapter answers it: `model`, `maxOutputTokens`,
+`stream`, `effort`, `thinking`, `temperature`, `contextSize` — a field named
+even when it is null, because "no effort is sent" is an answer and a missing
+line reads as a parameter nobody thought about. The tool count comes from the
+route rather than the adapter: it is what *this* turn was narrowed to.
+
+Three specifics worth keeping:
+
+- **What is actually going on the wire.** An effort the model does not offer is
+  dropped by `knobs()`, so `describe()` reports `null` rather than the stored
+  setting — the pane says what the request carries, not what config holds.
+- **`describe()` must not load a model.** `local.js`'s `stream()` opens with
+  `ensureLoaded()`; a preview that did the same would put 700MB on the GPU
+  because somebody looked at a pane. It reads the same config and catalogue
+  values the load would and touches nothing — and the test asserts the function
+  body cannot start doing so.
+- **The block is above the body and outside its character count.** These are
+  fields on the request, not text inside it; counting them would overstate what
+  the conversation spends. A provider that does not answer gets "This provider
+  does not report what it sends", because an unreported parameter must not read
+  as an absent one ([D73](#d73)).
+
+Asserted against a **recorded request** — the adapter's own body captured off a
+faked `fetch` — rather than against a restatement of the expression, or the test
+would be the bug ([D139](#d139)). Verified live: `/chat/preview` on
+`lfm2.5-230m` returns `maxOutputTokens: 512`, `contextSize: 32768` — the window
+AIDA opens, not the 128,000 on the card ([D75](#d75)) — and `tools: 1`.

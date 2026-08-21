@@ -817,6 +817,44 @@ body.panel {
 .thinking summary::-webkit-details-marker { display: none; }
 .thinking[open] summary { margin-bottom: 6px; }
 
+/*
+ * A compaction, standing where the lines it replaced used to be.
+ *
+ * Deliberately close to `.thinking`: both are a fold over something that
+ * happened rather than something said, and giving them two different looks
+ * would suggest they are two different kinds of thing.
+ */
+.compacted {
+  border: 1px dashed var(--line);
+  border-radius: 4px;
+  padding: 6px 9px;
+  margin: 8px 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.compacted summary {
+  cursor: pointer;
+  list-style: none;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+.compacted summary::-webkit-details-marker { display: none; }
+.compacted[open] summary { margin-bottom: 6px; }
+
+.compacted-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.compacted-by {
+  margin-top: 6px;
+  font: 9.5px var(--mono);
+  letter-spacing: 0.02em;
+  opacity: 0.8;
+}
+
 .cursor::after {
   content: '▍';
   animation: blink 1.1s steps(2, start) infinite;
