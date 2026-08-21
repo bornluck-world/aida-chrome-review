@@ -194,22 +194,18 @@ function invalidPatch(body) {
         return 'compaction kind must be transcript or run';
       }
       /*
-       * `covers` belongs to a transcript group and only to one.
+       * What the record stands for, whichever kind it is: message ids for a
+       * transcript group, tool run ids for a run group.
        *
-       * A summary that replaced a run of conversation has to say which lines it
-       * stands for — there is nothing left of them to ask. A run record is the
-       * other way round: the runs are still there, each naming it in its own
-       * `compactId`, so a reverse array here would be a second encoding of the
-       * same link with nothing to keep the two in step.
+       * The runs also name the record back, in their own `compactId`, and that
+       * pointer is the one every reader follows. This is the audit half — it is
+       * what makes a record legible on its own, and a session file checkable
+       * from either end.
        */
-      if (group.kind === 'run') {
-        if (group.covers !== undefined) return 'a run compaction is named by its runs, not by covers';
-      } else {
-        if (!Array.isArray(group.covers)) return 'each compaction needs covers, an array of message ids';
-        if (group.covers.length > MAX_MESSAGES) return `compaction covers must be at most ${MAX_MESSAGES} ids`;
-        if (group.covers.some((id) => typeof id !== 'string' || !id || id.length > ID_LIMIT)) {
-          return 'compaction covers must be message ids';
-        }
+      if (!Array.isArray(group.covers)) return 'each compaction needs covers, an array of ids';
+      if (group.covers.length > MAX_MESSAGES) return `compaction covers must be at most ${MAX_MESSAGES} ids`;
+      if (group.covers.some((id) => typeof id !== 'string' || !id || id.length > ID_LIMIT)) {
+        return 'compaction covers must be message or tool run ids';
       }
       // Null is the first compaction of a conversation, and is not the same as
       // absent — a chain that cannot say where it starts cannot be walked.

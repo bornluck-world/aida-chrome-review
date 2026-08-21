@@ -1035,8 +1035,11 @@ test('collapsing runs is a compaction of runs', () => {
   // The link is written on the run, not as a reverse array on the record: it
   // travels with the thing it describes, so a branch cannot leave it dangling
   // and a trim cannot leave the record naming runs that are gone.
+  // The pointer is what every reader follows, and it travels with the run.
   assert.match(body, /for \(const run of wanted\) run\.compactId = record\.id;/);
-  assert.ok(!/covers:/.test(body), 'a run record is named by its runs, not by a covers array');
+  // The record still says what it stands for, so it is legible on its own and
+  // the file can be checked from either end.
+  assert.match(body, /covers: wanted\.map\(\(run\) => run\.id\)/);
   assert.match(body, /previous: null/);
   // The output is condensed on the way out: a live card holds everything the
   // job printed, which on a build is megabytes.

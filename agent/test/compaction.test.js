@@ -228,10 +228,9 @@ test('a compaction record is checked like anything else written to disk', async 
   // What a group stands for. Absent is `transcript`, which is what every group
   // written before run groups existed is.
   assert.equal((await patch([{ ...good, kind: 'transcript' }])).status, 200);
-  // A run record is named by the runs that point at it, so a reverse array
-  // here is a second encoding of one link with nothing keeping the two in step.
-  assert.equal((await patch([{ ...good, kind: 'run', covers: undefined }])).status, 200);
-  assert.equal((await patch([{ ...good, kind: 'run', covers: ['t-1'] }])).status, 400);
+  // A run record says which runs it stands for, and they name it back.
+  assert.equal((await patch([{ ...good, kind: 'run', covers: ['t-1'] }])).status, 200);
+  assert.equal((await patch([{ ...good, kind: 'run', covers: undefined }])).status, 400);
   assert.equal((await patch([{ ...good, kind: 'everything' }])).status, 400);
 
   // The ids a run carries: what names it, and what names the job behind it.

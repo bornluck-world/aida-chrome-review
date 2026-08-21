@@ -3624,6 +3624,11 @@ async function collapseRuns(runs, button, { onDone = null } = {}) {
     // as what this session remembers.
     kind: 'run',
     at: Date.now(),
+    // What this record stands for, said by the record itself. The runs name it
+    // back through their `compactId`, and that pointer is what everything
+    // *reads* — this is the audit half, so a record is legible on its own and
+    // a session file can be checked in both directions.
+    covers: wanted.map((run) => run.id),
     // A run group is not part of the summary chain: it supersedes nothing and
     // nothing supersedes it. Null rather than absent, for the reason the
     // transcript groups give — a chain that cannot say where it begins cannot

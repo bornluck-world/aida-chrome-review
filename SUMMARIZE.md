@@ -6683,10 +6683,10 @@ one that decided it:
   `run.compactId`; the scan-per-run it replaced was the shape that stops
   working at exactly the scale collapsing exists for.
 
-So `covers` belongs to a transcript group and is *refused* on a run record: a
-summary that replaced a run of conversation has to say which lines it stands
-for, because there is nothing left of them to ask, and a run record is the
-other way round.
+`covers` stays on the record as well, naming the runs it stands for. The two
+are written together and read apart: the pointer is what every reader follows,
+and the array is the audit half — it keeps a record legible on its own, and a
+session file checkable from either end.
 
 **The id is minted in `runFor`, not in `condenseRun`.** `recordTurn` rewrites
 the turn's message at every round boundary, so an id generated on the way to

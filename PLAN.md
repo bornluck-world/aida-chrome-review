@@ -1946,7 +1946,7 @@ at once — `messages.length = 0`, saved.
 | **Compact groups** | `session.compactions` — one record per compaction, naming the lines it covers and the compaction it was built on |
 | **Live view** | derived: the lines no group covers, under the newest summary. What is drawn, and what is sent |
 | **Evidence** | each turn's reasoning and commands, condensed as they stream back and folded into the assistant message's content on the wire ([D164](SUMMARIZE.md#d164)) |
-| **Runs** | each tool call carries an id, the agent's `jobId`, and — once collapsed — a `compactId` naming the `kind: "run"` record that describes it. So one turn's commands can be traded for a line about what they established while its prose stays live, and the link travels with the run rather than as a reverse array on the record ([D167](SUMMARIZE.md#d167)) |
+| **Runs** | each tool call carries an id, the agent's `jobId`, and — once collapsed — a `compactId` naming the `kind: "run"` record that describes it, which names them back in its `covers`. So one turn's commands can be traded for a line about what they established while its prose stays live ([D167](SUMMARIZE.md#d167)) |
 
 `/chat/compact` takes the previous summary along with the transcript, so a
 second compaction **supersedes** the first rather than being appended to it —
