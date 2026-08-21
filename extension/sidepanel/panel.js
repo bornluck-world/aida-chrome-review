@@ -205,7 +205,7 @@ function turn(role, text = '', modelName = '', index = null, at = null) {
     wrap.append(line);
     log.append(wrap);
     scroll();
-    renderPromptRail();
+    renderRails();
     return { wrap, bubble: line, model: line };
   }
 
@@ -278,9 +278,10 @@ function turn(role, text = '', modelName = '', index = null, at = null) {
   if (index !== null) markTurn(wrap, index);
   log.append(wrap);
   scroll();
-  // A prompt of yours is a new dot; anything else can still shift the ones
-  // already there, so the rail is redrawn either way.
-  renderPromptRail();
+  // A prompt of yours is a new dot on one rail and an answer is a new dot on
+  // the other; anything else can still shift the ones already there, so both
+  // are redrawn either way.
+  renderRails();
   return { wrap, bubble, model, when, rounds };
 }
 
@@ -847,7 +848,7 @@ function scroll() {
  * It watches for *input*, not for `scroll`: the panel's own scrolling raises
  * `scroll` too, so a clock kept that way would be reset by the very movement it
  * is meant to allow, and the catch-up would never once fire. The listeners sit
- * on the wrapper rather than the scroller so the rail counts as well — clicking
+ * on the wrapper rather than the scroller so the rails count as well — clicking
  * a dot is a deliberate move to somewhere that is not the bottom.
  */
 const READER_GRACE_MS = 10_000;
@@ -871,56 +872,118 @@ function catchUp() {
   log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' });
 }
 
-/* ---------- the prompt rail ---------- */
+/* ---------- the rails beside the transcript ---------- */
 
 /**
- * How much of a prompt the hover balloon shows.
+ * How much of a line the hover balloon shows.
  *
  * The balloon is a tooltip, not a reader: it floats over the transcript, so a
  * long one hides the very thing you are scrolling through to find. Enough to
- * recognise a question you wrote, and then an ellipsis — the whole text is two
- * pixels away in the transcript itself, which is where reading it belongs.
+ * recognise something you have read once, and then an ellipsis — the whole
+ * text is two pixels away in the transcript itself, which is where reading it
+ * belongs.
  */
 const PROMPT_TIP_MAX = 90;
 
 /**
- * Dot geometry, in the order the rail will try it.
+ * Dot geometry, in the order a rail will try it.
  *
  * `[size, gap]`, loosest first. A rail that scrolled would clip the balloons it
  * exists to show — see `.prompt-rail` — so a long conversation is absorbed by
  * tightening rather than by adding a scrollbar.
  */
 const RAIL_STEPS = [[6, 6], [6, 3], [4, 3], [4, 2]];
-/** The rail's own vertical padding, which the fitting has to account for. */
+/** A rail's own vertical padding, which the fitting has to account for. */
 const RAIL_PAD = 2;
 
-/** One line, capped. Newlines become spaces: a balloon is a single run of text. */
-function promptTip(text) {
-  const flat = text.replace(/\s+/g, ' ').trim();
-  if (!flat) return '(empty prompt)';
-  return flat.length > PROMPT_TIP_MAX ? `${flat.slice(0, PROMPT_TIP_MAX - 1)}…` : flat;
-}
-
 /**
- * Redraw the dots beside the transcript — one per prompt of yours.
+ * The two rails, one down each edge of the transcript.
  *
- * Read from the DOM rather than from `messages`, because the two disagree on
+ * Yours on the right, in the order you asked; AIDA's on the left, in the order
+ * it answered. One set of machinery draws both, because the fitting, the
+ * three-state colouring and the pinned selection are all subtle enough that a
+ * second copy would drift from this one within a month. What differs is four
+ * fields, and every one of them is a difference you can see on screen.
+ *
+ * `goTo` is the field that is not cosmetic. A question is short, so the thing
+ * to scroll to is the question. An answer is a header, then the reasoning,
+ * then however many commands it took, and only *then* what it found — so
+ * landing on the top of an assistant turn is landing on the work rather than
+ * on the result. AIDA's dots go to the answer.
+ *
+ * `stops` reads the DOM rather than `messages`, because the two disagree on
  * purpose: `messages` is what gets sent, and the log also holds notes, tool
- * cards and errors. The rail marks positions *on screen*, so the elements on
+ * cards and errors. A rail marks positions *on screen*, so the elements on
  * screen are the honest source. It also means a compaction that rewrites the
  * log leaves nothing to keep in sync.
  */
-function renderPromptRail() {
-  const rail = el('promptRail');
+const RAILS = [
+  {
+    id: 'promptRail',
+    stops: () => [...log.querySelectorAll('.turn.user')],
+    goTo: (node) => node,
+    // Drawn away from the edge the rail sits on, or a balloon opens off the
+    // side of a 345px panel.
+    balloon: 'left',
+    blank: '(empty prompt)',
+  },
+  {
+    id: 'aidaRail',
+    /*
+     * An answer, not a turn that has begun.
+     *
+     * Live, a turn's first bubble exists before the model has said anything
+     * into it — and while the model runs commands it may never say anything
+     * into it at all. A dot for that is a dot that goes to a blank line, so a
+     * bubble with no words in it is not a stop yet. It becomes one when there
+     * are words, at the next redraw.
+     */
+    stops: () => [...log.querySelectorAll('.turn.assistant')]
+      .filter((node) => bubbleText(node.querySelector('.bubble')).trim()),
+    goTo: (node) => node.querySelector('.bubble') ?? node,
+    balloon: 'right',
+    blank: '(no reply yet)',
+  },
+];
+
+/** One line, capped. Newlines become spaces: a balloon is a single run of text. */
+function promptTip(text, blank = '(empty prompt)') {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (!flat) return blank;
+  return flat.length > PROMPT_TIP_MAX ? `${flat.slice(0, PROMPT_TIP_MAX - 1)}…` : flat;
+}
+
+/** Both rails, from scratch. Called wherever the shape of the log can change. */
+function renderRails() {
+  for (const spec of RAILS) renderRail(spec);
+}
+
+/** Both rails, recoloured. Called wherever the *view* of the log can change. */
+function paintRails() {
+  for (const spec of RAILS) paintRail(spec);
+}
+
+/**
+ * Redraw one rail's dots.
+ *
+ * The stops are kept on the spec rather than re-derived when painting. What
+ * counts as a stop can change between the two — an assistant turn with nothing
+ * in its bubble yet is not an answer, and it becomes one mid-stream — and a
+ * paint that re-queried would colour dot *i* by whatever is now stop *i*,
+ * shifting every mark in the rail by one.
+ */
+function renderRail(spec) {
+  const rail = el(spec.id);
   if (!rail) return;
-  const asks = [...log.querySelectorAll('.turn.user')];
+  const stops = spec.stops();
+  spec.shown = stops;
   rail.replaceChildren();
   // One dot is not a rail — it points at the only thing there is.
-  rail.hidden = asks.length < 2;
+  rail.hidden = stops.length < 2;
   if (rail.hidden) return;
 
-  layoutRail(rail, asks.length);
-  asks.forEach((node) => {
+  layoutRail(rail, stops.length);
+  stops.forEach((node) => {
     const dot = document.createElement('button');
     dot.type = 'button';
     dot.className = 'prompt-dot';
@@ -928,42 +991,55 @@ function renderPromptRail() {
     // name are the same string — a dot whose only label was "prompt 3" would be
     // useless to a screen reader for exactly the reason it is useless to
     // everyone else.
-    dot.setAttribute('aria-label', promptTip(bubbleText(node.querySelector('.bubble'))));
-    dot.setAttribute('data-balloon-pos', 'left');
+    dot.setAttribute('aria-label', promptTip(bubbleText(node.querySelector('.bubble')), spec.blank));
+    dot.setAttribute('data-balloon-pos', spec.balloon);
     dot.setAttribute('data-balloon-length', 'large');
     dot.addEventListener('click', () => {
-      selectedPrompt = node;
-      // Held until the scroll settles. The prompt is not on screen yet at the
+      spec.selected = node;
+      // Held until the scroll settles. The target is not on screen yet at the
       // moment of the click, and the rule below drops a selection that is out
       // of sight — so without this the mark would be cleared on the first
       // repaint of the journey to it.
-      pinSelection();
-      node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      pinSelection(spec);
+      goToStop(spec.goTo(node));
       // The balloon is drawn on `:hover` *and* `:focus`, and clicking a button
       // focuses it — so it stayed up after the pointer had gone. Reading a
-      // tooltip for a prompt you have already jumped to is noise over the very
+      // tooltip for something you have already jumped to is noise over the very
       // text it describes.
       dot.blur();
-      paintPromptRail();
+      paintRail(spec);
     });
     rail.append(dot);
   });
-  paintPromptRail();
+  paintRail(spec);
   // And again after the next layout. This runs during rendering, and a panel
   // that has only just been shown can still report a zero-height scroller —
   // measured: every dot came out dark because nothing can overlap a box with
   // no height. Treating a zero measurement as "not yet" rather than as a value
   // is the same lesson the composer's auto-grow learned.
-  requestAnimationFrame(() => paintPromptRail());
+  requestAnimationFrame(() => paintRail(spec));
 }
 
 /**
- * Fit the dots into the rail's height, tightening until they go in.
+ * Put a stop on screen: centred, unless it is taller than the screen.
+ *
+ * Centring something longer than the scroller lands you in the middle of it,
+ * with its opening already scrolled past. For a question that essentially
+ * never happens; for an answer that ran to a page it is the ordinary case, and
+ * the top of the answer is what "go to the answer" means.
+ */
+function goToStop(node) {
+  const tall = node.getBoundingClientRect().height > log.clientHeight;
+  node.scrollIntoView({ block: tall ? 'start' : 'center', behavior: 'smooth' });
+}
+
+/**
+ * Fit the dots into a rail's height, tightening until they go in.
  *
  * When even the tightest arrangement overflows — a hundred-prompt conversation
  * in a 345px panel — the rail scrolls. That used to cost the balloons, because
  * a scrolling rail clipped its own tooltips; it does not any more, since
- * nothing in this column is positioned and the balloon's containing block is
+ * nothing in these columns is positioned and the balloon's containing block is
  * the viewport.
  */
 function layoutRail(rail, count) {
@@ -992,85 +1068,89 @@ function layoutRail(rail, count) {
 }
 
 /**
- * Which prompt the filled dot marks: the one you last clicked, for as long as
- * it stays on screen.
+ * Which stop the filled dot marks: the one you last clicked, for as long as it
+ * stays on screen.
  *
- * Held as the element rather than an index, because indices move — a turn
- * arrives, a compaction redraws the log — and a stale index would quietly point
- * the marker at somebody else's question.
+ * Held on the spec as the element rather than an index, because indices move —
+ * a turn arrives, a compaction redraws the log — and a stale index would
+ * quietly point the marker at somebody else's line. Per rail, because the two
+ * answer different questions and a click in one says nothing about the other.
+ *
+ * The pin beside it is the same story. A selection made by clicking has to
+ * survive the scroll that follows it: the mark is dropped as soon as its stop
+ * is out of sight, and at the moment you click a dot for something off screen
+ * it *is* out of sight, so the frames between the click and the arrival would
+ * clear it before it was ever drawn.
  */
-let selectedPrompt = null;
+for (const spec of RAILS) {
+  spec.selected = null;
+  spec.shown = [];
+  spec.pinned = false;
+  spec.timer = null;
+}
 
-/**
- * A selection made by clicking has to survive the scroll that follows it.
- *
- * The mark is dropped as soon as its prompt is out of sight — and at the moment
- * you click a dot for something off screen, it *is* out of sight. The frames
- * between the click and the arrival would clear it before it was ever drawn, so
- * the selection is pinned from the click until the scroll settles.
- *
- * `scrollend` is the precise signal, and the timer is the case it does not
- * cover: an element already in view scrolls nowhere, so no `scrollend` ever
- * arrives and the pin would never lift.
+/*
+ * `scrollend` is the precise signal for lifting a pin, and the timer is the
+ * case it does not cover: an element already in view scrolls nowhere, so no
+ * `scrollend` ever arrives and the pin would never lift.
  */
-let selectionPinned = false;
-let pinTimer = null;
-
-function pinSelection() {
-  selectionPinned = true;
-  clearTimeout(pinTimer);
-  pinTimer = setTimeout(() => { selectionPinned = false; }, 1_200);
+function pinSelection(spec) {
+  spec.pinned = true;
+  clearTimeout(spec.timer);
+  spec.timer = setTimeout(() => { spec.pinned = false; }, 1_200);
 }
 
 log.addEventListener('scrollend', () => {
-  selectionPinned = false;
-  clearTimeout(pinTimer);
-  paintPromptRail();
+  for (const spec of RAILS) {
+    spec.pinned = false;
+    clearTimeout(spec.timer);
+  }
+  paintRails();
 });
 
 /**
- * Colour the dots: dark off screen, light on screen, filled for the selected
- * one.
+ * Colour one rail's dots: dark off screen, light on screen, filled for the
+ * selected one.
  *
  * Visibility is *overlap with the scroller's box*, not "starts inside it" — a
- * long prompt whose top has scrolled past the top edge is still the thing you
+ * long message whose top has scrolled past the top edge is still the thing you
  * are looking at, and a dot that went dark while its own text filled the screen
  * would be reporting the opposite of what you can see.
  *
  * **The mark lasts only while you can see what it marks.** Scroll the selected
- * prompt off screen and there is no filled dot at all, which is the honest
+ * stop off screen and there is no filled dot at all, which is the honest
  * answer: nothing on screen is the thing you picked. It is a marker for where
  * you are, not a bookmark, and a bookmark left glowing three screens away would
  * claim to be one.
  */
-function paintPromptRail() {
-  const rail = el('promptRail');
+function paintRail(spec) {
+  const rail = el(spec.id);
   if (!rail || rail.hidden) return;
-  const asks = [...log.querySelectorAll('.turn.user')];
+  const stops = spec.shown;
   const view = log.getBoundingClientRect();
   const dots = [...rail.children];
 
-  const seen = asks.map((node) => {
+  const seen = stops.map((node) => {
     const box = node.getBoundingClientRect();
     return box.bottom > view.top && box.top < view.bottom;
   });
 
-  const at = asks.indexOf(selectedPrompt);
+  const at = stops.indexOf(spec.selected);
   // Gone from the transcript, or scrolled out of it. Pinned selections are
-  // exempt: they are mid-journey to the very prompt they name.
-  if (at === -1 || (!seen[at] && !selectionPinned)) selectedPrompt = null;
+  // exempt: they are mid-journey to the very stop they name.
+  if (at === -1 || (!seen[at] && !spec.pinned)) spec.selected = null;
 
-  asks.forEach((node, i) => {
+  stops.forEach((node, i) => {
     const dot = dots[i];
     if (!dot) return;
     dot.classList.toggle('is-visible', seen[i]);
-    dot.classList.toggle('is-selected', node === selectedPrompt);
+    dot.classList.toggle('is-selected', node === spec.selected);
   });
 }
 
 // Cheap enough for raw scroll events: a handful of `getBoundingClientRect`
 // reads and two class toggles each.
-log.addEventListener('scroll', () => paintPromptRail(), { passive: true });
+log.addEventListener('scroll', () => paintRails(), { passive: true });
 
 /* ---------- errors you can get rid of ---------- */
 
@@ -1402,6 +1482,10 @@ function ask(text) {
     if (think) think.summary.textContent = 'Thinking';
     setBusy(false);
     port = null;
+    // The last answer only becomes a stop on AIDA's rail once there are words
+    // in it, and the bubble it was written into was created empty — every
+    // other redraw in this turn happened before the reply existed.
+    renderRails();
   };
 
   /** After a tool runs the model keeps talking, so start a fresh bubble. */
@@ -4006,7 +4090,7 @@ function loadEarlier() {
     renderedFrom = from;
     log.scrollTop += log.scrollHeight - was;
     renderEarlierControl();
-    renderPromptRail();
+    renderRails();
   } finally {
     loadingEarlier = false;
   }
@@ -4032,7 +4116,7 @@ function renderTranscript() {
   if (messages.length === 0) {
     // An emptied log has no prompts, and `turn()` — which is what normally
     // redraws the rail — is never called on this path.
-    renderPromptRail();
+    renderRails();
     return;
   }
   /*
@@ -4061,7 +4145,7 @@ function renderTranscript() {
   // at all.
   const grew = messages.length > 0;
   if (grew) log.scrollTop = log.scrollHeight;
-  renderPromptRail();
+  renderRails();
 }
 
 async function newSession() {

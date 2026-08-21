@@ -728,13 +728,20 @@
         <!--
           The transcript, and a rail of what you asked.
 
-          One dot per prompt of yours, in order, down the right edge — where the
-          scrollbar was. A scrollbar answers "how far through am I", which is
-          the less useful question in a conversation: the thing you scroll back
-          for is a question you asked, and the dots are those questions. Hover
-          one to read it, click it to go there.
+          A rail down each edge: your questions on the right, AIDA's answers on
+          the left. A scrollbar answers "how far through am I", which is the
+          less useful question in a conversation — the thing you scroll back for
+          is something that was said, and the dots are those things. Hover one
+          to read it, click it to go there.
+
+          The two rails go to different places on purpose. A question is short,
+          so its dot goes to the question. An answer is a header, then the
+          reasoning, then however many commands it took, and only then what it
+          found — so AIDA's dots go to the answer itself rather than to the top
+          of the work that produced it.
         -->
         <div class="log-wrap">
+          <nav class="prompt-rail" id="aidaRail" aria-label="AIDA's answers in this conversation" hidden></nav>
           <main id="log" class="log" aria-live="polite">
             <div class="placeholder" id="empty">
               <strong>Ready for a task.</strong>

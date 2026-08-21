@@ -115,10 +115,11 @@ body.panel {
 /*
   A real scrollbar, with a track and a thumb you can put a pointer on.
 
-  It was hidden for a while on the argument that the rail beside it says the
-  same thing better. The rail says *where the questions are*; it does not give
-  you anything to drag, and a transcript with no draggable bar is a transcript
-  you can only move by wheel. They answer different needs and both stay.
+  It was hidden for a while on the argument that the rails beside it say the
+  same thing better. They say *where the questions and answers are*; they do
+  not give you anything to drag, and a transcript with no draggable bar is a
+  transcript you can only move by wheel. They answer different needs and all
+  three stay.
 
   Slim and quiet — the transcript is 345px wide and the bar must not read as a
   second column. `background-clip: padding-box` behind a transparent border is
@@ -415,17 +416,17 @@ body.panel {
 .chat-conversation[hidden] { display: none; }
 
 /*
-  The scroller and the rail, side by side.
+  The scroller with a rail down each side.
 
-  A flex row rather than the rail floating over the transcript, and that is not
+  A flex row rather than the rails floating over the transcript, and that is not
   cosmetic: **nothing here is positioned**, so the balloon each dot draws as
   `::after` takes the viewport as its containing block and no ancestor's
   `overflow` can clip it. Absolutely positioning the rail made it the containing
   block instead, which is what forced a whole apparatus of reserved padding and
   a native-tooltip fallback. Laying it out honestly deleted the problem.
 
-  It also leaves room for a real scrollbar, which now sits between the
-  transcript and the dots.
+  It also leaves room for a real scrollbar, which sits between the transcript
+  and the dots on the right.
 */
 .log-wrap {
   display: flex;
@@ -434,18 +435,24 @@ body.panel {
 }
 
 /*
-  One dot per prompt of yours, down the right edge, in the order you asked
-  them.
+  One dot per thing that was said, down the edges: your prompts on the right in
+  the order you asked them, AIDA's answers on the left in the order they
+  arrived.
 
   This sits *beside* the scrollbar rather than replacing it. A scrollbar answers
-  "how far down am I"; the dots answer "where is the thing I asked", which is
-  the question you actually scroll a conversation to settle. Hover one to read
-  it, click one to go there.
+  "how far down am I"; the dots answer "where is the thing I asked" and "where
+  is what came back", which are the questions you actually scroll a
+  conversation to settle. Hover one to read it, click one to go there.
 
   Centred vertically rather than spread across the height: the dots are a list
   in conversation order, not a map of where the text physically sits, and
   stretching them to scale would make a one-line question and a pasted essay
   claim the same distance while pretending otherwise.
+
+  Two rails and one rule: they are the same control pointed at different halves
+  of the transcript, and giving AIDA's a look of its own would say there was
+  something else to learn about it. The side is the difference, and the side is
+  already the answer to "whose is this".
 */
 .prompt-rail {
   flex: 0 0 16px;

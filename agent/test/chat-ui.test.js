@@ -33,24 +33,63 @@ test('the conversation is a box, and the panels beside it are not', () => {
   assert.match(rule, /overflow: hidden/);
 });
 
-test('the transcript has a rail of prompts beside a real scrollbar', () => {
+test('the transcript has a rail down each side, beside a real scrollbar', () => {
+  // Yours on the right, AIDA's on the left.
   assert.match(panelHtml, /id="promptRail"/);
-  // The bar is drawn, with a track and a thumb, because the rail gives you
+  assert.match(panelHtml, /id="aidaRail"/);
+  // The bar is drawn, with a track and a thumb, because a rail gives you
   // nothing to drag and a transcript you can only move by wheel is worse.
   assert.match(panelCss, /\.log::-webkit-scrollbar \{ width: \d+px; \}/);
   assert.match(panelCss, /\.log::-webkit-scrollbar-track \{/);
   assert.match(panelCss, /\.log::-webkit-scrollbar-thumb \{/);
   assert.ok(!/\.log \{ scrollbar-width: none; \}/.test(panelCss), 'the bar is not hidden any more');
 
-  // A dot per prompt, read from the DOM — `messages` also holds turns that
-  // never became a `.turn.user` element, and the rail marks screen positions.
+  // Read from the DOM — `messages` also holds turns that never became a
+  // `.turn` element, and a rail marks screen positions.
   assert.match(panelJs, /log\.querySelectorAll\('\.turn\.user'\)/);
+  assert.match(panelJs, /log\.querySelectorAll\('\.turn\.assistant'\)/);
   // balloon.css draws from `aria-label`, so the tooltip is also the
   // accessible name — the dot must not be labelled "prompt 3".
   assert.match(panelJs, /dot\.setAttribute\('aria-label', promptTip\(/);
-  assert.match(panelJs, /data-balloon-pos/);
+  // Away from the edge each rail sits on, or the balloon opens off the side of
+  // a 345px panel.
+  assert.match(panelJs, /balloon: 'left'/);
+  assert.match(panelJs, /balloon: 'right'/);
+  assert.match(panelJs, /data-balloon-pos', spec\.balloon/);
   // Clicking one goes there.
   assert.match(panelJs, /scrollIntoView/);
+});
+
+test("AIDA's dots go to the answer, not to the top of the work", () => {
+  // A question is short, so its dot goes to the question. An answer is a
+  // header, then the reasoning, then however many commands it took, and only
+  // then what it found — landing on the top of that is landing on the work.
+  const rails = panelJs.slice(panelJs.indexOf('const RAILS = ['));
+  const body = rails.slice(0, rails.indexOf('\n];\n'));
+  assert.match(body, /goTo: \(node\) => node,/);
+  assert.match(body, /goTo: \(node\) => node\.querySelector\('\.bubble'\) \?\? node,/);
+  // And a bubble with no words in it is not a stop: live, a turn's first
+  // bubble exists before the model has said anything into it, and while the
+  // model runs commands it may never say anything into it at all.
+  assert.match(body, /\.filter\(\(node\) => bubbleText\(node\.querySelector\('\.bubble'\)\)\.trim\(\)\)/);
+  // So the rail is drawn once more when the reply is finally written.
+  const finish = panelJs.slice(panelJs.indexOf('const finish = () => {'));
+  assert.match(finish.slice(0, finish.indexOf('\n  };')), /renderRails\(\);/);
+
+  // Centred is right for a question and wrong for a page-long answer, which
+  // would open with its first line already scrolled past.
+  assert.match(panelJs, /const tall = node\.getBoundingClientRect\(\)\.height > log\.clientHeight;/);
+  assert.match(panelJs, /block: tall \? 'start' : 'center'/);
+});
+
+test('one rail, drawn twice — there is no second copy of the machinery', () => {
+  // The fitting, the three-state colouring and the pinned selection are subtle
+  // enough that a second copy would drift from this one within a month.
+  assert.match(panelJs, /function renderRail\(spec\)/);
+  assert.match(panelJs, /function paintRail\(spec\)/);
+  assert.match(panelJs, /for \(const spec of RAILS\) renderRail\(spec\);/);
+  assert.match(panelJs, /for \(const spec of RAILS\) paintRail\(spec\);/);
+  assert.equal(panelJs.match(/function layoutRail\(/g).length, 1);
 });
 
 test('nothing in the rail column is positioned, so no balloon can be clipped', () => {
@@ -84,11 +123,17 @@ test('the dots say what is on screen, what is not, and which was last', () => {
   assert.match(panelJs, /box\.bottom > view\.top && box\.top < view\.bottom/);
   // The white dot is the one you clicked, held as the element rather than an
   // index — indices move when a turn lands or a compaction empties the log.
-  assert.match(panelJs, /let selectedPrompt = null;/);
-  assert.match(panelJs, /'is-selected', node === selectedPrompt/);
+  // Per rail: the two answer different questions, and a click in one says
+  // nothing about the other.
+  assert.match(panelJs, /spec\.selected = null;/);
+  assert.match(panelJs, /'is-selected', node === spec\.selected/);
   // The mark lasts only while you can see what it marks: scroll it away and
   // there is no filled dot at all, which is the honest answer.
-  assert.match(panelJs, /if \(at === -1 \|\| \(!seen\[at\] && !selectionPinned\)\) selectedPrompt = null;/);
+  assert.match(panelJs, /if \(at === -1 \|\| \(!seen\[at\] && !spec\.pinned\)\) spec\.selected = null;/);
+  // The stops are the ones the dots were built from, not a fresh query: what
+  // counts as a stop changes mid-stream, and re-deriving the list would colour
+  // dot *i* by whatever is now stop *i* and shift every mark by one.
+  assert.match(panelJs, /const stops = spec\.shown;/);
   // Except mid-journey to the prompt just clicked, which is off screen at the
   // moment of the click.
   assert.match(panelJs, /log\.addEventListener\('scrollend'/);
@@ -862,7 +907,7 @@ test('a long transcript is drawn from its end, and says there is more above', ()
   const fn = earlier.slice(0, earlier.indexOf('\n}\n'));
   assert.match(fn, /log\.scrollTop \+= log\.scrollHeight - was/);
   assert.match(fn, /loadingEarlier/, 'and the prepend cannot re-enter it');
-  assert.match(panelJs, /renderPromptRail\(\);/);
+  assert.match(panelJs, /renderRails\(\);/);
 });
 
 test('a turn is written down at every round, not only when it finishes', () => {

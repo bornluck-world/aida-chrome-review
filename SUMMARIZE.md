@@ -173,6 +173,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D165](#d165) | Overview shows the parameters, resolved by the code that sends them | 2026-08-21 |
 | [D166](#d166) | The transcript reads the markdown it is written in | 2026-08-21 |
 | [D167](#d167) | A tool run is a thing you can name, collapse, and reconnect to | 2026-08-22 |
+| [D168](#d168) | A second rail, down the other edge, going to the answer | 2026-08-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -6793,3 +6794,67 @@ group and one `[ran, compacted, 3 commands]` block, with Overview's count
 dropping accordingly; a 40-run turn drawing 12 cards and offering the other 28;
 and a 70-second command surviving a panel reload — reattached, filling with the
 output produced while the panel was gone, finishing, and written to disk.
+
+
+## D168
+### A second rail, down the other edge, going to the answer
+
+The rail of your own prompts ([D107](#d107), [D113](#d113)) answers *where is
+the thing I asked*. It has never answered the other half of the same question:
+*where is what came back*. Scrolling for an answer means scrolling to the
+question above it and then reading forward past the reasoning and the commands
+— which, since a turn can now carry hundreds of runs ([D167](#d167)), is a
+long way forward.
+
+**Chosen:** a second rail down the left edge, one dot per answer, drawn by the
+same code as the first — and its dots go to **the answer**, not to the top of
+the turn that produced it.
+
+That last part is the decision. A question is one short block, so its dot goes
+to the question and centring it is right. An answer is a header, then the
+reasoning, then however many commands it took, and only *then* what it found.
+Landing on the top of that is landing on the work. Measured on a real
+conversation: the dot for a seven-command turn puts the answer at the top of
+the scroller with the turn's own top 4,487px above it — the whole of the
+evidence is behind you, one scroll up if you want it, which is the same trade
+a collapsed run makes.
+
+And it is centred only when it fits. A page-long answer centred opens with its
+first line already scrolled past, so anything taller than the scroller is
+scrolled to its start instead. For a prompt that case essentially never
+happens; for an answer it is ordinary.
+
+**One machinery, drawn twice.** The fitting, the three-state colouring and the
+pinned selection are subtle enough — two of them are trap-table rows in their
+own right — that a second copy would drift from this one inside a month. So
+`RAILS` is two descriptors over one `renderRail`/`paintRail`, and what differs
+is four fields: which elements are stops, where a dot goes, which side the
+balloon opens on, and what an empty one is called. The selection and its pin
+moved onto the descriptor, because the two rails answer different questions and
+a click in one says nothing about the other.
+
+**A bubble with no words in it is not a stop.** Live, an assistant turn's first
+bubble exists before the model has said anything into it, and when the model
+goes straight to a command it may never say anything into it at all — measured
+on a two-turn conversation, both turns had one. A dot for that is a dot that
+goes to a blank line. So the AIDA rail's stops are assistant turns whose bubble
+has text, which means the last answer only becomes a stop once it is written:
+`finish()` draws the rails one more time, because every other redraw in a turn
+happens before the reply exists.
+
+**The stops are kept, not re-derived.** `paintRail` used to re-query the DOM,
+which was safe while the set could only change at a redraw. It cannot be any
+more: what counts as a stop changes *mid-stream*, as an empty bubble fills, and
+a paint that re-queried would colour dot *i* by whatever is now stop *i* and
+shift every mark in the rail by one. The list the dots were built from is held
+on the descriptor and painted from there.
+
+Verified live at 345px, the width it ships at. A 64-message conversation draws
+31 dots on the left against 32 assistant turns — the one skipped is the blank
+one — with no horizontal overflow and the left rail's balloon opening
+rightwards over the transcript, unclipped, for the reason nothing in this
+column is positioned ([D113](#d113)). Two real turns sent through the panel:
+`node --version` → "Node.js version: v24.19.0." and an OS question →
+"This machine is running Microsoft Windows 11 Pro.", both arriving as dots
+labelled with the answer, and clicking one putting that answer on screen with
+the dot filled while the other rail's mark stayed clear.
