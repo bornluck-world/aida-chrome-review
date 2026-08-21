@@ -1103,3 +1103,27 @@ test('a command that outlived the panel is caught up with, not abandoned', () =>
   const lost = panelJs.slice(panelJs.indexOf('function markRunLost('));
   assert.match(lost.slice(0, 400), /the agent no longer has this job/);
 });
+
+test('a collapsed run fits the conversation, whatever the model quoted', () => {
+  // A description is a model quoting what a command established, so it is full
+  // of the things that do not wrap. A Windows path is the worst of them — no
+  // spaces, no hyphens, and a backslash is not a break opportunity — and one of
+  // them held the summary line rigid at 458px inside a 315px column, painting
+  // over the edge of the conversation. Measured at 345px, not guessed.
+  const rule = panelCss.match(/\.tool-collapsed > summary \{[^}]*\}/s)?.[0] ?? '';
+  assert.match(rule, /overflow-wrap: anywhere/);
+  // A batch is one note per fact; collapsing those newlines ran them into a
+  // single paragraph, wider and harder to read than the lines they were.
+  assert.match(rule, /white-space: pre-wrap/);
+
+  // And the card takes the column's width rather than its text's. `.turn` is a
+  // flex column with `align-items: flex-start`, which is right for a bubble and
+  // wrong for a card — without this the card grows and `overflow-x: hidden`
+  // turns that into silent clipping rather than a scrollbar.
+  const stretch = panelCss.match(/\.turn > \.tool,[^{]*\{[^}]*\}/s)?.[0] ?? '';
+  assert.match(stretch, /align-self: stretch/);
+  assert.match(stretch, /max-width: 100%/);
+
+  // A middot joins two things on one line; it does not introduce a list.
+  assert.match(panelJs, /said\.includes\('\\n'\) \? '\\n' : ' · '/);
+});

@@ -1166,6 +1166,21 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   color: var(--muted);
   font-size: 12px;
   line-height: 1.45;
+  /*
+    A description is a model quoting what a command established, so it is full
+    of the things that do not wrap: paths, versions, ids. A Windows path is the
+    worst of them — no spaces, no hyphens, and a backslash is not a break
+    opportunity — so one of them held this line rigid at 458px inside a 315px
+    column and painted straight over the edge of the conversation.
+  */
+  overflow-wrap: anywhere;
+  /*
+    A few notes are a few lines. A batch describes several commands at once and
+    comes back as one note per fact; collapsing those newlines ran them into a
+    single paragraph, which is both harder to read and wider than it needs to
+    be.
+  */
+  white-space: pre-wrap;
 }
 .tool-collapsed > summary::-webkit-details-marker { display: none; }
 .tool-collapsed > summary::before {
@@ -1177,6 +1192,29 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 .tool-collapsed[open] > summary { margin-bottom: 8px; }
 /* The card inside carries the border already; a second one is a box in a box. */
 .tool-collapsed .tool { border: 0; padding: 0; }
+
+/*
+  A tool card fills the turn's column; it does not size itself to its text.
+
+  `.turn` is a flex column with `align-items: flex-start`, which is right for a
+  bubble — it hugs what it says — and wrong for a card, whose width is the
+  column's and whose text has to wrap inside it. Without this a single
+  unbreakable token grew the card past the edge, and `overflow-x: hidden` on the
+  panel turned that into silent clipping rather than a scrollbar. Measured at
+  345px, not guessed.
+*/
+.turn > .tool,
+.turn > .tool-collapsed,
+.turn > .tool-actions,
+.turn > .show-runs {
+  align-self: stretch;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* The same reason, for the two lines a card writes in its own voice. */
+.tool-head,
+.tool-why { overflow-wrap: anywhere; }
 
 /* Quiet until the run is worth shrinking, like the turn controls are. */
 .tool-collapse { justify-content: flex-end; }

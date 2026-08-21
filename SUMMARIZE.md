@@ -6746,6 +6746,15 @@ interpolated `${m.content}`**, so a turn carrying an image compacted as
 `User: [object Object]` and its words were lost from the summary; `flatten` was
 imported into that file and unused.
 
+The collapsed card is sized by the column, not by what the model quoted. A
+description is full of the things that do not wrap — paths, versions, ids — and
+a Windows path is the worst of them: no spaces, no hyphens, and a backslash is
+not a break opportunity, so one held the summary rigid at 458px inside a 315px
+column while `overflow-x: hidden` quietly clipped the result. `align-self:
+stretch` on the card and `overflow-wrap: anywhere` on the text, measured at
+345px. A batch's notes keep their line breaks, because one note per fact is
+narrower and more readable than the paragraph they collapse into.
+
 Verified live, end to end: an 800-run turn saving (`200`, all 800 stored, where
 it was a `400` before); a three-command turn collapsing in one gesture into one
 group and one `[ran, compacted, 3 commands]` block, with Overview's count

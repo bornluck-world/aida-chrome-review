@@ -3527,7 +3527,12 @@ function collapsedToolCard(runs, said) {
   // What it stands for, when it stands for more than one thing. Eight hundred
   // commands behind one line is the case this exists for, and a fold that did
   // not say how much was behind it would read as a single collapsed command.
-  head.textContent = list.length > 1 ? `${list.length} commands · ${said}` : said;
+  // A middot joins two things on one line; it does not introduce a list. A
+  // batch comes back as one note per fact, and `2 commands · - Node.js …` reads
+  // as a sentence that lost its way — so the count takes its own line whenever
+  // what follows already has lines of its own.
+  const many = list.length > 1 ? `${list.length} commands` : '';
+  head.textContent = many ? `${many}${said.includes('\n') ? '\n' : ' · '}${said}` : said;
   details.append(head);
   // Built without their own collapse controls, and without consulting the
   // record again — this *is* the collapsed rendering, and asking a second time
