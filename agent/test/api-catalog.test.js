@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { API_CATALOG, refreshApiCatalog } from '../src/providers/api-catalog.js';
+import { API_CATALOG, refreshApiCatalog, EFFORT_ORDER } from '../src/providers/api-catalog.js';
 
 /**
  * The output cap is a separate number from the context window.
@@ -77,4 +77,33 @@ test('no key is spent on the listing', () => {
   const src = readFileSync(new URL('../src/providers/api-catalog.js', import.meta.url), 'utf8');
   const fn = src.slice(src.indexOf('export async function refreshApiCatalog'));
   assert.ok(!/authorization|apiKey|Bearer/i.test(fn), 'the models listing is public');
+});
+
+test('the OpenRouter shortlist says what each model can see and do', () => {
+  // Read from `input_modalities` and `supported_parameters` in that vendor's
+  // own listing, which is what the comment above the list promises. Fields a
+  // caller branches on, so an absent one is a wrong answer and not a missing
+  // one: the panel hides the attach control on a model that cannot see.
+  for (const model of API_CATALOG.openrouter.models) {
+    assert.equal(typeof model.images, 'boolean', `${model.id} does not say whether it can see`);
+    assert.equal(typeof model.tools, 'boolean', `${model.id} does not say whether it can call a tool`);
+  }
+});
+
+test('an effort ladder is cheapest-first, and its default is a rung on it', () => {
+  // A preset may offer no ladder at all — a provider that says nothing about
+  // reasoning has nothing sent for it. One that does has to be ordered, or
+  // `lowestEffort` does not mean what it says; and a default the model does not
+  // offer is [D77]'s failure, where the dropdown finds nothing to select and
+  // shows its first option instead.
+  for (const model of hosted().filter((m) => m.efforts)) {
+    assert.ok(Array.isArray(model.efforts) && model.efforts.length > 0, `${model.id}`);
+    const order = model.efforts.map((rung) => EFFORT_ORDER.indexOf(rung));
+    assert.ok(!order.includes(-1), `${model.id} names a rung the ladder does not have`);
+    assert.deepEqual(order, [...order].sort((a, b) => a - b), `${model.id} lists its rungs out of order`);
+    assert.ok(
+      model.efforts.includes(model.defaultEffort),
+      `${model.id} defaults to ${model.defaultEffort}, which is not one of its rungs`,
+    );
+  }
 });

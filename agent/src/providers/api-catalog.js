@@ -47,7 +47,7 @@ export const API_CATALOG = {
     type: 'openai-compat',
     baseUrl: 'https://openrouter.ai/api/v1',
     vendor: 'openrouter',
-    // A shortlist, not the catalogue. OpenRouter offers 411 text models; three
+    // A shortlist, not the catalogue. OpenRouter offers 411 text models; four
     // are chosen here so the picker is a choice rather than a search box, and
     // anything else is still reachable by writing `model` in config.json.
     //
@@ -126,6 +126,27 @@ export const API_CATALOG = {
         defaultEffort: 'high',
         pricePerM: { in: 0.375, out: 1.875 },
         pricedAt: '2026-08-15',
+      },
+      {
+        id: 'deepseek/deepseek-v4-flash-0731',
+        // Read from `GET /models` on the date below, like the rest of this
+        // list: 1,310,720 of context and 384,000 of output, which is three
+        // times what anything else here will write in one reply.
+        maxOutputTokens: 384_000,
+        label: 'DeepSeek V4 Flash',
+        vendor: 'deepseek',
+        contextTokens: 1_310_720,
+        // `input_modalities` is `['text']` alone — no pictures. Said rather
+        // than left out, because the panel hides the attach control on a model
+        // that cannot see, and a missing field would read as one nobody checked.
+        images: false,
+        // `tools` and `reasoning_effort` are both in `supported_parameters`.
+        tools: true,
+        // Three rungs, and no `none`: this model always reasons.
+        efforts: ['low', 'high', 'max'],
+        defaultEffort: 'max',
+        pricePerM: { in: 0.08, out: 0.18 },
+        pricedAt: '2026-08-22',
       },
     ],
     model: DEFAULT_API_MODEL,
