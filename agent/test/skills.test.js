@@ -256,7 +256,7 @@ test('a malformed auto block is skipped, not fatal', () => {
   });
 });
 
-test('the shipped browser-control skill auto-enables on a 1M or tool-using model', async () => {
+test('the shipped browser-control skill reaches a big model and no other', async () => {
   // The real folder, not a fixture: this is the one that reaches a hosted
   // model without anyone naming it, so its manifest is worth pinning.
   const { skills, broken } = loadSkills();
@@ -265,30 +265,107 @@ test('the shipped browser-control skill auto-enables on a 1M or tool-using model
   assert.ok(skill, 'browser-control is on disk');
   assert.deepEqual(skill.surfaces, ['chat'], 'chat only — never typed into a third-party site');
   assert.deepEqual(skill.tools, ['run_shell']);
-  assert.equal(skill.auto.match, 'any');
 
-  const chosen = skillsFor({
+  // `all`, not `any`. It shipped as `any`, which OR'd the two and made the
+  // context floor inert — measured true for a 230M local model, and true for a
+  // 1M model with no tools at all. A floor that is OR'd with anything is not a
+  // floor ([D162](../../SUMMARIZE.md#d162)).
+  assert.equal(skill.auto.match, 'all');
+  assert.equal(skill.requires.requiresTools, true);
+  assert.ok(skill.requires.minContextTokens >= 200_000);
+
+  const pick = (capability) => skillsFor({
     skills,
     config: { skills: {} },
     surface: 'chat',
     provider: 'openrouter',
-    capability: { contextTokens: 1_050_000, supportsTools: true },
-  });
-  assert.ok(chosen.some((s) => s.id === 'browser-control'));
+    capability,
+  }).map((s) => s.id);
+
+  assert.ok(pick({ contextTokens: 1_050_000, supportsTools: true }).includes('browser-control'));
+  // The two shapes it must not reach, and the second is the one the old `any`
+  // let through: a model with a big window and no way to call the tool the
+  // whole skill is about.
+  assert.ok(!pick({ contextTokens: 32_768, supportsTools: true }).includes('browser-control'));
+  assert.ok(!pick({ contextTokens: 1_050_000, supportsTools: false }).includes('browser-control'));
+});
+
+test('a skill a model cannot use is refused, not trimmed', () => {
+  // The change P3 settled. It used to be decided by character count and
+  // first-fit over a list ordered by config file order and then readdir, which
+  // dropped `browser-control` for *every* model — the 230M one and the
+  // 1,050,000-token one alike — because it sorted last. Nothing was wrong with
+  // the model; the skill just lost a race nobody entered it in.
+  const { skills } = loadSkills();
+  const config = { skills: { chat: ['machine-facts', 'machine-facts-unix'] } };
+  const run = (capability) => {
+    const chosen = skillsFor({ skills, config, surface: 'chat', capability, shells: ['bash'] });
+    const { trimmed } = composeSkills(chosen);
+    return { ids: chosen.map((s) => s.id), trimmed };
+  };
+
+  const big = run({ contextTokens: 1_050_000, supportsTools: true });
+  assert.ok(big.ids.includes('browser-control'), 'a model that can use it gets it');
+  assert.deepEqual(big.trimmed, [], 'and nothing is dropped to make room');
+
+  const small = run({ contextTokens: 32_768, supportsTools: true });
+  assert.ok(!small.ids.includes('browser-control'), 'a model that cannot is refused');
+  // The distinction that matters: absent because it was never chosen, rather
+  // than absent because it did not fit. One is a decision with a reason, the
+  // other is arithmetic.
+  assert.deepEqual(small.trimmed, [], 'refused, not trimmed');
+});
+
+test('requires binds a config-named skill, which auto never did', () => {
+  // The reason `requires` is not just `auto` with match:"all". `candidates` is
+  // seeded from config and `autoApplies` only ever *adds* to it, so a floor
+  // expressed as `auto` is silently overridden by anyone naming the skill.
+  const skills = new Map([
+    ['big', {
+      id: 'big', name: 'big', body: 'x', surfaces: ['chat'],
+      providers: null, shells: null, auto: null,
+      requires: { minContextTokens: 200_000 },
+    }],
+  ]);
+  const pick = (capability) => skillsFor({
+    skills, config: { skills: { chat: ['big'] } }, surface: 'chat', capability,
+  }).map((s) => s.id);
+
+  assert.deepEqual(pick({ contextTokens: 1_050_000 }), ['big']);
+  assert.deepEqual(pick({ contextTokens: 32_768 }), [], 'named in config and still refused');
+  // Unknown is not a pass — D73's rule. A provider that cannot say how big its
+  // window is must not be handed a skill written for a large one.
+  assert.deepEqual(pick({}), [], 'a window nobody reported fails the floor');
+});
+
+test('requires has no match, because a requirement is a conjunction', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'aida-requires-'));
+  mkdirSync(join(dir, 'bad'), { recursive: true });
+  writeFileSync(join(dir, 'bad', 'skill.json'),
+    JSON.stringify({ surfaces: ['chat'], requires: { match: 'any', requiresTools: true } }), 'utf8');
+  writeFileSync(join(dir, 'bad', 'SKILL.md'), 'Body.', 'utf8');
+  const dispose = () => rmSync(dir, { recursive: true, force: true });
+
+  const { skills, broken } = loadSkills(dir);
+  dispose();
+  // Refused at load rather than honoured, because "meet either of my
+  // requirements" is not a thing anybody means — and it is the exact mistake
+  // browser-control shipped with on `auto`.
+  assert.equal(skills.size, 0);
+  assert.match(broken.get('bad'), /every requirement must be met/);
 });
 
 test('every shipped skill fits the budget on its own', () => {
-  // A skill over the budget is not truncated — `composeSkills` skips the whole
-  // block and logs a warning nobody reads, so the model silently loses a
-  // capability and the only symptom is that it stops doing something it used
-  // to. Measured: two paragraphs added to `browser-control` took it from 5,501
-  // to 6,763 characters and dropped it entirely, which showed up three tests
-  // away as an empty system prompt.
+  // The budget is no longer what decides which skill a model gets — `requires`
+  // is ([D162](../../SUMMARIZE.md#d162)) — so this is a smaller claim than it
+  // used to be, and worth keeping for what it still catches: a skill larger
+  // than the whole backstop can never be included under any surface or any
+  // provider, and `composeSkills` would skip it whole with a warning nobody
+  // reads. That is how `browser-control` used to disappear.
   //
-  // On its own, because that is the weakest claim that still catches the
-  // mistake: skills are chosen per surface and per provider, so no fixed set is
-  // "the" set, but a skill bigger than the whole budget can never be included
-  // under any of them.
+  // On its own, because that is the weakest claim that still catches it:
+  // skills are chosen per surface and per provider, so no fixed set is "the"
+  // set.
   const { skills, broken } = loadSkills(skillsDirectory());
   // Both come back as Maps; `size` is the honest way to ask either of them.
   assert.equal(broken.size ?? Object.keys(broken).length, 0, 'a shipped skill must not be malformed');
@@ -305,9 +382,11 @@ test('every shipped skill fits the budget on its own', () => {
   //
   // A shipped skill's size stopped being a property of the repository alone
   // when `{{AIDA_ROOT}}` arrived: it expands to wherever this clone lives, so a
-  // deep enough path pushes a skill over the budget on somebody's machine and
-  // nowhere else — and the symptom is a capability quietly not being there,
-  // which is the failure [D116](../../SUMMARIZE.md#d116) exists to stop.
+  // deep enough path could push a skill over the ceiling on somebody's machine
+  // and nowhere else — and the symptom is a capability quietly not being there,
+  // which is the failure [D116](../../SUMMARIZE.md#d116) exists to stop. Far
+  // less likely against a 64,000 backstop than against the old 6,000, and kept
+  // because the cost of the check is nothing and the failure is invisible.
   //
   // Measured rather than given a flat allowance: the cost is the token count
   // times the path length, and a flat number is either too strict when a skill

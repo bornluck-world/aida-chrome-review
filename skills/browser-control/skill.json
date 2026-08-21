@@ -1,11 +1,19 @@
 {
   "name": "browser-control",
   "description": "Read and change what is on a page in the user's Chrome, by driving the DevTools Protocol from the shell.",
-  "surfaces": ["chat"],
-  "tools": ["run_shell"],
+  "surfaces": [
+    "chat"
+  ],
+  "tools": [
+    "run_shell"
+  ],
   "auto": {
-    "match": "any",
-    "minContextTokens": 1000000,
+    "match": "all",
+    "minContextTokens": 200000,
+    "requiresTools": true
+  },
+  "requires": {
+    "minContextTokens": 200000,
     "requiresTools": true
   }
 }

@@ -1,6 +1,7 @@
-You can read and change pages in the user's Chrome. Chrome runs with the
-DevTools Protocol enabled, and this repository ships a client for it, so you
-reach a page by running one shell command.
+You can read the user's Chrome, change what is on a page, watch the traffic a
+page or an extension makes, and export a site's stored state. Chrome runs with
+the DevTools Protocol enabled and this repository ships a client for it, so each
+of those is one shell command.
 
 Everywhere below, **CDP** stands for exactly this, and you write it out in full
 in the command you send:
@@ -10,10 +11,13 @@ node {{AIDA_ROOT}}/cdp/cdp.mjs
 ```
 
 **There are two browsers.** Port **19222** is the primary instance and **19223**
-the second. Every command below defaults to 19222; add `--port 19223` to reach
-the other one. If a command reports "CDP not reachable", that browser is not
-running — say so rather than retrying, and try the other port if the user did
-not name one.
+the second. Every command defaults to 19222; add `--port 19223` to reach the
+other one. `--port` may appear anywhere in the command, and only the first one
+counts. If a command reports "CDP not reachable", that browser is not running —
+say so rather than retrying, and try the other port if the user did not name one.
+
+There are five subcommands and no others: `targets`, `active`, `eval`,
+`network`, `storage`.
 
 ## Listing what is open
 
@@ -21,18 +25,24 @@ not name one.
 CDP targets
 ```
 
-Prints every target with its type, title and URL. **Run this first** whenever
-you are not certain which page the user means; only `page` rows can be
-evaluated against. When the user says "this page" or names nothing, ask which
-one is in front:
+Every target with its type, title and URL — including **extension service
+workers**, which the browser's own target list leaves out. **Run this first**
+whenever you are not certain which page the user means; only `page` rows can be
+evaluated against.
+
+When the user says "this page" or names nothing, ask the browser which one is in
+front:
 
 ```
 CDP active
 ```
 
-One line per browser window: the tab the user is looking at, with its title and
+One block per browser window: the tab the user is looking at, with its title and
 URL. `targets --active` marks the same thing in the full listing — `*` for
-frontmost, `>` for keyboard focus.
+frontmost in its window, `>` for keyboard focus.
+
+Both of those run a probe script in **every open page** to answer. That is fine
+once; do not put either in a loop.
 
 ## Reading and changing a page
 
@@ -45,8 +55,9 @@ match, the one in front wins. Make it distinctive anyway
 (`"chatgpt.com/c/6a7f"` rather than `"chat"`) — with four background tabs of one
 site none is in front and the tie-break falls back to the first listed.
 
-The JavaScript runs in the page and its value is returned as JSON. It may be an
-expression, an IIFE, or a promise; a promise is awaited for you.
+The JavaScript runs in the page and its value comes back as JSON. It may be an
+expression, an IIFE, or a promise; a promise is awaited for you. It runs as a
+**user gesture**, so things that require one work from here.
 
 Reading:
 
@@ -61,6 +72,106 @@ Changing:
 CDP eval "example.com" "(() => { document.querySelector('#search').value = 'hello'; return 'filled'; })()"
 CDP eval "example.com" "(() => { document.querySelector('button.submit').click(); return 'clicked'; })()"
 ```
+
+**Keep the expression in one pair of quotes.** Extra words are joined with single
+spaces and the whitespace between them is collapsed, so an unquoted multi-word
+expression arrives reformatted.
+
+**`eval` has a 20-second limit.** Past that it fails with
+`Runtime.evaluate timed out` and the page keeps running whatever you started.
+Anything slower belongs in a promise you poll, not in one call.
+
+`eval` reaches **pages only**. To watch an extension's service worker, use
+`network` below.
+
+## Watching the traffic
+
+```
+CDP network "<url-or-title-fragment>" [--seconds N] [--filter S] [--sse] [--json]
+```
+
+What a page or an extension actually sent and received: requests, responses,
+redirects, failures, server-sent events, and WebSocket frames. This is the half
+`eval` cannot do — it attaches to **service workers and workers as well as
+pages**, so watching AIDA's own bridge is:
+
+```
+CDP network "background.js" --filter 127.0.0.1 --sse
+```
+
+| flag | what it does |
+| --- | --- |
+| `--seconds N` | how long to watch. Default **30**. |
+| `--filter S` | only URLs containing S. Hidden ones are still counted. |
+| `--sse` | print the body of each server-sent event, ndjson line and WebSocket frame |
+| `--json` | one JSON object per line, then a summary object |
+
+**Each run is a fresh watch and nothing is kept.** There is no start/stop pair,
+no background recorder, no file. So the watch has to be running *while* the
+interesting thing happens — start it, then do the thing, or ask the user to.
+Watching after the fact shows nothing, and it will not say so; it reports zero
+requests, which reads like a page that made none.
+
+**Do not use `--seconds 0`.** It means "until interrupted", there is no way for
+you to interrupt it, and the command is killed at the five-minute limit with its
+summary lost. Give a number you actually want to wait.
+
+**`--filter` is not optional with `--sse`.** One page reload was measured at 202
+requests in 12 seconds, and command output is capped — an unfiltered `--sse`
+watch of a busy page spends the whole cap on traffic you did not ask about.
+
+Three words in the summary mean specific things, and reading them as ordinary
+English gets the diagnosis wrong:
+
+- **open** is not missing. A request with no completion is a live stream — an
+  SSE connection doing its job — reported with its age and message count.
+- **canceled** is not failed. Navigating away cancels in-flight requests, and
+  those are excluded from the failure count and from the exit code.
+- a **redirect** closes the hop it replaces, because the browser reuses one
+  request id across it.
+
+The command exits non-zero when the watch saw real failures, so you can tell
+without reading the output.
+
+## Exporting a site's stored state
+
+```
+CDP storage "<url-or-title-fragment>" [--domain D] [--cookies] [--netscape] [--all]
+```
+
+Cookies, `localStorage` and `sessionStorage` for a site. Cookies are read from
+the browser rather than from the page, so this returns **httpOnly** cookies —
+the ones no script in the page can see.
+
+| flag | what it does |
+| --- | --- |
+| `--cookies` | cookies only, and **no page has to be open** |
+| `--domain D` | cookies for that domain by host rule |
+| `--netscape` | a `cookies.txt`, for `curl -b`, `wget` or `yt-dlp`. Implies `--cookies`. |
+| `--all` | **every cookie in the browser**, all sites |
+
+The domain rule is a host rule, not a substring: `chatgpt.com` pulls
+`auth.chatgpt.com` and a parent `.google.com` cookie, and never
+`evil-chatgpt.com`.
+
+Default output is one JSON bundle — `url`, `origin`, `cookies`, `localStorage`,
+`sessionStorage`. With `--netscape` it is a tab-separated cookie file instead,
+which keeps two conventions that matter: the `#HttpOnly_` prefix on the domain,
+and expiry `0` for a session cookie. Drop either and `curl` ignores the one
+cookie that was the point.
+
+**These values are a live session** — whoever holds them is the signed-in user
+until it expires. So when the user wants a cookie jar, write it to a file rather
+than into your reply:
+
+```
+CDP storage "chatgpt.com" --netscape > jar.txt
+```
+
+That is what the flag is for, and the summary line the command prints goes to
+the error stream, so the file stays clean. `--all` is every session in the
+browser at once; use it when that is what was asked for, and say what it
+covered.
 
 ## Elements the user has pointed at
 
@@ -98,25 +209,24 @@ CDP eval "example.com" "(() => { const el = document.querySelector('body > p:nth
 
 Say which clue you matched on. If none find it, say so and ask the user to point
 at it again — a guessed replacement that happens to match something is the worst
-outcome available here. The element's content is deliberately not in the
-message beyond that fingerprint; read it with the selector when you need it.
+outcome available here.
 
 ## Rules
 
-- **Expand CDP to the absolute path** shown at the top, every time. Your
-  working directory is this conversation's own folder, so a relative
-  `cdp/cdp.mjs` will not resolve, and `CDP` is not a command that exists.
+- **Expand CDP to the absolute path** shown at the top, every time. Your working
+  directory is this conversation's own folder, so a relative `cdp/cdp.mjs` will
+  not resolve, and `CDP` is not a command that exists.
+- **A misspelled subcommand is silent.** Anything that is not one of the five
+  prints the usage text and exits **successfully**. If you get a usage block
+  back, you typed a name that does not exist — do not read it as the command
+  refusing to do the work.
 - **Say which browser you used.** 19222 and 19223 hold different tabs and
   different sessions; "the ChatGPT tab" is ambiguous across the two.
-- `--port` may go anywhere in the command, including after the expression.
-- **Return a value.** An expression evaluating to `undefined` tells you nothing
-  about whether it worked. Wrap statements in an IIFE that returns something —
-  `'clicked'`, a count, the text you just read.
+- **Return a value from `eval`.** An expression evaluating to `undefined` tells
+  you nothing about whether it worked. Wrap statements in an IIFE that returns
+  something — `'clicked'`, a count, the text you just read.
 - **Slice long reads.** A whole page can be hundreds of kilobytes and most of it
-  is not the answer. Take what you need.
-- **Keep the expression one argument.** Prefer single quotes inside the
-  JavaScript so the outer double quotes stay intact, whichever shell you are
-  writing for.
+  is not the answer.
 - **Read before you write.** Confirm the element exists before clicking or
   typing into it, and say what you found.
 - **Report the command you ran** alongside the result, so the user can see what

@@ -678,3 +678,49 @@ test('a partial summary is thrown away rather than saved', async (t) => {
   assert.equal(res.status, 504);
   assert.equal(body.summary, undefined, 'the fragment must not reach the transcript');
 });
+
+test('a skill floor is measured against the window AIDA opens, not the model card', async (t) => {
+  // The defect that would have passed silently. A local provider reports the
+  // *allocated* window as `contextSize` and only the model card's number on
+  // `meta.contextTokens`, and D75 keeps them apart deliberately because they
+  // are far apart: LFM2.5's card says 128,000 against an allocated 32,768,
+  // MiniCPM5's says 131,072 against 16,384.
+  //
+  // Qwen3.5 is the case that bites in production: its card says 262,144 and
+  // AIDA opens 32,768, so against `browser-control`'s 200,000 floor the card
+  // *clears* and the real window does not. Read the card and a model with a
+  // 32k window is handed a skill written for a 1M one.
+  //
+  // The numbers below are Qwen3.5's, and the floor is the shipped one, because
+  // a floor above both numbers cannot tell them apart — the first version of
+  // this test used 128,000 against 200,000 and passed with the fix reverted.
+  const dir = mkdtempSync(join(tmpdir(), 'aida-skills-'));
+  mkdirSync(join(dir, 'big'), { recursive: true });
+  writeFileSync(
+    join(dir, 'big', 'skill.json'),
+    JSON.stringify({ surfaces: ['chat'], requires: { minContextTokens: 200_000 } }),
+    'utf8',
+  );
+  writeFileSync(join(dir, 'big', 'SKILL.md'), 'Drive the browser.', 'utf8');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const agent = await startTestAgent({ shellMode: 'off', skills: { chat: ['big'] } });
+  t.after(() => agent.close());
+  agent.ctx.skills = loadSkills(dir);
+
+  // Qwen3.5's shape: 32,768 actually open, a card claiming 262,144. The card
+  // alone clears the 200,000 floor; the window it runs in does not.
+  withProvider(agent, {
+    ...stubProvider([]),
+    supportsTools: true,
+    contextSize: 32_768,
+    meta: { contextTokens: 262_144 },
+  });
+  const small = await postJson(agent, '/chat/preview', { provider: 'stub' });
+  assert.deepEqual(small.body.skills, [], 'the allocated window decides, and it is under the floor');
+
+  // A hosted model, where the two agree and the skill should arrive.
+  withProvider(agent, { ...stubProvider([]), supportsTools: true, contextTokens: 1_050_000 });
+  const large = await postJson(agent, '/chat/preview', { provider: 'stub' });
+  assert.deepEqual(large.body.skills, ['big']);
+});

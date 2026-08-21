@@ -25,14 +25,28 @@ import { log } from '../logger.js';
 export const SURFACES = new Set(['chat', 'flow', 'relay']);
 
 /**
- * How much skill text may reach one prompt.
+ * A backstop against an unbounded skills folder. **Not a rationing device.**
  *
- * Not a safety limit — a legibility one. The model this is built for is 230M
- * parameters, and a long system prompt measurably degrades it. Trimming is
- * logged rather than silent, because a skill that half-arrived is worse than
- * one that plainly did not.
+ * It used to be one, at 6,000 characters, and the reasoning was sound as far as
+ * it went: the model this was built for is 230M parameters and a long system
+ * prompt measurably degrades it. What it could not do is decide *which* skill a
+ * model loses, and it was deciding — first-fit over a list whose order comes
+ * from config file order and then `readdirSync`. Measured before it changed:
+ * `browser-control` was dropped for every model, the 230M one and the
+ * 1,050,000-token one alike, because it sorted last. A capability nobody chose
+ * to remove, removed by an arithmetic nobody chose.
+ *
+ * The floor moved to where it belongs: `requires` on the skill, checked against
+ * what the model can actually do. A skill a model cannot use is refused with a
+ * reason; a skill it can use is not trimmed to make room for one it cannot.
+ * ([D162](../../../SUMMARIZE.md#d162))
+ *
+ * So this number is now only what stops a folder someone has filled with fifty
+ * skills from producing a prompt nothing will accept. Trimming and its warning
+ * stay, because if this is ever hit again it must be visible — a skill that
+ * half-arrived is worse than one that plainly did not.
  */
-export const SKILL_CHAR_BUDGET = 6_000;
+export const SKILL_CHAR_BUDGET = 64_000;
 
 export function skillsDirectory() {
   return process.env.AIDA_SKILLS_DIR || join(REPOSITORY_ROOT, 'skills');
@@ -85,6 +99,22 @@ function readSkill(dir, id) {
       throw new Error('auto.minContextTokens must be a number');
     }
   }
+  const requires = manifest.requires ?? null;
+  if (requires !== null) {
+    if (typeof requires !== 'object' || Array.isArray(requires)) {
+      throw new Error('requires must be an object, e.g. { "minContextTokens": 200000 }');
+    }
+    if (requires.minContextTokens !== undefined && typeof requires.minContextTokens !== 'number') {
+      throw new Error('requires.minContextTokens must be a number');
+    }
+    // No `match` here, deliberately. A requirement is a conjunction by
+    // definition, and `match: "any"` on a requirement would mean "meet either
+    // of my two requirements", which is not a thing anybody means. It is also
+    // the exact mistake `browser-control` shipped with on `auto`.
+    if (requires.match !== undefined) {
+      throw new Error('requires has no match: every requirement must be met');
+    }
+  }
 
   const body = fillPlaceholders(readFileSync(bodyPath, 'utf8').trim());
   if (!body) throw new Error('SKILL.md is empty');
@@ -98,6 +128,26 @@ function readSkill(dir, id) {
     // Absent means "any provider". Narrowing is what config is for; this is
     // the author saying a skill only makes sense on particular models.
     providers: manifest.providers ?? null,
+    /**
+     * What a model must be able to do for this skill to work at all.
+     *
+     * The same fields as `auto` and a different question. `auto` is "turn me on
+     * without being asked"; `requires` is "I cannot work below this", and the
+     * difference matters because **a config-named skill never consults `auto`
+     * at all** — `candidates` is seeded from `config.skills.<surface>` and
+     * `autoApplies` only ever *adds* to it. So a floor expressed as `auto` is
+     * not a floor; it is a suggestion that anyone naming the skill in config
+     * silently overrides.
+     *
+     * Binding either way, and checked beside `shells` and `providers`, which
+     * are the same kind of statement: facts about where a skill can land.
+     *
+     * This is what replaced rationing by character count. A skill a model
+     * cannot use is now *refused* rather than trimmed, so it is absent for a
+     * stated reason instead of absent because it sorted late
+     * ([D162](../../../SUMMARIZE.md#d162)).
+     */
+    requires: manifest.requires ?? null,
     /**
      * Which shells this skill's commands are written for.
      *
@@ -161,17 +211,51 @@ export function fillPlaceholders(text) {
  * A requirement the provider cannot answer for — a null context window, say —
  * counts as unmet rather than met. Unknown is not a pass.
  */
+/**
+ * The one place a capability clause is read, used for both questions.
+ *
+ * `auto` and `requires` ask different things of the same fields, so they share
+ * the parsing and differ only in what an empty list and a failed check mean.
+ * Two copies of this would drift, and the field that drifted would be the one
+ * nobody tested.
+ */
+function capabilityChecks(clause, capability) {
+  const checks = [];
+  if (typeof clause.minContextTokens === 'number') {
+    checks.push((capability.contextTokens ?? 0) >= clause.minContextTokens);
+  }
+  if (clause.requiresTools) checks.push(Boolean(capability.supportsTools));
+  return checks;
+}
+
 export function autoApplies(auto, capability = {}) {
   if (!auto) return false;
-  const checks = [];
-  if (typeof auto.minContextTokens === 'number') {
-    checks.push((capability.contextTokens ?? 0) >= auto.minContextTokens);
-  }
-  if (auto.requiresTools) checks.push(Boolean(capability.supportsTools));
+  const checks = capabilityChecks(auto, capability);
   // No requirements at all would auto-enable everywhere, which is a footgun
   // rather than a feature.
   if (checks.length === 0) return false;
   return auto.match === 'any' ? checks.some(Boolean) : checks.every(Boolean);
+}
+
+/**
+ * Can this model use the skill at all?
+ *
+ * Absent means yes — most skills have no floor, and one that does is making a
+ * claim about itself rather than about the model.
+ *
+ * **Always a conjunction**, and unlike `autoApplies` an empty clause passes:
+ * `requires: {}` is a skill that has stated no requirement, which is the same
+ * as not stating one. `auto` has to treat that as "no" because auto-enabling
+ * on nothing means auto-enabling everywhere.
+ *
+ * **Unknown is not a pass**, the [D73](../../../SUMMARIZE.md#d73) rule: a
+ * capability the provider cannot answer for reads as 0 and fails a floor. A
+ * skill written for a large model must not reach a model whose window is
+ * simply unknown.
+ */
+export function meetsRequirements(requires, capability = {}) {
+  if (!requires) return true;
+  return capabilityChecks(requires, capability).every(Boolean);
 }
 
 /**
@@ -263,6 +347,18 @@ export function skillsFor({ skills, config, surface, provider, capability, shell
       continue;
     }
     if (skill.providers && provider && !skill.providers.includes(provider)) continue;
+    // Binding however the skill was enabled, which is the whole point of it
+    // being here rather than in `auto`: a config-named skill never reaches
+    // `autoApplies` at all. Logged when someone asked for it by name, silent
+    // when `auto` offered it — the same rule the surface check above follows,
+    // because an auto skill declining a model it cannot work on is the
+    // mechanism working, and a named one declining is a thing worth knowing.
+    if (!meetsRequirements(skill.requires, capability)) {
+      if (named.includes(id)) {
+        log.warn('skill_requirements_not_met', { skill: id, requires: skill.requires, capability });
+      }
+      continue;
+    }
     // A skill written for a shell this machine does not have is left out
     // silently, the same as a provider mismatch. Unknown is not a pass: with no
     // shell list to check against, a shell-specific skill stays out rather than

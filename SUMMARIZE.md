@@ -167,6 +167,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D159](#d159) | The harness can export a session; nothing above it can | 2026-08-21 |
 | [D160](#d160) | A shell is a described thing, and bash is the second one | 2026-08-21 |
 | [D161](#d161) | A launcher that is not a PowerShell script | 2026-08-21 |
+| [D162](#d162) | Skills are gated, not rationed; and the CDP skill catches up | 2026-08-21 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -5846,6 +5847,18 @@ itself. 586 tests passing.
 ## D159
 ### The harness can export a session; nothing above it can
 
+> **Amended 2026-08-21 by [D162](#d162).** The last clause is no longer true:
+> the model may run `storage`, and `browser-control` documents it in full. The
+> requirement was asked twice and reaffirmed both times, the second time
+> specifically as "run + document + show run command". Everything below about
+> *what the command is* still stands — it is a credential, HTTPS is not the
+> boundary, and the port was already credential-equivalent to every session in
+> the profile. What changed is who may reach it, and what follows from that is
+> written down in D162 rather than left implied: a cookie value a model prints
+> lands in the tool result, the transcript, `.aida/sessions/*.json` and the
+> agent log, and is read again by anything that later reads that conversation —
+> a compaction, a branch, the next turn's model.
+
 **Chosen:** `cdp.mjs storage <target>` reads a site's cookies — httpOnly
 included — plus its local and session storage, and writes them as JSON or as a
 Netscape `cookies.txt`. It lives only in the harness, values and all, and says
@@ -6274,3 +6287,118 @@ for it and nothing has run there. And `browsers` was `[]` throughout, because a
 freshly side-loaded extension holds its worker behind Chrome's Keep/Remove
 review prompt — the first-run step §15.1 already names, and the launcher says so
 rather than reporting success.
+
+## D162
+### Skills are gated, not rationed; and the CDP skill catches up
+
+P3 had been open since 2026-08-18 as "a decision about the budget, not a wait".
+The decision is that the budget was the wrong instrument.
+
+**What was actually happening**, measured by running the real `skillsFor` and
+`composeSkills` rather than reading them:
+
+| model | chosen | reached the prompt | dropped |
+| --- | --- | --- | --- |
+| LFM2.5-230M, tools | machine-facts-unix, browser-control | machine-facts-unix | **browser-control** |
+| Luna 1.05M, tools | machine-facts-unix, browser-control | machine-facts-unix | **browser-control** |
+
+`browser-control` reached **no model at all** — not the 230M one it is too big
+for, and not the 1,050,000-token one it was written for. The skill was on disk,
+enabled, applicable, and absent, and the only place that showed was Overview's
+`trimmedSkills`.
+
+**Chosen:** a skill a model cannot use is **refused**, with a reason. A skill it
+can use is not trimmed to make room for one it cannot.
+
+- `requires` on the manifest — the same fields as `auto`, always a conjunction —
+  checked in `skillsFor` beside `shells` and `providers`, which are the same
+  kind of statement: facts about where a skill can land.
+- `SKILL_CHAR_BUDGET` goes from 6,000 to 64,000 and stops deciding anything. It
+  is now what it should always have been: a guard against a folder someone has
+  filled with fifty skills. Trimming and its warning stay, because if it is ever
+  hit again that must be visible.
+
+**Why `requires` is not just `auto` with `match: "all"`.** `candidates` is
+seeded from `config.skills.<surface>` and `autoApplies` only ever *adds* to it —
+so a floor expressed as `auto` is not a floor, it is a suggestion that anyone
+naming the skill in config silently overrides. `auto` answers "turn me on
+without being asked"; `requires` answers "I cannot work below this". They are
+different questions about the same fields, which is why they share a predicate
+and differ only in what an empty clause means: `auto: {}` enables nothing,
+because auto-enabling on no requirement means auto-enabling everywhere;
+`requires: {}` passes, because a skill that has stated no requirement has not
+stated one. `requires` takes no `match` at all — "meet either of my
+requirements" is not a thing anybody means.
+
+**And the floor `browser-control` already had was inert.** It declared
+`{ match: "any", minContextTokens: 1000000, requiresTools: true }`, and `any`
+OR's them, so tools alone admitted it. Measured: `true` for a 230M local model,
+and `true` for a 1M model with **no tools at all** — a skill entirely about
+calling a tool, offered to something that cannot call one. A floor OR'd with
+anything is not a floor.
+
+### The trap under it: a floor measured against a model card
+
+`composeSystem` built its capability from
+`provider.contextTokens ?? provider.meta?.contextTokens`, and a local provider
+exposes the window AIDA actually opens as **`contextSize`**, putting only the
+*card's* number on `meta`. [D75](#d75) separates those two deliberately and they
+are far apart:
+
+| model | card `contextTokens` | allocated `contextSize` |
+| --- | --- | --- |
+| lfm2.5-230m | 128,000 | 32,768 |
+| minicpm5-1b | 131,072 | 16,384 |
+| qwen3.5-0.8b | **262,144** | **32,768** |
+
+Qwen3.5 is the one that bites: against a 200,000 floor its card *clears* and its
+real window does not, so a model running in 32k would have been handed a skill
+written for a 1M one. It would also have looked right, because the hosted models
+the floor exists for report the same number either way — the failure is visible
+only on a provider where the two disagree.
+
+**The test for it passed at first, for the wrong reason.** The floor was set
+above *both* numbers, so reverting the fix changed nothing and the test went
+green either way — the exact shape [D139](#d139) warns about, an assertion
+satisfied by the code written to satisfy it. Rebuilt around Qwen3.5's real
+numbers against the shipped 200,000 floor, and then checked to fail with the fix
+reverted, which is the only thing that makes it a test.
+
+### The CDP skill catches up
+
+`browser-control` was written when `cdp.mjs` had three subcommands. It has five,
+and the skill had never been told. It grows from 5,444 to 10,170 characters,
+which the old budget could not have carried — the two halves of this entry are
+one problem, which is why they are one entry.
+
+Added: **`network`**, with its four flags, that each run is a fresh watch
+retaining nothing so it must be running *while* the interesting thing happens,
+that it reaches **service workers where `eval` cannot** — which is how AIDA's
+own bridge gets watched — and the three words in its summary that mean something
+specific: **open** is not missing, **canceled** is not failed, and a redirect
+closes the hop it replaces.
+
+Added: **`storage`** in full, per [D159](#d159)'s amendment — every flag
+including `--all`, the host rule, both output shapes, and the `#HttpOnly_`
+prefix and expiry-`0` conventions that are the only reason the jar works with
+curl. The skill says to redirect a cookie jar to a file, which is not a
+restriction but what the flag is for: the advisory line goes to stderr, so the
+redirect stays clean.
+
+Added: three traps, none of which announce themselves. `eval` has a **20-second**
+CDP timeout. An **unknown subcommand prints usage and exits 0**, so a
+misspelling is silent and reads as a refusal rather than a typo. `--seconds 0`
+means "until interrupted", which a model cannot do, so it blocks until the 300s
+runner kills it and the summary is lost.
+
+**Verified live**, running each command as the skill spells it against the real
+browser on 19222: `targets` listing the service worker; `eval` returning
+`"AIDA — Setup"`; `cdp.mjs targests` printing usage and **exiting 0**;
+`network background.js --filter 127.0.0.1 --seconds 3` producing its header,
+filter note and summary; and `storage … --cookies --netscape > jar.txt` putting
+the two-line header in the file and the advisory on stderr.
+
+And through the agent: `/chat/preview` on `lfm2.5-230m` returns
+`skills: ["machine-facts-unix"]` with `trimmedSkills: []` — absent because it
+was refused, not because it did not fit, which is the whole of this decision in
+one field.

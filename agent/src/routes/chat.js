@@ -214,10 +214,23 @@ function composeSystem(ctx, provider, requestSystem, session = null) {
     // The session's own tick-boxes, when it has an opinion. Narrowing only.
     selected: session?.skills ?? null,
     // What this provider can actually do, so a skill can ask for a capability
-    // rather than naming every model that happens to have it. A local model
-    // reports its window through `meta`; a hosted one reports it directly.
+    // rather than naming every model that happens to have it.
+    //
+    // **`contextSize` first, and that ordering is the whole correctness of the
+    // gate.** A local provider exposes the window AIDA actually opens as
+    // `contextSize` and only the *model card's* number on `meta.contextTokens`,
+    // and D75 separates them deliberately because they are far apart: LFM2.5's
+    // card says 128,000 against an allocated 32,768, MiniCPM5's says 131,072
+    // against 16,384. Reading the card would measure a floor against a window
+    // four to eight times larger than the one the model is running in — for
+    // exactly the models a floor exists to keep a large skill away from. It
+    // would also look right, because the hosted models the gate is *for* report
+    // the same number either way.
     capability: {
-      contextTokens: provider.contextTokens ?? provider.meta?.contextTokens ?? null,
+      contextTokens: provider.contextSize
+        ?? provider.contextTokens
+        ?? provider.meta?.contextTokens
+        ?? null,
       supportsTools: Boolean(provider.supportsTools),
     },
   });
