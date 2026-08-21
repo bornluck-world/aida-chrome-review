@@ -1,6 +1,7 @@
 import { MSG, PORT_CHAT, send } from '../lib/messages.js';
 import { getSettings, setSettings } from '../lib/storage.js';
 import { SITES } from '../lib/sites/index.js';
+import { renderMarkdown } from './markdown.js';
 
 const el = (id) => document.getElementById(id);
 const log = el('log');
@@ -120,6 +121,50 @@ function elapsed(ms) {
   return ` · ${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
+/**
+ * What a bubble was written from, kept beside the bubble that shows it.
+ *
+ * Rendering markdown is lossy in the one direction that matters here: `Copy`
+ * on a rendered answer used to hand over `bubble.textContent`, which after
+ * this change would be the *prose* — a table flattened into a run of words, a
+ * code fence with its fence gone, and a link with its address dropped. What
+ * the model wrote is what a person means by "copy this", so the source is held
+ * and every control that reads a message back reads it from here.
+ *
+ * A `WeakMap` rather than a `dataset`: this is a second copy of text that can
+ * be 128,000 characters long, and keying it to the node means it is collected
+ * when the node is, without a transcript-sized string sitting in the DOM twice.
+ */
+const bubbleSource = new WeakMap();
+
+/**
+ * Draw a message into its bubble, as markdown unless there is a reason not to.
+ *
+ * `plain` is for the panel's own voice — an error, a note, "this turn ended
+ * before the reply was written". Those are sentences AIDA wrote about the
+ * conversation rather than part of it, and running them through a renderer
+ * would let a stray asterisk in an error message change how the error reads.
+ */
+function setBubble(bubble, text, { plain = false } = {}) {
+  bubbleSource.set(bubble, text);
+  if (plain) {
+    bubble.classList.remove('md');
+    bubble.textContent = text;
+    return bubble;
+  }
+  // The class is what turns off `white-space: pre-wrap`. It has to go on
+  // before the children, or a reflow between the two shows the source.
+  bubble.classList.add('md');
+  renderMarkdown(bubble, text);
+  return bubble;
+}
+
+/** What a message says, in the form it was written in. */
+function bubbleText(node) {
+  if (!node) return '';
+  return bubbleSource.get(node) ?? node.textContent;
+}
+
 function turn(role, text = '', modelName = '', index = null, at = null) {
   el('empty')?.remove();
   const wrap = document.createElement('div');
@@ -185,12 +230,19 @@ function turn(role, text = '', modelName = '', index = null, at = null) {
     }
     const words = text.filter((part) => part?.type === 'text').map((part) => part.text).join('\n');
     if (words) {
+      // Rendered like any other message, into a wrapper of its own so the
+      // pictures above it are not replaced by the render.
       const line = document.createElement('div');
-      line.textContent = words;
+      line.className = 'md';
+      renderMarkdown(line, words);
       bubble.append(line);
     }
+    // The words alone are what Reply and Copy hand back — a picture has no
+    // markdown to copy, and the attachment is already in the composer's bar.
+    bubbleSource.set(bubble, words);
   } else {
-    bubble.textContent = text;
+    // A note is a line, not a bubble, and errors are the panel's own voice.
+    setBubble(bubble, text, { plain: role === 'error' });
   }
 
   wrap.append(who, bubble);
@@ -409,10 +461,13 @@ function turnActions(wrap, bubble) {
   };
 
   row.append(
-    act('Reply', 'Quote this message in the composer', () => quoteInComposer(bubble.textContent)),
+    act('Reply', 'Quote this message in the composer', () => quoteInComposer(bubbleText(bubble))),
     act('Copy', 'Copy this message', async (button) => {
       try {
-        await navigator.clipboard.writeText(bubble.textContent);
+        // The markdown, not the rendering. What is on screen is one reading of
+        // the message; the source is the message, and it is what pastes back
+        // into an editor, a commit, or this composer as something legible.
+        await navigator.clipboard.writeText(bubbleText(bubble));
         flash(button, 'Copied');
       } catch {
         // Clipboard permission can be refused, and a button that silently does
@@ -420,6 +475,23 @@ function turnActions(wrap, bubble) {
         flash(button, 'Blocked');
       }
     }),
+    // Rendered markdown is a reading of the message, and a reading can be
+    // wrong: a table that did not line up, a fence the model never closed, a
+    // link whose scheme was refused. This is how you check — the same message,
+    // exactly as it was written, and back again. Not offered on a turn with a
+    // picture in it, because the source is only ever the words and swapping it
+    // in would drop the image the message was about.
+    ...(bubble.querySelector('.bubble-image') ? [] : [act('Source', 'Show this message as markdown source', (button) => {
+      const source = bubbleText(bubble);
+      if (bubble.classList.toggle('md-source')) {
+        bubble.classList.remove('md');
+        bubble.textContent = source;
+        button.textContent = 'Rendered';
+      } else {
+        setBubble(bubble, source);
+        button.textContent = 'Source';
+      }
+    })]),
     act('Branch', 'Start a new conversation ending at this message', (button) => {
       const at = wrap.dataset.msg;
       if (!at) return;
@@ -791,7 +863,7 @@ function renderPromptRail() {
     // name are the same string — a dot whose only label was "prompt 3" would be
     // useless to a screen reader for exactly the reason it is useless to
     // everyone else.
-    dot.setAttribute('aria-label', promptTip(node.querySelector('.bubble')?.textContent ?? ''));
+    dot.setAttribute('aria-label', promptTip(bubbleText(node.querySelector('.bubble'))));
     dot.setAttribute('data-balloon-pos', 'left');
     dot.setAttribute('data-balloon-length', 'large');
     dot.addEventListener('click', () => {
@@ -1212,7 +1284,41 @@ function ask(text) {
 
   port = chrome.runtime.connect({ name: PORT_CHAT });
 
+  /**
+   * How often a reply being written is re-rendered as markdown.
+   *
+   * Every token would be quadratic: markdown is parsed from the whole answer
+   * each time, and an answer may now run to 128,000 characters across a
+   * continuation ([D158](../../SUMMARIZE.md#d158)) — a rebuild per token on
+   * that is tens of megabytes of parsing for one reply. Eight frames a second
+   * still reads as typing, and the tail is painted exactly once more when the
+   * bubble is finished, so nothing depends on the last tick landing.
+   */
+  const PAINT_MS = 120;
+  let paintedAt = 0;
+  let paintTimer = null;
+
+  /**
+   * Draw what has arrived so far into the bubble that is receiving it.
+   *
+   * `now` is for a boundary — the bubble is about to be replaced, recorded or
+   * abandoned, and a throttled repaint that has not fired yet would be the
+   * difference between the last sentence being on screen and not.
+   */
+  const paint = (bubble, text, { now = false } = {}) => {
+    clearTimeout(paintTimer);
+    paintTimer = null;
+    const since = Date.now() - paintedAt;
+    if (now || since >= PAINT_MS) {
+      paintedAt = Date.now();
+      setBubble(bubble, text);
+      return;
+    }
+    paintTimer = setTimeout(() => paint(bubble, text, { now: true }), PAINT_MS - since);
+  };
+
   const finish = () => {
+    clearTimeout(paintTimer);
     bubble.classList.remove('cursor');
     live?.bubble.classList.remove('cursor');
     if (think) think.summary.textContent = 'Thinking';
@@ -1222,6 +1328,9 @@ function ask(text) {
 
   /** After a tool runs the model keeps talking, so start a fresh bubble. */
   const continueTurn = () => {
+    // The bubble being left behind is finished, so it is painted whole rather
+    // than at whatever the throttle last drew.
+    if (answer) paint(target().bubble, answer, { now: true });
     // Kept, not discarded. What was said before the command is part of the
     // answer, and the reader has it on screen already.
     if (answer) segments.push(answer);
@@ -1315,7 +1424,7 @@ function ask(text) {
           keepThinking();
         }
         answer += event.text;
-        t.bubble.textContent = answer;
+        paint(t.bubble, answer);
         scroll();
         break;
       }
@@ -1506,6 +1615,11 @@ function ask(text) {
         // and reopened.
         const at = recordTurn();
         if (answer) {
+          // The reply is complete, so it is rendered complete: whatever the
+          // throttle last drew is a frame behind the last sentence, and a
+          // markdown table half-written looks like a mistake rather than a
+          // render that has not caught up.
+          paint(t.bubble, answer, { now: true });
           // Stamped when it finished, which is the honest time for a reply that
           // may have been written over an hour of tool rounds. The bubble was
           // created when the turn started and has had no time on it until now.
@@ -1516,7 +1630,7 @@ function ask(text) {
           // was still being written, and Branch needs somewhere to cut.
           markTurn(t.wrap, turnIndex);
         }
-        else if (cards.size === 0 && segments.length === 0) t.bubble.textContent = '(no content returned)';
+        else if (cards.size === 0 && segments.length === 0) setBubble(t.bubble, '(no content returned)', { plain: true });
         // A trailing bubble with nothing in it. The turn is recorded either
         // way — what it ran and whatever it said in an earlier round — and an
         // empty bubble under a tool card reads as a reply that failed.
@@ -1548,6 +1662,9 @@ function ask(text) {
         // doesn't keep a blank bubble that looks like a successful reply.
         const t = target();
         if (!answer) t.wrap.remove();
+        // Half an answer is still an answer, and this is the last chance to
+        // draw it: the throttle is cleared by `finish()` a few lines down.
+        else paint(t.bubble, answer, { now: true });
         // What it managed before the error is still what it did. The last
         // round already wrote itself down; this keeps anything said since.
         recordTurn();
@@ -1585,6 +1702,10 @@ function ask(text) {
     const cut = port !== null;
     finish();
     if (cut) {
+      // Drawn whole before the note, for the same reason it is recorded here:
+      // this is the turn most likely to be read back, and the least likely to
+      // have had a repaint since its last sentence.
+      if (answer) paint(target().bubble, answer, { now: true });
       // The case this record exists for. Whatever ran and whatever was said is
       // written down before the note explaining that the rest never arrived.
       recordTurn();
@@ -3286,7 +3407,7 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
     // the words never existed. Said, rather than left as an empty bubble under
     // two tool cards, which reads as a reply that failed to render.
     if (m.role === 'assistant' && !m.content) {
-      t.bubble.textContent = 'This turn ended before the reply was written.';
+      setBubble(t.bubble, 'This turn ended before the reply was written.', { plain: true });
       t.bubble.classList.add('bubble-cut');
     }
     if (m.thinking) {

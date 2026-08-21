@@ -709,6 +709,7 @@ aida-chrome/
 │   │   └── sites/
 │   │       └── index.js            # ⚠ ALL third-party DOM coupling lives here
 │   ├── sidepanel/                  # Chat, Flow, Relay, Models — panel.js, panel.css
+│   │   └── markdown.js             # the transcript's renderer: parse, then build nodes (D166)
 │   └── options/                    # pairing, browser name, per-site grants
 │
 ├── cdp/                            # ── live verification harness (D14)
@@ -1624,6 +1625,9 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | An error message names a control that does not exist | The truncation note said to "give this model a larger output budget in Models", and Models only ever *displayed* that number. Nothing errors, and the reader goes looking for a field that was never built - [D130](SUMMARIZE.md#d130)'s dead button, in prose. Advice has to name something that is there ([D154](SUMMARIZE.md#d154)). | `extension/sidepanel/panel.js` |
 | A reopened conversation is the answers with the working removed | Reasoning blocks and tool cards were rendered from live events and belonged to the DOM alone, so closing the panel lost them. They ride on the message now, like `model` and `at` do - stored on disk, stripped at the wire ([D155](SUMMARIZE.md#d155)). Record them from the *events*: a card is a rendering, and its status line cannot say whether `Exit 0 · output truncated` was the exit or the truncation. |  `extension/sidepanel/panel.js` |
 | A field is written to disk, comes back from the route, and is not there | The panel rebuilds each message field by field when a conversation loads, so a new one has to be named in *four* places — the panel's message, the route's validator, the reload list, and whatever draws it. `rounds` had three of them and reopened blank. The comment above that list says this already happened to `model` ([D119](SUMMARIZE.md#d119), [D157](SUMMARIZE.md#d157)); both halves being individually correct is why no source-string test saw it. | `extension/sidepanel/panel.js` |
+| Copy hands back the rendering instead of the message | Once a bubble renders markdown, `bubble.textContent` is the *prose*: a table flattened into a run of words, a fence with its fence gone, a link with its address dropped. Nothing errors and the panel looks right — the loss only shows up in whatever the paste lands in. Keep the source beside the node and read controls from that ([D166](SUMMARIZE.md#d166)). | `extension/sidepanel/panel.js` |
+| The typing caret drops onto a line of its own | `.cursor::after` is an inline box at the end of the bubble. While the bubble held one text node that put the caret after the last word; with block children it lands under a finished-looking reply. Move the rule to `> :last-child::after` ([D166](SUMMARIZE.md#d166)). | `extension/sidepanel/panel.css` |
+| A render that keeps up with the stream is quadratic | Markdown is parsed from the whole answer each time, so re-rendering per token parses the reply once per token — invisible on a short answer, tens of megabytes on a continued one ([D154](SUMMARIZE.md#d154)). Paint on a clock, and once more at every boundary that ends the bubble, so nothing depends on the last tick landing. | `extension/sidepanel/panel.js` |
 | A counter that is right on one provider and stuck on another | The loop guard counts rounds of the path that hands `tool_use` back to the route. The local adapter executes calls inside its own runtime and never advances it, so `guard.rounds + 1` numbered every script in a three-call turn `r01` ([D157](SUMMARIZE.md#d157)). Anything derived from the round has to ask which path it is on. | `agent/src/routes/chat.js` |
 | A test breaks because a stored object grew a field | A source-string assertion pinned to `messages.push({ role: 'assistant', content: answer, model: turnModel …})` on one line fails the moment the message carries anything more - which is the exact thing it exists to protect. Locate the push and read it ([D139](SUMMARIZE.md#d139), [D155](SUMMARIZE.md#d155)). | `agent/test/chat-ui.test.js` |
 | A key is pasted into the right file and the provider stays broken | The failure is recorded **at construction**, so a provider with no key stays broken until something rebuilds it. The key dialog does; an editor does not. Matters more now the key files are created empty on purpose — the slot invites the gesture that had no listener ([D90](SUMMARIZE.md#d90)). | `agent/src/providers/index.js` |
@@ -1945,3 +1949,28 @@ prompt, editable under Memory; the group keeps what the model wrote.
 Overview shows the whole of it: the parameters block above the body
 ([D165](SUMMARIZE.md#d165)), then the system text, then the live portion — not
 the archive, because the archive is not what a turn sends.
+
+### 17.9 The transcript is markdown — settled 2026-08-21
+
+A model answers in markdown, so the Conversation panel reads it
+([D166](SUMMARIZE.md#d166)). `extension/sidepanel/markdown.js` is a parser and
+a node builder, in that order and kept apart: the parser is a pure function of
+a string, which is what lets the grammar be tested in node.
+
+| | |
+| --- | --- |
+| **Rendered** | headings, paragraphs with soft breaks, fenced code named by its language, lists to any depth, blockquotes, rules, pipe tables, and inline code, emphasis, strike and links |
+| **Not rendered** | raw HTML (shown as text), images (shown as a link — a `![](url)` is a request the panel would make for whoever wrote the url), indented code blocks, reference links |
+| **Plain, deliberately** | the panel's own voice: errors, notes, "this turn ended before the reply was written" |
+| **Held beside the bubble** | the markdown source, in a `WeakMap`. Copy and Reply hand back the source; `Source` on a turn swaps the rendering for it and back |
+
+Two rules that are not style choices. **Nothing reaches the page as HTML** —
+every character is `textContent` or a text node, and a test asserts the file
+cannot start doing otherwise, because in Flow and Relay the text being rendered
+is a web page or a peer speaking through the model. And **`href` is the only
+attribute a message reaches**, held by an allowlist of `http`, `https` and
+`mailto`; a refused link is drawn as its own label rather than repaired.
+
+While a reply streams, the bubble is repainted on a clock rather than per
+token: markdown is parsed from the whole answer each time, and a reply may run
+to 128,000 characters. Every boundary that ends a bubble paints it once more.

@@ -171,6 +171,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D163](#d163) | A session keeps every line it ever held; compaction is a record, not a deletion | 2026-08-21 |
 | [D164](#d164) | A turn keeps its working, condensed as it happens, and sends it | 2026-08-21 |
 | [D165](#d165) | Overview shows the parameters, resolved by the code that sends them | 2026-08-21 |
+| [D166](#d166) | The transcript reads the markdown it is written in | 2026-08-21 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -6570,3 +6571,78 @@ faked `fetch` — rather than against a restatement of the expression, or the te
 would be the bug ([D139](#d139)). Verified live: `/chat/preview` on
 `lfm2.5-230m` returns `maxOutputTokens: 512`, `contextSize: 32768` — the window
 AIDA opens, not the 128,000 on the card ([D75](#d75)) — and `tools: 1`.
+
+## D166
+### The transcript reads the markdown it is written in
+
+A model answers in markdown whether or not anything reads it. The Chat panel
+did not, so what was on screen was the *punctuation* of a format it was
+refusing to render: `**` around every emphasis, a comparison table as a wall of
+pipes, and a PowerShell block in the same face and colour as the sentence
+above it. The one surface in AIDA whose whole job is to be read was the one
+showing source.
+
+**Chosen:** a renderer of its own, `extension/sidepanel/markdown.js`, in two
+halves — `parseMarkdown`, a pure function of a string, and `renderMarkdown`,
+which turns that tree into nodes. The split is what makes the grammar testable:
+the tests for this codebase run in node, and a parser that reached for
+`document` could only ever be tested through the browser.
+
+**Nodes, never HTML, and the file is asserted to stay that way.** The text
+being rendered was written by a model, and in Flow and Relay that model is
+repeating what a web page or a peer told it — the standing rule that peer
+output never goes through `innerHTML` ([D51](#d51)) is exactly this text. Every
+character reaches the page as `textContent` or a text node, so `<script>` in an
+answer is `<script>` on screen. Three consequences taken deliberately:
+
+- **`href` is the only attribute a message reaches**, and `safeHref` stands
+  there: an allowlist of `http`, `https` and `mailto`, refusing rather than
+  repairing. Whitespace and control characters are stripped *before* the scheme
+  is tested, because a tab inside `javascript:` is the oldest way past a test
+  that reads the string as written. A refused link is drawn as its own label in plain
+  text — nothing disappears, and there is nothing to click.
+- **An image is a link, not a fetch.** `![](url)` in an answer is a request the
+  panel would make on behalf of whoever wrote the url; that is a beacon with a
+  picture in front of it. The alt text becomes the label.
+- **Raw HTML is text**, and indented code blocks are not a block at all — four
+  spaces is also how a list item continues, and models fence their code.
+
+**Both halves of the conversation.** A question with a pasted fence in it is a
+question with a fence in it. What stays plain is the panel's *own voice* — an
+error, a note, "this turn ended before the reply was written" — because those
+are sentences AIDA wrote about the conversation rather than part of it, and a
+stray asterisk in an error must not change how the error reads.
+
+**The source is kept beside the bubble**, in a `WeakMap` keyed by the node.
+Rendering is lossy in the one direction that matters: `Copy` used to hand over
+`bubble.textContent`, which after this change is the *prose* — a table
+flattened into a run of words, a fence with its fence gone, a link with its
+address dropped. Copy and Reply read the source; a `Source` control on each
+turn swaps the bubble between the two, which is how you check a rendering you
+suspect. A `WeakMap` rather than a `dataset` because this is a second copy of
+text that can be 128,000 characters long ([D154](#d154)).
+
+**Painted on a clock, not per token.** Markdown is parsed from the whole answer
+each time, so a rebuild per token is quadratic — on a continued reply that is
+tens of megabytes of parsing for one turn. Eight frames a second still reads as
+typing, and every boundary that ends a bubble — a tool round, `done`, an error,
+a dropped connection — paints it once more, so nothing depends on the last tick
+landing. An unterminated fence is therefore read as code to the end of what has
+arrived: mid-stream that is the ordinary state, and treating it as a paragraph
+would make code flicker into prose and back on the token that closes it.
+
+Two smaller things the panel's own shape forced. `.cursor::after` draws the
+typing caret on the bubble, and a bubble whose children are now blocks puts
+that caret on a line of its own beneath a finished-looking reply — so the rule
+moves to the last child. And a table is given its own `overflow-x` scroller,
+because the panel is 345px wide and the alternative to scrolling one table is a
+sideways scrollbar on the whole conversation ([D91](#d91)).
+
+Verified live in the user's browser, on a real streamed reply rather than a
+fixture: a heading, bold, italic and an inline code chip, a two-column table, a
+nested bulleted list, an ordered list, a blockquote, a rule, a fenced
+`powershell` block labelled as one, and two links carrying
+`target="_blank" rel="noopener noreferrer"` — with `scrollWidth === clientWidth`
+on the document and the log, the caret computed on the last block and not the
+bubble, `Source` round-tripping to the markdown that produced it and back, and
+the whole conversation redrawing from disk when it was reopened.

@@ -952,3 +952,54 @@ test('every turn says its date, not only its time', () => {
   assert.match(flow.slice(0, 400), /stamp\(entry\.at\)/);
   assert.match(panelCss, /grid-template-columns: 76px minmax\(0, 1fr\)/);
 });
+
+test('the transcript renders the markdown a model actually answers in', () => {
+  // Wired to the renderer rather than reimplementing one here: the grammar is
+  // tested in markdown.test.js, and what this file cares about is that the
+  // panel puts a message through it.
+  assert.match(panelJs, /import \{ renderMarkdown \} from '\.\/markdown\.js'/);
+  const setBubble = panelJs.slice(panelJs.indexOf('function setBubble('));
+  assert.match(setBubble.slice(0, 500), /renderMarkdown\(bubble, text\)/);
+  // And the styles the rendered blocks need, sized for the panel.
+  for (const rule of ['.md-p', '.md-pre', '.md-table', '.md-quote', '.md-list', '.md-link']) {
+    assert.ok(panelCss.includes(rule), rule);
+  }
+});
+
+test('the panel keeps its own voice out of the renderer', () => {
+  // An error, a note, and "this turn ended before the reply was written" are
+  // AIDA talking about the conversation, not part of it. A stray asterisk in
+  // an error message must not change how the error reads.
+  const turnFn = panelJs.slice(panelJs.indexOf('function turn(role'));
+  assert.match(turnFn.slice(0, 5_000), /plain: role === 'error'/);
+  assert.match(panelJs, /setBubble\(t\.bubble, 'This turn ended before the reply was written\.', \{ plain: true \}\)/);
+});
+
+test('what a message was written as is what Copy and Reply hand back', () => {
+  // Rendering is lossy in the one direction that matters: the rendered text of
+  // a table is a run of words, and of a fence is code with no fence. Copying
+  // that instead of the source is how a paste stops being usable.
+  const actions = panelJs.slice(panelJs.indexOf('function turnActions('));
+  assert.match(actions.slice(0, 2_500), /quoteInComposer\(bubbleText\(bubble\)\)/);
+  assert.match(actions.slice(0, 2_500), /clipboard\.writeText\(bubbleText\(bubble\)\)/);
+  // And the source can be read on screen, not only pasted elsewhere.
+  assert.match(actions.slice(0, 2_500), /act\('Source'/);
+});
+
+test('a reply being written is re-rendered on a clock, not on every token', () => {
+  // Markdown is parsed from the whole answer each time, and an answer may run
+  // to 128,000 characters across a continuation — a rebuild per token on that
+  // is quadratic. The finished bubble is painted once more, so nothing depends
+  // on the last tick landing.
+  const ask = panelJs.slice(panelJs.indexOf('function ask(text)'));
+  assert.match(ask.slice(0, 6_000), /const PAINT_MS = \d+/);
+  assert.match(ask, /paint\(t\.bubble, answer\);/);
+  assert.match(ask, /paint\(t\.bubble, answer, \{ now: true \}\)/);
+});
+
+test('the typing caret sits at the end of the last line, not under it', () => {
+  // `.cursor::after` on the bubble is an inline box after a run of block
+  // children, so with markdown rendered it lands on a line of its own.
+  assert.match(panelCss, /\.bubble\.md\.cursor::after \{ content: none; \}/);
+  assert.match(panelCss, /\.bubble\.md\.cursor > :last-child::after/);
+});
