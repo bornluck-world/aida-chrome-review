@@ -177,6 +177,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D169](#d169) | Every 4xx and 5xx is asked again, and a failed turn can be asked again by hand | 2026-08-23 |
 | [D170](#d170) | A dot for the end of the transcript, room where the working stops, and an Overview you can read | 2026-08-23 |
 | [D171](#d171) | Setup can open the panel as a page, at an address it asks for rather than knows | 2026-08-23 |
+| [D172](#d172) | Reasoning belongs to the round that did it | 2026-08-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -7086,3 +7087,77 @@ exactly one, titled AIDA with its log and both rails; with one already open, a
 second press left the count at one and said *"Brought the open panel to the
 front."* The address shown matched `chrome.runtime.getURL` exactly, and the
 button fits the 520px Setup column at 153px with nothing overflowing.
+
+
+## D172
+### Reasoning belongs to the round that did it
+
+Reported as *"before run command, thinking is missing"*, and it was.
+
+There was one reasoning block per **turn**. `think` was created at the first
+`thinking` event, appended to at every one after it, and folded shut the moment
+the first answer began — and it was never cleared. So a turn that thought,
+ran a command, thought again and ran a second one put *all* of that reasoning
+into the first round's element: an element sitting above the previous answer,
+usually collapsed, and by then several screens up. The round that produced the
+second command showed nothing at all in front of it.
+
+Measured before touching anything, on a real turn against a real model:
+
+```
+0  turn user
+1  turn assistant  THINK open:851        <- every round's reasoning, here
+2  tool            CMD Get-Date
+3  turn assistant                        <- round 2 reasoned; nothing shown
+4  tool            CMD node --version
+5  turn assistant
+```
+
+The block grew 440 → 640 → 851 characters across three rounds without moving.
+
+**Chosen:** a round's reasoning is retired when the round is. `continueTurn`
+banks the block's text, renames its summary, folds it and sets `think` to
+`null`; the next `thinking` event therefore builds a fresh block against the
+turn being written *now* — which is the turn the next command will appear
+under. Same trace after:
+
+```
+1  turn assistant  THINK shut:451        <- the reasoning for row 2
+2  tool            CMD Get-CimInstance Win32_OperatingSystem …
+3  turn assistant
+4  tool            CMD Get-CimInstance Win32_LogicalDisk …
+5  turn assistant  THINK shut:439        <- the reasoning for the answer
+```
+
+**The record had to stop being a single accumulating string.** `keepThinking`
+read `think.body.textContent` and condensed *that*, which worked only because
+one element held everything. With a block per round it would have kept the last
+round and dropped the rest. So finished rounds go into a `thoughts` array and
+the kept text is composed from `[...thoughts, the block still being written]`,
+joined by a blank line — the live block deliberately *not* banked there,
+because `keepThinking` runs several times per round (at the first answer, at
+each tool call, and again at every save) and a pass banked on each call would
+be counted once per call. The stored field is still one string, so nothing
+downstream of it changes: 451 + 439 + 2 = 892 characters on disk, both passes,
+separated.
+
+Two things this also fixes, neither of them the reported symptom. Rounds used
+to be glued with **no separator at all** — one stored blob read
+`…before making any changes.**Executing a movie search**`, two distinct passes
+run together mid-sentence. And `KEPT_THINKING_CHARS` is 4,000 for the merged
+whole, which a four-round turn on disk had already hit exactly: the cap was
+cutting the middle out of reasoning that only looked like one long thought
+because it had been concatenated.
+
+**What this does not change: a reopened turn still shows one merged block.**
+`renderMessage` draws all of a message's rounds as a single turn with all its
+cards, and `m.thinking` is one string on the message — so on a reread the
+working is correct and complete but sits at the top rather than beside the
+command it produced. Putting it per-command means a field on the *run* record,
+which reaches `condenseRun`, `storableRuns`, the collapse machinery, the
+session validator and `withEvidence` — a schema change rather than a fix, and
+not one to make in passing. Listed rather than made in passing.
+
+The test lifts `keepThinking` out and runs it, because what matters about it is
+arithmetic no source match can check: called four times across two rounds, it
+has to have counted each pass exactly once. Confirmed to fail without the fix.

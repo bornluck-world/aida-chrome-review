@@ -1514,8 +1514,25 @@ function runTurn() {
    * at all.
    */
   let thinkingKept = '';
+  /**
+   * Reasoning from the rounds that are over, one entry per round.
+   *
+   * There used to be one block for the whole turn: created at the first
+   * `thinking` event, appended to for every round after it, and folded away
+   * the moment the first answer began. So a model that reasoned before its
+   * *second* command wrote that reasoning into the *first* round's element -
+   * above the previous answer, usually shut - and the round that produced the
+   * command showed nothing at all. Each round gets a block of its own now,
+   * and the finished ones are kept here so the record still holds the whole
+   * of a turn's working rather than only its last thought.
+   */
+  const thoughts = [];
   const keepThinking = () => {
-    const whole = think?.body.textContent ?? '';
+    // The block still being written is included but not yet moved into
+    // `thoughts`, because this runs several times per round - on the first
+    // answer, at every tool call, and again at each save - and a pass that
+    // were banked here would be banked once per call.
+    const whole = [...thoughts, think?.body.textContent ?? ''].filter(Boolean).join('\n\n');
     if (whole) thinkingKept = condense(whole, KEPT_THINKING_CHARS).text;
   };
   /**
@@ -1593,6 +1610,20 @@ function runTurn() {
     // Kept, not discarded. What was said before the command is part of the
     // answer, and the reader has it on screen already.
     if (answer) segments.push(answer);
+    // This round's reasoning ended with the command that ended the round, so
+    // the block is retired rather than carried forward. The next round opens
+    // one of its own, in the turn being started here - which is where that
+    // reasoning belongs, directly above the command it produces. Reused, it
+    // put every later round's thinking into the first round's element, and
+    // the second command arrived with nothing visible in front of it.
+    if (think) {
+      if (think.body.textContent) thoughts.push(think.body.textContent);
+      // Folded on the way out for the reason the answer folds it: from here
+      // on it is working rather than news, and it stays one click from view.
+      think.summary.textContent = 'Thinking';
+      think.details.open = false;
+      think = null;
+    }
     rounds += 1;
     live = turn('assistant');
     // A later bubble names its model and its round for the same reason the

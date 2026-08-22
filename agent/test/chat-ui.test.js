@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 
 const panelHtml = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
 const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
@@ -1431,4 +1432,62 @@ test('Setup opens the panel as a page, at an address it does not guess', () => {
   // `tabs` is what makes that query possible; without it the URL filter matches
   // nothing and every press opens another copy.
   assert.ok(manifest.permissions.includes('tabs'), 'the query has the permission it needs');
+});
+
+test('each round reasons in its own block, and the record keeps them all', () => {
+  // One block per *turn* was the bug: created at the first `thinking` event,
+  // appended to for every round after it, and folded shut the moment the first
+  // answer began. Reasoning done before the second command therefore landed in
+  // the first round's element - above the previous answer, usually collapsed -
+  // and the command it produced arrived with nothing visible in front of it.
+  const continueTurn = panelJs.match(/const continueTurn = \(\) => \{[\s\S]*?\n {2}\};/)?.[0];
+  assert.ok(continueTurn, 'continueTurn is where a round ends');
+  // Banked before it is dropped, or the turn's record would keep only whatever
+  // the last round happened to think.
+  assert.match(continueTurn, /thoughts\.push\(think\.body\.textContent\)/);
+  assert.match(continueTurn, /think = null;/);
+  // And the next round's block is drawn against the turn being written *now*,
+  // which is what puts the reasoning beside the command it produced.
+  assert.match(panelJs, /think \?\?= thinkingBlock\(target\(\)\.wrap\)/);
+
+  // The record half, run rather than read. `keepThinking` is small and closes
+  // over four things, so it can be lifted out and exercised - and what matters
+  // about it is arithmetic no regex can check: it is called several times per
+  // round, and a pass must be counted exactly once however often that happens.
+  const source = panelJs.match(/const keepThinking = \(\) => \{[\s\S]*?\n {2}\};/)?.[0];
+  assert.ok(source, 'keepThinking is liftable');
+  const ctx = {
+    thoughts: [],
+    think: null,
+    thinkingKept: '',
+    KEPT_THINKING_CHARS: 4_000,
+    condense: (text, max) => ({ text: text.slice(0, max), cut: Math.max(0, text.length - max) }),
+  };
+  // Wrapped in a block, because the same context object is reused across calls
+  // and a bare `const` is already declared on the second one.
+  const call = () => runInNewContext(`{ ${source}\nkeepThinking(); }`, ctx);
+
+  ctx.think = { body: { textContent: 'why I am about to run the first command' } };
+  call();
+  assert.equal(ctx.thinkingKept, 'why I am about to run the first command');
+  // Called again inside the same round - at the tool call, and again at the
+  // save that follows it - and the pass is still there once.
+  call();
+  assert.equal(ctx.thinkingKept, 'why I am about to run the first command');
+
+  // The round ends: `continueTurn` banks the block and starts a fresh one.
+  ctx.thoughts.push(ctx.think.body.textContent);
+  ctx.think = { body: { textContent: 'why I am about to run the second one' } };
+  call();
+  assert.equal(
+    ctx.thinkingKept,
+    'why I am about to run the first command\n\nwhy I am about to run the second one',
+    'a reopened turn shows both rounds of working, and can tell them apart',
+  );
+
+  // A round that reasoned nothing contributes nothing - not a blank line.
+  ctx.thoughts.push(ctx.think.body.textContent);
+  ctx.think = null;
+  call();
+  assert.ok(!ctx.thinkingKept.endsWith('\n'));
 });
