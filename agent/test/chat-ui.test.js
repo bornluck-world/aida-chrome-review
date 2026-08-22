@@ -916,8 +916,8 @@ test('a turn is written down at every round, not only when it finishes', () => {
   // Stop left nothing behind — the shape of turn whose record is worth most is
   // exactly the shape that had none.
   assert.match(panelJs, /const recordTurn = \(\) => \{/);
-  const ask = panelJs.slice(panelJs.indexOf('function ask(text)'));
-  const body = ask.slice(0, ask.indexOf('\nfunction explain('));
+  const ask = panelJs.slice(panelJs.indexOf('function runTurn()'));
+  const body = ask.slice(0, ask.indexOf('\nfunction offerRetry('));
 
   // Every boundary calls it: both round endings, the end of the turn, the
   // error, and the disconnect that is the whole reason it exists.
@@ -940,7 +940,7 @@ test('what a model says before a tool call is kept, not overwritten', () => {
   // segment ever reached `messages` — which is also what was sent back on the
   // next turn. A record written at every round makes that fatal rather than
   // merely lossy: each round would overwrite the last one's words with nothing.
-  const ask = panelJs.slice(panelJs.indexOf('function ask(text)'));
+  const ask = panelJs.slice(panelJs.indexOf('function runTurn()'));
   const cont = ask.slice(ask.indexOf('const continueTurn'));
   assert.match(cont.slice(0, cont.indexOf('\n  };')), /if \(answer\) segments\.push\(answer\);/);
   const record = ask.slice(ask.indexOf('const recordTurn'));
@@ -981,7 +981,7 @@ test('a reply says how many rounds it took, beside who wrote it', () => {
 
   // A later bubble carries its model and its round too: a fourth-round turn
   // labelled only "AIDA" is one you cannot tell from a fresh reply.
-  const ask = panelJs.slice(panelJs.indexOf('function ask(text)'));
+  const ask = panelJs.slice(panelJs.indexOf('function runTurn()'));
   const cont = ask.slice(ask.indexOf('const continueTurn'));
   assert.match(cont.slice(0, cont.indexOf('\n  };')), /live\.rounds\.textContent = roundsLabel\(rounds\)/);
   assert.match(cont.slice(0, cont.indexOf('\n  };')), /live\.model\.textContent = turnModel/);
@@ -1041,7 +1041,7 @@ test('a reply being written is re-rendered on a clock, not on every token', () =
   // to 128,000 characters across a continuation — a rebuild per token on that
   // is quadratic. The finished bubble is painted once more, so nothing depends
   // on the last tick landing.
-  const ask = panelJs.slice(panelJs.indexOf('function ask(text)'));
+  const ask = panelJs.slice(panelJs.indexOf('function runTurn()'));
   assert.match(ask.slice(0, 6_000), /const PAINT_MS = \d+/);
   assert.match(ask, /paint\(t\.bubble, answer\);/);
   assert.match(ask, /paint\(t\.bubble, answer, \{ now: true \}\)/);
@@ -1189,7 +1189,7 @@ test('a collapse writes its pointer onto the run the session file holds', () => 
   // `compactId` on the live one landed on nothing that is ever saved, and the
   // record it named was orphaned the moment the turn was written down — found
   // live, on the first collapse of a turn still on screen.
-  const ask = panelJs.slice(panelJs.indexOf('function ask(text)'));
+  const ask = panelJs.slice(panelJs.indexOf('function runTurn()'));
   assert.match(ask, /const kept = \(messages\[turnIndex\]\?\.tools \?\? \[\]\)\.find\(\(r\) => r\.id === run\.id\)/);
   assert.match(ask, /const stored = \(messages\[turnIndex\]\?\.tools \?\? \[\]\)\.filter\(\(run\) => run\.id && run\.status\)/);
   // And after the turn is written down, or there is no stored copy to find.
@@ -1208,4 +1208,68 @@ test('collapsing twice does not pay twice, or orphan the first record', () => {
   const fn = panelJs.slice(panelJs.indexOf('async function collapseRuns('));
   const body = fn.slice(0, fn.indexOf('\n}\n'));
   assert.match(body, /runs\.filter\(\(run\) => run\?\.id && !run\.compactId\)/);
+});
+
+test('a turn can be run again without being asked again', () => {
+  // `ask` used to be six hundred lines that began by pushing a message, so
+  // there was no way to re-run a turn: calling it again would append a second
+  // copy of the question the first one already failed on.
+  assert.match(panelJs, /^function runTurn\(\) \{/m);
+  const ask = panelJs.slice(panelJs.indexOf('function ask(text)'));
+  const head = ask.slice(0, ask.indexOf('\nfunction runTurn()'));
+  assert.match(head, /messages\.push\(\{ id: newId\('m'\), role: 'user'/, 'ask still owns the message');
+  assert.match(head, /\n  runTurn\(\);\n\}/, 'and hands the rest over');
+  // Nothing below the split reads what was typed — that is what makes the
+  // second entry legal.
+  const body = ask.slice(ask.indexOf('\nfunction runTurn()'), ask.indexOf('\nfunction offerRetry('));
+  assert.ok(!/\bcomposeUserContent\b/.test(body), 'runTurn does not compose a message');
+
+  // And the payload is read at the moment it is sent, which is why re-entering
+  // sends the unanswered question rather than a duplicate of it.
+  assert.match(body, /messages: forWire\(liveView\(\)\.tail\)/);
+});
+
+test('a failed turn offers to run itself again, and only when that is honest', () => {
+  const fn = panelJs.slice(panelJs.indexOf('function offerRetry(wrap)'));
+  const body = fn.slice(0, fn.indexOf('\n}\n'));
+  // Only when the conversation ends with a question. A turn that broke after
+  // saying something has recorded that half, so retrying would either
+  // duplicate it or throw it away.
+  assert.match(body, /messages\.at\(-1\)\?\.role !== 'user'/);
+  assert.match(body, /if \(turnInFlight\) return;/, 'and never on top of a running turn');
+  assert.match(body, /runTurn\(\);/);
+
+  // Offered by both endings a turn can have without a reply.
+  assert.match(panelJs, /offerRetry\(turn\('error', explain\(event\)\)\.wrap\)/);
+  assert.match(panelJs, /offerRetry\(turn\('note', 'The connection to the agent dropped/);
+
+  // Not `.turn-actions`, which is hidden until its turn is hovered — right for
+  // Copy, wrong for the one control that says what to do about a failure.
+  assert.match(body, /row\.className = 'turn-retry'/);
+  assert.match(panelCss, /\.turn-retry \{/);
+  const rule = panelCss.match(/\.turn-retry \{[^}]*\}/s)?.[0] ?? '';
+  assert.ok(!/visibility: hidden/.test(rule), 'the recovery control is visible without hovering');
+});
+
+test('a retry says what it is retrying, and does not call it a rate limit', () => {
+  // Every 4xx and 5xx is asked again now, so a turn can sit still for two
+  // seconds with nothing to show for it — the same hang the rate-limit
+  // countdown already exists to prevent.
+  const fn = panelJs.slice(panelJs.indexOf("case 'retrying': {"));
+  const body = fn.slice(0, fn.indexOf('\n      }'));
+  assert.match(body, /showWait\(target\(\)\.wrap, event\.waitMs, \{/);
+  assert.match(body, /lead: event\.status \? `Provider error \$\{event\.status\}`/);
+  assert.match(body, /attempt \$\{event\.attempt\}/);
+  // A 502 is not a rate limit, and saying so would be a sentence that is
+  // untrue about what happened.
+  assert.ok(!/Rate limited/.test(body));
+  // One clock, borrowed by both, and cleared by whatever ends the turn.
+  assert.match(panelJs, /function showWait\(wrap, ms, \{ lead = 'Rate limited'/);
+
+  // The failures that used to arrive with no words at all.
+  const explain = panelJs.slice(panelJs.indexOf('function explain(event)'));
+  assert.match(explain, /not_a_stream:/);
+  assert.match(explain, /empty_response:/);
+  // And a status nobody mapped still reads as a sentence rather than as a code.
+  assert.match(explain, /\^http_\\d\+\$/);
 });

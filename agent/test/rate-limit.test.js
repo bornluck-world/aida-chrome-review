@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { retryAfterMs, waitFor, sleep, tooLong, MAX_WAIT_MS } from '../src/providers/rate-limit.js';
+import {
+  retryAfterMs, waitFor, retryWaitFor, sleep, tooLong, MAX_WAIT_MS,
+} from '../src/providers/rate-limit.js';
 
 /** A response carrying only headers, which is all any of this reads. */
 const res = (headers) => ({
@@ -89,4 +91,31 @@ test('a wait can be interrupted', async () => {
   assert.ok(Date.now() - started < 2_000, 'it stopped when asked, not when the timer ran out');
   // Already aborted is refused immediately rather than waited out first.
   await assert.rejects(sleep(30_000, AbortSignal.abort()));
+});
+
+test('a failure that is not a limit waits a fraction as long', () => {
+  // A 429 is a window the server described and is worth fifteen seconds. A 502
+  // is a gateway that missed the origin — there is no window, and waiting
+  // fifteen seconds for one is waiting for nothing.
+  assert.equal(retryWaitFor(res({}), 0).ms, 400);
+  assert.equal(retryWaitFor(res({}), 1).ms, 2_000);
+  assert.equal(retryWaitFor(res({}), 0).stated, false);
+  // Two orders of magnitude apart, which is the whole reason retrying every
+  // 4xx is affordable: a key that will never work costs 2.4s, not 45s.
+  assert.ok(retryWaitFor(res({}), 0).ms * 10 < waitFor(res({}), 0).ms);
+});
+
+test('a stated wait beats either ladder', () => {
+  // A 503 that sends `Retry-After` knows something we do not.
+  assert.deepEqual(retryWaitFor(res({ 'retry-after': '4' }), 0), { ms: 4_000, stated: true });
+  // And a wait nobody should sit through is still refused, whichever ladder
+  // asked — an outage reported in hours is not a pause.
+  assert.equal(retryWaitFor(res({ 'retry-after': String(MAX_WAIT_MS / 1_000 + 60) }), 0), null);
+});
+
+test('a response that never existed falls through to the ladder', () => {
+  // A connection that never landed has no headers to read, and it is retried
+  // like anything else.
+  assert.equal(retryWaitFor(null, 0).ms, 400);
+  assert.equal(retryWaitFor(undefined, 1).ms, 2_000);
 });

@@ -1358,7 +1358,31 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   font-size: 11px;
   color: var(--warn);
   font-variant-numeric: tabular-nums;
+  /* A gateway's own words can be a long sentence, and this line sits in a
+     345px column. Kept to one line with the rest on hover — see `showWait`. */
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+
+/*
+  Try again, on the turn that failed.
+
+  Not `.turn-actions`, which is hidden until its turn is hovered. That is right
+  for Copy and Branch — a transcript of forty turns with three visible buttons
+  on each is a control panel with some prose in it — and wrong for the one
+  control that says what to do about what just went wrong. A recovery you have
+  to discover by hovering is a recovery most readers will not find.
+*/
+.turn-retry {
+  display: flex;
+  margin-top: 4px;
+  font-size: 11px;
+}
+/* Stretched, because `.turn` sizes its children to their content and the row
+   is what the button hangs off. */
+.turn > .turn-retry { align-self: stretch; }
 
 /*
   What you can do with a message that has already been said.

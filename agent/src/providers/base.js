@@ -21,6 +21,8 @@
  *   { type: 'tool_use', id, name, input }      // Phase 5+
  *   { type: 'done',     stopReason, usage }
  *   { type: 'error',    message, code, retryable }
+ *   { type: 'rate_limited', waitMs, attempt, stated }      // a 429 being waited out
+ *   { type: 'retrying', status, attempt, waitMs, message } // anything else, likewise
  *
  * @typedef {Object} Provider
  * @property {string} name
@@ -52,9 +54,99 @@ export const errorEvent = (err) => ({
 /**
  * Map an HTTP status to whether retrying could plausibly help. Used by both
  * adapters so "retryable" means the same thing regardless of vendor.
+ *
+ * Every 4xx and 5xx, and that is a decision rather than an oversight. The
+ * narrow version — gateway and transport errors only — needs a list of the
+ * statuses that "cannot change", and that list is wrong at both ends: a 403 is
+ * permanent from a vendor and a passing challenge from Cloudflare, a 404 is
+ * permanent for a bad model id and a routing blip on a gateway mid-deploy.
+ * One rule instead, and a short ladder so the rule is cheap when it is wrong
+ * — see `RETRY_WAITS_MS`.
+ *
+ * This used to be read by nobody. It was set on every error, forwarded by the
+ * route and delivered to the panel, and not one layer branched on it; only a
+ * 429 was ever tried again. A flag four layers carry and none of them read is
+ * not a design, it is a comment with a type.
  */
 export function retryableStatus(status) {
-  return status === 408 || status === 409 || status === 429 || (status >= 500 && status < 600);
+  return status >= 400 && status < 600;
+}
+
+/** How much of a provider's error body is worth putting in front of a person. */
+const DETAIL_MAX = 300;
+
+/**
+ * One readable line out of whatever a failing endpoint returned.
+ *
+ * Providers answer errors in JSON; the things standing *in front of* providers
+ * answer in HTML, and a Cloudflare 522 page cut to its first 300 characters is
+ * `<!DOCTYPE html><html lang="en-US"><head><title>` and nothing else. That is
+ * what the transcript showed — a slab of markup where the reason should be.
+ *
+ * The `<title>` is the fix, and it is not a heuristic: Cloudflare puts the
+ * whole answer there, spelled `example.com | 522: Connection timed out`, and
+ * so does every other reverse proxy worth the name. Tag-stripping is the
+ * fallback for a page without one. The status is prefixed either way, because
+ * a message that does not say which error it was leaves the reader guessing at
+ * the one fact the response definitely carried.
+ */
+export function describeHttpError(status, body, contentType = '') {
+  const said = describeBody(body, contentType);
+  const head = `HTTP ${status}`;
+  if (!said) return head;
+  // Not said twice when the body already carries it. A Cloudflare title reads
+  // `api.example.com | 522: Connection timed out`, so the number is in the
+  // middle rather than at the front — and "HTTP 522: … | 522: …" reads as a
+  // bug in the panel rather than as an error from the provider.
+  if (said.includes(String(status))) return said.slice(0, DETAIL_MAX);
+  return `${head}: ${said}`.slice(0, DETAIL_MAX);
+}
+
+/**
+ * The same reading, without a status in front of it.
+ *
+ * For the one failure that is not an HTTP error: a **200** carrying a page
+ * instead of a stream. Saying "HTTP 200" there would be true and useless —
+ * the status is the part that was fine.
+ */
+export function describeBody(body, contentType = '') {
+  const text = typeof body === 'string' ? body.trim() : '';
+  if (!text) return '';
+  const type = String(contentType ?? '').toLowerCase();
+
+  // Sniffed as well as declared: a gateway that returns JSON under
+  // `text/plain` is common enough, and the parse either works or it does not.
+  if (type.includes('json') || text.startsWith('{') || text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text);
+      const said = parsed?.error?.message ?? parsed?.message
+        ?? (typeof parsed?.error === 'string' ? parsed.error : null);
+      if (said) return collapse(String(said));
+    } catch {
+      // Not JSON after all — fall through and read it as prose.
+    }
+  }
+
+  const title = TITLE.exec(text)?.[1];
+  if (title?.trim()) return collapse(unescapeHtml(title));
+
+  // Whatever is left, with the markup taken out. `<script>` and `<style>` go
+  // whole rather than being reduced to their contents, or the "message" is a
+  // page's stylesheet.
+  return collapse(unescapeHtml(text.replace(HIDDEN, ' ').replace(TAG, ' ')));
+}
+
+const TITLE = /<title[^>]*>([^]*?)<\/title>/i;
+const HIDDEN = /<(script|style)[^>]*>[^]*?<\/\1>/gi;
+const TAG = /<[^>]*>/g;
+
+/** Newlines and runs of spaces become one space: this is going on one line. */
+const collapse = (text) => text.replace(/\s+/g, ' ').trim();
+
+/** Only the five that matter, and only because a <title> really does use them. */
+function unescapeHtml(text) {
+  const named = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
+  return text.replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => named[name]);
 }
 
 /** Environment variable holding the key for a named provider. */

@@ -1265,19 +1265,31 @@ const COMPOSER_HINT = 'Enter sends · Shift+Enter adds a line';
 let waitTicker = null;
 let waitNode = null;
 
-function showWait(wrap, ms) {
+/**
+ * The countdown, and what it is counting down to.
+ *
+ * `lead` because a 502 is not a rate limit and saying so would be a sentence
+ * that is untrue about the thing that happened. The clock is the same; what it
+ * is waiting on is not, and the reader is owed the difference — one of these
+ * clears on its own and the other means something is broken upstream.
+ */
+function showWait(wrap, ms, { lead = 'Rate limited', tail = '', detail = '' } = {}) {
   clearWait();
   if (!wrap) return;
   waitNode = document.createElement('div');
   waitNode.className = 'turn-wait';
+  // The whole message on hover. It can be a sentence from a gateway and the
+  // line it sits on is 11px in a 345px panel, so it is offered rather than
+  // wrapped across three rows of a transcript.
+  if (detail) waitNode.title = detail;
   wrap.append(waitNode);
 
   const until = Date.now() + ms;
   const draw = () => {
     const left = Math.max(0, Math.round((until - Date.now()) / 1000));
     waitNode.textContent = left > 0
-      ? `Rate limited — retrying in ${left}s`
-      : 'Rate limited — retrying now';
+      ? `${lead} — retrying in ${left}s${tail}`
+      : `${lead} — retrying now${tail}`;
     // The clock stops at zero and the line stays: the retry may itself be
     // refused, and a counter running into negative numbers says less than a
     // line that admits it is waiting on the server now.
@@ -1346,6 +1358,22 @@ function ask(text) {
   }
   syncChatBar();
 
+  runTurn();
+}
+
+/**
+ * Run a turn against the conversation as it currently stands.
+ *
+ * Split out of `ask()` so it can be entered a second time. Everything the
+ * request is built from is read at the moment it is sent — `forWire(liveView()
+ * .tail)`, down at the bottom of this function — so calling it again after a
+ * failure re-asks the question already sitting at the end of `messages` rather
+ * than appending a second copy of it. That is the whole of the Retry control.
+ *
+ * Nothing in here reads the text that was typed: `ask()` has already turned it
+ * into a message and drawn it.
+ */
+function runTurn() {
   // Kept whole, not only destructured. `target()` falls back to this, and a
   // fallback assembled by hand is a copy of `turn()`'s shape that nobody
   // updates: adding the timestamp element gave every reply *without* a tool
@@ -1720,6 +1748,28 @@ function ask(text) {
       }
 
       /*
+       * Something else failed and the agent is trying again.
+       *
+       * A gateway 502, a Cloudflare 520, a connection that never landed. Every
+       * 4xx and 5xx is retried now before the first token, and this is what
+       * makes that visible — without it a turn that took three attempts is a
+       * turn that sat still for three seconds for no stated reason, which is
+       * the hang the rate-limit countdown already exists to prevent.
+       *
+       * Its own case rather than `rate_limited`'s, because they are different
+       * facts: one is a window that will pass, the other is something upstream
+       * being broken, and only the second is worth worrying about.
+       */
+      case 'retrying': {
+        showWait(target().wrap, event.waitMs, {
+          lead: event.status ? `Provider error ${event.status}` : 'Could not reach the provider',
+          tail: ` (attempt ${event.attempt})`,
+          detail: event.message ?? '',
+        });
+        break;
+      }
+
+      /*
        * A reply that met the output cap and is being asked for the rest.
        *
        * In the hint rather than in the transcript, because the answer is one
@@ -1871,7 +1921,7 @@ function ask(text) {
         // What it managed before the error is still what it did. The last
         // round already wrote itself down; this keeps anything said since.
         recordTurn();
-        turn('error', explain(event));
+        offerRetry(turn('error', explain(event)).wrap);
         finish();
         break;
       }
@@ -1912,9 +1962,13 @@ function ask(text) {
       // The case this record exists for. Whatever ran and whatever was said is
       // written down before the note explaining that the rest never arrived.
       recordTurn();
-      turn('note', 'The connection to the agent dropped before the reply finished — '
+      // Offered here too, and refused by `offerRetry` itself on the turns
+      // where it would be wrong: a drop before the model said anything leaves
+      // the question at the end of the conversation and is a clean re-ask,
+      // while one that cut a reply in half leaves that half and is not.
+      offerRetry(turn('note', 'The connection to the agent dropped before the reply finished — '
         + 'the turn was cut, not completed. Check the agent window; a command it had '
-        + 'already started is still running there.');
+        + 'already started is still running there.').wrap);
     }
   });
   port.postMessage({
@@ -1941,6 +1995,47 @@ function ask(text) {
   });
 }
 
+/**
+ * Offer to run the failed turn again.
+ *
+ * Only when the conversation ends with a question of yours — which is every
+ * failure before the first token, and every one where the agent's own attempts
+ * ran out. Those are the cases where re-asking is exactly re-asking.
+ *
+ * A turn that broke *after* saying something has recorded what it said, so the
+ * conversation ends with a half-written reply instead. Retrying there would
+ * either duplicate it or throw away work already on screen, and neither is
+ * what a button called "Try again" should do — that turn keeps its half-answer
+ * and its ordinary controls.
+ *
+ * No duplicate is possible on the path that is offered: `runTurn` builds its
+ * payload from `messages` at the moment it sends, and the unanswered question
+ * is already the last thing in it.
+ */
+function offerRetry(wrap) {
+  if (!wrap || messages.at(-1)?.role !== 'user') return;
+  const row = document.createElement('div');
+  // Not `.turn-actions`: that row is hidden until the turn is hovered, which
+  // is right for Copy and wrong for the one control that says what to do about
+  // what just went wrong.
+  row.className = 'turn-retry';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'linky';
+  button.textContent = 'Try again';
+  button.setAttribute('aria-label', 'Send the same question again');
+  button.addEventListener('click', () => {
+    // A turn already running would end up with two ports writing into one
+    // transcript. The button is drawn on a finished turn, but a reader can be
+    // quick and the panel can be redrawn underneath one.
+    if (turnInFlight) return;
+    wrap.remove();
+    runTurn();
+  });
+  row.append(button);
+  wrap.append(row);
+}
+
 function explain(event) {
   const map = {
     not_paired: 'Not paired with the agent. Open Setup.',
@@ -1951,9 +2046,24 @@ function explain(event) {
     rate_limited: 'Rate limited by the provider — try again shortly.',
     refusal: event.message ?? 'The model declined this request.',
     connection_failed: 'Could not reach the provider.',
+    // A 200 with a page in it rather than a stream — a Cloudflare challenge,
+    // a captive portal, an interstitial. Named, because the alternative was an
+    // empty bubble and no error at all.
+    not_a_stream: event.message
+      ? `The provider answered with a page rather than a reply: ${event.message}`
+      : 'The provider answered with a page rather than a reply.',
+    empty_response: 'The provider returned an empty reply.',
     extension_stale: STALE_WORKER,
   };
-  return map[event.code] ?? event.message ?? event.code ?? 'Something went wrong.';
+  if (map[event.code]) return map[event.code];
+  // An HTTP status with nothing mapped to it still has to read as a sentence.
+  // `describeHttpError` on the agent side has already turned the body into one
+  // line — a Cloudflare page into its title rather than into its markup — so
+  // there is something worth showing here even for a code nobody anticipated.
+  if (/^http_\d+$/.test(event.code ?? '')) {
+    return event.message ?? `The provider returned ${event.code.replace('http_', 'HTTP ')}.`;
+  }
+  return event.message ?? event.code ?? 'Something went wrong.';
 }
 
 /**

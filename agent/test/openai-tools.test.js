@@ -652,3 +652,244 @@ test('a model with no published cap no longer gets a flat 4,096', async () => {
     },
   );
 });
+
+/*
+ * Retrying, which is now every 4xx and 5xx rather than only a 429.
+ *
+ * The waits are real and the ladder is `[400ms, 2s]`, so a test that exhausts
+ * three attempts costs 2.4 seconds of wall clock. That is the price of testing
+ * the thing rather than a mock of it, and it is why these live at the end.
+ */
+
+/** A failing response, with whatever body and headers the endpoint felt like. */
+const failing = (status, body = '', headers = {}) => () => new Response(body, { status, headers });
+
+/** Cloudflare's shape: an HTML page, and the whole answer in its <title>. */
+const cloudflare = (status, what) => failing(
+  status,
+  `<!DOCTYPE html><html lang="en-US"><head><title>api.example.test | ${status}: ${what}</title>`
+  + `<style>body{margin:0}</style></head><body><h1>Error ${status}</h1></body></html>`,
+  { 'content-type': 'text/html; charset=UTF-8' },
+);
+
+test('a gateway error is asked again, and the turn survives it', async () => {
+  // A 502 is a proxy that missed the origin: the request never reached a model,
+  // so replaying it costs a round trip and duplicates nothing.
+  let calls = 0;
+  const retries = [];
+  await withFetch(
+    [() => (++calls <= 2
+      ? new Response('{"error":{"message":"upstream unavailable"}}',
+        { status: 502, headers: { 'content-type': 'application/json' } })
+      : sse([delta({ content: 'hello' }, 'stop')]))],
+    async () => {
+      const events = [];
+      for await (const e of provider().stream({ messages: [{ role: 'user', content: 'hi' }] })) {
+        if (e.type === 'retrying') retries.push(e);
+        events.push(e);
+      }
+      assert.equal(calls, 3, 'it asked again, twice');
+      assert.equal(events.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'hello');
+      assert.equal(events.at(-1).type, 'done');
+    },
+  );
+  // Said out loud, and said as what it is. Calling a 502 `rate_limited` would
+  // put a sentence on screen that is untrue about what happened.
+  assert.equal(retries.length, 2);
+  assert.deepEqual(retries.map((e) => e.attempt), [1, 2]);
+  assert.equal(retries[0].status, 502);
+  assert.match(retries[0].message, /upstream unavailable/);
+  // The short ladder, not the rate-limit one: nothing here said to wait.
+  assert.equal(retries[0].waitMs, 400);
+  assert.equal(retries[1].waitMs, 2_000);
+});
+
+test('a connection that never lands is asked again too', async () => {
+  // DNS, a reset, a TLS failure. The safest thing in the file to replay,
+  // because nothing reached the model at all.
+  let calls = 0;
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => {
+    if (++calls === 1) throw new TypeError('fetch failed');
+    return sse([delta({ content: 'back' }, 'stop')]);
+  };
+  try {
+    const events = await drain(provider().stream({ messages: [{ role: 'user', content: 'hi' }] }));
+    assert.equal(calls, 2);
+    assert.equal(events.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'back');
+    const said = events.find((e) => e.type === 'retrying');
+    // No response, so no status — and the panel words that case differently.
+    assert.equal(said.status, 0);
+    assert.match(said.message, /Could not reach/);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('a Cloudflare page is reported as its reason, not as its markup', async () => {
+  // The transcript used to get the first 300 characters of an HTML document,
+  // which is `<!DOCTYPE html><html lang="en-US"><head><title>` and nothing
+  // else — a slab of markup where the reason should be.
+  let calls = 0;
+  await withFetch(
+    [(...args) => { calls += 1; return cloudflare(522, 'Connection timed out')(...args); }],
+    async () => {
+      await assert.rejects(
+        drain(provider().stream({ messages: [{ role: 'user', content: 'hi' }] })),
+        (err) => {
+          assert.equal(err.code, 'http_522');
+          // No `HTTP 522:` in front of it: the title already says 522, and
+          // saying it twice reads as a bug in the panel.
+          assert.equal(err.message, 'api.example.test | 522: Connection timed out');
+          assert.ok(!err.message.includes('<'), 'no markup reaches the reader');
+          assert.equal(err.retryable, true, 'and it is still worth a Retry by hand');
+          return true;
+        },
+      );
+    },
+  );
+  assert.equal(calls, 3, 'three attempts, so at most two waits');
+});
+
+test('a key that will never be accepted is retried too, and cheaply', async () => {
+  // The rule is every 4xx and 5xx with no exceptions, so a 401 spends the
+  // ladder like everything else. What keeps that affordable is the ladder
+  // itself: 400ms + 2s, not the rate limit's 15s + 30s.
+  let calls = 0;
+  const started = Date.now();
+  await withFetch(
+    [() => { calls += 1; return new Response('{"error":{"message":"Invalid API key"}}',
+      { status: 401, headers: { 'content-type': 'application/json' } }); }],
+    async () => {
+      await assert.rejects(
+        drain(provider().stream({ messages: [{ role: 'user', content: 'hi' }] })),
+        (err) => {
+          assert.equal(err.code, 'http_401');
+          assert.match(err.message, /Invalid API key/);
+          return true;
+        },
+      );
+    },
+  );
+  assert.equal(calls, 3);
+  const spent = Date.now() - started;
+  assert.ok(spent < 6_000, `the whole ceremony cost ${spent}ms, which is meant to be about 2.4s`);
+});
+
+test('a stated wait is honoured on a 503, not only on a 429', async () => {
+  // A gateway that sends `Retry-After` knows something we do not, and the
+  // ladder is only for the silence.
+  let waited = null;
+  await withFetch(
+    [(() => { let n = 0; return () => (n++ === 0
+      ? new Response('busy', { status: 503, headers: { 'retry-after': '0.05' } })
+      : sse([delta({ content: 'ok' }, 'stop')])); })()],
+    async () => {
+      for await (const e of provider().stream({ messages: [{ role: 'user', content: 'hi' }] })) {
+        if (e.type === 'retrying') waited = e;
+      }
+    },
+  );
+  assert.ok(waited, 'the failure was noticed');
+  assert.equal(waited.waitMs, 50, 'what the server asked for, not the ladder');
+});
+
+test('a page served with a 200 is a failure, not an empty reply', async () => {
+  // A Cloudflare challenge, a captive portal, an interstitial. `parseSSE`
+  // finds no frames in one and used to yield nothing at all — a turn that
+  // ended with an empty bubble and no error, indistinguishable from a model
+  // that chose to say nothing.
+  let calls = 0;
+  await withFetch(
+    [() => { calls += 1; return new Response(
+      '<html><head><title>Just a moment...</title></head><body>checking your browser</body></html>',
+      { status: 200, headers: { 'content-type': 'text/html' } }); }],
+    async () => {
+      await assert.rejects(
+        drain(provider().stream({ messages: [{ role: 'user', content: 'hi' }] })),
+        (err) => {
+          assert.equal(err.code, 'not_a_stream');
+          assert.match(err.message, /Just a moment/);
+          assert.equal(err.retryable, true);
+          return true;
+        },
+      );
+    },
+  );
+  // Retried like anything else: a challenge is exactly the kind of thing that
+  // is gone by the next request.
+  assert.equal(calls, 1, 'the status was 200, so the retry loop never saw it');
+});
+
+test('a stream with no frames in it is a broken response, not a short answer', async () => {
+  // The other half of the same problem: a body that claims to be a stream and
+  // carries nothing. Reported rather than returned as an empty turn.
+  await withFetch(
+    [() => new Response('', { status: 200, headers: { 'content-type': 'text/event-stream' } })],
+    async () => {
+      await assert.rejects(
+        drain(provider().stream({ messages: [{ role: 'user', content: 'hi' }] })),
+        (err) => {
+          assert.equal(err.code, 'empty_response');
+          assert.equal(err.retryable, true);
+          return true;
+        },
+      );
+    },
+  );
+});
+
+test('a reply already begun is never asked for twice', async () => {
+  // The one rule the whole mechanism rests on: retrying is safe before the
+  // first token and impossible after it, because the second attempt would say
+  // the first half again.
+  let calls = 0;
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => {
+    calls += 1;
+    // One frame, and then a body that dies. Enqueued from `pull` rather than
+    // `start`, because `controller.error()` discards whatever is still queued
+    // — erroring in the same tick would deliver no frame at all and test
+    // something else entirely.
+    let sent = false;
+    const body = new ReadableStream({
+      pull(controller) {
+        if (sent) return controller.error(new Error('socket closed'));
+        sent = true;
+        controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(delta({ content: 'half' }))}\n\n`));
+      },
+    });
+    return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+  try {
+    const events = [];
+    await assert.rejects(
+      (async () => {
+        for await (const e of provider().stream({ messages: [{ role: 'user', content: 'hi' }] })) events.push(e);
+      })(),
+      () => true,
+    );
+    assert.equal(calls, 1, 'asked once, because half an answer was already out');
+    assert.equal(events.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'half');
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('Setup reports a bad key at once rather than after the ladder', async () => {
+  // `test()` is the Setup pane asking whether a provider works. An answer that
+  // took three attempts to arrive at is the same answer, and this is the one
+  // place a person is waiting on a single request.
+  let calls = 0;
+  await withFetch(
+    [() => { calls += 1; return new Response('{"error":{"message":"Invalid API key"}}',
+      { status: 401, headers: { 'content-type': 'application/json' } }); }],
+    async () => {
+      const result = await provider().test();
+      assert.equal(result.ok, false);
+      assert.equal(result.code, 'http_401');
+      assert.match(result.detail, /Invalid API key/);
+    },
+  );
+  assert.equal(calls, 1);
+});

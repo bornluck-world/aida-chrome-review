@@ -174,6 +174,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D166](#d166) | The transcript reads the markdown it is written in | 2026-08-21 |
 | [D167](#d167) | A tool run is a thing you can name, collapse, and reconnect to | 2026-08-22 |
 | [D168](#d168) | A second rail, down the other edge, going to the answer | 2026-08-22 |
+| [D169](#d169) | Every 4xx and 5xx is asked again, and a failed turn can be asked again by hand | 2026-08-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -6858,3 +6859,107 @@ column is positioned ([D113](#d113)). Two real turns sent through the panel:
 "This machine is running Microsoft Windows 11 Pro.", both arriving as dots
 labelled with the answer, and clicking one putting that answer on screen with
 the dot filled while the other rail's mark stayed clear.
+
+
+## D169
+### Every 4xx and 5xx is asked again, and a failed turn can be asked again by hand
+
+A chat turn had exactly one retry in it: a 429. Everything else failed on the
+first try.
+
+That would be a defensible position if it had been the position. It was not.
+`retryableStatus()` classified 408, 409, 429 and every 5xx as retryable,
+`call()` stamped `retryable: true` onto the error, the route forwarded it and
+the panel received it — **and no layer branched on it.** A flag four layers
+carried and none of them read is not a design; it is a comment with a type.
+
+What it cost was the ordinary case. Cloudflare stands in front of most hosted
+providers and fails in three ways, all of which landed badly:
+
+- **520–527/530**, an HTML error page. The old `trim()` cut it to 300
+  characters, which for a Cloudflare document is
+  `<!DOCTYPE html><html lang="en-US"><head><title>` and nothing else — a slab
+  of markup in the transcript where the reason should be.
+- **A challenge served as `200 text/html`.** `parseSSE` finds no `data:` frames,
+  `round()` yielded nothing, and the turn ended with `(no content returned)`:
+  no error, no reason, and nothing to distinguish it from a model that chose
+  to say nothing.
+- **A 403 challenge**, which is the status a genuine "this key lacks access"
+  also uses.
+
+**Chosen:** retry every 4xx and 5xx before the first token, with no exceptions
+— and give the panel a Retry control for the failures that cannot be retried
+transparently.
+
+**Rejected:** the narrow version, gateway and transport errors only. It sounds
+more careful and it is not, because it needs a list of the statuses that
+"cannot change" and that list is wrong at both ends. A 403 is permanent from a
+vendor and a passing challenge from Cloudflare. A 404 is permanent for a bad
+model id and a routing blip on a gateway that has not finished deploying. The
+boundary is not a property of the status; it is a property of who sent it, and
+that is not knowable from the number.
+
+**The short ladder is what makes "no exceptions" affordable.** A 429 is a
+window the server described and is worth `[15s, 30s]`. Anything else has no
+window to wait for, so it gets `[400ms, 2s]` — two orders of magnitude apart.
+Three attempts at that costs 2.4 seconds, which is the whole price of retrying
+a key that will never be accepted, and a price worth paying to have one rule
+instead of a list. `Retry-After` still beats both ladders: a 503 that sends one
+knows something we do not.
+
+**Two events, not one.** A 502 announced as `rate_limited` would put a sentence
+on screen that is untrue about what happened, and the panel would have no way
+to tell a limit that will pass from a gateway that is broken. So `retrying`
+carries the status, the attempt and the provider's own words, and the countdown
+reads `Provider error 502 — retrying in 2s (attempt 2)` with the full message
+on hover.
+
+**A page is not a stream.** Two guards in `round()`: a content type that is
+present and clearly not a stream is a failure with the page's own words, and a
+stream that yielded no frames at all is `empty_response`. Both retryable. This
+is the fix for the worst of the three Cloudflare shapes — the one that produced
+no error at all.
+
+**A readable line out of any body.** `describeHttpError` reads JSON first
+(`error.message`, `message`, a bare `error` string), then an HTML `<title>` —
+which is not a heuristic, because Cloudflare puts the whole answer there,
+spelled `api.example.com | 522: Connection timed out` — and falls back to
+stripping tags. The status is prefixed unless the body already carries it,
+since "HTTP 522: … | 522: …" reads as a bug in the panel rather than an error
+from the provider.
+
+**And the panel can ask again.** `ask()` was six hundred lines that began by
+pushing a message, so re-running a turn was impossible: calling it again
+appended a second copy of the question the first one had failed on. Split at
+the line where the message is already drawn, everything after it is `runTurn()`
+— and because the payload is built from `forWire(liveView().tail)` *at the
+moment it is sent*, entering it a second time re-asks the question already
+sitting at the end of the conversation. No duplicate is possible; that is a
+property of where the payload is read, not of the button.
+
+Offered only when the conversation ends with a question of yours. That is every
+pre-token failure and every exhausted ladder. A turn that broke *after* saying
+something has recorded that half, so the conversation ends with a partial reply
+instead — retrying there would either duplicate it or throw away work already
+on screen, and neither is what a control called "Try again" should do.
+
+The Anthropic adapter joined the same mechanism: `maxRetries: 0` on the client,
+because the SDK's own two retries were invisible, on a schedule of their own,
+and meant the two adapters behaved differently with nothing saying so.
+
+Verified live at 345px against a stub that fails on demand. Two 502s then a
+real reply: the countdown showed both attempts and the turn completed. A
+Cloudflare 522 on every attempt: three requests, then
+`flaky.local | 522: Connection timed out` — no markup, no doubled status — and
+a Try again beside it; pressing it with the provider healthy completed the turn
+and left **one** copy of the question in the session file. A `200 text/html`
+challenge: `The provider answered with a page rather than a reply: Just a
+moment...` rather than an empty bubble. An empty event-stream:
+`The provider returned an empty reply.`
+
+**Known, and deliberately left:** a failed turn's question is in `messages` but
+not on disk, because `recordTurn()` writes nothing when there is no prose and
+nothing else saves on the way in. Retry works for as long as the panel stays
+open and the question is gone after a reload. Also unchanged: a turn has no
+wall-clock or idle deadline, so a provider that accepts the connection and then
+goes silent still hangs until the socket dies, with Stop the only exit.

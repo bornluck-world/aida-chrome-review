@@ -1,6 +1,9 @@
-import { ProviderError, textEvent, thinkingEvent, doneEvent, retryableStatus, keyEnvVar } from './base.js';
+import {
+  ProviderError, textEvent, thinkingEvent, doneEvent,
+  retryableStatus, keyEnvVar, describeHttpError, describeBody,
+} from './base.js';
 import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard.js';
-import { waitFor, sleep, tooLong, MAX_ATTEMPTS } from './rate-limit.js';
+import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS } from './rate-limit.js';
 import { flatten } from './content.js';
 import { log } from '../logger.js';
 
@@ -95,13 +98,23 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     return { name, model, changed };
   }
 
+  /**
+   * One request, and the response whatever its status.
+   *
+   * A failing status is not an exception here. That was already true of a 429,
+   * for a reason that was never specific to 429s: **only the caller can decide
+   * whether to ask again, and the decision needs the status and the headers**,
+   * which an exception throws away. So every status comes back the same way
+   * and `callWithBackoff` below is the one place that decides.
+   *
+   * What is still raised is a request that never became a response at all.
+   */
   async function call(body, signal) {
     const headers = { 'content-type': 'application/json', ...(config.headers ?? {}) };
     if (apiKey) headers.authorization = `Bearer ${apiKey}`;
 
-    let res;
     try {
-      res = await fetch(`${baseUrl}/chat/completions`, {
+      return await fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
@@ -109,49 +122,81 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       });
     } catch (err) {
       if (err?.name === 'AbortError') throw new ProviderError('aborted', 'Stream aborted.');
+      // DNS, a reset, a TLS failure. Nothing reached the model, which makes
+      // this the safest thing in the file to send again.
       throw new ProviderError('connection_failed', `Could not reach ${baseUrl}.`, { retryable: true });
     }
-
-    // A 429 goes back whole rather than as an error: only the caller can decide
-    // whether to wait, and the decision needs the headers, which an exception
-    // would have thrown away.
-    if (res.status === 429) return res;
-
-    if (!res.ok) {
-      const detail = await res.text().catch(() => '');
-      throw new ProviderError(`http_${res.status}`, trim(detail) || `HTTP ${res.status}`, {
-        retryable: retryableStatus(res.status),
-      });
-    }
-    return res;
   }
 
   /**
-   * Ask, and wait if the answer is "not so fast".
+   * What a failing response says, read from its own body.
    *
-   * Retried **only** on 429, and only here — before a single token has been
-   * yielded. A stream that breaks halfway cannot be retried without saying the
-   * first half twice, so the safe place to do this is the one place where
-   * nothing has been emitted yet.
+   * Consumes the body, so it is called once per response and only for one that
+   * has already failed.
+   */
+  async function said(res) {
+    return describeHttpError(
+      res.status,
+      await res.text().catch(() => ''),
+      res.headers.get('content-type'),
+    );
+  }
+
+  /** That, as the error it deserves. */
+  const asError = (res, detail) => new ProviderError(`http_${res.status}`, detail, {
+    retryable: retryableStatus(res.status),
+  });
+
+  /**
+   * Ask, and ask again if the answer was a failure.
    *
-   * Other retryable statuses are left alone on purpose: a 500 may or may not
-   * have had an effect, and turning "the server errored" into "the server
-   * errored three times" is a different decision from honouring a limit the
-   * server itself described.
+   * Retried on **every** 4xx and 5xx, and on a connection that never landed —
+   * and only here, before a single token has been yielded. A stream that
+   * breaks halfway cannot be retried without saying the first half twice, so
+   * the safe place for this is the one place where nothing has been emitted.
+   *
+   * It used to be 429 only, on the argument that a 500 may or may not have had
+   * an effect and three server errors are worse than one. That argument does
+   * not survive contact with what actually fails: a gateway 502, a Cloudflare
+   * 520 and a dropped TLS handshake are all a request that never reached a
+   * model, and they are most of the failures a hosted provider produces. The
+   * narrow rule needed a list of the statuses that "cannot change", and the
+   * list is wrong at both ends — see `retryableStatus`.
+   *
+   * The two ladders are the point. A 429 is a window the server described and
+   * is worth fifteen seconds; anything else has nothing to wait for and gets
+   * four hundred milliseconds. That is what makes "no exceptions" affordable:
+   * a key that will never be accepted costs 2.4 seconds of ceremony instead of
+   * forty-five, and there is still only one rule.
    */
   async function* callWithBackoff(body, signal) {
     for (let attempt = 0; ; attempt += 1) {
-      const res = await call(body, signal);
-      if (res.status !== 429) return res;
+      let res = null;
+      let broke = null;
+      try {
+        res = await call(body, signal);
+        if (res.ok) return res;
+      } catch (err) {
+        // `aborted` is the user, and a missing base URL will not improve by
+        // being asked twice. Only what claims to be retryable is retried,
+        // which is finally a use for a flag that four layers carried and none
+        // of them read.
+        if (!err?.retryable) throw err;
+        broke = err;
+      }
 
-      const detail = trim(await res.text().catch(() => ''));
+      const limited = res?.status === 429;
       const last = attempt >= MAX_ATTEMPTS - 1;
-      const wait = last ? null : waitFor(res, attempt);
+      // `Retry-After` wins in both ladders. A 503 that sends one knows
+      // something we do not, and the ladder is only for the silence.
+      const wait = last ? null : (limited ? waitFor(res, attempt) : retryWaitFor(res, attempt));
+      const detail = res ? await said(res) : broke.message;
 
       if (!wait) {
-        // Either we are out of attempts or the window is longer than a turn
-        // should sit through — a daily quota resets in hours, and no amount of
-        // waiting inside one request answers that.
+        // Out of attempts, or — for a limit — a window longer than a turn
+        // should sit through, since a daily quota resets in hours and no
+        // amount of waiting inside one request answers that.
+        if (!limited) throw broke ?? asError(res, detail);
         const how = tooLong(res);
         log.warn('rate_limited_gave_up', { provider: name, model, attempt: attempt + 1, clears: how });
         throw new ProviderError('rate_limited', how && !last
@@ -160,13 +205,29 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
           { retryable: true });
       }
 
-      log.info('rate_limited_waiting', {
-        provider: name, model, attempt: attempt + 1, waitMs: wait.ms, stated: wait.stated,
+      log.info(limited ? 'rate_limited_waiting' : 'provider_retrying', {
+        provider: name, model, attempt: attempt + 1, waitMs: wait.ms,
+        ...(limited ? { stated: wait.stated } : { status: res?.status ?? null, detail }),
       });
-      // Said out loud, because the alternative is a turn that appears to have
-      // stopped. The same lesson as compaction: a wait nobody can see is
-      // indistinguishable from a hang.
-      yield { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated };
+      /*
+       * Said out loud, because the alternative is a turn that appears to have
+       * stopped. The same lesson as compaction: a wait nobody can see is
+       * indistinguishable from a hang.
+       *
+       * Two events rather than one. Calling a 502 `rate_limited` would put a
+       * sentence on screen that is not true about the thing that happened, and
+       * the panel would have no way to tell a limit it should wait out from a
+       * gateway it should worry about.
+       */
+      yield limited
+        ? { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated }
+        : {
+          type: 'retrying',
+          status: res?.status ?? 0,
+          attempt: attempt + 1,
+          waitMs: wait.ms,
+          message: detail,
+        };
       try {
         await sleep(wait.ms, signal);
       } catch {
@@ -220,7 +281,29 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
   async function* round(body, signal, collected) {
     const res = yield* callWithBackoff(body, signal);
 
+    /*
+     * A 200 is not proof of an answer.
+     *
+     * A Cloudflare challenge, a captive portal and an interstitial all reply
+     * `200 text/html`. `parseSSE` finds no `data:` frames in one, yields
+     * nothing, and the turn used to end with an empty bubble and no error —
+     * the one failure shape indistinguishable from a model that chose to say
+     * nothing.
+     *
+     * Only a type that is *present and clearly not a stream* is refused here.
+     * An endpoint that sends none, or something ambiguous, falls through to
+     * the frame count below, which catches the same thing a moment later.
+     */
+    const type = res.headers.get('content-type') ?? '';
+    if (type && !/event-stream|json|octet-stream/i.test(type)) {
+      // Without the status, which was 200 and is the part that was fine.
+      const page = describeBody(await res.text().catch(() => ''), type);
+      throw new ProviderError('not_a_stream', page, { retryable: true });
+    }
+
+    let frames = 0;
     for await (const payload of parseSSE(res.body)) {
+      frames += 1;
       if (payload === '[DONE]') break;
       let chunk;
       try {
@@ -249,6 +332,14 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       if (choice.delta?.tool_calls) mergeToolCalls(collected.calls, choice.delta.tool_calls);
       // Non-streaming servers answer the same request with a whole message.
       if (choice.message?.tool_calls) mergeToolCalls(collected.calls, choice.message.tool_calls);
+    }
+
+    // Not one frame, from a response that said it was a stream. A body with
+    // nothing in it is a broken response, not a short answer — and it is
+    // retryable, because the usual cause is something between here and the
+    // model that has not finished being itself yet.
+    if (frames === 0) {
+      throw new ProviderError('empty_response', `${name} returned an empty stream.`, { retryable: true });
     }
   }
 
@@ -522,7 +613,12 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
 
   async function test() {
     try {
-      await call({ model, max_tokens: 1, messages: [{ role: 'user', content: 'ok' }] });
+      const res = await call({ model, max_tokens: 1, messages: [{ role: 'user', content: 'ok' }] });
+      // `call` hands a failing response back rather than throwing on one now,
+      // so the check that used to live inside it lives here. Not retried: this
+      // is the Setup pane asking whether a provider works, and an answer that
+      // took three attempts to arrive at is the same answer.
+      if (!res.ok) throw asError(res, await said(res));
       return { ok: true };
     } catch (err) {
       return { ok: false, detail: err.message, code: err.code };
@@ -601,6 +697,3 @@ async function* parseSSE(body) {
   if (tail.startsWith('data:')) yield tail.slice(5).trim();
 }
 
-function trim(text) {
-  return typeof text === 'string' ? text.slice(0, 300) : '';
-}

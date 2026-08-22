@@ -44,6 +44,22 @@ export const MAX_ATTEMPTS = 3;
  */
 const BLIND_WAITS_MS = [15_000, 30_000];
 
+/**
+ * The same, for a failure that is not a rate limit.
+ *
+ * A 502 is a gateway that missed the origin and a 520 is Cloudflare saying it
+ * does not know what happened; neither is a window that has to pass, and both
+ * are usually gone by the next request. Waiting fifteen seconds for one would
+ * be waiting for nothing.
+ *
+ * It is also what makes retrying **every** 4xx and 5xx affordable. A key that
+ * will never be accepted is retried too — that is the rule, and carving out
+ * 401 would mean carving out a list and arguing about its edges. With this
+ * ladder the whole ceremony costs 2.4 seconds before the panel says the key
+ * was rejected, which is a price worth paying to have one rule.
+ */
+const RETRY_WAITS_MS = [400, 2_000];
+
 /** `6m0s`, `1h2m3s`, `500ms`, `1s` — OpenAI spells its reset as a duration. */
 function durationMs(text) {
   const parts = [...text.matchAll(/(\d+(?:\.\d+)?)(ms|h|m|s)/g)];
@@ -112,15 +128,29 @@ export function retryAfterMs(res, now = Date.now()) {
  * is a real case — a daily quota resets in hours, and no amount of waiting
  * inside one turn is the answer to that.
  *
+ * What the server asked for wins whichever ladder is in play. A 503 that sends
+ * `Retry-After: 20` is telling you something it knows and you do not, and the
+ * ladder is only for the silence.
+ *
  * @returns {{ ms: number, stated: boolean } | null}
  */
-export function waitFor(res, attempt, now = Date.now()) {
+function ladderWait(res, attempt, ladder, now) {
   const stated = retryAfterMs(res, now);
   if (stated === null) {
-    return { ms: BLIND_WAITS_MS[Math.min(attempt, BLIND_WAITS_MS.length - 1)], stated: false };
+    return { ms: ladder[Math.min(attempt, ladder.length - 1)], stated: false };
   }
   if (stated > MAX_WAIT_MS) return null;
   return { ms: Math.max(0, stated), stated: true };
+}
+
+/** For a 429: the server described a window, so the blind waits are long. */
+export function waitFor(res, attempt, now = Date.now()) {
+  return ladderWait(res, attempt, BLIND_WAITS_MS, now);
+}
+
+/** For anything else that failed: short, because nothing said to wait. */
+export function retryWaitFor(res, attempt, now = Date.now()) {
+  return ladderWait(res, attempt, RETRY_WAITS_MS, now);
 }
 
 /** A wait the user can interrupt. Stop has to work while nothing is happening. */
