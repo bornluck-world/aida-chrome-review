@@ -32,6 +32,27 @@
           <div class="detail" id="detail"></div>
         </div>
       </div>
+      <!--
+        The panel as a page of its own, in the card that says whether the
+        agent is answering — because "it works, now where is it" is the next
+        question, and the docked strip is reached from the toolbar icon while
+        this address is written down nowhere.
+
+        The URL is filled in by `options.js` rather than written here: the
+        extension id is not a constant. An unpacked extension takes a new one
+        whenever its key changes, so a hardcoded `chrome-extension://…` would
+        point at nothing, or at whatever else now holds that id.
+      -->
+      <div class="row" style="margin-top:12px">
+        <div style="flex:1">
+          <button class="secondary" id="open-panel">Open AIDA in a tab</button>
+          <div class="detail" style="margin-top:6px">
+            The same panel as the docked strip, in a full window — room for a
+            long transcript, and a tab you can keep.
+            <code id="panel-url"></code>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div class="card">

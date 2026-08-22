@@ -1478,6 +1478,8 @@ Then, **per browser**, four things that are all easy to forget:
 
 Finally, open only the sites you need from **Models**. The site name opens or activates the tab; access is already granted.
 
+The panel is reachable two ways once that is done: the toolbar icon docks it as a strip, and **Open AIDA in a tab** on the options page opens the same panel as a full page — the address is `chrome.runtime.getURL`'d rather than written down, since the extension id changes with the key, and a tab already showing it is brought forward instead of duplicated ([D171](SUMMARIZE.md#d171)); verified live 2026-08-23 from both states.
+
 ### 15.2 Confirming it is actually up
 
 Three checks, in increasing cost. Do them in order; each one's failure points somewhere different.

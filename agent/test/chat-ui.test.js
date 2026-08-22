@@ -1398,3 +1398,37 @@ test('Overview can be read as well as inspected', () => {
   // And nothing in the rendered view may widen a 345px panel.
   assert.match(panelCss, /\.sent-md :is\(pre, table\) \{[^}]*overflow-x: auto/s);
 });
+
+test('Setup opens the panel as a page, at an address it does not guess', () => {
+  const setupHtml = readFileSync(new URL('../../extension/options/index.html', import.meta.url), 'utf8');
+  const setupJs = readFileSync(new URL('../../extension/options/options.js', import.meta.url), 'utf8');
+  const manifest = JSON.parse(readFileSync(new URL('../../extension/manifest.json', import.meta.url), 'utf8'));
+
+  assert.match(setupHtml, /id="open-panel"/);
+  // The address itself is on screen, so it can be copied or bookmarked - and so
+  // the button has something to fall back to if it ever cannot open a tab.
+  assert.match(setupHtml, /id="panel-url"/);
+  assert.match(setupJs, /el\('panel-url'\)\.textContent = panelUrl;/);
+
+  // Asked for, never written down. The id in `chrome-extension://<id>/` belongs
+  // to this install and changes with the extension's key, so a spelled-out
+  // address points at nothing - or at whatever else now holds that id.
+  assert.match(setupJs, /chrome\.runtime\.getURL\('sidepanel\/index\.html'\)/);
+  assert.ok(
+    !/chrome-extension:\/\/[a-p]{32}/.test(setupJs + setupHtml),
+    'no extension id is hardcoded',
+  );
+  // And the path it asks for is the one the manifest serves the panel from.
+  assert.equal(manifest.side_panel.default_path, 'sidepanel/index.html');
+
+  // A tab already showing it is brought forward rather than joined by a second:
+  // two copies are two live ports to the agent and two views of one
+  // conversation, and the new one is the one you would then be typing into.
+  assert.match(setupJs, /chrome\.tabs\.query\(\{ url: panelUrl \}\)/);
+  assert.match(setupJs, /chrome\.tabs\.update\(open\.id, \{ active: true \}\)/);
+  // Active in its own window is invisible from another one.
+  assert.match(setupJs, /chrome\.windows\.update\(open\.windowId, \{ focused: true \}\)/);
+  // `tabs` is what makes that query possible; without it the URL filter matches
+  // nothing and every press opens another copy.
+  assert.ok(manifest.permissions.includes('tabs'), 'the query has the permission it needs');
+});

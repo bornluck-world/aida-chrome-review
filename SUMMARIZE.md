@@ -176,6 +176,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D168](#d168) | A second rail, down the other edge, going to the answer | 2026-08-22 |
 | [D169](#d169) | Every 4xx and 5xx is asked again, and a failed turn can be asked again by hand | 2026-08-23 |
 | [D170](#d170) | A dot for the end of the transcript, room where the working stops, and an Overview you can read | 2026-08-23 |
+| [D171](#d171) | Setup can open the panel as a page, at an address it asks for rather than knows | 2026-08-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -7050,3 +7051,38 @@ markdown elements across 30 labelled blocks and 404,718 characters, switched to
 ends of the rail rule were checked as well: a conversation with every message
 compacted draws two children, no turns, and one end dot on each rail; an empty
 one draws neither.
+
+
+## D171
+### Setup can open the panel as a page, at an address it asks for rather than knows
+
+The panel runs perfectly well as an ordinary tab, and nothing in the product
+said so. The toolbar icon gives you the docked strip; the strip has a **Dock**
+button for putting it back; the full-page address existed and was written down
+nowhere, so reaching it meant knowing that `chrome-extension://<id>/` is a
+thing and finding the id in `chrome://extensions`. One button on Setup, in the
+card that says whether the agent is answering — because "it works, now where is
+it" is the next question.
+
+**The address is asked for, never written down.** `chrome.runtime.getURL()`,
+not a literal. The id in `chrome-extension://<id>/…` belongs to one install: an
+unpacked extension takes a new one whenever its key changes, and this project
+loads unpacked into two browsers. A hardcoded address would point at nothing,
+or — worse, and silently — at whatever else now holds that id. A test pins it:
+no 32-character id appears in either file.
+
+**A tab already showing the panel is brought forward, not joined by a second.**
+Two copies are two live ports to the agent and two views of one conversation,
+and the second one is the one you would then be typing into — which is not the
+one your work is in. `chrome.tabs.query({ url })` finds it, and the focus is
+two calls rather than one: making a tab active in a window you are not looking
+at moves nothing you can see, so the window is raised too.
+
+The address is also printed beside the button, which is the part that survives
+the button. It can be copied, bookmarked, or typed into the other browser.
+
+Verified live in the browser at hand. With no panel tab open, one press left
+exactly one, titled AIDA with its log and both rails; with one already open, a
+second press left the count at one and said *"Brought the open panel to the
+front."* The address shown matched `chrome.runtime.getURL` exactly, and the
+button fits the 520px Setup column at 153px with nothing overflowing.

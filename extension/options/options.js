@@ -101,6 +101,41 @@ el('open-inspect').addEventListener('click', async () => {
   }
 });
 
+/**
+ * The side panel, opened as an ordinary tab.
+ *
+ * `chrome.runtime.getURL` rather than a written-out address: the id in
+ * `chrome-extension://<id>/…` belongs to this install and changes with the
+ * extension's key, so the only correct spelling of it is the one the runtime
+ * hands over.
+ *
+ * A tab already showing it is focused rather than joined by a second. Two
+ * copies are two live ports to the agent and two views of one conversation,
+ * and the one you would then be typing into is the new one — which is not the
+ * one your work is in.
+ */
+const panelUrl = chrome.runtime.getURL('sidepanel/index.html');
+el('panel-url').textContent = panelUrl;
+
+el('open-panel').addEventListener('click', async () => {
+  try {
+    const [open] = await chrome.tabs.query({ url: panelUrl });
+    if (open) {
+      await chrome.tabs.update(open.id, { active: true });
+      // The tab can be in another window, where making it active moves
+      // nothing you can see.
+      await chrome.windows.update(open.windowId, { focused: true });
+      say('Brought the open panel to the front.', 'ok');
+      return;
+    }
+    await chrome.tabs.create({ url: panelUrl });
+  } catch (err) {
+    // The address is on screen either way, so this stays a message rather
+    // than a dead end.
+    say(`Could not open the panel: ${err?.message ?? err}. Copy the address below.`, 'bad');
+  }
+});
+
 el('unpair').addEventListener('click', async () => {
   await send(MSG.UNPAIR);
   say('Token forgotten. Restart the agent to pair again.', 'ok');
