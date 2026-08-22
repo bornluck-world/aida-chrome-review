@@ -1273,3 +1273,128 @@ test('a retry says what it is retrying, and does not call it a rate limit', () =
   // And a status nobody mapped still reads as a sentence rather than as a code.
   assert.match(explain, /\^http_\\d\+\$/);
 });
+
+test('each rail ends in a dot for the newest line, which is not a message', () => {
+  // The old rule hid a rail below two dots, because one dot is not a rail - it
+  // points at the only thing there is. The end dot is not a message: the moment
+  // there is anything to scroll, the newest line is somewhere other than where
+  // you are. So both columns arrive with the first turn and stay.
+  assert.match(panelJs, /rail\.hidden = !log\.firstElementChild \|\| Boolean\(el\('empty'\)\);/);
+  assert.ok(!panelJs.includes('rail.hidden = stops.length < 2;'), 'the two-dot rule is gone');
+  // Contents, not turns: a conversation whose messages are all behind a
+  // compaction has a summary, a Show-earlier control and a scrollbar, and not
+  // one `.turn`. Keyed to turns, the rail went blank beside a transcript you
+  // could plainly scroll - found by opening one.
+  assert.ok(!panelJs.includes("rail.hidden = !log.querySelector('.turn')"), 'and the turn rule with it');
+
+  // On both rails rather than shared: the rails are two columns and your hand
+  // is already in one of them.
+  assert.match(panelJs, /rail\.append\(endDot\(spec\)\);/);
+  const end = panelJs.slice(panelJs.indexOf('function endDot(spec) {'));
+  const body = end.slice(0, end.indexOf('\n}\n'));
+  assert.match(body, /'prompt-dot is-end'/);
+  assert.match(body, /aria-label', 'Go to the newest message'/);
+  // The same scroll `catchUp()` makes, so arriving by hand and being carried
+  // here by a reply land in the same place.
+  assert.match(body, /log\.scrollTo\(\{ top: log\.scrollHeight, behavior: 'smooth' \}\)/);
+  assert.match(body, /dot\.blur\(\);/);
+
+  // Counted in the fitting, or a rail that filled exactly would push its own
+  // end dot out of its column.
+  assert.match(panelJs, /layoutRail\(rail, stops\.length \+ 1\)/);
+  // Lit when the foot of the transcript is on screen - the question the stop
+  // dots answer, asked about a different thing.
+  assert.match(panelJs, /const left = log\.scrollHeight - log\.scrollTop - log\.clientHeight;/);
+  assert.match(panelJs, /'is-visible', left <= AT_BOTTOM_PX/);
+  assert.match(panelJs, /const AT_BOTTOM_PX = 4;/);
+
+  // A ring, not a disc: it is the one dot in the column that does not stand
+  // for a message.
+  const rule = panelCss.match(/\.prompt-dot\.is-end \{[^}]*\}/s)?.[0] ?? '';
+  assert.match(rule, /box-shadow: inset 0 0 0 1px var\(--line\)/);
+  assert.match(rule, /background: transparent/);
+  // And no pseudo-element of its own - both of them belong to its balloon.
+  assert.ok(!/\.prompt-dot\.is-end::/.test(panelCss), 'the balloon keeps ::before and ::after');
+});
+
+test('the working is tighter than the finding, and set apart from it', () => {
+  // An answer that took six commands is six cards stacked over one paragraph.
+  const tool = panelCss.match(/\n\.tool \{[^}]*\}/s)?.[0] ?? '';
+  assert.match(tool, /padding: 7px 9px/);
+  assert.match(tool, /gap: 6px/);
+  // The card still has to look like a card, so the room came out of the
+  // padding rather than out of anything that says what it is.
+  assert.match(tool, /border: 1px solid var\(--line\)/);
+  assert.match(tool, /background: var\(--field\)/);
+
+  // A collapsed run is one line about a run, and should take about as much
+  // room as a line.
+  const collapsed = panelCss.match(/\.tool-collapsed \{[^}]*\}/s)?.[0] ?? '';
+  assert.match(collapsed, /padding: 5px 7px/);
+
+  // A turn is a 3px flex column, which is right between two cards - they are
+  // one sequence - and wrong between the last card and the reply the whole
+  // sequence was for.
+  assert.match(
+    panelCss,
+    /\.turn > :is\(\.tool, \.tool-collapsed, \.show-runs, \.tool-actions\) \+ \.bubble \{ margin-top: 9px; \}/,
+  );
+  // Every block that can stand at that join is named: the runs go in before
+  // the bubble, and so do the two controls beside them.
+  assert.match(panelJs, /t\.bubble\.before\(more\)/);
+  assert.match(panelJs, /t\.bubble\.before\(collapseTurnControl\(/);
+});
+
+test('the browser skill keeps what it downloads', () => {
+  const skill = readFileSync(new URL('../../skills/browser-control/SKILL.md', import.meta.url), 'utf8');
+  const flat = skill.replace(/\s+/g, ' ');
+  // A file the user asked for belongs to the user, not to the command that
+  // produced it.
+  assert.match(flat, /Leave what you downloaded where it landed/);
+  assert.match(flat, /do not delete it when you are done with it/);
+  // Nor written somewhere temporary in order to be read once.
+  assert.match(flat, /do not write it somewhere temporary/);
+  // The working directory is the conversation's own folder, and it is meant to
+  // accumulate: the next command can use what the last one left.
+  assert.match(flat, /this conversation's own folder and it is meant to accumulate/);
+  // And a file nobody can find is a file that was not kept.
+  assert.match(flat, /Say where the file is and what it is called/);
+});
+
+test('Overview can be read as well as inspected', () => {
+  assert.match(panelHtml, /id="sentView"/);
+  // A div, not a pre: the rendered view puts headings, lists and tables in
+  // there, and `pre` takes phrasing content.
+  assert.match(panelHtml, /<div class="sent-text" id="sentText">/);
+  assert.ok(!panelHtml.includes('<pre class="sent-text"'), 'the pre is gone');
+
+  // Rendered first: the pane is opened to find out what the model is about to
+  // be handed, and what it is handed is markdown.
+  assert.match(panelJs, /let sentRendered = true;/);
+  // Named for what it will do, like the Source control on a message.
+  assert.match(panelJs, /button\.textContent = sentRendered \? 'Source' : 'Rendered';/);
+
+  // A repaint, not a reload. The system half costs a round trip to the agent,
+  // and drawing the same text a second way must not cost what a model change
+  // costs - nor show a view of a request different from the one beside it.
+  const listener = panelJs.slice(panelJs.indexOf("el('sentView')?.addEventListener"));
+  const handler = listener.slice(0, listener.indexOf('});'));
+  assert.match(handler, /sentRendered = !sentRendered;/);
+  assert.match(handler, /paintSentBody\(\);/);
+  assert.ok(!/refreshSentBody/.test(handler), 'switching views asks the agent for nothing');
+
+  // Source stays exactly the bytes it has always shown, and the rendered view
+  // is composed from the same parts rather than split back out of them: a
+  // message quoting a `-- label --` rule would break into blocks nobody sent.
+  assert.match(panelJs, /pane\.textContent = sentSource;/);
+  assert.ok(!/sentSource\.split/.test(panelJs), 'the blocks are not re-parsed out of the source');
+
+  // The parameters are fields on the request, not prose in it, so they stay
+  // monospace in both views; everything else goes through the transcript's own
+  // renderer.
+  assert.match(panelJs, /body\.className = 'sent-raw';/);
+  assert.match(panelJs, /renderMarkdown\(body, text\);/);
+  assert.match(panelCss, /\.sent-text\.is-rendered \{[^}]*white-space: normal/s);
+  // And nothing in the rendered view may widen a 345px panel.
+  assert.match(panelCss, /\.sent-md :is\(pre, table\) \{[^}]*overflow-x: auto/s);
+});

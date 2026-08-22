@@ -523,6 +523,32 @@ body.panel {
 .prompt-rail.is-dense .prompt-dot { width: 4px; height: 4px; }
 
 /*
+  The dot at the foot of each rail: where the transcript ends, not something
+  it says.
+
+  A ring rather than a disc, set a little apart from the run above it. It is
+  the one dot in the column that does not stand for a message, and the last
+  message is not the end of the transcript — a reply still being written, a
+  tool card, a note and an error all sit below the final dot in the rail.
+
+  Drawn with `box-shadow` rather than a border so the ring costs no layout at
+  either size, and with no separator rule above it: both pseudo-elements on
+  this button already belong to its balloon.
+*/
+.prompt-dot.is-end {
+  margin-top: 4px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+/* Lit for the same reason a stop dot is: what it points at is on screen. */
+.prompt-dot.is-end.is-visible {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--muted);
+}
+.prompt-dot.is-end:hover,
+.prompt-dot.is-end:focus-visible { background: var(--accent); box-shadow: none; }
+
+/*
   The five panels that are not the transcript. Each scrolls on its own — the
   Overview can be thousands of characters and Memory is two text areas — and
   none of them may widen the panel.
@@ -711,6 +737,21 @@ body.panel {
   color: var(--accent);
   word-break: break-word;
 }
+/*
+  The switch between the two views.
+
+  In the head rather than above the body, because it is a property of the
+  pane and not a line of it — and `margin-right: auto` so it sits beside the
+  title with the character count staying out at the right edge where it has
+  always been.
+*/
+.sent-view {
+  margin-right: auto;
+  padding: 0;
+  font-size: 10px;
+  font-weight: 500;
+}
+
 .sent-text {
   margin: 6px 0 0;
   /* Tall enough to read a skill in, short enough not to bury the transcript.
@@ -725,6 +766,52 @@ body.panel {
   line-height: 1.45;
   color: var(--muted);
 }
+
+/*
+  The same request, read rather than inspected.
+
+  Everything the monospace view sets is undone here — the wrapping, the face,
+  the size — because this view answers a different question. Source answers
+  "what exactly goes out"; rendered answers "what will the model be reading",
+  and a skill written as a table is a table to the model whatever it looks
+  like on the wire.
+*/
+.sent-text.is-rendered {
+  white-space: normal;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg);
+}
+.sent-block + .sent-block { margin-top: 12px; }
+/* Who the part belongs to, kept quiet: the labels are scaffolding around
+   the text, and at the same weight as the text they competed with it. */
+.sent-block-label {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+/* The parameters are fields on the request, not prose in it. They stay
+   monospace in both views, because `temperature: 0.7` rendered as a
+   paragraph is a line pretending to be a sentence. */
+.sent-raw {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+/* Markdown inside a 345px pane: the transcript's own rules, one size down.
+   Anything that does not wrap gets a scroller of its own rather than
+   widening the panel — measured at 345px, like every other width here. */
+.sent-md { overflow-wrap: anywhere; }
+.sent-md :is(h1, h2, h3, h4) { font-size: 11.5px; margin: 8px 0 3px; }
+.sent-md :is(p, ul, ol, pre, table) { margin: 4px 0; }
+.sent-md :is(pre, table) { display: block; max-width: 100%; overflow-x: auto; }
+.sent-md :is(ul, ol) { padding-left: 16px; }
 
 /* Sides, so a glance tells you who said what without reading the label.
    The panel is 345px, so a right-aligned bubble also needs a max-width — at
@@ -1127,14 +1214,24 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 
 /* ---------- tool / approval cards ---------- */
 
+/*
+  Tight, because a turn is mostly these.
+
+  An answer that took six commands is six of these cards stacked above one
+  paragraph, and at 11px/12px with an 8px inner gap the working outweighed
+  the finding on screen by a distance that had nothing to do with which of
+  the two you came to read. The card still has to look like a card — border,
+  fill, its command in a box of its own — so the room came out of the padding
+  rather than out of anything that says what it is.
+*/
 .tool {
   border: 1px solid var(--line);
   border-radius: 4px;
-  padding: 11px 12px;
+  padding: 7px 9px;
   background: var(--field);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .tool-head { font-size: 12px; font-weight: 650; }
@@ -1165,7 +1262,9 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 .tool-collapsed {
   border: 1px dashed var(--line);
   border-radius: 7px;
-  padding: 7px 9px;
+  /* Tighter still than the card it replaces: this is one line about a run,
+     and it should take about as much room as a line. */
+  padding: 5px 7px;
 }
 .tool-collapsed > summary {
   cursor: pointer;
@@ -1222,6 +1321,17 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 /* The same reason, for the two lines a card writes in its own voice. */
 .tool-head,
 .tool-why { overflow-wrap: anywhere; }
+
+/*
+  Where the working stops and the answer starts.
+
+  A turn is a flex column on a 3px gap, which is right between two cards —
+  they are one sequence and they read as one — and wrong between the last
+  card and the reply, which is the thing the whole sequence was for. Three
+  pixels made the answer look like a seventh card. The rule is on the bubble
+  rather than on the cards so it only ever appears once, at the join.
+*/
+.turn > :is(.tool, .tool-collapsed, .show-runs, .tool-actions) + .bubble { margin-top: 9px; }
 
 /* Quiet until the run is worth shrinking, like the turn controls are. */
 .tool-collapse { justify-content: flex-end; }

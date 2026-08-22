@@ -172,6 +172,11 @@ test('the preview carries them, and says so when a provider will not', async (t)
   // the conversation spends.
   const render = panelJs.slice(panelJs.indexOf('function renderSentBody()'));
   const body = render.slice(0, render.indexOf('\n}\n'));
-  assert.match(body, /pre\.textContent = head \+ \(body/);
+  assert.match(body, /sentSource = head \+ \(body/);
   assert.match(body, /blocks\.reduce\(\(n, \[, text\]\) => n \+ text\.length, 0\)/);
+  // And the rendered view is composed from the same parts rather than parsed
+  // back out of the string above: a message that quotes a `── label ──` rule
+  // would split into blocks that were never sent.
+  assert.match(body, /sentBlocks = \[/);
+  assert.match(body, /\.\.\.blocks\.map\(/);
 });

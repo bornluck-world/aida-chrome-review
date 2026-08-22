@@ -175,6 +175,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D167](#d167) | A tool run is a thing you can name, collapse, and reconnect to | 2026-08-22 |
 | [D168](#d168) | A second rail, down the other edge, going to the answer | 2026-08-22 |
 | [D169](#d169) | Every 4xx and 5xx is asked again, and a failed turn can be asked again by hand | 2026-08-23 |
+| [D170](#d170) | A dot for the end of the transcript, room where the working stops, and an Overview you can read | 2026-08-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -6963,3 +6964,89 @@ nothing else saves on the way in. Retry works for as long as the panel stays
 open and the question is gone after a reload. Also unchanged: a turn has no
 wall-clock or idle deadline, so a provider that accepts the connection and then
 goes silent still hangs until the socket dies, with Stop the only exit.
+
+
+## D170
+### A dot for the end of the transcript, room where the working stops, and an Overview you can read
+
+Four changes to the reading surfaces, and one of them moved a rule that had
+been right until it was not.
+
+**The rails end in a dot that is not a message.** Each rail already marked
+every question and every answer; neither marked *the end*, which is the one
+place a reader wants most often and the only one a rail could not reach — the
+last dot is the last message, and below it sit the reply still being written,
+the tool cards, the notes and the errors. So both rails now finish with a ring
+under a small gap: same size, same target, deliberately not a disc, because it
+does not stand for something said. It lights when the foot of the transcript is
+already on screen, which is the question every other dot answers, asked about a
+different thing.
+
+On **both** rails rather than shared between them. The rails are two columns
+and your hand is already in one of them; a single control on the other side is
+one you have to cross the transcript to reach.
+
+**And the rule for showing a rail moved from turns to contents.** It used to be
+`stops.length < 2` — one dot is not a rail, it points at the only thing there
+is. True while every dot was a message; false the moment one of them is the
+end. The first replacement was `log.querySelector('.turn')`, and *that* was
+wrong too, which the panel said out loud within a minute of being asked:
+opening a conversation whose every message is behind a compaction gave a
+summary, a Show-earlier control, a scrollbar — and no `.turn` at all, so both
+rails went blank beside a transcript you could plainly scroll. The test is now
+whether the log has anything in it that is not the placeholder. **A rule about
+what is on screen has to be asked of what is on screen**, not of the one kind
+of element that usually stands for it.
+
+**A tool card is tighter, and the answer is set apart from it.** An answer that
+took six commands is six cards stacked over one paragraph, and at `11px 12px`
+with an `8px` inner gap the working outweighed the finding by a distance that
+had nothing to do with which of the two you came to read. `7px 9px` and `6px`;
+the collapsed one-line form goes to `5px 7px`, since a line should cost about
+what a line costs. The card keeps its border, its fill and its command box —
+the room came out of the padding rather than out of anything that says what it
+is.
+
+The gap is the other half of it. A turn is a flex column on a `3px` gap, which
+is right between two cards — they are one sequence and they read as one — and
+wrong between the last card and the reply the whole sequence was for: three
+pixels made the answer look like a seventh card. `9px` more, on the bubble
+rather than on the cards, so it appears exactly once, at the join.
+
+**Overview renders the markdown it is about to send.** The pane existed to
+answer "what exactly goes out" and answered it in one monospace block, which is
+also the form in which a skill's tables, headings and fences are hardest to
+judge. Now it opens rendered and Source is one click away, in that order
+because the question you arrive with is what the model will be reading. Source
+remains the authority and its bytes are unchanged.
+
+Two things that are not obvious about how it is built. The switch is a repaint,
+not a reload: the system half of a preview costs a round trip to the agent, and
+paying it again to draw the same text a second way would make a view toggle
+cost what a model change costs. And the rendered view is composed from the same
+`blocks` array the source string is joined from, rather than parsed back out of
+it — splitting on `── label ──` would break on the first message that quoted
+one, which is any message about this pane. The parameters stay monospace in
+both views: they are fields on the request, not prose in it, and
+`temperature: 0.7` rendered as a paragraph is a line pretending to be a
+sentence.
+
+**The browser skill keeps what it downloads.** A rule, not a mechanism —
+nothing in the agent was deleting anything, and the only `rmSync` on the shell
+path removes a stdout-capture directory in the OS temp. What was missing was
+the instruction: a file the user asked for belongs to the user, not to the
+command that produced it, and the conversation's own folder is meant to
+accumulate — the next command can use what the last one left, and the user can
+open it after the conversation is over.
+
+Verified live at 345px against a 28-turn conversation with 87 tool cards: both
+rails 15 dots ending in a ring, `4px` above it; from the top of a 55,617px
+transcript one press landed at the foot with the dot lit and the ring at
+`rgb(162,157,148)`, and at the top it is dark at `rgb(50,47,43)`. Card padding
+measured `7px 9px` on a `6px` gap, the collapsed form `5px 7px`, and the join
+between the last run and the answer `12px`. Overview opened rendered with 452
+markdown elements across 30 labelled blocks and 404,718 characters, switched to
+`── parameters ──` and back, and nothing in it exceeded the 302px pane. The two
+ends of the rail rule were checked as well: a conversation with every message
+compacted draws two children, no turns, and one end dot on each rail; an empty
+one draws neither.

@@ -942,10 +942,15 @@
       <section class="chat-section" id="chatOverviewPanel" hidden>
         <div class="section-head">
           <span>Sent to the model</span>
+          <button type="button" class="linky sent-view" id="sentView"
+            aria-label="Show the request as the markdown it is written in">Source</button>
           <span class="sent-size" id="sentSize"></span>
         </div>
         <div class="sent-tools" id="sentTools" hidden></div>
-        <pre class="sent-text" id="sentText">…</pre>
+        <!-- A div, not a pre: the rendered view puts headings, lists and
+             tables in here, and `pre` takes phrasing content. The source
+             view keeps `white-space: pre-wrap` from the class. -->
+        <div class="sent-text" id="sentText">…</div>
       </section>
     </section>
 

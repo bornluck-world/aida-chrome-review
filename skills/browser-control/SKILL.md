@@ -231,6 +231,13 @@ outcome available here.
   typing into it, and say what you found.
 - **Report the command you ran** alongside the result, so the user can see what
   touched their browser.
+- **Leave what you downloaded where it landed.** A page you saved, a cookie
+  jar you wrote, a file you fetched — do not delete it when you are done with
+  it, and do not write it somewhere temporary in order to read it once. Your
+  working directory is this conversation's own folder and it is meant to
+  accumulate: the next command can use what the last one left, and the user
+  can open it after the conversation is over. Say where the file is and what
+  it is called.
 
 ## What not to do
 

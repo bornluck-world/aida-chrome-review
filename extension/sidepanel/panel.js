@@ -895,6 +895,15 @@ const PROMPT_TIP_MAX = 90;
 const RAIL_STEPS = [[6, 6], [6, 3], [4, 3], [4, 2]];
 /** A rail's own vertical padding, which the fitting has to account for. */
 const RAIL_PAD = 2;
+/**
+ * How close to the foot of the transcript still counts as being there.
+ *
+ * Not zero: a scroller lands on fractional pixels at some zoom levels and on
+ * a display that is not at 1x, and an end dot that went dark while the last
+ * line was plainly on screen would be reporting the opposite of what you can
+ * see — the same rule the stop dots follow.
+ */
+const AT_BOTTOM_PX = 4;
 
 /**
  * The two rails, one down each edge of the transcript.
@@ -978,11 +987,31 @@ function renderRail(spec) {
   const stops = spec.stops();
   spec.shown = stops;
   rail.replaceChildren();
-  // One dot is not a rail — it points at the only thing there is.
-  rail.hidden = stops.length < 2;
+  /*
+   * Shown for any conversation that has anything in it.
+   *
+   * The old rule hid a rail below two dots, because one dot is not a rail —
+   * it points at the only thing there is. That was right while every dot was
+   * a message. The end dot is not a message: it goes to the newest line,
+   * which is somewhere else from wherever you are the moment there is
+   * anything to scroll. So both columns arrive with the first turn and stay,
+   * rather than appearing on the second answer and shifting the transcript
+   * sideways as they do.
+   *
+   * The test is the log's contents rather than its turns, because the two
+   * come apart: a conversation whose messages are all behind a compaction
+   * has a summary, a Show-earlier control and a scrollbar, and not one
+   * `.turn` — found by opening one, where a rail keyed to turns went blank
+   * beside a transcript you could plainly scroll. The placeholder is the
+   * only child that does not count; it is what "nothing here yet" looks
+   * like, and it is removed the moment anything arrives.
+   */
+  rail.hidden = !log.firstElementChild || Boolean(el('empty'));
   if (rail.hidden) return;
 
-  layoutRail(rail, stops.length);
+  // The end dot counts in the fitting. A rail that filled exactly without it
+  // would push it out of its own column.
+  layoutRail(rail, stops.length + 1);
   stops.forEach((node) => {
     const dot = document.createElement('button');
     dot.type = 'button';
@@ -1011,6 +1040,7 @@ function renderRail(spec) {
     });
     rail.append(dot);
   });
+  rail.append(endDot(spec));
   paintRail(spec);
   // And again after the next layout. This runs during rendering, and a panel
   // that has only just been shown can still report a zero-height scroller —
@@ -1018,6 +1048,36 @@ function renderRail(spec) {
   // no height. Treating a zero measurement as "not yet" rather than as a value
   // is the same lesson the composer's auto-grow learned.
   requestAnimationFrame(() => paintRail(spec));
+}
+
+/**
+ * The dot at the foot of a rail: the newest line, from wherever you are.
+ *
+ * Not a stop, and drawn so it cannot be read as one — a ring under a
+ * hairline rather than another disc in the run. Every other dot means "a
+ * message is here"; this one means "the end is here", and the two are not
+ * the same place: a reply still being written sits below the last dot in the
+ * rail, and so does every tool card and note that is not a message at all.
+ *
+ * On both rails rather than shared between them. The rails are two columns
+ * and your hand is already in one of them; a single control on the other
+ * side is one you have to cross the transcript to reach.
+ */
+function endDot(spec) {
+  const dot = document.createElement('button');
+  dot.type = 'button';
+  dot.className = 'prompt-dot is-end';
+  dot.setAttribute('aria-label', 'Go to the newest message');
+  dot.setAttribute('data-balloon-pos', spec.balloon);
+  dot.addEventListener('click', () => {
+    // The same scroll `catchUp()` makes, so arriving here by hand and being
+    // carried here by a reply land in the same place.
+    log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' });
+    // A tooltip left open over the newest line, which is the thing you came
+    // to read. The stop dots blur for the same reason.
+    dot.blur();
+  });
+  return dot;
 }
 
 /**
@@ -1146,6 +1206,15 @@ function paintRail(spec) {
     dot.classList.toggle('is-visible', seen[i]);
     dot.classList.toggle('is-selected', node === spec.selected);
   });
+
+  // The end dot is last and is not a stop, so it is painted by the same
+  // question asked about a different thing: is what I point at on screen?
+  // Lit means you are already at the foot of the transcript.
+  const end = dots.at(-1);
+  if (end?.classList.contains('is-end')) {
+    const left = log.scrollHeight - log.scrollTop - log.clientHeight;
+    end.classList.toggle('is-visible', left <= AT_BOTTOM_PX);
+  }
 }
 
 // Cheap enough for raw scroll events: a handful of `getBoundingClientRect`
@@ -4939,6 +5008,27 @@ let previewTimer = null;
  */
 let lastPreview = null;
 
+/**
+ * Which way Overview is showing the request.
+ *
+ * Rendered first. The pane is opened to find out what the model is about to
+ * be handed, and what it is handed is markdown — a skill written as a table
+ * is a table to the model, whatever the bytes look like. Source is one click
+ * away and remains the authority: this pane's whole job is to say what
+ * exactly goes out, and a rendering is one reading of that rather than the
+ * thing itself.
+ */
+let sentRendered = true;
+/**
+ * What the pane last composed, in both forms.
+ *
+ * Held so the switch is a repaint rather than a round trip: the system half
+ * costs a request to the agent, and asking for it again to draw the same text
+ * a second way would make a view toggle cost what a model change costs.
+ */
+let sentSource = '';
+let sentBlocks = [];
+
 async function refreshSentBody() {
   const pre = el('sentText');
   if (!pre) return;
@@ -5054,7 +5144,22 @@ function renderSentBody() {
   const head = parameters
     ? `── parameters ──\n${parameterLines(parameters)}\n\n`
     : '── parameters ──\nThis provider does not report what it sends.\n\n';
-  pre.textContent = head + (body || '(nothing — no instruction, no skills, nothing said)');
+  sentSource = head + (body || '(nothing — no instruction, no skills, nothing said)');
+  /*
+   * The same parts again, unjoined, for the rendered view.
+   *
+   * Two derivations from one `blocks` array rather than one parse of the
+   * other: the source view has to stay exactly the bytes it has always shown,
+   * and splitting a composed string back on `── label ──` would break on the
+   * first message that quoted one — which is any message about this pane.
+   */
+  sentBlocks = [
+    ['parameters', parameters
+      ? parameterLines(parameters)
+      : 'This provider does not report what it sends.', true],
+    ...blocks.map(([label, text]) => [label, text, false]),
+  ];
+  paintSentBody();
   // The size of the request, which is what a context limit is spent on — not
   // the size of the system block, which is a fraction of it once a
   // conversation is under way.
@@ -5072,6 +5177,51 @@ function renderSentBody() {
   line.push(tools?.length ? `tools: ${tools.join(', ')}` : 'tools: none');
   el('sentTools').textContent = line.join('  ·  ');
   el('sentTools').hidden = false;
+}
+
+/**
+ * Draw the request the way the switch is set.
+ *
+ * The labels are elements here rather than the `── you ──` rules of the
+ * source view. A rule drawn in dashes inside rendered markdown reads as
+ * something the prompt says; a label beside the text reads as the pane
+ * talking about it, which is what it is.
+ */
+function paintSentBody() {
+  const pane = el('sentText');
+  if (!pane) return;
+  const button = el('sentView');
+  if (button) {
+    // Named for what it will do, not for what is showing — the same way the
+    // Source control on a message is.
+    button.textContent = sentRendered ? 'Source' : 'Rendered';
+    button.setAttribute('aria-label', sentRendered
+      ? 'Show the request exactly as it is sent'
+      : 'Show the request as the markdown it is written in');
+  }
+  pane.classList.toggle('is-rendered', sentRendered);
+  if (!sentRendered) {
+    pane.textContent = sentSource;
+    return;
+  }
+  pane.replaceChildren();
+  for (const [label, text, plain] of sentBlocks) {
+    const block = document.createElement('section');
+    block.className = 'sent-block';
+    const name = document.createElement('div');
+    name.className = 'sent-block-label';
+    name.textContent = label;
+    const body = document.createElement('div');
+    if (plain) {
+      body.className = 'sent-raw';
+      body.textContent = text;
+    } else {
+      body.className = 'md sent-md';
+      renderMarkdown(body, text);
+    }
+    block.append(name, body);
+    pane.append(block);
+  }
 }
 
 /** Typing should not fire a request per keystroke. */
@@ -5149,6 +5299,16 @@ function setChatSection(name) {
 for (const [id, tabId] of CHAT_SECTIONS) {
   el(tabId)?.addEventListener('click', () => setChatSection(id));
 }
+
+/*
+ * A repaint, not a reload. `sentSource` and `sentBlocks` are both already
+ * here, so the switch costs nothing and cannot show a view of a request
+ * different from the one beside it.
+ */
+el('sentView')?.addEventListener('click', () => {
+  sentRendered = !sentRendered;
+  paintSentBody();
+});
 
 /** True when the Overview pane is the one on screen — the only time it is worth composing. */
 const overviewOpen = () => chatSection === 'overview';
