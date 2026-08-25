@@ -670,6 +670,44 @@ export function chatRoutes(ctx) {
   });
 
   /**
+   * Watch a turn that is already running.
+   *
+   * **Snapshot then live, not replay then live.** `/exec/:id/stream` replays a
+   * job's whole event buffer because a shell job's output is capped at 256 KB;
+   * a turn's is not — a reply may run to 128,000 characters and a long run
+   * emits a `tool_output` frame per chunk of every command. Keeping all of that
+   * to replay it would be holding the problem rather than solving it, so the
+   * turn keeps *derived* state instead: the prose as one string, one record per
+   * run, the round count. One frame carries it, and only what happens next
+   * arrives as events.
+   *
+   * A finished turn is answered and closed at once, so re-opening a
+   * conversation whose turn ended while you were gone still gets its content.
+   */
+  router.get('/chat/turns/:id/stream', (req, res) => {
+    const turn = ctx.turns.get(req.params.id);
+    if (!turn) return res.status(404).json({ error: 'unknown_turn', detail: `No turn ${req.params.id}.` });
+
+    const stream = openStream(req, res);
+    stream.send({ type: 'snapshot', turn: ctx.turns.snapshot(turn) });
+    if (turn.finishedAt) return stream.close();
+
+    turn.subscribers += 1;
+    const onEvent = (event) => stream.send(event);
+    const onEnd = () => stream.close();
+    turn.events.on('event', onEvent);
+    turn.events.once('end', onEnd);
+    // On the response, matching `openStream`'s own reasoning: `req` fires
+    // `close` as soon as a body is consumed, which for a GET is harmless but
+    // sets a pattern that breaks the moment someone copies it onto a POST.
+    res.on('close', () => {
+      turn.events.off('event', onEvent);
+      turn.events.off('end', onEnd);
+      turn.subscribers -= 1;
+    });
+  });
+
+  /**
    * Stop a turn by name.
    *
    * Today the panel's Stop button *is* `port.disconnect()`, so stopping and the
@@ -701,13 +739,21 @@ export function chatRoutes(ctx) {
     /**
      * The turn owns the loop; this response only watches it.
      *
-     * The one semantic change in this relocation is the indirection: everything
-     * downstream now takes `turn.signal` instead of `stream.signal`, and the
-     * request's own abort is wired to the turn rather than read directly. That
-     * preserves today's behaviour exactly — a disconnect still ends the turn —
-     * while making the flip a single line to write later, once Stop has a route
-     * of its own to say what it means. `chat.test.js` asserts the current rule
-     * and must keep passing unchanged; that is the proof this was a move.
+     * **A disconnect no longer ends the turn.** It used to, and the rule was
+     * written into this file as `signal: stream.signal` and four
+     * `if (stream.closed) break` — so a closed side panel, a collected MV3
+     * worker and a pressed Stop button were one event with one meaning. That
+     * was right when a turn was a question and an answer. It is wrong for the
+     * runs §17.7 is about, where walking away is the ordinary case.
+     *
+     * So the socket closing now means only *this reader left*. Ending a turn is
+     * something you ask for, at `POST /chat/turns/:id/stop`, which the panel's
+     * Stop button calls before it disconnects.
+     *
+     * **The cost, taken deliberately:** a hosted model keeps billing with
+     * nobody attached, and there is no detached deadline — a turn runs until it
+     * finishes or is stopped. `chat_finished` records `attached` so a turn that
+     * ended with no reader is answerable after the fact.
      */
     const turn = ctx.turns.create({
       sessionId: req.body.sessionId ?? null,
@@ -715,14 +761,28 @@ export function chatRoutes(ctx) {
       provider: provider.name,
       model: provider.model,
     });
-    const detach = () => turn.controller.abort();
-    stream.signal.addEventListener('abort', detach, { once: true });
 
     // Every event the loop produces goes to the turn, which records it and
     // fans it out. The response is one subscriber among however many attach.
     turn.subscribers += 1;
     const onEvent = (event) => stream.send(event);
     turn.events.on('event', onEvent);
+    /**
+     * This reader leaving — which is now all a disconnect means.
+     *
+     * Idempotent and wired to both ends: the socket dying calls it, and so does
+     * the loop finishing. Without the first, `subscribers` would stay at one
+     * for the whole of a detached run and `attached` in the finished log would
+     * always say true, which is exactly the question it exists to answer.
+     */
+    let reading = true;
+    const leave = () => {
+      if (!reading) return;
+      reading = false;
+      turn.events.off('event', onEvent);
+      turn.subscribers -= 1;
+    };
+    stream.signal.addEventListener('abort', leave, { once: true });
 
     const started = turn.startedAt;
     const session = sessionOf(ctx, req.body.sessionId);
@@ -916,9 +976,7 @@ export function chatRoutes(ctx) {
       // turn would hold a listener on a dead emitter.
       const ended = failure ? ctx.turns.STATE.FAILED : (turn.stopped ? ctx.turns.STATE.STOPPED : ctx.turns.STATE.DONE);
       ctx.turns.finish(turn, ended, failure ? { code: failure.code ?? "failed", message: failure.message } : null);
-      turn.events.off('event', onEvent);
-      turn.subscribers -= 1;
-      stream.signal.removeEventListener('abort', detach);
+      leave();
       stream.close();
     }
   });

@@ -34,6 +34,9 @@ export const MSG = {
   // Is this job still going? Asked when a conversation is reopened and a run
   // in it never recorded an exit.
   EXEC_STATUS: 'aida/execStatus',
+  // A turn the agent owns: what it is doing, and the one control over it.
+  TURN_STATUS: 'aida/turnStatus',
+  TURN_STOP: 'aida/turnStop',
   FILE_STAT: 'aida/fileStat',
   BROWSER_SHOT: 'aida/browserShot',
   DESKTOP_SHOT: 'aida/desktopShot',
@@ -101,6 +104,17 @@ export const PORT_CHAT = 'aida/chat';
  * the panel is no longer driving runs to its end.
  */
 export const PORT_JOB = 'aida/job';
+
+/**
+ * Watching a *turn* that is already running.
+ *
+ * `PORT_CHAT` starts one and follows it in the same breath, which is why
+ * disconnecting it used to end the turn. This one only follows: the turn is
+ * already the agent's, and the port opening or closing says nothing about
+ * whether it should keep going. That separation is the whole point — a panel
+ * that closes is a reader leaving, not a decision.
+ */
+export const PORT_TURN = 'aida/turn';
 
 /** Every type this build of the extension knows how to send. */
 const KNOWN_TYPES = new Set(Object.values(MSG));

@@ -147,3 +147,81 @@ test('the turn registry is not the shell registry', async (t) => {
   assert.ok(agent.ctx.jobs, 'ctx.jobs still exists');
   assert.notEqual(agent.ctx.turns, agent.ctx.jobs);
 });
+
+test('a detached turn can be picked up again, snapshot first', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  withProvider(agent, slowProvider({ chunks: 30, everyMs: 20 }));
+
+  // Start one and walk away.
+  const controller = new AbortController();
+  const res = await agent.fetch('/chat', {
+    method: 'POST',
+    headers: { ...auth(agent), 'content-type': 'application/json' },
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'go' }] }),
+    signal: controller.signal,
+  });
+  const reader = res.body.getReader();
+  await reader.read();
+  await new Promise((r) => setTimeout(r, 120));
+  controller.abort();
+
+  const { turns } = await (await agent.fetch('/chat/turns', { headers: auth(agent) })).json();
+  const id = turns[0].id;
+
+  // Come back to it. The first frame carries what was said while we were gone,
+  // rather than a replay of every event that produced it.
+  const attach = await agent.fetch(`/chat/turns/${id}/stream`, {
+    headers: { ...auth(agent), accept: 'text/event-stream' },
+  });
+  const dec = new TextDecoder();
+  const r2 = attach.body.getReader();
+  let buf = '';
+  let first = null;
+  while (!first) {
+    const { done, value } = await r2.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const m = buf.match(/data: (\{.*?\})\n\n/);
+    if (m) first = JSON.parse(m[1]);
+  }
+  await r2.cancel().catch(() => {});
+
+  assert.equal(first.type, 'snapshot');
+  assert.equal(first.turn.id, id);
+  assert.equal(first.turn.state, 'running');
+  assert.ok(first.turn.text.length > 0, 'the snapshot carries what was said while nobody read it');
+});
+
+test('attaching to a turn that has ended still gets its content', async (t) => {
+  // Reopening a conversation whose turn finished while the panel was gone is
+  // the ordinary case, not an error — the snapshot is sent, then it closes.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  withProvider(agent, slowProvider({ chunks: 3, everyMs: 1 }));
+
+  await (await agent.fetch('/chat', {
+    method: 'POST',
+    headers: { ...auth(agent), 'content-type': 'application/json' },
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'go' }] }),
+  })).text();
+
+  const { turns } = await (await agent.fetch('/chat/turns', { headers: auth(agent) })).json();
+  const body = await (await agent.fetch(`/chat/turns/${turns[0].id}/stream`, {
+    headers: { ...auth(agent), accept: 'text/event-stream' },
+  })).text();
+
+  const frame = JSON.parse(body.match(/data: (\{.*?\})\n\n/)[1]);
+  assert.equal(frame.type, 'snapshot');
+  assert.equal(frame.turn.state, 'done');
+  assert.equal(frame.turn.text, '0 1 2 ');
+});
+
+test('attaching to a turn that is gone is a 404', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const res = await agent.fetch('/chat/turns/n-gone/stream', {
+    headers: { ...auth(agent), accept: 'text/event-stream' },
+  });
+  assert.equal(res.status, 404);
+});

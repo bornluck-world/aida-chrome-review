@@ -259,6 +259,56 @@ export async function* jobStream(jobId, { signal } = {}) {
 }
 
 /**
+ * Follow a turn the agent is already running.
+ *
+ * The first frame is a `snapshot` carrying everything said so far — the prose
+ * as one string, a record per run, the round count — and only what happens
+ * after arrives as events. That is what makes re-attaching cheap enough to do
+ * on every session switch.
+ *
+ * 404 is ordinary: a turn swept thirty minutes after it finished, or lost to an
+ * agent restart. The caller says so rather than treating it as a failure.
+ */
+export async function* turnStream(turnId, { signal } = {}) {
+  const settings = await getSettings();
+  if (!settings.token) throw new AgentError('not_paired', 0);
+
+  const base = agentBase({ port: settings.port });
+  let res;
+  try {
+    res = await fetch(`${base}/chat/turns/${encodeURIComponent(turnId)}/stream`, {
+      headers: { authorization: `Bearer ${settings.token}`, accept: 'text/event-stream' },
+      signal,
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+    throw new AgentError('agent_unreachable', 0);
+  }
+  if (!res.ok) {
+    const data = safeParse(await res.text());
+    throw new AgentError(data?.error ?? `http_${res.status}`, res.status);
+  }
+
+  yield* sseEvents(res);
+}
+
+/** What a turn is doing, without attaching to it. */
+export async function turnStatus(turnId) {
+  return request(`/chat/turns/${encodeURIComponent(turnId)}`);
+}
+
+/**
+ * Stop a turn by name.
+ *
+ * The panel's Stop button used to be `port.disconnect()` and nothing else, so
+ * stopping and the socket dying were the same event. They are two things now,
+ * and this is the one that means "stop".
+ */
+export async function turnStop(turnId) {
+  return request(`/chat/turns/${encodeURIComponent(turnId)}/stop`, { method: 'POST' });
+}
+
+/**
  * A picture of a page: a box the user drags, or the whole scrolling thing.
  *
  * Captured by the agent over CDP rather than by the extension, for the reason

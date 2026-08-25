@@ -152,7 +152,19 @@ test('a provider failure arrives as an error event, not a dropped stream', async
   assert.equal(error.retryable, true, 'clients need to know whether retrying could help');
 });
 
-test('client disconnect aborts the provider stream', async (t) => {
+test('client disconnect leaves the turn running', async (t) => {
+  /*
+   * This asserted the opposite until 2026-08-25, and the sentence it carried —
+   * "a closed client must stop the upstream stream, not keep billing" — was the
+   * decision written as a test.
+   *
+   * It was the right rule while a turn was a question and an answer, and the
+   * wrong one for an hour-long agentic run, where walking away is ordinary. A
+   * disconnect now means only that this reader left; ending a turn is asked for
+   * by route. The cost is real and taken deliberately: a hosted model keeps
+   * billing with nobody attached, which is why `chat_finished` records whether
+   * anyone still was.
+   */
   const agent = await startTestAgent();
   t.after(() => agent.close());
 
@@ -173,7 +185,45 @@ test('client disconnect aborts the provider stream', async (t) => {
   controller.abort();
 
   await new Promise((r) => setTimeout(r, 120));
-  assert.equal(aborted, true, 'a closed client must stop the upstream stream, not keep billing');
+  assert.equal(aborted, false, 'the reader leaving is not the turn ending');
+
+  // And the turn is still there to be found, which is the point of the change.
+  const { turns } = await (await agent.fetch('/chat/turns', {
+    headers: { authorization: `Bearer ${agent.token}` },
+  })).json();
+  assert.equal(turns.length, 1);
+  assert.equal(turns[0].subscribers, 0, 'nobody is reading it');
+});
+
+test('a turn stopped by route stops the provider stream', async (t) => {
+  // The other half of the rule above: a disconnect no longer stops a turn, so
+  // something else has to, and this is it. Stop is the only circuit breaker on
+  // a loop with no round cap, so it is the half that must not regress.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  let aborted = false;
+  const script = Array.from({ length: 100 }, (_, i) => ({ type: 'text', text: `${i} ` }));
+  withProvider(agent, stubProvider(script, { onAbort: () => { aborted = true; } }));
+
+  const res = await agent.fetch('/chat', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'go' }] }),
+  });
+  const reader = res.body.getReader();
+  await reader.read();
+
+  const { turns } = await (await agent.fetch('/chat/turns', {
+    headers: { authorization: `Bearer ${agent.token}` },
+  })).json();
+  await agent.fetch(`/chat/turns/${turns[0].id}/stop`, {
+    method: 'POST', headers: { authorization: `Bearer ${agent.token}` },
+  });
+
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(aborted, true, 'asking a turn to stop must stop the upstream stream');
+  await reader.cancel().catch(() => {});
 });
 
 test('chat requires a token', async (t) => {
@@ -586,8 +636,44 @@ test('the same call three times running ends the turn', async (t) => {
 });
 
 test('stopping a long tool loop stops it', async (t) => {
-  // Unlimited rounds only works if the user can end one. The stream closing is
-  // the signal, and it has to be seen between rounds as well as inside one.
+  // Unlimited rounds only works if the user can end one. The signal used to be
+  // the stream closing; it is the stop route now, and it still has to be seen
+  // between rounds as well as inside one.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  agent.ctx.config.shellMode = 'off';
+  let reached = 0;
+  withProvider(agent, loopingProvider({
+    rounds: 300, command: (n) => `Get-Item file${n}.txt`, onRound: (n) => { reached = n; },
+  }));
+
+  const res = await agent.fetch('/chat', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'go' }] }),
+  });
+  const reader = res.body.getReader();
+  await reader.read();
+  await new Promise((r) => setTimeout(r, 150));
+
+  const { turns } = await (await agent.fetch('/chat/turns', {
+    headers: { authorization: `Bearer ${agent.token}` },
+  })).json();
+  await agent.fetch(`/chat/turns/${turns[0].id}/stop`, {
+    method: 'POST', headers: { authorization: `Bearer ${agent.token}` },
+  });
+
+  const atStop = reached;
+  await new Promise((r) => setTimeout(r, 400));
+  assert.ok(reached <= atStop + 1, `the loop kept going after Stop: ${atStop} -> ${reached}`);
+  assert.ok(reached < 300, 'it must not have run to completion');
+  await reader.cancel().catch(() => {});
+});
+
+test('a detached tool loop carries on, and can still be stopped', async (t) => {
+  // The case the whole change exists for: close the panel mid-run and the work
+  // continues. Before this, the disconnect above and this one were the same
+  // event, so there was no way to express "I am leaving" without "and stop".
   const agent = await startTestAgent();
   t.after(() => agent.close());
   agent.ctx.config.shellMode = 'off';
@@ -605,13 +691,20 @@ test('stopping a long tool loop stops it', async (t) => {
   });
   const reader = res.body.getReader();
   await reader.read();
-  await new Promise((r) => setTimeout(r, 150));
-  controller.abort();
+  await new Promise((r) => setTimeout(r, 100));
+  controller.abort(); // the reader leaves
 
-  const atStop = reached;
-  await new Promise((r) => setTimeout(r, 400));
-  assert.ok(reached <= atStop + 1, `the loop kept going after Stop: ${atStop} -> ${reached}`);
-  assert.ok(reached < 300, 'it must not have run to completion');
+  const atLeave = reached;
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(reached > atLeave, `the turn stopped when nobody was watching: ${atLeave} -> ${reached}`);
+
+  const { turns } = await (await agent.fetch('/chat/turns', {
+    headers: { authorization: `Bearer ${agent.token}` },
+  })).json();
+  assert.equal(turns[0].state, 'running');
+  await agent.fetch(`/chat/turns/${turns[0].id}/stop`, {
+    method: 'POST', headers: { authorization: `Bearer ${agent.token}` },
+  });
 });
 
 test('compaction gives up rather than hanging', async (t) => {

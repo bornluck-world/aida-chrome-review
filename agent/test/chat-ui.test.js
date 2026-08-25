@@ -917,7 +917,7 @@ test('a turn is written down at every round, not only when it finishes', () => {
   // Stop left nothing behind — the shape of turn whose record is worth most is
   // exactly the shape that had none.
   assert.match(panelJs, /const recordTurn = \(\) => \{/);
-  const ask = panelJs.slice(panelJs.indexOf('function runTurn()'));
+  const ask = panelJs.slice(panelJs.indexOf('function runTurn('));
   const body = ask.slice(0, ask.indexOf('\nfunction offerRetry('));
 
   // Every boundary calls it: both round endings, the end of the turn, the
@@ -941,7 +941,7 @@ test('what a model says before a tool call is kept, not overwritten', () => {
   // segment ever reached `messages` — which is also what was sent back on the
   // next turn. A record written at every round makes that fatal rather than
   // merely lossy: each round would overwrite the last one's words with nothing.
-  const ask = panelJs.slice(panelJs.indexOf('function runTurn()'));
+  const ask = panelJs.slice(panelJs.indexOf('function runTurn('));
   const cont = ask.slice(ask.indexOf('const continueTurn'));
   assert.match(cont.slice(0, cont.indexOf('\n  };')), /if \(answer\) segments\.push\(answer\);/);
   const record = ask.slice(ask.indexOf('const recordTurn'));
@@ -982,7 +982,7 @@ test('a reply says how many rounds it took, beside who wrote it', () => {
 
   // A later bubble carries its model and its round too: a fourth-round turn
   // labelled only "AIDA" is one you cannot tell from a fresh reply.
-  const ask = panelJs.slice(panelJs.indexOf('function runTurn()'));
+  const ask = panelJs.slice(panelJs.indexOf('function runTurn('));
   const cont = ask.slice(ask.indexOf('const continueTurn'));
   assert.match(cont.slice(0, cont.indexOf('\n  };')), /live\.rounds\.textContent = roundsLabel\(rounds\)/);
   assert.match(cont.slice(0, cont.indexOf('\n  };')), /live\.model\.textContent = turnModel/);
@@ -1042,7 +1042,7 @@ test('a reply being written is re-rendered on a clock, not on every token', () =
   // to 128,000 characters across a continuation — a rebuild per token on that
   // is quadratic. The finished bubble is painted once more, so nothing depends
   // on the last tick landing.
-  const ask = panelJs.slice(panelJs.indexOf('function runTurn()'));
+  const ask = panelJs.slice(panelJs.indexOf('function runTurn('));
   assert.match(ask.slice(0, 6_000), /const PAINT_MS = \d+/);
   assert.match(ask, /paint\(t\.bubble, answer\);/);
   assert.match(ask, /paint\(t\.bubble, answer, \{ now: true \}\)/);
@@ -1190,7 +1190,7 @@ test('a collapse writes its pointer onto the run the session file holds', () => 
   // `compactId` on the live one landed on nothing that is ever saved, and the
   // record it named was orphaned the moment the turn was written down — found
   // live, on the first collapse of a turn still on screen.
-  const ask = panelJs.slice(panelJs.indexOf('function runTurn()'));
+  const ask = panelJs.slice(panelJs.indexOf('function runTurn('));
   assert.match(ask, /const kept = \(messages\[turnIndex\]\?\.tools \?\? \[\]\)\.find\(\(r\) => r\.id === run\.id\)/);
   assert.match(ask, /const stored = \(messages\[turnIndex\]\?\.tools \?\? \[\]\)\.filter\(\(run\) => run\.id && run\.status\)/);
   // And after the turn is written down, or there is no stored copy to find.
@@ -1215,14 +1215,16 @@ test('a turn can be run again without being asked again', () => {
   // `ask` used to be six hundred lines that began by pushing a message, so
   // there was no way to re-run a turn: calling it again would append a second
   // copy of the question the first one already failed on.
-  assert.match(panelJs, /^function runTurn\(\) \{/m);
+  // It takes an option now — start a turn, or pick up one already running —
+  // but still takes nothing about *what* to say, which is the property here.
+  assert.match(panelJs, /^function runTurn\(\{ followId = null \} = \{\}\) \{/m);
   const ask = panelJs.slice(panelJs.indexOf('function ask(text)'));
-  const head = ask.slice(0, ask.indexOf('\nfunction runTurn()'));
+  const head = ask.slice(0, ask.indexOf('\nfunction runTurn('));
   assert.match(head, /messages\.push\(\{ id: newId\('m'\), role: 'user'/, 'ask still owns the message');
   assert.match(head, /\n  runTurn\(\);\n\}/, 'and hands the rest over');
   // Nothing below the split reads what was typed — that is what makes the
   // second entry legal.
-  const body = ask.slice(ask.indexOf('\nfunction runTurn()'), ask.indexOf('\nfunction offerRetry('));
+  const body = ask.slice(ask.indexOf('\nfunction runTurn('), ask.indexOf('\nfunction offerRetry('));
   assert.ok(!/\bcomposeUserContent\b/.test(body), 'runTurn does not compose a message');
 
   // And the payload is read at the moment it is sent, which is why re-entering

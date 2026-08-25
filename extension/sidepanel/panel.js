@@ -1,4 +1,4 @@
-import { MSG, PORT_CHAT, PORT_JOB, send } from '../lib/messages.js';
+import { MSG, PORT_CHAT, PORT_JOB, PORT_TURN, send } from '../lib/messages.js';
 import { getSettings, setSettings } from '../lib/storage.js';
 import { SITES } from '../lib/sites/index.js';
 import { renderMarkdown } from './markdown.js';
@@ -93,6 +93,15 @@ function liveView() {
 }
 
 let port = null;
+/**
+ * The turn the agent is running for this panel, by name.
+ *
+ * Held apart from `port` because they stopped meaning the same thing: the port
+ * is this panel's view of the turn, and the turn outlives it. Stop needs the
+ * name to say what it means, and a panel coming back needs it to find its way
+ * to a turn still going.
+ */
+let liveTurnId = null;
 
 /* ---------- rendering ---------- */
 
@@ -1442,7 +1451,17 @@ function ask(text) {
  * Nothing in here reads the text that was typed: `ask()` has already turned it
  * into a message and drawn it.
  */
-function runTurn() {
+/**
+ * Draw a turn, whether this panel started it or is picking it up.
+ *
+ * `followId` is the one difference. Without it this opens `PORT_CHAT` and asks
+ * for a new turn; with it, `PORT_TURN` and a turn the agent is already running
+ * — whose first frame is a snapshot of everything said so far. Everything
+ * after that frame is the same events through the same switch, because two
+ * renderers for one kind of event is how a re-attached turn quietly starts
+ * drawing differently from a live one.
+ */
+function runTurn({ followId = null } = {}) {
   // Kept whole, not only destructured. `target()` falls back to this, and a
   // fallback assembled by hand is a copy of `turn()`'s shape that nobody
   // updates: adding the timestamp element gave every reply *without* a tool
@@ -1554,7 +1573,7 @@ function runTurn() {
   const segments = [];
   setBusy(true);
 
-  port = chrome.runtime.connect({ name: PORT_CHAT });
+  port = chrome.runtime.connect({ name: followId ? PORT_TURN : PORT_CHAT });
 
   /**
    * How often a reply being written is re-rendered as markdown.
@@ -1698,10 +1717,45 @@ function runTurn() {
       // because with three local models and two APIs configured, "who replied"
       // is not something you can infer from the reply.
       case 'start':
+        // The name of the thing now running, so Stop can say what it means and
+        // a panel that comes back can find it again.
+        if (event.turnId) liveTurnId = event.turnId;
         if (event.model) modelLabel.textContent = event.model;
         if (event.provider) turnProvider = event.provider;
         if (event.model) turnModel = event.model;
         break;
+
+      /**
+       * Everything that happened while nobody was watching, in one frame.
+       *
+       * Not a replay of the events — the agent keeps derived state rather than
+       * a buffer, because a reply may run to 128,000 characters and a long run
+       * emits an output frame per chunk of every command. So this rebuilds the
+       * bubble and the cards from data, and the live events resume after it.
+       */
+      case 'snapshot': {
+        const snap = event.turn ?? {};
+        if (snap.model) { modelLabel.textContent = snap.model; turnModel = snap.model; }
+        if (snap.provider) turnProvider = snap.provider;
+        if (snap.thinking) {
+          think ??= thinkingBlock(target().wrap);
+          think.body.textContent = snap.thinking;
+        }
+        if (snap.text) {
+          answer = snap.text;
+          segments.length = 0;
+          segments.push(snap.text);
+          paint(target().bubble, answer, { now: true });
+        }
+        for (const run of snap.runs ?? []) {
+          if (!run.jobId || cards.has(run.jobId)) continue;
+          const card = replayToolCard({ ...run, status: run.state === 'finished' ? 'exit' : undefined });
+          if (card) { target().wrap.append(card); cards.set(run.jobId, card); }
+        }
+        // A turn that ended while the panel was away closes immediately after
+        // this frame, and `closed` does the rest.
+        break;
+      }
 
       case 'text': {
         const t = target();
@@ -2071,6 +2125,18 @@ function runTurn() {
         + 'already started is still running there.').wrap);
     }
   });
+  // Following a turn the agent already has, rather than starting one.
+  //
+  // Same listener, same switch, same cards — the only difference is where the
+  // first frame comes from. That is deliberate: two renderers for one kind of
+  // event is how a re-attached turn starts drawing subtly differently from a
+  // live one, and the difference only shows up on the runs nobody watched.
+  if (followId) {
+    liveTurnId = followId;
+    port.postMessage({ type: 'start', turnId: followId });
+    return;
+  }
+
   port.postMessage({
     type: 'start',
     payload: {
@@ -2321,10 +2387,24 @@ el('composer').addEventListener('submit', (e) => {
 });
 
 el('stop').addEventListener('click', () => {
-  // Disconnecting aborts the fetch in the worker, which closes the socket,
-  // which stops the provider stream at the agent.
+  /*
+   * Stop says stop, by name.
+   *
+   * This used to be `port.disconnect()` and nothing else — the socket dying
+   * *was* the stop signal, which is why closing the side panel ended an hour
+   * of work and why there was no way to express one without the other. The
+   * turn is the agent's now, so ending it is a thing you ask for.
+   *
+   * The route first and the disconnect after: the disconnect only detaches
+   * this reader, and a turn that had merely been detached would carry on. Not
+   * awaited, because Stop should feel immediate and the agent's answer changes
+   * nothing here — a turn that has already ended replies with its final state
+   * and a turn that has not is aborted.
+   */
+  if (liveTurnId) send(MSG.TURN_STOP, { turnId: liveTurnId });
   port?.disconnect();
   port = null;
+  liveTurnId = null;
   setBusy(false);
 });
 

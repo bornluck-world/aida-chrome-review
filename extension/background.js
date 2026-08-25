@@ -1,4 +1,4 @@
-import { MSG, PORT_CHAT, PORT_JOB } from './lib/messages.js';
+import { MSG, PORT_CHAT, PORT_JOB, PORT_TURN } from './lib/messages.js';
 import * as agent from './lib/agent-client.js';
 import { startBridge, stopBridge } from './lib/bridge.js';
 import { keepAwake, restoreKeepAwake } from './lib/power.js';
@@ -93,6 +93,8 @@ const handlers = {
   [MSG.CHAT_COMPACT]: ({ provider, messages, summary }) => agent.compactChat({ provider, messages, summary }),
   [MSG.CHAT_DESCRIBE_RUN]: (body) => agent.describeRun(body),
   [MSG.EXEC_STATUS]: ({ jobId }) => agent.jobStatus(jobId),
+  [MSG.TURN_STATUS]: ({ turnId }) => agent.turnStatus(turnId),
+  [MSG.TURN_STOP]: ({ turnId }) => agent.turnStop(turnId),
   [MSG.FILE_STAT]: ({ path }) => agent.statFile({ path }),
   [MSG.BROWSER_SHOT]: ({ id, mode }) => agent.shotPage({ id, mode }),
   [MSG.DESKTOP_SHOT]: ({ mode, monitor }) => agent.shotDesktop({ mode, monitor }),
@@ -238,6 +240,54 @@ chrome.runtime.onConnect.addListener((port) => {
  * forwards it: a port message is what resets this worker's idle timer, and a
  * job nobody is talking to produces no other traffic.
  */
+/**
+ * Following a turn that is already the agent's.
+ *
+ * Mirrors the job port below it, and differs from the chat port above in the
+ * one way that matters: disconnecting this aborts only *this fetch*. The turn
+ * carries on, because the turn was never this port's to end.
+ *
+ * `ping` is forwarded like everywhere else — a port message is an extension
+ * API call, and that is what keeps this worker alive while a turn nobody is
+ * typing into runs to its end.
+ */
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== PORT_TURN) return;
+
+  const controller = new AbortController();
+  let active = false;
+  port.onDisconnect.addListener(() => controller.abort());
+
+  port.onMessage.addListener(async (msg) => {
+    if (msg?.type === 'detach') return controller.abort();
+    if (msg?.type !== 'start' || active) return;
+    active = true;
+
+    try {
+      for await (const event of agent.turnStream(msg.turnId, { signal: controller.signal })) {
+        if (controller.signal.aborted) break;
+        port.postMessage(event);
+        if (event.type !== 'ping') continue;
+        keepAwake({ level: 'system' }).catch((err) => console.warn('[aida] keepAwake', err));
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        port.postMessage({
+          type: 'error',
+          code: err?.code ?? 'failed',
+          message: err?.message ?? String(err),
+        });
+      }
+    } finally {
+      try {
+        port.postMessage({ type: 'closed' });
+      } catch {
+        /* port already disconnected */
+      }
+    }
+  });
+});
+
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== PORT_JOB) return;
 
