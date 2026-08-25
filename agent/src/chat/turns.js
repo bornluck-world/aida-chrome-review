@@ -18,11 +18,15 @@ import { log } from '../logger.js';
  * only the record and its lifetime; the loop itself stays in `routes/chat.js`
  * where the provider and the tools already are.
  *
- * **This module changes no behaviour on its own.** The route still wires the
- * request's own abort to `turn.controller`, so a disconnect still ends the
- * turn exactly as it did. Inverting that is a separate, deliberate step with a
- * decision record behind it, because `chat.test.js` asserts the current rule in
- * as many words: *"client disconnect aborts the provider stream."*
+ * **A disconnect no longer ends a turn.** It means only that a reader left;
+ * ending one is asked for at `POST /chat/turns/:id/stop`, which the panel's
+ * Stop button calls. Those two were a single event until 2026-08-25, which is
+ * why closing a side panel used to end an hour of work — and `chat.test.js`
+ * carried the old rule as an assertion, *"a closed client must stop the
+ * upstream stream, not keep billing"*, which is now rewritten to the new one.
+ *
+ * The cost is taken deliberately: a hosted model keeps billing with nobody
+ * attached, and there is no detached deadline.
  *
  * Named `ctx.turns`, never `ctx.jobs` — that one is the shell registry, a
  * turn's tool calls each become one of those, and conflating them would make
@@ -34,7 +38,7 @@ import { log } from '../logger.js';
  *
  * `stopped` and `failed` are kept apart deliberately: one is a person deciding
  * and the other is the turn breaking, and a run that ended at 3am should say
- * which. `paused` is not here yet — it arrives with detached approvals.
+ * which.
  */
 export const TURN_STATE = {
   RUNNING: 'running',
@@ -74,8 +78,18 @@ const SWEEP_MS = 60_000;
  */
 export const newTurnId = () => `n-${randomUUID()}`;
 
-export function createTurns({ jobs = null } = {}) {
+export function createTurns({ jobs = null, awake = null } = {}) {
   const turns = new Map();
+
+  /**
+   * How long a turn runs before it is worth keeping the machine up for.
+   *
+   * Matches the SSE heartbeat, and for the same reason the panel's own hold
+   * used it: a question answered in three seconds should never touch the power
+   * state, and anything still going after fifteen is the kind of run that gets
+   * left alone.
+   */
+  const HOLD_AFTER_MS = 15_000;
 
   /**
    * Park or unpark a turn according to whether anyone is reading it.
@@ -159,6 +173,9 @@ export function createTurns({ jobs = null } = {}) {
       usage: turn.usage,
       error: turn.error,
       subscribers: turn.subscribers,
+      // Held, or not held and why. The reason is the point: a run that stopped
+      // at 3am with `unavailable` on the record is answerable.
+      keepAwake: turn.keepAwake ?? null,
     };
   }
 
@@ -233,6 +250,10 @@ export function createTurns({ jobs = null } = {}) {
     turn.state = state;
     turn.finishedAt = Date.now();
     if (error) turn.error = error;
+    clearTimeout(turn.holdTimer);
+    // Given back whatever the ending was. The hold is counted, so this only
+    // frees the machine when no other turn still wants it.
+    if (turn.holding && awake) { awake.release(turn.id); turn.holding = false; }
     turn.events.emit('end', snapshot(turn));
   }
 
@@ -258,6 +279,7 @@ export function createTurns({ jobs = null } = {}) {
       stopReason: null,
       usage: null,
       error: null,
+      keepAwake: null,
       subscribers: 0,
       events: new EventEmitter(),
       /**
@@ -278,6 +300,26 @@ export function createTurns({ jobs = null } = {}) {
     turn.emit = (event) => emit(turn, event);
     Object.defineProperty(turn, 'signal', { get: () => turn.controller.signal });
     Object.defineProperty(turn, 'stopped', { get: () => turn.controller.signal.aborted });
+
+    /*
+     * Hold the machine up, once this turn has proved it is not a quick one.
+     *
+     * On a timer rather than at `start` so an ordinary question never touches
+     * the power state, and taken by the *turn* rather than by whoever is
+     * watching it — which is the whole change. It used to ride on the chat
+     * port's keepalive, so it needed a browser attached; a turn that outlived
+     * Chrome was slept underneath with nothing on its record to say so.
+     *
+     * `keepAwake` is recorded either way, reason included, so a run that
+     * stopped overnight is answerable rather than a mystery.
+     */
+    turn.holding = false;
+    turn.holdTimer = setTimeout(() => {
+      if (!awake || TERMINAL.has(turn.state)) return;
+      turn.keepAwake = awake.hold(turn.id);
+      turn.holding = turn.keepAwake.held;
+    }, HOLD_AFTER_MS);
+    turn.holdTimer.unref?.();
 
     turns.set(turn.id, turn);
     return turn;

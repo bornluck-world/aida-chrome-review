@@ -24,6 +24,7 @@ import { createPolicy } from './shell/policy.js';
 import { createAudit } from './shell/audit.js';
 import { createJobs } from './shell/jobs.js';
 import { createTurns } from './chat/turns.js';
+import { createKeepAwake } from './desktop/awake.js';
 import { createPortal } from './portal/routes.js';
 import { bridgeRoutes } from './routes/bridge.js';
 import { createBridge } from './mcp/bridge.js';
@@ -82,6 +83,7 @@ export function createContext(config, { pairing, shells } = {}) {
   // Built before the context so the turn registry can be handed it: a turn has
   // to be able to pause a pending approval when its last reader leaves.
   const jobs = createJobs({ config, policy, audit, shells: resolvedShells });
+  const awake = createKeepAwake();
 
   const ctx = {
     version: VERSION,
@@ -119,7 +121,11 @@ export function createContext(config, { pairing, shells } = {}) {
     // It is given the job registry because a turn with a command awaiting
     // approval and no reader has to park it — nothing may run unattended that
     // needed a human, whatever else a detached turn is allowed to do.
-    turns: createTurns({ jobs }),
+    turns: createTurns({ jobs, awake }),
+    // The agent's own hold on the machine. `chrome.power` needs a browser, and
+    // a turn that outlives Chrome has none — so a run left going overnight was
+    // being slept underneath with nothing on the record to say so.
+    awake,
     bridge: createBridge(),
     allowedOrigins: () => [...paired, ...portalOrigins],
     pairedOrigins: () => paired,
