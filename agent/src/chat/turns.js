@@ -253,7 +253,15 @@ export function createTurns({ jobs = null, awake = null } = {}) {
     clearTimeout(turn.holdTimer);
     // Given back whatever the ending was. The hold is counted, so this only
     // frees the machine when no other turn still wants it.
-    if (turn.holding && awake) { awake.release(turn.id); turn.holding = false; }
+    if (turn.holding && awake) {
+      awake.release(turn.id);
+      turn.holding = false;
+      // And said so on the record. Leaving the value from when it was taken
+      // reads as a finished turn still holding the machine up, which is the
+      // opposite of what happened and exactly the sort of thing somebody would
+      // later go looking for a leak over.
+      turn.keepAwake = { held: false, why: 'released when the turn ended' };
+    }
     turn.events.emit('end', snapshot(turn));
   }
 

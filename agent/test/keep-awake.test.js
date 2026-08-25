@@ -135,3 +135,25 @@ test('the Windows script fails loudly rather than pretending to hold', () => {
   // to leak: the agent dying takes the hold with it.
   assert.match(WINDOWS_SCRIPT, /while \(\$true\)/);
 });
+
+test('a finished turn does not read as still holding the machine', async () => {
+  // Found while verifying live: the snapshot kept the value from when the hold
+  // was taken, so a turn that had correctly released still reported
+  // `held: true`. The process was fine; the record was not, and a record that
+  // says the wrong thing is what sends somebody hunting a leak that is not
+  // there.
+  const { createTurns } = await import('../src/chat/turns.js');
+  const spawned = fakeSpawn();
+  const awake = createKeepAwake({ platform: 'darwin', spawnFn: spawned.fn });
+  const turns = createTurns({ awake });
+
+  const turn = turns.create({ provider: 'p', model: 'm' });
+  // Take the hold as the timer would, without waiting fifteen seconds for it.
+  turn.keepAwake = awake.hold(turn.id);
+  turn.holding = true;
+  assert.equal(turns.snapshot(turn).keepAwake.held, true);
+
+  turns.finish(turn, turns.STATE.DONE);
+  assert.equal(turns.snapshot(turn).keepAwake.held, false, 'the record follows the release');
+  assert.equal(awake.status().held, false, 'and the machine is actually free');
+});

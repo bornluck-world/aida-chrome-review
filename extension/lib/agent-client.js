@@ -292,6 +292,11 @@ export async function* turnStream(turnId, { signal } = {}) {
   yield* sseEvents(res);
 }
 
+/** Every turn the agent has, running or lately finished. */
+export async function turnList() {
+  return request('/chat/turns');
+}
+
 /** What a turn is doing, without attaching to it. */
 export async function turnStatus(turnId) {
   return request(`/chat/turns/${encodeURIComponent(turnId)}`);
@@ -528,7 +533,7 @@ async function* sseEvents(res) {
  * "client went away" and uses to abort the provider stream. Without it, a
  * closed panel keeps a model generating — and billing.
  */
-export async function* chat({ messages, system, provider, sessionId, signal }) {
+export async function* chat({ messages, system, provider, sessionId, messageId, signal }) {
   const settings = await getSettings();
   if (!settings.token) throw new AgentError('not_paired', 0);
 
@@ -546,7 +551,7 @@ export async function* chat({ messages, system, provider, sessionId, signal }) {
       // the agent reads this conversation's memory, skills, tools and working
       // directory from it, and a field silently dropped in transit is a turn
       // composed against the wrong conversation with nothing to show for it.
-      body: JSON.stringify({ messages, system, provider, sessionId }),
+      body: JSON.stringify({ messages, system, provider, sessionId, messageId }),
       signal,
     });
   } catch (err) {

@@ -244,7 +244,18 @@ test('the session id survives every hop between panel and agent', () => {
   assert.match(clientJs, /previewChat\(\{[^}]*sessionId[^}]*\}\)/);
   assert.match(clientJs, /body:\s*\{ provider, system, sessionId \}/);
   assert.match(clientJs, /function\* chat\(\{[^}]*sessionId[^}]*\}\)/);
-  assert.match(clientJs, /JSON\.stringify\(\{ messages, system, provider, sessionId \}\)/);
+  assert.match(clientJs, /JSON\.stringify\(\{ messages, system, provider, sessionId, messageId \}\)/);
+});
+
+test('the message id survives every hop too', () => {
+  // The same trap, caught by the same guard: `messageId` was added to the
+  // panel's payload and not to `chat()`'s body, and vanished in transit. The
+  // symptom was a conversation with two assistant messages for one reply,
+  // because a panel picking a turn up could not tell which line was its own.
+  const clientJs = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
+  assert.match(panelJs, /^      messageId,$/m, 'panel → worker');
+  assert.match(clientJs, /function\* chat\(\{[^}]*messageId[^}]*\}\)/, 'worker → client');
+  assert.match(clientJs, /JSON\.stringify\(\{[^}]*messageId[^}]*\}\)/, 'client → agent');
 });
 
 test('the composer grows by lines, not by a pixel count, and can be dragged', () => {

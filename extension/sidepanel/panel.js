@@ -1339,10 +1339,49 @@ let turnInFlight = false;
  * marks, because a conversation working with nobody watching and one sitting
  * idle look identical otherwise, which is the silent-stop shape all over again.
  *
- * Not persisted: it is this panel's memory of what it started. A turn survives
- * the panel, and the way back to one after a reload is the agent's own list.
+ * Not persisted, and it does not need to be: a turn survives the panel, so the
+ * way back to one after a reload is to ask the agent, which is what
+ * `refreshLiveTurns` does. Rebuilding from the source of truth beats writing
+ * this to storage, because storage would go stale the moment a turn ended
+ * while the panel was closed — which is precisely the case it exists for.
  */
 const liveTurns = new Map();
+
+/**
+ * Ask the agent which conversations are still working.
+ *
+ * Called when the Chat tab opens, before a conversation is chosen, so a panel
+ * that has just been opened — or a whole browser that has just been started —
+ * finds the turns it left running and can draw them again.
+ *
+ * Quiet on failure: an agent that is not up yet is the ordinary case at panel
+ * load, and it is already reported by everything else on this tab.
+ */
+async function refreshLiveTurns() {
+  const res = await send(MSG.TURNS);
+  if (!res.ok) return;
+  liveTurns.clear();
+  for (const turn of res.data?.turns ?? []) {
+    if (!turn.sessionId) continue;
+    /*
+     * Running, parked, *and* lately finished.
+     *
+     * The first two are obvious. The third is the one that was missed: a turn
+     * that ended while nobody was attached has its answer on the agent and not
+     * in the session file, because the panel is what writes a conversation to
+     * disk. Attaching to it costs one frame — the stream sends its snapshot
+     * and closes — and that frame is what reconciles the answer into the
+     * transcript.
+     *
+     * Only when there is something to reconcile. A turn that said nothing and
+     * ran nothing is not worth reopening a conversation for.
+     */
+    const worthAttaching = turn.state === 'running' || turn.state === 'paused'
+      || (turn.finishedAt && (turn.text || turn.runs?.length));
+    const working = turn.state === 'running' || turn.state === 'paused';
+    if (worthAttaching) liveTurns.set(turn.sessionId, { id: turn.id, working });
+  }
+}
 
 const COMPOSER_HINT = 'Enter sends · Shift+Enter adds a line';
 
@@ -1484,6 +1523,15 @@ function runTurn({ followId = null } = {}) {
    * own transcript rather than at whatever is on screen when a round finishes.
    */
   const own = { session, messages, compactions };
+  /**
+   * The id of the assistant message this turn writes.
+   *
+   * Minted here rather than inside `recordTurn`, and sent with the request, so
+   * the agent can name it back on a snapshot. A panel picking the turn up then
+   * knows which line is the turn's and rewrites it, instead of appending a
+   * second reply beside the first.
+   */
+  let messageId = newId('m');
 
   // Kept whole, not only destructured. `target()` falls back to this, and a
   // fallback assembled by hand is a copy of `turn()`'s shape that nobody
@@ -1714,7 +1762,10 @@ function runTurn({ followId = null } = {}) {
       // Minted once and kept: this message is rewritten in place at every round
       // boundary, and an id that changed with it would leave a compact group
       // covering a line that no longer exists under that name.
-      id: turnIndex === null ? newId('m') : own.messages[turnIndex].id,
+      // Minted before the turn starts and sent with it, so the agent can name
+      // it back to whoever picks the turn up. That is what lets a second panel
+      // rewrite this reply rather than append a second copy of it.
+      id: messageId,
       role: 'assistant',
       content: prose,
       model: turnModel ?? undefined,
@@ -1756,7 +1807,7 @@ function runTurn({ followId = null } = {}) {
           liveTurnId = event.turnId;
           // Which conversation is working, so the picker can say so and so a
           // switch back knows what to pick up.
-          if (own.session?.id) liveTurns.set(own.session.id, event.turnId);
+          if (own.session?.id) liveTurns.set(own.session.id, { id: event.turnId, working: true });
           renderSessionPicker();
         }
         if (event.model) modelLabel.textContent = event.model;
@@ -1780,19 +1831,54 @@ function runTurn({ followId = null } = {}) {
           think ??= thinkingBlock(target().wrap);
           think.body.textContent = snap.thinking;
         }
+        /*
+         * The message this turn is writing, named by the turn itself.
+         *
+         * Without it a panel picking a turn up has no idea which line in the
+         * transcript is that turn's, so `recordTurn` mints a fresh id and
+         * *appends* — leaving a conversation with two assistant messages for
+         * one reply, the first empty. Verified live before this was added.
+         */
+        if (snap.messageId) {
+          messageId = snap.messageId;
+          const at = own.messages.findIndex((m) => m.id === messageId);
+          if (at >= 0) turnIndex = at;
+        }
         if (snap.text) {
+          // Into `answer` only. `recordTurn` joins `[...segments, answer]`, so
+          // putting it in both is how one reply became "ATTACH-OK\n\nATTACH-OK".
           answer = snap.text;
           segments.length = 0;
-          segments.push(snap.text);
           paint(target().bubble, answer, { now: true });
         }
         for (const run of snap.runs ?? []) {
-          if (!run.jobId || cards.has(run.jobId)) continue;
+          if (!run.jobId) continue;
+          // Into the turn's own run map as well as onto the screen, or
+          // `recordTurn` below writes a reply with no evidence under it.
+          Object.assign(runFor(run.jobId), {
+            command: run.command ?? '',
+            status: run.state === 'finished' ? 'exit' : '',
+          });
+          if (cards.has(run.jobId)) continue;
           const card = replayToolCard({ ...run, status: run.state === 'finished' ? 'exit' : undefined });
           if (card) { target().wrap.append(card); cards.set(run.jobId, card); }
         }
-        // A turn that ended while the panel was away closes immediately after
-        // this frame, and `closed` does the rest.
+        if (Number.isInteger(snap.rounds) && snap.rounds > rounds) rounds = snap.rounds;
+        /*
+         * Written down as soon as it is known, not only when the turn ends.
+         *
+         * The agent holds a turn's prose; the *panel* is what writes a
+         * conversation to disk. So a turn that finished while nobody was
+         * attached left its answer on the agent and an assistant message with
+         * no content in the session file — verified live, and the shape is
+         * legal on disk (D157's evidence-only record), which is what made it
+         * easy to miss.
+         *
+         * Recording here closes that: attaching at all — to a turn still going
+         * or to one that ended while the panel was away — reconciles what the
+         * agent knows into the transcript.
+         */
+        recordTurn();
         break;
       }
 
@@ -2196,6 +2282,9 @@ function runTurn({ followId = null } = {}) {
       // Which conversation this belongs to. The agent reads its memory, its
       // chosen skills and tools, and its working directory from this.
       sessionId: session?.id,
+      // Named before it is written, so a turn can be picked up and its reply
+      // rewritten rather than duplicated.
+      messageId,
     },
   });
 }
@@ -3656,7 +3745,7 @@ function renderSessionPicker() {
     // A dot on a conversation that is working. Without it a turn left running
     // in another conversation is invisible from here — which is the silent-stop
     // shape again, one level up: nothing wrong, and no way to tell.
-    const working = liveTurns.has(s.id);
+    const working = liveTurns.get(s.id)?.working === true;
     const option = new Option(`${working ? '• ' : ''}${s.title || 'New session'}`, s.id);
     option.selected = s.id === session?.id;
     select.append(option);
@@ -3689,7 +3778,7 @@ function renderSessionPicker() {
   // conversation, which is the state `loadSessions` exists to prevent. Nor may
   // one with a turn still running — the turn would carry on writing into a file
   // that is no longer there.
-  if (del) del.disabled = liveTurns.has(session?.id) || sessionList.length <= 1;
+  if (del) del.disabled = liveTurns.get(session?.id)?.working === true || sessionList.length <= 1;
   const add = el('sessionNew');
   // New is free now: starting a conversation does not disturb a turn running in
   // another one, and `openSession` leaves it running rather than ending it.
@@ -3752,7 +3841,7 @@ async function resumeLiveRuns() {
    * This is for the other case, and the one it was written for: commands left
    * behind by a turn that has already ended.
    */
-  if (liveTurns.has(opened)) return;
+  if (liveTurns.get(opened)?.working) return;
   const pending = [];
   for (const m of messages) {
     for (const run of m.tools ?? []) {
@@ -3987,8 +4076,27 @@ async function openSession(id) {
    * turn's runs come through this instead, and the two must not both drive one
    * card — hence the check there against `liveTurns`.
    */
+  attachLiveTurn();
+}
+
+/**
+ * Draw the turn this conversation left running, if it left one.
+ *
+ * Its own function because there are two ways to arrive at a conversation with
+ * work still in it, and only one of them goes through `openSession`: switching
+ * to it, and finding it already open when the panel loads. This lived at the
+ * end of `openSession` alone, and so did nothing at all in the case it was
+ * written for — reopen the panel and `loadSessions` sees the stored session is
+ * already current, skips `openSession`, and the running turn was never picked
+ * up. Found live; the picker drew its dot the whole time, which is what made it
+ * look like it had worked.
+ *
+ * Guarded on `port`, so arriving twice does not attach twice.
+ */
+function attachLiveTurn() {
+  if (port || !session?.id) return;
   const running = liveTurns.get(session.id);
-  if (running) runTurn({ followId: running });
+  if (running) runTurn({ followId: running.id });
 }
 
 /**
@@ -7609,10 +7717,19 @@ async function setView(view) {
   if (view === 'relay' && !relaySites.length) await refreshRelaySites();
   if (view === 'models') await Promise.all([refreshRelaySites(), loadProviders()]);
   if (view === 'chat') {
+    // Which conversations are still working, before one is opened — a turn
+    // outlives this page, so a panel that has just been opened has no memory of
+    // what it left running and has to ask. `openSession` reads the answer, so
+    // this has to come first or a live turn is not picked up at all.
+    await refreshLiveTurns();
     // Sessions first: the transcript, the instruction and the memory all come
     // from one, so loading providers before it would render a Chat tab that is
     // briefly about no conversation at all.
     await loadSessions();
+    // And again here, because `loadSessions` only opens a conversation when it
+    // is not already the current one — so on a reopened panel, whose stored
+    // session is already current, nothing else would reach this.
+    attachLiveTurn();
     await loadProviders();
     // Clear and Compact mean nothing with nothing to act on, and the panel can
     // be opened straight onto an empty Chat.

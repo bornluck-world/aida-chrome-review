@@ -1519,18 +1519,21 @@ test('switching conversations leaves a turn running rather than ending it', () =
   // And pick the incoming conversation's turn back up, after the transcript is
   // drawn — its snapshot rebuilds the bubble, and doing that first would put
   // the reply above the question.
-  assert.match(body, /const running = liveTurns\.get\(session\.id\);/);
-  assert.match(body, /if \(running\) runTurn\(\{ followId: running \}\);/);
-  assert.ok(body.indexOf('renderTranscript()') < body.indexOf('const running ='), 'history first');
+  assert.match(body, /attachLiveTurn\(\);/);
+  assert.ok(body.indexOf('renderTranscript()') < body.indexOf('attachLiveTurn()'), 'history first');
+  assert.match(panelJs, /const running = liveTurns\.get\(session\.id\);/);
+  assert.match(panelJs, /if \(running\) runTurn\(\{ followId: running\.id \}\);/);
 });
 
 test('a conversation that is working says so, and cannot be deleted', () => {
   // A turn running in a conversation you are not looking at is invisible
   // otherwise — the silent-stop shape one level up.
-  assert.match(panelJs, /const working = liveTurns\.has\(s\.id\);/);
+  // `working`, not merely present: the map also holds turns that have finished
+  // and still need reconciling into the transcript, and those get no dot.
+  assert.match(panelJs, /const working = liveTurns\.get\(s\.id\)\?\.working === true;/);
   assert.match(panelJs, /\$\{working \? '• ' : ''\}/);
   // Deleting it would leave the turn writing into a file that is not there.
-  assert.match(panelJs, /del\.disabled = liveTurns\.has\(session\?\.id\) \|\| sessionList\.length <= 1;/);
+  assert.match(panelJs, /del\.disabled = liveTurns\.get\(session\?\.id\)\?\.working === true \|\| sessionList\.length <= 1;/);
 });
 
 test('a live turn and the orphan-run catch-up never drive the same card', () => {
@@ -1538,7 +1541,7 @@ test('a live turn and the orphan-run catch-up never drive the same card', () => 
   // it is the one still receiving output; `resumeLiveRuns` is for commands left
   // behind by a turn that has already ended.
   const fn = panelJs.slice(panelJs.indexOf('async function resumeLiveRuns()'));
-  assert.match(fn.slice(0, fn.indexOf('\n  const pending')), /if \(liveTurns\.has\(opened\)\) return;/);
+  assert.match(fn.slice(0, fn.indexOf('\n  const pending')), /if \(liveTurns\.get\(opened\)\?\.working\) return;/);
 });
 
 test('the turn mark is cleared when the turn ends, and kept when it is only detached', () => {
@@ -1550,4 +1553,67 @@ test('the turn mark is cleared when the turn ends, and kept when it is only deta
   const open = panelJs.slice(panelJs.indexOf('async function openSession(id)'));
   const body = open.slice(0, open.indexOf('\nfunction '));
   assert.ok(!/liveTurns\.delete/.test(body), 'detaching keeps the mark');
+});
+
+test('a turn names the message it writes, so picking it up rewrites rather than appends', () => {
+  /*
+   * All three of these were found by running it, not by reading it.
+   *
+   * The panel writes the conversation to disk; the agent holds the turn. So a
+   * turn picked up by a second panel had no way to say which line in the
+   * transcript was its own — `recordTurn` minted a fresh id and appended,
+   * leaving one reply as two assistant messages, the first empty.
+   */
+  assert.match(panelJs, /let messageId = newId\('m'\);/, 'minted before the turn starts');
+  assert.match(panelJs, /^      id: messageId,$/m, 'and used, not re-minted, when recording');
+  assert.match(panelJs, /if \(snap\.messageId\) \{/, 'a snapshot names it back');
+  assert.match(panelJs, /const at = own\.messages\.findIndex\(\(m\) => m\.id === messageId\);/);
+
+  // And it has to survive the wire. `chat()` names its body fields explicitly —
+  // its own comment says why — so a field added to the payload and not to the
+  // body is silently dropped, which is exactly what happened.
+  const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
+  assert.match(client, /body: JSON\.stringify\(\{ messages, system, provider, sessionId, messageId \}\)/);
+});
+
+test('the snapshot text lands in one place, not two', () => {
+  // `recordTurn` joins `[...segments, answer]`. Putting the snapshot into both
+  // is how one reply was written down as "ATTACH-OK\n\nATTACH-OK".
+  const ask = panelJs.slice(panelJs.indexOf('function runTurn('));
+  const snap = ask.slice(ask.indexOf("case 'snapshot'"), ask.indexOf("case 'text'"));
+  assert.match(snap, /answer = snap\.text;/);
+  assert.match(snap, /segments\.length = 0;/);
+  assert.ok(!/segments\.push\(snap\.text\)/.test(snap), 'never both');
+});
+
+test('a turn that ended while nobody watched is reconciled into the transcript', () => {
+  /*
+   * The panel is what writes a conversation to disk, so a turn that finished
+   * with no reader left its answer on the agent and an assistant message with
+   * empty content in the session file — a shape D157 makes legal on disk,
+   * which is what made it easy to miss.
+   *
+   * Attaching costs one frame for a finished turn: the snapshot, then close.
+   */
+  assert.match(panelJs, /turn\.state === 'running' \|\| turn\.state === 'paused'\s*\n\s*\|\| \(turn\.finishedAt && \(turn\.text \|\| turn\.runs\?\.length\)\)/);
+  const ask = panelJs.slice(panelJs.indexOf('function runTurn('));
+  const snap = ask.slice(ask.indexOf("case 'snapshot'"), ask.indexOf("case 'text'"));
+  assert.match(snap, /recordTurn\(\);/, 'the snapshot is written down, not only drawn');
+
+  // But only a *working* conversation gets a dot, or a finished one would be
+  // marked as still going.
+  assert.match(panelJs, /const working = liveTurns\.get\(s\.id\)\?\.working === true;/);
+});
+
+test('a reopened panel finds the turn it left running', () => {
+  // `loadSessions` only opens a conversation when it is not already the current
+  // one — so on a reopened panel, whose stored session *is* current, the attach
+  // at the end of `openSession` never ran. The picker drew its dot the whole
+  // time, which is what made it look like it had worked.
+  assert.match(panelJs, /function attachLiveTurn\(\) \{/);
+  assert.match(panelJs, /if \(port \|\| !session\?\.id\) return;/, 'and never attaches twice');
+  const chat = panelJs.slice(panelJs.indexOf("if (view === 'chat') {"));
+  const body = chat.slice(0, chat.indexOf('\n  }'));
+  assert.ok(body.indexOf('refreshLiveTurns()') < body.indexOf('loadSessions()'), 'asked before a session is opened');
+  assert.match(body, /attachLiveTurn\(\);/, 'and again after, for the already-current case');
 });

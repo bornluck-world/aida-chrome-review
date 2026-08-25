@@ -93,6 +93,7 @@ const handlers = {
   [MSG.CHAT_COMPACT]: ({ provider, messages, summary }) => agent.compactChat({ provider, messages, summary }),
   [MSG.CHAT_DESCRIBE_RUN]: (body) => agent.describeRun(body),
   [MSG.EXEC_STATUS]: ({ jobId }) => agent.jobStatus(jobId),
+  [MSG.TURNS]: () => agent.turnList(),
   [MSG.TURN_STATUS]: ({ turnId }) => agent.turnStatus(turnId),
   [MSG.TURN_STOP]: ({ turnId }) => agent.turnStop(turnId),
   [MSG.FILE_STAT]: ({ path }) => agent.statFile({ path }),

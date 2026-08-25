@@ -35,6 +35,9 @@ export const MSG = {
   // in it never recorded an exit.
   EXEC_STATUS: 'aida/execStatus',
   // A turn the agent owns: what it is doing, and the one control over it.
+  // Every turn the agent is running, so a panel that has just opened can find
+  // the ones it left behind. The map of live turns is per page; this is not.
+  TURNS: 'aida/turns',
   TURN_STATUS: 'aida/turnStatus',
   TURN_STOP: 'aida/turnStop',
   FILE_STAT: 'aida/fileStat',
