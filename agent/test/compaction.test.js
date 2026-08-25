@@ -153,8 +153,12 @@ test('a new conversation starts with no compactions of its own', () => {
     const from = panelJs.indexOf(fn);
     assert.ok(from > 0, `${fn} moved`);
     const body = panelJs.slice(from, panelJs.indexOf('\n}\n', from));
-    assert.match(body, /messages\.length = 0;/);
-    assert.match(body, /compactions\.length = 0;/, `${fn} must clear both`);
+    // A *new* array each time, not the same one emptied. A running turn
+    // captures the array it writes into, so that it goes on writing into its
+    // own conversation after another is opened; clearing in place would hand
+    // it whatever is now on screen, and PATCH it there.
+    assert.match(body, /messages = \[\];/);
+    assert.match(body, /compactions = \[\];/, `${fn} must replace both`);
   }
 });
 

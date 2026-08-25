@@ -24,7 +24,7 @@ const ESC = String.fromCharCode(27);
  * a turn actually sends is `liveView()`: the lines no compaction covers, under
  * the summary that stands for the ones it does.
  */
-const messages = [];
+let messages = [];
 
 /**
  * One record per compaction: the lines it stands for, the compaction it was
@@ -47,7 +47,7 @@ const messages = [];
  * term memory would make a note about `node --version` the thing this
  * conversation remembers.
  */
-const compactions = [];
+let compactions = [];
 
 /**
  * An id for a line, and for a compaction.
@@ -1462,6 +1462,16 @@ function ask(text) {
  * drawing differently from a live one.
  */
 function runTurn({ followId = null } = {}) {
+  /**
+   * The conversation this turn belongs to, captured now.
+   *
+   * Everything the turn writes goes here rather than through the module
+   * globals, which is what lets you open another conversation while it runs.
+   * `openSession` swaps in fresh arrays, so these keep pointing at the turn's
+   * own transcript rather than at whatever is on screen when a round finishes.
+   */
+  const own = { session, messages, compactions };
+
   // Kept whole, not only destructured. `target()` falls back to this, and a
   // fallback assembled by hand is a copy of `turn()`'s shape that nobody
   // updates: adding the timestamp element gave every reply *without* a tool
@@ -1681,7 +1691,7 @@ function runTurn({ followId = null } = {}) {
       // Minted once and kept: this message is rewritten in place at every round
       // boundary, and an id that changed with it would leave a compact group
       // covering a line that no longer exists under that name.
-      id: turnIndex === null ? newId('m') : messages[turnIndex].id,
+      id: turnIndex === null ? newId('m') : own.messages[turnIndex].id,
       role: 'assistant',
       content: prose,
       model: turnModel ?? undefined,
@@ -1694,12 +1704,12 @@ function runTurn({ followId = null } = {}) {
       ...(toolRuns.size ? { tools: storableRuns(toolRuns) } : {}),
     };
     if (turnIndex === null) {
-      messages.push(message);
-      turnIndex = messages.length - 1;
+      own.messages.push(message);
+      turnIndex = own.messages.length - 1;
     } else {
-      messages[turnIndex] = message;
+      own.messages[turnIndex] = message;
     }
-    saveTranscript();
+    saveTranscript(own);
     return at;
   };
 
@@ -1993,7 +2003,7 @@ function runTurn({ followId = null } = {}) {
          * written down — which is exactly what happened the first time this was
          * tried live.
          */
-        const kept = (messages[turnIndex]?.tools ?? []).find((r) => r.id === run.id);
+        const kept = (own.messages[turnIndex]?.tools ?? []).find((r) => r.id === run.id);
         if (card && kept) card.append(collapseControl(kept, card));
         break;
       }
@@ -2038,7 +2048,7 @@ function runTurn({ followId = null } = {}) {
          * `compactId` onto the live one set it on nothing that gets saved, and
          * the record it named was orphaned the moment the turn was written down.
          */
-        const stored = (messages[turnIndex]?.tools ?? []).filter((run) => run.id && run.status);
+        const stored = (own.messages[turnIndex]?.tools ?? []).filter((run) => run.id && run.status);
         if (stored.length > 1) {
           log.append(collapseTurnControl(stored, { redraw: renderTranscript }));
         }
@@ -3826,8 +3836,19 @@ async function openSession(id) {
   const nameBox = el('sessionName');
   if (nameBox) nameBox.value = session.title ?? '';
 
-  messages.length = 0;
-  compactions.length = 0;
+  /*
+   * A fresh array, not the same one emptied.
+   *
+   * A turn captures the array it is writing into, so that it goes on writing
+   * into *its* conversation after you have opened another. Clearing in place
+   * defeats that completely — the reference a running turn holds and the one
+   * the new conversation fills are the same object, so the turn's assistant
+   * message would be appended to whatever is now on screen and PATCHed into
+   * that session's file. There is no undo for that, and nothing would report
+   * it.
+   */
+  messages = [];
+  compactions = [];
   for (const group of session.compactions ?? []) compactions.push(group);
   // `model` comes back with the message. Rebuilding each one field by field is
   // what dropped it: the transcript reopened with every reply unattributed
@@ -4447,11 +4468,12 @@ async function newSession() {
   session = res.data;
   sessionList = [{ ...session, messageCount: 0 }, ...sessionList];
   await setSettings({ sessionId: session.id });
-  messages.length = 0;
+  // New arrays rather than emptied ones, for the reason `openSession` gives.
+  messages = [];
   // With them, or a fresh conversation starts holding another one's
   // compactions: a summary drawn above the first line you write, and a chain
   // whose `previous` points into a session this is not.
-  compactions.length = 0;
+  compactions = [];
   conversationSummary = '';
   renderTranscript();
   renderSessionPicker();
@@ -4539,18 +4561,34 @@ function storableRuns(runs) {
   return [...runs.values()].map(condenseRun);
 }
 
-function saveTranscript() {
-  if (!session) return;
+/**
+ * Write a conversation to disk, debounced.
+ *
+ * **The conversation is named, not read off a global.** This used to take
+ * whichever `session` and `messages` happened to be current when the 600ms
+ * timer *fired* — 600ms after the thing being saved, which is plenty of time
+ * to have opened another conversation. A turn recording a round would then
+ * PATCH its assistant message into whatever was now on screen, permanently and
+ * with nothing to say it had. That was survivable only because the session
+ * picker was disabled while a turn was in flight; unlocking it without this is
+ * how a turn lands in the wrong file.
+ *
+ * `own` is what the caller is saving. It defaults to the conversation on
+ * screen, which is what every caller outside a turn means.
+ */
+function saveTranscript(own = null) {
+  const target = own ?? { session, messages, compactions };
+  if (!target.session) return;
   if (transcriptTimer) clearTimeout(transcriptTimer);
   transcriptTimer = setTimeout(async () => {
     const res = await send(MSG.SESSION_PATCH, {
-      id: session.id,
-      messages: [...messages],
+      id: target.session.id,
+      messages: [...target.messages],
       // Saved together, because they are one fact in two halves: an archive
       // without its compactions is a transcript whose summary stands for
       // nothing, and compactions without the archive are provenance pointing at
       // lines that are not there.
-      compactions: [...compactions],
+      compactions: [...target.compactions],
     });
     if (!res.ok) {
       /*
@@ -4568,11 +4606,13 @@ function saveTranscript() {
     }
     // The agent may have named the conversation from its first line, so the
     // picker is re-rendered from what came back rather than from what was sent.
-    session = { ...session, ...res.data };
-    const row = sessionList.find((s) => s.id === session.id);
+    // Only the conversation on screen has its own `session` replaced — a
+    // background turn's save must not swap the object the panel is drawing.
+    if (target.session.id === session?.id) session = { ...session, ...res.data };
+    const row = sessionList.find((s) => s.id === target.session.id);
     if (row) {
-      row.title = session.title;
-      row.messageCount = messages.length;
+      row.title = res.data?.title ?? row.title;
+      row.messageCount = target.messages.length;
     }
     renderSessionPicker();
   }, 600);

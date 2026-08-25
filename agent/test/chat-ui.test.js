@@ -932,8 +932,11 @@ test('a turn is written down at every round, not only when it finishes', () => {
 
   // One turn however many rounds it takes: rewritten in place, not appended.
   const record = body.slice(body.indexOf('const recordTurn'));
-  assert.match(record.slice(0, record.indexOf('\n  };')), /messages\[turnIndex\] = message;/);
-  assert.match(record.slice(0, record.indexOf('\n  };')), /turnIndex = messages\.length - 1;/);
+  // Into the turn's *own* conversation, captured when it started, rather than
+  // whichever one is on screen when the round finishes.
+  assert.match(record.slice(0, record.indexOf('\n  };')), /own\.messages\[turnIndex\] = message;/);
+  assert.match(record.slice(0, record.indexOf('\n  };')), /turnIndex = own\.messages\.length - 1;/);
+  assert.match(record.slice(0, record.indexOf('\n  };')), /saveTranscript\(own\)/, 'and saved to that one');
 });
 
 test('what a model says before a tool call is kept, not overwritten', () => {
@@ -1042,8 +1045,12 @@ test('a reply being written is re-rendered on a clock, not on every token', () =
   // to 128,000 characters across a continuation — a rebuild per token on that
   // is quadratic. The finished bubble is painted once more, so nothing depends
   // on the last tick landing.
+  // Bounded by the function rather than by a byte count. This was the first
+  // 6,000 characters, which is a proxy for "near the top" and not the property
+  // — it broke on a comment being added above it, twice over.
   const ask = panelJs.slice(panelJs.indexOf('function runTurn('));
-  assert.match(ask.slice(0, 6_000), /const PAINT_MS = \d+/);
+  const body = ask.slice(0, ask.indexOf('\nfunction '));
+  assert.match(body, /const PAINT_MS = \d+/);
   assert.match(ask, /paint\(t\.bubble, answer\);/);
   assert.match(ask, /paint\(t\.bubble, answer, \{ now: true \}\)/);
 });
@@ -1191,8 +1198,8 @@ test('a collapse writes its pointer onto the run the session file holds', () => 
   // record it named was orphaned the moment the turn was written down — found
   // live, on the first collapse of a turn still on screen.
   const ask = panelJs.slice(panelJs.indexOf('function runTurn('));
-  assert.match(ask, /const kept = \(messages\[turnIndex\]\?\.tools \?\? \[\]\)\.find\(\(r\) => r\.id === run\.id\)/);
-  assert.match(ask, /const stored = \(messages\[turnIndex\]\?\.tools \?\? \[\]\)\.filter\(\(run\) => run\.id && run\.status\)/);
+  assert.match(ask, /const kept = \(own\.messages\[turnIndex\]\?\.tools \?\? \[\]\)\.find\(\(r\) => r\.id === run\.id\)/);
+  assert.match(ask, /const stored = \(own\.messages\[turnIndex\]\?\.tools \?\? \[\]\)\.filter\(\(run\) => run\.id && run\.status\)/);
   // And after the turn is written down, or there is no stored copy to find.
   const finished = ask.slice(ask.indexOf("case 'tool_finished'"));
   const body = finished.slice(0, finished.indexOf("case 'done'"));
