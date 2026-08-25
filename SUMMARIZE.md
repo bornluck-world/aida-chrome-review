@@ -178,6 +178,11 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D170](#d170) | A dot for the end of the transcript, room where the working stops, and an Overview you can read | 2026-08-23 |
 | [D171](#d171) | Setup can open the panel as a page, at an address it asks for rather than knows | 2026-08-23 |
 | [D172](#d172) | Reasoning belongs to the round that did it | 2026-08-23 |
+| [D173](#d173) | A chat turn is a thing the agent owns, not a thing a request does | 2026-08-25 |
+| [D174](#d174) | A disconnect means a reader left; Stop says stop by name | 2026-08-25 |
+| [D175](#d175) | A turn writes into the conversation it started in | 2026-08-25 |
+| [D176](#d176) | A command waiting on a person parks the turn until one is there | 2026-08-25 |
+| [D177](#d177) | The agent holds the machine awake itself | 2026-08-25 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -7161,3 +7166,194 @@ not one to make in passing. Listed rather than made in passing.
 The test lifts `keepThinking` out and runs it, because what matters about it is
 arithmetic no source match can check: called four times across two rounds, it
 has to have counted each pass exactly once. Confirmed to fail without the fix.
+
+## D173
+### A chat turn is a thing the agent owns, not a thing a request does
+
+`POST /chat` used to *be* the turn. The agentic loop ran inside the handler,
+read `stream.closed` at four points and passed `stream.signal` to the provider,
+so a closed side panel, a collected MV3 worker and a pressed Stop button were
+one event with one meaning.
+
+That was right when a turn was a question and an answer. It is wrong for the
+runs [PLAN.md](PLAN.md) §17.7 is about, where walking away is the ordinary case.
+
+**Chosen:** the loop moves to a registry entry driven fire-and-forget, the way
+`flow.js` drives `loop(run)`. The HTTP response becomes an observer.
+
+`ctx.turns`, never `ctx.jobs` — a turn's tool calls each become one of those,
+and one key for both makes "which id is this" unanswerable in an audit line.
+Ids are `n-`. Routes live under `/chat/turns/` rather than `/chat/:id`, so an
+express param can never match `/chat/preview` or `/chat/compact`.
+
+**`shell/jobs.js` was the pattern to copy, not the module to extend.** What
+transferred: id plus Map plus snapshot, the create/start split that lets a
+client attach before output, buffer-and-emitter, and `awaitX` helpers that
+resolve immediately when already terminal. What did not: every field on a shell
+job is shell-specific, and its `kill` is a process handle where a turn's is an
+`AbortController` around an async loop. The closer precedent was `flow.js`.
+
+**Two things were more than a move.** The turn accumulates what it *said* — the
+old handler kept `textChars`, a count, so the assistant's prose existed only as
+bytes already written to a socket, and a turn that outlives its client has to be
+able to say what it said. And the `break` that sat between collecting tool
+results and pushing them into `conversation` is fixed: a turn cut mid-round
+threw away results for commands that had already run and would have asked the
+next round without them. Nothing reported it, because the turn was ending
+anyway.
+
+The sweep collects on **terminal state**, not on a timestamp. `jobs.js` sweeps
+on `finishedAt`, which leaks anything reaching a terminal path without stamping
+one. A running turn is never swept, whatever its age.
+
+Shipped with behaviour deliberately unchanged — the request's abort was wired to
+the turn's controller — so the whole of `chat.test.js` passed untouched. That
+was the proof it was a relocation rather than a rewrite.
+
+## D174
+### A disconnect means a reader left; Stop says stop by name
+
+The flip, and the one that had to be earned rather than taken.
+
+**Stop had to come first.** The panel's Stop button *was* `port.disconnect()` —
+one event with two meanings — and it is the only circuit breaker on a loop with
+no round cap ([D126](#d126)). Inverting the disconnect rule without giving Stop
+another way to speak would have removed the brake. It calls
+`POST /chat/turns/:id/stop` and disconnects after; the disconnect alone would
+merely detach a reader from a turn that carried on.
+
+**Attach follows Flow's route shape, not `exec`'s.** `exec/:id/stream` replays a
+job's whole event buffer because a shell job is capped at 256 KB. A turn's is
+not — a reply may run to 128,000 characters and a long run emits an output frame
+per chunk of every command. So the turn keeps *derived* state and one snapshot
+frame carries it. That removes the problem rather than capping it.
+
+**The cost, taken deliberately and against advice:** there is no detached
+deadline. A turn runs until it finishes or is stopped, so a hosted model keeps
+billing with nobody attached. `chat_finished` records `attached` so a turn that
+ended with no reader is answerable afterwards.
+
+`chat.test.js` carried the old rule as an assertion — *"a closed client must
+stop the upstream stream, not keep billing"* — and is rewritten to the new one,
+joined by two others: that a turn stopped by route still stops the provider, and
+that a detached tool loop carries on and can still be stopped.
+
+## D175
+### A turn writes into the conversation it started in
+
+The corruption fix, shipped on its own with the session picker still disabled.
+
+`saveTranscript` read the module-level `session` and `messages` when its 600ms
+debounce *fired* — 600ms after the thing being saved, which is ample time to
+have opened another conversation. A turn recording a round would then PATCH its
+assistant message into whatever was now on screen, permanently, with nothing to
+say it had. Nothing had hit it only because the picker was locked while a turn
+was in flight.
+
+**Chosen:** a turn captures its conversation when it starts and writes only
+there. The default is still the conversation on screen, which is what every
+caller outside a turn means.
+
+`messages` and `compactions` are **replaced rather than emptied**, which is what
+makes capturing work at all: cleared in place, the array a running turn holds
+and the one the newly-opened conversation fills are the same object.
+
+With that true, the lock came off. Opening another conversation **detaches**
+rather than stops — `port.disconnect()` says this reader is leaving, and Stop
+asks the turn to end. A conversation with a turn running is marked in the picker
+and cannot be deleted; the mark matters because a turn working in a conversation
+you are not looking at is otherwise invisible, which is the silent-stop shape
+one level up.
+
+**Picking a turn up needed a name for the message it writes.** Without one a
+second panel minted a fresh id and appended, leaving one reply as two assistant
+messages, the first empty. The panel mints it before the turn starts and sends
+it; the agent names it back on the snapshot. That field was added in
+[D173](#d173) and left unused, and the gap only showed when a turn was actually
+picked up.
+
+Three bugs here were found by *running* it, and none of them by reading it:
+
+- **A reopened panel never attached at all.** The attach lived only at the end
+  of `openSession`, and `loadSessions` opens a conversation only when it is not
+  already current — so on a reopened panel, whose stored session is current,
+  nothing reached it. The picker drew its dot the whole time, which is what made
+  it look like it had worked.
+- **The answer went missing.** The panel is what writes a conversation to disk,
+  so a turn that finished with no reader left its prose on the agent and an
+  assistant message with *empty content* in the session file — a shape
+  [D157](#d157) makes legal, which is why nothing complained. Attaching to a
+  lately-finished turn costs one frame and reconciles it.
+- **`messageId` was dropped in transit.** `chat()` names its body fields
+  explicitly, so adding it to the payload and not the body silently lost it.
+  `flow-ui.test.js`'s *"the session id survives every hop"* caught it — the test
+  doing exactly the job it was written for.
+
+## D176
+### A command waiting on a person parks the turn until one is there
+
+The one carve-out from [D174](#d174). A turn may work unattended for as long as
+it likes; it may never run a command that needed a human while nobody is there
+to be that human.
+
+**Chosen:** a pending approval with no reader parks the turn, and coming back
+asks again.
+
+**Rejected: denying, which is what it used to do.** `shell-tool.js` denied on
+client abort, and that was correct while a disconnect *was* the turn ending —
+denying was simply how the turn died. Now it would reach the model as "the user
+declined" about a command no user ever saw, and the model would rewrite a
+command nobody refused. That is [D53](#d53)'s treadmill from a new direction.
+
+**Rejected: running it within the policy ceiling.** `approve` means a human says
+yes. Running commands *because* nobody is watching is precisely what that mode
+exists to prevent, and a user who wants unattended execution has `auto` to say
+so.
+
+Nothing is armed while parked: `jobs.create` decides and `jobs.start` spawns, so
+a job awaiting approval has never been started. Pausing its timer is what stops
+the five-minute deadline auto-denying a command nobody has been shown.
+
+The question is put again on return rather than left as a card drawn before you
+walked away — the reader coming back is not the one who left. Scoped to the
+turn's own jobs, because chat and Flow share one registry and a chat panel
+closing must not freeze a Flow run's approval.
+
+## D177
+### The agent holds the machine awake itself
+
+`chrome.power` needs a browser. A turn that outlives Chrome has none, so a run
+left going overnight was slept underneath with nothing on its record to say so —
+the same failure as everything else this week, one level lower.
+
+**Chosen:** one child process per hold, on all three platforms. macOS
+`caffeinate -s`, Linux `systemd-inhibit --what=idle:sleep`, Windows
+`SetThreadExecutionState`.
+
+**A living process rather than a flag, and that is the safety property**: kill
+the agent and the child goes with it, so nothing can leak a permanent hold on
+somebody's machine.
+
+**System, never display** — keeping a machine up is what an unattended run
+needs; keeping the screen lit all night is a far more intrusive thing to do to
+somebody's hardware, and `power.js` made the same call.
+
+Counted, and by name: two turns may want it at once and the first to finish must
+not free it under the other, while a holder that asks twice is still one holder —
+which is what makes it safe to call from a loop. Taken on a timer at fifteen
+seconds, matching the SSE heartbeat, so a question answered in three seconds
+never touches the power state.
+
+**The Windows arm was proved rather than assumed.** There is no non-P/Invoke
+route to `SetThreadExecutionState`, and P/Invoke in a PowerShell script is
+exactly what [D135](#d135) had to strip out of `capture.ps1` after Defender
+matched it as `HackTool:PowerShell/EmpireGetScreenshot.B`. That was a
+*screenshot* signature and this is not a screenshot — so it was run for real, on
+Windows 10 with real-time protection confirmed on, and it holds. The script
+exits 1 when the API returns 0, which is what makes "still running" mean "the
+call succeeded" rather than "it is sitting in a loop having held nothing".
+
+Either way the turn records `keepAwake` with a reason, so a run that stopped at
+3am is answerable. That record follows the release too — leaving the value from
+when the hold was taken made a finished turn read as still holding the machine,
+which is how somebody ends up hunting a leak that is not there.
