@@ -692,7 +692,7 @@ export function chatRoutes(ctx) {
     stream.send({ type: 'snapshot', turn: ctx.turns.snapshot(turn) });
     if (turn.finishedAt) return stream.close();
 
-    turn.subscribers += 1;
+    ctx.turns.attach(turn);
     const onEvent = (event) => stream.send(event);
     const onEnd = () => stream.close();
     turn.events.on('event', onEvent);
@@ -703,7 +703,7 @@ export function chatRoutes(ctx) {
     res.on('close', () => {
       turn.events.off('event', onEvent);
       turn.events.off('end', onEnd);
-      turn.subscribers -= 1;
+      ctx.turns.detach(turn);
     });
   });
 
@@ -764,7 +764,7 @@ export function chatRoutes(ctx) {
 
     // Every event the loop produces goes to the turn, which records it and
     // fans it out. The response is one subscriber among however many attach.
-    turn.subscribers += 1;
+    ctx.turns.attach(turn);
     const onEvent = (event) => stream.send(event);
     turn.events.on('event', onEvent);
     /**
@@ -780,7 +780,7 @@ export function chatRoutes(ctx) {
       if (!reading) return;
       reading = false;
       turn.events.off('event', onEvent);
-      turn.subscribers -= 1;
+      ctx.turns.detach(turn);
     };
     stream.signal.addEventListener('abort', leave, { once: true });
 

@@ -79,6 +79,10 @@ export function createContext(config, { pairing, shells } = {}) {
       .map(([name]) => name),
   );
 
+  // Built before the context so the turn registry can be handed it: a turn has
+  // to be able to pause a pending approval when its last reader leaves.
+  const jobs = createJobs({ config, policy, audit, shells: resolvedShells });
+
   const ctx = {
     version: VERSION,
     config,
@@ -107,11 +111,15 @@ export function createContext(config, { pairing, shells } = {}) {
     powershell: resolvedShells.found?.powershell ?? null,
     policy,
     audit,
-    jobs: createJobs({ config, policy, audit, shells: resolvedShells }),
+    jobs,
     // Chat turns, which own their own loop. Kept apart from `jobs` on purpose:
     // one turn's tool calls each become a shell job, so a single key for both
     // would make "which id is this" unanswerable in a log line.
-    turns: createTurns(),
+    //
+    // It is given the job registry because a turn with a command awaiting
+    // approval and no reader has to park it — nothing may run unattended that
+    // needed a human, whatever else a detached turn is allowed to do.
+    turns: createTurns({ jobs }),
     bridge: createBridge(),
     allowedOrigins: () => [...paired, ...portalOrigins],
     pairedOrigins: () => paired,

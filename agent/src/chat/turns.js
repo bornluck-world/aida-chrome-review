@@ -38,6 +38,21 @@ import { log } from '../logger.js';
  */
 export const TURN_STATE = {
   RUNNING: 'running',
+  /**
+   * Waiting on a person who is not there.
+   *
+   * A turn may work unattended for as long as it likes — that is the point of
+   * all this — but it may never run a command that needed a human while nobody
+   * is watching. So a pending approval with no reader parks the turn, and
+   * coming back asks again.
+   *
+   * Nothing is armed while parked: `jobs.create` decides and `jobs.start`
+   * spawns, and a job awaiting approval has not been started. Pausing its
+   * timer is what stops the five-minute deadline from auto-denying a command
+   * nobody has been shown yet — which would reach the model as "the user
+   * declined", about a command no user ever saw.
+   */
+  PAUSED: 'paused',
   DONE: 'done',
   STOPPED: 'stopped',
   FAILED: 'failed',
@@ -59,8 +74,42 @@ const SWEEP_MS = 60_000;
  */
 export const newTurnId = () => `n-${randomUUID()}`;
 
-export function createTurns() {
+export function createTurns({ jobs = null } = {}) {
   const turns = new Map();
+
+  /**
+   * Park or unpark a turn according to whether anyone is reading it.
+   *
+   * Only ever about a command awaiting approval. A turn with nothing pending
+   * carries on with no reader at all — that is the whole feature — and this is
+   * the one carve-out from it.
+   *
+   * Scoped to the turn's own jobs, deliberately: chat and Flow share one job
+   * registry, and a chat panel closing must not freeze a Flow run's approval.
+   */
+  function reconsiderPause(turn) {
+    if (!jobs || TERMINAL.has(turn.state)) return;
+    const pending = [...turn.runs.values()].find((run) => run.state === 'awaiting_approval');
+    if (!pending) return;
+
+    if (turn.subscribers === 0 && turn.state === TURN_STATE.RUNNING) {
+      if (jobs.pauseApproval(pending.jobId)) {
+        turn.state = TURN_STATE.PAUSED;
+        log.info('turn_parked', { id: turn.id, jobId: pending.jobId });
+      }
+      return;
+    }
+
+    if (turn.subscribers > 0 && turn.state === TURN_STATE.PAUSED) {
+      jobs.resumeApproval(pending.jobId);
+      turn.state = TURN_STATE.RUNNING;
+      log.info('turn_resumed', { id: turn.id, jobId: pending.jobId });
+      // Asked again rather than left as a card that was drawn before you went
+      // away: the reader coming back is a different person from the one who
+      // left, as far as this is concerned.
+      turn.events.emit('event', { ...pending.request, type: 'approval_required' });
+    }
+  }
 
   /**
    * Collect finished turns.
@@ -147,6 +196,9 @@ export function createTurns() {
             jobId: event.jobId,
             ...(event.command ? { command: event.command } : {}),
             ...(event.shellLabel ? { shellLabel: event.shellLabel } : {}),
+            // Kept whole so the question can be asked again exactly as it was
+            // first put, to whoever comes back to answer it.
+            ...(event.type === 'approval_required' ? { request: { ...event } } : {}),
             state: event.type === 'tool_started' ? 'running' : 'awaiting_approval',
           });
         }
@@ -250,6 +302,24 @@ export function createTurns() {
     return snapshot(turn);
   }
 
+  /**
+   * A reader arriving or leaving.
+   *
+   * Paired with `reconsiderPause` in one call rather than left to each caller,
+   * because a subscriber count that moves without the pause being reconsidered
+   * is a turn that stays parked with somebody watching it, or works on with
+   * nobody there to approve.
+   */
+  function attach(turn) {
+    turn.subscribers += 1;
+    reconsiderPause(turn);
+  }
+
+  function detach(turn) {
+    turn.subscribers = Math.max(0, turn.subscribers - 1);
+    reconsiderPause(turn);
+  }
+
   return {
     STATE: TURN_STATE,
     create,
@@ -257,6 +327,8 @@ export function createTurns() {
     emit,
     snapshot,
     stop,
+    attach,
+    detach,
     get: (id) => turns.get(id) ?? null,
     list: () => [...turns.values()].map(snapshot),
     get size() { return turns.size; },

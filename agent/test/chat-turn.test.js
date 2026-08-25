@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startTestAgent } from './helpers.js';
+import { startTestAgent, fakeShells } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
 
 /**
@@ -224,4 +224,123 @@ test('attaching to a turn that is gone is a 404', async (t) => {
     headers: { ...auth(agent), accept: 'text/event-stream' },
   });
   assert.equal(res.status, 404);
+});
+
+/** A provider that asks for one command and then waits to be told the result. */
+function askingProvider() {
+  let round = 0;
+  return {
+    name: 'asker',
+    type: 'stub',
+    model: 'asker-1',
+    supportsTools: true,
+    async *stream({ signal }) {
+      round += 1;
+      await new Promise((r) => setTimeout(r, 10));
+      if (signal?.aborted) return;
+      if (round > 1) {
+        yield { type: 'text', text: 'done' };
+        yield { type: 'done', stopReason: 'end_turn' };
+        return;
+      }
+      yield { type: 'tool_use', id: 'call-1', name: 'run_shell', input: { command: 'echo hi' } };
+      yield { type: 'done', stopReason: 'tool_use' };
+    },
+    async test() { return { ok: true }; },
+  };
+}
+
+test('a command awaiting approval parks the turn when its reader leaves', async (t) => {
+  /*
+   * The one carve-out from "a detached turn keeps running". A turn may work
+   * unattended for as long as it likes; it may never run a command that needed
+   * a human while nobody is there to be that human.
+   *
+   * Parking rather than denying, because denying reaches the model as "the user
+   * declined" about a command no user ever saw — and it then rewrites a command
+   * that was never refused.
+   */
+  const agent = await startTestAgent({ shells: fakeShells() });
+  t.after(() => agent.close());
+  agent.ctx.config.shellMode = 'approve';
+  agent.ctx.config.hostedShellMode = 'approve';
+  withProvider(agent, askingProvider());
+
+  const controller = new AbortController();
+  const res = await agent.fetch('/chat', {
+    method: 'POST',
+    headers: { ...auth(agent), 'content-type': 'application/json' },
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'go' }] }),
+    signal: controller.signal,
+  });
+  const reader = res.body.getReader();
+  // Read until the approval is asked for.
+  const dec = new TextDecoder();
+  let buf = '';
+  while (!buf.includes('approval_required')) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+  }
+  assert.match(buf, /approval_required/, 'the command was proposed');
+
+  controller.abort(); // the reader leaves
+  await new Promise((r) => setTimeout(r, 120));
+
+  const { turns } = await (await agent.fetch('/chat/turns', { headers: auth(agent) })).json();
+  assert.equal(turns[0].state, 'paused', 'the turn parked rather than running on');
+
+  // Nothing is armed: `jobs.create` decides and `jobs.start` spawns, so a job
+  // awaiting approval has never been started.
+  const pending = [...agent.ctx.jobs.list()].find((j) => j.state === 'awaiting_approval');
+  assert.ok(pending, 'the command is still waiting, not denied');
+  assert.equal(agent.ctx.jobs.get(pending.id).approvalPaused, true, 'and its deadline is frozen');
+});
+
+test('coming back to a parked turn asks again', async (t) => {
+  const agent = await startTestAgent({ shells: fakeShells() });
+  t.after(() => agent.close());
+  agent.ctx.config.shellMode = 'approve';
+  agent.ctx.config.hostedShellMode = 'approve';
+  withProvider(agent, askingProvider());
+
+  const controller = new AbortController();
+  const res = await agent.fetch('/chat', {
+    method: 'POST',
+    headers: { ...auth(agent), 'content-type': 'application/json' },
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'go' }] }),
+    signal: controller.signal,
+  });
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  while (!buf.includes('approval_required')) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+  }
+  controller.abort();
+  await new Promise((r) => setTimeout(r, 120));
+
+  const { turns } = await (await agent.fetch('/chat/turns', { headers: auth(agent) })).json();
+  const id = turns[0].id;
+
+  // Attach again. The question is put a second time, because the person coming
+  // back is not the one who left.
+  const attach = await agent.fetch(`/chat/turns/${id}/stream`, {
+    headers: { ...auth(agent), accept: 'text/event-stream' },
+  });
+  const r2 = attach.body.getReader();
+  let back = '';
+  const deadline = Date.now() + 3000;
+  while (!back.includes('approval_required') && Date.now() < deadline) {
+    const { done, value } = await r2.read();
+    if (done) break;
+    back += dec.decode(value, { stream: true });
+  }
+  await r2.cancel().catch(() => {});
+
+  assert.match(back, /approval_required/, 'the command is proposed again on return');
+  const now = await (await agent.fetch(`/chat/turns/${id}`, { headers: auth(agent) })).json();
+  assert.equal(now.state, 'running', 'and the turn is no longer parked');
 });
