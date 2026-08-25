@@ -1500,3 +1500,54 @@ test('each round reasons in its own block, and the record keeps them all', () =>
   call();
   assert.ok(!ctx.thinkingKept.endsWith('\n'));
 });
+
+test('switching conversations leaves a turn running rather than ending it', () => {
+  // The picker was locked while a turn was in flight, and rightly: leaving
+  // would have killed the turn, and the transcript it wrote into was whatever
+  // was on screen. Both stopped being true, so the lock came off.
+  assert.match(panelJs, /select\.disabled = false;/);
+  assert.ok(!/select\.disabled = turnInFlight;/.test(panelJs), 'the old lock is gone');
+
+  const open = panelJs.slice(panelJs.indexOf('async function openSession(id)'));
+  const body = open.slice(0, open.indexOf('\nfunction '));
+
+  // Detach, not stop. The distinction is the whole feature: `port.disconnect()`
+  // says this reader is leaving, and Stop asks the turn to end by name.
+  assert.match(body, /port\.disconnect\(\);/);
+  assert.ok(!/TURN_STOP/.test(body), 'opening another conversation never stops a turn');
+
+  // And pick the incoming conversation's turn back up, after the transcript is
+  // drawn — its snapshot rebuilds the bubble, and doing that first would put
+  // the reply above the question.
+  assert.match(body, /const running = liveTurns\.get\(session\.id\);/);
+  assert.match(body, /if \(running\) runTurn\(\{ followId: running \}\);/);
+  assert.ok(body.indexOf('renderTranscript()') < body.indexOf('const running ='), 'history first');
+});
+
+test('a conversation that is working says so, and cannot be deleted', () => {
+  // A turn running in a conversation you are not looking at is invisible
+  // otherwise — the silent-stop shape one level up.
+  assert.match(panelJs, /const working = liveTurns\.has\(s\.id\);/);
+  assert.match(panelJs, /\$\{working \? '• ' : ''\}/);
+  // Deleting it would leave the turn writing into a file that is not there.
+  assert.match(panelJs, /del\.disabled = liveTurns\.has\(session\?\.id\) \|\| sessionList\.length <= 1;/);
+});
+
+test('a live turn and the orphan-run catch-up never drive the same card', () => {
+  // Both call `finishRunFrom`, which saves. The turn's own stream wins because
+  // it is the one still receiving output; `resumeLiveRuns` is for commands left
+  // behind by a turn that has already ended.
+  const fn = panelJs.slice(panelJs.indexOf('async function resumeLiveRuns()'));
+  assert.match(fn.slice(0, fn.indexOf('\n  const pending')), /if \(liveTurns\.has\(opened\)\) return;/);
+});
+
+test('the turn mark is cleared when the turn ends, and kept when it is only detached', () => {
+  // Two endings that must not be confused: one means the conversation stopped
+  // working, the other means nobody is watching it work.
+  const fin = panelJs.slice(panelJs.indexOf('const finish = () => {'));
+  assert.match(fin.slice(0, fin.indexOf('\n  };')), /liveTurns\.delete\(own\.session\.id\)/);
+
+  const open = panelJs.slice(panelJs.indexOf('async function openSession(id)'));
+  const body = open.slice(0, open.indexOf('\nfunction '));
+  assert.ok(!/liveTurns\.delete/.test(body), 'detaching keeps the mark');
+});

@@ -1330,6 +1330,19 @@ function clearNotice() {
  * comes back with one orphan turn in it.
  */
 let turnInFlight = false;
+/**
+ * Conversations with a turn still running, by session id → turn id.
+ *
+ * The panel can only draw one at a time, but the agent can run several — so
+ * this is what lets you leave a turn going in one conversation, work in
+ * another, and come back to find it still writing. It is also what the picker
+ * marks, because a conversation working with nobody watching and one sitting
+ * idle look identical otherwise, which is the silent-stop shape all over again.
+ *
+ * Not persisted: it is this panel's memory of what it started. A turn survives
+ * the panel, and the way back to one after a reload is the agent's own list.
+ */
+const liveTurns = new Map();
 
 const COMPOSER_HINT = 'Enter sends · Shift+Enter adds a line';
 
@@ -1618,6 +1631,13 @@ function runTurn({ followId = null } = {}) {
     paintTimer = setTimeout(() => paint(bubble, text, { now: true }), PAINT_MS - since);
   };
 
+  /**
+   * The turn is over — as against merely no longer being watched.
+   *
+   * `detach` is the other ending, and the two must not be confused: this one
+   * clears the conversation's live-turn mark, and detaching deliberately keeps
+   * it so the picker still says that conversation is working.
+   */
   const finish = () => {
     clearTimeout(paintTimer);
     bubble.classList.remove('cursor');
@@ -1625,6 +1645,9 @@ function runTurn({ followId = null } = {}) {
     if (think) think.summary.textContent = 'Thinking';
     setBusy(false);
     port = null;
+    liveTurnId = null;
+    if (own.session?.id) liveTurns.delete(own.session.id);
+    renderSessionPicker();
     // The last answer only becomes a stop on AIDA's rail once there are words
     // in it, and the bubble it was written into was created empty — every
     // other redraw in this turn happened before the reply existed.
@@ -1729,7 +1752,13 @@ function runTurn({ followId = null } = {}) {
       case 'start':
         // The name of the thing now running, so Stop can say what it means and
         // a panel that comes back can find it again.
-        if (event.turnId) liveTurnId = event.turnId;
+        if (event.turnId) {
+          liveTurnId = event.turnId;
+          // Which conversation is working, so the picker can say so and so a
+          // switch back knows what to pick up.
+          if (own.session?.id) liveTurns.set(own.session.id, event.turnId);
+          renderSessionPicker();
+        }
         if (event.model) modelLabel.textContent = event.model;
         if (event.provider) turnProvider = event.provider;
         if (event.model) turnModel = event.model;
@@ -3624,11 +3653,24 @@ function renderSessionPicker() {
   if (!select) return;
   select.replaceChildren();
   for (const s of sessionList) {
-    const option = new Option(s.title || 'New session', s.id);
+    // A dot on a conversation that is working. Without it a turn left running
+    // in another conversation is invisible from here — which is the silent-stop
+    // shape again, one level up: nothing wrong, and no way to tell.
+    const working = liveTurns.has(s.id);
+    const option = new Option(`${working ? '• ' : ''}${s.title || 'New session'}`, s.id);
     option.selected = s.id === session?.id;
     select.append(option);
   }
-  select.disabled = turnInFlight;
+  /*
+   * Switching conversations mid-turn is allowed now.
+   *
+   * This was `turnInFlight`, and the lock was right for as long as a turn was
+   * bound to the panel: leaving would have ended it, and the transcript it was
+   * writing into was whatever happened to be on screen. Neither is true any
+   * more — the turn is the agent's, and it writes into the conversation it
+   * started in.
+   */
+  select.disabled = false;
 
   const name = el('sessionName');
   // Never while it is being typed in: re-rendering from a poll would move the
@@ -3644,10 +3686,14 @@ function renderSessionPicker() {
 
   const del = el('sessionDelete');
   // The last one cannot go: deleting it would leave the tab with no
-  // conversation, which is the state `loadSessions` exists to prevent.
-  if (del) del.disabled = turnInFlight || sessionList.length <= 1;
+  // conversation, which is the state `loadSessions` exists to prevent. Nor may
+  // one with a turn still running — the turn would carry on writing into a file
+  // that is no longer there.
+  if (del) del.disabled = liveTurns.has(session?.id) || sessionList.length <= 1;
   const add = el('sessionNew');
-  if (add) add.disabled = turnInFlight;
+  // New is free now: starting a conversation does not disturb a turn running in
+  // another one, and `openSession` leaves it running rather than ending it.
+  if (add) add.disabled = false;
 }
 
 /**
@@ -3695,6 +3741,18 @@ async function renameSession() {
  */
 async function resumeLiveRuns() {
   const opened = session?.id;
+  /*
+   * Not while a turn is still running here.
+   *
+   * That turn is about to be attached to, and its snapshot carries its own
+   * runs. Both driving the same card ends with `finishRunFrom` running twice
+   * and two saves racing over one message — the turn's own stream is the
+   * better source, because it is the one still receiving output.
+   *
+   * This is for the other case, and the one it was written for: commands left
+   * behind by a turn that has already ended.
+   */
+  if (liveTurns.has(opened)) return;
   const pending = [];
   for (const m of messages) {
     for (const run of m.tools ?? []) {
@@ -3820,6 +3878,24 @@ async function openSession(id) {
     return;
   }
 
+  /*
+   * Leave the turn on screen running, and stop drawing it.
+   *
+   * `port.disconnect()` here means only that this reader is going: the turn is
+   * the agent's, and it carries on. That is the whole difference between this
+   * and Stop, which asks the turn to end by name — and it is why the two had
+   * to be told apart before the picker could be unlocked at all.
+   *
+   * The conversation keeps its mark in `liveTurns`, so the picker still says it
+   * is working and coming back knows what to attach to.
+   */
+  if (port) {
+    port.disconnect();
+    port = null;
+    liveTurnId = null;
+    setBusy(false);
+  }
+
   session = res.data;
   await setSettings({ sessionId: session.id });
   /*
@@ -3899,6 +3975,20 @@ async function openSession(id) {
   resumeLiveRuns();
   if (chatSection === 'memory') renderMemory();
   if (overviewOpen()) refreshSentBody();
+
+  /*
+   * And pick the turn back up, if this conversation left one running.
+   *
+   * Last, so it draws onto a transcript that is already on screen — its first
+   * frame is a snapshot that rebuilds the bubble and the cards, and doing that
+   * before the history is laid out would put the reply above the question.
+   *
+   * `resumeLiveRuns` above catches up commands from *finished* turns. A live
+   * turn's runs come through this instead, and the two must not both drive one
+   * card — hence the check there against `liveTurns`.
+   */
+  const running = liveTurns.get(session.id);
+  if (running) runTurn({ followId: running });
 }
 
 /**
