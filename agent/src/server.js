@@ -23,6 +23,7 @@ import { resolveShells } from './shell/resolve.js';
 import { createPolicy } from './shell/policy.js';
 import { createAudit } from './shell/audit.js';
 import { createJobs } from './shell/jobs.js';
+import { createTurns } from './chat/turns.js';
 import { createPortal } from './portal/routes.js';
 import { bridgeRoutes } from './routes/bridge.js';
 import { createBridge } from './mcp/bridge.js';
@@ -107,6 +108,10 @@ export function createContext(config, { pairing, shells } = {}) {
     policy,
     audit,
     jobs: createJobs({ config, policy, audit, shells: resolvedShells }),
+    // Chat turns, which own their own loop. Kept apart from `jobs` on purpose:
+    // one turn's tool calls each become a shell job, so a single key for both
+    // would make "which id is this" unanswerable in a log line.
+    turns: createTurns(),
     bridge: createBridge(),
     allowedOrigins: () => [...paired, ...portalOrigins],
     pairedOrigins: () => paired,

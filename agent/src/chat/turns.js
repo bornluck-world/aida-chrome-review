@@ -1,0 +1,264 @@
+import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
+
+import { log } from '../logger.js';
+
+/**
+ * A chat turn, as a thing the agent owns rather than a thing a request does.
+ *
+ * `POST /chat` used to *be* the turn: the agentic loop ran inside the handler,
+ * read `stream.closed` at four points, and passed `stream.signal` to the
+ * provider — so the socket dying and the user pressing Stop were the same
+ * event, and a closed side panel ended an hour of work. That was the right
+ * shape when a turn was a question and an answer. It is the wrong shape for
+ * the runs PLAN.md §17.7 is about.
+ *
+ * So the loop moves here, driven fire-and-forget the way `flow.js` drives
+ * `loop(run)`, and the HTTP stream becomes an *observer* of it. This file owns
+ * only the record and its lifetime; the loop itself stays in `routes/chat.js`
+ * where the provider and the tools already are.
+ *
+ * **This module changes no behaviour on its own.** The route still wires the
+ * request's own abort to `turn.controller`, so a disconnect still ends the
+ * turn exactly as it did. Inverting that is a separate, deliberate step with a
+ * decision record behind it, because `chat.test.js` asserts the current rule in
+ * as many words: *"client disconnect aborts the provider stream."*
+ *
+ * Named `ctx.turns`, never `ctx.jobs` — that one is the shell registry, a
+ * turn's tool calls each become one of those, and conflating them would make
+ * "which id is this" unanswerable in the audit log.
+ */
+
+/**
+ * Terminal states are the ones the sweep may collect.
+ *
+ * `stopped` and `failed` are kept apart deliberately: one is a person deciding
+ * and the other is the turn breaking, and a run that ended at 3am should say
+ * which. `paused` is not here yet — it arrives with detached approvals.
+ */
+export const TURN_STATE = {
+  RUNNING: 'running',
+  DONE: 'done',
+  STOPPED: 'stopped',
+  FAILED: 'failed',
+};
+
+const TERMINAL = new Set([TURN_STATE.DONE, TURN_STATE.STOPPED, TURN_STATE.FAILED]);
+
+/** How long a finished turn stays readable. Matches `jobs.js`'s JOB_TTL_MS. */
+const TURN_TTL_MS = 30 * 60_000;
+const SWEEP_MS = 60_000;
+
+/**
+ * Ids are `n-` for turn.
+ *
+ * `c-` is a conversation, `m-` a message, `t-` a turn marker in the panel and
+ * `k-` a compaction, so the obvious letters are taken. A prefix at all because
+ * these ids travel in logs and audit lines beside job ids, and two bare uuids
+ * in one line are two things nobody can tell apart.
+ */
+export const newTurnId = () => `n-${randomUUID()}`;
+
+export function createTurns() {
+  const turns = new Map();
+
+  /**
+   * Collect finished turns.
+   *
+   * Keyed on the state being terminal *and* `finishedAt` being set, rather
+   * than on `finishedAt` alone. `jobs.js` sweeps on the timestamp only, which
+   * means a job that reaches a terminal path without stamping one is immortal
+   * — a leak that cannot happen here as long as `finish()` is the single way
+   * out, and this check is what makes that assumption visible if it ever stops
+   * being true.
+   *
+   * A *running* turn is never swept, whatever its age. That is the point of
+   * the feature: an unattended turn runs until it finishes or is stopped.
+   */
+  const sweep = setInterval(() => {
+    const deadline = Date.now() - TURN_TTL_MS;
+    for (const [id, turn] of turns) {
+      if (!TERMINAL.has(turn.state)) continue;
+      if (turn.finishedAt && turn.finishedAt < deadline) turns.delete(id);
+    }
+  }, SWEEP_MS);
+  sweep.unref?.();
+
+  /**
+   * What a client gets. Deliberately not the record: `controller`, `events` and
+   * `conversation` are machinery, and `conversation` in particular is the whole
+   * prompt including every tool result — far too much to put on a status route.
+   */
+  function snapshot(turn) {
+    return {
+      id: turn.id,
+      state: turn.state,
+      sessionId: turn.sessionId,
+      messageId: turn.messageId,
+      provider: turn.provider,
+      model: turn.model,
+      startedAt: turn.startedAt,
+      finishedAt: turn.finishedAt,
+      rounds: turn.rounds,
+      // Joined rather than kept as segments: a reply is one string to whoever
+      // reads it, and the segments only exist because `continueTurn` starts a
+      // fresh bubble each round.
+      text: turn.segments.join(''),
+      thinking: turn.thoughts.join(''),
+      runs: [...turn.runs.values()],
+      stopReason: turn.stopReason,
+      usage: turn.usage,
+      error: turn.error,
+      subscribers: turn.subscribers,
+    };
+  }
+
+  /**
+   * Record an event on the turn and hand it to whoever is attached.
+   *
+   * The accumulation is the part that matters. The old handler kept `textChars`
+   * — a *count* — and nothing else, so the assistant's own prose existed only
+   * as bytes already written to a socket. A turn that outlives its client has
+   * to be able to say what it said.
+   */
+  function emit(turn, event) {
+    switch (event.type) {
+      case 'text':
+        turn.segments.push(event.text);
+        turn.textChars += event.text.length;
+        break;
+      case 'thinking':
+        turn.thoughts.push(event.text);
+        break;
+      case 'done':
+        if (event.stopReason) turn.stopReason = event.stopReason;
+        if (event.usage) turn.usage = event.usage;
+        break;
+      // One entry per command, keyed by the job so a later event about the
+      // same run updates it rather than appending a second card. The names are
+      // `shell-tool.js`'s own: approval_required, tool_started, tool_output,
+      // tool_finished, tool_denied.
+      case 'approval_required':
+      case 'tool_started':
+        if (event.jobId) {
+          turn.runs.set(event.jobId, {
+            round: turn.rounds,
+            ...(turn.runs.get(event.jobId) ?? {}),
+            jobId: event.jobId,
+            ...(event.command ? { command: event.command } : {}),
+            ...(event.shellLabel ? { shellLabel: event.shellLabel } : {}),
+            state: event.type === 'tool_started' ? 'running' : 'awaiting_approval',
+          });
+        }
+        break;
+      case 'tool_finished':
+      case 'tool_denied':
+        if (event.jobId) {
+          turn.runs.set(event.jobId, {
+            round: turn.rounds,
+            ...(turn.runs.get(event.jobId) ?? { jobId: event.jobId }),
+            ...(event.command ? { command: event.command } : {}),
+            exitCode: event.exitCode ?? null,
+            ...(event.reason ? { reason: event.reason } : {}),
+            state: event.type === 'tool_denied' ? 'denied' : 'finished',
+          });
+        }
+        break;
+      default:
+        break;
+    }
+    turn.events.emit('event', event);
+  }
+
+  /**
+   * The one way a turn ends, so `finishedAt` cannot be missed.
+   *
+   * Idempotent: the loop's `finally` calls it, and so does `stop()` on a turn
+   * that was already on its way out.
+   */
+  function finish(turn, state, error = null) {
+    if (TERMINAL.has(turn.state)) return;
+    turn.state = state;
+    turn.finishedAt = Date.now();
+    if (error) turn.error = error;
+    turn.events.emit('end', snapshot(turn));
+  }
+
+  function create({ sessionId = null, messageId = null, provider, model }) {
+    const turn = {
+      id: newTurnId(),
+      state: TURN_STATE.RUNNING,
+      sessionId,
+      // Minted by the panel *before* the turn starts and passed in, so a
+      // re-attaching client can say "replace the message with this id, or
+      // append it" rather than guessing. Null when the caller did not offer
+      // one — `/chat` is still usable without a session.
+      messageId,
+      provider,
+      model,
+      startedAt: Date.now(),
+      finishedAt: null,
+      rounds: 0,
+      segments: [],
+      thoughts: [],
+      textChars: 0,
+      runs: new Map(),
+      stopReason: null,
+      usage: null,
+      error: null,
+      subscribers: 0,
+      events: new EventEmitter(),
+      /**
+       * The turn's own abort, not the client's.
+       *
+       * Everything downstream — the provider stream, every `runShellTool` —
+       * takes this signal. What aborts it is a policy decision held by the
+       * caller: today the request's own disconnect does, which preserves the
+       * behaviour that shipped.
+       */
+      controller: new AbortController(),
+    };
+    // An EventEmitter with several attached clients is ordinary here, and the
+    // default limit of 10 would start printing warnings at exactly the moment
+    // this feature is working.
+    turn.events.setMaxListeners(0);
+
+    turn.emit = (event) => emit(turn, event);
+    Object.defineProperty(turn, 'signal', { get: () => turn.controller.signal });
+    Object.defineProperty(turn, 'stopped', { get: () => turn.controller.signal.aborted });
+
+    turns.set(turn.id, turn);
+    return turn;
+  }
+
+  /**
+   * Ask a turn to stop.
+   *
+   * Aborting the controller is what actually unwinds it: the provider stream
+   * throws, the loop's `catch` swallows the abort, and its `finally` calls
+   * `finish`. The state is set here as well as there because a caller that
+   * asks for a snapshot in the same tick should not be told the turn is still
+   * running.
+   */
+  function stop(id, { by = 'user' } = {}) {
+    const turn = turns.get(id);
+    if (!turn) return null;
+    if (TERMINAL.has(turn.state)) return snapshot(turn);
+    log.info('turn_stopped', { id: turn.id, by, rounds: turn.rounds, ms: Date.now() - turn.startedAt });
+    turn.controller.abort();
+    finish(turn, TURN_STATE.STOPPED);
+    return snapshot(turn);
+  }
+
+  return {
+    STATE: TURN_STATE,
+    create,
+    finish,
+    emit,
+    snapshot,
+    stop,
+    get: (id) => turns.get(id) ?? null,
+    list: () => [...turns.values()].map(snapshot),
+    get size() { return turns.size; },
+  };
+}
