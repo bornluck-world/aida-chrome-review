@@ -19,6 +19,29 @@ import { SHELLS, preferredShellOrder, shellById } from './shells.js';
  */
 
 /**
+ * How long a candidate has to say what version it is.
+ *
+ * A timeout here does not report a slow shell - it reports **no shell**,
+ * because a candidate that does not answer is skipped and a descriptor whose
+ * candidates are all skipped resolves to `null`. The tool then disappears
+ * from the enum, `/health` says PowerShell is absent on a machine that has
+ * it, and the model is told it cannot run commands. That is a large
+ * consequence for a small deadline, and the deadline was five seconds.
+ *
+ * Five is not much for what is being measured. `pwsh -NoProfile -Command
+ * $PSVersionTable.PSVersion.Major` is a cold .NET start, and on Windows it
+ * happens with an antivirus watching the image load and, on a first run after
+ * boot, with nothing in the file cache.
+ *
+ * **The cost of raising it is bounded and rarely paid.** An absent binary
+ * throws ENOENT at once and spends none of this; only one that exists and
+ * hangs does. So the worst case is a machine where a shell is installed and
+ * broken, which delays startup once rather than producing a wrong answer for
+ * the life of the process.
+ */
+const PROBE_TIMEOUT_MS = 20_000;
+
+/**
  * Probe one shell.
  *
  * A candidate that is absent throws ENOENT, and one that is present but broken
@@ -32,7 +55,7 @@ function probe(descriptor) {
     try {
       const result = spawnSync(bin, descriptor.probeArgs, {
         encoding: 'utf8',
-        timeout: 5000,
+        timeout: PROBE_TIMEOUT_MS,
         windowsHide: true,
       });
       if (result.status === 0) {

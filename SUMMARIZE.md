@@ -6210,6 +6210,28 @@ means photographing the user's screen, and the panel-driven pass this belongs
 with is already open as §0.1 P4. Flow has not been driven end to end on bash
 either, for the ordinary reason: it needs a signed-in chat site.
 
+### Amended 2026-08-26: the probe's deadline is twenty seconds, not five
+
+"Measured, never inherited from the platform" is only as good as the
+measurement, and the deadline on it decides whether a shell **exists** rather
+than how fast it is. A candidate that does not answer in time is skipped, and a
+descriptor whose candidates are all skipped resolves to `null` — so the tool
+leaves the enum, `/health` reports PowerShell absent on a machine that plainly
+has it, and the model is told it cannot run commands. All of that from one
+slow start.
+
+Five seconds is not much for what is being measured. `pwsh -NoProfile -Command
+$PSVersionTable.PSVersion.Major` is a cold .NET start, and on Windows it runs
+with an antivirus watching the image load and, on the first run after a boot,
+with nothing in the file cache.
+
+**The cost of raising it is bounded and rarely paid.** An absent binary throws
+ENOENT at once and spends none of the deadline; only one that exists and hangs
+does. So the worst case is a machine where a shell is installed and broken,
+which delays one startup rather than producing a wrong answer for the life of
+the process — and the wrong answer is the one that silently removes a
+capability.
+
 
 ## D161
 ### A launcher that is not a PowerShell script

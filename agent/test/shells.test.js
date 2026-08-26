@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { SHELLS, SHELL_IDS, preferredShellOrder, visibleFor } from '../src/shell/shells.js';
 import { resolveShells } from '../src/shell/resolve.js';
 import { buildShellTool, canonicalToolName, SHELL_TOOL_NAME } from '../src/tools/shell-tool.js';
+import { readFileSync } from 'node:fs';
 import { startTestAgent, fakeShells, NO_SHELLS } from './helpers.js';
 
 const auth = (agent) => ({
@@ -288,4 +289,20 @@ test('the MCP shell tool names the shells a peer may ask for', async (t) => {
   const { createMcpServer } = await import('../src/mcp/server.js');
   const { server } = createMcpServer(agent.ctx, { clientName: 'test' });
   assert.ok(server, 'it builds');
+});
+
+test('a slow shell is not a missing one', () => {
+  const source = readFileSync(new URL('../src/shell/resolve.js', import.meta.url), 'utf8');
+
+  // The probe's deadline decides whether a shell *exists*, not how fast it is:
+  // a candidate that does not answer in time is skipped, and a descriptor whose
+  // candidates are all skipped resolves to null. The tool then leaves the enum,
+  // /health reports PowerShell absent on a machine that has it, and the model
+  // is told it cannot run commands - all from one cold .NET start.
+  assert.match(source, /const PROBE_TIMEOUT_MS = 20_000;/);
+  assert.match(source, /timeout: PROBE_TIMEOUT_MS,/);
+  // Raising it is cheap because an absent binary throws ENOENT at once and
+  // spends none of it. Only one that exists and hangs pays, and that delays a
+  // startup rather than producing a wrong answer for the life of the process.
+  assert.ok(!/timeout: 5000/.test(source), 'the five-second deadline is gone');
 });
