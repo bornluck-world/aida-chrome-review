@@ -893,3 +893,74 @@ test('Setup reports a bad key at once rather than after the ladder', async () =>
   );
   assert.equal(calls, 1);
 });
+
+test('the request asks for the usage, and reads it off the final chunk', async () => {
+  // In this dialect a streamed response carries `usage: null` on every chunk
+  // unless the request opts in. Without the opt-in the turn is charged for and
+  // reports nothing - and a total that stays blank looks like a panel that
+  // forgot to add up rather than a request that never asked.
+  await withFetch([() => sse([
+    delta({ content: 'hi' }),
+    delta({}, 'stop'),
+    // The shape the opt-in produces: no choices at all, just the count.
+    { choices: [], usage: { prompt_tokens: 41, completion_tokens: 7 } },
+  ])], async (seen) => {
+    const events = await drain(provider().stream({ messages: [{ role: 'user', content: 'hi' }] }));
+
+    assert.deepEqual(seen[0].stream_options, { include_usage: true });
+    const done = events.at(-1);
+    assert.equal(done.type, 'done');
+    // A chunk with an empty `choices` must not be skipped before its usage is
+    // taken off it, which is the one thing that ordering can get wrong.
+    assert.equal(done.usage.prompt_tokens, 41);
+    assert.equal(done.usage.completion_tokens, 7);
+  });
+});
+
+test('a turn is counted across the rounds this adapter runs itself', async () => {
+  // The route's loop runs *once* for this dialect: a `tool_calls` reply is
+  // answered here rather than handed back. So the route cannot see the rounds
+  // and cannot add them up - a two-command turn made three requests and
+  // reported the third, which is the same failure the route was fixed for.
+  const tool = [{
+    name: 'run_shell', description: 'run', parameters: { type: 'object', properties: {} },
+  }];
+  const call = (id, n) => delta({
+    tool_calls: [{ index: 0, id, type: 'function', function: { name: 'run_shell', arguments: '{}' } }],
+  }, null);
+
+  await withFetch([
+    () => sse([call('a'), delta({}, 'tool_calls'), { choices: [], usage: { prompt_tokens: 100, completion_tokens: 10 } }]),
+    () => sse([call('b'), delta({}, 'tool_calls'), { choices: [], usage: { prompt_tokens: 200, completion_tokens: 20 } }]),
+    () => sse([delta({ content: 'both done' }), delta({}, 'stop'), { choices: [], usage: { prompt_tokens: 300, completion_tokens: 30 } }]),
+  ], async (seen) => {
+    const events = await drain(provider().stream({
+      messages: [{ role: 'user', content: 'go' }],
+      tools: tool,
+      executeTool: async () => 'ok',
+    }));
+
+    assert.equal(seen.length, 3, 'three requests for one turn');
+    const done = events.at(-1);
+    assert.equal(done.type, 'done');
+
+    // The occupancy reading stays the last request's - that is the one the
+    // window was fullest for, and it is what the context line asks about.
+    assert.equal(done.usage.prompt_tokens, 300);
+    // And the turn total is all three. Without it the first two requests -
+    // three hundred and thirty tokens that were charged for - reach nobody.
+    assert.equal(done.usage.turnPrompt, 600);
+    assert.equal(done.usage.turnCompletion, 60);
+    assert.equal(done.usage.turnCalls, 3);
+  });
+});
+
+test('a server that reports no usage leaves the count absent, not zero', async () => {
+  await withFetch([() => sse([delta({ content: 'hi' }), delta({}, 'stop')])], async () => {
+    const events = await drain(provider().stream({ messages: [{ role: 'user', content: 'hi' }] }));
+    const done = events.at(-1);
+    // Zero is a measurement and nobody took it. A total drawn from zeroes would
+    // claim a turn was free.
+    assert.equal(done.usage, null);
+  });
+});

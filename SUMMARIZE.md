@@ -7487,9 +7487,41 @@ beside it did **not** move — nothing had been spent yet. On disk,
 `spend: {"in":0,"out":0,"moved":942,"rounds":1}` then `moved: 36`, totalling the
 978 the line showed.
 
-**The hosted `in`/`out` path was not verified live.** OpenRouter answered
-`HTTP 403: Key limit exceeded` on every attempt, which is the account rather
-than the code — the error line and its Try again control both behaved. That path
-is covered by a test that scripts a two-round tool loop and asserts the single
-`done` carries `spend: { in: 250, out: 30, moved: 0, rounds: 2 }`, which is
-exactly the round-one usage that used to reach nobody.
+#### The hosted half took two more findings
+
+It could not be run at first — OpenRouter answered `HTTP 403: Key limit
+exceeded`, the account rather than the code, though the error line and its Try
+again control both behaved. With credit it ran, and was wrong twice.
+
+**Nothing ever asked for the usage.** In this dialect a streamed response
+carries `usage: null` on every chunk unless the request sends
+`stream_options: { include_usage: true }`; the count then arrives on a final
+chunk with an empty `choices`, which the parser already handled. The adapter
+sent `stream: true` and never opted in, so a turn was charged for and reported
+nothing. Sent to every server on the dialect rather than gated per provider: a
+server that rejects an unknown field answers 400 on the first turn, which is
+loud and immediate, where a flag defaulting to off for anything unlisted
+reports no spend silently and forever — and silence is the failure being fixed.
+
+**And the same round-counting bug, one layer down.** This adapter *owns its
+own tool loop* — a `tool_calls` reply is answered inside it rather than handed
+back — so the route's loop runs exactly once for it and has nothing to add up.
+The first live run proved it: a two-command turn made **three** requests and
+stored `{ in: 3167, out: 33, rounds: 1 }`. So the adapter accumulates across
+its own requests, continuations included — an answer that met the output cap
+and was asked to carry on is one answer on screen and two requests on the bill
+— and reports `turnPrompt`/`turnCompletion`/`turnCalls` beside the last
+request's own figures. The route prefers those where they exist, and *must*:
+an adapter's total already includes its last request, so reading both would
+count that one twice.
+
+The same turn, before and after:
+
+```
+before   3,200 / 1,050,000 tokens · 0% · 3,200 spent   {in:3167, out:33,  rounds:1}
+after    3,201 / 1,050,000 tokens · 0% · 9,512 spent   {in:9303, out:209, rounds:3}
+```
+
+Occupancy barely moved, which is right — it is the last request's prompt either
+way. The cost nearly trebled, and the 6,312 tokens between the two readings
+were being paid for and reported to nobody.

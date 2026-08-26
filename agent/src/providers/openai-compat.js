@@ -513,12 +513,48 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     const guard = createLoopGuard();
     let contentLength = 0;
     let continued = 0;
+    /**
+     * What the whole turn cost, across every request made below.
+     *
+     * **This adapter owns its own tool loop** - the route's loop runs once
+     * for it, because a `tool_calls` reply is answered here rather than
+     * handed back. So the route cannot see the rounds and cannot add them
+     * up: a two-command turn made three requests and reported the third,
+     * which is the same failure the route was fixed for, one layer down
+     * ([D173](../../../SUMMARIZE.md#d173)). Every continuation counts too -
+     * an answer that met the output cap and was asked to carry on is one
+     * answer on screen and two requests on the bill.
+     */
+    const spent = { prompt: 0, completion: 0, calls: 0, reported: false };
+    const bank = (usage) => {
+      spent.calls += 1;
+      if (Number.isFinite(usage?.prompt_tokens)) { spent.prompt += usage.prompt_tokens; spent.reported = true; }
+      if (Number.isFinite(usage?.completion_tokens)) { spent.completion += usage.completion_tokens; spent.reported = true; }
+    };
     for (;;) {
       const collected = { text: '', calls: [], finishReason: null, usage: null };
       yield* round(
         {
           model: params.model,
           stream: params.stream,
+          /*
+           * Ask for the usage, or it never comes.
+           *
+           * In this dialect a streamed response carries `usage: null` on every
+           * chunk unless the request opts in; the count then arrives on a final
+           * chunk with an empty `choices`, which the parser above already
+           * handles. Without this the turn is charged for and reports nothing,
+           * so the cumulative total on a hosted provider stays blank forever
+           * and looks like a panel that forgot to add up rather than a request
+           * that never asked ([D173](../../../SUMMARIZE.md#d173)).
+           *
+           * Sent to every server on this dialect rather than gated per
+           * provider. A server that rejects an unknown field answers 400 on the
+           * first turn, which is loud and immediate; a per-provider flag would
+           * default to off for anything unlisted and report no spend silently,
+           * forever - and silence is the failure this is fixing.
+           */
+          ...(params.stream ? { stream_options: { include_usage: true } } : {}),
           max_tokens: params.maxOutputTokens,
           messages: conversation,
           ...knobs(effort),
@@ -527,6 +563,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
         signal,
         collected,
       );
+      bank(collected.usage);
 
       const calls = collected.calls.filter(Boolean);
       if (!useTools || calls.length === 0) {
@@ -561,7 +598,29 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
           conversation.push({ role: 'user', content: CONTINUE });
           continue;
         }
-        yield doneEvent(collected.finishReason ?? 'end_turn', collected.usage);
+        /*
+         * Two readings, and they are not the same number.
+         *
+         * `prompt_tokens` and `completion_tokens` stay the **last** request's,
+         * because that is the one the window was fullest for and the context
+         * line is asking about occupancy. The `turn*` fields are every
+         * request added up, which is what the conversation was charged.
+         *
+         * Untouched when nothing was reported: a server that sends no usage
+         * must leave `null` here rather than a set of zeroes, or the panel
+         * draws a total nobody measured.
+         */
+        yield doneEvent(
+          collected.finishReason ?? 'end_turn',
+          spent.reported
+            ? {
+              ...collected.usage,
+              turnPrompt: spent.prompt,
+              turnCompletion: spent.completion,
+              turnCalls: spent.calls,
+            }
+            : collected.usage,
+        );
         return;
       }
 

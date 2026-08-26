@@ -893,9 +893,14 @@ export function chatRoutes(ctx) {
      */
     const spend = { in: 0, out: 0, moved: 0, rounds: 0, reported: false };
     const addSpend = (usage) => {
-      spend.rounds += 1;
-      const prompt = usage?.prompt_tokens ?? usage?.input_tokens;
-      const completion = usage?.completion_tokens ?? usage?.output_tokens;
+      // An adapter that runs its own tool loop says how many requests it
+      // made; one that hands each round back is worth exactly one.
+      spend.rounds += Number.isFinite(usage?.turnCalls) ? usage.turnCalls : 1;
+      // `turn*` first, and it has to be first: where an adapter reports its
+      // own total that total already includes the last request, so reading
+      // both would count that one twice.
+      const prompt = usage?.turnPrompt ?? usage?.prompt_tokens ?? usage?.input_tokens;
+      const completion = usage?.turnCompletion ?? usage?.completion_tokens ?? usage?.output_tokens;
       if (Number.isFinite(prompt)) { spend.in += prompt; spend.reported = true; }
       if (Number.isFinite(completion)) { spend.out += completion; spend.reported = true; }
       if (Number.isFinite(usage?.turnTokens)) { spend.moved += usage.turnTokens; spend.reported = true; }
