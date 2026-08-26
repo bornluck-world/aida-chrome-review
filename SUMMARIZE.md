@@ -7795,3 +7795,110 @@ that model, and un-ticking removes it. The one leg left to a human is a real
 turn through a live subscription — the token exchange and generation run against
 Google, which a unit test stubs and this environment blocks. Recorded in
 PLAN.md §0.2.
+
+## D180
+### Delete keeps the conversation; the word stays
+
+Delete removed the session file. It was the only control in the Chat tab with
+nothing behind it — no undo, no copy, nothing on disk afterwards — and it sits
+two buttons from New, which is what you want most of the time. A confirmation is
+a speed bump, not a safety net: it stops the misclick and does nothing about the
+deliberate press you regret an hour later.
+
+**Chosen:** the record is marked `hide: true` and kept. Everything said, every
+compaction, the instruction and the memory all stay in
+`.aida/sessions/<id>.json`.
+
+**The wording deliberately does not follow the behaviour.** The button still
+says Delete, the route is still `DELETE /sessions/:id`, and the dialog still
+asks "Delete this conversation?". Softening it to "Hide" would invite the casual
+click the confirmation exists to prevent — so the promise made is the strong one
+and the thing done underneath is the safe one, which is a lie only in the
+direction that cannot hurt anybody.
+
+**Hidden is not addressable, not merely absent from the list.** Filtering
+`list()` alone would leave a hidden conversation reachable by id, and the panel
+remembers the last one it had open — so the next launch would quietly reopen the
+thing just put away. One `visible()` gate is read by `get`, `update` and
+`memoryFor` alike, which is what makes "hidden" mean the same to all of them.
+
+**Rejected: a "Show hidden" toggle**, and with it the whole recovery surface.
+The way back is to open the file and clear the flag, which takes an agent
+restart to be seen because sessions are read from disk once at startup. That is
+the entire cost of the feature: no second list to draw, no second delete to
+write, and no question about what the *real* delete now means. A recovery path
+that needs a text editor is one nobody uses by accident.
+
+The dialog is where the truth is told, because it is the one place a person is
+deciding: it says there is no way back from this panel **and** that nothing is
+erased. A warning that overstates what happens is still a warning that is wrong,
+and the old copy — "its messages go with it" — would have been exactly that.
+
+The store method is named `hide`, against a route and a button that both say
+delete. The layer that does the thing says what it does; the contract above it
+keeps the word the user means. That is the same split `update` and `invalidPatch`
+already make — the route owns the contract, the thing behind it owns its own
+integrity.
+
+## D181
+### A subscription speaks the house dialect — tools, skills, and streaming
+
+[D179](#d179) made Antigravity answer a turn. It answered in prose only: text
+in, text out, no tools, and `supportsTools: false` written down as a deferral.
+That flag turned out to gate more than commands.
+
+**Chosen:** the Gemini dialect, in full, and it stops inside the adapter.
+`functionDeclarations` out, `functionCall` back, `functionResponse` on the next
+round — with the house tool shape staying Anthropic's, exactly as it is for
+`openai-compat`.
+
+**The model turn is replayed byte for byte, and that is the whole correctness of
+it.** Gemini 3 signs its reasoning into `thoughtSignature`, and a continuation
+that has lost it is refused. Measured rather than assumed, against the live
+backend: echoing the parts unchanged answers 200 and the same request with the
+signatures stripped answers **400** — a hard rejection, not a degradation. So
+`done` carries `content` and `toContents` passes a model turn through untouched,
+which is the same rule the Anthropic adapter already states about thinking
+blocks. Adjacent text parts are deliberately not merged, because a part can
+carry a signature as well as text.
+
+**A result whose call cannot be named is sent as text**, never under a guessed
+name. A wrong name is a 400 that loses the whole turn; text still carries the
+output to the model. Where the backend names no call at all, a synthesised id
+carries the name inside itself and is read back out — and is never offered back
+as a reference, because inventing one is what this avoids.
+
+**It streams now**, through `streamGenerateContent?alt=sse`. This was the only
+adapter of the four that waited for a whole response and then said all of it at
+once, which on a reasoning model is a minute of blank panel and, in a tool loop,
+a minute per round. The SSE parser moved out of `openai-compat.js` into
+`providers/sse.js` rather than being copied — the buffering is the substance of
+it, and a second copy is a second place to lose a token.
+
+**`supportsTools` was gating skills too, and that was the larger half.**
+`skillsFor` reads it, so every tool-requiring skill was withheld — but turning
+it on was not enough. `browser-control` also asks for 200,000 tokens of context,
+and `capabilityChecks` counts a window it cannot read as unmet: **unknown is not
+a pass**. Antigravity reported `null`, so a million-token model was being refused
+skills a far smaller one gets.
+
+The fix is to read the window rather than write it down. The backend states
+`maxTokens` and `maxOutputTokens` per model in the same response the picker
+already fetches, so `normaliseLimits` records them and the provider exposes
+`contextTokens` — the model card's number, not `contextSize`, which means "the
+window AIDA opens" and is a local provider's to decide ([D75](#d75)). A model
+added next month arrives correctly sized with no edit here, which the
+hand-maintained `api-catalog.js` cannot claim.
+
+The same numbers fix a quieter thing: `maxOutputTokens` defaulted to 8,192,
+which is not a conservative cap on this family but a truncated reply. Gemini 3
+reasons on every turn and charges thinking to that same budget — a probe that
+answered in 26 tokens spent 157 thinking — so the model's own ceiling is used
+where it states one.
+
+**Verified live 2026-08-26**, which closes the leg [D179](#d179) left open. A
+real turn through the real route: `run_shell` called against the live backend,
+the command run, exit 0, and the model answering from the output it got back.
+The skills half with it — `/chat/preview` now offers Antigravity the same
+`browser-control` it offers a hosted vendor, and the prompt grew from 441 to
+3,262 tokens, which is the skill arriving.
