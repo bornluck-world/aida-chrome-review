@@ -1703,6 +1703,28 @@ test('a third rail marks the commands of the exchange you are reading', () => {
   assert.ok(groups, 'exchanges is liftable');
   assert.match(groups, /node\.classList\.contains\('turn'\) && node\.classList\.contains\('user'\)/);
 
+  // The working first, the command second. A command answers "what ran"; the
+  // reasoning answers "why", which is what you are scrolling a long run to
+  // settle - and the card under the dot already shows the command verbatim, so
+  // a balloon repeating it says nothing the destination does not.
+  assert.match(panelJs, /label: \(node\) => reasoningFor\(node\)\?\.trim\(\)/);
+  assert.match(panelJs, /\|\| node\.querySelector\('\.tool-cmd'\)\?\.textContent/);
+
+  // And the walk stops at another command's card, or a round with no working of
+  // its own would borrow the previous round's and label the dot with a reason
+  // for something else.
+  const reasoning = panelJs.match(/function reasoningFor\(card\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(reasoning, 'reasoningFor is liftable');
+  assert.match(reasoning, /n\.matches\?\.\('\.tool, \.tool-collapsed'\) \|\| n\.classList\?\.contains\('user'\)\) break;/);
+  assert.match(reasoning, /card\.previousElementSibling/);
+  // A merged block is nobody's in particular. On a reread the whole reply is
+  // one turn with one `thinking` string above every card, so handing it to each
+  // dot would put the same paragraph on all of them - a column of identical
+  // labels, strictly worse than the commands it replaced. A shared block names
+  // a dot only where the turn ran a single command.
+  assert.match(reasoning, /if \(owner\.querySelectorAll\('\.tool, \.tool-collapsed'\)\.length > 1\) return null;/);
+  assert.match(reasoning, /owner\.querySelector\('\.thinking div'\)/);
+
   // Both placements of a card, because both happen.
   const cards = panelJs.match(/function toolCardsIn\(group\) \{[\s\S]*?\n\}/)?.[0];
   assert.match(cards, /node\.matches\?\.\('\.tool, \.tool-collapsed'\)/);
@@ -1725,4 +1747,22 @@ test('a third rail marks the commands of the exchange you are reading', () => {
   // And the column stays when the exchange has no commands, because a column
   // that came and went would re-wrap every line in the transcript to do it.
   assert.match(panelCss, /\.tool-rail:empty \{ display: block; \}/);
+});
+
+test('the last thing in a turn is the answer, not a control about the working', () => {
+  // The collapse offer was appended to the log, which put it below the reply -
+  // so a turn that ran two commands ended with a control about the working
+  // rather than with the finding, and the last thing in the transcript was not
+  // the thing you asked for.
+  assert.ok(
+    !panelJs.includes('log.append(collapseTurnControl(stored'),
+    'the offer is no longer appended past the answer',
+  );
+  assert.match(panelJs, /if \(t\.wrap\.isConnected\) t\.wrap\.before\(control\);/);
+  // A turn that ran commands and said nothing has its empty bubble removed, so
+  // there is no answer for the control to sit above and the log's end is right.
+  assert.match(panelJs, /else log\.append\(control\);/);
+  // A reread has always drawn it before the bubble; this is the live path
+  // agreeing with the replayed one rather than a second rule.
+  assert.match(panelJs, /t\.bubble\.before\(collapseTurnControl\(whole, \{/);
 });

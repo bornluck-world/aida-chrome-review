@@ -1091,6 +1091,50 @@ function toolCardsIn(group) {
   return cards;
 }
 
+/**
+ * The reasoning that produced one command, if any of it belongs to that command.
+ *
+ * Findable at all because of [D172](../../SUMMARIZE.md#d172): each round now
+ * reasons in a block of its own, drawn in the turn that round created, which is
+ * directly above the card it produced. Walking back from the card to the
+ * nearest block - without crossing another command, or leaving the exchange -
+ * lands on the working for *this* command rather than the one before it.
+ *
+ * **A merged block is nobody's in particular.** On a reread the whole reply is
+ * one turn holding one `thinking` string above every card, because that is the
+ * shape the record still keeps. Handing it to each dot in turn would put the
+ * same paragraph on all of them, and a column of identical labels cannot tell
+ * you which command is which - strictly worse than the commands it replaced. So
+ * a shared block names a dot only where the turn ran a single command, and
+ * otherwise this answers `null` and the caller falls back to the command.
+ */
+function reasoningFor(card) {
+  for (let n = card.previousElementSibling; n; n = n.previousElementSibling) {
+    // Another command's card, or the question that started the exchange.
+    // Anything past either belongs to a different round.
+    if (n.matches?.('.tool, .tool-collapsed') || n.classList?.contains('user')) break;
+    // A block that is a direct sibling: the card was drawn from the record,
+    // into a turn holding one block for the whole reply. Tested *before* the
+    // descendant search below, because `querySelector('.thinking div')` called
+    // on the block itself still matches its own body - so the merged block
+    // reached the first card of a reread and no other, which is the worst of
+    // both answers.
+    if (n.classList?.contains('thinking')) break;
+    // A block *inside* a preceding turn: that turn is one round, so this is
+    // that round's working and the card below it is what the round produced.
+    const own = n.querySelector?.('.thinking div');
+    if (own) return own.textContent ?? null;
+  }
+
+  const owner = card.closest?.('.turn');
+  if (!owner) return null;
+  // One command in the turn makes the turn's working that command's working.
+  // More than one and it is the reply's, not this card's.
+  if (owner.querySelectorAll('.tool, .tool-collapsed').length > 1) return null;
+  return owner.querySelector('.thinking div')?.textContent ?? null;
+}
+
+
 const RAILS = [
   {
     /*
@@ -1112,9 +1156,22 @@ const RAILS = [
     goTo: (node) => node,
     balloon: 'right',
     blank: '(command)',
-    // The command itself, verbatim, the way the card shows it. A collapsed
-    // group has no command line of its own and reads out its summary.
-    label: (node) => node.querySelector('.tool-cmd')?.textContent ?? node.textContent,
+    /*
+     * The working first, the command second.
+     *
+     * A command answers "what ran"; the reasoning answers "why", which is the
+     * question you are scrolling a long run to settle - and the card under the
+     * dot already shows the command verbatim, so a balloon repeating it says
+     * nothing the destination does not. Where a round reached for the shell
+     * without reasoning first there is nothing to show, and the command is
+     * then the only thing the dot can honestly be called.
+     *
+     * A collapsed group has no command line of its own and reads out its
+     * summary, which is the same trade one level up.
+     */
+    label: (node) => reasoningFor(node)?.trim()
+      || node.querySelector('.tool-cmd')?.textContent
+      || node.textContent,
     /*
      * No end dot.
      *
@@ -2416,7 +2473,23 @@ function runTurn({ followId = null } = {}) {
          */
         const stored = (own.messages[turnIndex]?.tools ?? []).filter((run) => run.id && run.status);
         if (stored.length > 1) {
-          log.append(collapseTurnControl(stored, { redraw: renderTranscript }));
+          const control = collapseTurnControl(stored, { redraw: renderTranscript });
+          /*
+           * Above the answer, with the commands it collapses.
+           *
+           * It was appended to the log, which put it *below* the reply - so a
+           * turn that ran two commands ended with a control about the working
+           * rather than with the finding, and the last thing in the transcript
+           * was not the thing you asked for. `drawRuns` has always placed it
+           * before the bubble on a reread; this is the live path agreeing.
+           *
+           * `isConnected` because the branch above removes a trailing bubble
+           * with nothing in it - a turn that ran commands and said nothing has
+           * no answer for this to sit above, and the log's end is then the
+           * right place after all.
+           */
+          if (t.wrap.isConnected) t.wrap.before(control);
+          else log.append(control);
         }
         // Said as a note rather than an error, because nothing failed: the
         // model stopped for a reason it reported, and the reader needs the

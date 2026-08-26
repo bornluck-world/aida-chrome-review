@@ -7552,3 +7552,51 @@ after    3,201 / 1,050,000 tokens · 0% · 9,512 spent   {in:9303, out:209, roun
 Occupancy barely moved, which is right — it is the last request's prompt either
 way. The cost nearly trebled, and the 6,312 tokens between the two readings
 were being paid for and reported to nobody.
+
+
+### Amended 2026-08-26: the dots read the working, and the answer ends the turn
+
+**A dot says why, not what.** The commands rail labelled each dot with its
+command, which the card under it already shows verbatim — so the balloon
+repeated the destination and added nothing. It reads the reasoning that produced
+the command instead, falling back to the command where a round reached for the
+shell without reasoning first. Findable because of [D172](#d172): each round now
+reasons in a block of its own, drawn in the turn that round created, directly
+above the card it produced.
+
+**A merged block is nobody's in particular.** On a reread the record still keeps
+one `thinking` string per message, so `renderMessage` draws one block above
+every card in the turn. Handing it to each dot put *the same paragraph on all of
+them* — measured on a real conversation, four dots reading
+`**Searching for the latest movie** I need to respond to…` and no way to tell
+which command was which. That is strictly worse than the commands it replaced,
+so a shared block names a dot only where the turn ran a single command; with
+more than one, the dots go back to the commands. The reread is therefore the
+weaker view until a run record keeps its own reasoning, which is the follow-up
+this entry already lists.
+
+**The scope counts as an ancestor.** The first attempt tested for a block
+*inside* a preceding element before testing whether the element *was* one, and
+`block.querySelector('.thinking div')` called on the block itself still matches
+the block's own body — the scope element counts as an ancestor for a descendant
+combinator. So the merged block reached the first card of a reread and no other:
+one labelled dot among three, which reads as a broken rail rather than as a
+limit of the record. Order the cheap identity test before the descendant search.
+
+**And the answer is the last thing in a turn again.** `collapseTurnControl` was
+appended to the log at `done`, which put it *below* the reply — so a turn that
+ran two commands ended with a control about the working rather than with the
+finding. `drawRuns` had always drawn it before the bubble on a reread; the live
+path now agrees, and falls back to the log's end only where the trailing empty
+bubble was removed and there is no answer for it to sit above.
+
+Verified live: a two-command turn on Luna now ends
+`… [tool] node --version · [tool-collapse] Collapse 2 commands · [turn assistant] the answer`,
+where the last two were the other way round. On a stored four-exchange
+conversation the dots read commands throughout, as they must while the record
+merges the working; the per-round branch is exercised by
+`agent/test/rail-labels.test.js`, which lifts `reasoningFor` and runs it against
+a hand-built tree — a model that both reasons and calls a tool in the same round
+is provider behaviour rather than something a test can arrange, and the one to
+hand does not. That file reproduces the ancestor bug: with the two checks in the
+wrong order, its merged-block case fails exactly as the browser did.
