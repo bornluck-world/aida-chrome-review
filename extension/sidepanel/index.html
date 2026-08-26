@@ -742,14 +742,18 @@
         -->
         <div class="log-wrap">
           <!--
-            Outermost, with the answers rail inboard of it. The answers are
-            how you navigate the conversation and belong next to it; this
-            column is about one exchange at a time, so it reads as the outer
-            frame rather than as part of the transcript.
+            Answers outermost, commands against the log.
+
+            The two left columns answer questions at different distances:
+            the answers rail is about the whole conversation and holds still
+            while you scroll, and the commands rail is about the one exchange
+            in front of you and changes as you move. The moving one sits
+            nearer the text it is moving with, and the steady one frames
+            both — so the pair reads outside-in, widest scope to narrowest.
           -->
+          <nav class="prompt-rail" id="aidaRail" aria-label="AIDA's answers in this conversation" hidden></nav>
           <nav class="prompt-rail tool-rail" id="toolRail"
                aria-label="Commands in the exchange you are reading" hidden></nav>
-          <nav class="prompt-rail" id="aidaRail" aria-label="AIDA's answers in this conversation" hidden></nav>
           <main id="log" class="log" aria-live="polite">
             <div class="placeholder" id="empty">
               <strong>Ready for a task.</strong>

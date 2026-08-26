@@ -7445,8 +7445,13 @@ with every card *inside* it. Anchored on the assistant turn, the same scroll
 position would show one round live and a whole answer on a reread. A question
 to the next question is the only boundary that means the same thing in both.
 
-Three decisions worth naming:
+Four decisions worth naming:
 
+- **Answers outermost, commands against the log.** Outside-in, widest scope to
+  narrowest: the answers rail is about the whole conversation and holds still
+  while you scroll; the commands rail is about the one exchange in front of
+  you and changes as you move. The moving column sits nearer the text it is
+  moving with, and the steady one frames both.
 - **The column stays when the exchange has no commands.** 16px reserved always.
   One that came and went would re-wrap every line in the transcript as you
   scrolled past a plain answer.

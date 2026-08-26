@@ -1678,12 +1678,16 @@ test('the line above the composer counts the send and totals the conversation', 
 
 test('a third rail marks the commands of the exchange you are reading', () => {
   const html = panelHtml;
-  // Outermost on the left, with the answers rail inboard of it: the answers are
-  // how you navigate the conversation and belong next to it.
+  // Outside-in, widest scope to narrowest: the answers rail is about the whole
+  // conversation and holds still, the commands rail is about the one exchange
+  // in front of you and moves as you scroll. The moving one sits nearer the
+  // text it moves with. Order is the markup's, not the RAILS array's.
   const tool = html.indexOf('id="toolRail"');
   const aida = html.indexOf('id="aidaRail"');
   const prompt = html.indexOf('id="promptRail"');
-  assert.ok(tool > 0 && tool < aida && aida < prompt, 'commands, answers, then yours');
+  const logEl = html.indexOf('id="log"');
+  assert.ok(aida > 0 && aida < tool && tool < logEl, 'answers outside, commands against the log');
+  assert.ok(logEl < prompt, 'and yours down the other edge');
 
   // Scoped to one exchange, which is the whole point. A column holding every
   // command in the conversation would be a thousand dots answering a question
