@@ -136,6 +136,32 @@ function invalidPatch(body) {
         if (typeof m.thinking !== 'string') return 'message thinking must be a string';
         if (m.thinking.length > THINKING_LIMIT) return `message thinking must be at most ${THINKING_LIMIT} characters`;
       }
+      /**
+       * What the turn cost, as its provider counted it.
+       *
+       * On the message rather than in a running total on the session,
+       * because the cumulative figure is then *derived*: it survives a
+       * reload, a branch and a compaction without anything having to be
+       * kept in step, and a branch inherits exactly the spend of the lines
+       * it copied. A counter would have to be corrected at each of those,
+       * and the correction is the thing that gets forgotten.
+       *
+       * Four numbers, two shapes: a hosted vendor reports `in`/`out`, a
+       * local runtime reports how far its sequence `moved`, and `rounds`
+       * says how many provider calls the turn took. Each optional, because a
+       * provider that reports nothing is a real case and the message is
+       * still a message.
+       */
+      if (m.spend !== undefined) {
+        if (!m.spend || typeof m.spend !== 'object' || Array.isArray(m.spend)) {
+          return 'message spend must be an object';
+        }
+        for (const field of ['in', 'out', 'moved', 'rounds']) {
+          const n = m.spend[field];
+          if (n === undefined) continue;
+          if (!Number.isFinite(n) || n < 0) return `message spend ${field} must be a count`;
+        }
+      }
       if (m.tools !== undefined) {
         if (!Array.isArray(m.tools)) return 'message tools must be an array';
         if (m.tools.length > TOOLS_PER_MESSAGE) return `at most ${TOOLS_PER_MESSAGE} tool calls per message`;

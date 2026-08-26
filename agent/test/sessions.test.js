@@ -317,6 +317,20 @@ test('a caller cannot make a session file that is slow to open', async (t) => {
   assert.equal(await patch({ tools: 'Get-Date' }), 400);
   assert.equal(await patch({ tools: [{ purpose: 'no command' }] }), 400);
   assert.equal(await patch({ tools: [{ command: 'x', clipped: 'lots' }] }), 400);
+
+  // What the turn cost, on the message rather than in a running total on the
+  // session - so the cumulative figure is derived, and survives a reload, a
+  // branch and a compaction without anything having to be kept in step.
+  assert.equal(await patch({ spend: { in: 100, out: 20, moved: 0, rounds: 2 } }), 200);
+  // Two shapes and both partial: a hosted vendor fills in/out, a local runtime
+  // fills moved, and a provider that reports nothing sends no spend at all.
+  assert.equal(await patch({ spend: { moved: 137 } }), 200);
+  assert.equal(await patch({ spend: {} }), 200);
+  // Counts, checked as counts.
+  assert.equal(await patch({ spend: 4_200 }), 400);
+  assert.equal(await patch({ spend: [100, 20] }), 400);
+  assert.equal(await patch({ spend: { in: -1 } }), 400);
+  assert.equal(await patch({ spend: { out: 'lots' } }), 400);
 });
 
 test('none of it reaches a provider', () => {

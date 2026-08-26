@@ -334,6 +334,53 @@ function usageOf(usage, provider, model) {
   return { used: used || null, size: Number.isFinite(size) && size > 0 ? size : null };
 }
 
+/**
+ * What one turn cost, from the `spend` the agent sums across its rounds.
+ *
+ * Not derivable from `usage`, which is why the agent sends it separately:
+ * `done` is withheld on every round that made a tool call, so `usage` is the
+ * *last* round's and a five-round turn reported one fifth of itself.
+ *
+ * Two shapes, because the two kinds of provider report different things. A
+ * hosted vendor gives a prompt count and a completion count, and the turn
+ * cost both. A local runtime gives how far its sequence moved, which is the
+ * same fact for a persistent session - nothing already in the sequence is
+ * processed twice, so there is no re-sent history to subtract back out.
+ */
+function spendOf(spend) {
+  if (!spend) return 0;
+  const hosted = (Number.isFinite(spend.in) ? spend.in : 0) + (Number.isFinite(spend.out) ? spend.out : 0);
+  return hosted || (Number.isFinite(spend.moved) ? spend.moved : 0);
+}
+
+/**
+ * Everything this conversation has spent, over every turn it has ever had.
+ *
+ * Summed over the **archive**, not over what a turn sends. Those are
+ * different sets on purpose ([D163](../../SUMMARIZE.md#d163)): compaction
+ * takes lines off the wire and leaves them on disk, and a total that fell
+ * when you compacted would be describing the window rather than the bill.
+ * This number only ever goes up.
+ *
+ * A conversation nobody can count answers `0`, and the caller draws nothing
+ * rather than a zero - which would be a measurement, and nobody took it.
+ */
+function conversationSpend(list = messages) {
+  return list.reduce((total, m) => total + spendOf(m.spend), 0);
+}
+
+/**
+ * The cumulative half of the line, or nothing.
+ *
+ * Its own function because three callers write this line - a reply landing,
+ * a model being picked, and a send being counted - and a total that appeared
+ * on one of them and not the others would read as the count resetting.
+ */
+function spentTail() {
+  const total = conversationSpend();
+  return total ? ` \u00b7 ${total.toLocaleString()} spent` : '';
+}
+
 function renderContextUsage(usage, { provider = selectedProvider ?? defaultProvider, model = null } = {}) {
   const box = el('chatContext');
   if (!box) return;
@@ -345,7 +392,7 @@ function renderContextUsage(usage, { provider = selectedProvider ?? defaultProvi
   }
   box.hidden = false;
   const share = used / size;
-  box.textContent = `${used.toLocaleString()} / ${size.toLocaleString()} tokens · ${Math.round(share * 100)}%`;
+  box.textContent = `${used.toLocaleString()} / ${size.toLocaleString()} tokens · ${Math.round(share * 100)}%${spentTail()}`;
   box.classList.toggle('is-tight', share > 0.8);
   return share;
 }
@@ -359,6 +406,53 @@ function renderContextUsage(usage, { provider = selectedProvider ?? defaultProvi
  * is knowable the moment the model is chosen, and it is most useful *before*
  * typing, which is the whole reason the line sits above the composer.
  */
+/**
+ * Count what is going out, at the moment it goes.
+ *
+ * The line above the composer used to move once per reply: the provider
+ * reports usage on `done`, and until then it read `— / 32,768` however much
+ * had been typed. The number is most useful *before* you commit to a turn,
+ * which is the whole reason it sits where it does.
+ *
+ * **Counted, never estimated - and usually not answered at all.** A local
+ * runtime tokenizes with the vocabulary the turn will use, so the figure is
+ * exact. The OpenAI dialect has no counting endpoint, so an openai-compat
+ * provider returns `null` and the line is left exactly as it was: a dash
+ * until the reply lands. A number invented here would be indistinguishable
+ * on screen from one that was measured.
+ *
+ * What is counted is the **text** - the system prompt and every message on
+ * the wire. Not the chat template the runtime wraps them in, which is a few
+ * tokens per message and belongs to the model rather than to the request. So
+ * this reads a little under what the reply then reports, by a bounded amount
+ * that grows with the number of messages rather than with their size.
+ *
+ * Fire and forget. It races the turn it is counting by design: the request
+ * has already gone, and a count that arrived after the reply would be
+ * overwritten by the real usage, which is the better number anyway.
+ */
+async function countOutgoing({ provider, model }) {
+  if (!provider) return;
+  const parts = [];
+  // The agent composes the system half, so this is only knowable if Overview
+  // has asked recently. Missing, the count is short by the instruction and
+  // the skills - still the right shape, and still not invented.
+  if (lastPreview?.system) parts.push(lastPreview.system);
+  // Through `forWire`, like the request itself: what a turn sends is the
+  // prose *and* the evidence folded into it, and counting the prose alone
+  // would report a fraction of the real request.
+  for (const m of forWire(liveView().tail)) parts.push(m.content);
+
+  const res = await send(MSG.CHAT_COUNT, { provider, text: parts.join('\n\n') });
+  // Every no is silent: not countable, not loaded, agent not answering. The
+  // line keeps saying what it said, which is true.
+  if (!res.ok || !Number.isFinite(res.data?.tokens)) return;
+  // Through the same renderer the reply uses, so the two cannot disagree
+  // about format. `contextUsed` is the field a local runtime already
+  // reports, and this is the same measurement taken a moment earlier.
+  renderContextUsage({ contextUsed: res.data.tokens }, { provider, model });
+}
+
 function renderContextLimit(provider, model) {
   const box = el('chatContext');
   if (!box) return;
@@ -379,7 +473,7 @@ function renderContextLimit(provider, model) {
   // Same shape as the line that replaces it, with a dash where the count will
   // go: claiming zero would be a measurement nobody took, and a line that
   // changes format between turns reads as two different facts.
-  box.textContent = `— / ${size.toLocaleString()} tokens`;
+  box.textContent = `— / ${size.toLocaleString()} tokens${spentTail()}`;
 }
 
 /**
@@ -935,7 +1029,103 @@ const AT_BOTTOM_PX = 4;
  * screen are the honest source. It also means a compaction that rewrites the
  * log leaves nothing to keep in sync.
  */
+/**
+ * One exchange: a question, and everything that answered it.
+ *
+ * A group runs from a user turn to the next user turn. That boundary is
+ * chosen because it is the only one that means the same thing live and on a
+ * reread, and the two are laid out quite differently: while a turn is running
+ * each round appends its own assistant turn with the cards *between* them,
+ * and a reopened conversation draws the whole reply as one turn with every
+ * card *inside* it. Anchoring on the assistant turn would therefore follow a
+ * round live and a whole answer on a reread - the same scroll position
+ * showing two different sets of commands.
+ */
+function exchanges() {
+  const groups = [];
+  for (const node of log.children) {
+    if (node.id === 'empty') continue;
+    const asked = node.classList.contains('turn') && node.classList.contains('user');
+    if (asked || groups.length === 0) groups.push([node]);
+    else groups.at(-1).push(node);
+  }
+  return groups;
+}
+
+/**
+ * The exchange you are looking at: the one with the most of itself on screen.
+ *
+ * Overlap rather than "starts inside the view", for the reason the dots are
+ * coloured that way - a long tool run whose top has scrolled past the top
+ * edge is still the thing you are reading, and an exchange that stopped
+ * counting the moment its first line left would hand the column to whatever
+ * came next while you were still in the middle of it.
+ */
+function exchangeInView() {
+  const view = log.getBoundingClientRect();
+  let best = [];
+  let most = 0;
+  for (const group of exchanges()) {
+    let overlap = 0;
+    for (const node of group) {
+      const box = node.getBoundingClientRect();
+      overlap += Math.max(0, Math.min(box.bottom, view.bottom) - Math.max(box.top, view.top));
+    }
+    if (overlap > most) { most = overlap; best = group; }
+  }
+  return best;
+}
+
+/**
+ * Every command card in one exchange.
+ *
+ * Both placements, because both happen: a card drawn live is a sibling in
+ * the log, and one drawn from the record is a child of the turn that ran it.
+ */
+function toolCardsIn(group) {
+  const cards = [];
+  for (const node of group) {
+    if (node.matches?.('.tool, .tool-collapsed')) cards.push(node);
+    cards.push(...node.querySelectorAll('.tool, .tool-collapsed'));
+  }
+  return cards;
+}
+
 const RAILS = [
+  {
+    /*
+     * The commands of the exchange you are reading, and only those.
+     *
+     * The other two columns span the whole conversation and never change
+     * shape as you scroll. This one is scoped on purpose: a turn that ran
+     * forty commands is a screenful of cards you cannot navigate, and a
+     * column holding every command in the conversation would be a thousand
+     * dots answering a question nobody asked. So the subject follows the
+     * reader, and the answers rail beside it stays put - which is what makes
+     * the pair legible: one column says where you are in the conversation,
+     * the other says where you are inside the turn.
+     */
+    id: 'toolRail',
+    stops: () => toolCardsIn(exchangeInView()),
+    // The card, not something inside it. A command is short and its output
+    // is under it, so the top of the card is the thing to land on.
+    goTo: (node) => node,
+    balloon: 'right',
+    blank: '(command)',
+    // The command itself, verbatim, the way the card shows it. A collapsed
+    // group has no command line of its own and reads out its summary.
+    label: (node) => node.querySelector('.tool-cmd')?.textContent ?? node.textContent,
+    /*
+     * No end dot.
+     *
+     * The end dot means "the newest line in the conversation", and this
+     * column is not about the conversation - it is about one exchange, which
+     * is usually not the last one. A dot at the foot of it would jump you out
+     * of the very thing the column is describing, and take the column with
+     * it.
+     */
+    end: false,
+  },
   {
     id: 'promptRail',
     stops: () => [...log.querySelectorAll('.turn.user')],
@@ -971,8 +1161,48 @@ function promptTip(text, blank = '(empty prompt)') {
   return flat.length > PROMPT_TIP_MAX ? `${flat.slice(0, PROMPT_TIP_MAX - 1)}…` : flat;
 }
 
-/** Both rails, from scratch. Called wherever the shape of the log can change. */
+/**
+ * Which exchange the commands column is currently drawn for.
+ *
+ * Held so scrolling can ask "has the subject changed" cheaply. Redrawing on
+ * every scroll event would be correct and unusable: `renderRail` replaces the
+ * column's children, so a dot under the pointer would lose its balloon and a
+ * focused one its focus, sixty times a second.
+ */
+let toolAnchor = null;
+let toolSyncQueued = false;
+
+/**
+ * Point the commands column at whatever is on screen now.
+ *
+ * On a frame rather than on the event: this reads a box per log child, and a
+ * long conversation has hundreds. One read per frame is a reflow the scroll
+ * was going to cost anyway; one per event is the same work several times over
+ * for an answer that cannot have changed in between.
+ */
+function syncToolRail() {
+  if (toolSyncQueued) return;
+  toolSyncQueued = true;
+  requestAnimationFrame(() => {
+    toolSyncQueued = false;
+    const spec = RAILS.find((r) => r.id === 'toolRail');
+    if (!spec) return;
+    const head = exchangeInView()[0] ?? null;
+    // Same exchange, same commands. Leaving the column alone is not an
+    // optimisation here so much as the behaviour: a redraw would drop the
+    // filled dot marking where you are, which is the one thing scrolling
+    // through a long run is for.
+    if (head === toolAnchor) return;
+    toolAnchor = head;
+    renderRail(spec);
+  });
+}
+
+/** Every rail, from scratch. Called wherever the shape of the log can change. */
 function renderRails() {
+  // Read before the rails are built, so the commands column and the anchor it
+  // is recorded under are decided in the same pass.
+  toolAnchor = exchangeInView()[0] ?? null;
   for (const spec of RAILS) renderRail(spec);
 }
 
@@ -1020,7 +1250,7 @@ function renderRail(spec) {
 
   // The end dot counts in the fitting. A rail that filled exactly without it
   // would push it out of its own column.
-  layoutRail(rail, stops.length + 1);
+  layoutRail(rail, stops.length + (spec.end === false ? 0 : 1));
   stops.forEach((node) => {
     const dot = document.createElement('button');
     dot.type = 'button';
@@ -1029,7 +1259,10 @@ function renderRail(spec) {
     // name are the same string — a dot whose only label was "prompt 3" would be
     // useless to a screen reader for exactly the reason it is useless to
     // everyone else.
-    dot.setAttribute('aria-label', promptTip(bubbleText(node.querySelector('.bubble')), spec.blank));
+    dot.setAttribute('aria-label', promptTip(
+      spec.label ? spec.label(node) : bubbleText(node.querySelector('.bubble')),
+      spec.blank,
+    ));
     dot.setAttribute('data-balloon-pos', spec.balloon);
     dot.setAttribute('data-balloon-length', 'large');
     dot.addEventListener('click', () => {
@@ -1049,7 +1282,7 @@ function renderRail(spec) {
     });
     rail.append(dot);
   });
-  rail.append(endDot(spec));
+  if (spec.end !== false) rail.append(endDot(spec));
   paintRail(spec);
   // And again after the next layout. This runs during rendering, and a panel
   // that has only just been shown can still report a zero-height scroller —
@@ -1228,7 +1461,12 @@ function paintRail(spec) {
 
 // Cheap enough for raw scroll events: a handful of `getBoundingClientRect`
 // reads and two class toggles each.
-log.addEventListener('scroll', () => paintRails(), { passive: true });
+log.addEventListener('scroll', () => {
+  // The commands column first: it may be about to be rebuilt for a different
+  // exchange, and painting the old one is work thrown away.
+  syncToolRail();
+  paintRails();
+}, { passive: true });
 
 /* ---------- errors you can get rid of ---------- */
 
@@ -1603,6 +1841,14 @@ function runTurn({ followId = null } = {}) {
    * then, which is how a turn that never reaches `done` ends up keeping nothing
    * at all.
    */
+  /**
+   * What this turn cost, as the agent counted it across every round.
+   *
+   * Kept on the message rather than in a running total, so the cumulative
+   * figure is derived from the archive and survives a reload, a branch and a
+   * compaction without anything having to be kept in step.
+   */
+  let turnSpend = null;
   let thinkingKept = '';
   /**
    * Reasoning from the rounds that are over, one entry per round.
@@ -1775,6 +2021,7 @@ function runTurn({ followId = null } = {}) {
       // conversation is the same conversation. Panel bookkeeping like `model`
       // and `at` — stored on disk, stripped before the wire.
       ...(thinkingKept ? { thinking: thinkingKept } : {}),
+      ...(turnSpend ? { spend: turnSpend } : {}),
       ...(toolRuns.size ? { tools: storableRuns(toolRuns) } : {}),
     };
     if (turnIndex === null) {
@@ -2124,6 +2371,10 @@ function runTurn({ followId = null } = {}) {
       }
 
       case 'done': {
+        // Before `recordTurn`, which is the next line: the message is
+        // composed there, and a field set after it lands on the previous
+        // version of a record that is rewritten in place.
+        if (event.spend) turnSpend = event.spend;
         const t = target();
         // The last of many writes rather than the only one, and the one that
         // knows the reply is finished. `model` rides with the message so the
@@ -2286,6 +2537,14 @@ function runTurn({ followId = null } = {}) {
       // rewritten rather than duplicated.
       messageId,
     },
+  });
+
+  // After the post, never before it: counting is a round trip to the agent,
+  // and a turn that waited on it would be slower to start for a number that
+  // is only ever decoration.
+  countOutgoing({
+    provider: selectedProvider ?? defaultProvider,
+    model: el('chatModel')?.value.split('::')[1] ?? null,
   });
 }
 
@@ -4036,6 +4295,10 @@ async function openSession(id) {
       // tests could not see it, because each half was correct on its own.
       ...(Number.isInteger(m.rounds) ? { rounds: m.rounds } : {}),
       ...(m.thinking ? { thinking: m.thinking } : {}),
+      // The cumulative figure is summed straight off these, so a reopened
+      // conversation that dropped them here would report having spent nothing
+      // and then start counting again from the next reply.
+      ...(m.spend && typeof m.spend === 'object' ? { spend: m.spend } : {}),
       ...(Array.isArray(m.tools) && m.tools.length ? { tools: m.tools } : {}),
     });
   }

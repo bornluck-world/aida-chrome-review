@@ -178,6 +178,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D170](#d170) | A dot for the end of the transcript, room where the working stops, and an Overview you can read | 2026-08-23 |
 | [D171](#d171) | Setup can open the panel as a page, at an address it asks for rather than knows | 2026-08-23 |
 | [D172](#d172) | Reasoning belongs to the round that did it | 2026-08-23 |
+| [D173](#d173) | What a turn costs is not what it occupies, and a third rail for the commands | 2026-08-26 |
 | [D173](#d173) | A chat turn is a thing the agent owns, not a thing a request does | 2026-08-25 |
 | [D174](#d174) | A disconnect means a reader left; Stop says stop by name | 2026-08-25 |
 | [D175](#d175) | A turn writes into the conversation it started in | 2026-08-25 |
@@ -7357,3 +7358,138 @@ Either way the turn records `keepAwake` with a reason, so a run that stopped at
 3am is answerable. That record follows the release too — leaving the value from
 when the hold was taken made a finished turn read as still holding the machine,
 which is how somebody ends up hunting a leak that is not there.
+
+
+## D173
+### What a turn costs is not what it occupies, and a third rail for the commands
+
+Two requests, and the first turned out to be about a number nobody was keeping.
+
+**The line above the composer moved once per reply.** Usage arrives on `done`,
+so until a model had answered the line read `— / 1,050,000 tokens` however much
+had been typed — and the figure is most useful *before* you commit to a turn,
+which is the whole reason it sits where it does. There was also no cumulative
+total anywhere, and `used` is not one: the transcript is resent every turn, so
+that number is *occupancy*, and it goes **down** after a compaction.
+
+#### Nothing in this project could count a token
+
+Grepped for it before designing anything: no tokenizer, no chars-per-token
+constant, and `/chat/preview` returns the system text, the skills and the
+parameters with no count at all. Overview reports **characters**. Every token
+figure on screen came from the provider's own `usage`.
+
+So the honest coverage was decided first, and it is uneven in an awkward way:
+
+| provider | counted at send? | reports what it spent? |
+| --- | --- | --- |
+| local (`node-llama-cpp`) | **yes, exactly** — the model's own vocabulary | no `in`/`out` at all |
+| openai-compat (OpenRouter, Agnes) | **no** — the dialect has no counting endpoint | yes, `prompt_tokens`/`completion_tokens` |
+
+Each kind of provider can do exactly the half the other cannot. **`null` is a
+real answer** from `/chat/count`, and the common one — with a `why` beside it,
+so the panel can tell "cannot be counted" from "not loaded yet". An estimate
+returned from a route called `count` would be a guess wearing a measurement's
+name, and on screen the two are indistinguishable. A provider that cannot be
+counted leaves the line saying exactly what it said before.
+
+**Counting must not load a model.** `describe`'s rule, for the same reason: a
+number on a line above the composer is not worth 700MB onto a GPU. A model that
+is not resident answers `null`, which is why the first turn after switching
+model is never counted and every one after it is.
+
+#### `done` is withheld on every round that made a tool call
+
+Found while working out where a cumulative total would come from, and it makes
+the obvious implementation wrong. The route holds back `done` until the loop
+ends, so the client is *not* told the turn is complete midway through a tool
+call — right, and it means `usage` is the **last round's**. A five-round turn
+reported round five; the four before it were invisible to everybody. Summing
+what the panel receives would therefore have undercounted every agentic turn in
+the conversation.
+
+So the agent sums across rounds itself and sends `spend` alongside `usage`.
+They answer different questions and the names now say so:
+
+- **`usage`** — the last round's. How full the window is. Falls after a compaction.
+- **`spend`** — every round of the turn added up. What it cost. Only ever rises.
+
+`spend` carries `in`/`out` for a hosted vendor and `moved` for a local runtime —
+how far its sequence advanced, which is the same fact there and the only exact
+one available: the session is persistent, so nothing already in the sequence is
+processed twice and there is no re-sent history to subtract back out. A provider
+that reports neither gets **no `spend` field at all** rather than a zero, and the
+panel then draws no total. Zero is a measurement, and nobody took it.
+
+**The total is derived, not counted.** `spend` rides on each message; the
+cumulative figure is a sum over the **archive** ([D163](#d163)) rather than over
+what a turn sends. A running counter on the session would have to be corrected
+on reload, on branch and on compaction, and the correction is the thing that
+gets forgotten. Summing the archive gets all three for nothing — and a branch
+inherits exactly the spend of the lines it copied.
+
+#### A third rail, for the commands of the exchange you are reading
+
+The other two columns span the whole conversation and never change shape. This
+one is **scoped to one exchange on purpose**: a turn that ran forty commands is
+a screenful of cards you cannot navigate, and a column holding every command in
+the conversation would be a thousand dots answering a question nobody asked. So
+the subject follows the reader while the answers rail beside it stays put, which
+is what makes the pair legible — one column says where you are in the
+conversation, the other says where you are inside the turn.
+
+**The boundary is the user turn, and it had to be.** The two layouts are quite
+different: while a turn runs, each round appends its own assistant turn with the
+cards *between* them; a reopened conversation draws the whole reply as one turn
+with every card *inside* it. Anchored on the assistant turn, the same scroll
+position would show one round live and a whole answer on a reread. A question
+to the next question is the only boundary that means the same thing in both.
+
+Three decisions worth naming:
+
+- **The column stays when the exchange has no commands.** 16px reserved always.
+  One that came and went would re-wrap every line in the transcript as you
+  scrolled past a plain answer.
+- **Squares, not circles.** [D107](#d107)'s rule — same control, different
+  halves, and the *side* is the difference — held while there were two rails. It
+  stops holding with two on the left. These dots stand for commands inside one
+  exchange rather than for messages across the conversation, and the column
+  empties and refills as you scroll; a reader who notices they are not round has
+  learned the true thing about them.
+- **No end dot.** It means "the newest line in the conversation", and this column
+  is about one exchange — usually not the last one. A dot at its foot would jump
+  you out of the very thing the column describes, and take the column with it.
+
+Redrawn on a frame and only when the anchor actually changes. `renderRail`
+replaces the column's children, so redrawing on every scroll event would drop
+the balloon under the pointer and the filled dot marking where you are — which
+is the one thing scrolling a long run is for.
+
+#### Verified live
+
+At 345px: three columns of 16px at x=15, 31 and 315 with the log at 268px and
+no page overflow; scrolling a 40,913px transcript, the commands column read 12
+dots over the exchanges that ran commands and 0 over those that did not, holding
+its 16px and its 268px log either way, while the answers rail stayed at 10
+throughout.
+
+The counting, on MiniCPM5-1B, is three states in order:
+
+```
+after warm-up   171 / 16,384 tokens · 1% ·  171 spent
++0.15s          459 / 16,384 tokens · 3% ·  171 spent   ← counted at send
++5.63s          742 / 16,384 tokens · 5% ·  742 spent   ← the reply lands
+```
+
+The middle line is the point: the request was counted a seventh of a second
+after Send and five seconds before the model reported anything, and the total
+beside it did **not** move — nothing had been spent yet. On disk,
+`spend: {"in":0,"out":0,"moved":942,"rounds":1}` then `moved: 36`, totalling the
+978 the line showed.
+
+**The hosted `in`/`out` path was not verified live.** OpenRouter answered
+`HTTP 403: Key limit exceeded` on every attempt, which is the account rather
+than the code — the error line and its Try again control both behaved. That path
+is covered by a test that scripts a two-round tool loop and asserts the single
+`done` carries `spend: { in: 250, out: 30, moved: 0, rounds: 2 }`, which is
+exactly the round-one usage that used to reach nobody.

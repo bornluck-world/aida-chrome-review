@@ -27,6 +27,10 @@ export const MSG = {
   SET_PROVIDER_MODEL: 'aida/setProviderModel',
   // Everything a turn would send, before one is sent.
   CHAT_PREVIEW: 'aida/chatPreview',
+  // How many tokens that would be, for the model it is going to. Answers
+  // null wherever the provider has no tokenizer to ask, which is every
+  // openai-compat one.
+  CHAT_COUNT: 'aida/chatCount',
   // Summarise the conversation so the panel can drop the transcript.
   CHAT_COMPACT: 'aida/chatCompact',
   // Say what one command established, so the panel can drop its output.

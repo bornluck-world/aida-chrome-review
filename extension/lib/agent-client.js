@@ -356,6 +356,18 @@ export async function previewChat({ provider, system, sessionId }) {
   return request('/chat/preview', { method: 'POST', body: { provider, system, sessionId } });
 }
 
+/**
+ * How many tokens a text is, for the model that would be sent it.
+ *
+ * The text goes up rather than the conversation, because the panel is the
+ * only side that knows what the body is: the agent holds no history and has
+ * never seen the draft. A `tokens` of `null` with a `why` beside it is the
+ * ordinary answer, not a failure - most providers cannot be counted.
+ */
+export async function countChat({ provider, text }) {
+  return request('/chat/count', { method: 'POST', body: { provider, text } });
+}
+
 /*
  * Sessions. The agent owns them because three things need the same identity:
  * the working directory a script runs in, memory that outlives a closed panel,

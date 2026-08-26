@@ -31,6 +31,16 @@ import { log } from '../logger.js';
  */
 const MAX_CHARS = 4_000_000;
 /**
+ * The largest text `/chat/count` will tokenize.
+ *
+ * Tokenizing is fast and **synchronous** - which is the reason for a bound
+ * rather than a reason against one: an unbounded count blocks the event loop
+ * for as long as the caller cares to make it, and this route is called on a
+ * debounce as somebody types. `MAX_CHARS` is the size a whole conversation is
+ * held to, and a count is asked of exactly that, so it is the same number.
+ */
+const COUNT_LIMIT = MAX_CHARS;
+/**
  * From here on the panel says which round it is on, so a long agentic run is
  * visible rather than a Stop button and silence. Below it the count is noise —
  * three tool calls is an ordinary answer.
@@ -470,6 +480,53 @@ export function chatRoutes(ctx) {
   });
 
   /**
+   * How many tokens a text is, for the model that would be sent it.
+   *
+   * The panel composes the outgoing body itself - the agent holds no
+   * conversation state and has never seen the draft - so this takes the text
+   * and answers for it rather than composing anything.
+   *
+   * **`null` is a real answer here, and the common one.** A local model
+   * tokenizes exactly, with the vocabulary the turn will use. The
+   * OpenAI dialect has no counting endpoint at all, so an openai-compat
+   * provider cannot be asked - and an estimate returned from a route called
+   * `count` would be a guess wearing a measurement's name. `why` says which
+   * kind of no it is, so the panel can tell "not countable" from "not
+   * loaded yet" and neither reads as zero.
+   */
+  router.post('/chat/count', (req, res) => {
+    let provider;
+    try {
+      provider = ctx.providers.resolve(req.body?.provider);
+    } catch (err) {
+      return res.status(400).json({ error: err.code, detail: err.message });
+    }
+    const text = req.body?.text;
+    if (typeof text !== 'string') {
+      return res.status(400).json({ error: 'invalid_request', detail: 'text must be a string' });
+    }
+    // The same bound the transcript itself is held to. Tokenizing is fast
+    // and synchronous, which is exactly why an unbounded one would block
+    // the event loop for as long as somebody cared to make it.
+    if (text.length > COUNT_LIMIT) {
+      return res.status(400).json({
+        error: 'invalid_request',
+        detail: `text must be at most ${COUNT_LIMIT.toLocaleString()} characters`,
+      });
+    }
+
+    const tokens = typeof provider.count === 'function' ? provider.count(text) : null;
+    res.json({
+      provider: provider.name,
+      model: provider.model,
+      tokens: Number.isFinite(tokens) ? tokens : null,
+      why: Number.isFinite(tokens)
+        ? null
+        : typeof provider.count === 'function' ? 'model_not_loaded' : 'provider_cannot_count',
+    });
+  });
+
+  /**
    * Summarise a conversation so it can be dropped.
    *
    * The summary goes back to the caller rather than being applied here: the
@@ -817,6 +874,32 @@ export function chatRoutes(ctx) {
     // Outside the loop, because the round that *ends* the turn is the one whose
     // reason matters and the loop discards its locals every pass.
     let stopReason = null;
+    /**
+     * What the whole turn cost, summed over every round of it.
+     *
+     * Separate from `usage`, and it has to be. `usage` is the last round's,
+     * and the last round's prompt count is a fair reading of how full the
+     * window is - which is the question the context line asks. It is a
+     * hopeless reading of what the turn *spent*: `done` is withheld on every
+     * round that made a tool call, so a five-round turn reported round five
+     * and the four before it were invisible. A conversation is billed for
+     * all five.
+     *
+     * Two shapes because the two kinds of provider report different things
+     * and neither can be talked into the other's. A hosted vendor sends a
+     * prompt count and a completion count. A local runtime sends how far its
+     * sequence moved, which is the same fact for a persistent session and is
+     * the only exact one available there.
+     */
+    const spend = { in: 0, out: 0, moved: 0, rounds: 0, reported: false };
+    const addSpend = (usage) => {
+      spend.rounds += 1;
+      const prompt = usage?.prompt_tokens ?? usage?.input_tokens;
+      const completion = usage?.completion_tokens ?? usage?.output_tokens;
+      if (Number.isFinite(prompt)) { spend.in += prompt; spend.reported = true; }
+      if (Number.isFinite(completion)) { spend.out += completion; spend.reported = true; }
+      if (Number.isFinite(usage?.turnTokens)) { spend.moved += usage.turnTokens; spend.reported = true; }
+    };
     // Set only by a real error. An abort unwinds through the same catch and is
     // deliberately not one, so the three terminal states stay distinguishable.
     let failure = null;
@@ -870,9 +953,20 @@ export function chatRoutes(ctx) {
           if (event.type === 'done') {
             stopReason = event.stopReason;
             assistantContent = event.content ?? null;
+            // Counted on every round, including the ones whose `done` is
+            // withheld below - those rounds cost the same as this one and
+            // used to be reported by nobody.
+            addSpend(event.usage);
             // Withhold `done` until the loop actually ends, so the client
             // doesn't mark the turn complete midway through a tool call.
-            if (toolCalls.length === 0) turn.emit(event);
+            if (toolCalls.length === 0) {
+              // Named fields rather than a spread: `reported` is bookkeeping
+              // for this loop, and a flag that rode out to the client would be
+              // stored on the message and validated forever.
+              turn.emit(spend.reported
+                ? { ...event, spend: { in: spend.in, out: spend.out, moved: spend.moved, rounds: spend.rounds } }
+                : event);
+            }
             continue;
           }
           if (event.type === 'text') textChars += event.text.length;

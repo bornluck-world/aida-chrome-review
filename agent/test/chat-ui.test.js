@@ -1297,9 +1297,11 @@ test('each rail ends in a dot for the newest line, which is not a message', () =
   // could plainly scroll - found by opening one.
   assert.ok(!panelJs.includes("rail.hidden = !log.querySelector('.turn')"), 'and the turn rule with it');
 
-  // On both rails rather than shared: the rails are two columns and your hand
-  // is already in one of them.
-  assert.match(panelJs, /rail\.append\(endDot\(spec\)\);/);
+  // On each rail that spans the conversation, rather than shared: they are
+  // separate columns and your hand is already in one of them. The commands rail
+  // opts out - it is scoped to one exchange, and "the newest line in the
+  // conversation" is a destination outside its own subject.
+  assert.match(panelJs, /if \(spec\.end !== false\) rail\.append\(endDot\(spec\)\);/);
   const end = panelJs.slice(panelJs.indexOf('function endDot(spec) {'));
   const body = end.slice(0, end.indexOf('\n}\n'));
   assert.match(body, /'prompt-dot is-end'/);
@@ -1310,8 +1312,9 @@ test('each rail ends in a dot for the newest line, which is not a message', () =
   assert.match(body, /dot\.blur\(\);/);
 
   // Counted in the fitting, or a rail that filled exactly would push its own
-  // end dot out of its column.
-  assert.match(panelJs, /layoutRail\(rail, stops\.length \+ 1\)/);
+  // end dot out of its column - and not counted on the rail that has none, or
+  // the commands column would reserve room for a dot it never draws.
+  assert.match(panelJs, /layoutRail\(rail, stops\.length \+ \(spec\.end === false \? 0 : 1\)\)/);
   // Lit when the foot of the transcript is on screen - the question the stop
   // dots answer, asked about a different thing.
   assert.match(panelJs, /const left = log\.scrollHeight - log\.scrollTop - log\.clientHeight;/);
@@ -1616,4 +1619,106 @@ test('a reopened panel finds the turn it left running', () => {
   const body = chat.slice(0, chat.indexOf('\n  }'));
   assert.ok(body.indexOf('refreshLiveTurns()') < body.indexOf('loadSessions()'), 'asked before a session is opened');
   assert.match(body, /attachLiveTurn\(\);/, 'and again after, for the already-current case');
+});
+
+test('the line above the composer counts the send and totals the conversation', () => {
+  // It used to move once per reply: usage arrives on `done`, so until then the
+  // line read `- / 32,768` however much had been typed. The number is most
+  // useful before you commit to a turn, which is why it sits where it does.
+  assert.match(panelJs, /async function countOutgoing\(\{ provider, model \}\)/);
+  assert.match(panelJs, /send\(MSG\.CHAT_COUNT, \{ provider, text: parts\.join/);
+  // Through `forWire`, like the request itself: a turn sends the prose *and*
+  // the evidence folded into it, and counting the prose alone would report a
+  // fraction of the real request.
+  assert.match(panelJs, /for \(const m of forWire\(liveView\(\)\.tail\)\) parts\.push\(m\.content\);/);
+  // Counted, never estimated. A provider with no tokenizer answers null and the
+  // line is left saying what it said - a number invented here would be
+  // indistinguishable on screen from one that was measured.
+  assert.match(panelJs, /if \(!res\.ok \|\| !Number\.isFinite\(res\.data\?\.tokens\)\) return;/);
+  // After the post, not before it: a turn that waited on a round trip to the
+  // agent would be slower to start for a number that is decoration.
+  const post = panelJs.indexOf("port.postMessage({\n    type: 'start',\n    payload:");
+  assert.ok(post > 0 && panelJs.indexOf('countOutgoing({', post) > post, 'counted after the turn is posted');
+
+  // The cumulative half, run rather than read - it is a sum over two shapes
+  // and a regex cannot check arithmetic.
+  const spendOf = panelJs.match(/function spendOf\(spend\) \{[\s\S]*?\n\}/)?.[0];
+  const total = panelJs.match(/function conversationSpend\(list = messages\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(spendOf && total, 'both are liftable');
+  const ctx = {};
+  const sum = (list) => runInNewContext(
+    `{ ${spendOf}\n${total}\nresult = conversationSpend(list); }`,
+    Object.assign(ctx, { list, result: null }),
+  ) ?? ctx.result;
+
+  // A hosted vendor reports both halves and the turn cost both.
+  assert.equal(sum([{ spend: { in: 100, out: 20 } }]), 120);
+  // A local runtime reports neither, and how far its sequence moved instead.
+  assert.equal(sum([{ spend: { moved: 137 } }]), 137);
+  // Mixed, because a conversation can change model half way down.
+  assert.equal(sum([{ spend: { in: 100, out: 20 } }, { spend: { moved: 137 } }, { role: 'user' }]), 257);
+  // Nothing counted is nothing shown. Zero would be a measurement, and the
+  // caller draws the tail only when there is one.
+  assert.equal(sum([{ role: 'user' }, { role: 'assistant' }]), 0);
+  assert.match(panelJs, /return total \? ` \\u00b7 \$\{total\.toLocaleString\(\)\} spent` : '';/);
+
+  // Summed over the archive rather than over what a turn sends: compaction
+  // takes lines off the wire and leaves them on disk, and a total that fell
+  // when you compacted would be describing the window rather than the bill.
+  assert.match(panelJs, /function conversationSpend\(list = messages\)/);
+
+  // A field is written to disk, comes back from the route, and is not there -
+  // the trap `rounds` fell into. Four places, and this is all four.
+  assert.match(panelJs, /\.\.\.\(turnSpend \? \{ spend: turnSpend \} : \{\}\),/);         // composed
+  assert.match(panelJs, /if \(event\.spend\) turnSpend = event\.spend;/);                 // received
+  assert.match(panelJs, /\.\.\.\(m\.spend && typeof m\.spend === 'object' \? \{ spend: m\.spend \} : \{\}\),/); // reloaded
+  const sessions = readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
+  assert.match(sessions, /if \(m\.spend !== undefined\) \{/);                             // validated
+});
+
+test('a third rail marks the commands of the exchange you are reading', () => {
+  const html = panelHtml;
+  // Outermost on the left, with the answers rail inboard of it: the answers are
+  // how you navigate the conversation and belong next to it.
+  const tool = html.indexOf('id="toolRail"');
+  const aida = html.indexOf('id="aidaRail"');
+  const prompt = html.indexOf('id="promptRail"');
+  assert.ok(tool > 0 && tool < aida && aida < prompt, 'commands, answers, then yours');
+
+  // Scoped to one exchange, which is the whole point. A column holding every
+  // command in the conversation would be a thousand dots answering a question
+  // nobody asked.
+  assert.match(panelJs, /stops: \(\) => toolCardsIn\(exchangeInView\(\)\)/);
+
+  // The boundary is the *user* turn, and it has to be: while a turn is running
+  // each round appends its own assistant turn with the cards between them, and
+  // a reopened conversation draws one turn with every card inside it. Anchored
+  // on the assistant turn, the same scroll position would show a round live and
+  // a whole answer on a reread.
+  const groups = panelJs.match(/function exchanges\(\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(groups, 'exchanges is liftable');
+  assert.match(groups, /node\.classList\.contains\('turn'\) && node\.classList\.contains\('user'\)/);
+
+  // Both placements of a card, because both happen.
+  const cards = panelJs.match(/function toolCardsIn\(group\) \{[\s\S]*?\n\}/)?.[0];
+  assert.match(cards, /node\.matches\?\.\('\.tool, \.tool-collapsed'\)/);
+  assert.match(cards, /node\.querySelectorAll\('\.tool, \.tool-collapsed'\)/);
+
+  // Overlap, not "starts inside the view" - a long run whose top has scrolled
+  // past the edge is still the thing you are reading.
+  assert.match(panelJs, /overlap \+= Math\.max\(0, Math\.min\(box\.bottom, view\.bottom\) - Math\.max\(box\.top, view\.top\)\);/);
+
+  // Redrawn on a frame, and only when the subject actually changed. Every
+  // scroll event would drop the balloon under the pointer and the mark showing
+  // where you are - which is the one thing scrolling a long run is for.
+  assert.match(panelJs, /if \(head === toolAnchor\) return;/);
+  assert.match(panelJs, /requestAnimationFrame\(\(\) => \{\n {4}toolSyncQueued = false;/);
+  assert.match(panelJs, /syncToolRail\(\);\n {2}paintRails\(\);/);
+
+  // The one place the rails stop looking alike. Position said which was which
+  // while there were two; with two on the left it no longer can.
+  assert.match(panelCss, /\.tool-rail \.prompt-dot \{ border-radius: 1\.5px; \}/);
+  // And the column stays when the exchange has no commands, because a column
+  // that came and went would re-wrap every line in the transcript to do it.
+  assert.match(panelCss, /\.tool-rail:empty \{ display: block; \}/);
 });

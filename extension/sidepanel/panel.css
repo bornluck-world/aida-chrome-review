@@ -523,6 +523,25 @@ body.panel {
 .prompt-rail.is-dense .prompt-dot { width: 4px; height: 4px; }
 
 /*
+  The commands column, and the one place the rails stop looking alike.
+
+  The rule above - same control, different halves, and the *side* is the
+  difference - held while there were two of them. It stops holding with two
+  on the left: position no longer says which is which, and something has to.
+
+  Squares, because the difference is real rather than decorative. Every dot
+  in the other two columns stands for a message and spans the whole
+  conversation; these stand for commands inside the one exchange you are
+  reading, and the column empties and refills as you scroll. A reader who
+  notices they are not round has learned the true thing about them.
+*/
+.tool-rail .prompt-dot { border-radius: 1.5px; }
+/* Empty, and still there. A column that came and went as you scrolled past
+   a turn with no commands would re-wrap every line in the transcript to do
+   it. 16px is cheaper than a reflow you can see. */
+.tool-rail:empty { display: block; }
+
+/*
   The dot at the foot of each rail: where the transcript ends, not something
   it says.
 

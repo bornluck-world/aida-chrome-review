@@ -246,6 +246,20 @@ export function createLocalProvider({ name, config }) {
     queue = new Promise((resolve) => { done = resolve; });
     await release;
 
+    /**
+     * Where the sequence stood before this turn added anything to it.
+     *
+     * Read after the queue lock rather than before it, or a turn waiting
+     * its go would measure from a position another turn then moved.
+     *
+     * The difference at the end is exactly what the turn cost. A hosted
+     * vendor reports a prompt count and a completion count; this runtime
+     * reports neither, and does not need to - the session is persistent, so
+     * nothing already in the sequence is processed a second time and there
+     * is no re-sent history to subtract back out.
+     */
+    const positionBefore = sequence?.nextTokenIndex ?? null;
+
     try {
       // Flattened, unconditionally: none of these weights can see, and
       // `setChatHistory` wants a string. A message carrying a picture keeps its
@@ -343,12 +357,42 @@ export function createLocalProvider({ name, config }) {
       // a fraction of an API model's context, so this is the difference
       // between "it forgot" and "it ran out" — and the panel can only show it
       // because the runtime tracks it exactly.
+      const positionAfter = sequence?.nextTokenIndex ?? null;
       yield doneEvent('end_turn', {
-        contextUsed: sequence?.nextTokenIndex ?? null,
+        contextUsed: positionAfter,
         contextSize: context?.contextSize ?? null,
+        // What this turn *cost*, which is a different question from what it
+        // occupies: occupancy is where the sequence now stands, and the cost
+        // is how far it moved. The two are the same number only for the
+        // first turn of a conversation.
+        turnTokens: Number.isFinite(positionBefore) && Number.isFinite(positionAfter)
+          ? Math.max(0, positionAfter - positionBefore)
+          : null,
       });
     } finally {
       done();
+    }
+  }
+
+  /**
+   * How many tokens a text is, in this model's own vocabulary.
+   *
+   * Exact rather than estimated, because it is the tokenizer the turn
+   * itself will use - not a second opinion about one.
+   *
+   * **It must not load the model**, for `describe`'s reason: a number on the
+   * line above the composer is not worth 700MB onto a GPU, and a count with
+   * a side effect is the one thing a count cannot have. A model that is not
+   * resident answers `null`, which the panel already draws as a dash.
+   */
+  function count(text) {
+    if (state !== 'ready' || !loaded?.model) return null;
+    try {
+      return loaded.model.tokenize(String(text ?? '')).length;
+    } catch {
+      // A tokenizer with no answer is a dash, never a zero: zero is a
+      // measurement, and nobody took it.
+      return null;
     }
   }
 
@@ -432,6 +476,7 @@ export function createLocalProvider({ name, config }) {
     contextSize: config.contextSize ?? entry?.contextSize ?? 4_096,
     describe,
     stream,
+    count,
     test,
     load,
     dispose,

@@ -90,6 +90,7 @@ const handlers = {
   [MSG.DELETE_MODEL]: ({ name }) => agent.deleteProviderModel(name),
   [MSG.SET_PROVIDER_MODEL]: ({ name, model }) => agent.setProviderModel({ name, model }),
   [MSG.CHAT_PREVIEW]: ({ provider, system, sessionId }) => agent.previewChat({ provider, system, sessionId }),
+  [MSG.CHAT_COUNT]: ({ provider, text }) => agent.countChat({ provider, text }),
   [MSG.CHAT_COMPACT]: ({ provider, messages, summary }) => agent.compactChat({ provider, messages, summary }),
   [MSG.CHAT_DESCRIBE_RUN]: (body) => agent.describeRun(body),
   [MSG.EXEC_STATUS]: ({ jobId }) => agent.jobStatus(jobId),
