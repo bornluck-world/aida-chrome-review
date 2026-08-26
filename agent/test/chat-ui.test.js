@@ -278,9 +278,16 @@ test('Delete asks first, and names what goes', () => {
   // "Are you sure?" on its own asks you to confirm something you cannot see.
   assert.match(panelJs, /el\('sessionDeleteWhat'\)\.textContent = session\.title/);
   assert.match(panelJs, /message\$\{count === 1 \? '' : 's'\} go with it/);
-  // Said because it is true: the store removes the session file and nothing
-  // removes the folder its commands ran in.
-  assert.match(panelJs, /Scripts it wrote stay on disk/);
+  // The button keeps the strong word and the agent hides, so the dialog is
+  // where both halves have to be true: no way back from here, and nothing
+  // erased. Asserted because a warning that overstates is still a wrong one.
+  assert.match(panelJs, /there is no way back from this panel/);
+  assert.match(panelJs, /the file stays in \.aida, marked hidden/);
+  assert.doesNotMatch(
+    panelJs,
+    /Scripts it wrote stay on disk/,
+    'the old copy said the scripts survive a deletion — now the conversation does too',
+  );
   // The safe half has the focus, and Escape is the other Cancel.
   assert.match(panelJs, /el\('sessionDeleteCancel'\)\?\.focus\(\)/);
   assert.match(panelJs, /if \(el\('sessionDeleteConfirm'\)\?\.hidden !== false\) return;/);

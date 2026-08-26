@@ -5023,13 +5023,16 @@ async function newSession() {
 }
 
 /**
- * Ask before destroying a conversation.
+ * Ask before putting a conversation away.
  *
- * Delete is the only control in the Chat tab with nothing behind it — no undo,
- * no copy, and the session file is removed from disk — and it sits two buttons
- * from New, which is what you want most of the time. The dialog names what
- * goes so the confirmation is about *this* conversation rather than about the
- * word "delete".
+ * Delete sits two buttons from New, which is what you want most of the time, so
+ * it asks first and the dialog names *this* conversation — a confirmation about
+ * the word "delete" is one you learn to click through.
+ *
+ * The button still says Delete and the agent still hides rather than removes
+ * (`hide` in the session store). The dialog is where that has to be told the
+ * truth: it is the one place a person is deciding, and a warning that overstates
+ * what happens is still a warning that is wrong.
  */
 function askDeleteSession() {
   if (!session || sessionList.length <= 1 || turnInFlight) return;
@@ -5042,9 +5045,12 @@ function askDeleteSession() {
     count === 0 ? 'It has no messages yet.' : `Its ${count} message${count === 1 ? '' : 's'} go with it,`,
     count === 0 ? 'Its instruction, skills and short-term memory go with it.'
       : 'along with its instruction, skills and short-term memory.',
-    // Said plainly because it is true and mildly surprising: the store removes
-    // the session file, and nothing removes the folder its commands ran in.
-    'Scripts it wrote stay on disk.',
+    // Both halves are said because both are surprising, in opposite directions.
+    // Nothing is destroyed — the record is marked hidden and stays in .aida,
+    // as do the scripts, since nothing removes the folder its commands ran in.
+    // But there is no button that brings it back, so from here it is gone.
+    'It leaves the list and there is no way back from this panel;',
+    'nothing is erased — the file stays in .aida, marked hidden.',
   ].join(' ');
 
   modal.hidden = false;

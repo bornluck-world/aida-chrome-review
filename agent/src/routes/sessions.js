@@ -340,11 +340,20 @@ export function sessionRoutes(ctx) {
     res.json(withWorkdir(ctx, session));
   });
 
+  /**
+   * The verb stays `DELETE` and the button still says Delete; the store hides.
+   *
+   * Renaming the route would break nothing but would put the honest word in the
+   * one place nobody reads and leave the reassuring one in the panel, which is
+   * backwards. The contract here is "make this conversation go away", the store
+   * decides how thoroughly, and the reply says which it did rather than
+   * claiming a deletion that did not happen.
+   */
   router.delete('/sessions/:id', (req, res) => {
     if (!isSessionId(req.params.id)) {
       return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
     }
-    res.json({ id: req.params.id, deleted: ctx.sessions.delete(req.params.id) });
+    res.json({ id: req.params.id, hidden: ctx.sessions.hide(req.params.id) });
   });
 
   /**

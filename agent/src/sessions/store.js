@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { aidaHome } from '../config.js';
@@ -95,6 +95,15 @@ function emptySession(id, now) {
     tools: null,
     /** This session's own running summary. Long-term memory is shared and lives elsewhere. */
     shortMemory: '',
+    /**
+     * Whether this conversation has been put away.
+     *
+     * Written explicitly rather than left absent, because the only way back is
+     * to open this file and change it — a field you can see is a field you can
+     * flip. Only `true` hides; `false`, absent, or anything else is visible, so
+     * a hand edit that deletes the line works as well as one that clears it.
+     */
+    hide: false,
     /** Whether the shared long-term store applies here. A throwaway session can start clean. */
     useLongMemory: true,
     /**
@@ -169,16 +178,31 @@ export function createSessionStore({ home = aidaHome() } = {}) {
     longMemory = JSON.parse(readFileSync(join(home, MEMORY_FILE), 'utf8'))?.long ?? '';
   } catch { /* no memory yet */ }
 
+  /**
+   * A conversation this API will answer for, or null.
+   *
+   * Hidden is *not addressable*, not merely absent from the list. Filtering
+   * only `list()` would leave a hidden conversation reachable by id — and the
+   * panel remembers the last one it had open, so the very next launch would
+   * quietly reopen the thing that was just put away. One gate, read by every
+   * accessor, is what makes "hidden" mean the same thing to all of them.
+   */
+  function visible(id) {
+    const session = sessions.get(id);
+    return session && session.hide !== true ? session : null;
+  }
+
   return {
     /** Newest first: the session you want is almost always the one you last used. */
     list() {
       return [...sessions.values()]
+        .filter((s) => s.hide !== true)
         .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
         .map(summarise);
     },
 
     get(id) {
-      return sessions.get(id) ?? null;
+      return visible(id);
     },
 
     create({ title } = {}) {
@@ -200,7 +224,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
      * route validates shapes and this decides what is writable at all.
      */
     update(id, patch = {}) {
-      const session = sessions.get(id);
+      const session = visible(id);
       if (!session) return null;
 
       if (typeof patch.title === 'string') session.title = patch.title.trim().slice(0, TITLE_LIMIT) || 'New session';
@@ -236,12 +260,35 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       return session;
     },
 
-    delete(id) {
-      if (!sessions.delete(id)) return false;
-      try {
-        rmSync(file(id));
-      } catch { /* already gone on disk is the desired state either way */ }
-      log.info('session_deleted', { id });
+    /**
+     * Put a conversation away. The button says Delete; nothing is destroyed.
+     *
+     * It used to drop the Map entry and `rmSync` the file, which made this the
+     * one control in the panel that could lose work with no undo, no copy and
+     * no trace — sitting two buttons from New. Now the record is marked and
+     * kept: everything said, every compaction, the instruction and the memory
+     * all stay in `.aida/sessions/<id>.json`.
+     *
+     * **The wording deliberately does not follow the behaviour.** "Delete" is
+     * what the control is for and what a person means when they reach for it,
+     * and softening it to "Hide" would invite the casual click the confirmation
+     * exists to prevent. So the promise made to the user is the strong one and
+     * the thing done underneath is the safe one — which is only a lie in the
+     * direction that cannot hurt them.
+     *
+     * The way back is to open the file and clear `hide`, and it takes an agent
+     * restart to be seen, because sessions are read from disk once at startup.
+     * That is the whole recovery path by choice: no list of hidden
+     * conversations to draw and no second delete to write, which is what would
+     * be needed the moment there were a button for it.
+     */
+    hide(id) {
+      const session = sessions.get(id);
+      if (!session || session.hide === true) return false;
+      session.hide = true;
+      session.updatedAt = Date.now();
+      persist(session);
+      log.info('session_hidden', { id });
       return true;
     },
 
@@ -264,7 +311,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
      * own memory and none of the shared store.
      */
     memoryFor(id) {
-      const session = sessions.get(id);
+      const session = visible(id);
       if (!session) return { long: '', short: '' };
       return {
         long: session.useLongMemory ? longMemory : '',

@@ -52,6 +52,73 @@ test('a session survives a restart, and one bad file costs only itself', () => {
   });
 });
 
+test('Delete hides the conversation and keeps every word of it', () => {
+  withHome((home) => {
+    const store = createSessionStore({ home });
+    const keep = store.create({ title: 'Kept' });
+    const gone = store.create({ title: 'Put away' });
+    store.update(gone.id, { messages: [{ role: 'user', content: 'do not lose this' }] });
+
+    assert.equal(store.hide(gone.id), true);
+    assert.equal(store.hide(gone.id), false, 'hiding twice is not a second event');
+
+    // Hidden is *not addressable*, not merely absent from the picker. The panel
+    // remembers the last conversation it had open, so a `get` that still
+    // answered would reopen the thing that was just put away.
+    assert.deepEqual(store.list().map((s) => s.id), [keep.id]);
+    assert.equal(store.get(gone.id), null);
+    assert.equal(store.update(gone.id, { title: 'Renamed' }), null);
+    assert.deepEqual(store.memoryFor(gone.id), { long: '', short: '' });
+
+    // Nothing was destroyed, which is the whole point of the change.
+    const file = join(home, 'sessions', `${gone.id}.json`);
+    assert.ok(existsSync(file), 'the record stays on disk');
+    const raw = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(raw.hide, true);
+    assert.equal(raw.messages[0].content, 'do not lose this');
+    assert.equal(raw.title, 'Put away');
+  });
+});
+
+test('clearing hide by hand brings a conversation back, which is the only way back', () => {
+  withHome((home) => {
+    const store = createSessionStore({ home });
+    const s = store.create({ title: 'Returns' });
+    store.update(s.id, { messages: [{ role: 'user', content: 'still here' }] });
+    store.hide(s.id);
+
+    // The documented recovery path, run rather than described: open the file,
+    // clear the flag, restart the agent. A restart is required because sessions
+    // are read from disk once at startup — so this is two steps, and the test
+    // does both of them.
+    const file = join(home, 'sessions', `${s.id}.json`);
+    const raw = JSON.parse(readFileSync(file, 'utf8'));
+    raw.hide = false;
+    writeFileSync(file, JSON.stringify(raw, null, 2), 'utf8');
+
+    const restarted = createSessionStore({ home });
+    assert.deepEqual(restarted.list().map((x) => x.id), [s.id]);
+    assert.equal(restarted.get(s.id).messages[0].content, 'still here');
+  });
+});
+
+test('a session file with the hide line deleted outright is visible', () => {
+  withHome((home) => {
+    // Only `true` hides. A hand edit that removes the line is the likeliest way
+    // somebody unhides one, and it has to work as well as clearing it does.
+    const store = createSessionStore({ home });
+    const s = store.create();
+    store.hide(s.id);
+
+    const file = join(home, 'sessions', `${s.id}.json`);
+    const { hide, ...without } = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(hide, true);
+    writeFileSync(file, JSON.stringify(without, null, 2), 'utf8');
+
+    assert.equal(createSessionStore({ home }).list().length, 1);
+  });
+});
+
 test('a conversation names itself from its first line, once', () => {
   withHome((home) => {
     const store = createSessionStore({ home });
@@ -193,9 +260,13 @@ test('the routes create, patch, list and delete a session', async (t) => {
   assert.equal(sessions[0].messages, undefined, 'a picker does not need transcripts');
   assert.equal(sessions[0].messageCount, 0);
 
+  // The verb stays DELETE and the panel still says Delete; the reply says what
+  // was actually done, and afterwards the conversation is unreachable by id —
+  // which is what makes hiding equivalent to deletion from the panel's side.
   const gone = await (await agent.fetch(`/sessions/${created.id}`, { method: 'DELETE', headers: auth })).json();
-  assert.deepEqual(gone, { id: created.id, deleted: true });
+  assert.deepEqual(gone, { id: created.id, hidden: true });
   assert.equal((await agent.fetch(`/sessions/${created.id}`, { headers: auth })).status, 404);
+  assert.equal((await (await agent.fetch('/sessions', { headers: auth })).json()).sessions.length, 0);
 });
 
 test('a session id that is not one is refused before it reaches the disk', async (t) => {
