@@ -6278,6 +6278,37 @@ failure a launcher exists to prevent — and Linux has no terminal that can be
 assumed. So the log is a named file, its path and a `tail -f` for it are
 printed, and `--foreground` runs the agent in the current terminal instead.
 
+> **Amended 2026-08-22.** That difference had a consequence nobody wrote down:
+> **the pairing code went into the file with everything else**, and it is the
+> one line you need at the moment the launcher finishes. The agent generates it
+> in memory with a ten-minute window and deliberately never writes it anywhere
+> of its own, so the banner is the only place it appears — on Windows in a
+> console you are looking at, here in a log you have not opened. Reported as
+> "the pairing code is not showing on macOS", which is exactly what it was.
+>
+> The launcher now reads it back out of the banner and prints it, in both the
+> path that starts an agent and the path that finds one already running — the
+> second run of the script, where nothing starts and nothing used to print.
+> Three things make the answer the live code rather than a plausible dead one:
+> the log offset is recorded *before* the agent starts, only banners announcing
+> **this port** are read, and the already-running path asks only when `/health`
+> says the window is still `open`. When it is not, it says so and what to do
+> instead, because an expired code typed into Setup fails with `pair_rejected`
+> and looks like a broken pairing rather than an old one.
+>
+> Two attempts got this wrong first. Matching "eight uppercase characters alone
+> on a line" printed `REQUIRED` out of a log as a pairing code; the bare code is
+> now anchored on the `and enter:` line above it, and checked against the
+> generator's alphabet, which omits I, L, O and U — so no English word can be
+> one. And bounding by log offset alone still read a *newer* banner belonging to
+> another port: found live, an agent up on 8787 with an expired window and the
+> newest banner in its log announcing 8788.
+>
+> Unlike the PowerShell launcher, this one can be **run** from a test: the
+> reader is lifted out of the script and executed against fixture logs
+> ([D139](#d139)), including both banner shapes, the false positive, and the
+> wrong-port banner.
+
 **No `.bat` counterpart is needed and that is the whole reason those exist.**
 [D61](#d61) added `start-aida-19222.bat` because a fresh Windows install refuses
 to run an unsigned `.ps1`, and "change your machine's execution policy" is a poor

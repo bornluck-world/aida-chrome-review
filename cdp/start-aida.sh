@@ -115,6 +115,74 @@ wait_for() {
   return 1
 }
 
+# The pairing code, read back out of the agent's own banner.
+#
+# It exists nowhere else. The code is generated in memory with a ten-minute
+# window and is deliberately never written to a file of its own, so the banner
+# is the only place it appears — and this launcher detaches the agent into a log
+# rather than giving it a console, which is precisely why the one thing you need
+# at that moment was the one thing you could not see. Windows shows it because
+# the agent gets a window there; this is the same fact, fetched.
+#
+# Read from `$1`, the size the log had before this agent started: the file is
+# appended across runs and the supervisor restarts on a crash, so the last code
+# in the whole file is not necessarily the live one.
+#
+# Anchored on the line above it, not on its shape. "Eight uppercase characters
+# alone on a line" reads `REQUIRED` out of a stack trace and prints it as a
+# pairing code — tried, and it did exactly that. So the bare code is only taken
+# when the banner has just said `and enter:`, and the alphabet is checked too:
+# the generator omits I, L, O and U so nothing is ambiguous read off a terminal,
+# which also means a real English word cannot be a code.
+#
+# The already-paired banner puts the code at the end of its own line and needs
+# neither guard.
+# The pairing code, read back out of the agent's own banner.
+#
+# It exists nowhere else. The code is generated in memory with a ten-minute
+# window and is deliberately never written to a file of its own, so the banner
+# is the only place it appears — and this launcher detaches the agent into a log
+# rather than giving it a console, which is precisely why the one thing you need
+# at that moment was the one thing you could not see. Windows shows it because
+# the agent gets a window there; this is the same fact, fetched.
+#
+# Two things make the answer the *live* code rather than a plausible dead one:
+#
+#   * **Only banners for this port count.** The log is appended across runs, and
+#     an agent started on another port — a second checkout, a test, a `--agent-port`
+#     run — leaves its banner here too. Found live: an agent up on 8787 with an
+#     expired window, and the newest banner in its log announcing 8788. The
+#     header line is followed by the URL, and that is what decides.
+#
+#   * **Read from `$1`**, the size the log had before this agent started, so a
+#     restart earlier in the day cannot answer for the one just launched. The
+#     already-running path passes 0 and relies on the port filter alone, which
+#     is why it only asks when `/health` says the window is open — that bounds
+#     it to an agent started in the last ten minutes.
+#
+# The bare code is anchored on the line above it rather than matched by shape.
+# "Eight uppercase characters alone on a line" reads `REQUIRED` out of a log and
+# prints it as a pairing code — tried, and it did exactly that. The alphabet is
+# checked too: the generator omits I, L, O and U so nothing is ambiguous read
+# off a terminal, which also means no English word can be a code.
+read_pair_code() {
+  local from=$1 i=0 code=''
+  while [ "$i" -lt 10 ]; do
+    code=$(tail -c "+$((from + 1))" "$AGENT_LOG" 2>/dev/null | awk -v port=":$AGENT_PORT" '
+      BEGIN { mine = 1; header = 0; want = 0; code = "" }
+      / AIDA agent / { header = 1; mine = 0; want = 0; next }
+      header { mine = (index($0, port) > 0); header = 0; next }
+      /Pairing code \(if you need to re-pair\): / { if (mine) { code = $NF; want = 0 } next }
+      /and enter:/ { want = 1; next }
+      want && mine && NF == 1 && length($1) == 8 && $1 ~ /^[0-9A-HJKMNP-TV-Z]+$/ { code = $1; want = 0 }
+      END { if (code != "") print code }')
+    [ -z "$code" ] || break
+    sleep 0.2
+    i=$((i + 1))
+  done
+  printf '%s' "$code"
+}
+
 printf '%s=== AIDA startup ===%s\n' "$Z" "$Z"
 printf '%s    agent :%s  chrome :%s  root %s%s\n' "$D" "$AGENT_PORT" "$PORT" "$ROOT" "$Z"
 
@@ -167,8 +235,41 @@ elif curl -fsS --max-time 3 "http://127.0.0.1:$AGENT_PORT/health" >/dev/null 2>&
     [ "$relay" = "true" ] || die "The agent already on $AGENT_PORT has relay disabled. Stop it (./stop-aida.sh), then run this again."
   fi
   info "Already listening on $AGENT_PORT - leaving it alone."
+  # And say where pairing stands, because "leaving it alone" is also the path a
+  # second run of this script takes — the one where nothing starts, nothing
+  # prints, and the code you came back for is ten minutes old in a file.
+  pairing=$(curl -fsS "http://127.0.0.1:$AGENT_PORT/health" | node -e \
+    'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const h=JSON.parse(s);process.stdout.write(h.pairing+" "+h.frontends)}catch{process.stdout.write("unknown 0")}})')
+  status=${pairing%% *}
+  frontends=${pairing##* }
+  [ "$frontends" = "0" ] && info "not paired with any front-end yet." || info "paired with $frontends front-end(s)."
+  if [ "$status" = "open" ]; then
+    # From the start of the log, filtered by port: the newest banner this port
+    # printed is this agent's, because the window being open means it started
+    # in the last ten minutes.
+    PAIR_CODE=$(read_pair_code 0)
+    if [ -n "$PAIR_CODE" ]; then
+      printf '\n      %sPairing code: %s%s%s\n' "$C" "$G" "$PAIR_CODE" "$Z"
+      info "still open - the newest code in the log for port $AGENT_PORT."
+      info "if it is refused, that agent was started elsewhere: ./stop-aida.sh, then run this again."
+    else
+      # An agent started by `npm start` printed its banner to its own terminal
+      # and never to this file. Nothing here can recover the code; say so rather
+      # than leave a blank where a code should be.
+      warn "pairing is open, but no code in $AGENT_LOG - that agent was not started by this script."
+      warn "look in the terminal it is running in, or stop it and run this again."
+    fi
+  else
+    warn "the pairing window is '$status' - stop the agent (./stop-aida.sh) and run this again for a new code."
+  fi
 else
   mkdir -p "$ROOT/.aida"
+  # Where this run's output begins. The log is appended across runs and the
+  # supervisor restarts on a crash, so "the last code in the file" is not
+  # necessarily this agent's — reading from a recorded offset is what makes the
+  # code printed below the one that is live.
+  log_from=0
+  [ ! -f "$AGENT_LOG" ] || log_from=$(wc -c <"$AGENT_LOG" | tr -d ' ')
   # `supervisor.js`, not `index.js`: llama.cpp can abort the process outright,
   # and this is the launcher a session actually goes through — a supervisor that
   # only `npm start` reached would never run here. That exact mismatch is what
@@ -213,6 +314,14 @@ else
     ok "agent is up (pid $(cat "$ROOT/.aida/agent.pid"))"
     info "log: $AGENT_LOG"
     info "watch it with: tail -f \"$AGENT_LOG\""
+    PAIR_CODE=$(read_pair_code "$log_from")
+    if [ -n "$PAIR_CODE" ]; then
+      printf '\n      %sPairing code: %s%s%s\n' "$C" "$G" "$PAIR_CODE" "$Z"
+      info "enter it on the Setup page; it expires in 10 minutes."
+    else
+      warn "could not read the pairing code from the log - look for it with:"
+      warn "  grep -A2 'and enter:' \"$AGENT_LOG\" | tail -3"
+    fi
   else
     printf '\n%s--- last 20 lines of %s ---%s\n' "$D" "$AGENT_LOG" "$Z"
     tail -20 "$AGENT_LOG" 2>/dev/null

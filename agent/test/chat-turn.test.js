@@ -338,9 +338,12 @@ test('coming back to a parked turn asks again', async (t) => {
     if (done) break;
     back += dec.decode(value, { stream: true });
   }
-  await r2.cancel().catch(() => {});
-
   assert.match(back, /approval_required/, 'the command is proposed again on return');
+  // Read while still attached, and *then* let go. Cancelling first is a
+  // detach, and a detached turn parks itself again - so this asserted "no
+  // longer parked" against a turn it had just parked, and lost the race about
+  // half the time. Measured at 3 failures in 5 runs before, 0 in 8 after.
   const now = await (await agent.fetch(`/chat/turns/${id}`, { headers: auth(agent) })).json();
+  await r2.cancel().catch(() => {});
   assert.equal(now.state, 'running', 'and the turn is no longer parked');
 });
