@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-import { subStatus, deleteSub, subSelection, setSubModels, hasSubSelection } from '../subs/store.js';
+import { subStatus, deleteSub, subSelection, setSubModels, setSubLimits, hasSubSelection } from '../subs/store.js';
 import { log } from '../logger.js';
 
 /**
@@ -18,8 +18,11 @@ async function ensureDefaultSelection(ctx, id, sub, token, available = null) {
   const home = ctx.config.home;
   if (hasSubSelection(id, { home })) return subSelection(id, { home });
   try {
-    const all = available ?? await sub.api.fetchModels(token, { config: ctx.config });
-    return setSubModels(id, all, { home });
+    const { models, limits } = available ?? await sub.api.fetchModels(token, { config: ctx.config });
+    // Recorded on the way past, so a connection made before the Subs tab is
+    // ever opened still knows what its models can hold.
+    setSubLimits(id, limits, { home });
+    return setSubModels(id, models, { home });
   } catch (err) {
     log.warn('sub_default_selection_failed', { id, message: err?.message });
     return subSelection(id, { home });
@@ -140,11 +143,12 @@ export function subsRoutes(ctx) {
   router.get('/subs/:id/models', async (req, res) => {
     await withToken(ctx, req, res, async (sub, token) => {
       const available = await sub.api.fetchModels(token, { config: ctx.config });
+      setSubLimits(req.params.id, available.limits, { home: ctx.config.home });
       // Covers a connection made before this default existed — the first read
       // of its models selects them all, so the dropdown fills in without the
       // person re-signing in. Idempotent: once chosen (even to empty), left be.
       const selected = await ensureDefaultSelection(ctx, req.params.id, sub, token, available);
-      res.json({ models: available, selected });
+      res.json({ models: available.models, selected });
     });
   });
 

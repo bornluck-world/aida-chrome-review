@@ -6,6 +6,7 @@ import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard
 import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS } from './rate-limit.js';
 import { flatten } from './content.js';
 import { log } from '../logger.js';
+import { parseSSE } from './sse.js';
 
 /**
  * From here on the panel says which round it is on, so a long agentic run is
@@ -734,25 +735,4 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
   };
 }
 
-/**
- * Minimal SSE frame parser. Buffers across chunk boundaries — a `data:` line
- * is not guaranteed to arrive whole, and splitting mid-frame is the classic
- * way to lose tokens.
- */
-async function* parseSSE(body) {
-  const decoder = new TextDecoder();
-  let buffer = '';
-
-  for await (const chunk of body) {
-    buffer += decoder.decode(chunk, { stream: true });
-    let idx;
-    while ((idx = buffer.indexOf('\n')) !== -1) {
-      const line = buffer.slice(0, idx).trim();
-      buffer = buffer.slice(idx + 1);
-      if (line.startsWith('data:')) yield line.slice(5).trim();
-    }
-  }
-  const tail = buffer.trim();
-  if (tail.startsWith('data:')) yield tail.slice(5).trim();
-}
 

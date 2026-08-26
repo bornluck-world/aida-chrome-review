@@ -1,8 +1,9 @@
 import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
 import { antigravityConfig, userAgent } from '../subs/antigravity/constants.js';
 import { accessToken } from '../subs/antigravity/auth.js';
-import { readSub, subSelection } from '../subs/store.js';
+import { readSub, subSelection, subLimits } from '../subs/store.js';
 import { flatten } from './content.js';
+import { parseSSE } from './sse.js';
 
 /**
  * The Antigravity subscription, as a provider.
@@ -18,10 +19,10 @@ import { flatten } from './content.js';
  * in Chat. So connecting on the Subs tab makes its models appear in the picker
  * without the registry being rebuilt, and signing out removes them the same way.
  *
- * Text only, for now. The backend speaks Gemini's `generateContent`, whose tool
- * shape is its own dialect; `supportsTools` is false until that is written, so
- * the chat route offers it none and a model describes a command rather than
- * being handed one it cannot call.
+ * It speaks Gemini's dialect — `contents` rather than messages, `model` rather
+ * than assistant, `functionDeclarations` rather than tools — and this file is
+ * where that dialect stops. Above it a turn is the same turn, tools and skills
+ * included ([D181](../../../SUMMARIZE.md#d181)).
  */
 
 const SUB_ID = 'antigravity';
@@ -38,12 +39,116 @@ function stopReasonOf(reason) {
   }
 }
 
-/** The house message shape → Gemini `contents`. Assistant is `model`; images flattened. */
-function toContents(messages) {
-  return messages.map((m) => ({
-    role: m.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: flatten(m.content) }],
+/**
+ * Anthropic's `{ name, description, input_schema }` → Gemini's declarations.
+ *
+ * The house tool shape is Anthropic's, as it is for `openai-compat`, and
+ * `input_schema` transfers to `parameters` untouched because `buildShellTool`
+ * writes plain OpenAPI: object, properties, description, enum, required. If a
+ * tool ever grows `$schema` or `additionalProperties`, Gemini refuses the whole
+ * request with a 400 rather than ignoring the key — so that is the thing to
+ * check first if a new tool will not go out.
+ */
+function toFunctionDeclarations(tools) {
+  return tools.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    ...(tool.input_schema ? { parameters: tool.input_schema } : {}),
   }));
+}
+
+/** A part this adapter produced, as opposed to prose the panel stored. */
+function isModelPart(part) {
+  return Boolean(part) && typeof part === 'object'
+    && ('functionCall' in part || 'thoughtSignature' in part || 'thought' in part
+      || (typeof part.text === 'string' && !('type' in part)));
+}
+
+/**
+ * A call id we can read a name back out of, for calls the backend does not name.
+ *
+ * `functionResponse` has to say which function it answers. The id is the normal
+ * way, but it is the backend's field and an absent one would leave a tool result
+ * with nothing to attach it to — so a synthesised id carries the name in itself
+ * and `nameFor` reads it back. Nothing else parses ids; this is the one pair.
+ */
+function synthId(index, name) {
+  return `ag-${index}-${name}`;
+}
+
+function nameFor(id, known) {
+  if (known.has(id)) return known.get(id);
+  const m = /^ag-\d+-(.+)$/.exec(String(id ?? ''));
+  return m ? m[1] : null;
+}
+
+/**
+ * The house message shape → Gemini `contents`.
+ *
+ * Three shapes arrive here and only one of them is prose:
+ *
+ *   - **A model turn this adapter produced**, whose content is the raw parts
+ *     array from `done`. Replayed **verbatim, byte for byte**. Gemini 3 signs
+ *     its reasoning into `thoughtSignature` and rejects a continuation that has
+ *     lost it — measured, not assumed: echoing the parts unchanged answers 200
+ *     and the same request with the signatures stripped answers **400**. This is
+ *     the same rule Anthropic states about thinking blocks, and it is why `done`
+ *     carries `content` at all.
+ *   - **Tool results**, a user turn of `tool_result` blocks, which become
+ *     `functionResponse` parts named from the call they answer.
+ *   - **Everything else** — ordinary conversation, including history the panel
+ *     stored as text — flattened to one text part.
+ *
+ * A result whose call cannot be named is sent as text rather than as a
+ * `functionResponse` with a guessed name. The model still reads the output; a
+ * wrong name is a 400 that loses the whole turn.
+ */
+function toContents(messages) {
+  const known = new Map();
+  const contents = [];
+
+  for (const m of messages) {
+    const raw = m.content;
+
+    if (m.role === 'assistant' && Array.isArray(raw) && raw.some(isModelPart)) {
+      for (const part of raw) {
+        if (part?.functionCall?.id) known.set(part.functionCall.id, part.functionCall.name);
+      }
+      contents.push({ role: 'model', parts: raw });
+      continue;
+    }
+
+    const results = Array.isArray(raw) ? raw.filter((b) => b?.type === 'tool_result') : [];
+    if (results.length) {
+      const parts = [];
+      for (const block of results) {
+        const output = String(block.content ?? '');
+        const fn = nameFor(block.tool_use_id, known);
+        if (!fn) {
+          parts.push({ text: `Tool result:\n${output}` });
+          continue;
+        }
+        parts.push({
+          functionResponse: {
+            // Only when the backend gave us one. A synthesised id means the
+            // call had none, and offering it back invents a reference.
+            ...(known.has(block.tool_use_id) ? { id: block.tool_use_id } : {}),
+            name: fn,
+            response: block.is_error ? { error: output } : { output },
+          },
+        });
+      }
+      contents.push({ role: 'user', parts });
+      continue;
+    }
+
+    contents.push({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: flatten(raw) }],
+    });
+  }
+
+  return contents;
 }
 
 export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
@@ -53,7 +158,9 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
   const home = config.home;
   const storeOpts = home ? { home } : {};
   const c = antigravityConfig({ subs: { antigravity: config.antigravity ?? {} } });
-  const maxOutputTokens = config.maxTokens ?? 8_192;
+  // Only reached when the backend has stated nothing and the config asks for
+  // nothing — a floor, not a policy.
+  const FALLBACK_MAX_OUTPUT = 8_192;
   const temperature = config.temperature ?? 0.7;
 
   // The chosen active model, if any. Set by the Chat picker through `setModel`;
@@ -70,6 +177,9 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     return list[0] ?? null;
   }
 
+  /** What the current model can hold, as the backend last stated it. */
+  const limitsNow = () => subLimits(SUB_ID, currentModel(), storeOpts) ?? {};
+
   /**
    * The parameters a turn carries, resolved by the code that sends them.
    *
@@ -77,18 +187,29 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
    * `stream` reads it below, so the pane cannot drift from the request.
    */
   function describe({ maxTokens = null } = {}) {
+    const stated = limitsNow();
     return {
       model: currentModel(),
-      maxOutputTokens: maxTokens ?? maxOutputTokens,
-      stream: false,
+      // The model's own ceiling before the fallback, because 8,192 is not a
+      // conservative default here — it is a truncated reply. Gemini 3 reasons
+      // on every turn and charges the thinking to this same budget: a probe
+      // that answered in 26 tokens spent 157 thinking, so a cap sized for a
+      // non-reasoning model cuts the answer off before it starts. An explicit
+      // `maxTokens` from the caller still wins over both.
+      maxOutputTokens: maxTokens ?? config.maxTokens ?? stated.maxOutputTokens ?? FALLBACK_MAX_OUTPUT,
+      stream: true,
       effort: null,
-      thinking: null,
+      // Gemini 3 reasons on every turn and bills it as `thoughtsTokenCount`,
+      // and there is no field to turn it off. Named for the reason the
+      // Anthropic adapter names its own: "no thinking field" and "thinking that
+      // cannot be turned off" are different facts about a request.
+      thinking: 'always on · signed',
       temperature,
       contextSize: null,
     };
   }
 
-  async function* stream({ messages, system, maxTokens, signal } = {}) {
+  async function* stream({ messages, system, tools, maxTokens, signal } = {}) {
     if (!connected()) {
       // A turn to a signed-out subscription is a stated failure the panel can
       // read, not a throw that ends the turn without a reason.
@@ -116,13 +237,18 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       request: {
         contents: toContents(messages),
         ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+        ...(tools?.length ? { tools: [{ functionDeclarations: toFunctionDeclarations(tools) }] } : {}),
         generationConfig: { temperature, maxOutputTokens: params.maxOutputTokens },
       },
     };
 
     let res;
     try {
-      res = await fetch(`${c.apiBase}/v1internal:generateContent`, {
+      // `streamGenerateContent?alt=sse` rather than `generateContent`. This was
+      // the only adapter of the four that waited for a whole response and then
+      // said all of it at once, which on a reasoning model is a minute of blank
+      // panel — and a tool loop multiplies that by the number of rounds.
+      res = await fetch(`${c.apiBase}/v1internal:streamGenerateContent?alt=sse`, {
         method: 'POST',
         headers: {
           authorization: `Bearer ${token}`,
@@ -140,26 +266,88 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       return;
     }
 
-    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const detail = data?.error?.message || `HTTP ${res.status}`;
+      // Read as text: a failure from this backend is JSON, but a gateway in
+      // front of it answers HTML, and `res.json()` on that throws away the
+      // status page that says what actually went wrong.
+      const raw = await res.text().catch(() => '');
+      let detail = raw.slice(0, 300);
+      try { detail = JSON.parse(raw)?.error?.message || detail; } catch { /* not JSON, keep the page */ }
       const code = res.status === 401 || res.status === 403 ? 'unauthorized' : 'backend_error';
-      yield errorEvent(new ProviderError(code, `Antigravity: ${detail}`, { retryable: res.status >= 500 }));
+      yield errorEvent(new ProviderError(
+        code,
+        `Antigravity: ${detail || `HTTP ${res.status}`}`,
+        { retryable: res.status >= 500 },
+      ));
       return;
     }
 
-    const resp = data.response ?? data;
-    const candidate = resp.candidates?.[0];
-    for (const part of candidate?.content?.parts ?? []) {
-      if (typeof part.text !== 'string') continue;
-      yield part.thought ? thinkingEvent(part.text) : textEvent(part.text);
+    // Every part the model produced, in arrival order and unaltered — this is
+    // what goes back on the next round, and altering it is what a 400 looks
+    // like. Adjacent text parts are deliberately *not* merged: a part can carry
+    // a signature as well as text, and merging drops one of the two.
+    const modelParts = [];
+    const calls = [];
+    let finishReason = null;
+    let usage = {};
+
+    try {
+      for await (const frame of parseSSE(res.body)) {
+        if (!frame || frame === '[DONE]') continue;
+        let data;
+        try {
+          data = JSON.parse(frame);
+        } catch {
+          // One unreadable frame is not a failed turn. The next one carries the
+          // rest of the answer, and throwing here would lose what already came.
+          continue;
+        }
+
+        const resp = data.response ?? data;
+        const candidate = resp.candidates?.[0];
+        for (const part of candidate?.content?.parts ?? []) {
+          modelParts.push(part);
+          if (part.functionCall) {
+            calls.push(part.functionCall);
+            continue;
+          }
+          if (typeof part.text !== 'string' || part.text === '') continue;
+          yield part.thought ? thinkingEvent(part.text) : textEvent(part.text);
+        }
+        if (candidate?.finishReason) finishReason = candidate.finishReason;
+        if (resp.usageMetadata) usage = resp.usageMetadata;
+      }
+    } catch (err) {
+      if (signal?.aborted) { yield doneEvent('aborted'); return; }
+      yield errorEvent(new ProviderError('connection_failed', err.message, { retryable: true }));
+      return;
     }
 
-    const u = resp.usageMetadata ?? {};
-    yield doneEvent(stopReasonOf(candidate?.finishReason), {
-      prompt_tokens: u.promptTokenCount,
-      completion_tokens: u.candidatesTokenCount,
-    });
+    // Handed back to be executed rather than run here, which is the path the
+    // Anthropic adapter takes and the one the chat loop's approval card, policy
+    // ceiling and round counter are built around.
+    for (const [i, call] of calls.entries()) {
+      yield {
+        type: 'tool_use',
+        id: call.id ?? synthId(i, call.name),
+        name: call.name,
+        input: call.args ?? {},
+      };
+    }
+
+    // Thoughts are counted as completion, because they are: Gemini bills
+    // `thoughtsTokenCount` separately from `candidatesTokenCount`, and on the
+    // probe that wrote this line 157 of 183 output tokens were thinking. Adding
+    // only the candidates would have under-reported the turn by six times.
+    const completion = (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0);
+    yield {
+      ...doneEvent(stopReasonOf(finishReason), {
+        prompt_tokens: usage.promptTokenCount,
+        completion_tokens: completion || usage.candidatesTokenCount,
+      }),
+      // The verbatim replay, for the next round of a tool loop.
+      content: modelParts,
+    };
   }
 
   /**
@@ -198,6 +386,19 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     get model() {
       return currentModel();
     },
+    /**
+     * The current model's context window, and the reason skills work here.
+     *
+     * Named `contextTokens` rather than `contextSize` on purpose. `contextSize`
+     * means "the window AIDA actually opens", which only a local provider
+     * decides; this is what the model advertises, which is the same distinction
+     * [D75](../../../SUMMARIZE.md#d75) draws and the reason `composeSystem`
+     * reads the two in that order. Read live, like everything else here, so a
+     * model switched in the picker is answered for immediately.
+     */
+    get contextTokens() {
+      return limitsNow().contextTokens ?? null;
+    },
     // One entry per ticked model, so the Chat picker offers them and switching
     // model is switching among the subscription's own list. Empty — and so
     // absent from the dropdown — until the person ticks some, or while signed
@@ -206,8 +407,11 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       if (!connected()) return [];
       return offered().map((id) => ({ id, vendor: 'antigravity' }));
     },
-    // No key material and no tool dialect yet.
-    supportsTools: false,
+    // Gemini function calling, which is also what puts tool-requiring skills on
+    // the table: `skillsFor` gates them on this flag, so one field decides both
+    // whether a command can be run and whether a procedure that runs commands
+    // is allowed to explain how.
+    supportsTools: true,
     describe,
     setModel,
     stream,

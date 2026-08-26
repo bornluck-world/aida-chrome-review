@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { startTestAgent } from './helpers.js';
-import { saveSub, readSub, subStatus, deleteSub, isSubId, subSelection, setSubModels } from '../src/subs/store.js';
-import { normaliseModels, normaliseQuota } from '../src/subs/antigravity/api.js';
+import { saveSub, readSub, subStatus, deleteSub, isSubId, subSelection, setSubModels, setSubLimits, subLimits } from '../src/subs/store.js';
+import { normaliseModels, normaliseQuota, normaliseLimits } from '../src/subs/antigravity/api.js';
 import { authUrl, accessToken, exchangeCode, forgetAccess } from '../src/subs/antigravity/auth.js';
 import { ideVersion, userAgent, resetUserAgentCache } from '../src/subs/antigravity/constants.js';
 import { createAntigravityProvider } from '../src/providers/antigravity.js';
@@ -21,10 +21,21 @@ import { createAntigravityProvider } from '../src/providers/antigravity.js';
  * the transform ([D139](../../SUMMARIZE.md#d139)).
  */
 
-function withHome(fn) {
+/**
+ * A throwaway `.aida` for one test, removed after it — including after an
+ * asynchronous one.
+ *
+ * The `await` is the whole point and was missing. Returning `fn(home)`
+ * unawaited runs the `finally` at the body's *first* suspension, so the
+ * directory was deleted while the test was still using it — and a provider that
+ * reads its credential from disk on every call then reports "not signed in"
+ * halfway through, having made one request instead of two. That reads as a
+ * broken adapter rather than a broken fixture, which is how it cost an hour.
+ */
+async function withHome(fn) {
   const home = mkdtempSync(join(tmpdir(), 'aida-subs-'));
   try {
-    return fn(home);
+    return await fn(home);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -39,8 +50,8 @@ test('an id that becomes a file name is constrained to a safe shape', () => {
   }
 });
 
-test('a refresh token round-trips at 0600 and is never handed back by status', () => {
-  withHome((home) => {
+test('a refresh token round-trips at 0600 and is never handed back by status', async () => {
+  await withHome((home) => {
     assert.deepEqual(subStatus('antigravity', { home }), { connected: false, email: null });
 
     saveSub('antigravity', { refreshToken: 'r-secret', email: 'me@example.com' }, { home });
@@ -111,6 +122,80 @@ test('a map-shaped response is read the way the Python reference reads it, not a
   for (const junk of [null, undefined, 42, 'x', { models: 7 }, { models: { x: null } }, { agentModelSorts: 'nope' }]) {
     assert.doesNotThrow(() => normaliseModels(junk));
   }
+});
+
+test('each model states its own window, and that is what a skill floor is measured against', () => {
+  // The recorded shape: a map keyed by model id, `maxTokens` for the window and
+  // `maxOutputTokens` for the reply. Read rather than written down, so a model
+  // added next month arrives correctly sized with no edit to this repository.
+  const recorded = {
+    models: {
+      'gemini-3-flash-agent': { displayName: 'Gemini 3.5 Flash (High)', maxTokens: 1_048_576, maxOutputTokens: 65_536 },
+      'models/claude-sonnet-4-6': { maxTokens: 200_000, maxOutputTokens: 64_000 },
+      'gpt-oss-120b-medium': { maxTokens: 131_072 },      // no output ceiling stated
+      'mystery': { displayName: 'says nothing' },          // neither — not carried at all
+    },
+  };
+  const limits = normaliseLimits(recorded);
+  assert.deepEqual(limits['gemini-3-flash-agent'], { contextTokens: 1_048_576, maxOutputTokens: 65_536 });
+  assert.deepEqual(limits['claude-sonnet-4-6'], { contextTokens: 200_000, maxOutputTokens: 64_000 }, 'the models/ prefix is stripped, as in the id parser');
+  assert.deepEqual(limits['gpt-oss-120b-medium'], { contextTokens: 131_072, maxOutputTokens: null });
+  assert.equal('mystery' in limits, false, 'a model that states no limit is absent, not zero');
+
+  // An array container and hostile shapes, the same tolerance the id parser has.
+  assert.deepEqual(
+    normaliseLimits({ models: [{ name: 'models/x', maxTokens: 8 }] }),
+    { x: { contextTokens: 8, maxOutputTokens: null } },
+  );
+  for (const junk of [null, undefined, 42, { models: 7 }, { models: { a: null } }]) {
+    assert.doesNotThrow(() => normaliseLimits(junk));
+  }
+});
+
+test('the provider reports the window it was told, which is what unlocks a gated skill', async () => {
+  await withHome(async (home) => {
+    saveSub('antigravity', { refreshToken: 'r' }, { home });
+    setSubModels('antigravity', ['big', 'small'], { home });
+    const p = createAntigravityProvider({ config: { home } });
+
+    // Nothing stated yet: unknown, and `capabilityChecks` reads unknown as a
+    // failed floor. That was the whole bug — a million-token model was being
+    // refused every skill that asks for 200k, because it could not say so.
+    assert.equal(p.contextTokens, null);
+    assert.equal(p.describe().maxOutputTokens, 8_192, 'the floor, until the backend says otherwise');
+
+    setSubLimits('antigravity', {
+      big: { contextTokens: 1_048_576, maxOutputTokens: 65_536 },
+      small: { contextTokens: 32_768, maxOutputTokens: 4_096 },
+    }, { home });
+
+    assert.equal(p.contextTokens, 1_048_576);
+    assert.equal(p.describe().maxOutputTokens, 65_536, 'not 8,192 — that truncates a reasoning model mid-answer');
+
+    // Read live, so switching model in the picker is answered for at once.
+    p.setModel('small');
+    assert.equal(p.contextTokens, 32_768);
+    assert.equal(p.describe().maxOutputTokens, 4_096);
+
+    // `contextSize` stays null: that means "the window AIDA opens", which only
+    // a local provider decides, and `composeSystem` reads it first.
+    assert.equal(p.describe().contextSize, null);
+  });
+});
+
+test('a re-authorisation keeps the limits, so gated skills do not vanish on sign-in', async () => {
+  await withHome(async (home) => {
+    saveSub('antigravity', { refreshToken: 'r' }, { home });
+    setSubModels('antigravity', ['big'], { home });
+    setSubLimits('antigravity', { big: { contextTokens: 1_048_576, maxOutputTokens: 65_536 } }, { home });
+
+    saveSub('antigravity', { refreshToken: 'r2', email: 'me@example.com' }, { home });
+    assert.equal(createAntigravityProvider({ config: { home } }).contextTokens, 1_048_576);
+
+    // Sign-out takes them with the credential, as it does the selection.
+    deleteSub('antigravity', { home });
+    assert.equal(subLimits('antigravity', 'big', { home }), null);
+  });
 });
 
 test('the two quota responses fold into one shape the panel draws', () => {
@@ -323,8 +408,8 @@ test('a connected subscription lists its models and quota end to end', async (t)
 
 /* ---------- the model selection ---------- */
 
-test('a selection is preserved across a re-authorisation, and cleared on sign-out', () => {
-  withHome((home) => {
+test('a selection is preserved across a re-authorisation, and cleared on sign-out', async () => {
+  await withHome((home) => {
     saveSub('antigravity', { refreshToken: 'r-1', email: 'a@b.c' }, { home });
     assert.deepEqual(subSelection('antigravity', { home }), [], 'nothing ticked by default');
 
@@ -357,6 +442,35 @@ async function drain(iter) {
   const events = [];
   for await (const e of iter) events.push(e);
   return events;
+}
+
+/**
+ * The backend's answer, as it actually arrives: `text/event-stream`, one
+ * `data:` line per frame.
+ *
+ * Each frame is delivered as its own chunk so the adapter is driven the way the
+ * network drives it, rather than handed one string it could get right by
+ * accident.
+ */
+function sse(frames) {
+  const body = new ReadableStream({
+    start(controller) {
+      const enc = new TextEncoder();
+      for (const f of frames) controller.enqueue(enc.encode(`data: ${JSON.stringify(f)}\n\n`));
+      controller.close();
+    },
+  });
+  return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
+
+/** One SSE frame carrying a set of parts. */
+function frame(parts, { finishReason = null, usage = null } = {}) {
+  return {
+    response: {
+      candidates: [{ ...(finishReason ? { finishReason } : {}), content: { role: 'model', parts } }],
+      ...(usage ? { usageMetadata: usage } : {}),
+    },
+  };
 }
 
 test('a disconnected or unselected subscription answers with a stated error, not a throw', async () => {
@@ -392,19 +506,17 @@ test('a connected, selected model answers a turn and separates thinking from tex
     const real = globalThis.fetch;
     globalThis.fetch = stubFetch([
       ['oauth2.googleapis.com/token', () => new Response(JSON.stringify({ access_token: 't', expires_in: 3600 }), { status: 200 })],
-      [':generateContent', () => new Response(JSON.stringify({
-        response: {
-          candidates: [{
-            finishReason: 'STOP',
-            content: { parts: [{ thought: true, text: 'let me think' }, { text: 'the answer' }] },
-          }],
-          usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 5 },
-        },
-      }), { status: 200 })],
+      // Three frames, because that is what streaming means: the thinking, the
+      // prose, and the totals that only exist once it has stopped.
+      ['streamGenerateContent', () => sse([
+        frame([{ thought: true, text: 'let me think' }]),
+        frame([{ text: 'the answer' }]),
+        frame([], { finishReason: 'STOP', usage: { promptTokenCount: 12, candidatesTokenCount: 5 } }),
+      ])],
     ]);
     // Capture the request body by wrapping once more.
     const captured = globalThis.fetch;
-    globalThis.fetch = async (u, init) => { if (String(u).includes('generateContent')) sent = JSON.parse(init.body); return captured(u, init); };
+    globalThis.fetch = async (u, init) => { if (String(u).includes('streamGenerateContent')) sent = JSON.parse(init.body); return captured(u, init); };
 
     try {
       const events = await drain(p.stream({ messages: [{ role: 'user', content: 'hello' }], system: 'be brief' }));
@@ -425,6 +537,211 @@ test('a connected, selected model answers a turn and separates thinking from tex
   });
 });
 
+/* ---------- the tool dialect ---------- */
+
+/** A signed-in provider plus the fetch stub the round is driven through. */
+async function withProvider(home, handler, fn) {
+  saveSub('antigravity', { refreshToken: 'r' }, { home });
+  setSubModels('antigravity', ['gemini-3.7-flash-high'], { home });
+  const p = createAntigravityProvider({ config: { home } });
+  const real = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (u, init) => {
+    const url = String(u);
+    if (url.includes('oauth2.googleapis.com/token')) {
+      return new Response(JSON.stringify({ access_token: 't', expires_in: 3600 }), { status: 200 });
+    }
+    if (url.includes('streamGenerateContent')) {
+      sent.push(JSON.parse(init.body));
+      return handler(sent.length);
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  try {
+    return await fn(p, sent);
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+const SHELL_TOOL = {
+  name: 'run_shell',
+  description: 'Run a command.',
+  input_schema: {
+    type: 'object',
+    properties: { command: { type: 'string' }, shell: { type: 'string', enum: ['powershell'] } },
+    required: ['command'],
+  },
+};
+
+test('a tool call comes back as tool_use, and the model turn replays byte for byte', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    // The signature is the whole point of this test. Gemini 3 signs its
+    // reasoning into `thoughtSignature`, and a continuation that has lost it is
+    // refused with a 400 — measured against the live backend, not assumed. So
+    // the parts that came back have to go out again untouched.
+    const signed = {
+      thoughtSignature: 'EuMCCuACARFNMg-opaque-blob',
+      functionCall: { name: 'run_shell', args: { command: 'Get-Location' }, id: 'call_1166280' },
+    };
+
+    await withProvider(home, (round) => (round === 1
+      ? sse([frame([signed]), frame([{ text: '' }], { finishReason: 'STOP', usage: { promptTokenCount: 15, candidatesTokenCount: 26, thoughtsTokenCount: 157 } })])
+      : sse([frame([{ text: 'You are in D:\\workspace' }], { finishReason: 'STOP' })])), async (p, sent) => {
+      const first = await drain(p.stream({
+        messages: [{ role: 'user', content: 'where am I?' }],
+        tools: [SHELL_TOOL],
+      }));
+
+      // The house tool shape went out in Gemini's dialect.
+      const decl = sent[0].request.tools[0].functionDeclarations[0];
+      assert.equal(decl.name, 'run_shell');
+      assert.deepEqual(decl.parameters, SHELL_TOOL.input_schema, 'the schema transfers untouched');
+      assert.equal('input_schema' in decl, false, 'and not under its Anthropic name');
+
+      const call = first.find((e) => e.type === 'tool_use');
+      assert.deepEqual(call, {
+        type: 'tool_use', id: 'call_1166280', name: 'run_shell', input: { command: 'Get-Location' },
+      });
+
+      const done = first.at(-1);
+      assert.equal(done.type, 'done');
+      assert.deepEqual(done.content[0], signed, 'the raw parts ride out on `done` for the replay');
+      // 26 candidates + 157 thoughts. Counting only the candidates would
+      // under-report this turn by six times, and thinking is billed.
+      assert.equal(done.usage.completion_tokens, 183);
+
+      // Round two: exactly what the chat loop pushes into `conversation`.
+      await drain(p.stream({
+        messages: [
+          { role: 'user', content: 'where am I?' },
+          { role: 'assistant', content: done.content },
+          { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1166280', content: 'D:\\workspace' }] },
+        ],
+        tools: [SHELL_TOOL],
+      }));
+
+      const { contents } = sent[1].request;
+      assert.equal(contents[1].role, 'model');
+      assert.deepEqual(contents[1].parts[0], signed, 'verbatim — a stripped signature is a 400');
+      assert.deepEqual(contents[2], {
+        role: 'user',
+        parts: [{
+          functionResponse: { id: 'call_1166280', name: 'run_shell', response: { output: 'D:\\workspace' } },
+        }],
+      });
+    });
+  });
+});
+
+test('a failed command reaches the model as an error, not as output', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    const call = { functionCall: { name: 'run_shell', args: {}, id: 'c1' } };
+    await withProvider(home, () => sse([frame([call], { finishReason: 'STOP' })]), async (p, sent) => {
+      const first = await drain(p.stream({ messages: [{ role: 'user', content: 'go' }], tools: [SHELL_TOOL] }));
+      const content = first.at(-1).content;
+      await drain(p.stream({
+        messages: [
+          { role: 'user', content: 'go' },
+          { role: 'assistant', content },
+          { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c1', content: 'not found', is_error: true }] },
+        ],
+        tools: [SHELL_TOOL],
+      }));
+      assert.deepEqual(
+        sent[1].request.contents[2].parts[0].functionResponse.response,
+        { error: 'not found' },
+        'a model told a failure was output will build on a result that never happened',
+      );
+    });
+  });
+});
+
+test('a result whose call cannot be named is sent as text, not under a guessed name', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    // Nothing in the history names `mystery-id` — a session resumed from disk
+    // stores the assistant turn as prose, so the call it answered is gone. A
+    // guessed name is a 400 that loses the whole turn; text still carries the
+    // output to the model.
+    await withProvider(home, () => sse([frame([{ text: 'ok' }], { finishReason: 'STOP' })]), async (p, sent) => {
+      await drain(p.stream({
+        messages: [
+          { role: 'user', content: 'go' },
+          { role: 'assistant', content: 'I ran it.' },
+          { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'mystery-id', content: 'the output' }] },
+        ],
+        tools: [SHELL_TOOL],
+      }));
+      const parts = sent[0].request.contents[2].parts;
+      assert.equal(parts[0].functionResponse, undefined);
+      assert.match(parts[0].text, /the output/);
+    });
+  });
+});
+
+test('a call the backend did not name still answers, through an id that carries the name', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    // `id` is the backend's field, and an absent one would leave a tool result
+    // with nothing to attach it to. The synthesised id carries the name.
+    const call = { functionCall: { name: 'run_shell', args: { command: 'ls' } } };
+    await withProvider(home, () => sse([frame([call], { finishReason: 'STOP' })]), async (p, sent) => {
+      const first = await drain(p.stream({ messages: [{ role: 'user', content: 'go' }], tools: [SHELL_TOOL] }));
+      const use = first.find((e) => e.type === 'tool_use');
+      assert.equal(use.id, 'ag-0-run_shell');
+
+      await drain(p.stream({
+        messages: [
+          { role: 'user', content: 'go' },
+          { role: 'assistant', content: first.at(-1).content },
+          { role: 'user', content: [{ type: 'tool_result', tool_use_id: use.id, content: 'files' }] },
+        ],
+        tools: [SHELL_TOOL],
+      }));
+      const { functionResponse } = sent[1].request.contents[2].parts[0];
+      assert.equal(functionResponse.name, 'run_shell');
+      assert.equal('id' in functionResponse, false, 'an id we invented is not offered back as a reference');
+    });
+  });
+});
+
+test('no tools on the request means no tools in the body', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    await withProvider(home, () => sse([frame([{ text: 'hi' }], { finishReason: 'STOP' })]), async (p, sent) => {
+      await drain(p.stream({ messages: [{ role: 'user', content: 'hi' }] }));
+      assert.equal('tools' in sent[0].request, false, 'an empty tools key is not the same as none');
+    });
+  });
+});
+
+test('one unreadable frame does not cost the rest of the answer', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    const body = new ReadableStream({
+      start(c) {
+        const enc = new TextEncoder();
+        c.enqueue(enc.encode(`data: ${JSON.stringify(frame([{ text: 'first' }]))}\n\n`));
+        c.enqueue(enc.encode('data: {not json\n\n'));
+        c.enqueue(enc.encode(`data: ${JSON.stringify(frame([{ text: 'second' }], { finishReason: 'STOP' }))}\n\n`));
+        c.close();
+      },
+    });
+    await withProvider(
+      home,
+      () => new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+      async (p) => {
+        const events = await drain(p.stream({ messages: [{ role: 'user', content: 'hi' }] }));
+        assert.deepEqual(events.filter((e) => e.type === 'text').map((e) => e.text), ['first', 'second']);
+        assert.equal(events.at(-1).type, 'done', 'and the turn still ends properly');
+      },
+    );
+  });
+});
+
 test('a backend refusal is a wrappable error event with the vendor message', async () => {
   forgetAccess();
   await withHome(async (home) => {
@@ -435,7 +752,7 @@ test('a backend refusal is a wrappable error event with the vendor message', asy
     const real = globalThis.fetch;
     globalThis.fetch = stubFetch([
       ['oauth2.googleapis.com/token', () => new Response(JSON.stringify({ access_token: 't', expires_in: 3600 }), { status: 200 })],
-      [':generateContent', () => new Response(JSON.stringify({ error: { message: 'quota exhausted for this model' } }), { status: 429 })],
+      ['streamGenerateContent', () => new Response(JSON.stringify({ error: { message: 'quota exhausted for this model' } }), { status: 429 })],
     ]);
     try {
       const events = await drain(p.stream({ messages: [{ role: 'user', content: 'hi' }] }));
@@ -447,8 +764,8 @@ test('a backend refusal is a wrappable error event with the vendor message', asy
   });
 });
 
-test('setModel only accepts a ticked model, and describe reports what a turn sends', () => {
-  withHome((home) => {
+test('setModel only accepts a ticked model, and describe reports what a turn sends', async () => {
+  await withHome((home) => {
     saveSub('antigravity', { refreshToken: 'r' }, { home });
     setSubModels('antigravity', ['a', 'b'], { home });
     const p = createAntigravityProvider({ config: { home } });
@@ -463,7 +780,7 @@ test('setModel only accepts a ticked model, and describe reports what a turn sen
 
     const d = p.describe();
     assert.equal(d.model, 'a');
-    assert.equal(d.stream, false);
+    assert.equal(d.stream, true, 'it streams like the other three now');
     assert.ok(Number.isFinite(d.maxOutputTokens));
   });
 });

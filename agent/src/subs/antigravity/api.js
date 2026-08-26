@@ -96,9 +96,48 @@ export function normaliseModels(data) {
   return models;
 }
 
+/**
+ * Each model's own limits, as the backend states them.
+ *
+ * `maxTokens` is the context window and `maxOutputTokens` the reply ceiling,
+ * and both are read rather than written down. The other hosted adapters carry a
+ * hand-maintained catalog (`api-catalog.js`) because their vendors publish the
+ * numbers in documentation; this backend answers with them, so a model added
+ * next month arrives correctly sized with no edit here.
+ *
+ * It matters beyond a display line: a skill can require a context floor, and a
+ * provider that cannot say what its window is fails that check — "unknown is
+ * not a pass" — so with no limits every tool-requiring, context-requiring skill
+ * was silently withheld from a million-token model.
+ */
+export function normaliseLimits(data) {
+  const limits = {};
+  for (const entry of entriesOf(data?.models)) {
+    const id = String(idOf(entry) ?? '').replace(/^models\//, '').trim();
+    const value = entry.value;
+    if (!id || !value || typeof value !== 'object') continue;
+    const context = Number(value.maxTokens);
+    const output = Number(value.maxOutputTokens);
+    if (!Number.isFinite(context) && !Number.isFinite(output)) continue;
+    limits[id] = {
+      contextTokens: Number.isFinite(context) ? context : null,
+      maxOutputTokens: Number.isFinite(output) ? output : null,
+    };
+  }
+  return limits;
+}
+
+/**
+ * The available models and what each of them can hold.
+ *
+ * Returns both from one request because they come from one response, and two
+ * calls to say "which models" and "how big are they" would be a second round
+ * trip for data already in hand.
+ */
 export async function fetchModels(token, opts = {}) {
   const data = await post('/v1internal:fetchAvailableModels', {}, token, opts);
   const models = normaliseModels(data);
+  const limits = normaliseLimits(data);
   // A diagnostic that costs nothing until the shape is one we did not expect:
   // if the tolerant parser still found nothing, record the response's outline
   // — top-level keys and their types, never the values — so an unfamiliar shape
@@ -109,7 +148,7 @@ export async function fetchModels(token, opts = {}) {
       shape: Object.fromEntries(Object.entries(data ?? {}).map(([k, v]) => [k, Array.isArray(v) ? 'array' : typeof v])),
     });
   }
-  return models;
+  return { models, limits };
 }
 
 /**

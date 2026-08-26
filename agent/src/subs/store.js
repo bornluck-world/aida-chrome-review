@@ -66,6 +66,11 @@ export function saveSub(id, { refreshToken, email = null }, { home = aidaHome() 
     email,
     connectedAt: Date.now(),
     ...(Array.isArray(prior?.models) ? { models: prior.models } : {}),
+    // Kept across a re-authorisation for the same reason the selection is: the
+    // account has not changed, so what its models can hold has not either, and
+    // dropping it would leave every skill with a context floor withheld until
+    // the Subs tab happened to be opened again.
+    ...(prior?.limits && typeof prior.limits === 'object' ? { limits: prior.limits } : {}),
   }, home);
 }
 
@@ -104,6 +109,34 @@ export function setSubModels(id, models, { home = aidaHome() } = {}) {
   const clean = [...new Set((models ?? []).filter((m) => typeof m === 'string' && m))];
   write(id, { ...stored, models: clean }, home);
   return clean;
+}
+
+/**
+ * What each of a subscription's models can hold, as the backend last said.
+ *
+ * Stored rather than fetched per turn: this is read on the way into every
+ * request — to size a context bar, to answer a skill's floor — and a network
+ * call there would put the backend between a person and their own dropdown.
+ * Written whenever the model list is fetched, which is sign-in and every visit
+ * to the Subs tab, so it tracks a backend that changes its mind.
+ *
+ * Separate from `setSubModels` because the two change independently: the
+ * selection is tick-boxes, and this is a fact about the models themselves.
+ */
+export function setSubLimits(id, limits, { home = aidaHome() } = {}) {
+  const stored = readSub(id, { home });
+  if (!stored || !limits || typeof limits !== 'object') return subLimits(id, { home });
+  write(id, { ...stored, limits }, home);
+  return limits;
+}
+
+/** One model's stated limits, or null when nothing is known about it. */
+export function subLimits(id, model = null, { home = aidaHome() } = {}) {
+  const all = readSub(id, { home })?.limits;
+  if (!all || typeof all !== 'object') return null;
+  if (model === null) return all;
+  const entry = all[model];
+  return entry && typeof entry === 'object' ? entry : null;
 }
 
 /**
