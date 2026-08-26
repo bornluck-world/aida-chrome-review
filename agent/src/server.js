@@ -34,6 +34,8 @@ import { createRelay } from './relay/relay.js';
 import { createRelayTransport } from './relay/transport.js';
 import { createFlow } from './flow/flow.js';
 import { flowRoutes } from './routes/flow.js';
+import { createSubs } from './subs/index.js';
+import { subsRoutes, subsCallbackRoutes } from './routes/subs.js';
 
 export const VERSION = '0.0.1';
 
@@ -68,6 +70,15 @@ export function createContext(config, { pairing, shells } = {}) {
   const policy = createPolicy(config);
   const audit = createAudit(config.home);
 
+  // The Antigravity subscription is a provider whether or not it is signed in:
+  // seeded here so its models can share the Chat dropdown, and told which
+  // `.aida` to read the connection and selection from. Usability is live — the
+  // adapter reads the store on every list — so connecting on the Subs tab makes
+  // its models appear without a restart. A `model` a person already picked
+  // (persisted to config.json by the Chat picker) is carried through.
+  config.providers = { ...(config.providers ?? {}) };
+  config.providers.antigravity = { type: 'antigravity', ...config.providers.antigravity, home: config.home };
+
   // A named, empty slot per hosted provider, so "where does the key go?" is
   // answered by a file that is already there. Created before the registry so a
   // key written into one at any point is picked up ([D90](../../SUMMARIZE.md)).
@@ -100,6 +111,10 @@ export function createContext(config, { pairing, shells } = {}) {
     // all: an MV3 worker is restarted constantly, so nothing that has to
     // outlive a page can live in the panel.
     sessions: createSessionStore({ home: config.home }),
+    // Subscriptions signed into rather than configured: their models and quota
+    // come back from the provider. The store side is stateless files under
+    // `.aida/subs/`, so the registry only needs the merged config.
+    subs: createSubs(config),
     // Tabs read through the debug port instead of through `<all_urls>`. Also
     // the only way to see a *second* browser's tabs, which an extension cannot.
     browser: createBrowserTabs(config),
@@ -166,6 +181,9 @@ export function createApp(ctx) {
   app.use(ctx.portal.router);
   app.use(healthRoutes(ctx));
   app.use(pairRoutes(ctx));
+  // The OAuth callback carries no bearer token — it is Google's browser
+  // redirect — so it is public like the pairing routes it sits beside.
+  app.use(subsCallbackRoutes(ctx));
 
   // Everything below requires a paired origin *and* a valid token. Order
   // matters — reject an unknown origin before doing any token work.
@@ -196,6 +214,7 @@ export function createApp(ctx) {
   app.use(mcpHttpRoutes(ctx));
   app.use(relayRoutes(ctx));
   app.use(flowRoutes(ctx));
+  app.use(subsRoutes(ctx));
 
   app.use(notFound);
   app.use(errorHandler());

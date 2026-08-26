@@ -309,6 +309,7 @@
         <button class="models-tab active" id="modelsWebBtn" type="button" aria-selected="true">Web</button>
         <button class="models-tab" id="modelsLocalBtn" type="button" aria-selected="false">Local</button>
         <button class="models-tab" id="modelsApiBtn" type="button" aria-selected="false">API</button>
+        <button class="models-tab" id="modelsSubsBtn" type="button" aria-selected="false">Subs</button>
       </nav>
 
       <div class="models-source" id="modelsWebSource">
@@ -360,6 +361,27 @@
           which is meant to be committed, and never from the extension.
           Pick which of these answers in <strong>Chat</strong>; the highlighted
           row is the one in use now.
+        </div>
+      </div>
+
+      <div class="models-source" id="modelsSubsSource" hidden>
+        <div class="models-head">
+          <div>
+            <strong>Subscriptions</strong>
+            <span class="models-caption">Signed into, not configured. Models and quota come from the provider.</span>
+          </div>
+        </div>
+        <!--
+          One collapsible per subscription, filled in by `panel.js` from
+          GET /subs. A built one connects and shows its models and quota; a
+          placeholder renders disabled so the tab says what is coming.
+        -->
+        <div class="models-list subs-list" id="subsList"></div>
+        <div class="models-note">
+          Sign-in opens a provider page in your browser. The refresh token is
+          kept in <code>.aida/subs/</code>, never in <code>config.json</code> and
+          never in the extension. Models here are shown, not yet selectable in
+          Chat.
         </div>
       </div>
     </section>

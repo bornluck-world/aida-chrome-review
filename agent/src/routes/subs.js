@@ -1,0 +1,210 @@
+import { Router } from 'express';
+
+import { subStatus, deleteSub, subSelection, setSubModels, hasSubSelection } from '../subs/store.js';
+import { log } from '../logger.js';
+
+/**
+ * The first time a connection's models are seen, show all of them in Chat.
+ *
+ * Signing in should make the models appear in the dropdown, not leave it empty
+ * until every box is ticked by hand — the checkboxes are for *narrowing* a list
+ * that is there, not for building one from nothing. So a connection that has
+ * never chosen defaults to the whole list; one a person has deliberately
+ * emptied stays empty, which is why absence is told apart from `[]`. Best
+ * effort: a failed fetch here does not fail the sign-in, and the person can
+ * still tick models by hand.
+ */
+async function ensureDefaultSelection(ctx, id, sub, token, available = null) {
+  const home = ctx.config.home;
+  if (hasSubSelection(id, { home })) return subSelection(id, { home });
+  try {
+    const all = available ?? await sub.api.fetchModels(token, { config: ctx.config });
+    return setSubModels(id, all, { home });
+  } catch (err) {
+    log.warn('sub_default_selection_failed', { id, message: err?.message });
+    return subSelection(id, { home });
+  }
+}
+
+/**
+ * The subscription surface: sign in, list models, read quota.
+ *
+ * Split into two mounts for one reason — the OAuth callback carries no bearer
+ * token (it is Google's browser redirect), so it lives in the public zone
+ * beside `/health` and `/pair`, while everything the panel calls sits behind
+ * the origin guard and the token like the rest of the API.
+ */
+
+/** The loopback URL Google redirects to — the agent's own server, any path. */
+function redirectUri(ctx) {
+  return `http://127.0.0.1:${ctx.config.port}/subs/antigravity/callback`;
+}
+
+/**
+ * The public half: the OAuth callback only.
+ *
+ * A desktop OAuth client is allowed to redirect to any loopback URL, so the
+ * agent catches its own callback rather than standing up a transient listener.
+ * The code is exchanged here and the refresh token stored; the browser is left
+ * on a small self-closing page, the same courtesy the reference script shows.
+ */
+export function subsCallbackRoutes(ctx) {
+  const router = Router();
+
+  router.get('/subs/antigravity/callback', async (req, res) => {
+    const { code, error } = req.query;
+    const done = (title, body, ok) => {
+      res.status(ok ? 200 : 400).type('html').send(
+        `<!doctype html><meta charset="utf-8"><title>${title}</title>`
+        + '<body style="font-family:system-ui;text-align:center;padding-top:60px;color:#222">'
+        + `<h1 style="color:${ok ? '#2e7d32' : '#c62828'}">${title}</h1><p>${body}</p>`
+        + '<script>setTimeout(()=>window.close(),1500)</script></body>',
+      );
+    };
+
+    if (error) return done('Sign-in cancelled', 'You can close this window.', false);
+    if (typeof code !== 'string' || !code) {
+      return done('Sign-in failed', 'No authorization code was returned.', false);
+    }
+
+    try {
+      const sub = ctx.subs.get('antigravity');
+      const { email } = await sub.auth.exchangeCode({
+        code,
+        redirectUri: redirectUri(ctx),
+        config: ctx.config,
+        home: ctx.config.home,
+      });
+      // Default the Chat dropdown to every model on this first connection, so
+      // it is populated the moment the panel refreshes rather than empty until
+      // a box is ticked. The access token was just cached by the exchange.
+      try {
+        const token = await sub.auth.accessToken({ config: ctx.config, home: ctx.config.home });
+        await ensureDefaultSelection(ctx, 'antigravity', sub, token);
+      } catch { /* a failed default is not a failed sign-in */ }
+      log.info('sub_connected', { id: 'antigravity', email: email ? '<set>' : null });
+      return done('Signed in to Antigravity', 'You can close this window and return to AIDA.', true);
+    } catch (err) {
+      log.warn('sub_callback_failed', { id: 'antigravity', code: err?.code, message: err?.message });
+      return done('Sign-in failed', 'The token exchange did not complete. Try again from AIDA.', false);
+    }
+  });
+
+  return router;
+}
+
+/**
+ * The authenticated half: everything the panel calls.
+ */
+export function subsRoutes(ctx) {
+  const router = Router();
+
+  /** Every subscription, whether built, and — for built ones — connected as whom. */
+  router.get('/subs', (_req, res) => {
+    res.json({ subs: ctx.subs.list(), redirectUri: redirectUri(ctx) });
+  });
+
+  /**
+   * Begin sign-in: hand the panel the consent URL to open.
+   *
+   * The agent does not open the browser itself — the panel does, so the URL
+   * lands in the user's own default browser rather than in whatever the agent
+   * process could reach. Connection is not complete until the callback fires;
+   * the panel polls `/subs` until `connected` flips.
+   */
+  router.post('/subs/:id/login', (req, res) => {
+    const sub = ctx.subs.get(req.params.id);
+    if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
+    const url = sub.auth.authUrl({ redirectUri: redirectUri(ctx), config: ctx.config });
+    res.json({ authUrl: url });
+  });
+
+  /** Sign out: drop the stored refresh token and the cached access token. */
+  router.post('/subs/:id/logout', (req, res) => {
+    const sub = ctx.subs.get(req.params.id);
+    if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
+    sub.auth.forgetAccess?.();
+    const had = deleteSub(req.params.id, { home: ctx.config.home });
+    log.info('sub_disconnected', { id: req.params.id, had });
+    res.json({ connected: false });
+  });
+
+  /**
+   * The models this subscription exposes, and which of them are ticked to show
+   * in the Chat dropdown.
+   *
+   * Both, because the tab draws a checkbox per available model and the tick
+   * state is what a fresh paint has to restore. `selected` is read from the
+   * store, so it survives a reopened panel and a restart.
+   */
+  router.get('/subs/:id/models', async (req, res) => {
+    await withToken(ctx, req, res, async (sub, token) => {
+      const available = await sub.api.fetchModels(token, { config: ctx.config });
+      // Covers a connection made before this default existed — the first read
+      // of its models selects them all, so the dropdown fills in without the
+      // person re-signing in. Idempotent: once chosen (even to empty), left be.
+      const selected = await ensureDefaultSelection(ctx, req.params.id, sub, token, available);
+      res.json({ models: available, selected });
+    });
+  });
+
+  /**
+   * Choose which of a subscription's models appear in the Chat dropdown.
+   *
+   * The provider reads this selection live, so the picker updates the moment
+   * this returns — no rebuild, no restart. An active model that is un-ticked
+   * falls back to the first ticked one on the next turn.
+   */
+  router.put('/subs/:id/models', (req, res) => {
+    const sub = ctx.subs.get(req.params.id);
+    if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
+    if (!Array.isArray(req.body?.models) || req.body.models.some((m) => typeof m !== 'string')) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'models must be an array of strings' });
+    }
+    if (!subStatus(req.params.id, { home: ctx.config.home }).connected) {
+      return res.status(409).json({ error: 'not_connected', detail: `Not signed in to ${sub.label}.` });
+    }
+    const selected = setSubModels(req.params.id, req.body.models, { home: ctx.config.home });
+    res.json({ selected });
+  });
+
+  /** Remaining quota: the rolling windows and the per-model fractions. */
+  router.get('/subs/:id/quota', async (req, res) => {
+    await withToken(ctx, req, res, async (sub, token) => {
+      const quota = await sub.api.fetchQuota(token, { config: ctx.config });
+      res.json(quota);
+    });
+  });
+
+  return router;
+}
+
+/**
+ * Resolve a built subscription and a live access token, or answer with the
+ * reason it could not.
+ *
+ * `not_connected` is a 409 rather than a 500 — it is an expected state (the
+ * panel shows a Connect button), not a failure. `unauthorized` from a revoked
+ * refresh token is a 401, so the panel can say "sign in again" rather than
+ * drawing an empty list. Both are told apart from a genuine backend error.
+ */
+async function withToken(ctx, req, res, handler) {
+  const sub = ctx.subs.get(req.params.id);
+  if (!sub?.built) {
+    return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
+  }
+  if (!subStatus(req.params.id, { home: ctx.config.home }).connected) {
+    return res.status(409).json({ error: 'not_connected', detail: `Not signed in to ${sub.label}.` });
+  }
+  try {
+    const token = await sub.auth.accessToken({ config: ctx.config, home: ctx.config.home });
+    await handler(sub, token);
+  } catch (err) {
+    const code = err?.code ?? 'backend_error';
+    const status = code === 'not_connected' ? 409
+      : code === 'unauthorized' || code === 'oauth_failed' ? 401
+        : 502;
+    log.warn('sub_request_failed', { id: req.params.id, code, message: err?.message });
+    res.status(status).json({ error: code, detail: err?.message ?? 'Request failed.' });
+  }
+}

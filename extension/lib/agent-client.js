@@ -122,6 +122,38 @@ export async function providers() {
   return request('/providers');
 }
 
+/* ---------- Subscriptions ---------- */
+
+/** Every subscription, whether built, and — for built ones — connected as whom. */
+export async function subs() {
+  return request('/subs');
+}
+
+/** Begin sign-in: returns the consent URL for the panel to open. */
+export async function subLogin(id) {
+  return request(`/subs/${encodeURIComponent(id)}/login`, { method: 'POST' });
+}
+
+/** Sign out: drop the stored refresh token. */
+export async function subLogout(id) {
+  return request(`/subs/${encodeURIComponent(id)}/logout`, { method: 'POST' });
+}
+
+/** The models a connected subscription exposes. Display-only for now. */
+export async function subModels(id) {
+  return request(`/subs/${encodeURIComponent(id)}/models`);
+}
+
+/** Remaining quota: the rolling windows and the per-model fractions. */
+export async function subQuota(id) {
+  return request(`/subs/${encodeURIComponent(id)}/quota`);
+}
+
+/** Choose which of a subscription's models appear in the Chat dropdown. */
+export async function subSetModels(id, models) {
+  return request(`/subs/${encodeURIComponent(id)}/models`, { method: 'PUT', body: { models } });
+}
+
 /**
  * Start fetching a local provider's weights.
  *

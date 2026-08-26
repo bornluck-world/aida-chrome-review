@@ -11,6 +11,14 @@ export const MSG = {
   STATUS: 'aida/status',
   WHOAMI: 'aida/whoami',
   PROVIDERS: 'aida/providers',
+  // Subscriptions signed into rather than configured. Listed for the Subs
+  // tab; a built one can be connected, its models and quota read.
+  SUBS: 'aida/subs',
+  SUB_LOGIN: 'aida/subLogin',
+  SUB_LOGOUT: 'aida/subLogout',
+  SUB_MODELS: 'aida/subModels',
+  SUB_QUOTA: 'aida/subQuota',
+  SUB_SET_MODELS: 'aida/subSetModels',
   TEST_PROVIDER: 'aida/testProvider',
   // Local model weights. Starts the transfer; progress is read back through
   // PROVIDERS, since the agent owns the download and outlives the panel.

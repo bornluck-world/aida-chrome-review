@@ -184,6 +184,8 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D175](#d175) | A turn writes into the conversation it started in | 2026-08-25 |
 | [D176](#d176) | A command waiting on a person parks the turn until one is there | 2026-08-25 |
 | [D177](#d177) | The agent holds the machine awake itself | 2026-08-25 |
+| [D178](#d178) | A fourth model source: a subscription signed into, not configured | 2026-08-26 |
+| [D179](#d179) | A subscription's models are picked into the Chat dropdown, and it answers turns | 2026-08-27 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -7631,3 +7633,165 @@ a hand-built tree — a model that both reasons and calls a tool in the same rou
 is provider behaviour rather than something a test can arrange, and the one to
 hand does not. That file reproduces the ancestor bug: with the two checks in the
 wrong order, its merged-block case fails exactly as the browser did.
+
+---
+
+## D178
+### A fourth model source: a subscription signed into, not configured
+
+The Models view had three sources — Web, Local, API — split because what you
+*do* with each differs. **Subs** is the fourth: a subscription you sign into,
+whose models and remaining quota come back from the provider rather than sitting
+in `config.json`. The first is **Antigravity**, Google's IDE, whose CloudCode
+backend the IDE reaches with a Google OAuth token.
+
+**Scope, stated so it is not mistaken for unfinished work:** this build is
+auth + models + quota. You connect, the tab lists the models the subscription
+exposes and draws live quota bars, and that is all — a Subs model is **shown,
+not selectable**. *(Amended by [D179](#d179), 2026-08-27: they are now selectable
+and answer turns.)* Wiring one into Chat means a streaming provider adapter
+(`streamGenerateContent`, SSE, the tool shape), which reads the same `auth.js`
+token and `api.js` model list this build already has, and is deliberately a
+separate change.
+
+**Rewritten in the agent, not shelled out.** A full reference and a working
+shell client exist at `ai-workspace/`; that stays the reference document. The
+API is Node in the house shape (`subs/antigravity/auth.js` + `api.js`, a
+`subs/store.js`, a `routes/subs.js`), so nothing depends on a path outside the
+repo, on `python3`, or on parsing an interactive script's coloured stdout.
+
+**The credential is treated as `keys.js` treats a key.** What a subscription
+leaves behind is an OAuth **refresh token**, not an API key — so it lives in
+`.aida/subs/<id>.json`, `0600`, mode on the open, and is **never** returned to
+the extension or written to `config.json`. The access token it mints is held in
+memory only and refreshed a minute before expiry; a stolen file can be
+refreshed, which the file already allowed, but not replayed as a live token.
+
+**Two traps the reference walked into, each now a decision:**
+
+- *The binary holds more than one client id.* The reference extracts the OAuth
+  client with `strings | grep …googleusercontent.com | head -1`; run against the
+  real 130 MB language-server binary that first match is `884354919052-…`, a
+  **different** Google client the sign-in flow rejects — the desktop client the
+  flow needs is `1071006060591-…`. So the client id/secret are known constants
+  (config-overridable), not scraped blind on a keystroke (the scrape also costs
+  ~16 s).
+- *The User-Agent must match a real install or the backend filters the request,*
+  and the refusal reads like a broken token. So it is derived at runtime from
+  the installed IDE's `Info.plist` version and `process.arch`
+  (`antigravity/2.5.5 darwin/x64` here), memoised, with a known-good fallback.
+
+**The callback rides on the agent's own port.** A Google desktop client accepts
+any loopback redirect, so `redirect_uri` points at
+`http://127.0.0.1:<agentPort>/subs/antigravity/callback` — a route mounted in
+the **public** zone beside `/health` and `/pair`, because Google's redirect
+carries no bearer token — rather than standing up the reference's transient
+`python3` listener on 8085. Everything the panel calls is authed like the rest
+of the API. Sign-in is not complete until the callback lands, so the panel opens
+the consent URL in the user's own browser and **polls `/subs`** until
+`connected` flips — the shape the launcher already uses against `/health`.
+
+**Failure is a state, not a blank.** A disconnected subscription answers `409
+not_connected` (the panel draws Connect), a revoked refresh token answers `401`
+(sign in again), and a backend refusal is the 5xx it is — three distinct
+outcomes rather than one empty list. A quota failure does not wipe a model list
+that already rendered.
+
+The tab is a list of collapsibles built so a second subscription is a new
+`built: true` descriptor, not a rewrite; the placeholders (Copilot, Cursor) are
+data, disabled, present only so the tab says what is coming.
+
+Verified live on the agent: `/subs` lists Antigravity plus the placeholders,
+`/subs/antigravity/login` returns a consent URL whose `redirect_uri` is the
+agent's own callback with all three scopes and `prompt=consent`, the callback
+answers a bad code without a token, and models/quota refuse a disconnected
+subscription with 409. The Google calls themselves are covered by unit tests
+with a stubbed `fetch` against recorded shapes ([D139](#d139)) — the panel-side
+sign-in, which opens a real browser, is the one leg left to a human. One local
+find that would have shipped looking correct: `loadSubs` wrote `card.open`, and
+`flow-ui.test.js` counts every `card.open =` in the panel because an unrelated
+one is how the Flow policy card's fold last sprang open — so the write became a
+`setAttribute`, and the guard stands.
+
+---
+
+## D179
+### A subscription's models are picked into the Chat dropdown, and it answers turns
+
+[D178](#d178) left a Subs model *shown, not selectable* — the deferred half was
+the adapter that makes one answer a turn. This is that half, plus the control
+that decides which of a subscription's models are worth putting in front of you.
+
+**Antigravity is a provider now**, built by the registry like any other, so its
+models share the one Chat dropdown behind the same context line and Overview
+with no special case above the provider layer. It is seeded unconditionally in
+`createContext` — listed whether or not it is signed in — and everything about
+its usability is read **live from the subs store** through getters: `connected`,
+and which models are ticked. So connecting on the Subs tab makes its models
+appear in the picker with no restart and no registry rebuild, and signing out
+removes them the same way. When it is signed out or nothing is ticked, its
+`models` getter is empty and it contributes nothing to the dropdown rather than
+an option pointing at a null model — which meant teaching `chatChoices` that a
+provider with no resolved model is not an option.
+
+**A checkbox per model, and signing in shows them all.** The Subs tab draws a
+tick-box beside each available model; the ticked set is the subscription's
+`models`, stored beside its credential (`setSubModels`), and the provider offers
+exactly those. The checkboxes are for *narrowing* a list that is there, not
+building one from nothing — so a connection that has never chosen **defaults to
+every model** (written on the first models read, and on the OAuth callback for a
+fresh sign-in), which is what makes "sign in and the models are in the dropdown"
+literally true. A connection a person deliberately empties **stays** empty, which
+is why absence is told apart from `[]` (`hasSubSelection`). Ticking is debounced
+and refreshes `/providers`, so a change reaches Chat the moment it saves; an
+active model later un-ticked falls back to the first still-ticked one. The
+selection is per-connection: a re-authorisation preserves it, a sign-out takes
+it with the token.
+
+*(This reverses D179's first cut, which defaulted to none and left the dropdown
+empty until a box was ticked — reported as "didn't show antigravity model in
+dropdown". The checkbox stayed; the default flipped.)*
+
+**Text only, and honest about it.** The backend speaks Gemini's
+`generateContent`; the adapter maps the house message shape to it (`assistant`→
+`model`, a `systemInstruction` block, thoughts split from text into `thinking`
+events) and reports usage. `supportsTools` is **false** — the Gemini tool
+dialect is its own piece of work — so the chat route offers it none rather than
+handing it tools it would describe instead of call. It is non-streaming for now:
+one POST, the whole reply, which the SSE layer's own 15s heartbeat ([D146](#d146))
+covers so a long generation does not read as a dropped worker.
+
+**Failure is an event, not a throw.** A turn to a signed-out subscription, an
+un-ticked one, a revoked token, or a backend refusal (a quota exhaustion) each
+yields a stated `error` event carrying the vendor's own message, which the panel
+renders in the wrapping error bubble it already has — so "quota exhausted for
+this model" reads as a sentence rather than running off the edge.
+
+**Display corrections that came with it:** the subscription is kept out of
+the API models list (it has no key and its own tab, even though it is
+`!isLocal`), and a model name is shown **in full** on the Subs tab — the row
+wraps rather than ellipsising, because a truncated id is one you cannot tell from
+its neighbour (`…-flash-high` against `…-flash-low`); and the ~28-row list is
+kept **compact** — tight row padding, so a full subscription does not turn the
+tab into a scroll.
+
+**A shape the stub did not have, found live.** The real `fetchAvailableModels`
+returns `models` (and levels of the sort hierarchy) as JSON **maps keyed by id**,
+not arrays — which the reference's Python parser tolerates silently (iterating a
+dict yields its keys) but a JS `for…of` throws on: "object is not iterable",
+seen as *"Could not read models"* in the panel. Both parsers now coerce every
+level (array → itself, map → its entries, a leaf paired with its key so a model
+that exists only as a key is still found) and never throw; the worst case is an
+empty list, and an empty parse logs the response's outline — keys and their
+types, never the values — so the next unfamiliar shape is a log line rather than
+a blank dropdown.
+
+Verified: the adapter answers a turn end to end against a stubbed backend,
+separating a `thought` part from the answer and reporting usage; a backend 429
+becomes a wrappable error event; `setModel` refuses a model that is not ticked;
+un-ticking the active model falls back; and, through the real app, ticking a
+model via `PUT /subs/antigravity/models` makes it appear on `/providers` with
+that model, and un-ticking removes it. The one leg left to a human is a real
+turn through a live subscription — the token exchange and generation run against
+Google, which a unit test stubs and this environment blocks. Recorded in
+PLAN.md §0.2.

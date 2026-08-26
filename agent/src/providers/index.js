@@ -1,6 +1,7 @@
 import { createAnthropicProvider } from './anthropic.js';
 import { createOpenAICompatProvider } from './openai-compat.js';
 import { createLocalProvider } from './local.js';
+import { createAntigravityProvider } from './antigravity.js';
 import { ProviderError } from './base.js';
 import { resolveApiEntry } from './api-catalog.js';
 import { providerKey, keySource } from './keys.js';
@@ -9,6 +10,10 @@ const FACTORIES = {
   anthropic: createAnthropicProvider,
   'openai-compat': createOpenAICompatProvider,
   local: createLocalProvider,
+  // A subscription signed into on the Subs tab. Built like any other provider
+  // so its models share the Chat dropdown; usable only once connected, which it
+  // reads live from the subs store ([D178](../../SUMMARIZE.md#d178)).
+  antigravity: createAntigravityProvider,
 };
 
 /**

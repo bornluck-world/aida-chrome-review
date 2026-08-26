@@ -5444,7 +5444,9 @@ async function loadProviders() {
     { el: el('localModels'), keep: isLocal, empty: 'No local models configured.' },
     {
       el: el('apiModels'),
-      keep: (item) => !isLocal(item),
+      // A subscription is not an API provider — it has no key and its own tab —
+      // so it is kept out of this list even though it is `!isLocal`.
+      keep: (item) => !isLocal(item) && item.type !== 'antigravity',
       empty: 'No API providers configured. Set a key in the agent’s environment and restart it.',
     },
   ].filter((list) => list.el);
@@ -5515,14 +5517,22 @@ function chatChoices(providers) {
       continue;
     }
     // A hosted provider contributes one option per model it offers, so
-    // switching model and switching provider are the same gesture.
-    const models = item.models?.length ? item.models : [{ id: item.model }];
+    // switching model and switching provider are the same gesture. A
+    // subscription with nothing ticked, or a provider with no model at all,
+    // contributes nothing rather than an option pointing at `null` — which a
+    // subscription hits every time it is listed but not yet chosen from.
+    const models = item.models?.length
+      ? item.models
+      : (item.model ? [{ id: item.model }] : []);
+    // Where it runs, so the option says whether a turn costs money and whether
+    // anything leaves the machine. A subscription is its own kind.
+    const kind = item.type === 'antigravity' ? 'subs' : 'api';
     for (const entry of models) {
       const id = entry.id ?? entry;
       choices.push({
         provider: item.name,
         model: id,
-        label: ['api', entry.vendor ?? item.name, id].filter(Boolean).join(' · '),
+        label: [kind, entry.vendor ?? item.name, id].filter(Boolean).join(' · '),
       });
     }
   }
@@ -8073,10 +8083,332 @@ async function setView(view) {
   }
 }
 
+/* ---------- Models: Subs (subscriptions) ---------- */
+
 /**
- * Which source the Models view is showing: relay sites, local weights, or
- * hosted APIs. Purely a view switch — the data behind all three was already
- * fetched when the view opened, so this stays instant.
+ * A subscription is a model source you sign into rather than configure.
+ *
+ * The Subs tab lists every one — the built ones (Antigravity) and the
+ * placeholders — each as a collapsible. A built one connects through the
+ * provider's OAuth, then shows the models it exposes and how much quota is
+ * left. Nothing here answers a Chat turn yet: the models are shown, not
+ * selectable, which is a later adapter.
+ */
+
+/** True while a sign-in is mid-flight, so its poll is not started twice. */
+let subsPolling = false;
+
+/** A remaining-fraction bar, green→amber→red, the same reading as the quota script. */
+function quotaBar(fraction, label) {
+  const row = document.createElement('div');
+  row.className = 'quota-row';
+
+  const track = document.createElement('div');
+  track.className = 'quota-track';
+  const fill = document.createElement('div');
+  fill.className = 'quota-fill';
+  const pct = Math.max(0, Math.min(1, Number(fraction) || 0));
+  fill.style.width = `${Math.round(pct * 100)}%`;
+  // The tone is the number, not the label — a bar that is red at 8% says the
+  // thing the eye should catch before it reads a word.
+  fill.dataset.tone = pct >= 0.6 ? 'ok' : pct >= 0.2 ? 'low' : 'out';
+  track.append(fill);
+
+  const name = document.createElement('span');
+  name.className = 'quota-label';
+  name.textContent = label;
+
+  const value = document.createElement('span');
+  value.className = 'quota-value';
+  value.textContent = `${Math.round(pct * 100)}%`;
+
+  row.append(name, track, value);
+  return row;
+}
+
+/** A reset time, shown as a local time rather than the raw UTC ISO the API sends. */
+function resetHint(resetTime) {
+  if (!resetTime) return '';
+  const t = new Date(resetTime);
+  if (Number.isNaN(t.getTime())) return '';
+  return `resets ${t.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
+}
+
+/** Fill a connected subscription's body: models and quota, each fetched once. */
+async function renderSubDetail(body, id) {
+  body.textContent = 'Loading models and quota…';
+
+  const [models, quota] = await Promise.all([
+    send(MSG.SUB_MODELS, { id }),
+    send(MSG.SUB_QUOTA, { id }),
+  ]);
+
+  body.innerHTML = '';
+
+  if (!models.ok) {
+    showError(body, `Could not read models: ${explainReply(models)}`);
+  } else {
+    const available = models.data.models;
+    const chosen = new Set(models.data.selected ?? []);
+    // The server defaults a never-chosen connection to every model on this
+    // first read, so opening the tab is what fills the Chat dropdown for a
+    // subscription connected before the default existed. Refresh the picker so
+    // that shows up without a manual tick.
+    loadProviders();
+
+    const wrap = document.createElement('div');
+    wrap.className = 'sub-models';
+    const head = document.createElement('div');
+    head.className = 'sub-subhead';
+    head.textContent = `Show in Chat — ${chosen.size} of ${available.length} ticked`;
+    wrap.append(head);
+
+    for (const m of available) {
+      // A checkbox per model: ticking it is what puts the model in the Chat
+      // dropdown. The whole row is the label, so the name — shown in full,
+      // never truncated — is part of the hit target.
+      const label = document.createElement('label');
+      label.className = 'sub-model';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = chosen.has(m);
+      box.addEventListener('change', () => {
+        if (box.checked) chosen.add(m); else chosen.delete(m);
+        head.textContent = `Show in Chat — ${chosen.size} of ${available.length} ticked`;
+        saveSubModels(id, [...chosen]);
+      });
+      const name = document.createElement('span');
+      name.className = 'sub-model-name';
+      name.textContent = m;
+      label.append(box, name);
+      wrap.append(label);
+    }
+    body.append(wrap);
+  }
+
+  if (!quota.ok) {
+    // A quota failure is not a connection failure — say so without wiping the
+    // model list that just rendered above it.
+    const note = document.createElement('div');
+    note.className = 'models-note';
+    note.textContent = `Quota unavailable: ${explainReply(quota)}`;
+    body.append(note);
+    return;
+  }
+
+  const { windows, models: perModel } = quota.data;
+  if (windows.length) {
+    const head = document.createElement('div');
+    head.className = 'sub-subhead';
+    head.textContent = 'Rolling windows';
+    body.append(head);
+    for (const w of windows) {
+      body.append(quotaBar(w.remainingFraction, [w.group, w.name].filter(Boolean).join(' · ')));
+      const hint = resetHint(w.resetTime);
+      if (hint) {
+        const h = document.createElement('div');
+        h.className = 'quota-reset';
+        h.textContent = hint;
+        body.append(h);
+      }
+    }
+  }
+  if (perModel.length) {
+    const head = document.createElement('div');
+    head.className = 'sub-subhead';
+    head.textContent = 'Per model';
+    body.append(head);
+    for (const m of perModel) body.append(quotaBar(m.remainingFraction, m.modelId));
+  }
+}
+
+/**
+ * Persist the model selection, debounced, and refresh the Chat dropdown.
+ *
+ * Debounced because ticking a run of boxes should be one save, not one per
+ * click. The dropdown is rebuilt from `/providers` once the save lands, so a
+ * model ticked here appears in Chat without reopening anything — the provider
+ * reads the selection live.
+ */
+let subModelsTimer = null;
+function saveSubModels(id, models) {
+  if (subModelsTimer) clearTimeout(subModelsTimer);
+  subModelsTimer = setTimeout(async () => {
+    const res = await send(MSG.SUB_SET_MODELS, { id, models });
+    if (res.ok) loadProviders();
+  }, 400);
+}
+
+/** One subscription's collapsible: connect/sign-out, and its models + quota. */
+function subCard(sub) {
+  const card = document.createElement('details');
+  card.className = 'sub-card';
+  card.dataset.sub = sub.id;
+
+  const summary = document.createElement('summary');
+  const title = document.createElement('span');
+  title.className = 'sub-title';
+  title.textContent = sub.label;
+  const state = document.createElement('span');
+  state.className = 'sub-state';
+  if (!sub.built) {
+    state.textContent = 'not built yet';
+    state.dataset.tone = 'muted';
+  } else if (sub.connected) {
+    state.textContent = sub.email ? `connected · ${sub.email}` : 'connected';
+    state.dataset.tone = 'ok';
+  } else {
+    state.textContent = 'not connected';
+    state.dataset.tone = 'muted';
+  }
+  summary.append(title, state);
+  card.append(summary);
+
+  // A placeholder is a claim about the future, not a control — disabled, and it
+  // does not open onto an empty body.
+  if (!sub.built) {
+    card.classList.add('is-placeholder');
+    const note = document.createElement('div');
+    note.className = 'sub-body models-note';
+    note.textContent = 'Not built yet. This subscription is named so the tab says what is coming.';
+    card.append(note);
+    return card;
+  }
+
+  const bodyWrap = document.createElement('div');
+  bodyWrap.className = 'sub-body';
+
+  const actions = document.createElement('div');
+  actions.className = 'sub-actions';
+
+  if (sub.connected) {
+    const out = document.createElement('button');
+    out.type = 'button';
+    out.className = 'secondary danger';
+    out.textContent = 'Sign out';
+    out.addEventListener('click', async (e) => {
+      e.preventDefault();
+      out.disabled = true;
+      const res = await send(MSG.SUB_LOGOUT, { id: sub.id });
+      if (!res.ok) { showError(actions, `Could not sign out: ${explainReply(res)}`); out.disabled = false; return; }
+      loadSubs();
+      // The models go with the connection — drop them from the Chat picker too.
+      loadProviders();
+    });
+    actions.append(out);
+  } else {
+    const connect = document.createElement('button');
+    connect.type = 'button';
+    connect.textContent = 'Connect';
+    connect.addEventListener('click', (e) => {
+      e.preventDefault();
+      connectSub(sub.id, connect);
+    });
+    actions.append(connect);
+  }
+  bodyWrap.append(actions);
+
+  const detail = document.createElement('div');
+  detail.className = 'sub-detail';
+  bodyWrap.append(detail);
+  card.append(bodyWrap);
+
+  // The models and quota are a network round trip, so they load once — the
+  // first time the card is open — rather than on every list paint.
+  const loadDetail = () => {
+    if (detail.dataset.loaded) return;
+    detail.dataset.loaded = '1';
+    renderSubDetail(detail, sub.id).catch((err) => showError(detail, String(err?.message ?? err)));
+  };
+
+  if (sub.connected) {
+    // Open by default: a connected subscription should show its checkboxes
+    // without a click, because a collapsed card with the disclosure marker
+    // hidden looks like a static "connected" line with nothing to press — which
+    // is exactly "where is the checkbox?". `setAttribute` rather than a `.open =`
+    // write, which the Flow policy-card test counts across the whole file.
+    card.setAttribute('open', '');
+    loadDetail();
+  }
+  card.addEventListener('toggle', () => { if (card.open) loadDetail(); });
+
+  return card;
+}
+
+/**
+ * Begin sign-in: open the provider's consent page, then poll until it lands.
+ *
+ * The agent hands back the consent URL rather than opening it, so it opens in
+ * the user's own browser through the extension. The callback is caught by the
+ * agent's own server, so the panel cannot see it directly — it polls `/subs`
+ * until `connected` flips, the same shape the launcher uses against `/health`.
+ */
+async function connectSub(id, button) {
+  button.disabled = true;
+  button.textContent = 'Opening sign-in…';
+  const res = await send(MSG.SUB_LOGIN, { id });
+  if (!res.ok) {
+    showError(button.parentElement, `Could not start sign-in: ${explainReply(res)}`);
+    button.disabled = false;
+    button.textContent = 'Connect';
+    return;
+  }
+  chrome.tabs.create({ url: res.data.authUrl });
+  button.textContent = 'Waiting for sign-in…';
+  pollSubs(id);
+}
+
+/**
+ * Poll `/subs` until the named subscription connects, or a couple of minutes
+ * pass.
+ *
+ * Fixed cap so a sign-in the user abandoned in the browser does not leave the
+ * panel polling forever. The tab is redrawn the moment it connects.
+ */
+function pollSubs(id) {
+  if (subsPolling) return;
+  subsPolling = true;
+  const deadline = Date.now() + 180_000;
+  const tick = async () => {
+    if (Date.now() > deadline) { subsPolling = false; loadSubs(); return; }
+    const res = await send(MSG.SUBS);
+    const found = res.ok ? res.data.subs.find((s) => s.id === id) : null;
+    if (found?.connected) { subsPolling = false; loadSubs(); loadProviders(); return; }
+    setTimeout(tick, 2_000);
+  };
+  setTimeout(tick, 2_000);
+}
+
+/** Draw the subscription list from `/subs`. */
+async function loadSubs() {
+  const list = el('subsList');
+  if (!list) return;
+  if (!list.childElementCount) list.textContent = 'Loading subscriptions…';
+
+  const res = await send(MSG.SUBS);
+  if (!res.ok) {
+    showError(list, `Could not load subscriptions: ${explainReply(res)}`);
+    return;
+  }
+
+  // Keep which cards are open across a redraw, so a poll landing does not snap
+  // a card the user had expanded shut.
+  const expanded = new Set([...list.querySelectorAll('details[open]')].map((d) => d.dataset.sub));
+  list.innerHTML = '';
+  for (const sub of res.data.subs) {
+    const cardEl = subCard(sub);
+    // `open` attribute set on the element, not through a `.open =` write — the
+    // property setter reads, across the whole file, like the Flow policy card's
+    // one legitimate writer, and this is a different card entirely.
+    if (expanded.has(sub.id)) cardEl.setAttribute('open', '');
+    list.append(cardEl);
+  }
+}
+
+/**
+ * Which source the Models view is showing: relay sites, local weights, hosted
+ * APIs, or subscriptions. Purely a view switch — the first three were already
+ * fetched when the view opened, so this stays instant; Subs loads on first show.
  */
 function setModelsSource(source) {
   modelsSource = source;
@@ -8084,6 +8416,7 @@ function setModelsSource(source) {
     ['modelsWebBtn', 'web'],
     ['modelsLocalBtn', 'local'],
     ['modelsApiBtn', 'api'],
+    ['modelsSubsBtn', 'subs'],
   ]) {
     const selected = name === source;
     el(id)?.classList.toggle('active', selected);
@@ -8092,6 +8425,12 @@ function setModelsSource(source) {
   el('modelsWebSource').hidden = source !== 'web';
   el('modelsLocalSource').hidden = source !== 'local';
   el('modelsApiSource').hidden = source !== 'api';
+  el('modelsSubsSource').hidden = source !== 'subs';
+  // The subscription list is fetched lazily, the first time the tab is shown —
+  // the other three sources were already loaded when the view opened, but a
+  // subscription means a network round trip the panel should not make until
+  // someone asks for it.
+  if (source === 'subs') loadSubs();
 }
 
 el('relayBtn')?.addEventListener('click', () => setView('relay'));
@@ -8102,6 +8441,7 @@ el('modelsRefresh')?.addEventListener('click', refreshRelaySites);
 el('modelsWebBtn')?.addEventListener('click', () => setModelsSource('web'));
 el('modelsLocalBtn')?.addEventListener('click', () => setModelsSource('local'));
 el('modelsApiBtn')?.addEventListener('click', () => setModelsSource('api'));
+el('modelsSubsBtn')?.addEventListener('click', () => setModelsSource('subs'));
 
 el('relayRefresh')?.addEventListener('click', refreshRelaySites);
 

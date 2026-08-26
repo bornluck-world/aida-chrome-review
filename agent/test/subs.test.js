@@ -1,0 +1,555 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { startTestAgent } from './helpers.js';
+import { saveSub, readSub, subStatus, deleteSub, isSubId, subSelection, setSubModels } from '../src/subs/store.js';
+import { normaliseModels, normaliseQuota } from '../src/subs/antigravity/api.js';
+import { authUrl, accessToken, exchangeCode, forgetAccess } from '../src/subs/antigravity/auth.js';
+import { ideVersion, userAgent, resetUserAgentCache } from '../src/subs/antigravity/constants.js';
+import { createAntigravityProvider } from '../src/providers/antigravity.js';
+
+/**
+ * The Subs source: a subscription you sign into rather than configure.
+ *
+ * The auth half and the API half are tested apart, because they are apart in
+ * the code — the API is pure over an access token and the auth layer is the
+ * only thing that touches the credential store. Both normalisers are asserted
+ * against the **recorded shapes** the reference documents, not a restatement of
+ * the transform ([D139](../../SUMMARIZE.md#d139)).
+ */
+
+function withHome(fn) {
+  const home = mkdtempSync(join(tmpdir(), 'aida-subs-'));
+  try {
+    return fn(home);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+/* ---------- the credential store ---------- */
+
+test('an id that becomes a file name is constrained to a safe shape', () => {
+  for (const good of ['antigravity', 'copilot', 'x', 'a-b-c']) assert.equal(isSubId(good), true);
+  for (const bad of ['..', 'a/b', 'A', '', '-lead', null, 'x'.repeat(60)]) {
+    assert.equal(isSubId(bad), false, `${bad} must not be a subscription id`);
+  }
+});
+
+test('a refresh token round-trips at 0600 and is never handed back by status', () => {
+  withHome((home) => {
+    assert.deepEqual(subStatus('antigravity', { home }), { connected: false, email: null });
+
+    saveSub('antigravity', { refreshToken: 'r-secret', email: 'me@example.com' }, { home });
+
+    // Present as a connection, by whom — never the token.
+    const status = subStatus('antigravity', { home });
+    assert.equal(status.connected, true);
+    assert.equal(status.email, 'me@example.com');
+    assert.equal('refreshToken' in status, false, 'the token is not in the status');
+
+    // On disk, 0600 like the bearer token and the provider keys.
+    const file = join(home, 'subs', 'antigravity.json');
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.equal(readSub('antigravity', { home }).refreshToken, 'r-secret');
+
+    assert.equal(deleteSub('antigravity', { home }), true);
+    assert.equal(subStatus('antigravity', { home }).connected, false);
+    assert.equal(deleteSub('antigravity', { home }), false, 'a second delete has nothing to remove');
+  });
+});
+
+/* ---------- the API normalisers ---------- */
+
+test('models are read from both shapes and de-duplicated in discovery order', () => {
+  // The backend answers with a grouped structure for the agent picker and a
+  // flat list, and a model can appear in both.
+  const recorded = {
+    agentModelSorts: [
+      { groups: [{ modelIds: ['gemini-3.7-flash-high', 'claude-sonnet-4-6'] }] },
+    ],
+    models: [
+      { name: 'models/claude-sonnet-4-6' }, // dup, prefixed
+      { name: 'models/gpt-oss-120b-medium' },
+      'gemini-3-flash',
+    ],
+  };
+  assert.deepEqual(normaliseModels(recorded), [
+    'gemini-3.7-flash-high',
+    'claude-sonnet-4-6',
+    'gpt-oss-120b-medium',
+    'gemini-3-flash',
+  ]);
+  assert.deepEqual(normaliseModels({}), [], 'an empty answer is an empty list, not a throw');
+});
+
+test('a map-shaped response is read the way the Python reference reads it, not a crash', () => {
+  // The real backend returns `models` as a JSON map keyed by model name, not an
+  // array. A `for…of` over that throws "object is not iterable" — the error
+  // seen live — while the reference's Python parser iterates the dict's keys and
+  // is fine. So every level is coerced, and the map's keys are the ids.
+  const asMap = {
+    models: {
+      'models/gemini-3.7-flash-high': { name: 'models/gemini-3.7-flash-high' },
+      'models/claude-sonnet-4-6': {},          // no name field — the key is the id
+      'gpt-oss-120b-medium': { id: 'gpt-oss-120b-medium' },
+    },
+    // And the grouped hierarchy as maps too.
+    agentModelSorts: { flash: { groups: { g1: { modelIds: { a: 'gemini-3-flash' } } } } },
+  };
+  assert.deepEqual(normaliseModels(asMap), [
+    'gemini-3-flash',              // grouped hierarchy first
+    'gemini-3.7-flash-high',
+    'claude-sonnet-4-6',
+    'gpt-oss-120b-medium',
+  ]);
+
+  // Nothing about a hostile shape throws — the worst case is an empty list.
+  for (const junk of [null, undefined, 42, 'x', { models: 7 }, { models: { x: null } }, { agentModelSorts: 'nope' }]) {
+    assert.doesNotThrow(() => normaliseModels(junk));
+  }
+});
+
+test('the two quota responses fold into one shape the panel draws', () => {
+  const summary = {
+    groups: [{
+      displayName: 'Consumer',
+      buckets: [
+        { displayName: '5-hour', remainingFraction: 0.71, resetTime: '2026-08-22T14:20:00Z' },
+        { displayName: 'Weekly', remainingFraction: 0.4, resetTime: '2026-08-28T00:00:00Z' },
+      ],
+    }],
+  };
+  const perModel = {
+    buckets: [
+      { modelId: 'gemini-3.7-flash-high', remainingFraction: 0.81, resetTime: '2026-08-22T14:20:00Z' },
+      // Out of range and missing values, to prove clamping and the full default.
+      { modelId: 'claude-sonnet-4-6', remainingFraction: 1.5 },
+      { modelId: 'oddball' },
+    ],
+  };
+
+  const out = normaliseQuota({ summary, perModel });
+  assert.equal(out.windows.length, 2);
+  assert.deepEqual(out.windows[0], {
+    group: 'Consumer', name: '5-hour', remainingFraction: 0.71, resetTime: '2026-08-22T14:20:00Z',
+  });
+  assert.equal(out.models[0].remainingFraction, 0.81);
+  assert.equal(out.models[1].remainingFraction, 1, 'over 1 clamps to full');
+  assert.equal(out.models[2].remainingFraction, 1, 'a missing fraction is "not measured", i.e. full');
+  assert.equal(out.models[2].modelId, 'oddball');
+
+  // And the same map tolerance the model parser has: buckets keyed by id.
+  const asMap = normaliseQuota({
+    summary: { groups: { c: { buckets: { '5h': { displayName: '5-hour', remainingFraction: 0.5 } } } } },
+    perModel: { buckets: { 'gemini-3-flash': { remainingFraction: 0.9 } } },
+  });
+  assert.equal(asMap.windows[0].name, '5-hour');
+  assert.equal(asMap.models[0].modelId, 'gemini-3-flash', 'a bucket keyed by id keeps the id');
+  assert.equal(asMap.models[0].remainingFraction, 0.9);
+});
+
+/* ---------- the User-Agent, derived from the install ---------- */
+
+test('the User-Agent is built from the installed IDE, and falls back cleanly', () => {
+  resetUserAgentCache();
+  const plist = join(mkdtempSync(join(tmpdir(), 'aida-plist-')), 'Info.plist');
+  writeFileSync(plist, '<plist><dict><key>CFBundleShortVersionString</key><string>9.9.9</string></dict></plist>');
+  assert.equal(ideVersion(plist), '9.9.9');
+  assert.equal(userAgent({ plistPath: plist, arch: 'arm64' }), 'antigravity/9.9.9 darwin/arm64');
+
+  resetUserAgentCache();
+  // No IDE → a known-good default rather than a broken header.
+  assert.equal(ideVersion('/nope/Info.plist'), null);
+  assert.match(userAgent({ plistPath: '/nope/Info.plist', arch: 'x64' }), /^antigravity\/\d/);
+  resetUserAgentCache();
+});
+
+/* ---------- the OAuth layer ---------- */
+
+test('the consent URL carries the scopes and forces a refresh token', () => {
+  const url = new URL(authUrl({ redirectUri: 'http://127.0.0.1:8787/subs/antigravity/callback' }));
+  assert.equal(url.origin + url.pathname, 'https://accounts.google.com/o/oauth2/v2/auth');
+  assert.equal(url.searchParams.get('response_type'), 'code');
+  assert.equal(url.searchParams.get('access_type'), 'offline');
+  assert.equal(url.searchParams.get('prompt'), 'consent', 'so Google returns a refresh token');
+  assert.match(url.searchParams.get('scope'), /cloud-platform/);
+  assert.equal(url.searchParams.get('redirect_uri'), 'http://127.0.0.1:8787/subs/antigravity/callback');
+});
+
+test('an access token is refreshed only when the cached one is near expiry', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    saveSub('antigravity', { refreshToken: 'r-1' }, { home });
+    let refreshes = 0;
+    const fetchImpl = async (u) => {
+      if (String(u).includes('oauth2.googleapis.com/token')) {
+        refreshes += 1;
+        return new Response(JSON.stringify({ access_token: `t-${refreshes}`, expires_in: 3600 }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch ${u}`);
+    };
+
+    const first = await accessToken({ home, deps: { fetchImpl } });
+    assert.equal(first, 't-1');
+    // A second call inside the window reuses the cache — no second refresh.
+    const second = await accessToken({ home, deps: { fetchImpl } });
+    assert.equal(second, 't-1');
+    assert.equal(refreshes, 1, 'the token is cached, not re-fetched every call');
+    forgetAccess();
+  });
+});
+
+test('no stored credential is a distinct, catchable state', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    await assert.rejects(
+      () => accessToken({ home, deps: { fetchImpl: async () => new Response('{}') } }),
+      (err) => err.code === 'not_connected',
+    );
+  });
+});
+
+test('exchanging a code stores the refresh token and looks up the email', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    const fetchImpl = async (u) => {
+      if (String(u).includes('oauth2.googleapis.com/token')) {
+        return new Response(JSON.stringify({ access_token: 't-x', refresh_token: 'r-new', expires_in: 3600 }), { status: 200 });
+      }
+      if (String(u).includes('userinfo')) {
+        return new Response(JSON.stringify({ email: 'who@example.com' }), { status: 200 });
+      }
+      throw new Error(`unexpected ${u}`);
+    };
+    const out = await exchangeCode({
+      code: 'abc', redirectUri: 'http://127.0.0.1:8787/subs/antigravity/callback', home, deps: { fetchImpl },
+    });
+    assert.equal(out.email, 'who@example.com');
+    assert.equal(readSub('antigravity', { home }).refreshToken, 'r-new');
+    assert.equal(subStatus('antigravity', { home }).email, 'who@example.com');
+    forgetAccess();
+  });
+});
+
+/* ---------- the routes ---------- */
+
+test('the callback is public and the panel routes need a token', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  // The callback carries no bearer token — it is Google's redirect — so it must
+  // answer without one. A bad code is a stated failure, not a 401.
+  const cb = await agent.fetch('/subs/antigravity/callback');
+  assert.equal(cb.status, 400);
+  assert.match(await cb.text(), /Sign-in failed/);
+
+  // Everything the panel calls does need the token.
+  const noAuth = await agent.fetch('/subs');
+  assert.equal(noAuth.status, 401);
+
+  const list = await (await agent.fetch('/subs', { headers: { authorization: `Bearer ${agent.token}` } })).json();
+  const ids = list.subs.map((s) => s.id);
+  assert.ok(ids.includes('antigravity'), 'the built subscription is listed');
+  assert.ok(list.subs.find((s) => s.id === 'copilot')?.built === false, 'and the placeholders, disabled');
+  assert.match(list.redirectUri, /\/subs\/antigravity\/callback$/);
+});
+
+test('login hands back a consent URL; an unknown subscription is a 404', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const auth = { authorization: `Bearer ${agent.token}` };
+
+  const res = await (await agent.fetch('/subs/antigravity/login', { method: 'POST', headers: auth })).json();
+  assert.match(res.authUrl, /accounts\.google\.com/);
+
+  const bad = await agent.fetch('/subs/nope/login', { method: 'POST', headers: auth });
+  assert.equal(bad.status, 404);
+});
+
+test('models and quota refuse a disconnected subscription with 409, not a blank list', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const auth = { authorization: `Bearer ${agent.token}` };
+
+  const models = await agent.fetch('/subs/antigravity/models', { headers: auth });
+  assert.equal(models.status, 409);
+  assert.equal((await models.json()).error, 'not_connected');
+
+  const quota = await agent.fetch('/subs/antigravity/quota', { headers: auth });
+  assert.equal(quota.status, 409);
+});
+
+test('a connected subscription lists its models and quota end to end', async (t) => {
+  forgetAccess();
+  const agent = await startTestAgent();
+  t.after(() => { agent.close(); forgetAccess(); globalThis.fetch = realFetch; });
+  const auth = { authorization: `Bearer ${agent.token}` };
+
+  // Sign it in by writing the credential the callback would have written, then
+  // route the outbound calls through a stub keyed by URL.
+  saveSub('antigravity', { refreshToken: 'r-live', email: 'live@example.com' }, { home: agent.ctx.config.home });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (u, init) => {
+    const url = String(u);
+    if (url.includes('oauth2.googleapis.com/token')) {
+      return new Response(JSON.stringify({ access_token: 't-live', expires_in: 3600 }), { status: 200 });
+    }
+    if (url.includes('fetchAvailableModels')) {
+      return new Response(JSON.stringify({ models: [{ name: 'models/gemini-3.7-flash-high' }] }), { status: 200 });
+    }
+    if (url.includes('retrieveUserQuotaSummary')) {
+      return new Response(JSON.stringify({ groups: [{ displayName: 'Consumer', buckets: [{ displayName: '5-hour', remainingFraction: 0.7, resetTime: '2026-08-22T14:20:00Z' }] }] }), { status: 200 });
+    }
+    if (url.includes('retrieveUserQuota')) {
+      return new Response(JSON.stringify({ buckets: [{ modelId: 'gemini-3.7-flash-high', remainingFraction: 0.81 }] }), { status: 200 });
+    }
+    return realFetch(u, init);
+  };
+
+  const models = await (await agent.fetch('/subs/antigravity/models', { headers: auth })).json();
+  assert.deepEqual(models.models, ['gemini-3.7-flash-high']);
+  // A never-chosen connection defaults to showing every model, so signing in
+  // fills the dropdown rather than leaving it empty until a box is ticked.
+  assert.deepEqual(models.selected, ['gemini-3.7-flash-high']);
+
+  const quota = await (await agent.fetch('/subs/antigravity/quota', { headers: auth })).json();
+  assert.equal(quota.windows[0].name, '5-hour');
+  assert.equal(quota.models[0].remainingFraction, 0.81);
+});
+
+/* ---------- the model selection ---------- */
+
+test('a selection is preserved across a re-authorisation, and cleared on sign-out', () => {
+  withHome((home) => {
+    saveSub('antigravity', { refreshToken: 'r-1', email: 'a@b.c' }, { home });
+    assert.deepEqual(subSelection('antigravity', { home }), [], 'nothing ticked by default');
+
+    setSubModels('antigravity', ['gemini-3-flash', 'gemini-3-flash', 'claude-sonnet-4-6'], { home });
+    assert.deepEqual(subSelection('antigravity', { home }), ['gemini-3-flash', 'claude-sonnet-4-6'], 'deduped');
+
+    // A refreshed token must not empty the person's choice.
+    saveSub('antigravity', { refreshToken: 'r-2', email: 'a@b.c' }, { home });
+    assert.deepEqual(subSelection('antigravity', { home }), ['gemini-3-flash', 'claude-sonnet-4-6']);
+    assert.equal(readSub('antigravity', { home }).refreshToken, 'r-2', 'but the token did rotate');
+
+    // Selecting into a disconnected subscription is a no-op, not a new file.
+    deleteSub('antigravity', { home });
+    assert.deepEqual(setSubModels('antigravity', ['x'], { home }), []);
+    assert.equal(readSub('antigravity', { home }), null);
+  });
+});
+
+/* ---------- the provider adapter ---------- */
+
+function stubFetch(map) {
+  return async (u) => {
+    const url = String(u);
+    for (const [needle, fn] of map) if (url.includes(needle)) return fn();
+    throw new Error(`unexpected fetch ${url}`);
+  };
+}
+
+async function drain(iter) {
+  const events = [];
+  for await (const e of iter) events.push(e);
+  return events;
+}
+
+test('a disconnected or unselected subscription answers with a stated error, not a throw', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    const p = createAntigravityProvider({ config: { home } });
+    assert.equal(p.type, 'antigravity');
+    assert.equal(p.model, null, 'no model while signed out');
+    assert.deepEqual(p.models, [], 'and nothing for the dropdown');
+
+    let events = await drain(p.stream({ messages: [{ role: 'user', content: 'hi' }] }));
+    assert.equal(events[0].type, 'error');
+    assert.equal(events[0].code, 'not_connected');
+
+    // Connected but nothing ticked is its own distinct, readable state.
+    saveSub('antigravity', { refreshToken: 'r' }, { home });
+    events = await drain(p.stream({ messages: [{ role: 'user', content: 'hi' }] }));
+    assert.equal(events[0].code, 'no_model_selected');
+  });
+});
+
+test('a connected, selected model answers a turn and separates thinking from text', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    saveSub('antigravity', { refreshToken: 'r' }, { home });
+    setSubModels('antigravity', ['gemini-3.7-flash-high'], { home });
+
+    const p = createAntigravityProvider({ config: { home } });
+    assert.equal(p.model, 'gemini-3.7-flash-high', 'the ticked model is the one a turn goes to');
+    assert.deepEqual(p.models.map((m) => m.id), ['gemini-3.7-flash-high']);
+
+    let sent = null;
+    const real = globalThis.fetch;
+    globalThis.fetch = stubFetch([
+      ['oauth2.googleapis.com/token', () => new Response(JSON.stringify({ access_token: 't', expires_in: 3600 }), { status: 200 })],
+      [':generateContent', () => new Response(JSON.stringify({
+        response: {
+          candidates: [{
+            finishReason: 'STOP',
+            content: { parts: [{ thought: true, text: 'let me think' }, { text: 'the answer' }] },
+          }],
+          usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 5 },
+        },
+      }), { status: 200 })],
+    ]);
+    // Capture the request body by wrapping once more.
+    const captured = globalThis.fetch;
+    globalThis.fetch = async (u, init) => { if (String(u).includes('generateContent')) sent = JSON.parse(init.body); return captured(u, init); };
+
+    try {
+      const events = await drain(p.stream({ messages: [{ role: 'user', content: 'hello' }], system: 'be brief' }));
+      const kinds = events.map((e) => e.type);
+      assert.deepEqual(kinds, ['thinking', 'text', 'done']);
+      assert.equal(events[0].text, 'let me think');
+      assert.equal(events[1].text, 'the answer');
+      assert.equal(events[2].stopReason, 'end_turn');
+      assert.equal(events[2].usage.prompt_tokens, 12);
+
+      // The request the adapter actually built: Gemini roles and a system block.
+      assert.equal(sent.model, 'gemini-3.7-flash-high');
+      assert.equal(sent.request.contents[0].role, 'user');
+      assert.equal(sent.request.systemInstruction.parts[0].text, 'be brief');
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+});
+
+test('a backend refusal is a wrappable error event with the vendor message', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    saveSub('antigravity', { refreshToken: 'r' }, { home });
+    setSubModels('antigravity', ['gemini-3-flash'], { home });
+    const p = createAntigravityProvider({ config: { home } });
+
+    const real = globalThis.fetch;
+    globalThis.fetch = stubFetch([
+      ['oauth2.googleapis.com/token', () => new Response(JSON.stringify({ access_token: 't', expires_in: 3600 }), { status: 200 })],
+      [':generateContent', () => new Response(JSON.stringify({ error: { message: 'quota exhausted for this model' } }), { status: 429 })],
+    ]);
+    try {
+      const events = await drain(p.stream({ messages: [{ role: 'user', content: 'hi' }] }));
+      assert.equal(events[0].type, 'error');
+      assert.match(events[0].message, /quota exhausted/);
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+});
+
+test('setModel only accepts a ticked model, and describe reports what a turn sends', () => {
+  withHome((home) => {
+    saveSub('antigravity', { refreshToken: 'r' }, { home });
+    setSubModels('antigravity', ['a', 'b'], { home });
+    const p = createAntigravityProvider({ config: { home } });
+
+    assert.throws(() => p.setModel('c'), (e) => e.code === 'model_not_offered');
+    assert.deepEqual(p.setModel('b'), { name: 'antigravity', model: 'b', changed: true });
+    assert.equal(p.model, 'b');
+
+    // Un-tick the active one: the turn falls back to the first still-ticked.
+    setSubModels('antigravity', ['a'], { home });
+    assert.equal(p.model, 'a');
+
+    const d = p.describe();
+    assert.equal(d.model, 'a');
+    assert.equal(d.stream, false);
+    assert.ok(Number.isFinite(d.maxOutputTokens));
+  });
+});
+
+/* ---------- the provider in the registry and the picker ---------- */
+
+test('the subscription is a provider, and its ticked models reach /providers', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const auth = { authorization: `Bearer ${agent.token}` };
+  const home = agent.ctx.config.home;
+
+  const before = await (await agent.fetch('/providers', { headers: auth })).json();
+  const anti = before.providers.find((p) => p.name === 'antigravity');
+  assert.ok(anti, 'listed as a provider even while signed out');
+  assert.equal(anti.type, 'antigravity');
+  assert.equal(anti.models, undefined, 'but offers nothing to the dropdown while signed out');
+
+  // Sign it in, then read its models — the first read defaults the selection to
+  // all available, which is what makes them appear in the dropdown on sign-in.
+  saveSub('antigravity', { refreshToken: 'r', email: 'me@x.y' }, { home });
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; forgetAccess(); });
+  globalThis.fetch = async (u, init) => {
+    const url = String(u);
+    if (url.includes('oauth2.googleapis.com/token')) return new Response(JSON.stringify({ access_token: 't', expires_in: 3600 }), { status: 200 });
+    if (url.includes('fetchAvailableModels')) return new Response(JSON.stringify({ models: [{ name: 'models/gemini-3.7-flash-high' }, { name: 'models/gemini-3-flash' }] }), { status: 200 });
+    return realFetch(u, init);
+  };
+  forgetAccess();
+  const read = await (await agent.fetch('/subs/antigravity/models', { headers: auth })).json();
+  assert.deepEqual(read.selected, ['gemini-3.7-flash-high', 'gemini-3-flash'], 'defaulted to all on first read');
+
+  const after = await (await agent.fetch('/providers', { headers: auth })).json();
+  const anti2 = after.providers.find((p) => p.name === 'antigravity');
+  assert.deepEqual(anti2.models.map((m) => m.id), ['gemini-3.7-flash-high', 'gemini-3-flash'], 'now it offers them');
+  assert.equal(anti2.model, 'gemini-3.7-flash-high', 'the first is active by default');
+
+  // Narrowing through the route: untick one.
+  await agent.fetch('/subs/antigravity/models', {
+    method: 'PUT', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ models: ['gemini-3-flash'] }),
+  });
+  const narrowed = await (await agent.fetch('/providers', { headers: auth })).json();
+  assert.deepEqual(narrowed.providers.find((p) => p.name === 'antigravity').models.map((m) => m.id), ['gemini-3-flash']);
+
+  // A deliberate empty stays empty — it is not re-defaulted on the next read.
+  await agent.fetch('/subs/antigravity/models', {
+    method: 'PUT', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ models: [] }),
+  });
+  const reread = await (await agent.fetch('/subs/antigravity/models', { headers: auth })).json();
+  assert.deepEqual(reread.selected, [], 'an emptied selection is respected, not re-filled');
+  const cleared = await (await agent.fetch('/providers', { headers: auth })).json();
+  assert.equal(cleared.providers.find((p) => p.name === 'antigravity').models, undefined);
+});
+
+test('setting models refuses a disconnected subscription and a bad shape', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+
+  const disc = await agent.fetch('/subs/antigravity/models', { method: 'PUT', headers: auth, body: JSON.stringify({ models: ['x'] }) });
+  assert.equal(disc.status, 409);
+
+  saveSub('antigravity', { refreshToken: 'r' }, { home: agent.ctx.config.home });
+  const bad = await agent.fetch('/subs/antigravity/models', { method: 'PUT', headers: auth, body: JSON.stringify({ models: [1, 2] }) });
+  assert.equal(bad.status, 400);
+});
+
+test('the picker skips a provider with no model and labels a subscription "subs"', () => {
+  // `chatChoices` is panel-side and the panel cannot be imported, so it is
+  // lifted and run — a subscription listed but unselected must not become an
+  // option pointing at a null model ([D139](../../SUMMARIZE.md#d139)).
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  const from = panelJs.indexOf('function chatChoices(');
+  const src = panelJs.slice(from, panelJs.indexOf('\n}\n', from) + 2);
+  const chatChoices = new Function(`${src}\nreturn chatChoices;`)();
+
+  const choices = chatChoices([
+    { name: 'antigravity', type: 'antigravity', ok: true, model: null }, // signed out — no models
+    { name: 'antigravity', type: 'antigravity', ok: true, model: 'g1', models: [{ id: 'g1', vendor: 'antigravity' }] },
+    { name: 'local1', type: 'local', ok: true, model: 'lfm' },
+  ]);
+  // The signed-out one contributes nothing; the connected one is one option.
+  const subs = choices.filter((c) => c.label.startsWith('subs · '));
+  assert.equal(subs.length, 1);
+  assert.equal(subs[0].model, 'g1');
+  assert.match(subs[0].label, /subs · antigravity · g1/);
+  assert.ok(!choices.some((c) => c.model == null), 'no option points at a null model');
+});

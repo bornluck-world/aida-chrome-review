@@ -2606,3 +2606,114 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   text-align: center;
   font-size: 11px;
 }
+
+/* ---------- Models: Subs (subscriptions) ---------- */
+
+/* One collapsible per subscription. Deliberately close to `.compacted`: both
+   are a fold over something with a header and a body, and two different looks
+   would suggest two different kinds of thing. */
+.subs-list { gap: 6px; }
+
+.sub-card {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--field);
+}
+.sub-card > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  cursor: pointer;
+  list-style: none;
+}
+.sub-card > summary::-webkit-details-marker { display: none; }
+/* A disclosure caret, because the native marker is hidden — without it a card
+   reads as a static line and its checkboxes look absent until you happen to
+   click. Suppressed on a placeholder, which does not open onto anything. */
+.sub-card:not(.is-placeholder) > summary::before {
+  content: '▸';
+  display: inline-block;
+  margin-right: 6px;
+  font-size: 9px;
+  color: var(--muted);
+  transition: transform 0.12s ease;
+}
+.sub-card[open]:not(.is-placeholder) > summary::before { transform: rotate(90deg); }
+.sub-title { font-size: 12px; font-weight: 650; }
+.sub-state { margin-left: auto; font-size: 10.5px; color: var(--muted); }
+.sub-state[data-tone='ok'] { color: var(--ok); }
+.sub-state[data-tone='muted'] { color: var(--muted); }
+
+/* A placeholder is a claim about the future, not a control. */
+.sub-card.is-placeholder { opacity: 0.6; }
+.sub-card.is-placeholder > summary { cursor: default; }
+
+.sub-body {
+  padding: 4px 11px 11px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sub-card.is-placeholder .sub-body { border-top: 0; padding-top: 0; }
+.sub-actions { display: flex; gap: 6px; padding-top: 6px; }
+.sub-detail { display: flex; flex-direction: column; gap: 4px; }
+
+.sub-subhead {
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-top: 6px;
+}
+.sub-models { display: flex; flex-direction: column; gap: 1px; }
+/* A checkbox row. The whole row is the label, and the name is shown in full —
+   it wraps rather than ellipsising, because a truncated model id is one you
+   cannot tell from its neighbour (…-flash-high vs …-flash-low). Kept compact:
+   the list is ~28 rows, so a roomy row turns it into a scroll. */
+.sub-model {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--bg);
+  cursor: pointer;
+}
+.sub-model input { width: auto; flex: none; margin: 0; }
+.sub-model-name {
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* Belt and braces: any error surfaced inside a subscription card wraps, so a
+   long backend message pushes the card taller rather than sideways. */
+.sub-body .has-error,
+.sub-detail .has-error { overflow-wrap: anywhere; word-break: break-word; }
+
+/* A remaining-quota bar. The fill's colour is the number, not decoration —
+   the same green/amber/red reading the terminal quota script uses. */
+.quota-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10.5px;
+}
+.quota-label { flex: 0 0 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quota-track {
+  flex: 1;
+  height: 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line) 70%, transparent);
+  overflow: hidden;
+}
+.quota-fill { height: 100%; border-radius: 999px; }
+.quota-fill[data-tone='ok'] { background: var(--ok); }
+.quota-fill[data-tone='low'] { background: var(--warn); }
+.quota-fill[data-tone='out'] { background: var(--bad); }
+.quota-value { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.quota-reset { font-size: 9.5px; color: var(--muted); margin: -1px 0 3px 0; }
