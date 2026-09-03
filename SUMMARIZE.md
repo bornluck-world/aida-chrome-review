@@ -7785,17 +7785,24 @@ its neighbour (`…-flash-high` against `…-flash-low`); and the ~28-row list i
 kept **compact** — tight row padding, so a full subscription does not turn the
 tab into a scroll.
 
-**The card says its state before it is read, 2026-09-03.** A **dot** beside the
+**The card says its state before it is read, 2026-09-03.** A **dot** after the
 subscription's name — green signed in, grey not — because "is this connected?"
 was a sentence to read at the far end of the row, and it is the question the tab
 is opened to answer. Green means a *live connection*, so a subscription that
 exists but is not built is grey like one that is signed out: "exists" and
-"usable" are exactly the distinction the dot is there to draw.
+"usable" are exactly the distinction the dot is there to draw. It **trails** the
+name rather than leading it: a marker in front of the label would push every
+title in the list off the same left edge the caret already sets, and the dot is
+an annotation on the name rather than the next item in the row — which is why it
+is pulled back off the summary's own gap.
 
 **The state and the action swapped places.** The one control a subscription has
 — Connect, or Sign out — is now in the header, reachable without opening the
 card; the account it is signed in as moved into the body, where it has room to
-wrap and is not competing with the title for one line. The button is smaller
+wrap and is not competing with the title for one line — reading
+`Connected · <account>`, the state and the account together, because the body
+line is where a person looks to find out *which* account, and the dot answering
+"connected?" in the header does not answer that one. The button is smaller
 than a body button, because a full-height control on the title's line sets the
 row height and dwarfs the name beside it. Two consequences that had to be
 handled rather than discovered: a button inside a `<summary>` folds the card up

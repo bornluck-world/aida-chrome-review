@@ -8324,19 +8324,20 @@ function subCard(sub) {
   const state = document.createElement('span');
   state.className = 'sub-state';
   if (!sub.built) {
-    state.textContent = 'not built yet';
+    state.textContent = 'Not built yet';
     state.dataset.tone = 'muted';
   } else if (sub.connected) {
-    // The account, not the fact — the dot already says connected, and repeating
-    // it in words beside a green dot spends the line saying one thing twice.
-    state.textContent = sub.email ?? 'connected';
+    state.textContent = sub.email ? `Connected · ${sub.email}` : 'Connected';
     state.dataset.tone = 'ok';
   } else {
-    state.textContent = 'not connected';
+    state.textContent = 'Not connected';
     state.dataset.tone = 'muted';
   }
 
-  summary.append(dot, title);
+  // The dot trails the name rather than leading it: it is a note *about* the
+  // subscription, and a marker in front of the label pushes every title in the
+  // list off the same left edge as the caret above it.
+  summary.append(title, dot);
   card.append(summary);
 
   // A placeholder is a claim about the future, not a control — disabled, and it
