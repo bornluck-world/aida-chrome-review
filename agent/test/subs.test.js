@@ -9,7 +9,7 @@ import { saveSub, readSub, subStatus, deleteSub, isSubId, subSelection, setSubMo
 import { normaliseModels, normaliseQuota, normaliseLimits } from '../src/subs/antigravity/api.js';
 import { authUrl, accessToken, exchangeCode, forgetAccess } from '../src/subs/antigravity/auth.js';
 import { ideVersion, userAgent, resetUserAgentCache } from '../src/subs/antigravity/constants.js';
-import { createAntigravityProvider } from '../src/providers/antigravity.js';
+import { createAntigravityProvider, vendorOf } from '../src/providers/antigravity.js';
 
 /**
  * The Subs source: a subscription you sign into rather than configure.
@@ -857,19 +857,87 @@ test('the picker skips a provider with no model and labels a subscription "subs"
   // lifted and run — a subscription listed but unselected must not become an
   // option pointing at a null model ([D139](../../SUMMARIZE.md#d139)).
   const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
-  const from = panelJs.indexOf('function chatChoices(');
-  const src = panelJs.slice(from, panelJs.indexOf('\n}\n', from) + 2);
-  const chatChoices = new Function(`${src}\nreturn chatChoices;`)();
+  const lift = (name) => {
+    const from = panelJs.indexOf(`function ${name}(`);
+    assert.ok(from > 0, `${name} is not in panel.js under that name`);
+    return panelJs.slice(from, panelJs.indexOf('\n}\n', from) + 2);
+  };
+  // The panel's own set, taken from the panel rather than restated here — a
+  // test that spelled it out again would pass while the two disagreed.
+  const subTypes = panelJs.match(/^const SUB_TYPES = new Set\(\[.*\]\);$/m)[0];
+  const chatChoices = new Function(
+    `${subTypes}\n${lift('vendorModel')}\n${lift('chatChoices')}\nreturn chatChoices;`,
+  )();
 
   const choices = chatChoices([
     { name: 'antigravity', type: 'antigravity', ok: true, model: null }, // signed out — no models
-    { name: 'antigravity', type: 'antigravity', ok: true, model: 'g1', models: [{ id: 'g1', vendor: 'antigravity' }] },
-    { name: 'local1', type: 'local', ok: true, model: 'lfm' },
+    {
+      name: 'antigravity',
+      type: 'antigravity',
+      ok: true,
+      model: 'gemini-3.8-flash-high',
+      models: [{ id: 'gemini-3.8-flash-high', vendor: 'google' }, { id: 'claude-sonnet-4-6', vendor: 'anthropic' }],
+    },
+    {
+      name: 'openrouter',
+      type: 'openai-compat',
+      ok: true,
+      model: 'openai/gpt-5.6-luna',
+      models: [{ id: 'openai/gpt-5.6-luna', vendor: 'openai' }],
+    },
+    { name: 'lfm2.5-230m', type: 'local', ok: true, model: 'LFM2.5-230M', meta: { vendor: 'liquidai' } },
   ]);
-  // The signed-out one contributes nothing; the connected one is one option.
+  // Three columns answering three questions: how the turn is paid for, whose
+  // connection carries it, and which model. The provider fills the middle
+  // column — a subscription standing in the maker's slot is the bug this
+  // asserts against.
   const subs = choices.filter((c) => c.label.startsWith('subs · '));
-  assert.equal(subs.length, 1);
-  assert.equal(subs[0].model, 'g1');
-  assert.match(subs[0].label, /subs · antigravity · g1/);
+  assert.equal(subs.length, 2, 'the signed-out subscription contributes nothing');
+  assert.equal(subs[0].label, 'subs · antigravity · google/gemini-3.8-flash-high');
+  assert.equal(subs[1].label, 'subs · antigravity · anthropic/claude-sonnet-4-6');
+  // An id that already carries its vendor is not prefixed a second time.
+  assert.equal(
+    choices.find((c) => c.provider === 'openrouter').label,
+    'api · openrouter · openai/gpt-5.6-luna',
+  );
+  // A local provider carries one model and is named after it, so there is no
+  // middle column to fill — `lfm2.5-230m · liquidai/LFM2.5-230M` would be the
+  // same word twice.
+  assert.equal(
+    choices.find((c) => c.provider === 'lfm2.5-230m').label,
+    'local · liquidai/LFM2.5-230M',
+  );
   assert.ok(!choices.some((c) => c.model == null), 'no option points at a null model');
+});
+
+test('a model that already names its vendor is not prefixed with it twice', () => {
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  const from = panelJs.indexOf('function vendorModel(');
+  const vendorModel = new Function(
+    `${panelJs.slice(from, panelJs.indexOf('\n}\n', from) + 2)}\nreturn vendorModel;`,
+  )();
+
+  assert.equal(vendorModel('google', 'gemini-3.8-flash-high'), 'google/gemini-3.8-flash-high');
+  assert.equal(vendorModel('openai', 'openai/gpt-5.6-luna'), 'openai/gpt-5.6-luna', 'already qualified');
+  // Nothing known about the maker: the bare id, rather than a guessed prefix.
+  assert.equal(vendorModel(null, 'something-new-1'), 'something-new-1');
+  assert.equal(vendorModel('google', null), null);
+});
+
+test('a model is credited to whoever made it, not to the subscription reselling it', () => {
+  // The families the subscription actually offers, plus the fallback. Asserted
+  // on the agent's own function rather than on the label, so the mapping is
+  // tested where it lives.
+  assert.equal(vendorOf('gemini-3.8-flash-high'), 'google');
+  assert.equal(vendorOf('claude-sonnet-4-6'), 'anthropic');
+  assert.equal(vendorOf('gpt-oss-120b-medium'), 'openai');
+  assert.equal(vendorOf('deepseek-v4-flash'), 'deepseek');
+  assert.equal(vendorOf('Qwen3.5-32B'), 'alibaba', 'case is not part of the id');
+  // A family nothing here knows answers null, and the picker names the
+  // subscription instead — honest, rather than a guess in the maker's column.
+  assert.equal(vendorOf('something-new-1'), null);
+  assert.equal(vendorOf(''), null);
+  assert.equal(vendorOf(undefined), null);
+  // Prefix-anchored: a model that merely mentions a family is not credited to it.
+  assert.equal(vendorOf('acme-gemini-clone'), null);
 });

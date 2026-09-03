@@ -186,6 +186,9 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D177](#d177) | The agent holds the machine awake itself | 2026-08-25 |
 | [D178](#d178) | A fourth model source: a subscription signed into, not configured | 2026-08-26 |
 | [D179](#d179) | A subscription's models are picked into the Chat dropdown, and it answers turns | 2026-08-27 |
+| [D180](#d180) | Delete keeps the conversation; the word stays | 2026-08-27 |
+| [D181](#d181) | A subscription speaks the house dialect — tools, skills, and streaming | 2026-08-27 |
+| [D182](#d182) | A tool loop condenses its own history while it is still running | 2026-09-03 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -3802,6 +3805,13 @@ value in this file.
 
 **Chosen:** the line above the composer reads `1,681 / 2,048 tokens · 82%`, and
 a turn that crosses 90% is compacted without being asked.
+
+*(Amended 2026-09-03: the line is **70%**, not 90%. A tenth of a window is not
+room to work in — the turn that trips the threshold still has to fit inside what
+is left, and a reasoning model charging its thinking to the same budget could
+meet the ceiling during the very turn meant to rescue it. The cost is a
+summarising call sooner and detail lost sooner; `AUTO_COMPACT_AT` is the one
+place it is written.)*
 
 It used to report the *limit* alone until a provider volunteered usage, which
 answered the less useful half of the question. Hosted vendors report tokens in
@@ -7773,7 +7783,23 @@ the API models list (it has no key and its own tab, even though it is
 wraps rather than ellipsising, because a truncated id is one you cannot tell from
 its neighbour (`…-flash-high` against `…-flash-low`); and the ~28-row list is
 kept **compact** — tight row padding, so a full subscription does not turn the
-tab into a scroll. Each row also carries its **context window** as the same
+tab into a scroll.
+
+**The picker's three columns, corrected 2026-09-03.** An option now reads
+`type · provider · vendor/model` — how the turn is paid for (`local`, `api`,
+`subs`), whose connection carries it, and which model it is. Two of the three
+were previously answering the same question: the vendor column was filled from
+`entry.vendor`, which this adapter stamped `antigravity` on every model, so a
+Claude model read `subs · antigravity · claude-sonnet-4-6` — the *reseller* in
+the maker's slot. A subscription is not a vendor; it sells several houses'
+models, and `vendorOf` now reads the maker from the model id by family prefix
+(so `gemini-3.9-*` is Google the day it appears, with no edit) and answers
+`null` where nothing knows — which the picker renders as the bare id rather than
+a guess. The maker sits **with** the model as `google/gemini-3.8-flash-high`,
+the form OpenRouter's ids already take, and an id that carries its vendor
+already is not prefixed twice. A **local** provider has no middle column at all:
+it carries one model and is named after it, so the slot would read
+`qwen3.5-0.8b · unsloth/Qwen3.5-0.8B` — the same word twice, in two cases. Each row also carries its **context window** as the same
 "`Xk ctx`" fact a hosted model like Luna shows, pushed to the right edge and
 dimmed — the per-model `limits` D181 reads from the backend, now returned
 alongside the model list so the tab can size a Subs model like its peers rather
@@ -7906,3 +7932,65 @@ the command run, exit 0, and the model answering from the output it got back.
 The skills half with it — `/chat/preview` now offers Antigravity the same
 `browser-control` it offers a hosted vendor, and the prompt grew from 441 to
 3,262 tokens, which is the skill arriving.
+
+## D182
+### A tool loop condenses its own history while it is still running
+
+A tool loop has no round cap by choice ([D126](#d126)) — *a model working
+through a directory a file at a time is not malfunctioning at the ninth file*.
+Nothing bounded what those rounds **weigh**. Each round appends two entries to
+the in-flight conversation, and each result carries up to 24,000 characters of
+command output (`MAX_RESULT_CHARS`). Twenty shell calls is ~480 KB, roughly
+120,000 tokens, inside one turn.
+
+**The panel's compaction structurally cannot reach this.** It fires on `done`
+([D114](#d114)), and the route *withholds* `done` on every round that made a
+tool call — so the one moment a long agentic run needs compacting is the moment
+nothing is watching. A long run either filled the model's window mid-turn or hit
+`MAX_CHARS`, and in both cases the first symptom was the turn failing.
+
+**Chosen:** the five most recent results stay whole; everything older is
+condensed to what its output established. The newest are the working set the
+model is reasoning over now; older ones have already been read and acted on.
+
+**Two constraints decided the shape, and both are measured rather than
+cautious.** A model turn is replayed **byte for byte** — stripping Gemini's
+`thoughtSignature` answers 400, not a degradation ([D181](#d181)) — and a result
+is paired to its call by id, which Anthropic requires and the Gemini adapter
+reads a `functionResponse` name from. So assistant turns are never rewritten,
+reordered or dropped, and every result keeps its slot and its id. Only the text
+inside a result changes.
+
+That is why "one summary plus the last five" is delivered as five whole results
+and a set of one-line digests rather than one merged message. Collapsing entries
+would break the pairing and rewriting a model turn is a hard 400; the weight
+saved is the same, and this is the version that is legal on the wire.
+
+**Mechanical, not model-written.** `askForSummary` exists and would write better
+prose, but it would put a whole request and its latency in front of every fifth
+tool call, spend tokens against the window it is protecting, and add a failure
+path inside a live turn. The seam is left so that upgrade is a later change.
+
+`condense` is now the one rule in two places — the panel's copy ([D164](#d164))
+and the agent's — because the panel cannot import from the agent. Rather than
+describe the agreement, the test **lifts the panel's function and runs it**
+against the agent's across nine cases including the boundary where the note's
+own length decides the cut ([D139](#d139)). Two implementations of one rule that
+drift are worse than either.
+
+**Local is out of reach, and that is recorded rather than worked around.** The
+local adapter calls `setChatHistory` once and then `prompt(..., { functions })`;
+node-llama-cpp runs the whole tool loop inside that call against a persistent,
+already-tokenised sequence. There is no array to rewrite, and rewriting
+committed token positions is what a persistent sequence cannot do. It keeps the
+24,000-character cap and the panel's between-turn compaction. The other three
+adapters are covered: anthropic and antigravity through the route's loop,
+`openai-compat` in its own, since that one answers a `tool_calls` reply itself
+and the route never sees its rounds ([D173](#d173)).
+
+**A bug the tests caught rather than the review:** `slice(0, n - keep)` with
+fewer results than the keep threshold gives a *negative* end index, and
+`slice(0, -2)` counts from the end instead of being empty — so a three-call turn
+condensed its oldest result while still under the threshold. Found because the
+test walks a loop round by round rather than checking one finished conversation,
+which is the shape that reproduces how the route actually calls it.

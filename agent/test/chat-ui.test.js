@@ -145,8 +145,8 @@ test('the dots say what is on screen, what is not, and which was last', () => {
   assert.match(panelCss, /--balloon-font-size: 9\.5px/);
 });
 
-test('the context line counts tokens against the window, and compacts at 90%', () => {
-  assert.match(panelJs, /const AUTO_COMPACT_AT = 0\.9;/);
+test('the context line counts tokens against the window, and compacts at 70%', () => {
+  assert.match(panelJs, /const AUTO_COMPACT_AT = 0\.7;/);
   // Both halves of the exchange: reporting only the prompt understates the
   // window by exactly the answer.
   assert.match(panelJs, /usage\?\.prompt_tokens \?\? usage\?\.input_tokens/);

@@ -302,8 +302,16 @@ function turn(role, text = '', modelName = '', index = null, at = null) {
  * and "it ran out" — but an API provider that reports no limit gets an empty
  * line rather than an invented one.
  */
-/** Compact without being asked once a turn crosses this much of the window. */
-const AUTO_COMPACT_AT = 0.9;
+/**
+ * Compact without being asked once a turn crosses this much of the window.
+ *
+ * Lowered from 0.9 on 2026-09-03. Nine tenths left too little room: the turn
+ * that trips the line still has to *fit*, and a reasoning model that answers
+ * into the last tenth — thinking charged to the same budget — met the ceiling
+ * during the very turn that was meant to rescue it. Compacting earlier spends a
+ * summarising call sooner and loses detail sooner, which is the trade.
+ */
+const AUTO_COMPACT_AT = 0.7;
 
 /**
  * Tokens a turn spent, from whichever shape the provider reports them in.
@@ -5504,11 +5512,46 @@ async function loadProviders() {
 let providerCache = [];
 
 /**
+ * Provider types that are subscriptions rather than metered APIs.
+ *
+ * A set rather than one `=== 'antigravity'`, so the next subscription is a word
+ * here instead of a silent mislabel: an unlisted one reads as `api`, which is
+ * the wrong answer about how it is paid for and looks like nothing is broken.
+ */
+const SUB_TYPES = new Set(['antigravity']);
+
+/**
+ * A model named the way OpenRouter already names one: `vendor/model`.
+ *
+ * The maker belongs *with* the model rather than in a column of its own, because
+ * the two are one fact — `google/gemini-3.8-flash-high` is the model's name, and
+ * splitting it put half the name two columns away from the other half.
+ *
+ * An id that already carries its vendor is left alone. OpenRouter's ids are
+ * `openai/gpt-5.6-luna` as they stand, and prefixing the vendor a second time
+ * would read `openai/openai/gpt-5.6-luna`. Where nothing knows the maker, the
+ * bare id is the whole answer — better than a guessed prefix.
+ */
+function vendorModel(vendor, id) {
+  if (!id) return null;
+  if (String(id).includes('/')) return id;
+  return vendor ? `${vendor}/${id}` : id;
+}
+
+/**
  * Every model that could answer, local and hosted alike, as one flat list.
  *
- * Named `type · vendor · model` so the option itself says where it runs and
- * who made it — the distinction that decides whether a turn costs money and
- * whether anything leaves the machine.
+ * Named `type · provider · vendor/model` — three questions, three columns. How
+ * the turn is paid for (`local`, `api`, `subs`), whose connection carries it,
+ * and which model it is. The middle column is the *provider*, not the maker:
+ * two providers can offer the same model, and which one answers decides the
+ * key, the quota and the bill.
+ *
+ * **A local model has no middle column**, because it has nothing to put there:
+ * its provider carries exactly one model and is named after it, so the column
+ * would read `qwen3.5-0.8b · unsloth/Qwen3.5-0.8B` — the same word twice, in
+ * two cases. A column that is always a restatement of its neighbour is not a
+ * column.
  */
 function chatChoices(providers) {
   const choices = [];
@@ -5518,7 +5561,8 @@ function chatChoices(providers) {
       choices.push({
         provider: item.name,
         model: item.model,
-        label: ['local', item.meta?.vendor, item.model ?? item.name].filter(Boolean).join(' · '),
+        label: ['local', vendorModel(item.meta?.vendor, item.model ?? item.name)]
+          .filter(Boolean).join(' · '),
       });
       continue;
     }
@@ -5531,14 +5575,15 @@ function chatChoices(providers) {
       ? item.models
       : (item.model ? [{ id: item.model }] : []);
     // Where it runs, so the option says whether a turn costs money and whether
-    // anything leaves the machine. A subscription is its own kind.
-    const kind = item.type === 'antigravity' ? 'subs' : 'api';
+    // anything leaves the machine. A subscription is its own kind: it is paid
+    // for already, which is the distinction `api` fails to draw.
+    const kind = SUB_TYPES.has(item.type) ? 'subs' : 'api';
     for (const entry of models) {
       const id = entry.id ?? entry;
       choices.push({
         provider: item.name,
         model: id,
-        label: [kind, entry.vendor ?? item.name, id].filter(Boolean).join(' · '),
+        label: [kind, item.name, vendorModel(entry.vendor, id)].filter(Boolean).join(' · '),
       });
     }
   }

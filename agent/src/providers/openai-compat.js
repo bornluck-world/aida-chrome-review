@@ -7,6 +7,7 @@ import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS } from './rate-limi
 import { flatten } from './content.js';
 import { log } from '../logger.js';
 import { parseSSE } from './sse.js';
+import { compactOpenAiTools } from '../chat/compact-tools.js';
 
 /**
  * From here on the panel says which round it is on, so a long agentic run is
@@ -668,6 +669,13 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
           content: String(result?.content ?? ''),
         });
       }
+
+      // The newest results stay whole and older ones shrink to what they
+      // established, so a long run does not fill the window with output the
+      // model has already acted on. Done here rather than in the route because
+      // this adapter owns its loop: the route runs once for it and never sees
+      // this conversation.
+      compactOpenAiTools(conversation);
     }
   }
 

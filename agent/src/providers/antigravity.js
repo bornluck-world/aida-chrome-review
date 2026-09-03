@@ -57,6 +57,44 @@ function toFunctionDeclarations(tools) {
   }));
 }
 
+/**
+ * Who made a model, read from its id.
+ *
+ * A subscription is not a vendor. Antigravity resells several houses' models —
+ * Gemini, Claude, GPT-OSS — so stamping every one of them `antigravity` put the
+ * *subscription* in the slot the Chat picker reserves for the maker, and a
+ * Claude model read as `subs · antigravity · claude-sonnet-4-6`. The picker's
+ * three columns are meant to answer three different questions, and two of them
+ * were answering the same one.
+ *
+ * By prefix rather than a table of ids, because the list is the backend's and it
+ * changes: `gemini-3.9-*` should be Google the day it appears, with no edit
+ * here. Lowercase to match the vendors `api-catalog.js` already publishes, so
+ * one dropdown does not mix `google` with `Google`.
+ *
+ * An unrecognised family answers `null`, and the picker falls back to naming the
+ * subscription — which is the honest answer to "who made this?" when nothing
+ * here knows.
+ */
+const VENDORS = [
+  [/^gemini[-.]/, 'google'],
+  [/^gemma[-.]/, 'google'],
+  [/^claude[-.]/, 'anthropic'],
+  [/^(gpt|o[134])[-.]/, 'openai'],
+  [/^llama[-.]/, 'meta'],
+  [/^(mistral|mixtral|codestral|magistral|devstral)[-.]/, 'mistral'],
+  [/^qwen/, 'alibaba'],
+  [/^deepseek[-.]/, 'deepseek'],
+  [/^grok[-.]/, 'xai'],
+  [/^kimi[-.]/, 'moonshot'],
+  [/^glm[-.]/, 'zhipu'],
+];
+
+export function vendorOf(id) {
+  const name = String(id ?? '').trim().toLowerCase();
+  return VENDORS.find(([pattern]) => pattern.test(name))?.[1] ?? null;
+}
+
 /** A part this adapter produced, as opposed to prose the panel stored. */
 function isModelPart(part) {
   return Boolean(part) && typeof part === 'object'
@@ -405,7 +443,9 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     // out ([D178](../../../SUMMARIZE.md#d178)).
     get models() {
       if (!connected()) return [];
-      return offered().map((id) => ({ id, vendor: 'antigravity' }));
+      // The maker, not the reseller — see `vendorOf`. `null` where the family is
+      // unknown, which the picker reads as "name the subscription instead".
+      return offered().map((id) => ({ id, vendor: vendorOf(id) }));
     },
     // Gemini function calling, which is also what puts tool-requiring skills on
     // the table: `skillsFor` gates them on this flag, so one field decides both

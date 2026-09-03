@@ -6,6 +6,7 @@ import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard
 import { contentProblem, contentChars, flatten, hasImage } from '../providers/content.js';
 import { skillsFor, composeSkills } from '../skills/index.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
+import { compactHouseTools } from '../chat/compact-tools.js';
 // Imported, not re-declared. There were two of these — one here and one in the
 // store — with the same value and nothing keeping them equal. `contentProblem`
 // is shared between these two routes precisely so they cannot disagree about
@@ -1034,6 +1035,15 @@ export function chatRoutes(ctx) {
         // and the conversation it resumes with has to include what it ran.
         conversation.push({ role: 'assistant', content: assistantContent ?? [] });
         conversation.push({ role: 'user', content: results });
+
+        // The newest results stay whole; older ones shrink to what they
+        // established. Without this a long run fills the model's window with
+        // output it has already acted on, and the panel's own compaction cannot
+        // help because it fires on `done` — which is withheld above on exactly
+        // the rounds that need it. Assistant turns are never touched: their
+        // signatures are what the next request is refused for losing.
+        const shrunk = compactHouseTools(conversation);
+        if (shrunk.compacted) log.info('tool_history_compacted', { round: seen.round, ...shrunk });
 
         log.info('tool_iteration', { n: guard.rounds, calls: toolCalls.length, stopReason });
 
