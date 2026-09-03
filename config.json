@@ -68,6 +68,11 @@
       "type": "openai-compat",
       "catalog": "agnes",
       "enableThinking": true
+    },
+    "antigravity": {
+      "type": "openai-compat",
+      "catalog": "antigravity",
+      "model": "gemini-3.8-flash-high"
     }
   },
   "hostedShellMode": "auto"
