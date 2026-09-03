@@ -8309,28 +8309,41 @@ function subCard(sub) {
   card.dataset.sub = sub.id;
 
   const summary = document.createElement('summary');
+  // Signed in or not, at a glance and without reading. Green only for a live
+  // connection; a subscription that is merely *built* is grey like one that is
+  // signed out, because "exists" and "usable" are the distinction the dot is
+  // there to draw.
+  const dot = document.createElement('span');
+  dot.className = 'sub-dot';
+  dot.dataset.tone = sub.built && sub.connected ? 'ok' : 'muted';
+  dot.title = sub.built && sub.connected ? 'Signed in' : 'Not signed in';
   const title = document.createElement('span');
   title.className = 'sub-title';
   title.textContent = sub.label;
+
   const state = document.createElement('span');
   state.className = 'sub-state';
   if (!sub.built) {
     state.textContent = 'not built yet';
     state.dataset.tone = 'muted';
   } else if (sub.connected) {
-    state.textContent = sub.email ? `connected · ${sub.email}` : 'connected';
+    // The account, not the fact — the dot already says connected, and repeating
+    // it in words beside a green dot spends the line saying one thing twice.
+    state.textContent = sub.email ?? 'connected';
     state.dataset.tone = 'ok';
   } else {
     state.textContent = 'not connected';
     state.dataset.tone = 'muted';
   }
-  summary.append(title, state);
+
+  summary.append(dot, title);
   card.append(summary);
 
   // A placeholder is a claim about the future, not a control — disabled, and it
   // does not open onto an empty body.
   if (!sub.built) {
     card.classList.add('is-placeholder');
+    summary.append(state);
     const note = document.createElement('div');
     note.className = 'sub-body models-note';
     note.textContent = 'Not built yet. This subscription is named so the tab says what is coming.';
@@ -8347,13 +8360,16 @@ function subCard(sub) {
   if (sub.connected) {
     const out = document.createElement('button');
     out.type = 'button';
-    out.className = 'secondary danger';
+    out.className = 'secondary danger sub-btn';
     out.textContent = 'Sign out';
     out.addEventListener('click', async (e) => {
       e.preventDefault();
+      // The button lives in the `<summary>` now, where a click would otherwise
+      // fold the card up underneath the thing being pressed.
+      e.stopPropagation();
       out.disabled = true;
       const res = await send(MSG.SUB_LOGOUT, { id: sub.id });
-      if (!res.ok) { showError(actions, `Could not sign out: ${explainReply(res)}`); out.disabled = false; return; }
+      if (!res.ok) { showError(detail, `Could not sign out: ${explainReply(res)}`); out.disabled = false; return; }
       loadSubs();
       // The models go with the connection — drop them from the Chat picker too.
       loadProviders();
@@ -8362,14 +8378,24 @@ function subCard(sub) {
   } else {
     const connect = document.createElement('button');
     connect.type = 'button';
+    connect.className = 'sub-btn';
     connect.textContent = 'Connect';
     connect.addEventListener('click', (e) => {
       e.preventDefault();
-      connectSub(sub.id, connect);
+      e.stopPropagation();
+      // A failure to start sign-in belongs in the body, which is also where the
+      // card is opened to show it.
+      card.setAttribute('open', '');
+      connectSub(sub.id, connect, detail);
     });
     actions.append(connect);
   }
-  bodyWrap.append(actions);
+  // The action sits in the header and the state in the body — swapped, so the
+  // one control a subscription has is reachable without opening the card, and
+  // the account it is signed in as has room to be read where it is not
+  // competing with the title for the same line.
+  summary.append(actions);
+  bodyWrap.append(state);
 
   const detail = document.createElement('div');
   detail.className = 'sub-detail';
@@ -8406,12 +8432,15 @@ function subCard(sub) {
  * agent's own server, so the panel cannot see it directly — it polls `/subs`
  * until `connected` flips, the same shape the launcher uses against `/health`.
  */
-async function connectSub(id, button) {
+async function connectSub(id, button, errorTarget = null) {
   button.disabled = true;
   button.textContent = 'Opening sign-in…';
   const res = await send(MSG.SUB_LOGIN, { id });
   if (!res.ok) {
-    showError(button.parentElement, `Could not start sign-in: ${explainReply(res)}`);
+    // Into the body, never beside the button: the button sits in the `<summary>`
+    // now, and a wrapped error message on that line would push the title and the
+    // control apart — or be clipped by a card the user has folded shut.
+    showError(errorTarget ?? button.parentElement, `Could not start sign-in: ${explainReply(res)}`);
     button.disabled = false;
     button.textContent = 'Connect';
     return;

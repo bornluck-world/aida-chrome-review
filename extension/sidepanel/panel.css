@@ -2641,7 +2641,22 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 }
 .sub-card[open]:not(.is-placeholder) > summary::before { transform: rotate(90deg); }
 .sub-title { font-size: 12px; font-weight: 650; }
-.sub-state { margin-left: auto; font-size: 10.5px; color: var(--muted); }
+/* Signed in or not, before a word is read. Sized and spaced like the rail dots
+   rather than invented fresh, and `flex: none` so it never squashes when a long
+   account name shares the card. */
+.sub-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.sub-dot[data-tone='ok'] { background: var(--ok); }
+/* In the body now, not the summary — the action took its place in the header.
+   `margin-left: auto` would push it off the left edge of a column, so the
+   placeholder keeps it (still a summary child) and the body copy does not. */
+.sub-state { font-size: 10.5px; color: var(--muted); overflow-wrap: anywhere; }
+.sub-card > summary > .sub-state { margin-left: auto; }
 .sub-state[data-tone='ok'] { color: var(--ok); }
 .sub-state[data-tone='muted'] { color: var(--muted); }
 
@@ -2657,7 +2672,19 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   gap: 8px;
 }
 .sub-card.is-placeholder .sub-body { border-top: 0; padding-top: 0; }
-.sub-actions { display: flex; gap: 6px; padding-top: 6px; }
+/* In the summary, pushed to the far edge: the one control a subscription has,
+   reachable without opening the card. */
+.sub-actions { display: flex; gap: 6px; margin-left: auto; }
+/* Smaller than a body button, because it now sits on the title's line: a
+   full-height control there sets the row's height and dwarfs the name beside
+   it. `flex: none` so a long account name cannot squeeze the label to nothing. */
+.sub-btn {
+  flex: none;
+  padding: 3px 9px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  border-radius: 4px;
+}
 .sub-detail { display: flex; flex-direction: column; gap: 4px; }
 
 .sub-subhead {
