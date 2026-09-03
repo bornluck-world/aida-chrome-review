@@ -384,7 +384,7 @@ test('a connected subscription lists its models and quota end to end', async (t)
       return new Response(JSON.stringify({ access_token: 't-live', expires_in: 3600 }), { status: 200 });
     }
     if (url.includes('fetchAvailableModels')) {
-      return new Response(JSON.stringify({ models: [{ name: 'models/gemini-3.7-flash-high' }] }), { status: 200 });
+      return new Response(JSON.stringify({ models: [{ name: 'models/gemini-3.7-flash-high', maxTokens: 1_048_576, maxOutputTokens: 65_536 }] }), { status: 200 });
     }
     if (url.includes('retrieveUserQuotaSummary')) {
       return new Response(JSON.stringify({ groups: [{ displayName: 'Consumer', buckets: [{ displayName: '5-hour', remainingFraction: 0.7, resetTime: '2026-08-22T14:20:00Z' }] }] }), { status: 200 });
@@ -400,6 +400,9 @@ test('a connected subscription lists its models and quota end to end', async (t)
   // A never-chosen connection defaults to showing every model, so signing in
   // fills the dropdown rather than leaving it empty until a box is ticked.
   assert.deepEqual(models.selected, ['gemini-3.7-flash-high']);
+  // The window each model holds rides along, so the tab can label a Subs model
+  // with the same "Xk ctx" fact a hosted model shows.
+  assert.deepEqual(models.limits['gemini-3.7-flash-high'], { contextTokens: 1_048_576, maxOutputTokens: 65_536 });
 
   const quota = await (await agent.fetch('/subs/antigravity/quota', { headers: auth })).json();
   assert.equal(quota.windows[0].name, '5-hour');

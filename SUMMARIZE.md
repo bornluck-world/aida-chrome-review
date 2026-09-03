@@ -7773,7 +7773,11 @@ the API models list (it has no key and its own tab, even though it is
 wraps rather than ellipsising, because a truncated id is one you cannot tell from
 its neighbour (`…-flash-high` against `…-flash-low`); and the ~28-row list is
 kept **compact** — tight row padding, so a full subscription does not turn the
-tab into a scroll.
+tab into a scroll. Each row also carries its **context window** as the same
+"`Xk ctx`" fact a hosted model like Luna shows, pushed to the right edge and
+dimmed — the per-model `limits` D181 reads from the backend, now returned
+alongside the model list so the tab can size a Subs model like its peers rather
+than leaving it the one row with no window stated.
 
 **A shape the stub did not have, found live.** The real `fetchAvailableModels`
 returns `models` (and levels of the sort hierarchy) as JSON **maps keyed by id**,

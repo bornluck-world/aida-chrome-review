@@ -8156,6 +8156,9 @@ async function renderSubDetail(body, id) {
   } else {
     const available = models.data.models;
     const chosen = new Set(models.data.selected ?? []);
+    // The context window each model holds, as the backend last stated it —
+    // shown as the same "Xk ctx" fact a hosted model like Luna carries.
+    const limits = models.data.limits ?? {};
     // The server defaults a never-chosen connection to every model on this
     // first read, so opening the tab is what fills the Chat dropdown for a
     // subscription connected before the default existed. Refresh the picker so
@@ -8187,6 +8190,15 @@ async function renderSubDetail(body, id) {
       name.className = 'sub-model-name';
       name.textContent = m;
       label.append(box, name);
+      // The window it holds, when the backend named one — the same fact, in the
+      // same shape, an API model shows, so a Subs model is sized like its peers.
+      const ctx = tokens(limits[m]?.contextTokens);
+      if (ctx) {
+        const chip = document.createElement('span');
+        chip.className = 'sub-model-ctx';
+        chip.textContent = ctx;
+        label.append(chip);
+      }
       wrap.append(label);
     }
     body.append(wrap);

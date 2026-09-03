@@ -148,7 +148,10 @@ export function subsRoutes(ctx) {
       // of its models selects them all, so the dropdown fills in without the
       // person re-signing in. Idempotent: once chosen (even to empty), left be.
       const selected = await ensureDefaultSelection(ctx, req.params.id, sub, token, available);
-      res.json({ models: available.models, selected });
+      // `limits` rides along so the tab can label each model with the window it
+      // holds — the "1050k ctx" fact an API model shows — read from the backend
+      // rather than a hand-kept catalog.
+      res.json({ models: available.models, selected, limits: available.limits });
     });
   });
 

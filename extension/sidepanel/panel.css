@@ -2683,11 +2683,22 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 }
 .sub-model input { width: auto; flex: none; margin: 0; }
 .sub-model-name {
+  flex: 1;
+  min-width: 0;
   font-family: var(--mono);
   font-size: 11px;
   line-height: 1.35;
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+/* The context window, pushed to the right edge and dimmed — a fact about the
+   model, in the same mono the API rows use, not competing with its name. */
+.sub-model-ctx {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 /* Belt and braces: any error surfaced inside a subscription card wraps, so a
