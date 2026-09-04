@@ -4,6 +4,16 @@ import { readSub, subSelection, subLimits } from '../subs/store.js';
 
 const SUB_ID = 'codex';
 
+const CODEX_ALIASES = {
+  sol: 'gpt-5.6-sol',
+  terra: 'gpt-5.6-terra',
+  luna: 'gpt-5.6-luna',
+};
+
+function toWireModel(id) {
+  return CODEX_ALIASES[id] || id;
+}
+
 export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
   const home = config.home;
   const storeOpts = home ? { home } : {};
@@ -47,7 +57,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       return;
     }
 
-    const model = currentModel();
+    const model = toWireModel(currentModel());
     const formatted = messages.map((m) => ({
       role: m.role === 'assistant' ? 'assistant' : 'user',
       content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),

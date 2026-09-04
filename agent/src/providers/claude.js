@@ -4,6 +4,21 @@ import { readSub, subSelection, subLimits } from '../subs/store.js';
 
 const SUB_ID = 'claude';
 
+const CLAUDE_ALIASES = {
+  fable: 'claude-fable-5-1',
+  'claude-fable': 'claude-fable-5-1',
+  opus: 'claude-5-opus',
+  'claude-opus': 'claude-5-opus',
+  sonnet: 'claude-5-sonnet',
+  'claude-sonnet': 'claude-5-sonnet',
+  haiku: 'claude-4-5-haiku',
+  'claude-haiku': 'claude-4-5-haiku',
+};
+
+function toWireModel(id) {
+  return CLAUDE_ALIASES[id] || id;
+}
+
 export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
   const home = config.home;
   const storeOpts = home ? { home } : {};
@@ -47,7 +62,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
       return;
     }
 
-    const model = currentModel();
+    const model = toWireModel(currentModel());
     const formatted = messages.map((m) => ({
       role: m.role === 'assistant' ? 'assistant' : 'user',
       content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),

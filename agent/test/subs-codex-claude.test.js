@@ -41,12 +41,27 @@ test('connected subscriptions report user emails rather than placeholder strings
 
 test('codex and claude api fetchModels return models with limits', async () => {
   const codex = await fetchCodexModels('dummy-token');
-  assert.ok(codex.models.includes('gpt-5.6-turbo'));
-  assert.equal(codex.limits['gpt-5.6-turbo'].contextTokens, 1048576);
+  assert.ok(codex.models.includes('gpt-5.6-sol'), 'codex includes gpt-5.6-sol');
+  assert.ok(codex.models.includes('gpt-5.6-terra'), 'codex includes gpt-5.6-terra');
+  assert.ok(codex.models.includes('gpt-5.6-luna'), 'codex includes gpt-5.6-luna');
+  assert.ok(codex.models.includes('sol'), 'codex includes sol alias');
+  assert.ok(codex.models.includes('terra'), 'codex includes terra alias');
+  assert.ok(codex.models.includes('luna'), 'codex includes luna alias');
+  assert.ok(codex.models.includes('gpt-5.6-turbo'), 'codex includes gpt-5.6-turbo');
+  assert.equal(codex.limits['gpt-5.6-sol'].contextTokens, 1050000);
+  assert.equal(codex.limits['gpt-5.6-sol'].maxOutputTokens, 128000);
 
   const claude = await fetchClaudeModels('dummy-token');
-  assert.ok(claude.models.includes('claude-3-7-sonnet-20250219'));
-  assert.equal(claude.limits['claude-3-7-sonnet-20250219'].contextTokens, 200000);
+  assert.ok(claude.models.includes('claude-fable-5-1'), 'claude includes claude-fable-5-1');
+  assert.ok(claude.models.includes('fable'), 'claude includes fable alias');
+  assert.ok(claude.models.includes('claude-5-opus'), 'claude includes claude-5-opus');
+  assert.ok(claude.models.includes('opus'), 'claude includes opus alias');
+  assert.ok(claude.models.includes('claude-5-sonnet'), 'claude includes claude-5-sonnet');
+  assert.ok(claude.models.includes('sonnet'), 'claude includes sonnet alias');
+  assert.ok(claude.models.includes('claude-4-5-haiku'), 'claude includes claude-4-5-haiku');
+  assert.ok(claude.models.includes('haiku'), 'claude includes haiku alias');
+  assert.equal(claude.limits['claude-fable-5-1'].contextTokens, 1000000);
+  assert.equal(claude.limits['claude-fable-5-1'].maxOutputTokens, 128000);
 });
 
 test('gateway endpoints /v1/messages and /v1/responses are exposed and stream replies', async (t) => {
