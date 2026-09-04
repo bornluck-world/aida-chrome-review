@@ -62,7 +62,7 @@ function redirectUri(ctx) {
 export function subsCallbackRoutes(ctx) {
   const router = Router();
 
-  router.get('/subs/antigravity/callback', async (req, res) => {
+  router.get('/subs/:id/callback', async (req, res) => {
     const { code, error } = req.query;
     const done = (title, body, ok) => {
       res.status(ok ? 200 : 400).type('html').send(
@@ -79,7 +79,8 @@ export function subsCallbackRoutes(ctx) {
     }
 
     try {
-      const sub = ctx.subs.get('antigravity');
+      const subId = req.params.id || 'antigravity';
+    const sub = ctx.subs.get(subId);
       const { email } = await sub.auth.exchangeCode({
         code,
         redirectUri: redirectUri(ctx),
@@ -93,10 +94,10 @@ export function subsCallbackRoutes(ctx) {
         const token = await sub.auth.accessToken({ config: ctx.config, home: ctx.config.home });
         await ensureDefaultSelection(ctx, 'antigravity', sub, token);
       } catch { /* a failed default is not a failed sign-in */ }
-      log.info('sub_connected', { id: 'antigravity', email: email ? '<set>' : null });
+      log.info('sub_connected', { id: subId, email: email ? '<set>' : null });
       return done('Signed in to Antigravity', 'You can close this window and return to AIDA.', true);
     } catch (err) {
-      log.warn('sub_callback_failed', { id: 'antigravity', code: err?.code, message: err?.message });
+      log.warn('sub_callback_failed', { id: subId, code: err?.code, message: err?.message });
       return done('Sign-in failed', 'The token exchange did not complete. Try again from AIDA.', false);
     }
   });

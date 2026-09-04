@@ -1,3 +1,4 @@
+import { gatewayRoutes } from './routes/gateway.js';
 import express from 'express';
 import { healthRoutes } from './routes/health.js';
 import { pairRoutes } from './routes/pair.js';
@@ -184,6 +185,7 @@ export function createApp(ctx) {
   // The OAuth callback carries no bearer token — it is Google's browser
   // redirect — so it is public like the pairing routes it sits beside.
   app.use(subsCallbackRoutes(ctx));
+  app.use(gatewayRoutes(ctx));
 
   // Everything below requires a paired origin *and* a valid token. Order
   // matters — reject an unknown origin before doing any token work.

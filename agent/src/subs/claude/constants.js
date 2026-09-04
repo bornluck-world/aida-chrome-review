@@ -1,0 +1,18 @@
+export const CLAUDE = {
+  clientId: '9d1c250a-e61b-449e-ba8a-5e4a50d2444a',
+  tokenUrl: 'https://claude.ai/api/auth/oauth/token',
+  authUrl: 'https://claude.ai/oauth/authorize',
+  apiBase: 'https://api.anthropic.com/v1',
+  scopes: ['openid', 'email', 'profile'],
+};
+
+export const CLAUDE_MODELS = [
+  { id: 'claude-3-7-sonnet-20250219', maxTokens: 200000, maxOutputTokens: 65536 },
+  { id: 'claude-3-5-sonnet-20241022', maxTokens: 200000, maxOutputTokens: 8192 },
+  { id: 'claude-3-5-haiku-20241022', maxTokens: 200000, maxOutputTokens: 8192 },
+  { id: 'claude-3-opus-20240229', maxTokens: 200000, maxOutputTokens: 4096 },
+];
+
+export function claudeConfig(config = {}) {
+  return { ...CLAUDE, ...(config.subs?.claude ?? {}) };
+}

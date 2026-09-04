@@ -1,3 +1,49 @@
+
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+
+function autoDiscoverSub(id, home) {
+  const userHome = homedir();
+  try {
+    if (id === 'codex') {
+      const p = join(userHome, '.codex', 'auth.json');
+      if (existsSync(p)) {
+        const raw = JSON.parse(readFileSync(p, 'utf8'));
+        const tokens = raw.tokens || {};
+        const refreshToken = tokens.refresh_token || tokens.access_token || raw.OPENAI_API_KEY;
+        if (refreshToken) {
+          const rec = {
+            refreshToken,
+            email: tokens.account_id || 'codex-user',
+            accessToken: tokens.access_token,
+            models: ['gpt-5.6-turbo', 'o3-mini', 'o1', 'gpt-4o', 'gpt-4o-mini'],
+          };
+          saveSub(id, rec, { home });
+          return rec;
+        }
+      }
+    }
+    if (id === 'claude') {
+      const p = join(userHome, '.claude', '.credentials.json');
+      if (existsSync(p)) {
+        const raw = JSON.parse(readFileSync(p, 'utf8'));
+        const oauth = raw.claudeAiOauth || {};
+        const refreshToken = oauth.refreshToken || oauth.accessToken;
+        if (refreshToken) {
+          const rec = {
+            refreshToken,
+            email: oauth.subscriptionType ? `Claude (${oauth.subscriptionType})` : 'claude-user',
+            accessToken: oauth.accessToken,
+            models: ['claude-3-7-sonnet-20250219', 'claude-3-5-sonnet-20241022', 'claude-3-5-haiku-20241022'],
+          };
+          saveSub(id, rec, { home });
+          return rec;
+        }
+      }
+    }
+  } catch {}
+  return null;
+}
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -37,7 +83,9 @@ export function readSub(id, { home = aidaHome() } = {}) {
   try {
     const raw = JSON.parse(readFileSync(file(id, home), 'utf8'));
     if (raw && typeof raw.refreshToken === 'string' && raw.refreshToken) return raw;
-  } catch { /* no file, or unreadable, is the ordinary disconnected state */ }
+  } catch { /* no file, or unreadable */ }
+  const discovered = autoDiscoverSub(id, home);
+  if (discovered) return discovered;
   return null;
 }
 

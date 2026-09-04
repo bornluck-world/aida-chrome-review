@@ -1,3 +1,5 @@
+import { createCodexProvider } from './codex.js';
+import { createClaudeSubProvider } from './claude.js';
 import { createAnthropicProvider } from './anthropic.js';
 import { createOpenAICompatProvider } from './openai-compat.js';
 import { createLocalProvider } from './local.js';
@@ -14,6 +16,8 @@ const FACTORIES = {
   // so its models share the Chat dropdown; usable only once connected, which it
   // reads live from the subs store ([D178](../../SUMMARIZE.md#d178)).
   antigravity: createAntigravityProvider,
+  codex: createCodexProvider,
+  claude: createClaudeSubProvider,
 };
 
 /**

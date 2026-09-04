@@ -71,6 +71,12 @@
     },
     "antigravity": {
       "model": "gemini-3.8-flash-high"
+    },
+    "codex": {
+      "model": "gpt-5.6-turbo"
+    },
+    "claude": {
+      "model": "claude-3-7-sonnet-20250219"
     }
   },
   "hostedShellMode": "auto"

@@ -1,15 +1,16 @@
 import { subStatus } from './store.js';
 import * as antigravityAuth from './antigravity/auth.js';
 import * as antigravityApi from './antigravity/api.js';
+import * as codexAuth from './codex/auth.js';
+import * as codexApi from './codex/api.js';
+import * as claudeAuth from './claude/auth.js';
+import * as claudeApi from './claude/api.js';
 
 /**
  * The subscription registry.
  *
- * A subscription is a model source you sign into rather than configure. The one
- * real entry is Antigravity; the rest are **placeholders** — named so the panel
- * can say what is coming, but with no `auth`/`api` behind them, so they render
- * disabled and cannot be connected. Adding a working subscription later is a new
- * `built: true` descriptor with its own `auth.js`/`api.js`, not a change here.
+ * A subscription is a model source you sign into rather than configure.
+ * Antigravity, OpenAI Codex, and Anthropic Claude are first-class built subscriptions.
  */
 
 const DESCRIPTORS = [
@@ -19,13 +20,23 @@ const DESCRIPTORS = [
     built: true,
     auth: antigravityAuth,
     api: antigravityApi,
-    // What a fresh sign-in ticks. Antigravity exposes ~28 models, and a
-    // dropdown that opens with all of them is a list to search rather than a
-    // choice to make — so the default is the one model this subscription is
-    // actually here for, and the other 27 are a tick away. Named rather than
-    // positional: the backend's order is discovery order and would hand a
-    // different default on a day it changed its mind.
     defaultModels: ['gemini-3.8-flash-high'],
+  },
+  {
+    id: 'codex',
+    label: 'OpenAI Codex',
+    built: true,
+    auth: codexAuth,
+    api: codexApi,
+    defaultModels: ['gpt-5.6-turbo'],
+  },
+  {
+    id: 'claude',
+    label: 'Anthropic Claude',
+    built: true,
+    auth: claudeAuth,
+    api: claudeApi,
+    defaultModels: ['claude-3-7-sonnet-20250219'],
   },
   { id: 'copilot', label: 'GitHub Copilot', built: false },
   { id: 'cursor', label: 'Cursor', built: false },
@@ -47,7 +58,7 @@ export function createSubs(config = {}) {
     list() {
       return DESCRIPTORS.map((d) => {
         if (!d.built) return { id: d.id, label: d.label, built: false, connected: false };
-        const status = subStatus(d.id);
+        const status = subStatus(d.id, config.home ? { home: config.home } : {});
         return {
           id: d.id,
           label: d.label,

@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { createSubs } from '../src/subs/index.js';
+import { readSub, subStatus, subSelection } from '../src/subs/store.js';
+import { fetchModels as fetchCodexModels } from '../src/subs/codex/api.js';
+import { fetchModels as fetchClaudeModels } from '../src/subs/claude/api.js';
+import { startTestAgent } from './helpers.js';
+
+test('createSubs lists antigravity, codex, and claude as built subscriptions', () => {
+  const subs = createSubs();
+  const list = subs.list();
+  const byId = Object.fromEntries(list.map((s) => [s.id, s]));
+
+  assert.ok(byId.antigravity, 'antigravity is present');
+  assert.equal(byId.antigravity.built, true, 'antigravity is built');
+
+  assert.ok(byId.codex, 'codex is present');
+  assert.equal(byId.codex.built, true, 'codex is built');
+  assert.equal(byId.codex.label, 'OpenAI Codex');
+
+  assert.ok(byId.claude, 'claude is present');
+  assert.equal(byId.claude.built, true, 'claude is built');
+  assert.equal(byId.claude.label, 'Anthropic Claude');
+});
+
+test('codex and claude api fetchModels return models with limits', async () => {
+  const codex = await fetchCodexModels('dummy-token');
+  assert.ok(codex.models.includes('gpt-5.6-turbo'));
+  assert.equal(codex.limits['gpt-5.6-turbo'].contextTokens, 1048576);
+
+  const claude = await fetchClaudeModels('dummy-token');
+  assert.ok(claude.models.includes('claude-3-7-sonnet-20250219'));
+  assert.equal(claude.limits['claude-3-7-sonnet-20250219'].contextTokens, 200000);
+});
+
+test('gateway endpoints /v1/messages and /v1/responses are exposed and stream replies', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  // Test /v1/messages (Claude Code wire)
+  const msgRes = await agent.fetch('/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: 'gemini-3.8-flash-high',
+      messages: [{ role: 'user', content: 'Say hello' }],
+    }),
+  });
+  assert.equal(msgRes.status, 200);
+  const msgText = await msgRes.text();
+  assert.ok(msgText.includes('message_start'), 'contains message_start');
+  assert.ok(msgText.includes('message_stop'), 'contains message_stop');
+
+  // Test /v1/responses (Codex wire)
+  const respRes = await agent.fetch('/v1/responses', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: 'gemini-3.8-flash-high',
+      input: [{ role: 'user', content: 'Say hello' }],
+    }),
+  });
+  assert.equal(respRes.status, 200);
+  const respText = await respRes.text();
+  assert.ok(respText.includes('response.created'), 'contains response.created');
+  assert.ok(respText.includes('[DONE]'), 'contains [DONE]');
+});

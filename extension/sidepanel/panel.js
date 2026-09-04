@@ -5518,7 +5518,7 @@ let providerCache = [];
  * here instead of a silent mislabel: an unlisted one reads as `api`, which is
  * the wrong answer about how it is paid for and looks like nothing is broken.
  */
-const SUB_TYPES = new Set(['antigravity']);
+const SUB_TYPES = new Set(['antigravity', 'codex', 'claude']);
 
 /**
  * A model named the way OpenRouter already names one: `vendor/model`.
