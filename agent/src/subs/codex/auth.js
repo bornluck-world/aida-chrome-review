@@ -40,7 +40,7 @@ export async function exchangeCode({ code, redirectUri, config = {}, home, deps 
   }, deps);
 
   const refreshToken = data.refresh_token || data.access_token;
-  saveSub(SUB_ID, { refreshToken, email: data.account_id || 'codex-user' }, home ? { home } : {});
+  saveSub(SUB_ID, { refreshToken, accessToken: data.access_token, email: data.account_id || 'codex-user' }, home ? { home } : {});
   cacheAccess(data.access_token || refreshToken, data.expires_in || 3600);
   return { email: data.account_id || 'codex-user', expiresAt: expiryFrom(data.expires_in) };
 }
@@ -66,21 +66,36 @@ export async function accessToken({ config = {}, home, deps = {} } = {}) {
     throw err;
   }
 
-  // If token is direct API key or access token
-  if (stored.apiKey) return stored.apiKey;
-  if (stored.accessToken && (!stored.refreshToken || stored.refreshToken === stored.accessToken)) {
+  // If active accessToken is stored, use it directly
+  if (stored.accessToken) {
+    cacheAccess(stored.accessToken, 3600);
     return stored.accessToken;
   }
 
-  const c = codexConfig(config);
-  const data = await tokenRequest(c, {
-    client_id: c.clientId,
-    grant_type: 'refresh_token',
-    refresh_token: stored.refreshToken,
-  }, deps);
+  if (stored.apiKey) return stored.apiKey;
 
-  cacheAccess(data.access_token, data.expires_in);
-  return cached.token;
+  if (stored.refreshToken) {
+    try {
+      const c = codexConfig(config);
+      const data = await tokenRequest(c, {
+        client_id: c.clientId,
+        grant_type: 'refresh_token',
+        refresh_token: stored.refreshToken,
+      }, deps);
+
+      cacheAccess(data.access_token, data.expires_in);
+      stored.accessToken = data.access_token;
+      saveSub(SUB_ID, stored, home ? { home } : {});
+      return cached.token;
+    } catch {
+      // If refresh fails, fall back to refreshToken as bearer if plausible
+      return stored.refreshToken;
+    }
+  }
+
+  const err = new Error('Not signed in to Codex.');
+  err.code = 'not_connected';
+  throw err;
 }
 
 export function forgetAccess() {

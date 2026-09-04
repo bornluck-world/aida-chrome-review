@@ -40,7 +40,7 @@ export async function exchangeCode({ code, redirectUri, config = {}, home, deps 
   }, deps);
 
   const refreshToken = data.refresh_token || data.access_token;
-  saveSub(SUB_ID, { refreshToken, email: data.email || 'claude-user' }, home ? { home } : {});
+  saveSub(SUB_ID, { refreshToken, accessToken: data.access_token, email: data.email || 'claude-user' }, home ? { home } : {});
   cacheAccess(data.access_token || refreshToken, data.expires_in || 3600);
   return { email: data.email || 'claude-user', expiresAt: expiryFrom(data.expires_in) };
 }
@@ -66,19 +66,34 @@ export async function accessToken({ config = {}, home, deps = {} } = {}) {
     throw err;
   }
 
-  if (stored.accessToken && (!stored.refreshToken || stored.refreshToken === stored.accessToken)) {
+  // If active accessToken is stored, use it directly
+  if (stored.accessToken) {
+    cacheAccess(stored.accessToken, 3600);
     return stored.accessToken;
   }
 
-  const c = claudeConfig(config);
-  const data = await tokenRequest(c, {
-    client_id: c.clientId,
-    grant_type: 'refresh_token',
-    refresh_token: stored.refreshToken,
-  }, deps);
+  if (stored.refreshToken) {
+    try {
+      const c = claudeConfig(config);
+      const data = await tokenRequest(c, {
+        client_id: c.clientId,
+        grant_type: 'refresh_token',
+        refresh_token: stored.refreshToken,
+      }, deps);
 
-  cacheAccess(data.access_token, data.expires_in);
-  return cached.token;
+      cacheAccess(data.access_token, data.expires_in);
+      stored.accessToken = data.access_token;
+      saveSub(SUB_ID, stored, home ? { home } : {});
+      return cached.token;
+    } catch {
+      // Fall back to stored refreshToken
+      return stored.refreshToken;
+    }
+  }
+
+  const err = new Error('Not signed in to Claude.');
+  err.code = 'not_connected';
+  throw err;
 }
 
 export function forgetAccess() {

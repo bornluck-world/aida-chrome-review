@@ -79,6 +79,8 @@ export function createContext(config, { pairing, shells } = {}) {
   // (persisted to config.json by the Chat picker) is carried through.
   config.providers = { ...(config.providers ?? {}) };
   config.providers.antigravity = { type: 'antigravity', ...config.providers.antigravity, home: config.home };
+  config.providers.codex = { type: 'codex', ...config.providers.codex, home: config.home };
+  config.providers.claude = { type: 'claude', ...config.providers.claude, home: config.home };
 
   // A named, empty slot per hosted provider, so "where does the key go?" is
   // answered by a file that is already there. Created before the registry so a
