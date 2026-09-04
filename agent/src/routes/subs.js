@@ -23,7 +23,17 @@ import { log } from '../logger.js';
  */
 async function ensureDefaultSelection(ctx, id, sub, token, available = null) {
   const home = ctx.config.home;
-  if (hasSubSelection(id, { home })) return subSelection(id, { home });
+  if (hasSubSelection(id, { home })) {
+    const existing = subSelection(id, { home });
+    if (available && Array.isArray(available.models) && available.models.length > 0) {
+      const valid = existing.filter((m) => available.models.includes(m));
+      if (valid.length !== existing.length) {
+        setSubModels(id, valid.length ? valid : available.models, { home });
+        return valid.length ? valid : available.models;
+      }
+    }
+    return existing;
+  }
   try {
     const { models, limits } = available ?? await sub.api.fetchModels(token, { config: ctx.config });
     // Recorded on the way past, so a connection made before the Subs tab is

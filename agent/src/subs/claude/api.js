@@ -46,13 +46,6 @@ export async function fetchModels(token, opts = {}) {
             models.push('haiku');
             limits['haiku'] = { contextTokens: 200000, maxOutputTokens: 8192 };
           }
-          // Ensure base models from CLAUDE_MODELS exist as fallbacks
-          for (const base of CLAUDE_MODELS) {
-            if (!models.includes(base.id)) {
-              models.push(base.id);
-              limits[base.id] = { contextTokens: base.maxTokens, maxOutputTokens: base.maxOutputTokens };
-            }
-          }
           return { models, limits };
         }
       }

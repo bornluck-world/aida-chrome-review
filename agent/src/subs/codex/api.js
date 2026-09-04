@@ -41,13 +41,6 @@ export async function fetchModels(token, opts = {}) {
             models.push('luna');
             limits['luna'] = limits['gpt-5.6-luna'];
           }
-          // Ensure base models from CODEX_MODELS exist as fallbacks
-          for (const base of CODEX_MODELS) {
-            if (!models.includes(base.id)) {
-              models.push(base.id);
-              limits[base.id] = { contextTokens: base.maxTokens, maxOutputTokens: base.maxOutputTokens };
-            }
-          }
           return { models, limits };
         }
       }
