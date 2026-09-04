@@ -196,22 +196,51 @@ export function ideVersion({ platform, env, home, paths } = {}) {
 }
 
 /**
- * The version to claim when no install is found.
+ * The lowest version worth claiming — a floor, not just a fallback.
  *
- * The backend filters on this: too old and it answers "this version of
- * Antigravity is no longer supported", which reads like a broken credential. So
- * a machine with no IDE installed — which is the normal case for AIDA, since
- * the subscription is what was signed into, not the editor — claims a
- * known-good build rather than nothing. Overridable from config for the day it
- * goes stale, alongside `userAgent` for a full override.
+ * Measured against the live backend rather than reasoned about: the version in
+ * this header decides **which models the subscription is offered**, and the cut
+ * is between `2.5.0` and `2.5.2`. Below it `fetchAvailableModels` returns 26
+ * models; at or above it, 32 — the extra six being the newest tiers
+ * (`gemini-3.7-flash-*`, `gemini-3.8-flash-*`), which include the model this
+ * repo ships as its default. A malformed version is treated as below the cut.
+ *
+ * So the claimed version is a **capability claim, not a description of the
+ * machine**, and a detected install that sits below the floor is not more
+ * honest — it is just a smaller dropdown. `2.5.5` clears the cut with room, and
+ * that is why it was the constant here before any of this was measured.
  */
-export const FALLBACK_VERSION = '2.5.5';
+export const MIN_VERSION = '2.5.5';
+
+/** Numeric segment compare. A non-numeric segment sorts below every number. */
+function compareVersions(a, b) {
+  const seg = (v) => String(v).split('.').map((x) => (/^\d+$/.test(x) ? Number(x) : -1));
+  const [A, B] = [seg(a), seg(b)];
+  for (let i = 0; i < Math.max(A.length, B.length); i += 1) {
+    const d = (A[i] ?? 0) - (B[i] ?? 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+/**
+ * The version to claim: whichever of the install and the floor is higher.
+ *
+ * A newer IDE than the floor is claimed as itself, so a machine that upgrades
+ * gets whatever that unlocks. An older one — or none at all, which is the
+ * normal case for AIDA, since what was signed into is the subscription and not
+ * the editor — claims the floor instead of narrowing its own model list.
+ */
+export function claimedVersion(detected, floor = MIN_VERSION) {
+  if (!detected) return floor;
+  return compareVersions(detected, floor) >= 0 ? detected : floor;
+}
 
 let cachedUserAgent = null;
 
 /**
- * The header, memoised — the lookup is up to eight file opens and this is asked
- * on every backend call.
+ * The header, memoised — the lookup is up to a dozen file opens and this is
+ * asked on every backend call.
  *
  * A config-supplied `userAgent` bypasses the cache entirely: it is already a
  * literal, and caching it would let a config reload be shadowed by whatever was
@@ -228,7 +257,7 @@ export function userAgent({
 } = {}) {
   if (override) return override;
   if (cachedUserAgent) return cachedUserAgent;
-  const version = pinned || ideVersion({ platform, env, home, paths }) || FALLBACK_VERSION;
+  const version = pinned || claimedVersion(ideVersion({ platform, env, home, paths }));
   cachedUserAgent = `antigravity/${version} ${goPlatform(platform)}/${goArch(arch)}`;
   return cachedUserAgent;
 }

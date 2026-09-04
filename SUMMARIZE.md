@@ -8074,10 +8074,10 @@ which is the shape that reproduces how the route actually calls it.
 ## D183
 ### The Antigravity header names Go's platform, not Node's
 
-The CloudCode backend filters on `User-Agent`, and it refuses a triple it has
-never issued the way it refuses a broken credential — so the header being wrong
-does not read as the header being wrong ([D178](#d178)). It was wrong on every
-machine that is not a Mac.
+The CloudCode backend requires a `User-Agent` and refuses a request without a
+plausible one — 403 *the caller does not have permission*, which reads like a
+dead credential rather than a bad header ([D178](#d178)). The one AIDA sent was
+wrong on every machine that is not a Mac.
 
 The builder read the version out of `/Applications/Antigravity IDE.app` and then
 wrote `darwin` as a **literal**, with `process.arch` for the other half. On
@@ -8110,10 +8110,9 @@ happens to sit on.
 
 **An unknown value claims a build that exists rather than being translated
 honestly.** Antigravity ships darwin/linux × amd64/arm64 plus windows/amd64.
-`freebsd` and `ppc64` have real Go names, and putting them on the wire would produce
-exactly the refusal this decision is about, so they fall back to `linux` and
-`amd64` — the same reasoning the original arch fallback had, applied to the
-platform column it was missing.
+`freebsd` and `ppc64` have real Go names, but no Antigravity build wears them, so
+they fall back to `linux` and `amd64` — the same reasoning the original arch
+fallback had, applied to the platform column it was missing.
 
 **The version lookup is cross-platform because the IDE is a VS Code fork.** On
 every platform the truth is the Electron app's `resources/app/package.json`;
@@ -8138,3 +8137,42 @@ a config reload is not shadowed by whatever was computed first. That is the
 escape hatch for the day the backend answers *this version of Antigravity is no
 longer supported* — a documented failure mode of this header, and one more
 refusal that reads like a bad token.
+
+**Measured against the live backend, and the premise was half wrong.** The fix
+was committed on the reasoning that the platform half is filtered. It is not:
+`antigravity/1.107.0 windows/amd64` and `antigravity/1.107.0 darwin/x64` return
+**byte-identical** responses. What the backend actually checks is that a
+`User-Agent` is present and looks like Antigravity at all — absent or `curl/8.0.1`
+is a **403** — and then it reads the **version**, which is the half nobody was
+looking at.
+
+**The version decides which models the subscription is offered.** `fetchAvailableModels`
+against the live account, platform held constant:
+
+| claimed version | models | newest tiers |
+|---|---|---|
+| `1.15.8`, `1.107.0`, `2.0.0`, `2.5.0` | 26 | 2 |
+| `2.5.2` … `99.99.99` | 32 | 8 |
+
+The cut is between `2.5.0` and `2.5.2`. The six that appear above it are
+`gemini-3.7-flash-{low,medium,high}` and `gemini-3.8-flash-{low,medium,high}` —
+and `gemini-3.8-flash-high` is the model this repo ships as its Antigravity
+default. A malformed version reads as below the cut. Nothing above `2.5.2`
+unlocks more, so this is a gate, not a ladder.
+
+**So the fix, as first committed, was a regression.** Teaching the lookup to find
+the real install replaced a claimed `2.5.5` with a detected `1.107.0` and took
+the model list from 32 to 26 — including the configured default. The version in
+this header is a **capability claim, not a description of the machine**, so it
+is now floored: `claimedVersion()` takes whichever of the install and
+`MIN_VERSION` is higher, comparing segments numerically because `1.107.0` beats
+`1.15.8` and string order says otherwise. A newer IDE than the floor is still
+claimed as itself, so an upgrade gets whatever it unlocks with no code change.
+That `2.5.5` was already the constant here, sitting just above a cut nobody had
+measured, is the tell that it was chosen by observation in the first place.
+
+**Verified live** on Windows against the real account: `antigravity/2.5.5
+windows/amd64`, 32 models, the default present. The platform half is now true
+even though nothing currently checks it — the header is a claim about this
+machine, and a claim that is false only stays harmless until the day it is read.
+

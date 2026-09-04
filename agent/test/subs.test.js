@@ -9,7 +9,7 @@ import { saveSub, readSub, subStatus, deleteSub, isSubId, subSelection, setSubMo
 import { createSubs } from '../src/subs/index.js';
 import { normaliseModels, normaliseQuota, normaliseLimits } from '../src/subs/antigravity/api.js';
 import { authUrl, accessToken, exchangeCode, forgetAccess } from '../src/subs/antigravity/auth.js';
-import { ideVersion, userAgent, resetUserAgentCache, idePaths, goPlatform, goArch, FALLBACK_VERSION } from '../src/subs/antigravity/constants.js';
+import { ideVersion, userAgent, resetUserAgentCache, idePaths, goPlatform, goArch, claimedVersion, MIN_VERSION } from '../src/subs/antigravity/constants.js';
 import { createAntigravityProvider, vendorOf } from '../src/providers/antigravity.js';
 
 /**
@@ -326,10 +326,48 @@ test('a version lookup that fails cannot fail the request', () => {
   resetUserAgentCache();
   assert.equal(
     userAgent({ platform: 'win32', arch: 'x64', paths: [torn] }),
-    `antigravity/${FALLBACK_VERSION} windows/amd64`,
+    `antigravity/${MIN_VERSION} windows/amd64`,
   );
   resetUserAgentCache();
   assert.match(userAgent({ platform: 'linux', arch: 'x64', paths: [] }), /^antigravity\/\d[\d.]* linux\/amd64$/);
+  resetUserAgentCache();
+});
+
+test('a detected version below the floor is not claimed, because it costs models', () => {
+  // Measured live: the version in this header decides which models the
+  // subscription is offered, and the cut is between 2.5.0 and 2.5.2 - below it
+  // 26 models come back, at or above it 32, the extra six being the newest
+  // tiers including this repo's own default (`gemini-3.8-flash-high`). So an
+  // older install is not the more honest claim, just the smaller dropdown.
+  assert.equal(claimedVersion('1.107.0'), MIN_VERSION, 'a real install below the cut still claims the floor');
+  assert.equal(claimedVersion('2.5.0'), MIN_VERSION);
+  assert.equal(claimedVersion(null), MIN_VERSION, 'no install at all');
+  assert.equal(claimedVersion(''), MIN_VERSION);
+
+  // At or above it, the install speaks for itself - so a machine that upgrades
+  // gets whatever the newer build unlocks, without a code change.
+  assert.equal(claimedVersion('2.5.5'), '2.5.5');
+  assert.equal(claimedVersion('2.6.0'), '2.6.0');
+  assert.equal(claimedVersion('10.0.0'), '10.0.0', 'segments compare as numbers, not as text');
+
+  // 1.107.0 vs 1.15.8 is the case string comparison gets backwards.
+  assert.equal(claimedVersion('1.107.0', '1.15.8'), '1.107.0');
+  assert.equal(claimedVersion('1.15.8', '1.107.0'), '1.107.0');
+
+  // A malformed version reads as below the cut on the wire, so it does here.
+  assert.equal(claimedVersion('not-a-version'), MIN_VERSION);
+  assert.equal(claimedVersion('2.5'), MIN_VERSION, 'a missing segment is zero, so 2.5 < 2.5.5');
+});
+
+test('the floor reaches the header a real install builds', () => {
+  const old = installAt('package.json', JSON.stringify({ name: 'Antigravity IDE', version: '1.107.0' }));
+  resetUserAgentCache();
+  // The platform half is still detected; only the version is floored.
+  assert.equal(userAgent({ platform: 'win32', arch: 'x64', paths: [old] }), `antigravity/${MIN_VERSION} windows/amd64`);
+
+  const fresh = installAt('package.json', JSON.stringify({ name: 'Antigravity IDE', version: '2.9.0' }));
+  resetUserAgentCache();
+  assert.equal(userAgent({ platform: 'darwin', arch: 'arm64', paths: [fresh] }), 'antigravity/2.9.0 darwin/arm64');
   resetUserAgentCache();
 });
 
