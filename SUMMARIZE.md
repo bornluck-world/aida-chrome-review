@@ -7840,7 +7840,10 @@ the checkboxes from the older stored set and undo it on screen. The box is
 cleared only once the new answer is in hand, so the bars already drawn do not
 blink through an empty gap for the length of a round trip — and cleared it is,
 including on a failure, because a bar left standing under a failed read is a
-number nobody measured.
+number nobody measured. The quota sits **above** the model list, under the
+button that re-reads it: what is left of the subscription is the fact the card
+is opened for, while the checkboxes are a setting — changed once and scrolled
+past — and with ~28 of them the bars were below the fold.
 
 **The picker's three columns, corrected 2026-09-03.** An option now reads
 `type · provider · vendor/model` — how the turn is paid for (`local`, `api`,

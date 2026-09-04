@@ -2694,8 +2694,10 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 .sub-status { display: flex; align-items: center; gap: 8px; }
 .sub-refresh { margin-left: auto; }
 /* Its own box so the Refresh button can redraw it without touching the model
-   list above. `:empty` because a zero-height child still earns the body's 8px
-   gap — a subscription with no quota drawn would keep a hole where it goes. */
+   list below it. `:empty` because a zero-height child still earns the body's
+   8px gap — a subscription with no quota drawn would keep a hole where it
+   goes, and it sits above the list, so the hole would be between the state
+   line and the checkboxes. */
 .sub-quota { display: flex; flex-direction: column; gap: 4px; }
 .sub-quota:empty { display: none; }
 

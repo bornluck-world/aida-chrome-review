@@ -8207,8 +8207,8 @@ async function renderSubQuota(box, id, already = null) {
   box.innerHTML = '';
 
   if (!quota.ok) {
-    // A quota failure is not a connection failure — say so without wiping the
-    // model list that rendered above it.
+    // A quota failure is not a connection failure — say so in this box alone,
+    // and leave the model list under it standing.
     const note = document.createElement('div');
     note.className = 'models-note';
     note.textContent = `Quota unavailable: ${explainReply(quota)}`;
@@ -8456,7 +8456,12 @@ function subCard(sub) {
   detail.className = 'sub-detail';
   const quota = document.createElement('div');
   quota.className = 'sub-quota';
-  bodyWrap.append(detail, quota);
+  // Quota above the model list: it is what is left of the subscription, which
+  // is the fact the card is opened for, and it now sits directly under the
+  // button that re-reads it. The checkboxes are a setting — changed once and
+  // then scrolled past — so they take the lower half rather than pushing the
+  // bars below the fold on a subscription with ~28 of them.
+  bodyWrap.append(quota, detail);
   card.append(bodyWrap);
 
   // The models and quota are a network round trip, so they load once — the
