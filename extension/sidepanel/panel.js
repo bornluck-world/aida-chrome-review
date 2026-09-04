@@ -8351,7 +8351,8 @@ function subCard(sub) {
     state.textContent = 'Not built yet';
     state.dataset.tone = 'muted';
   } else if (sub.connected) {
-    state.textContent = sub.email ? `Connected · ${sub.email}` : 'Connected';
+    const isEmail = typeof sub.email === 'string' && sub.email.includes('@');
+    state.textContent = isEmail ? `Connected · ${sub.email}` : 'Connected';
     state.dataset.tone = 'ok';
   } else {
     state.textContent = 'Not connected';

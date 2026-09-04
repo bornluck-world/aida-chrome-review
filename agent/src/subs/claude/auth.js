@@ -30,6 +30,23 @@ async function tokenRequest(c, body, { fetchImpl = fetch } = {}) {
   return data;
 }
 
+export async function fetchEmail(accessToken, { fetchImpl = fetch } = {}) {
+  try {
+    const res = await fetchImpl('https://api.anthropic.com/api/oauth/profile', {
+      headers: {
+        authorization: `Bearer ${accessToken}`,
+        'anthropic-beta': 'oauth-2025-04-20',
+        'user-agent': 'claude-code/0.2.29',
+      },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.account?.email ?? data?.email_address ?? data?.email ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function exchangeCode({ code, redirectUri, config = {}, home, deps = {} } = {}) {
   const c = claudeConfig(config);
   const data = await tokenRequest(c, {
@@ -40,9 +57,10 @@ export async function exchangeCode({ code, redirectUri, config = {}, home, deps 
   }, deps);
 
   const refreshToken = data.refresh_token || data.access_token;
-  saveSub(SUB_ID, { refreshToken, accessToken: data.access_token, email: data.email || 'claude-user' }, home ? { home } : {});
+  const email = (await fetchEmail(data.access_token, deps)) || data.email || null;
+  saveSub(SUB_ID, { refreshToken, accessToken: data.access_token, email }, home ? { home } : {});
   cacheAccess(data.access_token || refreshToken, data.expires_in || 3600);
-  return { email: data.email || 'claude-user', expiresAt: expiryFrom(data.expires_in) };
+  return { email, expiresAt: expiryFrom(data.expires_in) };
 }
 
 let cached = { token: null, expiresAt: 0 };
@@ -69,6 +87,14 @@ export async function accessToken({ config = {}, home, deps = {} } = {}) {
   // If active accessToken is stored, use it directly
   if (stored.accessToken) {
     cacheAccess(stored.accessToken, 3600);
+    if (!stored.email || !stored.email.includes('@')) {
+      fetchEmail(stored.accessToken, deps).then((em) => {
+        if (em) {
+          stored.email = em;
+          saveSub(SUB_ID, stored, home ? { home } : {});
+        }
+      }).catch(() => {});
+    }
     return stored.accessToken;
   }
 
@@ -83,6 +109,10 @@ export async function accessToken({ config = {}, home, deps = {} } = {}) {
 
       cacheAccess(data.access_token, data.expires_in);
       stored.accessToken = data.access_token;
+      if (!stored.email || !stored.email.includes('@')) {
+        const em = await fetchEmail(data.access_token, deps);
+        if (em) stored.email = em;
+      }
       saveSub(SUB_ID, stored, home ? { home } : {});
       return cached.token;
     } catch {

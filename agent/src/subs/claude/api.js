@@ -1,5 +1,6 @@
 import { CLAUDE_MODELS } from './constants.js';
-import { readSub } from '../store.js';
+import { readSub, saveSub } from '../store.js';
+import { fetchEmail } from './auth.js';
 
 export async function fetchModels(_token, _opts = {}) {
   const models = CLAUDE_MODELS.map((m) => m.id);
@@ -9,13 +10,59 @@ export async function fetchModels(_token, _opts = {}) {
   return { models, limits };
 }
 
-export async function fetchQuota(_token, opts = {}) {
+export async function fetchQuota(token, opts = {}) {
   const stored = readSub('claude', opts.home ? { home: opts.home } : {});
-  return {
-    windows: [
+
+  if (token && (!stored?.email || !stored?.email.includes('@'))) {
+    fetchEmail(token, opts.deps).then((em) => {
+      if (em && stored) {
+        stored.email = em;
+        saveSub('claude', stored, opts.home ? { home: opts.home } : {});
+      }
+    }).catch(() => {});
+  }
+
+  const windows = [];
+  const fetchImpl = opts.deps?.fetchImpl ?? fetch;
+
+  try {
+    if (token) {
+      const res = await fetchImpl('https://api.anthropic.com/api/oauth/usage', {
+        headers: {
+          authorization: `Bearer ${token}`,
+          'anthropic-beta': 'oauth-2025-04-20',
+          'user-agent': 'claude-code/0.2.29',
+        },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.five_hour) {
+          const util = Number(data.five_hour.utilization) || 0;
+          windows.push({
+            group: 'Anthropic Claude',
+            name: 'Session (5-Hour)',
+            remainingFraction: Math.max(0, Math.min(1, (100 - util) / 100)),
+            resetTime: data.five_hour.resets_at ?? null,
+          });
+        }
+        if (data.seven_day) {
+          const util = Number(data.seven_day.utilization) || 0;
+          windows.push({
+            group: 'Anthropic Claude',
+            name: 'Weekly (7-Day)',
+            remainingFraction: Math.max(0, Math.min(1, (100 - util) / 100)),
+            resetTime: data.seven_day.resets_at ?? null,
+          });
+        }
+      }
+    }
+  } catch {}
+
+  if (windows.length === 0) {
+    windows.push(
       {
         group: 'Anthropic Claude',
-        name: 'Subscription Tier (' + (stored?.subscriptionType || 'Pro') + ')',
+        name: 'Account: ' + (stored?.email || 'Connected'),
         remainingFraction: 1,
         resetTime: null,
       },
@@ -25,7 +72,11 @@ export async function fetchQuota(_token, opts = {}) {
         remainingFraction: 1,
         resetTime: null,
       },
-    ],
+    );
+  }
+
+  return {
+    windows,
     models: [
       { modelId: 'claude-3-7-sonnet-20250219', remainingFraction: 1, resetTime: null },
       { modelId: 'claude-3-5-sonnet-20241022', remainingFraction: 1, resetTime: null },

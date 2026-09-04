@@ -30,6 +30,27 @@ async function tokenRequest(c, body, { fetchImpl = fetch } = {}) {
   return data;
 }
 
+function decodeJwt(tok) {
+  try {
+    const parts = String(tok || '').split('.');
+    if (parts.length < 2) return null;
+    return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export function extractEmail(data = {}) {
+  const idPayload = decodeJwt(data.id_token);
+  if (idPayload?.email && typeof idPayload.email === 'string') return idPayload.email;
+  const accessPayload = decodeJwt(data.access_token);
+  if (accessPayload?.['https://api.openai.com/profile']?.email) {
+    return accessPayload['https://api.openai.com/profile'].email;
+  }
+  if (accessPayload?.email && typeof accessPayload.email === 'string') return accessPayload.email;
+  return data.email || null;
+}
+
 export async function exchangeCode({ code, redirectUri, config = {}, home, deps = {} } = {}) {
   const c = codexConfig(config);
   const data = await tokenRequest(c, {
@@ -40,9 +61,10 @@ export async function exchangeCode({ code, redirectUri, config = {}, home, deps 
   }, deps);
 
   const refreshToken = data.refresh_token || data.access_token;
-  saveSub(SUB_ID, { refreshToken, accessToken: data.access_token, email: data.account_id || 'codex-user' }, home ? { home } : {});
+  const email = extractEmail(data);
+  saveSub(SUB_ID, { refreshToken, accessToken: data.access_token, accountId: data.account_id, email }, home ? { home } : {});
   cacheAccess(data.access_token || refreshToken, data.expires_in || 3600);
-  return { email: data.account_id || 'codex-user', expiresAt: expiryFrom(data.expires_in) };
+  return { email, expiresAt: expiryFrom(data.expires_in) };
 }
 
 let cached = { token: null, expiresAt: 0 };
@@ -69,6 +91,13 @@ export async function accessToken({ config = {}, home, deps = {} } = {}) {
   // If active accessToken is stored, use it directly
   if (stored.accessToken) {
     cacheAccess(stored.accessToken, 3600);
+    if (!stored.email || !stored.email.includes('@')) {
+      const em = extractEmail({ access_token: stored.accessToken });
+      if (em) {
+        stored.email = em;
+        saveSub(SUB_ID, stored, home ? { home } : {});
+      }
+    }
     return stored.accessToken;
   }
 

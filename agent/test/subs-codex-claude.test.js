@@ -24,6 +24,21 @@ test('createSubs lists antigravity, codex, and claude as built subscriptions', (
   assert.equal(byId.claude.label, 'Anthropic Claude');
 });
 
+test('connected subscriptions report user emails rather than placeholder strings', () => {
+  const subs = createSubs();
+  const list = subs.list();
+  const byId = Object.fromEntries(list.map((s) => [s.id, s]));
+
+  for (const id of ['antigravity', 'codex', 'claude']) {
+    const sub = byId[id];
+    if (sub && sub.connected) {
+      assert.ok(sub.email && sub.email.includes('@'), `${id} email should contain @, got ${sub.email}`);
+      assert.ok(!sub.email.startsWith('ChatGPT'), `${id} email must not be placeholder ChatGPT (...)`);
+      assert.ok(!sub.email.startsWith('Claude ('), `${id} email must not be placeholder Claude (...)`);
+    }
+  }
+});
+
 test('codex and claude api fetchModels return models with limits', async () => {
   const codex = await fetchCodexModels('dummy-token');
   assert.ok(codex.models.includes('gpt-5.6-turbo'));

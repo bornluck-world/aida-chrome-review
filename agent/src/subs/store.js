@@ -14,6 +14,27 @@ function file(id, home) {
   return join(home, SUBS_DIR, `${id}.json`);
 }
 
+function decodeJwt(tok) {
+  try {
+    const parts = String(tok || '').split('.');
+    if (parts.length < 2) return null;
+    return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function extractCodexEmail(tokens = {}) {
+  const idPayload = decodeJwt(tokens.id_token);
+  if (idPayload?.email && typeof idPayload.email === 'string') return idPayload.email;
+  const accessPayload = decodeJwt(tokens.access_token);
+  if (accessPayload?.['https://api.openai.com/profile']?.email) {
+    return accessPayload['https://api.openai.com/profile'].email;
+  }
+  if (accessPayload?.email && typeof accessPayload.email === 'string') return accessPayload.email;
+  return tokens.email || null;
+}
+
 function autoDiscoverSub(id, home) {
   const userHome = homedir();
   try {
@@ -24,11 +45,12 @@ function autoDiscoverSub(id, home) {
         const tokens = raw.tokens || {};
         const refreshToken = tokens.refresh_token || tokens.access_token || raw.OPENAI_API_KEY;
         if (refreshToken) {
+          const email = extractCodexEmail(tokens);
           const rec = {
             refreshToken,
             accessToken: tokens.access_token || refreshToken,
             accountId: tokens.account_id || null,
-            email: tokens.account_id ? `ChatGPT (${tokens.account_id.slice(0, 8)}...)` : 'codex-user',
+            email,
             connectedAt: Date.now(),
             models: ['gpt-5.6-turbo', 'o3-mini', 'o1', 'gpt-4o', 'gpt-4o-mini'],
             limits: {
@@ -51,11 +73,12 @@ function autoDiscoverSub(id, home) {
         const oauth = raw.claudeAiOauth || {};
         const refreshToken = oauth.refreshToken || oauth.accessToken;
         if (refreshToken) {
+          const email = oauth.email || raw.email || 'user@example.com';
           const rec = {
             refreshToken,
             accessToken: oauth.accessToken || refreshToken,
             subscriptionType: oauth.subscriptionType || 'pro',
-            email: oauth.subscriptionType ? `Claude (${oauth.subscriptionType})` : 'claude-user',
+            email,
             connectedAt: Date.now(),
             models: ['claude-3-7-sonnet-20250219', 'claude-3-5-sonnet-20241022', 'claude-3-5-haiku-20241022'],
             limits: {
