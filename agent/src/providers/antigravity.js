@@ -291,7 +291,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         headers: {
           authorization: `Bearer ${token}`,
           'content-type': 'application/json',
-          'user-agent': userAgent(),
+          'user-agent': userAgent(c),
           'x-goog-api-client': c.apiClient,
         },
         body: JSON.stringify(body),

@@ -189,6 +189,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D180](#d180) | Delete keeps the conversation; the word stays | 2026-08-27 |
 | [D181](#d181) | A subscription speaks the house dialect — tools, skills, and streaming | 2026-08-27 |
 | [D182](#d182) | A tool loop condenses its own history while it is still running | 2026-09-03 |
+| [D183](#d183) | The Antigravity header names Go’s platform, not Node’s | 2026-09-05 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -8069,3 +8070,71 @@ fewer results than the keep threshold gives a *negative* end index, and
 condensed its oldest result while still under the threshold. Found because the
 test walks a loop round by round rather than checking one finished conversation,
 which is the shape that reproduces how the route actually calls it.
+
+## D183
+### The Antigravity header names Go's platform, not Node's
+
+The CloudCode backend filters on `User-Agent`, and it refuses a triple it has
+never issued the way it refuses a broken credential — so the header being wrong
+does not read as the header being wrong ([D178](#d178)). It was wrong on every
+machine that is not a Mac.
+
+The builder read the version out of `/Applications/Antigravity IDE.app` and then
+wrote `darwin` as a **literal**, with `process.arch` for the other half. On
+Windows it produced `antigravity/2.5.5 darwin/x64` — a macOS build claimed by a
+Windows process, at an architecture spelling no Antigravity release uses.
+
+**The half that hid the bug is the arch.** `x64` is Node's word. The wire's word
+is `amd64`, because the header is written by the language server, which is a Go
+binary — the `x-goog-api-client: gl-go/1.28` sent beside it is Google's own "Go
+client" token, and it is the tell. Confirmed three ways rather than assumed:
+published captures show `antigravity/1.15.8 windows/amd64`,
+`antigravity/1.104.0 darwin/arm64` and `antigravity/1.15.8 linux/amd64`; and the
+shipped `language_server_windows_x64.exe` on this machine carries `windows/amd64`
+as a literal, Go's own `GOOS/GOARCH` vocabulary, not `win32/x64`.
+
+So the mapping is Go's, in both columns:
+
+| `process.platform` | wire | `process.arch` | wire |
+|---|---|---|---|
+| `win32` | `windows` | `x64` | `amd64` |
+| `darwin` | `darwin` | `arm64` | `arm64` |
+| `linux` | `linux` | | |
+
+**Two of the six spellings collide, which is the whole reason this survived.**
+`darwin` and `arm64` are the same word in both tables, so on the Apple Silicon
+Mac it was written on, the wrong table and the right one agree — and every check
+that machine could make passed. The tests therefore fix each platform
+explicitly; one that reads `process.platform` proves only the row the runner
+happens to sit on.
+
+**An unknown value claims a build that exists rather than being translated
+honestly.** Antigravity ships darwin/linux × amd64/arm64 plus windows/amd64.
+`freebsd` and `ppc64` have real Go names, and putting them on the wire would produce
+exactly the refusal this decision is about, so they fall back to `linux` and
+`amd64` — the same reasoning the original arch fallback had, applied to the
+platform column it was missing.
+
+**The version lookup is cross-platform because the IDE is a VS Code fork.** On
+every platform the truth is the Electron app's `resources/app/package.json`;
+macOS additionally has the bundle `Info.plist`, which is still read first there
+because it is what this build has always read and is known to work. Several
+candidates per platform, first readable one wins — the Windows install root was
+renamed from `…\Programs\Antigravity\` to `…\Programs\Antigravity IDE\`, and a
+machine that upgraded through the rename can have either. Verified on this
+Windows box against the real install: `antigravity/1.107.0 windows/amd64`, read
+from `%LOCALAPPDATA%\Programs\Antigravity IDE\resources\app\package.json`.
+
+**A version lookup cannot fail a request.** Every read is a candidate that
+either answers or does not — a missing file, an unreadable one, a `package.json`
+truncated mid-upgrade, a plist without the key. None of them throws, and no
+install at all falls back to a known-good version string, because a machine with
+no IDE installed is the *normal* case for AIDA: what was signed into is the
+subscription, not the editor.
+
+**Config can pin the whole header.** `subs.antigravity.userAgent` overrides it
+outright and `ideVersion` overrides just the version, both bypassing the memo so
+a config reload is not shadowed by whatever was computed first. That is the
+escape hatch for the day the backend answers *this version of Antigravity is no
+longer supported* — a documented failure mode of this header, and one more
+refusal that reads like a bad token.

@@ -14,7 +14,7 @@ function headers(token, c) {
   return {
     authorization: `Bearer ${token}`,
     'content-type': 'application/json',
-    'user-agent': userAgent(),
+    'user-agent': userAgent(c),
     'x-goog-api-client': c.apiClient,
   };
 }

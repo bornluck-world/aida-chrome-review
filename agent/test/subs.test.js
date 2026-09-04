@@ -9,7 +9,7 @@ import { saveSub, readSub, subStatus, deleteSub, isSubId, subSelection, setSubMo
 import { createSubs } from '../src/subs/index.js';
 import { normaliseModels, normaliseQuota, normaliseLimits } from '../src/subs/antigravity/api.js';
 import { authUrl, accessToken, exchangeCode, forgetAccess } from '../src/subs/antigravity/auth.js';
-import { ideVersion, userAgent, resetUserAgentCache } from '../src/subs/antigravity/constants.js';
+import { ideVersion, userAgent, resetUserAgentCache, idePaths, goPlatform, goArch, FALLBACK_VERSION } from '../src/subs/antigravity/constants.js';
 import { createAntigravityProvider, vendorOf } from '../src/providers/antigravity.js';
 
 /**
@@ -240,17 +240,136 @@ test('the two quota responses fold into one shape the panel draws', () => {
 
 /* ---------- the User-Agent, derived from the install ---------- */
 
-test('the User-Agent is built from the installed IDE, and falls back cleanly', () => {
+/**
+ * The header is Go's `GOOS/GOARCH`, not Node's `process.platform`/`process.arch`.
+ *
+ * Two of the six spellings collide - `darwin` and `arm64` are the same word in
+ * both tables - and an Apple Silicon Mac is the machine this was written on, so
+ * the wrong table passed every check that machine could make. These cases fix
+ * each platform explicitly rather than asking the host what it is, because a
+ * test that reads `process.platform` proves only the one row the CI box sits on.
+ */
+
+const PLIST = (v) => `<plist><dict><key>CFBundleShortVersionString</key><string>${v}</string></dict></plist>`;
+
+/** A candidate file of either kind, written somewhere disposable. */
+function installAt(name, body) {
+  const file = join(mkdtempSync(join(tmpdir(), 'aida-ide-')), name);
+  writeFileSync(file, body);
+  return file;
+}
+
+test('the User-Agent names the running platform, not the one it was written on', () => {
+  const plist = installAt('Info.plist', PLIST('9.9.9'));
+  // `paths` pins the lookup so no case can be answered by an IDE that happens
+  // to be installed on the machine running the suite.
+  const ua = (platform, arch) => {
+    resetUserAgentCache();
+    return userAgent({ platform, arch, paths: [plist] });
+  };
+
+  assert.equal(ua('win32', 'x64'), 'antigravity/9.9.9 windows/amd64', 'win32 is Node\u2019s word; the wire says windows');
+  assert.equal(ua('win32', 'arm64'), 'antigravity/9.9.9 windows/arm64');
+  assert.equal(ua('darwin', 'x64'), 'antigravity/9.9.9 darwin/amd64', 'x64 is Node\u2019s word; the wire says amd64');
+  assert.equal(ua('darwin', 'arm64'), 'antigravity/9.9.9 darwin/arm64', 'the one row the old table got right');
+  assert.equal(ua('linux', 'x64'), 'antigravity/9.9.9 linux/amd64');
+  assert.equal(ua('linux', 'arm64'), 'antigravity/9.9.9 linux/arm64');
   resetUserAgentCache();
-  const plist = join(mkdtempSync(join(tmpdir(), 'aida-plist-')), 'Info.plist');
-  writeFileSync(plist, '<plist><dict><key>CFBundleShortVersionString</key><string>9.9.9</string></dict></plist>');
-  assert.equal(ideVersion(plist), '9.9.9');
-  assert.equal(userAgent({ plistPath: plist, arch: 'arm64' }), 'antigravity/9.9.9 darwin/arm64');
+});
+
+test('an unknown platform or architecture claims a build Antigravity actually ships', () => {
+  // Antigravity ships darwin/linux x amd64/arm64 plus windows/amd64. Translating
+  // `freebsd` or `ppc64` honestly would put a triple on the wire that the
+  // backend has never issued, which it refuses like a bad credential.
+  assert.equal(goPlatform('freebsd'), 'linux');
+  assert.equal(goPlatform('sunos'), 'linux');
+  assert.equal(goArch('ia32'), 'amd64');
+  assert.equal(goArch('ppc64'), 'amd64');
+  // And the three that are real pass through unchanged.
+  assert.equal(goPlatform('win32'), 'windows');
+  assert.equal(goPlatform('darwin'), 'darwin');
+  assert.equal(goPlatform('linux'), 'linux');
+});
+
+test('the version is read from a plist on macOS and a package.json everywhere else', () => {
+  const plist = installAt('Info.plist', PLIST('2.9.1'));
+  assert.equal(ideVersion({ paths: [plist] }), '2.9.1');
+
+  // The IDE is a VS Code fork, so on Windows and Linux the truth is the
+  // Electron app's own package.json.
+  const pkg = installAt('package.json', JSON.stringify({ name: 'Antigravity IDE', version: '1.15.8' }));
+  assert.equal(ideVersion({ paths: [pkg] }), '1.15.8');
+
+  // First readable candidate wins, so a stale install listed later is ignored.
+  assert.equal(ideVersion({ paths: ['/nope/Info.plist', pkg, plist] }), '1.15.8');
+});
+
+test('a version lookup that fails cannot fail the request', () => {
+  resetUserAgentCache();
+  // No install at all.
+  assert.equal(ideVersion({ paths: [] }), null);
+  assert.equal(ideVersion({ paths: ['/nope/Info.plist', '/nope/package.json'] }), null);
+
+  // A file that exists and says nothing useful: a plist without the key, a
+  // package.json truncated mid-upgrade, one with no version. Each is "this
+  // candidate does not answer" rather than a throw - a header is never worth
+  // failing a sign-in over, let alone startup.
+  const empty = installAt('Info.plist', '<plist><dict></dict></plist>');
+  const torn = installAt('package.json', '{"name":"Antigravity IDE","vers');
+  const bare = installAt('package.json', JSON.stringify({ name: 'Antigravity IDE' }));
+  assert.equal(ideVersion({ paths: [empty] }), null);
+  assert.equal(ideVersion({ paths: [torn] }), null);
+  assert.equal(ideVersion({ paths: [bare] }), null);
+
+  // And the header still comes out whole, on the known-good fallback, with the
+  // platform half still correct - the half this suite is about.
+  resetUserAgentCache();
+  assert.equal(
+    userAgent({ platform: 'win32', arch: 'x64', paths: [torn] }),
+    `antigravity/${FALLBACK_VERSION} windows/amd64`,
+  );
+  resetUserAgentCache();
+  assert.match(userAgent({ platform: 'linux', arch: 'x64', paths: [] }), /^antigravity\/\d[\d.]* linux\/amd64$/);
+  resetUserAgentCache();
+});
+
+test('the candidate paths follow each platform\u2019s real install root', () => {
+  const win = idePaths({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local', ProgramFiles: 'C:\\Program Files' } });
+  // The install folder was renamed from `Antigravity` to `Antigravity IDE`, so a
+  // machine that upgraded through the rename can have either.
+  assert.ok(win.some((p) => p.includes('Antigravity IDE') && p.includes('AppData')), 'the per-user install');
+  assert.ok(win.some((p) => p.includes('Program Files')), 'the machine-wide install');
+  assert.ok(win.every((p) => p.endsWith('package.json')), 'there is no plist on Windows');
+
+  const mac = idePaths({ platform: 'darwin', env: {}, home: '/Users/a' });
+  assert.ok(mac[0].endsWith('Info.plist'), 'the bundle is asked first, as it always was');
+  assert.ok(mac.some((p) => p.includes('Antigravity IDE.app')));
+
+  const lin = idePaths({ platform: 'linux', env: {}, home: '/home/a' });
+  assert.ok(lin.some((p) => p.includes('usr') && p.includes('share')));
+  assert.ok(lin.some((p) => p.includes('opt')));
+  assert.ok(lin.every((p) => p.endsWith('package.json')));
+
+  // An environment with nothing set yields no candidates rather than paths
+  // built out of `undefined`.
+  assert.deepEqual(idePaths({ platform: 'win32', env: {} }), []);
+});
+
+test('config can pin the header for the day the backend stops accepting it', () => {
+  // The backend answers a too-old version with "this version of Antigravity is
+  // no longer supported", which reads like a broken credential. A full override
+  // is the escape hatch, and it bypasses the memo so a config reload is not
+  // shadowed by whatever was computed first.
+  resetUserAgentCache();
+  userAgent({ platform: 'linux', arch: 'x64', paths: [] });
+  assert.equal(userAgent({ userAgent: 'antigravity/3.0.0 windows/amd64' }), 'antigravity/3.0.0 windows/amd64');
 
   resetUserAgentCache();
-  // No IDE → a known-good default rather than a broken header.
-  assert.equal(ideVersion('/nope/Info.plist'), null);
-  assert.match(userAgent({ plistPath: '/nope/Info.plist', arch: 'x64' }), /^antigravity\/\d/);
+  assert.equal(
+    userAgent({ platform: 'win32', arch: 'arm64', ideVersion: '1.104.0', paths: [] }),
+    'antigravity/1.104.0 windows/arm64',
+    'a pinned version still gets a detected platform',
+  );
   resetUserAgentCache();
 });
 
