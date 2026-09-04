@@ -443,9 +443,23 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     // out ([D178](../../../SUMMARIZE.md#d178)).
     get models() {
       if (!connected()) return [];
+      const stated = subLimits(SUB_ID, null, storeOpts) ?? {};
       // The maker, not the reseller — see `vendorOf`. `null` where the family is
       // unknown, which the picker reads as "name the subscription instead".
-      return offered().map((id) => ({ id, vendor: vendorOf(id) }));
+      return offered().map((id) => ({
+        id,
+        vendor: vendorOf(id),
+        // The window, per model, from the same stored limits the Subs tab draws
+        // its chip from. Here as well as on `contextTokens` above because the
+        // two are read by different callers: the getter answers "what can the
+        // model that is about to answer hold", and this list is where the Chat
+        // context bar looks up the window of whichever model is *picked*. It
+        // never reads a provider-level field, so a subscription that states its
+        // window only there measures every turn against nothing — no `x / y
+        // tokens` line, and no autocompact, which needs the share to have a
+        // denominator.
+        contextTokens: stated[id]?.contextTokens ?? null,
+      }));
     },
     // Gemini function calling, which is also what puts tool-requiring skills on
     // the table: `skillsFor` gates them on this flag, so one field decides both

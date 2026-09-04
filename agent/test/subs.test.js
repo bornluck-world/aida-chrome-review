@@ -839,6 +839,56 @@ test('the subscription is a provider, and its ticked models reach /providers', a
   assert.equal(cleared.providers.find((p) => p.name === 'antigravity').models, undefined);
 });
 
+test('a subscription states each model window where the context bar reads it', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const auth = { authorization: `Bearer ${agent.token}` };
+  const home = agent.ctx.config.home;
+
+  saveSub('antigravity', { refreshToken: 'r', email: 'me@x.y' }, { home });
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; forgetAccess(); });
+  globalThis.fetch = async (u, init) => {
+    const url = String(u);
+    if (url.includes('oauth2.googleapis.com/token')) return new Response(JSON.stringify({ access_token: 't', expires_in: 3600 }), { status: 200 });
+    if (url.includes('fetchAvailableModels')) {
+      return new Response(JSON.stringify({
+        models: [
+          { name: 'models/gemini-3.7-flash-high', maxTokens: 1_048_576, maxOutputTokens: 65_536 },
+          { name: 'models/mystery-1' }, // states nothing about its window
+        ],
+      }), { status: 200 });
+    }
+    return realFetch(u, init);
+  };
+  forgetAccess();
+  await agent.fetch('/subs/antigravity/models', { headers: auth });
+
+  const listed = await (await agent.fetch('/providers', { headers: auth })).json();
+  const anti = listed.providers.find((p) => p.name === 'antigravity');
+  assert.equal(anti.models[0].contextTokens, 1_048_576, 'the window travels with the model, not only with the provider');
+  assert.equal(anti.models[1].contextTokens, null, 'a model that stated no window is null, not a guess');
+
+  // The panel is the thing that has to find it, so ask the panel's own
+  // function rather than trusting the shape ([D139](../../SUMMARIZE.md#d139)).
+  // `usageOf` was the bug: it looks the window up on the picked model's entry
+  // in this list and nowhere else, so a subscription that stated it only on the
+  // provider measured every turn against nothing.
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  const from = panelJs.indexOf('function usageOf(');
+  const usageOf = new Function(
+    'providerCache',
+    `${panelJs.slice(from, panelJs.indexOf('\n}\n', from) + 2)}\nreturn usageOf;`,
+  )(listed.providers);
+
+  // The shape the Antigravity adapter reports: Gemini's own counts, mapped.
+  const bar = usageOf({ prompt_tokens: 12_000, completion_tokens: 400 }, 'antigravity', 'gemini-3.7-flash-high');
+  assert.deepEqual(bar, { used: 12_400, size: 1_048_576 }, 'both halves counted, against the model\'s window');
+  // Autocompact needs the same denominator: no size, no share, no compaction.
+  assert.ok(bar.used / bar.size > 0, 'the share has something to divide by');
+  assert.equal(usageOf({ prompt_tokens: 10 }, 'antigravity', 'mystery-1').size, null, 'and stays dark where nothing is known');
+});
+
 test('setting models refuses a disconnected subscription and a bad shape', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());

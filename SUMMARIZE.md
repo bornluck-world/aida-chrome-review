@@ -7832,6 +7832,21 @@ dimmed — the per-model `limits` D181 reads from the backend, now returned
 alongside the model list so the tab can size a Subs model like its peers rather
 than leaving it the one row with no window stated.
 
+**The same window, where the turn is actually measured, 2026-09-04.** The chip
+above put the number on the Subs *tab*; the Chat context bar still read
+`— / —` for a subscription and drew nothing. The provider stated its window on
+a provider-level `contextTokens` getter, and the panel reads it off the *picked
+model's entry in the models list* (`usageOf`, `renderContextLimit`) and nowhere
+else — the one shape a hosted provider has and this one did not. So each entry
+in `get models()` now carries its own `contextTokens`, from the same stored
+limits the chip draws from, `null` where the backend stated nothing. Two things
+were dark because of it, not one: the `x / y tokens · z%` line, and **autocompact**
+— which computes a share, and had no denominator to divide by, so a subscription
+was the one provider that could fill its window without ever compacting. The
+regression is guarded by lifting the panel's own `usageOf` and asking *it* for
+the size, rather than asserting on the shape the provider emits: the bug was
+precisely the two disagreeing about where the number lives.
+
 **A shape the stub did not have, found live.** The real `fetchAvailableModels`
 returns `models` (and levels of the sort hierarchy) as JSON **maps keyed by id**,
 not arrays — which the reference's Python parser tolerates silently (iterating a
