@@ -65,7 +65,9 @@ test('a refresh token round-trips at 0600 and is never handed back by status', a
 
     // On disk, 0600 like the bearer token and the provider keys.
     const file = join(home, 'subs', 'antigravity.json');
-    assert.equal(statSync(file).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(file).mode & 0o777, 0o600);
+    }
     assert.equal(readSub('antigravity', { home }).refreshToken, 'r-secret');
 
     assert.equal(deleteSub('antigravity', { home }), true);

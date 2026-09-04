@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-import { subStatus, deleteSub, subSelection, setSubModels, setSubLimits, hasSubSelection, subEffort, setSubEffort } from '../subs/store.js';
+import { subStatus, deleteSub, subSelection, setSubModels, setSubLimits, hasSubSelection, subEffort, setSubEffort, reconnectSub } from '../subs/store.js';
 import { log } from '../logger.js';
 
 /**
@@ -137,6 +137,11 @@ export function subsRoutes(ctx) {
   router.post('/subs/:id/login', (req, res) => {
     const sub = ctx.subs.get(req.params.id);
     if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
+    const reconnected = reconnectSub(req.params.id, { home: ctx.config.home });
+    if (reconnected) {
+      log.info('sub_reconnected', { id: req.params.id });
+      return res.json({ connected: true });
+    }
     const url = sub.auth.authUrl({ redirectUri: redirectUri(ctx), config: ctx.config });
     res.json({ authUrl: url });
   });

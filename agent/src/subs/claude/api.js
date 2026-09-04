@@ -29,23 +29,6 @@ export async function fetchModels(token, opts = {}) {
             const out = m.max_tokens || 128000;
             limits[id] = { contextTokens: ctx, maxOutputTokens: out };
           }
-          // Add standard aliases
-          if (models.some((m) => m.includes('fable')) && !models.includes('fable')) {
-            models.push('fable');
-            limits['fable'] = { contextTokens: 1000000, maxOutputTokens: 128000 };
-          }
-          if (models.some((m) => m.includes('opus')) && !models.includes('opus')) {
-            models.push('opus');
-            limits['opus'] = { contextTokens: 1000000, maxOutputTokens: 128000 };
-          }
-          if (models.some((m) => m.includes('sonnet')) && !models.includes('sonnet')) {
-            models.push('sonnet');
-            limits['sonnet'] = { contextTokens: 1000000, maxOutputTokens: 128000 };
-          }
-          if (models.some((m) => m.includes('haiku')) && !models.includes('haiku')) {
-            models.push('haiku');
-            limits['haiku'] = { contextTokens: 200000, maxOutputTokens: 8192 };
-          }
           return { models, limits };
         }
       }

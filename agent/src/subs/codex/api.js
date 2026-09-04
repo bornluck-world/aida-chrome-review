@@ -28,19 +28,6 @@ export async function fetchModels(token, opts = {}) {
             const out = m.max_output_tokens || 128000;
             limits[slug] = { contextTokens: ctx, maxOutputTokens: out };
           }
-          // Add friendly aliases for popular sol, terra, luna if present
-          if (models.includes('gpt-5.6-sol') && !models.includes('sol')) {
-            models.push('sol');
-            limits['sol'] = limits['gpt-5.6-sol'];
-          }
-          if (models.includes('gpt-5.6-terra') && !models.includes('terra')) {
-            models.push('terra');
-            limits['terra'] = limits['gpt-5.6-terra'];
-          }
-          if (models.includes('gpt-5.6-luna') && !models.includes('luna')) {
-            models.push('luna');
-            limits['luna'] = limits['gpt-5.6-luna'];
-          }
           return { models, limits };
         }
       }

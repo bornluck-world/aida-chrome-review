@@ -1,4 +1,4 @@
-import { subStatus } from './store.js';
+import { subStatus, subEffort } from './store.js';
 import * as antigravityAuth from './antigravity/auth.js';
 import * as antigravityApi from './antigravity/api.js';
 import * as codexAuth from './codex/auth.js';
@@ -59,13 +59,14 @@ export function createSubs(config = {}) {
       return DESCRIPTORS.map((d) => {
         if (!d.built) return { id: d.id, label: d.label, built: false, connected: false };
         const status = subStatus(d.id, config.home ? { home: config.home } : {});
+        const effort = subEffort(d.id, config.home ? { home: config.home } : {});
         return {
           id: d.id,
           label: d.label,
           built: true,
           connected: status.connected,
           email: status.email,
-          effort: status.effort ?? 'medium',
+          effort,
         };
       });
     },

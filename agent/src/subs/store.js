@@ -54,16 +54,12 @@ function autoDiscoverSub(id, home) {
             connectedAt: Date.now(),
             models: [
               'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna',
-              'sol', 'terra', 'luna',
               'gpt-5.6-turbo', 'o3', 'o3-mini', 'o1', 'o1-mini', 'gpt-4o', 'gpt-4o-mini',
             ],
             limits: {
               'gpt-5.6-sol': { contextTokens: 1050000, maxOutputTokens: 128000 },
               'gpt-5.6-terra': { contextTokens: 1050000, maxOutputTokens: 128000 },
               'gpt-5.6-luna': { contextTokens: 1050000, maxOutputTokens: 128000 },
-              'sol': { contextTokens: 1050000, maxOutputTokens: 128000 },
-              'terra': { contextTokens: 1050000, maxOutputTokens: 128000 },
-              'luna': { contextTokens: 1050000, maxOutputTokens: 128000 },
               'gpt-5.6-turbo': { contextTokens: 1048576, maxOutputTokens: 65536 },
               'o3': { contextTokens: 200000, maxOutputTokens: 100000 },
               'o3-mini': { contextTokens: 200000, maxOutputTokens: 100000 },
@@ -93,27 +89,23 @@ function autoDiscoverSub(id, home) {
             email,
             connectedAt: Date.now(),
             models: [
-              'claude-fable-5-1', 'claude-fable-5', 'fable',
-              'claude-5-opus', 'claude-opus-4-6-thinking', 'claude-3-opus-20240229', 'opus',
-              'claude-5-sonnet', 'claude-sonnet-4-6', 'claude-3-7-sonnet-20250219', 'claude-3-5-sonnet-20241022', 'sonnet',
-              'claude-4-5-haiku', 'claude-3-5-haiku-20241022', 'haiku',
+              'claude-fable-5-1', 'claude-fable-5',
+              'claude-5-opus', 'claude-opus-4-6-thinking', 'claude-3-opus-20240229',
+              'claude-5-sonnet', 'claude-sonnet-4-6', 'claude-3-7-sonnet-20250219', 'claude-3-5-sonnet-20241022',
+              'claude-4-5-haiku', 'claude-3-5-haiku-20241022',
             ],
             limits: {
               'claude-fable-5-1': { contextTokens: 1000000, maxOutputTokens: 128000 },
               'claude-fable-5': { contextTokens: 1000000, maxOutputTokens: 128000 },
-              'fable': { contextTokens: 1000000, maxOutputTokens: 128000 },
               'claude-5-opus': { contextTokens: 1000000, maxOutputTokens: 128000 },
               'claude-opus-4-6-thinking': { contextTokens: 250000, maxOutputTokens: 64000 },
               'claude-3-opus-20240229': { contextTokens: 200000, maxOutputTokens: 4096 },
-              'opus': { contextTokens: 1000000, maxOutputTokens: 128000 },
               'claude-5-sonnet': { contextTokens: 1000000, maxOutputTokens: 128000 },
               'claude-sonnet-4-6': { contextTokens: 250000, maxOutputTokens: 64000 },
               'claude-3-7-sonnet-20250219': { contextTokens: 200000, maxOutputTokens: 65536 },
               'claude-3-5-sonnet-20241022': { contextTokens: 200000, maxOutputTokens: 8192 },
-              'sonnet': { contextTokens: 1000000, maxOutputTokens: 128000 },
               'claude-4-5-haiku': { contextTokens: 200000, maxOutputTokens: 8192 },
               'claude-3-5-haiku-20241022': { contextTokens: 200000, maxOutputTokens: 8192 },
-              'haiku': { contextTokens: 200000, maxOutputTokens: 8192 },
             },
           };
           write(id, rec, home);
@@ -125,12 +117,29 @@ function autoDiscoverSub(id, home) {
   return null;
 }
 
+function disconnectedFile(id, home) {
+  return join(home, SUBS_DIR, `${id}.disconnected`);
+}
+
+export function clearSubDisconnected(id, { home = aidaHome() } = {}) {
+  if (!isSubId(id)) return;
+  try {
+    rmSync(disconnectedFile(id, home), { force: true });
+  } catch {}
+}
+
+export function reconnectSub(id, { home = aidaHome() } = {}) {
+  clearSubDisconnected(id, { home });
+  return autoDiscoverSub(id, home);
+}
+
 export function readSub(id, { home = aidaHome() } = {}) {
   if (!isSubId(id)) return null;
   try {
     const raw = JSON.parse(readFileSync(file(id, home), 'utf8'));
     if (raw && (typeof raw.refreshToken === 'string' || typeof raw.accessToken === 'string')) return raw;
   } catch { /* no file or unreadable */ }
+  if (existsSync(disconnectedFile(id, home))) return null;
   const discovered = autoDiscoverSub(id, home);
   if (discovered) return discovered;
   return null;
@@ -145,6 +154,7 @@ function write(id, record, home) {
 
 export function saveSub(id, record, { home = aidaHome() } = {}) {
   if (!isSubId(id)) throw new Error(`invalid subscription id: ${id}`);
+  clearSubDisconnected(id, { home });
   const refreshToken = record.refreshToken || record.accessToken || record.apiKey;
   if (!refreshToken) throw new Error('a subscription needs a refresh token to be saved');
   const prior = readSub(id, { home });
@@ -207,16 +217,24 @@ export function subLimits(id, model = null, { home = aidaHome() } = {}) {
 
 export function subStatus(id, { home = aidaHome() } = {}) {
   const stored = readSub(id, { home });
-  if (!stored) return { connected: false, email: null, effort: 'medium' };
-  return { connected: true, email: stored.email ?? null, connectedAt: stored.connectedAt ?? null, effort: stored.effort ?? 'medium' };
+  if (!stored) return { connected: false, email: null };
+  return { connected: true, email: stored.email ?? null, connectedAt: stored.connectedAt ?? null };
 }
 
 export function deleteSub(id, { home = aidaHome() } = {}) {
   if (!isSubId(id)) return false;
   try {
-    rmSync(file(id, home));
+    const p = file(id, home);
+    if (!existsSync(p)) return false;
+    rmSync(p);
+    try {
+      const dir = join(home, SUBS_DIR);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writeFileSync(disconnectedFile(id, home), `${Date.now()}\n`, { mode: 0o600, flag: 'w' });
+    } catch {}
     return true;
   } catch {
     return false;
   }
 }
+

@@ -8432,6 +8432,24 @@ function subCard(sub) {
   status.append(state);
 
   if (sub.connected) {
+    const refresh = document.createElement('button');
+    refresh.type = 'button';
+    refresh.className = 'secondary sub-btn sub-refresh';
+    refresh.textContent = 'Refresh';
+    refresh.title = 'Re-read the quota from the subscription';
+    refresh.addEventListener('click', async () => {
+      refresh.disabled = true;
+      refresh.textContent = 'Refreshing…';
+      try {
+        // Quota only. The model list is not re-read, so a tick still settling
+        // on its debounce is not overwritten by the set the server last stored.
+        await renderSubQuota(quota, sub.id);
+      } finally {
+        refresh.textContent = 'Refresh';
+        refresh.disabled = false;
+      }
+    });
+
     if (sub.id === 'codex' || sub.id === 'claude') {
       const effortWrap = document.createElement('label');
       effortWrap.className = 'sub-effort-wrap';
@@ -8467,23 +8485,6 @@ function subCard(sub) {
       status.append(effortWrap);
     }
 
-    const refresh = document.createElement('button');
-    refresh.type = 'button';
-    refresh.className = 'secondary sub-btn sub-refresh';
-    refresh.textContent = 'Refresh';
-    refresh.title = 'Re-read the quota from the subscription';
-    refresh.addEventListener('click', async () => {
-      refresh.disabled = true;
-      refresh.textContent = 'Refreshing…';
-      try {
-        // Quota only. The model list is not re-read, so a tick still settling
-        // on its debounce is not overwritten by the set the server last stored.
-        await renderSubQuota(quota, sub.id);
-      } finally {
-        refresh.textContent = 'Refresh';
-        refresh.disabled = false;
-      }
-    });
     status.append(refresh);
   }
   bodyWrap.append(status);
@@ -8543,9 +8544,16 @@ async function connectSub(id, button, errorTarget = null) {
     button.textContent = 'Connect';
     return;
   }
-  chrome.tabs.create({ url: res.data.authUrl });
-  button.textContent = 'Waiting for sign-in…';
-  pollSubs(id);
+  if (res.data?.connected) {
+    loadSubs();
+    loadProviders();
+    return;
+  }
+  if (res.data?.authUrl) {
+    chrome.tabs.create({ url: res.data.authUrl });
+    button.textContent = 'Waiting for sign-in…';
+    pollSubs(id);
+  }
 }
 
 /**
