@@ -2688,6 +2688,16 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   border-radius: 4px;
 }
 .sub-detail { display: flex; flex-direction: column; gap: 4px; }
+/* The state line and the one control that belongs next to it. The button is
+   pushed to the far edge rather than following the text, so it sits at a fixed
+   place in the card instead of moving with the length of the account name. */
+.sub-status { display: flex; align-items: center; gap: 8px; }
+.sub-refresh { margin-left: auto; }
+/* Its own box so the Refresh button can redraw it without touching the model
+   list above. `:empty` because a zero-height child still earns the body's 8px
+   gap — a subscription with no quota drawn would keep a hole where it goes. */
+.sub-quota { display: flex; flex-direction: column; gap: 4px; }
+.sub-quota:empty { display: none; }
 
 .sub-subhead {
   font-size: 10px;

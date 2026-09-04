@@ -8185,8 +8185,65 @@ function resetHint(resetTime) {
   return `resets ${t.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
 }
 
-/** Fill a connected subscription's body: models and quota, each fetched once. */
-async function renderSubDetail(body, id) {
+/**
+ * Draw a subscription's quota into a box of its own, so it can be redrawn alone.
+ *
+ * Split out from the model list because the two age at completely different
+ * rates: the models change when the backend adds one, and the quota changes
+ * with every turn spent against it — including turns spent from somewhere that
+ * is not this panel. Redrawing the whole detail to refresh a bar would also
+ * re-read the selection, and a tick is saved on a 400ms debounce
+ * (`saveSubModels`), so a refresh pressed just after one would repaint the
+ * checkboxes from the older stored set and undo it on screen.
+ *
+ * `already` is the reply the first load fetched in parallel with the models;
+ * the Refresh button passes nothing and this goes and asks.
+ */
+async function renderSubQuota(box, id, already = null) {
+  const quota = await (already ?? send(MSG.SUB_QUOTA, { id }));
+  // Cleared only once the answer is in hand: on a refresh the bars that are
+  // already drawn stay up until there is something to replace them with, rather
+  // than blinking through an empty box for the length of a round trip.
+  box.innerHTML = '';
+
+  if (!quota.ok) {
+    // A quota failure is not a connection failure — say so without wiping the
+    // model list that rendered above it.
+    const note = document.createElement('div');
+    note.className = 'models-note';
+    note.textContent = `Quota unavailable: ${explainReply(quota)}`;
+    box.append(note);
+    return;
+  }
+
+  const { windows, models: perModel } = quota.data;
+  if (windows.length) {
+    const head = document.createElement('div');
+    head.className = 'sub-subhead';
+    head.textContent = 'Rolling windows';
+    box.append(head);
+    for (const w of windows) {
+      box.append(quotaBar(w.remainingFraction, [w.group, w.name].filter(Boolean).join(' · ')));
+      const hint = resetHint(w.resetTime);
+      if (hint) {
+        const h = document.createElement('div');
+        h.className = 'quota-reset';
+        h.textContent = hint;
+        box.append(h);
+      }
+    }
+  }
+  if (perModel.length) {
+    const head = document.createElement('div');
+    head.className = 'sub-subhead';
+    head.textContent = 'Per model';
+    box.append(head);
+    for (const m of perModel) box.append(quotaBar(m.remainingFraction, m.modelId));
+  }
+}
+
+/** Fill a connected subscription's body: models into `body`, quota into `quotaBox`. */
+async function renderSubDetail(body, quotaBox, id) {
   body.textContent = 'Loading models and quota…';
 
   const [models, quota] = await Promise.all([
@@ -8249,40 +8306,7 @@ async function renderSubDetail(body, id) {
     body.append(wrap);
   }
 
-  if (!quota.ok) {
-    // A quota failure is not a connection failure — say so without wiping the
-    // model list that just rendered above it.
-    const note = document.createElement('div');
-    note.className = 'models-note';
-    note.textContent = `Quota unavailable: ${explainReply(quota)}`;
-    body.append(note);
-    return;
-  }
-
-  const { windows, models: perModel } = quota.data;
-  if (windows.length) {
-    const head = document.createElement('div');
-    head.className = 'sub-subhead';
-    head.textContent = 'Rolling windows';
-    body.append(head);
-    for (const w of windows) {
-      body.append(quotaBar(w.remainingFraction, [w.group, w.name].filter(Boolean).join(' · ')));
-      const hint = resetHint(w.resetTime);
-      if (hint) {
-        const h = document.createElement('div');
-        h.className = 'quota-reset';
-        h.textContent = hint;
-        body.append(h);
-      }
-    }
-  }
-  if (perModel.length) {
-    const head = document.createElement('div');
-    head.className = 'sub-subhead';
-    head.textContent = 'Per model';
-    body.append(head);
-    for (const m of perModel) body.append(quotaBar(m.remainingFraction, m.modelId));
-  }
+  await renderSubQuota(quotaBox, id, quota);
 }
 
 /**
@@ -8396,11 +8420,43 @@ function subCard(sub) {
   // the account it is signed in as has room to be read where it is not
   // competing with the title for the same line.
   summary.append(actions);
-  bodyWrap.append(state);
+
+  // The state line, and beside it the one thing about this card that goes stale
+  // on its own. A quota is spent by every turn — including turns spent from
+  // another window, or by a `/chat` call that never touched this panel — so the
+  // bars below are a reading from whenever the card was opened, and there was
+  // no way to take a new one short of collapsing the card and reopening it.
+  const status = document.createElement('div');
+  status.className = 'sub-status';
+  status.append(state);
+
+  if (sub.connected) {
+    const refresh = document.createElement('button');
+    refresh.type = 'button';
+    refresh.className = 'secondary sub-btn sub-refresh';
+    refresh.textContent = 'Refresh';
+    refresh.title = 'Re-read the quota from the subscription';
+    refresh.addEventListener('click', async () => {
+      refresh.disabled = true;
+      refresh.textContent = 'Refreshing…';
+      try {
+        // Quota only. The model list is not re-read, so a tick still settling
+        // on its debounce is not overwritten by the set the server last stored.
+        await renderSubQuota(quota, sub.id);
+      } finally {
+        refresh.textContent = 'Refresh';
+        refresh.disabled = false;
+      }
+    });
+    status.append(refresh);
+  }
+  bodyWrap.append(status);
 
   const detail = document.createElement('div');
   detail.className = 'sub-detail';
-  bodyWrap.append(detail);
+  const quota = document.createElement('div');
+  quota.className = 'sub-quota';
+  bodyWrap.append(detail, quota);
   card.append(bodyWrap);
 
   // The models and quota are a network round trip, so they load once — the
@@ -8408,7 +8464,7 @@ function subCard(sub) {
   const loadDetail = () => {
     if (detail.dataset.loaded) return;
     detail.dataset.loaded = '1';
-    renderSubDetail(detail, sub.id).catch((err) => showError(detail, String(err?.message ?? err)));
+    renderSubDetail(detail, quota, sub.id).catch((err) => showError(detail, String(err?.message ?? err)));
   };
 
   if (sub.connected) {

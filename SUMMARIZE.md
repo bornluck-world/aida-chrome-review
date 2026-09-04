@@ -7827,6 +7827,21 @@ shut — so failures go to the body, and the card opens to show them. The state
 text keeps its `margin-left: auto` only while it is still a summary child, which
 is the placeholder case.
 
+**A quota can be re-read, 2026-09-04.** A **Refresh** button beside the state
+line. The quota is the one thing on the card that goes stale on its own: the
+models change when the backend adds one, but the quota is spent by every turn —
+including turns spent from another window, or by a `/chat` call that never
+touched this panel — so the bars were a reading from whenever the card happened
+to be opened, and there was no way to take a new one short of collapsing the
+card and reopening it. It refreshes the **quota alone**, into a box of its own:
+re-reading the whole detail would also re-read the model selection, and a tick
+is saved on a 400ms debounce, so a refresh pressed just after one would repaint
+the checkboxes from the older stored set and undo it on screen. The box is
+cleared only once the new answer is in hand, so the bars already drawn do not
+blink through an empty gap for the length of a round trip — and cleared it is,
+including on a failure, because a bar left standing under a failed read is a
+number nobody measured.
+
 **The picker's three columns, corrected 2026-09-03.** An option now reads
 `type · provider · vendor/model` — how the turn is paid for (`local`, `api`,
 `subs`), whose connection carries it, and which model it is. Two of the three
