@@ -12,7 +12,7 @@ export async function fetchModels(token, opts = {}) {
           'authorization': `Bearer ${token}`,
           'anthropic-version': '2023-06-01',
           'anthropic-beta': 'oauth-2025-04-20',
-          'user-agent': 'claude-code/0.2.29',
+          'user-agent': 'claude-code/2.1.260',
         },
       });
       if (res.ok) {
@@ -63,7 +63,7 @@ export async function fetchQuota(token, opts = {}) {
         headers: {
           authorization: `Bearer ${token}`,
           'anthropic-beta': 'oauth-2025-04-20',
-          'user-agent': 'claude-code/0.2.29',
+          'user-agent': 'claude-code/2.1.260',
         },
       });
       if (res.ok) {

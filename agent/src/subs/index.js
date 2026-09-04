@@ -36,7 +36,7 @@ const DESCRIPTORS = [
     built: true,
     auth: claudeAuth,
     api: claudeApi,
-    defaultModels: ['claude-3-7-sonnet-20250219'],
+    defaultModels: ['claude-haiku-4-5-20251001', 'claude-sonnet-4-6'],
   },
   { id: 'copilot', label: 'GitHub Copilot', built: false },
   { id: 'cursor', label: 'Cursor', built: false },

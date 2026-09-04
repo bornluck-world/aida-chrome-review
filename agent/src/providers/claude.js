@@ -1,4 +1,4 @@
-import { ProviderError, textEvent, doneEvent, errorEvent } from './base.js';
+import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
 import { accessToken } from '../subs/claude/auth.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 
@@ -30,7 +30,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
   function currentModel() {
     const list = offered();
     if (active && list.includes(active)) return active;
-    return list[0] ?? 'claude-3-7-sonnet-20250219';
+    return list[0] ?? 'claude-haiku-4-5-20251001';
   }
 
   function currentEffort() {
@@ -81,26 +81,55 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
       stream: true,
       ...(system ? { system } : {}),
     };
+    const isApiKey = Boolean(token.startsWith('sk-ant-api'));
+    const headers = {
+      'anthropic-version': '2023-06-01',
+      'content-type': 'application/json',
+    };
+    if (isApiKey) {
+      headers['x-api-key'] = token;
+    } else {
+      headers['authorization'] = `Bearer ${token}`;
+      headers['anthropic-beta'] = 'oauth-2025-04-20';
+      headers['user-agent'] = 'claude-code/2.1.260';
+    }
+
     if (effort && effort !== 'none') {
-      reqBody.output_config = { effort };
+      const budgetMap = {
+        low: 1024,
+        medium: 2048,
+        high: 4096,
+        xhigh: 8192,
+        max: 16384,
+      };
+      const budget = budgetMap[effort] ?? 2048;
+      reqBody.thinking = { type: 'enabled', budget_tokens: budget };
+      if (reqBody.max_tokens <= budget) {
+        reqBody.max_tokens = budget + 2048;
+      }
     }
 
     let res;
-    try {
-      res = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: {
-          'x-api-key': token,
-          'anthropic-version': '2023-06-01',
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify(reqBody),
-        signal,
-      });
-    } catch (err) {
-      if (signal?.aborted) { yield doneEvent('aborted'); return; }
-      yield errorEvent(new ProviderError('connection_failed', err.message));
-      return;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        res = await fetch('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(reqBody),
+          signal,
+        });
+      } catch (err) {
+        if (signal?.aborted) { yield doneEvent('aborted'); return; }
+        yield errorEvent(new ProviderError('connection_failed', err.message));
+        return;
+      }
+
+      if (res.status === 429 && res.headers.get('x-should-retry') === 'true' && attempt < 2) {
+        const retryAfter = Number(res.headers.get('retry-after')) || (attempt + 1) * 2;
+        await new Promise((resolve) => setTimeout(resolve, retryAfter * 1000));
+        continue;
+      }
+      break;
     }
 
     if (!res.ok) {
@@ -126,8 +155,12 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
           if (!trimmed.startsWith('data: ')) continue;
           try {
             const data = JSON.parse(trimmed.slice(6));
-            if (data.type === 'content_block_delta' && data.delta?.text) {
-              yield textEvent(data.delta.text);
+            if (data.type === 'content_block_delta') {
+              if (data.delta?.type === 'text_delta' || data.delta?.text) {
+                yield textEvent(data.delta.text);
+              } else if (data.delta?.type === 'thinking_delta' || data.delta?.thinking) {
+                yield thinkingEvent(data.delta.thinking);
+              }
             }
           } catch {}
         }

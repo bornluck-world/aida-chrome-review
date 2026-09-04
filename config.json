@@ -73,10 +73,10 @@
       "model": "gemini-3.8-flash-high"
     },
     "codex": {
-      "model": "gpt-5.6-turbo"
+      "model": "gpt-5.6-luna"
     },
     "claude": {
-      "model": "claude-3-7-sonnet-20250219"
+      "model": "claude-haiku-4-5-20251001"
     }
   },
   "hostedShellMode": "auto"

@@ -36,7 +36,7 @@ export async function fetchEmail(accessToken, { fetchImpl = fetch } = {}) {
       headers: {
         authorization: `Bearer ${accessToken}`,
         'anthropic-beta': 'oauth-2025-04-20',
-        'user-agent': 'claude-code/0.2.29',
+        'user-agent': 'claude-code/2.1.260',
       },
     });
     if (!res.ok) return null;

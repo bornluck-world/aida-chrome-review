@@ -7,17 +7,20 @@ export const CLAUDE = {
 };
 
 export const CLAUDE_MODELS = [
+  { id: 'claude-haiku-4-5-20251001', maxTokens: 200000, maxOutputTokens: 64000 },
+  { id: 'claude-sonnet-4-6', maxTokens: 1000000, maxOutputTokens: 128000 },
+  { id: 'claude-opus-5', maxTokens: 1000000, maxOutputTokens: 128000 },
   { id: 'claude-fable-5-1', maxTokens: 1000000, maxOutputTokens: 128000 },
   { id: 'claude-fable-5', maxTokens: 1000000, maxOutputTokens: 128000 },
+  { id: 'claude-sonnet-5', maxTokens: 1000000, maxOutputTokens: 128000 },
+  { id: 'claude-opus-4-8', maxTokens: 1000000, maxOutputTokens: 128000 },
+  { id: 'claude-opus-4-7', maxTokens: 1000000, maxOutputTokens: 128000 },
+  { id: 'claude-opus-4-6', maxTokens: 1000000, maxOutputTokens: 128000 },
+  { id: 'claude-opus-4-5-20251101', maxTokens: 200000, maxOutputTokens: 64000 },
+  { id: 'claude-sonnet-4-5-20250929', maxTokens: 1000000, maxOutputTokens: 64000 },
   { id: 'claude-5-opus', maxTokens: 1000000, maxOutputTokens: 128000 },
-  { id: 'claude-opus-4-6-thinking', maxTokens: 250000, maxOutputTokens: 64000 },
-  { id: 'claude-3-opus-20240229', maxTokens: 200000, maxOutputTokens: 4096 },
   { id: 'claude-5-sonnet', maxTokens: 1000000, maxOutputTokens: 128000 },
-  { id: 'claude-sonnet-4-6', maxTokens: 250000, maxOutputTokens: 64000 },
-  { id: 'claude-3-7-sonnet-20250219', maxTokens: 200000, maxOutputTokens: 65536 },
-  { id: 'claude-3-5-sonnet-20241022', maxTokens: 200000, maxOutputTokens: 8192 },
   { id: 'claude-4-5-haiku', maxTokens: 200000, maxOutputTokens: 8192 },
-  { id: 'claude-3-5-haiku-20241022', maxTokens: 200000, maxOutputTokens: 8192 },
 ];
 
 export function claudeConfig(config = {}) {
