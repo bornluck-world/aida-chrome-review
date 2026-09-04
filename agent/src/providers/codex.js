@@ -62,75 +62,165 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       return;
     }
 
-    const model = toWireModel(currentModel());
-    const formatted = messages.map((m) => ({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
-    }));
+    const stored = readSub(SUB_ID, storeOpts);
+    const isApiKey = Boolean(token.startsWith('sk-') && !token.includes('.'));
+    const accountId = stored?.accountId;
+    let model = toWireModel(currentModel());
+
+    if (!isApiKey && model === 'gpt-5.6-turbo') {
+      const offeredList = offered();
+      model = offeredList.find((m) => m.startsWith('gpt-5.6-')) || 'gpt-5.6-sol';
+    }
 
     const effort = currentEffort();
-    const reqBody = {
-      model,
-      messages: formatted,
-      stream: true,
-    };
-    if (effort && effort !== 'none') {
-      reqBody.reasoning_effort = effort;
-    }
-
     let res;
-    try {
-      res = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${token}`,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify(reqBody),
-        signal,
-      });
-    } catch (err) {
-      if (signal?.aborted) { yield doneEvent('aborted'); return; }
-      yield errorEvent(new ProviderError('connection_failed', err.message));
-      return;
-    }
 
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      yield errorEvent(new ProviderError('backend_error', `OpenAI: HTTP ${res.status} ${text.slice(0, 200)}`));
-      return;
-    }
+    if (!isApiKey) {
+      // ChatGPT subscription backend
+      const input = messages.map((m) => ({
+        role: m.role === 'assistant' ? 'assistant' : 'user',
+        content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+      }));
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith('data: ')) continue;
-          const payload = trimmed.slice(6);
-          if (payload === '[DONE]') break;
-          try {
-            const data = JSON.parse(payload);
-            const delta = data.choices?.[0]?.delta?.content;
-            if (delta) yield textEvent(delta);
-          } catch {}
-        }
+      const reqBody = {
+        model,
+        input,
+        stream: true,
+        store: false,
+      };
+      if (effort && effort !== 'none') {
+        reqBody.reasoning = { effort };
       }
-      yield doneEvent('end_turn');
-    } catch (err) {
-      if (signal?.aborted) { yield doneEvent('aborted'); return; }
-      yield errorEvent(new ProviderError('connection_failed', err.message));
-    } finally {
-      reader.releaseLock();
+
+      const headers = {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'user-agent': 'codex/0.153.0 (windows-x86_64)',
+      };
+      if (accountId) headers['ChatGPT-Account-Id'] = accountId;
+
+      try {
+        res = await fetch('https://chatgpt.com/backend-api/codex/responses', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(reqBody),
+          signal,
+        });
+      } catch (err) {
+        if (signal?.aborted) { yield doneEvent('aborted'); return; }
+        yield errorEvent(new ProviderError('connection_failed', err.message));
+        return;
+      }
+
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        yield errorEvent(new ProviderError('backend_error', `Codex: HTTP ${res.status} ${text.slice(0, 200)}`));
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data: ')) continue;
+            const payload = trimmed.slice(6);
+            if (payload === '[DONE]') break;
+            try {
+              const data = JSON.parse(payload);
+              if (data.type === 'response.output_text.delta' && data.delta) {
+                yield textEvent(data.delta);
+              } else if (data.type === 'response.content_part.delta' && data.delta?.text) {
+                yield textEvent(data.delta.text);
+              }
+            } catch {}
+          }
+        }
+        yield doneEvent('end_turn');
+      } catch (err) {
+        if (signal?.aborted) { yield doneEvent('aborted'); return; }
+        yield errorEvent(new ProviderError('connection_failed', err.message));
+      } finally {
+        reader.releaseLock();
+      }
+    } else {
+      // Pay-as-you-go developer API key fallback
+      const formatted = messages.map((m) => ({
+        role: m.role === 'assistant' ? 'assistant' : 'user',
+        content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+      }));
+
+      const reqBody = {
+        model,
+        messages: formatted,
+        stream: true,
+      };
+      if (effort && effort !== 'none') {
+        reqBody.reasoning_effort = effort;
+      }
+
+      try {
+        res = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${token}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(reqBody),
+          signal,
+        });
+      } catch (err) {
+        if (signal?.aborted) { yield doneEvent('aborted'); return; }
+        yield errorEvent(new ProviderError('connection_failed', err.message));
+        return;
+      }
+
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        yield errorEvent(new ProviderError('backend_error', `OpenAI: HTTP ${res.status} ${text.slice(0, 200)}`));
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data: ')) continue;
+            const payload = trimmed.slice(6);
+            if (payload === '[DONE]') break;
+            try {
+              const data = JSON.parse(payload);
+              const delta = data.choices?.[0]?.delta?.content;
+              if (delta) yield textEvent(delta);
+            } catch {}
+          }
+        }
+        yield doneEvent('end_turn');
+      } catch (err) {
+        if (signal?.aborted) { yield doneEvent('aborted'); return; }
+        yield errorEvent(new ProviderError('connection_failed', err.message));
+      } finally {
+        reader.releaseLock();
+      }
     }
   }
 
