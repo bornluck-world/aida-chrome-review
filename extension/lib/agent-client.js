@@ -154,6 +154,11 @@ export async function subSetModels(id, models) {
   return request(`/subs/${encodeURIComponent(id)}/models`, { method: 'PUT', body: { models } });
 }
 
+/** Set reasoning effort level for a subscription (e.g. codex, claude). */
+export async function subSetEffort(id, effort) {
+  return request(`/subs/${encodeURIComponent(id)}/effort`, { method: 'PUT', body: { effort } });
+}
+
 /**
  * Start fetching a local provider's weights.
  *

@@ -96,3 +96,102 @@ test('gateway endpoints /v1/messages and /v1/responses are exposed and stream re
   assert.ok(respText.includes('response.created'), 'contains response.created');
   assert.ok(respText.includes('[DONE]'), 'contains [DONE]');
 });
+
+test('sub effort can be set, read, and configured via PUT /subs/:id/effort', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const authHeaders = {
+    authorization: `Bearer ${agent.token}`,
+    'content-type': 'application/json',
+  };
+
+  // Check /subs includes effort
+  const subsRes = await agent.fetch('/subs', { headers: authHeaders });
+  assert.equal(subsRes.status, 200);
+  const { subs } = await subsRes.json();
+  const codexSub = subs.find((s) => s.id === 'codex');
+  assert.ok(codexSub, 'codex sub found');
+  assert.ok(codexSub.effort, 'codex sub has effort property');
+
+  // Change effort via PUT /subs/codex/effort
+  const putRes = await agent.fetch('/subs/codex/effort', {
+    method: 'PUT',
+    headers: authHeaders,
+    body: JSON.stringify({ effort: 'high' }),
+  });
+  assert.equal(putRes.status, 200);
+  const putData = await putRes.json();
+  assert.equal(putData.effort, 'high');
+
+  // Re-fetch /subs to ensure persistence
+  const subsRes2 = await agent.fetch('/subs', { headers: authHeaders });
+  const { subs: subs2 } = await subsRes2.json();
+  const codexSub2 = subs2.find((s) => s.id === 'codex');
+  assert.equal(codexSub2.effort, 'high');
+
+  // Validate rejection of invalid effort value
+  const badRes = await agent.fetch('/subs/codex/effort', {
+    method: 'PUT',
+    headers: authHeaders,
+    body: JSON.stringify({ effort: 'super-high' }),
+  });
+  assert.equal(badRes.status, 400);
+});
+
+test('codex fetchQuota parses real rate limit windows correctly', async () => {
+  const { fetchQuota } = await import('../src/subs/codex/api.js');
+
+  const mockDeps = {
+    fetchImpl: async (url) => {
+      if (url.includes('wham/usage')) {
+        return {
+          ok: true,
+          json: async () => ({
+            user_id: 'user-123',
+            account_id: 'fed6f26e',
+            email: 'test@example.com',
+            plan_type: 'prolite',
+            rate_limit: {
+              allowed: true,
+              limit_reached: false,
+              primary_window: {
+                used_percent: 11,
+                limit_window_seconds: 604800,
+                reset_after_seconds: 328126,
+                reset_at: 1788887208,
+              },
+            },
+            additional_rate_limits: [
+              {
+                limit_name: 'GPT-5.3-Codex-Spark',
+                rate_limit: {
+                  primary_window: {
+                    used_percent: 0,
+                    limit_window_seconds: 18000,
+                    reset_at: 1788577082,
+                  },
+                },
+              },
+            ],
+          }),
+        };
+      }
+      return { ok: false, status: 404 };
+    },
+  };
+
+  const quota = await fetchQuota('fake-token', { deps: mockDeps });
+  assert.ok(Array.isArray(quota.windows), 'windows is an array');
+  assert.equal(quota.windows.length, 2, 'has two windows');
+
+  const session = quota.windows.find((w) => w.name.includes('5-Hour'));
+  assert.ok(session, 'session 5-hour window is present');
+  assert.equal(session.remainingFraction, 1);
+  assert.ok(session.resetTime.includes('2026-'), 'resetTime is ISO formatted');
+
+  const weekly = quota.windows.find((w) => w.name.includes('7-Day'));
+  assert.ok(weekly, 'weekly 7-day window is present');
+  assert.equal(weekly.remainingFraction, 0.89);
+  assert.ok(weekly.resetTime.includes('2026-'), 'resetTime is ISO formatted');
+});

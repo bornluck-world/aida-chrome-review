@@ -19,6 +19,7 @@ export const MSG = {
   SUB_MODELS: 'aida/subModels',
   SUB_QUOTA: 'aida/subQuota',
   SUB_SET_MODELS: 'aida/subSetModels',
+  SUB_SET_EFFORT: 'aida/subSetEffort',
   TEST_PROVIDER: 'aida/testProvider',
   // Local model weights. Starts the transfer; progress is read back through
   // PROVIDERS, since the agent owns the download and outlives the panel.

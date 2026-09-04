@@ -1,6 +1,6 @@
 import { ProviderError, textEvent, doneEvent, errorEvent } from './base.js';
 import { accessToken } from '../subs/claude/auth.js';
-import { readSub, subSelection, subLimits } from '../subs/store.js';
+import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 
 const SUB_ID = 'claude';
 
@@ -33,15 +33,20 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     return list[0] ?? 'claude-3-7-sonnet-20250219';
   }
 
+  function currentEffort() {
+    return config.effort ?? subEffort(SUB_ID, storeOpts);
+  }
+
   const limitsNow = () => subLimits(SUB_ID, currentModel(), storeOpts) ?? {};
 
   function describe({ maxTokens = null } = {}) {
     const stated = limitsNow();
+    const effort = currentEffort();
     return {
       model: currentModel(),
       maxOutputTokens: maxTokens ?? config.maxTokens ?? stated.maxOutputTokens ?? 8192,
       stream: true,
-      effort: null,
+      effort: effort && effort !== 'none' ? effort : null,
       thinking: 'adaptive',
       temperature: config.temperature ?? 0.7,
       contextSize: null,
@@ -68,6 +73,18 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
       content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
     }));
 
+    const effort = currentEffort();
+    const reqBody = {
+      model,
+      messages: formatted,
+      max_tokens: describe().maxOutputTokens,
+      stream: true,
+      ...(system ? { system } : {}),
+    };
+    if (effort && effort !== 'none') {
+      reqBody.output_config = { effort };
+    }
+
     let res;
     try {
       res = await fetch('https://api.anthropic.com/v1/messages', {
@@ -77,13 +94,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
           'anthropic-version': '2023-06-01',
           'content-type': 'application/json',
         },
-        body: JSON.stringify({
-          model,
-          messages: formatted,
-          max_tokens: describe().maxOutputTokens,
-          stream: true,
-          ...(system ? { system } : {}),
-        }),
+        body: JSON.stringify(reqBody),
         signal,
       });
     } catch (err) {

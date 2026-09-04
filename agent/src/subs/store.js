@@ -156,7 +156,21 @@ export function saveSub(id, record, { home = aidaHome() } = {}) {
     connectedAt: record.connectedAt ?? prior?.connectedAt ?? Date.now(),
     models: Array.isArray(record.models) ? record.models : (Array.isArray(prior?.models) ? prior.models : undefined),
     limits: record.limits ?? prior?.limits ?? undefined,
+    effort: record.effort !== undefined ? record.effort : (prior?.effort ?? 'medium'),
   }, home);
+}
+
+export function subEffort(id, { home = aidaHome() } = {}) {
+  const stored = readSub(id, { home });
+  return typeof stored?.effort === 'string' ? stored.effort : 'medium';
+}
+
+export function setSubEffort(id, effort, { home = aidaHome() } = {}) {
+  const stored = readSub(id, { home });
+  if (!stored) return 'medium';
+  const val = typeof effort === 'string' && effort ? effort : 'medium';
+  write(id, { ...stored, effort: val }, home);
+  return val;
 }
 
 export function subSelection(id, { home = aidaHome() } = {}) {
@@ -193,8 +207,8 @@ export function subLimits(id, model = null, { home = aidaHome() } = {}) {
 
 export function subStatus(id, { home = aidaHome() } = {}) {
   const stored = readSub(id, { home });
-  if (!stored) return { connected: false, email: null };
-  return { connected: true, email: stored.email ?? null, connectedAt: stored.connectedAt ?? null };
+  if (!stored) return { connected: false, email: null, effort: 'medium' };
+  return { connected: true, email: stored.email ?? null, connectedAt: stored.connectedAt ?? null, effort: stored.effort ?? 'medium' };
 }
 
 export function deleteSub(id, { home = aidaHome() } = {}) {

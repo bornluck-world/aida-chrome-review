@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-import { subStatus, deleteSub, subSelection, setSubModels, setSubLimits, hasSubSelection } from '../subs/store.js';
+import { subStatus, deleteSub, subSelection, setSubModels, setSubLimits, hasSubSelection, subEffort, setSubEffort } from '../subs/store.js';
 import { log } from '../logger.js';
 
 /**
@@ -182,6 +182,19 @@ export function subsRoutes(ctx) {
     }
     const selected = setSubModels(req.params.id, req.body.models, { home: ctx.config.home });
     res.json({ selected });
+  });
+
+  /** Choose reasoning effort for a subscription (e.g. codex, claude). */
+  router.put('/subs/:id/effort', (req, res) => {
+    const sub = ctx.subs.get(req.params.id);
+    if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
+    const { effort } = req.body ?? {};
+    const valid = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+    if (typeof effort !== 'string' || !valid.includes(effort)) {
+      return res.status(400).json({ error: 'invalid_request', detail: `effort must be one of: ${valid.join(', ')}` });
+    }
+    const saved = setSubEffort(req.params.id, effort, { home: ctx.config.home });
+    res.json({ effort: saved });
   });
 
   /** Remaining quota: the rolling windows and the per-model fractions. */

@@ -65,6 +65,7 @@ export function createSubs(config = {}) {
           built: true,
           connected: status.connected,
           email: status.email,
+          effort: status.effort ?? 'medium',
         };
       });
     },

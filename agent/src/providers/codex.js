@@ -1,6 +1,6 @@
 import { ProviderError, textEvent, doneEvent, errorEvent } from './base.js';
 import { accessToken } from '../subs/codex/auth.js';
-import { readSub, subSelection, subLimits } from '../subs/store.js';
+import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 
 const SUB_ID = 'codex';
 
@@ -28,15 +28,20 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     return list[0] ?? 'gpt-5.6-turbo';
   }
 
+  function currentEffort() {
+    return config.effort ?? subEffort(SUB_ID, storeOpts);
+  }
+
   const limitsNow = () => subLimits(SUB_ID, currentModel(), storeOpts) ?? {};
 
   function describe({ maxTokens = null } = {}) {
     const stated = limitsNow();
+    const effort = currentEffort();
     return {
       model: currentModel(),
       maxOutputTokens: maxTokens ?? config.maxTokens ?? stated.maxOutputTokens ?? 4096,
       stream: true,
-      effort: null,
+      effort: effort && effort !== 'none' ? effort : null,
       thinking: null,
       temperature: config.temperature ?? 0.7,
       contextSize: null,
@@ -63,6 +68,16 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
     }));
 
+    const effort = currentEffort();
+    const reqBody = {
+      model,
+      messages: formatted,
+      stream: true,
+    };
+    if (effort && effort !== 'none') {
+      reqBody.reasoning_effort = effort;
+    }
+
     let res;
     try {
       res = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -71,11 +86,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           authorization: `Bearer ${token}`,
           'content-type': 'application/json',
         },
-        body: JSON.stringify({
-          model,
-          messages: formatted,
-          stream: true,
-        }),
+        body: JSON.stringify(reqBody),
         signal,
       });
     } catch (err) {

@@ -2693,6 +2693,36 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
    place in the card instead of moving with the length of the account name. */
 .sub-status { display: flex; align-items: center; gap: 8px; }
 .sub-refresh { margin-left: auto; }
+.sub-effort-wrap {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.sub-effort-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.sub-effort-select {
+  padding: 2px 6px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--fg);
+  outline: none;
+  cursor: pointer;
+}
+.sub-effort-select:focus {
+  border-color: var(--primary);
+}
+.sub-effort-wrap + .sub-refresh {
+  margin-left: 0;
+}
 /* Its own box so the Refresh button can redraw it without touching the model
    list below it. `:empty` because a zero-height child still earns the body's
    8px gap — a subscription with no quota drawn would keep a hole where it

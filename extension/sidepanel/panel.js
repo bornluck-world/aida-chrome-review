@@ -8432,6 +8432,41 @@ function subCard(sub) {
   status.append(state);
 
   if (sub.connected) {
+    if (sub.id === 'codex' || sub.id === 'claude') {
+      const effortWrap = document.createElement('label');
+      effortWrap.className = 'sub-effort-wrap';
+      effortWrap.title = `Reasoning effort for ${sub.label}`;
+
+      const effortLabel = document.createElement('span');
+      effortLabel.className = 'sub-effort-label';
+      effortLabel.textContent = 'effort';
+
+      const effortSelect = document.createElement('select');
+      effortSelect.className = 'sub-effort-select';
+      effortSelect.setAttribute('aria-label', `Reasoning effort for ${sub.label}`);
+
+      const levels = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+      const currentEffort = sub.effort || 'medium';
+      for (const lvl of levels) {
+        const opt = new Option(lvl, lvl);
+        opt.selected = lvl === currentEffort;
+        effortSelect.append(opt);
+      }
+
+      effortSelect.addEventListener('change', async () => {
+        const val = effortSelect.value;
+        effortSelect.disabled = true;
+        try {
+          await send(MSG.SUB_SET_EFFORT, { id: sub.id, effort: val });
+        } finally {
+          effortSelect.disabled = false;
+        }
+      });
+
+      effortWrap.append(effortLabel, effortSelect);
+      status.append(effortWrap);
+    }
+
     const refresh = document.createElement('button');
     refresh.type = 'button';
     refresh.className = 'secondary sub-btn sub-refresh';
