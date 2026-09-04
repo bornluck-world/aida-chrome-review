@@ -4,15 +4,22 @@ import { subStatus, deleteSub, subSelection, setSubModels, setSubLimits, hasSubS
 import { log } from '../logger.js';
 
 /**
- * The first time a connection's models are seen, show all of them in Chat.
+ * The first time a connection's models are seen, tick the ones it is for.
  *
- * Signing in should make the models appear in the dropdown, not leave it empty
- * until every box is ticked by hand — the checkboxes are for *narrowing* a list
- * that is there, not for building one from nothing. So a connection that has
- * never chosen defaults to the whole list; one a person has deliberately
- * emptied stays empty, which is why absence is told apart from `[]`. Best
- * effort: a failed fetch here does not fail the sign-in, and the person can
- * still tick models by hand.
+ * Signing in should make a model appear in the dropdown, not leave it empty
+ * until a box is ticked by hand — the checkboxes are for *narrowing* a list
+ * that is there, not for building one from nothing. But "not empty" is not the
+ * same as "all of them": Antigravity exposes ~28, and a picker that opens with
+ * every one of them is a list to search rather than a choice to make. So a
+ * connection that has never chosen defaults to its descriptor's stated models,
+ * and one a person has deliberately emptied stays empty — which is why absence
+ * is told apart from `[]`.
+ *
+ * A descriptor naming nothing, or naming models this account cannot see, falls
+ * back to the whole list. That is the old behaviour, kept for the case it is
+ * right in: when the named default is gone — renamed, or ungranted — "here is
+ * everything" is honest, and an empty dropdown or an arbitrary first row is
+ * not. Best effort throughout: a failed fetch does not fail the sign-in.
  */
 async function ensureDefaultSelection(ctx, id, sub, token, available = null) {
   const home = ctx.config.home;
@@ -22,7 +29,8 @@ async function ensureDefaultSelection(ctx, id, sub, token, available = null) {
     // Recorded on the way past, so a connection made before the Subs tab is
     // ever opened still knows what its models can hold.
     setSubLimits(id, limits, { home });
-    return setSubModels(id, models, { home });
+    const wanted = (sub.defaultModels ?? []).filter((m) => models.includes(m));
+    return setSubModels(id, wanted.length ? wanted : models, { home });
   } catch (err) {
     log.warn('sub_default_selection_failed', { id, message: err?.message });
     return subSelection(id, { home });

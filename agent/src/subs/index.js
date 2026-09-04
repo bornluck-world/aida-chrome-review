@@ -19,6 +19,13 @@ const DESCRIPTORS = [
     built: true,
     auth: antigravityAuth,
     api: antigravityApi,
+    // What a fresh sign-in ticks. Antigravity exposes ~28 models, and a
+    // dropdown that opens with all of them is a list to search rather than a
+    // choice to make — so the default is the one model this subscription is
+    // actually here for, and the other 27 are a tick away. Named rather than
+    // positional: the backend's order is discovery order and would hand a
+    // different default on a day it changed its mind.
+    defaultModels: ['gemini-3.8-flash-high'],
   },
   { id: 'copilot', label: 'GitHub Copilot', built: false },
   { id: 'cursor', label: 'Cursor', built: false },

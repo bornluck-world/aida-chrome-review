@@ -7762,6 +7762,21 @@ it with the token.
 empty until a box was ticked — reported as "didn't show antigravity model in
 dropdown". The checkbox stayed; the default flipped.)*
 
+*(Amended 2026-09-04: **every model** became **the model the subscription is
+for**. "Not empty" and "all of them" were being treated as the same
+requirement, and they are not — a picker that opens with 28 rows is a list to
+search rather than a choice to make. A `defaultModels` on the registry
+descriptor names it, `['gemini-3.8-flash-high']` for Antigravity, and the other
+27 stay a tick away. **Named rather than positional**: the backend's order is
+discovery order, and "the first one" would hand a different default on a day it
+reordered. A descriptor naming nothing, or naming a model this account cannot
+see — renamed, or ungranted — falls back to the whole list, which is the old
+behaviour kept for the one case it is right in: with the named default gone,
+"here is everything" is honest, while an empty dropdown or an arbitrary first
+row is not. This only decides a connection that has **never chosen** — an
+existing sign-in keeps whatever is stored, because that is the same rule that
+makes a deliberately emptied selection stay empty.)*
+
 **Text only, and honest about it.** The backend speaks Gemini's
 `generateContent`; the adapter maps the house message shape to it (`assistant`→
 `model`, a `systemInstruction` block, thoughts split from text into `thinking`

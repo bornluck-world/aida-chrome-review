@@ -6,6 +6,7 @@ import { join } from 'node:path';
 
 import { startTestAgent } from './helpers.js';
 import { saveSub, readSub, subStatus, deleteSub, isSubId, subSelection, setSubModels, setSubLimits, subLimits } from '../src/subs/store.js';
+import { createSubs } from '../src/subs/index.js';
 import { normaliseModels, normaliseQuota, normaliseLimits } from '../src/subs/antigravity/api.js';
 import { authUrl, accessToken, exchangeCode, forgetAccess } from '../src/subs/antigravity/auth.js';
 import { ideVersion, userAgent, resetUserAgentCache } from '../src/subs/antigravity/constants.js';
@@ -397,8 +398,9 @@ test('a connected subscription lists its models and quota end to end', async (t)
 
   const models = await (await agent.fetch('/subs/antigravity/models', { headers: auth })).json();
   assert.deepEqual(models.models, ['gemini-3.7-flash-high']);
-  // A never-chosen connection defaults to showing every model, so signing in
-  // fills the dropdown rather than leaving it empty until a box is ticked.
+  // This account is not offered the descriptor's named default, so the fall
+  // back is the whole list — signing in fills the dropdown rather than leaving
+  // it empty until a box is ticked. The named case is asserted below.
   assert.deepEqual(models.selected, ['gemini-3.7-flash-high']);
   // The window each model holds rides along, so the tab can label a Subs model
   // with the same "Xk ctx" fact a hosted model shows.
@@ -407,6 +409,58 @@ test('a connected subscription lists its models and quota end to end', async (t)
   const quota = await (await agent.fetch('/subs/antigravity/quota', { headers: auth })).json();
   assert.equal(quota.windows[0].name, '5-hour');
   assert.equal(quota.models[0].remainingFraction, 0.81);
+});
+
+test('a fresh sign-in ticks the model the subscription is for, not all 28', async (t) => {
+  forgetAccess();
+  const agent = await startTestAgent();
+  const realFetch = globalThis.fetch;
+  t.after(() => { agent.close(); forgetAccess(); globalThis.fetch = realFetch; });
+  const auth = { authorization: `Bearer ${agent.token}` };
+
+  // The registry's own default, taken from the registry — a test that spelled
+  // the id out again would pass while the two disagreed.
+  const [wanted] = createSubs().get('antigravity').defaultModels;
+  assert.ok(wanted, 'the descriptor names a default');
+
+  saveSub('antigravity', { refreshToken: 'r', email: 'me@x.y' }, { home: agent.ctx.config.home });
+  const offer = (names) => async (u, init) => {
+    const url = String(u);
+    if (url.includes('oauth2.googleapis.com/token')) return new Response(JSON.stringify({ access_token: 't', expires_in: 3600 }), { status: 200 });
+    if (url.includes('fetchAvailableModels')) return new Response(JSON.stringify({ models: names.map((n) => ({ name: `models/${n}` })) }), { status: 200 });
+    return realFetch(u, init);
+  };
+  globalThis.fetch = offer(['claude-sonnet-4-6', wanted, 'gemini-3-flash', 'gpt-oss-120b-medium']);
+
+  const read = await (await agent.fetch('/subs/antigravity/models', { headers: auth })).json();
+  assert.equal(read.models.length, 4, 'all four are offered as tickable');
+  assert.deepEqual(read.selected, [wanted], 'exactly one is ticked, and it is the named one');
+
+  // And the dropdown agrees — the provider reads the selection live.
+  const listed = await (await agent.fetch('/providers', { headers: auth })).json();
+  const anti = listed.providers.find((p) => p.name === 'antigravity');
+  assert.deepEqual(anti.models.map((m) => m.id), [wanted]);
+  assert.equal(anti.model, wanted, 'and it is what a turn would go to');
+});
+
+test('a default the account cannot see falls back to the whole list, not to nothing', async (t) => {
+  forgetAccess();
+  const agent = await startTestAgent();
+  const realFetch = globalThis.fetch;
+  t.after(() => { agent.close(); forgetAccess(); globalThis.fetch = realFetch; });
+  const auth = { authorization: `Bearer ${agent.token}` };
+
+  saveSub('antigravity', { refreshToken: 'r', email: 'me@x.y' }, { home: agent.ctx.config.home });
+  globalThis.fetch = async (u, init) => {
+    const url = String(u);
+    if (url.includes('oauth2.googleapis.com/token')) return new Response(JSON.stringify({ access_token: 't', expires_in: 3600 }), { status: 200 });
+    // A backend that renamed the default away, or an account not granted it.
+    if (url.includes('fetchAvailableModels')) return new Response(JSON.stringify({ models: [{ name: 'models/gemini-9-zeta' }, { name: 'models/claude-sonnet-4-6' }] }), { status: 200 });
+    return realFetch(u, init);
+  };
+
+  const read = await (await agent.fetch('/subs/antigravity/models', { headers: auth })).json();
+  assert.deepEqual(read.selected, ['gemini-9-zeta', 'claude-sonnet-4-6'], 'everything, rather than an empty dropdown or an arbitrary first row');
 });
 
 /* ---------- the model selection ---------- */
