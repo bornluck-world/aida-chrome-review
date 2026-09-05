@@ -232,6 +232,7 @@ test('claude fetchQuota parses real rate limit windows and 4 quota buckets corre
 
   const quota = await fetchQuota('fake-token', { deps: mockDeps });
   assert.ok(Array.isArray(quota.windows), 'windows is an array');
+  assert.equal(quota.windows.length, 2, 'windows only contains 2 rolling window gauges');
   assert.ok(Array.isArray(quota.buckets), 'buckets is an array');
   assert.equal(quota.buckets.length, 4, 'has 4 quota buckets');
 

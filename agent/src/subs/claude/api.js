@@ -128,15 +128,6 @@ export async function fetchQuota(token, opts = {}) {
           const remFraction = limit > 0 ? rem / limit : (isEnabled ? 1 : 0);
           const utilStr = `$${used.toFixed(2)} / $${limit.toFixed(2)}`;
           const remStr = `$${rem.toFixed(2)}`;
-          windows.push({
-            group: 'Anthropic Claude',
-            name: `Extra Usage (${utilStr})`,
-            utilization: utilStr,
-            remaining: remStr,
-            status,
-            remainingFraction: Math.max(0, Math.min(1, remFraction)),
-            resetTime: null,
-          });
           buckets.push({
             bucket: 'Extra Usage',
             utilization: utilStr,
@@ -159,15 +150,6 @@ export async function fetchQuota(token, opts = {}) {
         const isLocked = Boolean(lockedReason);
         const lockText = isLocked ? `Locked (${lockedReason})` : 'None (locked_reason: null)';
         const lockStatus = isLocked ? 'locked' : 'Normal';
-        windows.push({
-          group: 'Anthropic Claude',
-          name: isLocked ? `Account Lock: ${lockedReason}` : 'Account Lock: None (Normal)',
-          utilization: lockText,
-          remaining: '—',
-          status: lockStatus,
-          remainingFraction: isLocked ? 0 : 1,
-          resetTime: null,
-        });
         buckets.push({
           bucket: 'Account Lock',
           utilization: lockText,
