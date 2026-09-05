@@ -110,6 +110,9 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     }
 
     let res;
+    let fallbackUsed = false;
+    let attemptedModel = model;
+
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         res = await fetch('https://api.anthropic.com/v1/messages', {
@@ -136,9 +139,23 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
         } catch {}
       }
 
-      if (res.status === 429 && res.headers.get('x-should-retry') === 'true' && attempt < 2) {
-        const retryAfter = Number(res.headers.get('retry-after')) || (attempt + 1) * 2;
+      // If 429 with retry header, retry with backoff once
+      if (res.status === 429 && res.headers.get('x-should-retry') === 'true' && attempt < 1) {
+        const retryAfter = Number(res.headers.get('retry-after')) || 1.5;
         await new Promise((resolve) => setTimeout(resolve, retryAfter * 1000));
+        continue;
+      }
+
+      // If primary model is rate-limited (429) or overloaded (529), fallback to Haiku
+      if ((res.status === 429 || res.status === 529) && attemptedModel !== 'claude-haiku-4-5-20251001' && !fallbackUsed) {
+        fallbackUsed = true;
+        attemptedModel = 'claude-haiku-4-5-20251001';
+        reqBody.model = attemptedModel;
+        const haikuMax = subLimits(SUB_ID, attemptedModel, storeOpts)?.maxOutputTokens ?? 64000;
+        if (reqBody.max_tokens > haikuMax) {
+          reqBody.max_tokens = haikuMax;
+        }
+        attempt = -1; // reset attempts for fallback model
         continue;
       }
       break;
@@ -146,8 +163,16 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      yield errorEvent(new ProviderError('backend_error', `Anthropic: HTTP ${res.status} ${text.slice(0, 200)}`));
+      let friendlyMessage = `Anthropic: HTTP ${res.status} ${text.slice(0, 200)}`;
+      if (res.status === 429) {
+        friendlyMessage = `Anthropic: HTTP 429 Rate Limit on ${model}. Frontier models (Sonnet/Opus) are currently capacity-limited on your Claude Pro tier. Switch to Claude Haiku or retry later.`;
+      }
+      yield errorEvent(new ProviderError('backend_error', friendlyMessage));
       return;
+    }
+
+    if (fallbackUsed) {
+      yield textEvent(`*[Anthropic capacity limit on ${model} - fell back to Claude Haiku 4.5]*\n\n`);
     }
 
     const reader = res.body.getReader();
