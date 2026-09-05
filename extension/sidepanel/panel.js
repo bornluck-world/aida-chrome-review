@@ -8224,9 +8224,9 @@ async function renderSubQuota(box, id, already = null) {
     box.append(head);
 
     const wrap = document.createElement('div');
-    wrap.className = 'md-table-wrap';
+    wrap.className = 'md-table-wrap sub-quota-table-wrap';
     const table = document.createElement('table');
-    table.className = 'md-table';
+    table.className = 'md-table sub-quota-table';
     const thead = document.createElement('thead');
     const htr = document.createElement('tr');
     for (const h of ['Quota Bucket', 'Current Utilization', 'Remaining', 'Status', 'Resets At']) {
@@ -8238,9 +8238,16 @@ async function renderSubQuota(box, id, already = null) {
     const tbody = document.createElement('tbody');
     for (const b of buckets) {
       const tr = document.createElement('tr');
-      for (const val of [b.bucket, b.utilization, b.remaining, b.status, b.resetsAt]) {
+      const cells = [b.bucket, b.utilization, b.remaining, b.status, b.resetsAt];
+      for (let i = 0; i < cells.length; i++) {
+        const val = cells[i];
         const td = document.createElement('td');
         td.textContent = val ?? '—';
+        if (i === 3) {
+          const isOk = val === 'allowed' || val === 'Normal';
+          td.style.color = isOk ? 'var(--ok)' : 'var(--bad)';
+          td.style.fontWeight = '600';
+        }
         tr.append(td);
       }
       tbody.append(tr);

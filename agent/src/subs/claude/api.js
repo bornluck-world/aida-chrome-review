@@ -1,3 +1,15 @@
+
+function formatResetTime(raw) {
+  if (!raw) return '—';
+  try {
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return String(raw);
+    return new Date(Math.round(d.getTime() / 1000) * 1000).toISOString().replace('.000Z', 'Z');
+  } catch {
+    return String(raw);
+  }
+}
+
 import { CLAUDE_MODELS } from './constants.js';
 import { readSub, saveSub } from '../store.js';
 import { fetchEmail } from './auth.js';
@@ -89,7 +101,7 @@ export async function fetchQuota(token, opts = {}) {
             utilization: `${util}%`,
             remaining: `${remainingPct}%`,
             status,
-            resetsAt: data.five_hour.resets_at ?? null,
+            resetsAt: formatResetTime(data.five_hour.resets_at),
           });
         }
 
@@ -112,7 +124,7 @@ export async function fetchQuota(token, opts = {}) {
             utilization: `${util}%`,
             remaining: `${remainingPct}%`,
             status,
-            resetsAt: data.seven_day.resets_at ?? null,
+            resetsAt: formatResetTime(data.seven_day.resets_at),
           });
         }
 

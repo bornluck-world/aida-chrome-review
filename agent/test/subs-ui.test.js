@@ -158,7 +158,7 @@ test('renderSubQuota renders quota buckets table when buckets array is present',
   const subheads = flatten(box).filter((n) => n.className === 'sub-subhead');
   assert.ok(subheads.some((h) => h.textContent === 'Quota Buckets'), 'Quota Buckets subhead is rendered');
 
-  const tables = flatten(box).filter((n) => n.className === 'md-table');
+  const tables = flatten(box).filter((n) => n.tag === 'table');
   assert.equal(tables.length, 1, 'one md-table is rendered');
 
   const tableRows = flatten(tables[0]).filter((n) => n.tag === 'tr');
