@@ -120,15 +120,6 @@ export async function fetchQuota(token, opts = {}) {
 
   return {
     windows,
-    models: [
-      { modelId: 'gpt-5.6-sol', remainingFraction: 1, resetTime: null },
-      { modelId: 'gpt-5.6-terra', remainingFraction: 1, resetTime: null },
-      { modelId: 'gpt-5.6-luna', remainingFraction: 1, resetTime: null },
-      { modelId: 'gpt-5.6-turbo', remainingFraction: 1, resetTime: null },
-      { modelId: 'o3-mini', remainingFraction: 1, resetTime: null },
-      { modelId: 'o1', remainingFraction: 1, resetTime: null },
-      { modelId: 'gpt-4o', remainingFraction: 1, resetTime: null },
-      { modelId: 'gpt-4o-mini', remainingFraction: 1, resetTime: null },
-    ],
+    models: [],
   };
 }

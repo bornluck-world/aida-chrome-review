@@ -109,11 +109,6 @@ export async function fetchQuota(token, opts = {}) {
 
   return {
     windows,
-    models: [
-      { modelId: 'claude-3-7-sonnet-20250219', remainingFraction: 1, resetTime: null },
-      { modelId: 'claude-3-5-sonnet-20241022', remainingFraction: 1, resetTime: null },
-      { modelId: 'claude-3-5-haiku-20241022', remainingFraction: 1, resetTime: null },
-      { modelId: 'claude-3-opus-20240229', remainingFraction: 1, resetTime: null },
-    ],
+    models: [],
   };
 }

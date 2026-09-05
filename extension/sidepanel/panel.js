@@ -8233,7 +8233,7 @@ async function renderSubQuota(box, id, already = null) {
       }
     }
   }
-  if (perModel.length) {
+  if (id !== 'codex' && id !== 'claude' && perModel?.length) {
     const head = document.createElement('div');
     head.className = 'sub-subhead';
     head.textContent = 'Per model';
