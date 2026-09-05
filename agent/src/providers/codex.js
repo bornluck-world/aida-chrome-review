@@ -1,6 +1,7 @@
 import { ProviderError, textEvent, doneEvent, errorEvent } from './base.js';
 import { accessToken } from '../subs/codex/auth.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
+import { estimateTokens } from './tokenizer.js';
 
 const SUB_ID = 'codex';
 
@@ -12,6 +13,18 @@ const CODEX_ALIASES = {
 
 function toWireModel(id) {
   return CODEX_ALIASES[id] || id;
+}
+
+function asOpenAiTools(tools) {
+  if (!Array.isArray(tools)) return [];
+  return tools.map((tool) => ({
+    type: 'function',
+    function: {
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.input_schema,
+    },
+  }));
 }
 
 export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
@@ -48,7 +61,11 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     };
   }
 
-  async function* stream({ messages = [], signal } = {}) {
+  function count(text) {
+    return estimateTokens(text);
+  }
+
+  async function* stream({ messages = [], system, tools, executeTool, signal } = {}) {
     if (!connected()) {
       yield errorEvent(new ProviderError('not_connected', 'Not signed in to Codex — connect it on the Subs tab.'));
       return;
@@ -73,23 +90,16 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     }
 
     const effort = currentEffort();
-    let res;
+    const useTools = Boolean(tools?.length) && typeof executeTool === 'function';
 
     if (!isApiKey) {
       // ChatGPT subscription backend
-      const input = messages.map((m) => ({
+      const inputItems = messages.map((m) => ({
         role: m.role === 'assistant' ? 'assistant' : 'user',
         content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
       }));
-
-      const reqBody = {
-        model,
-        input,
-        stream: true,
-        store: false,
-      };
-      if (effort && effort !== 'none') {
-        reqBody.reasoning = { effort };
+      if (system && !inputItems.some((m) => m.role === 'system')) {
+        inputItems.unshift({ role: 'system', content: system });
       }
 
       const headers = {
@@ -99,128 +109,233 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       };
       if (accountId) headers['ChatGPT-Account-Id'] = accountId;
 
-      try {
-        res = await fetch('https://chatgpt.com/backend-api/codex/responses', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(reqBody),
-          signal,
-        });
-      } catch (err) {
-        if (signal?.aborted) { yield doneEvent('aborted'); return; }
-        yield errorEvent(new ProviderError('connection_failed', err.message));
-        return;
-      }
-
-      if (!res.ok) {
-        const text = await res.text().catch(() => '');
-        yield errorEvent(new ProviderError('backend_error', `Codex: HTTP ${res.status} ${text.slice(0, 200)}`));
-        return;
-      }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
-
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith('data: ')) continue;
-            const payload = trimmed.slice(6);
-            if (payload === '[DONE]') break;
-            try {
-              const data = JSON.parse(payload);
-              if (data.type === 'response.output_text.delta' && data.delta) {
-                yield textEvent(data.delta);
-              } else if (data.type === 'response.content_part.delta' && data.delta?.text) {
-                yield textEvent(data.delta.text);
-              }
-            } catch {}
-          }
+      const maxRounds = useTools ? 10 : 1;
+      for (let round = 0; round < maxRounds; round++) {
+        const reqBody = {
+          model,
+          input: inputItems,
+          stream: true,
+          store: false,
+          ...(useTools ? { tools: asOpenAiTools(tools) } : {}),
+        };
+        if (effort && effort !== 'none') {
+          reqBody.reasoning = { effort };
         }
-        yield doneEvent('end_turn');
-      } catch (err) {
-        if (signal?.aborted) { yield doneEvent('aborted'); return; }
-        yield errorEvent(new ProviderError('connection_failed', err.message));
-      } finally {
-        reader.releaseLock();
+
+        let res;
+        try {
+          res = await fetch('https://chatgpt.com/backend-api/codex/responses', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(reqBody),
+            signal,
+          });
+        } catch (err) {
+          if (signal?.aborted) { yield doneEvent('aborted'); return; }
+          yield errorEvent(new ProviderError('connection_failed', err.message));
+          return;
+        }
+
+        if (!res.ok) {
+          const text = await res.text().catch(() => '');
+          yield errorEvent(new ProviderError('backend_error', `Codex: HTTP ${res.status} ${text.slice(0, 200)}`));
+          return;
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        const currentCalls = [];
+
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() || '';
+
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith('data: ')) continue;
+              const payload = trimmed.slice(6);
+              if (payload === '[DONE]') break;
+              try {
+                const data = JSON.parse(payload);
+                if (data.type === 'response.output_text.delta' && data.delta) {
+                  yield textEvent(data.delta);
+                } else if (data.type === 'response.content_part.delta' && data.delta?.text) {
+                  yield textEvent(data.delta.text);
+                } else if (data.type === 'response.output_item.added' && data.output_item?.type === 'function_call') {
+                  currentCalls.push({
+                    id: data.output_item.call_id || data.output_item.id || `call_${currentCalls.length}`,
+                    name: data.output_item.name,
+                    arguments: data.output_item.arguments || '',
+                  });
+                } else if (data.type === 'response.function_call_arguments.delta') {
+                  const last = currentCalls[currentCalls.length - 1];
+                  if (last) last.arguments += (data.delta || '');
+                } else if (data.type === 'response.output_item.done' && data.output_item?.type === 'function_call') {
+                  const call = currentCalls.find((c) => c.id === (data.output_item.call_id || data.output_item.id));
+                  if (call && data.output_item.arguments) {
+                    call.arguments = data.output_item.arguments;
+                  }
+                }
+              } catch {}
+            }
+          }
+        } catch (err) {
+          if (signal?.aborted) { yield doneEvent('aborted'); return; }
+          yield errorEvent(new ProviderError('connection_failed', err.message));
+          return;
+        } finally {
+          reader.releaseLock();
+        }
+
+        if (currentCalls.length === 0 || !useTools) {
+          yield doneEvent('end_turn');
+          return;
+        }
+
+        // Execute tool calls and continue loop
+        for (const call of currentCalls) {
+          if (signal?.aborted) { yield doneEvent('aborted'); return; }
+          let input = {};
+          try {
+            input = call.arguments ? JSON.parse(call.arguments) : {};
+          } catch {
+            input = {};
+          }
+          const result = await executeTool({ name: call.name, input });
+          inputItems.push({
+            type: 'function_call_output',
+            call_id: call.id,
+            output: String(result?.content ?? ''),
+          });
+        }
       }
+      yield doneEvent('end_turn');
     } else {
       // Pay-as-you-go developer API key fallback
-      const formatted = messages.map((m) => ({
+      const conversation = messages.map((m) => ({
         role: m.role === 'assistant' ? 'assistant' : 'user',
         content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
       }));
-
-      const reqBody = {
-        model,
-        messages: formatted,
-        stream: true,
-      };
-      if (effort && effort !== 'none') {
-        reqBody.reasoning_effort = effort;
+      if (system && !conversation.some((m) => m.role === 'system')) {
+        conversation.unshift({ role: 'system', content: system });
       }
 
-      try {
-        res = await fetch('https://api.openai.com/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            authorization: `Bearer ${token}`,
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify(reqBody),
-          signal,
-        });
-      } catch (err) {
-        if (signal?.aborted) { yield doneEvent('aborted'); return; }
-        yield errorEvent(new ProviderError('connection_failed', err.message));
-        return;
-      }
-
-      if (!res.ok) {
-        const text = await res.text().catch(() => '');
-        yield errorEvent(new ProviderError('backend_error', `OpenAI: HTTP ${res.status} ${text.slice(0, 200)}`));
-        return;
-      }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
-
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith('data: ')) continue;
-            const payload = trimmed.slice(6);
-            if (payload === '[DONE]') break;
-            try {
-              const data = JSON.parse(payload);
-              const delta = data.choices?.[0]?.delta?.content;
-              if (delta) yield textEvent(delta);
-            } catch {}
-          }
+      const maxRounds = useTools ? 10 : 1;
+      for (let round = 0; round < maxRounds; round++) {
+        const reqBody = {
+          model,
+          messages: conversation,
+          stream: true,
+          ...(useTools ? { tools: asOpenAiTools(tools) } : {}),
+        };
+        if (effort && effort !== 'none') {
+          reqBody.reasoning_effort = effort;
         }
-        yield doneEvent('end_turn');
-      } catch (err) {
-        if (signal?.aborted) { yield doneEvent('aborted'); return; }
-        yield errorEvent(new ProviderError('connection_failed', err.message));
-      } finally {
-        reader.releaseLock();
+
+        let res;
+        try {
+          res = await fetch('https://api.openai.com/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              authorization: `Bearer ${token}`,
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify(reqBody),
+            signal,
+          });
+        } catch (err) {
+          if (signal?.aborted) { yield doneEvent('aborted'); return; }
+          yield errorEvent(new ProviderError('connection_failed', err.message));
+          return;
+        }
+
+        if (!res.ok) {
+          const text = await res.text().catch(() => '');
+          yield errorEvent(new ProviderError('backend_error', `OpenAI: HTTP ${res.status} ${text.slice(0, 200)}`));
+          return;
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        const toolCalls = [];
+        let assistantText = '';
+
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() || '';
+
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith('data: ')) continue;
+              const payload = trimmed.slice(6);
+              if (payload === '[DONE]') break;
+              try {
+                const data = JSON.parse(payload);
+                const choice = data.choices?.[0];
+                const delta = choice?.delta;
+                if (delta?.content) {
+                  yield textEvent(delta.content);
+                  assistantText += delta.content;
+                }
+                if (delta?.tool_calls) {
+                  for (const tc of delta.tool_calls) {
+                    const at = tc.index ?? toolCalls.length;
+                    toolCalls[at] ??= { id: '', type: 'function', function: { name: '', arguments: '' } };
+                    if (tc.id) toolCalls[at].id += tc.id;
+                    if (tc.function?.name) toolCalls[at].function.name += tc.function.name;
+                    if (tc.function?.arguments) toolCalls[at].function.arguments += tc.function.arguments;
+                  }
+                }
+              } catch {}
+            }
+          }
+        } catch (err) {
+          if (signal?.aborted) { yield doneEvent('aborted'); return; }
+          yield errorEvent(new ProviderError('connection_failed', err.message));
+          return;
+        } finally {
+          reader.releaseLock();
+        }
+
+        const validCalls = toolCalls.filter(Boolean);
+        if (validCalls.length === 0 || !useTools) {
+          yield doneEvent('end_turn');
+          return;
+        }
+
+        conversation.push({
+          role: 'assistant',
+          content: assistantText || null,
+          tool_calls: validCalls,
+        });
+
+        for (const call of validCalls) {
+          if (signal?.aborted) { yield doneEvent('aborted'); return; }
+          let input = {};
+          try {
+            input = call.function.arguments ? JSON.parse(call.function.arguments) : {};
+          } catch {
+            input = {};
+          }
+          const result = await executeTool({ name: call.function.name, input });
+          conversation.push({
+            role: 'tool',
+            tool_call_id: call.id,
+            content: String(result?.content ?? ''),
+          });
+        }
       }
+      yield doneEvent('end_turn');
     }
   }
 
@@ -242,6 +357,8 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
   return {
     name,
     type: 'codex',
+    supportsTools: true,
+    count,
     get model() { return currentModel(); },
     get contextTokens() { return limitsNow().contextTokens ?? 128000; },
     get models() {

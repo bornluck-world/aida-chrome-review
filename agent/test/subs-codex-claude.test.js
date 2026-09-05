@@ -265,3 +265,189 @@ test('claude fetchQuota parses real rate limit windows and 4 quota buckets corre
   assert.equal(lockBucket.resetsAt, '—');
 });
 
+
+test('claude and codex providers implement count(text) and supportsTools: true', async () => {
+  const { createClaudeSubProvider } = await import('../src/providers/claude.js');
+  const { createCodexProvider } = await import('../src/providers/codex.js');
+
+  const claude = createClaudeSubProvider();
+  assert.equal(claude.supportsTools, true, 'claude provider declares supportsTools: true');
+  assert.equal(typeof claude.count, 'function', 'claude provider implements count function');
+  assert.equal(claude.count(''), 0);
+  assert.equal(claude.count('hello world'), 2);
+  assert.equal(claude.count('function test() { const a = 1; return a; }'), 14);
+
+  const codex = createCodexProvider();
+  assert.equal(codex.supportsTools, true, 'codex provider declares supportsTools: true');
+  assert.equal(typeof codex.count, 'function', 'codex provider implements count function');
+  assert.equal(codex.count(''), 0);
+  assert.equal(codex.count('hello world'), 2);
+  assert.equal(codex.count('function test() { const a = 1; return a; }'), 14);
+});
+
+test('/chat/count route returns token counts for claude and codex', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const authHeaders = {
+    authorization: `Bearer ${agent.token}`,
+    'content-type': 'application/json',
+  };
+
+  const claudeRes = await agent.fetch('/chat/count', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({
+      provider: 'claude',
+      text: 'Hello world, counting tokens for Claude!',
+    }),
+  });
+  assert.equal(claudeRes.status, 200);
+  const claudeData = await claudeRes.json();
+  assert.equal(claudeData.provider, 'claude');
+  assert.equal(typeof claudeData.tokens, 'number');
+  assert.ok(claudeData.tokens > 0);
+  assert.equal(claudeData.why, null);
+
+  const codexRes = await agent.fetch('/chat/count', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({
+      provider: 'codex',
+      text: 'Hello world, counting tokens for Codex!',
+    }),
+  });
+  assert.equal(codexRes.status, 200);
+  const codexData = await codexRes.json();
+  assert.equal(codexData.provider, 'codex');
+  assert.equal(typeof codexData.tokens, 'number');
+  assert.ok(codexData.tokens > 0);
+  assert.equal(codexData.why, null);
+});
+
+test('skills requiring tools qualify for claude and codex providers', async () => {
+  const { meetsRequirements } = await import('../src/skills/index.js');
+  const { createClaudeSubProvider } = await import('../src/providers/claude.js');
+  const { createCodexProvider } = await import('../src/providers/codex.js');
+
+  const claude = createClaudeSubProvider();
+  const codex = createCodexProvider();
+
+  const toolRequirement = { requiresTools: true };
+  const claudeCapability = {
+    contextTokens: claude.contextTokens,
+    supportsTools: Boolean(claude.supportsTools),
+  };
+  const codexCapability = {
+    contextTokens: codex.contextTokens,
+    supportsTools: Boolean(codex.supportsTools),
+  };
+
+  assert.equal(meetsRequirements(toolRequirement, claudeCapability), true, 'claude passes requiresTools check');
+  assert.equal(meetsRequirements(toolRequirement, codexCapability), true, 'codex passes requiresTools check');
+});
+
+test('claude stream handles tool_use events and preserves assistant content blocks', async () => {
+  const { createClaudeSubProvider } = await import('../src/providers/claude.js');
+
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => {
+      const ssePayload = [
+        'data: {"type":"message_start","message":{"id":"msg_1","role":"assistant"}}',
+        'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
+        'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Checking directory:"}}',
+        'data: {"type":"content_block_stop","index":0}',
+        'data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_999","name":"run_shell","input":{}}}',
+        'data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"command\\":\\"dir\\"}"}}',
+        'data: {"type":"content_block_stop","index":1}',
+        'data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}',
+        'data: {"type":"message_stop"}',
+        '',
+      ].join('\n\n');
+
+      return new Response(ssePayload, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    };
+
+    const claude = createClaudeSubProvider();
+    const events = [];
+    for await (const ev of claude.stream({
+      messages: [{ role: 'user', content: 'list files' }],
+      tools: [{ name: 'run_shell', description: 'Run shell', input_schema: {} }],
+    })) {
+      events.push(ev);
+    }
+
+    const toolEvent = events.find((e) => e.type === 'tool_use');
+    assert.ok(toolEvent, 'yields tool_use event');
+    assert.equal(toolEvent.name, 'run_shell');
+    assert.deepEqual(toolEvent.input, { command: 'dir' });
+
+    const doneEvent = events.find((e) => e.type === 'done');
+    assert.ok(doneEvent, 'yields done event');
+    assert.equal(doneEvent.stopReason, 'tool_use');
+    assert.ok(Array.isArray(doneEvent.content), 'doneEvent carries content array');
+    assert.equal(doneEvent.content.length, 2);
+    assert.equal(doneEvent.content[1].type, 'tool_use');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('codex stream executes tools via executeTool and continues loop to completion', async () => {
+  const { createCodexProvider } = await import('../src/providers/codex.js');
+
+  const originalFetch = globalThis.fetch;
+  let requestCount = 0;
+  try {
+    globalThis.fetch = async () => {
+      requestCount++;
+      if (requestCount === 1) {
+        const ssePayload = [
+          'data: {"type":"response.output_item.added","output_item":{"type":"function_call","call_id":"call_888","name":"run_shell","arguments":"{\\"command\\":\\"dir\\"}"}}',
+          'data: {"type":"response.output_item.done","output_item":{"type":"function_call","call_id":"call_888","name":"run_shell","arguments":"{\\"command\\":\\"dir\\"}"}}',
+          'data: [DONE]',
+          '',
+        ].join('\n\n');
+        return new Response(ssePayload, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      } else {
+        const ssePayload = [
+          'data: {"type":"response.output_text.delta","delta":"Here are the files: index.js"}',
+          'data: [DONE]',
+          '',
+        ].join('\n\n');
+        return new Response(ssePayload, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      }
+    };
+
+    const codex = createCodexProvider();
+    const executedTools = [];
+    const events = [];
+    for await (const ev of codex.stream({
+      messages: [{ role: 'user', content: 'list files' }],
+      tools: [{ name: 'run_shell', description: 'Run shell', input_schema: {} }],
+      executeTool: async ({ name, input }) => {
+        executedTools.push({ name, input });
+        return { content: 'index.js\npackage.json' };
+      },
+    })) {
+      events.push(ev);
+    }
+
+    assert.equal(executedTools.length, 1, 'executeTool was called');
+    assert.equal(executedTools[0].name, 'run_shell');
+    assert.deepEqual(executedTools[0].input, { command: 'dir' });
+
+    const textEvent = events.find((e) => e.type === 'text');
+    assert.ok(textEvent, 'yields text after tool execution');
+    assert.equal(textEvent.text, 'Here are the files: index.js');
+
+    const doneEvent = events.find((e) => e.type === 'done');
+    assert.ok(doneEvent, 'yields done event');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

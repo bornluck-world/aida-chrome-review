@@ -1,6 +1,7 @@
 import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
 import { accessToken } from '../subs/claude/auth.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
+import { estimateTokens } from './tokenizer.js';
 
 const SUB_ID = 'claude';
 
@@ -53,7 +54,11 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     };
   }
 
-  async function* stream({ messages = [], system, signal } = {}) {
+  function count(text) {
+    return estimateTokens(text);
+  }
+
+  async function* stream({ messages = [], system, tools, signal } = {}) {
     if (!connected()) {
       yield errorEvent(new ProviderError('not_connected', 'Not signed in to Claude — connect it on the Subs tab.'));
       return;
@@ -68,10 +73,12 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     }
 
     const model = toWireModel(currentModel());
-    const formatted = messages.map((m) => ({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
-    }));
+    const formatted = messages.map((m) => {
+      const role = m.role === 'assistant' ? 'assistant' : 'user';
+      if (typeof m.content === 'string') return { role, content: m.content };
+      if (Array.isArray(m.content)) return { role, content: m.content };
+      return { role, content: String(m.content ?? '') };
+    });
 
     const effort = currentEffort();
     const isApiKey = Boolean(token.startsWith('sk-ant-api'));
@@ -98,6 +105,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
       max_tokens: describe().maxOutputTokens,
       stream: true,
       ...(effectiveSystem ? { system: effectiveSystem } : {}),
+      ...(tools?.length ? { tools } : {}),
     };
     const headers = {
       'anthropic-version': '2023-06-01',
@@ -197,6 +205,11 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     const decoder = new TextDecoder();
     let buffer = '';
 
+    const contentBlocks = [];
+    let currentBlock = null;
+    let stopReason = 'end_turn';
+    let usage = null;
+
     try {
       while (true) {
         const { done, value } = await reader.read();
@@ -210,17 +223,73 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
           if (!trimmed.startsWith('data: ')) continue;
           try {
             const data = JSON.parse(trimmed.slice(6));
-            if (data.type === 'content_block_delta') {
+            if (data.type === 'content_block_start') {
+              if (data.content_block?.type === 'tool_use') {
+                currentBlock = {
+                  type: 'tool_use',
+                  id: data.content_block.id,
+                  name: data.content_block.name,
+                  inputJson: '',
+                };
+              } else if (data.content_block?.type === 'text') {
+                currentBlock = { type: 'text', text: data.content_block.text ?? '' };
+              } else if (data.content_block?.type === 'thinking') {
+                currentBlock = { type: 'thinking', thinking: data.content_block.thinking ?? '' };
+              }
+            } else if (data.type === 'content_block_delta') {
               if (data.delta?.type === 'text_delta' || data.delta?.text) {
-                yield textEvent(data.delta.text);
+                const text = data.delta.text ?? '';
+                if (currentBlock && currentBlock.type === 'text') {
+                  currentBlock.text += text;
+                }
+                yield textEvent(text);
               } else if (data.delta?.type === 'thinking_delta' || data.delta?.thinking) {
-                yield thinkingEvent(data.delta.thinking);
+                const thinking = data.delta.thinking ?? '';
+                if (currentBlock && currentBlock.type === 'thinking') {
+                  currentBlock.thinking += thinking;
+                }
+                yield thinkingEvent(thinking);
+              } else if (data.delta?.type === 'input_json_delta' || data.delta?.partial_json) {
+                if (currentBlock && currentBlock.type === 'tool_use') {
+                  currentBlock.inputJson += (data.delta.partial_json ?? '');
+                }
+              }
+            } else if (data.type === 'content_block_stop') {
+              if (currentBlock) {
+                if (currentBlock.type === 'tool_use') {
+                  let input = {};
+                  try {
+                    input = currentBlock.inputJson ? JSON.parse(currentBlock.inputJson) : {};
+                  } catch {
+                    input = {};
+                  }
+                  const block = {
+                    type: 'tool_use',
+                    id: currentBlock.id,
+                    name: currentBlock.name,
+                    input,
+                  };
+                  contentBlocks.push(block);
+                  yield { type: 'tool_use', id: block.id, name: block.name, input: block.input };
+                } else if (currentBlock.type === 'text') {
+                  contentBlocks.push({ type: 'text', text: currentBlock.text });
+                } else if (currentBlock.type === 'thinking') {
+                  contentBlocks.push({ type: 'thinking', thinking: currentBlock.thinking });
+                }
+                currentBlock = null;
+              }
+            } else if (data.type === 'message_delta') {
+              if (data.delta?.stop_reason) {
+                stopReason = data.delta.stop_reason;
+              }
+              if (data.usage) {
+                usage = data.usage;
               }
             }
           } catch {}
         }
       }
-      yield doneEvent('end_turn');
+      yield { ...doneEvent(stopReason, usage), content: contentBlocks };
     } catch (err) {
       if (signal?.aborted) { yield doneEvent('aborted'); return; }
       yield errorEvent(new ProviderError('connection_failed', err.message));
@@ -247,6 +316,8 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
   return {
     name,
     type: 'claude',
+    supportsTools: true,
+    count,
     get model() { return currentModel(); },
     get contextTokens() { return limitsNow().contextTokens ?? 200000; },
     get models() {
