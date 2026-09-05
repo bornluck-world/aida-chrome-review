@@ -74,19 +74,21 @@ function cacheAccess(token, expiresIn) {
   cached = { token, expiresAt: expiryFrom(expiresIn) };
 }
 
-export async function accessToken({ config = {}, home, deps = {} } = {}) {
-  if (cached.token && Date.now() < cached.expiresAt - SKEW_MS) return cached.token;
+export async function accessToken({ config = {}, home, deps = {}, forceRefresh = false } = {}) {
+  if (!forceRefresh && cached.token && Date.now() < cached.expiresAt - SKEW_MS) return cached.token;
 
-  const stored = readSub(SUB_ID, home ? { home } : {});
+  if (forceRefresh) forgetAccess();
+
+  let stored = readSub(SUB_ID, home ? { home } : {});
   if (!stored) {
     const err = new Error('Not signed in to Claude.');
     err.code = 'not_connected';
     throw err;
   }
 
-  // If active accessToken is stored, use it directly
-  if (stored.accessToken) {
-    cacheAccess(stored.accessToken, 3600);
+  const isExpired = stored.expiresAt && Date.now() >= stored.expiresAt - SKEW_MS;
+  if (!forceRefresh && stored.accessToken && !isExpired) {
+    cacheAccess(stored.accessToken, stored.expiresAt ? Math.max(60, Math.floor((stored.expiresAt - Date.now()) / 1000)) : 3600);
     if (!stored.email || !stored.email.includes('@')) {
       fetchEmail(stored.accessToken, deps).then((em) => {
         if (em) {
@@ -109,17 +111,28 @@ export async function accessToken({ config = {}, home, deps = {} } = {}) {
 
       cacheAccess(data.access_token, data.expires_in);
       stored.accessToken = data.access_token;
+      if (data.refresh_token) stored.refreshToken = data.refresh_token;
+      stored.expiresAt = expiryFrom(data.expires_in);
       if (!stored.email || !stored.email.includes('@')) {
         const em = await fetchEmail(data.access_token, deps);
         if (em) stored.email = em;
       }
       saveSub(SUB_ID, stored, home ? { home } : {});
       return cached.token;
-    } catch {
-      // Fall back to stored refreshToken
-      return stored.refreshToken;
+    } catch (refreshErr) {
+      const reRead = readSub(SUB_ID, home ? { home } : {});
+      if (reRead?.accessToken && reRead.accessToken !== stored.accessToken) {
+        cacheAccess(reRead.accessToken, 3600);
+        return reRead.accessToken;
+      }
+      if (stored.accessToken && !forceRefresh) {
+        return stored.accessToken;
+      }
+      throw refreshErr;
     }
   }
+
+  if (stored.accessToken) return stored.accessToken;
 
   const err = new Error('Not signed in to Claude.');
   err.code = 'not_connected';

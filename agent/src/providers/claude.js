@@ -124,6 +124,18 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
         return;
       }
 
+      // If 401 token revoked/expired, refresh token and retry turn once
+      if (res.status === 401 && attempt === 0 && !isApiKey) {
+        try {
+          const freshToken = await accessToken({ home, forceRefresh: true });
+          if (freshToken && freshToken !== token) {
+            token = freshToken;
+            headers['authorization'] = `Bearer ${freshToken}`;
+            continue;
+          }
+        } catch {}
+      }
+
       if (res.status === 429 && res.headers.get('x-should-retry') === 'true' && attempt < 2) {
         const retryAfter = Number(res.headers.get('retry-after')) || (attempt + 1) * 2;
         await new Promise((resolve) => setTimeout(resolve, retryAfter * 1000));

@@ -146,11 +146,46 @@ export function reconnectSub(id, { home = aidaHome() } = {}) {
   return autoDiscoverSub(id, home);
 }
 
+function syncWithCliCredentials(id, raw, home) {
+  const userHome = homedir();
+  try {
+    if (id === 'claude') {
+      const p = join(userHome, '.claude', '.credentials.json');
+      if (existsSync(p)) {
+        const cred = JSON.parse(readFileSync(p, 'utf8'));
+        const oauth = cred.claudeAiOauth || {};
+        if (oauth.accessToken && oauth.accessToken !== raw.accessToken) {
+          raw.accessToken = oauth.accessToken;
+          if (oauth.refreshToken) raw.refreshToken = oauth.refreshToken;
+          if (oauth.expiresAt) raw.expiresAt = oauth.expiresAt;
+          if (oauth.subscriptionType) raw.subscriptionType = oauth.subscriptionType;
+          write(id, raw, home);
+        }
+      }
+    } else if (id === 'codex') {
+      const p = join(userHome, '.codex', 'auth.json');
+      if (existsSync(p)) {
+        const cred = JSON.parse(readFileSync(p, 'utf8'));
+        const tokens = cred.tokens || {};
+        if (tokens.access_token && tokens.access_token !== raw.accessToken) {
+          raw.accessToken = tokens.access_token;
+          if (tokens.refresh_token) raw.refreshToken = tokens.refresh_token;
+          if (tokens.account_id) raw.accountId = tokens.account_id;
+          write(id, raw, home);
+        }
+      }
+    }
+  } catch {}
+  return raw;
+}
+
 export function readSub(id, { home = aidaHome() } = {}) {
   if (!isSubId(id)) return null;
   try {
     const raw = JSON.parse(readFileSync(file(id, home), 'utf8'));
-    if (raw && (typeof raw.refreshToken === 'string' || typeof raw.accessToken === 'string')) return raw;
+    if (raw && (typeof raw.refreshToken === 'string' || typeof raw.accessToken === 'string')) {
+      return syncWithCliCredentials(id, raw, home);
+    }
   } catch { /* no file or unreadable */ }
   if (existsSync(disconnectedFile(id, home))) return null;
   const discovered = autoDiscoverSub(id, home);
