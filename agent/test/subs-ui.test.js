@@ -132,3 +132,36 @@ test('the refresh button re-reads the quota alone, not the whole card', () => {
   // A quota belongs to a connection: there is nothing to re-read without one.
   assert.match(card, /if \(sub\.connected\) \{\s+const refresh/);
 });
+
+test('renderSubQuota renders quota buckets table when buckets array is present', async () => {
+  const BUCKETS_QUOTA = {
+    ok: true,
+    data: {
+      buckets: [
+        { bucket: '5-Hour Session', utilization: '0%', remaining: '100%', status: 'allowed', resetsAt: '2026-09-05T20:50:00Z' },
+        { bucket: '7-Day Weekly', utilization: '13%', remaining: '87%', status: 'allowed', resetsAt: '2026-09-09T14:00:00Z' },
+        { bucket: 'Extra Usage', utilization: '$0.00 / $29.00', remaining: '$29.00', status: 'allowed', resetsAt: 'Monthly' },
+        { bucket: 'Account Lock', utilization: 'None (locked_reason: null)', remaining: '—', status: 'Normal', resetsAt: '—' },
+      ],
+      windows: [
+        { group: 'Anthropic Claude', name: 'Session (5-Hour)', remainingFraction: 1, resetTime: '2026-09-05T20:50:00Z' },
+      ],
+      models: [],
+    },
+  };
+
+  const { renderSubQuota, document } = liftQuota({ reply: () => BUCKETS_QUOTA });
+  const box = document.createElement('div');
+
+  await renderSubQuota(box, 'claude', BUCKETS_QUOTA);
+
+  const subheads = flatten(box).filter((n) => n.className === 'sub-subhead');
+  assert.ok(subheads.some((h) => h.textContent === 'Quota Buckets'), 'Quota Buckets subhead is rendered');
+
+  const tables = flatten(box).filter((n) => n.className === 'md-table');
+  assert.equal(tables.length, 1, 'one md-table is rendered');
+
+  const tableRows = flatten(tables[0]).filter((n) => n.tag === 'tr');
+  assert.equal(tableRows.length, 5, 'header row + 4 data rows');
+});
+

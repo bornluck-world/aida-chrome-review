@@ -195,3 +195,72 @@ test('codex fetchQuota parses real rate limit windows correctly', async () => {
   assert.equal(weekly.remainingFraction, 0.89);
   assert.ok(weekly.resetTime.includes('2026-'), 'resetTime is ISO formatted');
 });
+
+test('claude fetchQuota parses real rate limit windows and 4 quota buckets correctly', async () => {
+  const { fetchQuota } = await import('../src/subs/claude/api.js');
+
+  const mockDeps = {
+    fetchImpl: async (url) => {
+      if (url.includes('oauth/usage')) {
+        return {
+          ok: true,
+          json: async () => ({
+            five_hour: {
+              utilization: 0,
+              resets_at: '2026-09-05T20:50:00Z',
+              locked_reason: null,
+            },
+            seven_day: {
+              utilization: 13,
+              resets_at: '2026-09-09T14:00:00Z',
+              locked_reason: null,
+            },
+            extra_usage: {
+              is_enabled: true,
+              monthly_limit: 2900,
+              used_credits: 0,
+              currency: 'USD',
+              decimal_places: 2,
+              spend_limit_reached: false,
+            },
+          }),
+        };
+      }
+      return { ok: false, status: 404 };
+    },
+  };
+
+  const quota = await fetchQuota('fake-token', { deps: mockDeps });
+  assert.ok(Array.isArray(quota.windows), 'windows is an array');
+  assert.ok(Array.isArray(quota.buckets), 'buckets is an array');
+  assert.equal(quota.buckets.length, 4, 'has 4 quota buckets');
+
+  const sessionBucket = quota.buckets.find((b) => b.bucket === '5-Hour Session');
+  assert.ok(sessionBucket, '5-Hour Session bucket is present');
+  assert.equal(sessionBucket.utilization, '0%');
+  assert.equal(sessionBucket.remaining, '100%');
+  assert.equal(sessionBucket.status, 'allowed');
+  assert.equal(sessionBucket.resetsAt, '2026-09-05T20:50:00Z');
+
+  const weeklyBucket = quota.buckets.find((b) => b.bucket === '7-Day Weekly');
+  assert.ok(weeklyBucket, '7-Day Weekly bucket is present');
+  assert.equal(weeklyBucket.utilization, '13%');
+  assert.equal(weeklyBucket.remaining, '87%');
+  assert.equal(weeklyBucket.status, 'allowed');
+  assert.equal(weeklyBucket.resetsAt, '2026-09-09T14:00:00Z');
+
+  const extraBucket = quota.buckets.find((b) => b.bucket === 'Extra Usage');
+  assert.ok(extraBucket, 'Extra Usage bucket is present');
+  assert.equal(extraBucket.utilization, '$0.00 / $29.00');
+  assert.equal(extraBucket.remaining, '$29.00');
+  assert.equal(extraBucket.status, 'allowed');
+  assert.equal(extraBucket.resetsAt, 'Monthly');
+
+  const lockBucket = quota.buckets.find((b) => b.bucket === 'Account Lock');
+  assert.ok(lockBucket, 'Account Lock bucket is present');
+  assert.equal(lockBucket.utilization, 'None (locked_reason: null)');
+  assert.equal(lockBucket.remaining, '—');
+  assert.equal(lockBucket.status, 'Normal');
+  assert.equal(lockBucket.resetsAt, '—');
+});
+

@@ -8216,8 +8216,41 @@ async function renderSubQuota(box, id, already = null) {
     return;
   }
 
-  const { windows, models: perModel } = quota.data;
-  if (windows.length) {
+  const { windows, buckets, models: perModel } = quota.data;
+  if (buckets?.length) {
+    const head = document.createElement('div');
+    head.className = 'sub-subhead';
+    head.textContent = 'Quota Buckets';
+    box.append(head);
+
+    const wrap = document.createElement('div');
+    wrap.className = 'md-table-wrap';
+    const table = document.createElement('table');
+    table.className = 'md-table';
+    const thead = document.createElement('thead');
+    const htr = document.createElement('tr');
+    for (const h of ['Quota Bucket', 'Current Utilization', 'Remaining', 'Status', 'Resets At']) {
+      const th = document.createElement('th');
+      th.textContent = h;
+      htr.append(th);
+    }
+    thead.append(htr);
+    const tbody = document.createElement('tbody');
+    for (const b of buckets) {
+      const tr = document.createElement('tr');
+      for (const val of [b.bucket, b.utilization, b.remaining, b.status, b.resetsAt]) {
+        const td = document.createElement('td');
+        td.textContent = val ?? '—';
+        tr.append(td);
+      }
+      tbody.append(tr);
+    }
+    table.append(thead, tbody);
+    wrap.append(table);
+    box.append(wrap);
+  }
+
+  if (windows?.length) {
     const head = document.createElement('div');
     head.className = 'sub-subhead';
     head.textContent = 'Rolling windows';
