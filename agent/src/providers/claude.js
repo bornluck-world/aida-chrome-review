@@ -7,12 +7,12 @@ const SUB_ID = 'claude';
 const CLAUDE_ALIASES = {
   fable: 'claude-fable-5-1',
   'claude-fable': 'claude-fable-5-1',
-  opus: 'claude-5-opus',
-  'claude-opus': 'claude-5-opus',
-  sonnet: 'claude-5-sonnet',
-  'claude-sonnet': 'claude-5-sonnet',
-  haiku: 'claude-4-5-haiku',
-  'claude-haiku': 'claude-4-5-haiku',
+  opus: 'claude-opus-5',
+  'claude-opus': 'claude-opus-5',
+  sonnet: 'claude-sonnet-4-6',
+  'claude-sonnet': 'claude-sonnet-4-6',
+  haiku: 'claude-haiku-4-5-20251001',
+  'claude-haiku': 'claude-haiku-4-5-20251001',
 };
 
 function toWireModel(id) {
@@ -74,14 +74,31 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     }));
 
     const effort = currentEffort();
+    const isApiKey = Boolean(token.startsWith('sk-ant-api'));
+    let effectiveSystem = system;
+    if (!isApiKey) {
+      const BILLING_HEADER = 'x-anthropic-billing-header: cc_version=2.1.261.a78; cc_entrypoint=sdk-cli;';
+      if (!system) {
+        effectiveSystem = BILLING_HEADER;
+      } else if (typeof system === 'string') {
+        if (!system.includes('x-anthropic-billing-header')) {
+          effectiveSystem = `${BILLING_HEADER}\n${system}`;
+        }
+      } else if (Array.isArray(system)) {
+        const hasBilling = system.some((item) => typeof item?.text === 'string' && item.text.includes('x-anthropic-billing-header'));
+        if (!hasBilling) {
+          effectiveSystem = [{ type: 'text', text: BILLING_HEADER }, ...system];
+        }
+      }
+    }
+
     const reqBody = {
       model,
       messages: formatted,
       max_tokens: describe().maxOutputTokens,
       stream: true,
-      ...(system ? { system } : {}),
+      ...(effectiveSystem ? { system: effectiveSystem } : {}),
     };
-    const isApiKey = Boolean(token.startsWith('sk-ant-api'));
     const headers = {
       'anthropic-version': '2023-06-01',
       'content-type': 'application/json',
@@ -90,8 +107,8 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
       headers['x-api-key'] = token;
     } else {
       headers['authorization'] = `Bearer ${token}`;
-      headers['anthropic-beta'] = 'oauth-2025-04-20';
-      headers['user-agent'] = 'claude-code/2.1.260';
+      headers['anthropic-beta'] = 'claude-code-20250219,oauth-2025-04-20';
+      headers['user-agent'] = 'claude-cli/2.1.261 (external, sdk-cli)';
     }
 
     if (effort && effort !== 'none') {
@@ -115,7 +132,8 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
 
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        res = await fetch('https://api.anthropic.com/v1/messages', {
+        const endpointUrl = isApiKey ? 'https://api.anthropic.com/v1/messages' : 'https://api.anthropic.com/v1/messages?beta=true';
+        res = await fetch(endpointUrl, {
           method: 'POST',
           headers,
           body: JSON.stringify(reqBody),

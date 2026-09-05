@@ -11,8 +11,8 @@ export async function fetchModels(token, opts = {}) {
         headers: {
           'authorization': `Bearer ${token}`,
           'anthropic-version': '2023-06-01',
-          'anthropic-beta': 'oauth-2025-04-20',
-          'user-agent': 'claude-code/2.1.260',
+          'anthropic-beta': 'claude-code-20250219,oauth-2025-04-20',
+          'user-agent': 'claude-cli/2.1.261 (external, sdk-cli)',
         },
       });
       if (res.ok) {
@@ -62,8 +62,8 @@ export async function fetchQuota(token, opts = {}) {
       const res = await fetchImpl('https://api.anthropic.com/api/oauth/usage', {
         headers: {
           authorization: `Bearer ${token}`,
-          'anthropic-beta': 'oauth-2025-04-20',
-          'user-agent': 'claude-code/2.1.260',
+          'anthropic-beta': 'claude-code-20250219,oauth-2025-04-20',
+          'user-agent': 'claude-cli/2.1.261 (external, sdk-cli)',
         },
       });
       if (res.ok) {
