@@ -451,3 +451,89 @@ test('codex stream executes tools via executeTool and continues loop to completi
     globalThis.fetch = originalFetch;
   }
 });
+
+test('claude stream yields thinking events and preserves signature in content blocks', async () => {
+  const { createClaudeSubProvider } = await import('../src/providers/claude.js');
+
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => {
+      const ssePayload = [
+        'data: {"type":"message_start","message":{"id":"msg_1","role":"assistant"}}',
+        'data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}',
+        'data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Considering tool options."}}',
+        'data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"SIG_TEST_999"}}',
+        'data: {"type":"content_block_stop","index":0}',
+        'data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_abc","name":"run_shell","input":{}}}',
+        'data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"command\\":\\"echo hi\\"}"}}',
+        'data: {"type":"content_block_stop","index":1}',
+        'data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}',
+        'data: {"type":"message_stop"}',
+        '',
+      ].join('\n\n');
+
+      return new Response(ssePayload, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    };
+
+    const claude = createClaudeSubProvider();
+    const events = [];
+    for await (const ev of claude.stream({
+      messages: [{ role: 'user', content: 'run echo hi' }],
+      tools: [{ name: 'run_shell', description: 'Run shell', input_schema: {} }],
+      effort: 'medium',
+    })) {
+      events.push(ev);
+    }
+
+    const thinkingEv = events.find((e) => e.type === 'thinking');
+    assert.ok(thinkingEv, 'yields thinking event');
+    assert.equal(thinkingEv.text, 'Considering tool options.');
+
+    const doneEv = events.find((e) => e.type === 'done');
+    assert.ok(doneEv, 'yields done event');
+    const thinkingBlock = doneEv.content?.find((b) => b.type === 'thinking');
+    assert.ok(thinkingBlock, 'doneEvent content contains thinking block');
+    assert.equal(thinkingBlock.signature, 'SIG_TEST_999', 'thinking block signature is preserved');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('codex stream yields thinking events from response.reasoning_summary_text.delta', async () => {
+  const { createCodexProvider } = await import('../src/providers/codex.js');
+
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => {
+      const ssePayload = [
+        'data: {"type":"response.reasoning_summary_text.delta","delta":"Comparing 9.11 and 9.9."}',
+        'data: {"type":"response.output_text.delta","delta":"9.9 is larger."}',
+        'data: [DONE]',
+        '',
+      ].join('\n\n');
+      return new Response(ssePayload, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+
+    const codex = createCodexProvider();
+    const events = [];
+    for await (const ev of codex.stream({
+      messages: [{ role: 'user', content: 'Which is bigger?' }],
+      effort: 'high',
+    })) {
+      events.push(ev);
+    }
+
+    const thinkingEv = events.find((e) => e.type === 'thinking');
+    assert.ok(thinkingEv, 'yields thinking event for reasoning summary delta');
+    assert.equal(thinkingEv.text, 'Comparing 9.11 and 9.9.');
+
+    const textEv = events.find((e) => e.type === 'text');
+    assert.ok(textEv, 'yields text event');
+    assert.equal(textEv.text, '9.9 is larger.');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

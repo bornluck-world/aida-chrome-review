@@ -40,9 +40,9 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
 
   const limitsNow = () => subLimits(SUB_ID, currentModel(), storeOpts) ?? {};
 
-  function describe({ maxTokens = null } = {}) {
+  function describe({ maxTokens = null, effort: reqEffort = null } = {}) {
     const stated = limitsNow();
-    const effort = currentEffort();
+    const effort = reqEffort ?? currentEffort();
     return {
       model: currentModel(),
       maxOutputTokens: maxTokens ?? config.maxTokens ?? stated.maxOutputTokens ?? 8192,
@@ -58,7 +58,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     return estimateTokens(text);
   }
 
-  async function* stream({ messages = [], system, tools, signal } = {}) {
+  async function* stream({ messages = [], system, tools, effort: turnEffort, signal } = {}) {
     if (!connected()) {
       yield errorEvent(new ProviderError('not_connected', 'Not signed in to Claude — connect it on the Subs tab.'));
       return;
@@ -80,7 +80,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
       return { role, content: String(m.content ?? '') };
     });
 
-    const effort = currentEffort();
+    const effort = turnEffort ?? currentEffort();
     const isApiKey = Boolean(token.startsWith('sk-ant-api'));
     let effectiveSystem = system;
     if (!isApiKey) {
@@ -234,7 +234,11 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
               } else if (data.content_block?.type === 'text') {
                 currentBlock = { type: 'text', text: data.content_block.text ?? '' };
               } else if (data.content_block?.type === 'thinking') {
-                currentBlock = { type: 'thinking', thinking: data.content_block.thinking ?? '' };
+                currentBlock = {
+                  type: 'thinking',
+                  thinking: data.content_block.thinking ?? '',
+                  signature: data.content_block.signature ?? '',
+                };
               }
             } else if (data.type === 'content_block_delta') {
               if (data.delta?.type === 'text_delta' || data.delta?.text) {
@@ -249,6 +253,11 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
                   currentBlock.thinking += thinking;
                 }
                 yield thinkingEvent(thinking);
+              } else if (data.delta?.type === 'signature_delta' || data.delta?.signature) {
+                const sig = data.delta.signature ?? '';
+                if (currentBlock && currentBlock.type === 'thinking') {
+                  currentBlock.signature = (currentBlock.signature || '') + sig;
+                }
               } else if (data.delta?.type === 'input_json_delta' || data.delta?.partial_json) {
                 if (currentBlock && currentBlock.type === 'tool_use') {
                   currentBlock.inputJson += (data.delta.partial_json ?? '');
@@ -274,7 +283,14 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
                 } else if (currentBlock.type === 'text') {
                   contentBlocks.push({ type: 'text', text: currentBlock.text });
                 } else if (currentBlock.type === 'thinking') {
-                  contentBlocks.push({ type: 'thinking', thinking: currentBlock.thinking });
+                  const block = {
+                    type: 'thinking',
+                    thinking: currentBlock.thinking,
+                  };
+                  if (currentBlock.signature) {
+                    block.signature = currentBlock.signature;
+                  }
+                  contentBlocks.push(block);
                 }
                 currentBlock = null;
               }

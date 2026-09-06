@@ -1,4 +1,4 @@
-import { ProviderError, textEvent, doneEvent, errorEvent } from './base.js';
+import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
 import { accessToken } from '../subs/codex/auth.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { estimateTokens } from './tokenizer.js';
@@ -65,15 +65,15 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
 
   const limitsNow = () => subLimits(SUB_ID, currentModel(), storeOpts) ?? {};
 
-  function describe({ maxTokens = null } = {}) {
+  function describe({ maxTokens = null, effort: reqEffort = null } = {}) {
     const stated = limitsNow();
-    const effort = currentEffort();
+    const effort = reqEffort ?? currentEffort();
     return {
       model: currentModel(),
       maxOutputTokens: maxTokens ?? config.maxTokens ?? stated.maxOutputTokens ?? 4096,
       stream: true,
       effort: effort && effort !== 'none' ? effort : null,
-      thinking: null,
+      thinking: 'adaptive',
       temperature: config.temperature ?? 0.7,
       contextSize: null,
     };
@@ -83,7 +83,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     return estimateTokens(text);
   }
 
-  async function* stream({ messages = [], system, tools, executeTool, signal } = {}) {
+  async function* stream({ messages = [], system, tools, executeTool, effort: turnEffort, signal } = {}) {
     if (!connected()) {
       yield errorEvent(new ProviderError('not_connected', 'Not signed in to Codex — connect it on the Subs tab.'));
       return;
@@ -107,7 +107,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       model = offeredList.find((m) => m.startsWith('gpt-5.6-')) || 'gpt-5.6-sol';
     }
 
-    const effort = currentEffort();
+    const effort = turnEffort ?? currentEffort();
     const useTools = Boolean(tools?.length) && typeof executeTool === 'function';
 
     if (!isApiKey) {
@@ -137,7 +137,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           ...(useTools ? { tools: asResponsesTools(tools) } : {}),
         };
         if (effort && effort !== 'none') {
-          reqBody.reasoning = { effort };
+          reqBody.reasoning = { effort, summary: 'auto' };
         }
 
         let res;
@@ -182,7 +182,9 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
                 const data = JSON.parse(payload);
                 const item = data.item || data.output_item;
 
-                if (data.type === 'response.output_text.delta' && data.delta) {
+                if (data.type === 'response.reasoning_summary_text.delta' && data.delta) {
+                  yield thinkingEvent(data.delta);
+                } else if (data.type === 'response.output_text.delta' && data.delta) {
                   yield textEvent(data.delta);
                 } else if (data.type === 'response.content_part.delta' && data.delta?.text) {
                   yield textEvent(data.delta.text);
@@ -314,6 +316,11 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
                 const data = JSON.parse(payload);
                 const choice = data.choices?.[0];
                 const delta = choice?.delta;
+                if (delta?.reasoning_content) {
+                  yield thinkingEvent(delta.reasoning_content);
+                } else if (delta?.reasoning) {
+                  yield thinkingEvent(delta.reasoning);
+                }
                 if (delta?.content) {
                   yield textEvent(delta.content);
                   assistantText += delta.content;
