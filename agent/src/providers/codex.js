@@ -15,7 +15,25 @@ function toWireModel(id) {
   return CODEX_ALIASES[id] || id;
 }
 
-function asOpenAiTools(tools) {
+/**
+ * OpenAI Responses API (/backend-api/codex/responses or /v1/responses)
+ * expects flattened tools where 'name', 'description', 'parameters' sit directly on the tool.
+ */
+function asResponsesTools(tools) {
+  if (!Array.isArray(tools)) return [];
+  return tools.map((tool) => ({
+    type: 'function',
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.input_schema,
+  }));
+}
+
+/**
+ * OpenAI Chat Completions API (/v1/chat/completions)
+ * expects nested tools where function properties are under a 'function' key.
+ */
+function asChatCompletionsTools(tools) {
   if (!Array.isArray(tools)) return [];
   return tools.map((tool) => ({
     type: 'function',
@@ -93,7 +111,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     const useTools = Boolean(tools?.length) && typeof executeTool === 'function';
 
     if (!isApiKey) {
-      // ChatGPT subscription backend
+      // ChatGPT subscription backend (Responses API)
       const inputItems = messages.map((m) => ({
         role: m.role === 'assistant' ? 'assistant' : 'user',
         content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
@@ -116,7 +134,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           input: inputItems,
           stream: true,
           store: false,
-          ...(useTools ? { tools: asOpenAiTools(tools) } : {}),
+          ...(useTools ? { tools: asResponsesTools(tools) } : {}),
         };
         if (effort && effort !== 'none') {
           reqBody.reasoning = { effort };
@@ -162,23 +180,29 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
               if (payload === '[DONE]') break;
               try {
                 const data = JSON.parse(payload);
+                const item = data.item || data.output_item;
+
                 if (data.type === 'response.output_text.delta' && data.delta) {
                   yield textEvent(data.delta);
                 } else if (data.type === 'response.content_part.delta' && data.delta?.text) {
                   yield textEvent(data.delta.text);
-                } else if (data.type === 'response.output_item.added' && data.output_item?.type === 'function_call') {
+                } else if (data.type === 'response.output_item.added' && item?.type === 'function_call') {
                   currentCalls.push({
-                    id: data.output_item.call_id || data.output_item.id || `call_${currentCalls.length}`,
-                    name: data.output_item.name,
-                    arguments: data.output_item.arguments || '',
+                    id: item.id || `fc_${currentCalls.length}`,
+                    call_id: item.call_id || item.id,
+                    name: item.name,
+                    arguments: item.arguments || '',
                   });
                 } else if (data.type === 'response.function_call_arguments.delta') {
-                  const last = currentCalls[currentCalls.length - 1];
-                  if (last) last.arguments += (data.delta || '');
-                } else if (data.type === 'response.output_item.done' && data.output_item?.type === 'function_call') {
-                  const call = currentCalls.find((c) => c.id === (data.output_item.call_id || data.output_item.id));
-                  if (call && data.output_item.arguments) {
-                    call.arguments = data.output_item.arguments;
+                  const target = currentCalls.find((c) => c.id === data.item_id) || currentCalls[currentCalls.length - 1];
+                  if (target) target.arguments += (data.delta || '');
+                } else if (data.type === 'response.function_call_arguments.done') {
+                  const target = currentCalls.find((c) => c.id === data.item_id) || currentCalls[currentCalls.length - 1];
+                  if (target && data.arguments) target.arguments = data.arguments;
+                } else if (data.type === 'response.output_item.done' && item?.type === 'function_call') {
+                  const target = currentCalls.find((c) => c.id === item.id || c.call_id === item.call_id);
+                  if (target && item.arguments) {
+                    target.arguments = item.arguments;
                   }
                 }
               } catch {}
@@ -197,7 +221,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           return;
         }
 
-        // Execute tool calls and continue loop
+        // Execute tool calls and feed back into Responses API input
         for (const call of currentCalls) {
           if (signal?.aborted) { yield doneEvent('aborted'); return; }
           let input = {};
@@ -208,15 +232,22 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           }
           const result = await executeTool({ name: call.name, input });
           inputItems.push({
+            id: call.id,
+            type: 'function_call',
+            call_id: call.call_id,
+            name: call.name,
+            arguments: call.arguments,
+          });
+          inputItems.push({
             type: 'function_call_output',
-            call_id: call.id,
+            call_id: call.call_id,
             output: String(result?.content ?? ''),
           });
         }
       }
       yield doneEvent('end_turn');
     } else {
-      // Pay-as-you-go developer API key fallback
+      // Pay-as-you-go developer API key fallback (Chat Completions API)
       const conversation = messages.map((m) => ({
         role: m.role === 'assistant' ? 'assistant' : 'user',
         content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
@@ -231,7 +262,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           model,
           messages: conversation,
           stream: true,
-          ...(useTools ? { tools: asOpenAiTools(tools) } : {}),
+          ...(useTools ? { tools: asChatCompletionsTools(tools) } : {}),
         };
         if (effort && effort !== 'none') {
           reqBody.reasoning_effort = effort;
