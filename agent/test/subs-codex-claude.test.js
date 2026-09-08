@@ -278,22 +278,30 @@ test('claude fetchQuota parses real rate limit windows and 4 quota buckets corre
 
 test('claude fetchQuota falls back to canonical rolling windows and 4 buckets when endpoint unavailable', async () => {
   const { fetchQuota } = await import('../src/subs/claude/api.js');
-  const mockDeps = {
-    fetchImpl: async () => ({ ok: false, status: 429 }),
-  };
-  const quota = await fetchQuota('fake-token', { deps: mockDeps, home: 'C:/Development/aida-chrome/.aida-test-tmp' });
-  assert.ok(Array.isArray(quota.windows));
-  assert.equal(quota.windows.length, 2, 'has two canonical rolling windows');
-  assert.equal(quota.windows[0].name, 'Session (5-Hour)');
-  assert.equal(quota.windows[1].name, 'Weekly (7-Day)');
-  assert.equal(quota.windows[0].group, 'Anthropic Claude');
-  assert.equal(quota.windows[0].remainingFraction, 1);
-  assert.ok(Array.isArray(quota.buckets));
-  assert.equal(quota.buckets.length, 4, 'has four quota buckets');
-  assert.equal(quota.buckets[0].bucket, '5-Hour Session');
-  assert.equal(quota.buckets[1].bucket, '7-Day Weekly');
-  assert.equal(quota.buckets[2].bucket, 'Extra Usage');
-  assert.equal(quota.buckets[3].bucket, 'Account Lock');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const testHome = mkdtempSync(join(tmpdir(), 'aida-claude-fb-'));
+  try {
+    const mockDeps = {
+      fetchImpl: async () => ({ ok: false, status: 429 }),
+    };
+    const quota = await fetchQuota('fake-token', { deps: mockDeps, home: testHome });
+    assert.ok(Array.isArray(quota.windows));
+    assert.equal(quota.windows.length, 2, 'has two canonical rolling windows');
+    assert.equal(quota.windows[0].name, 'Session (5-Hour)');
+    assert.equal(quota.windows[1].name, 'Weekly (7-Day)');
+    assert.equal(quota.windows[0].group, 'Anthropic Claude');
+    assert.equal(quota.windows[0].remainingFraction, 1);
+    assert.ok(Array.isArray(quota.buckets));
+    assert.equal(quota.buckets.length, 4, 'has four quota buckets');
+    assert.equal(quota.buckets[0].bucket, '5-Hour Session');
+    assert.equal(quota.buckets[1].bucket, '7-Day Weekly');
+    assert.equal(quota.buckets[2].bucket, 'Extra Usage');
+    assert.equal(quota.buckets[3].bucket, 'Account Lock');
+  } finally {
+    rmSync(testHome, { recursive: true, force: true });
+  }
 });
 
 test('claude fetchQuota returns cached rolling windows and buckets when rate-limited', async () => {
@@ -335,22 +343,30 @@ test('claude fetchQuota returns cached rolling windows and buckets when rate-lim
 
 test('codex fetchQuota falls back to canonical rolling windows and buckets when endpoint unavailable', async () => {
   const { fetchQuota } = await import('../src/subs/codex/api.js');
-  const mockDeps = {
-    fetchImpl: async () => ({ ok: false, status: 500 }),
-  };
-  const quota = await fetchQuota('fake-token', { deps: mockDeps, home: 'C:/Development/aida-chrome/.aida-test-tmp' });
-  assert.ok(Array.isArray(quota.windows));
-  assert.equal(quota.windows.length, 2, 'has two canonical rolling windows');
-  assert.equal(quota.windows[0].name, 'Session (5-Hour)');
-  assert.equal(quota.windows[1].name, 'Weekly (7-Day)');
-  assert.equal(quota.windows[0].group, 'OpenAI Codex');
-  assert.equal(quota.windows[0].remainingFraction, 1);
-  assert.ok(Array.isArray(quota.buckets));
-  assert.equal(quota.buckets.length, 4, 'has four quota buckets');
-  assert.equal(quota.buckets[0].bucket, '5-Hour Session');
-  assert.equal(quota.buckets[1].bucket, '7-Day Weekly');
-  assert.equal(quota.buckets[2].bucket, 'Credits Balance');
-  assert.equal(quota.buckets[3].bucket, 'Account Status');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const testHome = mkdtempSync(join(tmpdir(), 'aida-codex-fb-'));
+  try {
+    const mockDeps = {
+      fetchImpl: async () => ({ ok: false, status: 500 }),
+    };
+    const quota = await fetchQuota('fake-token', { deps: mockDeps, home: testHome });
+    assert.ok(Array.isArray(quota.windows));
+    assert.equal(quota.windows.length, 2, 'has two canonical rolling windows');
+    assert.equal(quota.windows[0].name, 'Session (5-Hour)');
+    assert.equal(quota.windows[1].name, 'Weekly (7-Day)');
+    assert.equal(quota.windows[0].group, 'OpenAI Codex');
+    assert.equal(quota.windows[0].remainingFraction, 1);
+    assert.ok(Array.isArray(quota.buckets));
+    assert.equal(quota.buckets.length, 4, 'has four quota buckets');
+    assert.equal(quota.buckets[0].bucket, '5-Hour Session');
+    assert.equal(quota.buckets[1].bucket, '7-Day Weekly');
+    assert.equal(quota.buckets[2].bucket, 'Credits Balance');
+    assert.equal(quota.buckets[3].bucket, 'Account Status');
+  } finally {
+    rmSync(testHome, { recursive: true, force: true });
+  }
 });
 
 
