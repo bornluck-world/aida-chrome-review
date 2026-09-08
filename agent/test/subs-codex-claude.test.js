@@ -99,6 +99,7 @@ test('gateway endpoints /v1/messages and /v1/responses are exposed and stream re
     },
     body: JSON.stringify({
       model: 'gemini-3.8-flash-high',
+      stream: true,
       messages: [{ role: 'user', content: 'Say hello' }],
     }),
   });
@@ -116,6 +117,7 @@ test('gateway endpoints /v1/messages and /v1/responses are exposed and stream re
     },
     body: JSON.stringify({
       model: 'gemini-3.8-flash-high',
+      stream: true,
       input: [{ role: 'user', content: 'Say hello' }],
     }),
   });
@@ -1194,7 +1196,7 @@ test('gateway endpoints propagate provider error events without emitting complet
   const msgRes = await agent.fetch('/v1/messages', {
     method: 'POST',
     headers: authHeaders,
-    body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] }),
+    body: JSON.stringify({ stream: true, messages: [{ role: 'user', content: 'hi' }] }),
   });
   assert.equal(msgRes.status, 200);
   const msgText = await msgRes.text();
@@ -1206,7 +1208,7 @@ test('gateway endpoints propagate provider error events without emitting complet
   const respRes = await agent.fetch('/v1/responses', {
     method: 'POST',
     headers: authHeaders,
-    body: JSON.stringify({ input: [{ role: 'user', content: 'hi' }] }),
+    body: JSON.stringify({ stream: true, input: [{ role: 'user', content: 'hi' }] }),
   });
   assert.equal(respRes.status, 200);
   const respText = await respRes.text();
@@ -1241,6 +1243,7 @@ test('gateway /v1/responses passes instructions and handles developer role', asy
     },
     body: JSON.stringify({
       model: 'gemini-3.8-flash-high',
+      stream: true,
       instructions: 'You are an expert coder.',
       input: [
         { role: 'developer', content: 'System instruction' },
@@ -1324,7 +1327,9 @@ function gatewayPost(agent, body) {
       'content-type': 'application/json',
       authorization: `Bearer ${agent.token}`,
     },
-    body: JSON.stringify(body),
+    // Streaming is opt-in on this wire, as it is on Anthropic's own; these
+    // tests read SSE frames, so they ask for them.
+    body: JSON.stringify({ stream: true, ...body }),
   });
 }
 
@@ -1573,4 +1578,274 @@ test('an effort rung a subscription does not offer is refused', async (t) => {
     method: 'PUT', headers, body: JSON.stringify({ effort: 'high' }),
   });
   assert.equal(ok.status, 200);
+});
+
+// ---------------------------------------------------------------------------
+// Gateway, second pass: the shapes both wires specify and this one was not
+// producing — a single JSON document, relayed tool calls on the Responses side,
+// and the request parameters that were being dropped or flattened on the way in.
+
+/** A provider that records the ChatRequest it was handed. */
+function captureProvider(events = [{ type: 'done', stopReason: 'end_turn' }]) {
+  const seen = {};
+  return {
+    seen,
+    provider: {
+      name: 'stub', type: 'stub', model: 'stub-model',
+      async *stream(req) {
+        Object.assign(seen, req);
+        for (const event of events) yield event;
+      },
+      async test() { return { ok: true }; },
+    },
+  };
+}
+
+function post(agent, path, body) {
+  return agent.fetch(path, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${agent.token}`,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+test('a request that did not ask to stream gets one JSON message, not SSE', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, captureProvider([
+    { type: 'text', text: 'the answer' },
+    { type: 'tool_use', id: 'toolu_1', name: 'ls', input: { path: '.' } },
+    { type: 'done', stopReason: 'end_turn', usage: { input_tokens: 12, output_tokens: 3 } },
+  ]).provider);
+
+  const res = await post(agent, '/v1/messages', {
+    model: 'claude-fable-5',
+    messages: [{ role: 'user', content: 'hi' }],
+  });
+
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type') ?? '', /application\/json/, 'a document, not an event stream');
+
+  const message = await res.json();
+  assert.equal(message.type, 'message');
+  assert.equal(message.role, 'assistant');
+  // The same blocks the streaming path builds, in the same order.
+  assert.equal(message.content[0].type, 'text');
+  assert.equal(message.content[0].text, 'the answer');
+  assert.equal(message.content[1].type, 'tool_use');
+  assert.deepEqual(message.content[1].input, { path: '.' }, 'and the arguments are on the block, not only in a delta');
+  assert.equal(message.stop_reason, 'tool_use');
+  assert.equal(message.usage.input_tokens, 12);
+  assert.equal(message.usage.output_tokens, 3);
+});
+
+test('a non-streaming Responses turn is one response object', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, captureProvider([
+    { type: 'text', text: 'hello' },
+    { type: 'done', stopReason: 'end_turn', usage: { prompt_tokens: 7, completion_tokens: 2 } },
+  ]).provider);
+
+  const res = await post(agent, '/v1/responses', { model: 'gpt-5.6-luna', input: 'say hello' });
+  assert.equal(res.status, 200);
+  const response = await res.json();
+
+  assert.equal(response.object, 'response');
+  assert.equal(response.status, 'completed');
+  const message = response.output.find((item) => item.type === 'message');
+  assert.equal(message.content[0].type, 'output_text', 'the part type the deltas already claim');
+  assert.deepEqual(message.content[0].annotations, []);
+  assert.equal(message.content[0].text, 'hello');
+  assert.equal(response.usage.total_tokens, 9);
+});
+
+test('a string input is the single user message it is shorthand for', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const { seen, provider } = captureProvider();
+  withProvider(agent, provider);
+
+  // The quickstart shape. It used to throw `input.map is not a function` after
+  // three frames had already been written.
+  const res = await post(agent, '/v1/responses', { model: 'gpt-5.6-luna', input: 'write a haiku' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(seen.messages, [{ role: 'user', content: 'write a haiku' }]);
+});
+
+test('every content part survives, and tool traffic arrives as tool traffic', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const { seen, provider } = captureProvider();
+  withProvider(agent, provider);
+
+  await post(agent, '/v1/responses', {
+    model: 'gpt-5.6-luna',
+    input: [
+      {
+        role: 'user',
+        content: [
+          { type: 'input_text', text: 'first' },
+          { type: 'input_text', text: 'second' },
+          { type: 'input_image', image_url: 'data:image/png;base64,AAAA' },
+        ],
+      },
+      // What a client sends back after running a call we relayed. These have no
+      // role at all; as messages they became empty `user` turns.
+      { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'ls', arguments: '{"path":"."}' },
+      { type: 'function_call_output', call_id: 'call_1', output: 'a.js\nb.js' },
+    ],
+  });
+
+  const [first] = seen.messages;
+  assert.equal(first.role, 'user');
+  assert.equal(first.content.length, 3, 'all three parts, not just the first');
+  assert.deepEqual(first.content[1], { type: 'text', text: 'second' });
+  assert.equal(first.content[2].type, 'image');
+  assert.equal(first.content[2].mediaType, 'image/png');
+  assert.equal(first.content[2].data, 'AAAA', 'the data url is split, not passed through as a url');
+
+  // The call and its result ride with the message rather than becoming turns.
+  assert.equal(seen.messages.length, 1, 'no empty user message was invented for the tool items');
+  assert.equal(first.items.length, 2);
+  assert.deepEqual(first.items[0], {
+    type: 'function_call', id: 'fc_1', callId: 'call_1', name: 'ls', arguments: '{"path":"."}',
+  });
+  assert.equal(first.items[1].type, 'function_call_output');
+  assert.equal(first.items[1].callId, 'call_1', 'the id tying the result to its call survives');
+  assert.equal(first.items[1].output, 'a.js\nb.js');
+});
+
+test('a tool call on the Responses wire is relayed as a function_call item', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, captureProvider([
+    { type: 'text', text: 'looking' },
+    { type: 'tool_use', id: 'fc_9', callId: 'call_9', name: 'read_file', input: { path: 'a.js' }, arguments: '{"path":"a.js"}' },
+    { type: 'done', stopReason: 'tool_use' },
+  ]).provider);
+
+  const res = await post(agent, '/v1/responses', {
+    model: 'gpt-5.6-luna',
+    stream: true,
+    input: 'read a.js',
+    tools: [{ type: 'function', name: 'read_file' }],
+  });
+  const text = await res.text();
+
+  assert.ok(text.includes('response.function_call_arguments.delta'), 'the arguments are streamed');
+  assert.ok(text.includes('response.function_call_arguments.done'));
+  assert.ok(text.includes('"call_id":"call_9"'), 'with the id the client must send back');
+  // A turn holding a call the client has to run is not finished.
+  assert.ok(text.includes('response.incomplete'), 'and the turn is not reported completed');
+  assert.ok(text.includes('requires_action'));
+
+  const frames = text.split('\n')
+    .filter((line) => line.startsWith('data: ') && !line.includes('[DONE]'))
+    .map((line) => JSON.parse(line.slice(6)));
+  const done = frames.at(-1).response;
+  const call = done.output.find((item) => item.type === 'function_call');
+  assert.equal(call.name, 'read_file');
+  assert.equal(call.arguments, '{"path":"a.js"}');
+  assert.ok(done.output.some((item) => item.type === 'message'), 'the prose is still its own item');
+});
+
+test('tool_choice reaches the provider in the contract spelling, from either wire', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const { seen, provider } = captureProvider();
+  withProvider(agent, provider);
+
+  const tools = [{ name: 'ls' }];
+  // Anthropic says it with an object and a type.
+  await post(agent, '/v1/messages', {
+    model: 'claude-fable-5', messages: [], tools, tool_choice: { type: 'any' },
+  });
+  assert.equal(seen.toolChoice, 'any');
+
+  await post(agent, '/v1/messages', {
+    model: 'claude-fable-5', messages: [], tools, tool_choice: { type: 'tool', name: 'ls' },
+  });
+  assert.deepEqual(seen.toolChoice, { name: 'ls' });
+
+  // OpenAI says the same things with a bare string, and calls `any` `required`.
+  await post(agent, '/v1/responses', {
+    model: 'gpt-5.6-luna', input: 'x', tools, tool_choice: 'required',
+  });
+  assert.equal(seen.toolChoice, 'any');
+
+  await post(agent, '/v1/responses', {
+    model: 'gpt-5.6-luna', input: 'x', tools, tool_choice: { type: 'function', function: { name: 'ls' } },
+  });
+  assert.deepEqual(seen.toolChoice, { name: 'ls' });
+
+  // And a body that said nothing sends nothing, rather than defaulting to auto
+  // on the model's behalf.
+  await post(agent, '/v1/messages', { model: 'claude-fable-5', messages: [], tools });
+  assert.equal(seen.toolChoice, undefined);
+});
+
+test('a thinking budget is carried as the number the client asked for', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const { seen, provider } = captureProvider();
+  withProvider(agent, provider);
+
+  // 32,000 used to arrive as the string `medium`, which claude.js then turned
+  // back into 2,048 — a sixteenth of the request, with nothing reporting it.
+  await post(agent, '/v1/messages', {
+    model: 'claude-fable-5',
+    messages: [],
+    thinking: { type: 'enabled', budget_tokens: 32000 },
+  });
+  assert.equal(seen.thinkingBudget, 32000);
+  assert.notEqual(seen.effort, 'medium', 'the rung is no longer invented from the budget');
+});
+
+test('a failed Responses turn is a failed response object', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, captureProvider([
+    { type: 'error', code: 'quota_exhausted', message: 'Quota exceeded for account' },
+  ]).provider);
+
+  const res = await post(agent, '/v1/responses', { model: 'gpt-5.6-luna', stream: true, input: 'x' });
+  const text = await res.text();
+  const failed = text.split('\n')
+    .filter((line) => line.startsWith('data: ') && !line.includes('[DONE]'))
+    .map((line) => JSON.parse(line.slice(6)))
+    .find((frame) => frame.type === 'response.failed');
+
+  // The error rides inside the response the stream opened, so a client tracking
+  // that id can close it out rather than receiving a terminal event it cannot
+  // attach to anything.
+  assert.ok(failed.response, 'the failure carries the response object');
+  assert.equal(failed.response.status, 'failed');
+  assert.equal(failed.response.object, 'response');
+  assert.equal(failed.response.error.message, 'Quota exceeded for account');
+  assert.equal(failed.response.error.code, 'quota_exhausted');
+  assert.match(failed.response.id, /^resp_/, 'and it is the id the stream opened with');
+});
+
+test('a non-streaming failure is an HTTP error rather than a 200 with an error in it', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, captureProvider([
+    { type: 'error', code: 'quota_exhausted', message: 'Quota exceeded for account' },
+  ]).provider);
+
+  // Nothing has been written yet on this path, so the status line is still
+  // available to say what happened — which SSE gives up by construction.
+  const res = await post(agent, '/v1/messages', { model: 'claude-fable-5', messages: [] });
+  assert.equal(res.status, 502);
+  const body = await res.json();
+  assert.equal(body.error.message, 'Quota exceeded for account');
 });

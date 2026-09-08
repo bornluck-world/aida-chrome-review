@@ -57,6 +57,16 @@ const CONTINUE = 'Your previous message was cut off at the output limit. '
  */
 
 
+/** The contract's tool choice on the `/v1/chat/completions` wire. */
+function toolChoiceFor(choice) {
+  if (choice === 'any') return 'required';
+  if (choice === 'none') return 'none';
+  if (choice && typeof choice === 'object' && choice.name) {
+    return { type: 'function', function: { name: choice.name } };
+  }
+  return 'auto';
+}
+
 export function createOpenAICompatProvider({ name, config, apiKey }) {
   if (!config.baseUrl) {
     throw new ProviderError('missing_base_url', `${name}: baseUrl is required`);
@@ -535,8 +545,11 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       : { type: 'text', text: part.text }));
   }
 
-  async function* stream({ messages, system, maxTokens, signal, tools, executeTool, effort = null }) {
-    const useTools = Boolean(tools?.length) && typeof executeTool === 'function';
+  async function* stream({ messages, system, maxTokens, signal, tools, toolChoice, executeTool, effort = null }) {
+    // Sending the tools and running them are separate decisions — the same
+    // split as codex.js. A caller with no executor owns its tools itself.
+    const sendTools = Boolean(tools?.length);
+    const useTools = sendTools && typeof executeTool === 'function';
     // A model that cannot see gets the text and a note where the picture was,
     // rather than a request the vendor rejects wholesale. The panel does not
     // let you attach one to such a model, but a model can be *switched* after
@@ -596,7 +609,8 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
           max_tokens: params.maxOutputTokens,
           messages: conversation,
           ...knobs(effort),
-          ...(useTools ? { tools: asFunctions(tools) } : {}),
+          ...(sendTools ? { tools: asFunctions(tools) } : {}),
+          ...(sendTools && toolChoice ? { tool_choice: toolChoiceFor(toolChoice) } : {}),
         },
         signal,
         collected,
@@ -604,6 +618,18 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       bank(collected.usage);
 
       const calls = collected.calls.filter(Boolean);
+      // Calls nobody here can run belong to the caller, who gets them and the
+      // turn back rather than a reply that quietly ignored its own tools.
+      if (!useTools && calls.length > 0) {
+        for (const call of calls) {
+          let input = {};
+          try { input = call.function?.arguments ? JSON.parse(call.function.arguments) : {}; } catch { input = {}; }
+          yield { type: 'tool_use', id: call.id, callId: call.id, name: call.function?.name, input, arguments: call.function?.arguments };
+        }
+        yield doneEvent('tool_use', collected.usage);
+        return;
+      }
+
       if (!useTools || calls.length === 0) {
         /*
          * A reply cut off at the output cap is half an answer, so ask for the

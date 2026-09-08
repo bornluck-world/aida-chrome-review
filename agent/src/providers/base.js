@@ -6,13 +6,35 @@
  * whole point of the abstraction; if a vendor name leaks upward, it has stopped
  * paying for itself.
  *
- * @typedef {{role: 'user'|'assistant', content: string}} ChatMessage
+ * A message is a role and its content, and `content` is a string or a list of
+ * parts — text and images, which every adapter here already handles.
+ *
+ * `items` is the exception, and it exists for one case: a client that owns its
+ * own tools. It ran the call we relayed and comes back carrying that call and
+ * its result, neither of which is a message and neither of which has a role.
+ * Flattening them into prose loses the id tying a result to its call, so they
+ * travel as themselves and each adapter puts them back on its own wire.
+ *
+ * @typedef {{type: 'function_call', id?: string, callId: string, name: string, arguments: string}} ToolCallItem
+ * @typedef {{type: 'function_call_output', callId: string, output: string}} ToolResultItem
+ * @typedef {{role: 'user'|'assistant'|'system'|'developer', content: string|object[], items?: (ToolCallItem|ToolResultItem)[]}} ChatMessage
  *
  * @typedef {Object} ChatRequest
  * @property {ChatMessage[]} messages
  * @property {string} [system]
  * @property {number} [maxTokens]
  * @property {'low'|'medium'|'high'|'xhigh'|'max'} [effort]
+ * @property {number} [thinkingBudget] a thinking budget in tokens, where the
+ *   caller stated one. Preferred over `effort` by an adapter whose wire takes a
+ *   number: the rung is this layer's approximation of a budget, and mapping
+ *   back out of six values cannot recover the number that was asked for.
+ * @property {'auto'|'any'|'none'|{name: string}} [toolChoice] whether the model
+ *   may call a tool, must call one, must not, or must call a named one.
+ * @property {({name, input}) => Promise<object>} [executeTool] who runs a tool
+ *   call. Its **absence is meaningful**: given tools and no executor, an adapter
+ *   yields the call and ends the turn, leaving the caller to run it and come
+ *   back with the result. That is how a gateway client keeps its own tools on
+ *   its own machine, under its own approval flow.
  * @property {AbortSignal} [signal]
  *
  * StreamEvent — the normalized wire format:

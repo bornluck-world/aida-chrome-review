@@ -50,6 +50,21 @@ function asChatCompletionsTools(tools) {
   }));
 }
 
+/**
+ * The contract's tool choice on the OpenAI wires.
+ *
+ * `any` is spelled `required` here — the same intention, a different word — and
+ * naming a tool is an object rather than a string on both.
+ */
+function toResponsesToolChoice(choice) {
+  if (choice === 'any') return 'required';
+  if (choice === 'none') return 'none';
+  if (choice && typeof choice === 'object' && choice.name) {
+    return { type: 'function', name: choice.name };
+  }
+  return 'auto';
+}
+
 export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
   const home = config.home;
   const storeOpts = home ? { home } : {};
@@ -88,7 +103,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     return estimateTokens(text);
   }
 
-  async function* stream({ messages = [], system, tools, executeTool, effort: turnEffort, signal, model: reqModel, maxTokens, temperature } = {}) {
+  async function* stream({ messages = [], system, tools, toolChoice, executeTool, effort: turnEffort, signal, model: reqModel, maxTokens, temperature, thinkingBudget } = {}) {
     if (!connected()) {
       yield errorEvent(new ProviderError('not_connected', 'Not signed in to Codex — connect it on the Subs tab.'));
       return;
@@ -113,7 +128,13 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     }
 
     const effort = turnEffort ?? currentEffort();
-    const useTools = Boolean(tools?.length) && typeof executeTool === 'function';
+    // Two questions, and they had one answer between them. *Whether to send the
+    // tools* is about the request; *who runs them* is about who owns the
+    // machine they run on. Tying both to `executeTool` meant a caller that owns
+    // its own tools — a gateway client — never had them sent at all, so the
+    // model was never told they existed and the turn could only be prose.
+    const sendTools = Boolean(tools?.length);
+    const runTools = sendTools && typeof executeTool === 'function';
 
     if (!isApiKey) {
       // ChatGPT subscription backend (Responses API)
@@ -134,10 +155,40 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         return String(content ?? '');
       }
 
-      const inputItems = messages.map((m) => ({
-        role: m.role === 'assistant' ? 'assistant' : (m.role === 'developer' || m.role === 'system' ? 'developer' : 'user'),
-        content: formatResponsesContent(m.content),
-      }));
+      // A message contributes itself, and then whatever tool traffic it
+      // carries. `items` is how a call and its result survive the trip from a
+      // client that ran the call itself: they are not messages, they have no
+      // role, and turning them into prose loses the id that ties one to the
+      // other — which is the only thing telling the model what its own call
+      // returned.
+      const inputItems = [];
+      for (const m of messages) {
+        const content = formatResponsesContent(m.content);
+        const hasContent = typeof content === 'string' ? content.length > 0 : Boolean(content?.length);
+        if (hasContent) {
+          inputItems.push({
+            role: m.role === 'assistant' ? 'assistant' : (m.role === 'developer' || m.role === 'system' ? 'developer' : 'user'),
+            content,
+          });
+        }
+        for (const item of m.items ?? []) {
+          if (item?.type === 'function_call') {
+            inputItems.push({
+              type: 'function_call',
+              ...(item.id ? { id: item.id } : {}),
+              call_id: item.callId,
+              name: item.name,
+              arguments: item.arguments ?? '{}',
+            });
+          } else if (item?.type === 'function_call_output') {
+            inputItems.push({
+              type: 'function_call_output',
+              call_id: item.callId,
+              output: String(item.output ?? ''),
+            });
+          }
+        }
+      }
       if (system && !inputItems.some((m) => m.role === 'system')) {
         inputItems.unshift({ role: 'system', content: system });
       }
@@ -169,7 +220,8 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           ...(system && !inputItems.some((m) => m.role === 'system' || m.role === 'developer') ? { instructions: system } : {}),
           ...(maxTokens ? { max_output_tokens: maxTokens } : {}),
           ...(temperature !== undefined ? { temperature } : {}),
-          ...(useTools ? { tools: asResponsesTools(tools) } : {}),
+          ...(sendTools ? { tools: asResponsesTools(tools) } : {}),
+          ...(sendTools && toolChoice ? { tool_choice: toResponsesToolChoice(toolChoice) } : {}),
         };
         if (effort && effort !== 'none') {
           reqBody.reasoning = { effort, summary: 'auto' };
@@ -302,7 +354,20 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
 
         bank(roundUsage);
 
-        if (currentCalls.length === 0 || !useTools) {
+        // Calls with nobody here to run them belong to the caller: yield each
+        // one and end the turn, which is what the client's own loop expects —
+        // it runs them and comes back carrying the results.
+        if (currentCalls.length > 0 && !runTools) {
+          for (const call of currentCalls) {
+            let input = {};
+            try { input = call.arguments ? JSON.parse(call.arguments) : {}; } catch { input = {}; }
+            yield { type: 'tool_use', id: call.id || call.call_id, callId: call.call_id, name: call.name, input, arguments: call.arguments };
+          }
+          yield doneEvent('tool_use', roundUsage);
+          return;
+        }
+
+        if (currentCalls.length === 0 || !runTools) {
           const finalUsage = spent.reported
             ? {
                 ...roundUsage,
@@ -374,7 +439,8 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           model,
           messages: conversation,
           stream: true,
-          ...(useTools ? { tools: asChatCompletionsTools(tools) } : {}),
+          ...(sendTools ? { tools: asChatCompletionsTools(tools) } : {}),
+          ...(sendTools && toolChoice ? { tool_choice: toResponsesToolChoice(toolChoice) } : {}),
         };
         if (effort && effort !== 'none') {
           reqBody.reasoning_effort = effort;
@@ -485,7 +551,17 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         bank(roundUsage);
 
         const validCalls = toolCalls.filter(Boolean);
-        if (validCalls.length === 0 || !useTools) {
+        if (validCalls.length > 0 && !runTools) {
+          for (const call of validCalls) {
+            let input = {};
+            try { input = call.function?.arguments ? JSON.parse(call.function.arguments) : {}; } catch { input = {}; }
+            yield { type: 'tool_use', id: call.id, callId: call.id, name: call.function?.name, input, arguments: call.function?.arguments };
+          }
+          yield doneEvent('tool_use', roundUsage);
+          return;
+        }
+
+        if (validCalls.length === 0 || !runTools) {
           const finalUsage = spent.reported
             ? {
                 ...roundUsage,

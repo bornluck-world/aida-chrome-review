@@ -1,14 +1,27 @@
 import { Router } from 'express';
 import { log } from '../logger.js';
 
-// The provider contract's stop reasons are not the Anthropic wire's. `aborted`
-// is ours alone, and a relayed tool call is only visible from having relayed
-// one — a provider that runs its own tool loop finishes as `end_turn` and is
-// telling the truth about itself, not about what the client is being handed.
+/**
+ * The two wires a coding client speaks, served from AIDA's own providers.
+ *
+ * `/v1/messages` is Anthropic's, for Claude Code; `/v1/responses` is OpenAI's,
+ * for Codex. Both are translations rather than proxies: a request arrives in
+ * one vendor's shape, is normalised to the provider contract, and the reply is
+ * put back into that same vendor's shape — which is the only reason a
+ * subscription bought for one client can answer another.
+ *
+ * Streaming is opt-in on both, as it is on both real APIs. A body with no
+ * `stream: true` gets one JSON document.
+ */
+
 const ANTHROPIC_STOP_REASONS = new Set([
   'end_turn', 'max_tokens', 'stop_sequence', 'tool_use', 'pause_turn', 'refusal',
 ]);
 
+// The provider contract's stop reasons are not the Anthropic wire's. `aborted`
+// is ours alone, and a relayed tool call is only visible from having relayed
+// one — a provider that runs its own tool loop finishes as `end_turn` and is
+// telling the truth about itself, not about what the client is being handed.
 function anthropicStopReason(stopReason, sawToolUse) {
   if (sawToolUse) return 'tool_use';
   return ANTHROPIC_STOP_REASONS.has(stopReason) ? stopReason : 'end_turn';
@@ -32,79 +45,199 @@ function anthropicUsage(usage) {
   };
 }
 
+/** The same numbers under the names the Responses wire uses. */
+function responsesUsage(usage) {
+  const { input_tokens: input, output_tokens: output } = anthropicUsage(usage);
+  return { input_tokens: input, output_tokens: output, total_tokens: input + output };
+}
+
+/**
+ * Either wire's `tool_choice`, as the contract spells it.
+ *
+ * Anthropic sends an object with a `type`; OpenAI sends a bare string, or an
+ * object when naming a function. Both mean the same four things, and the
+ * adapters put them back into their own vendor's spelling.
+ */
+function toContractToolChoice(raw) {
+  if (!raw) return undefined;
+  if (typeof raw === 'string') {
+    if (raw === 'required') return 'any';
+    if (raw === 'none' || raw === 'auto') return raw;
+    return undefined;
+  }
+  if (typeof raw === 'object') {
+    // Anthropic: {type:'tool', name}. OpenAI: {type:'function', name} or
+    // {type:'function', function:{name}}.
+    const named = raw.name ?? raw.function?.name;
+    if (named) return { name: named };
+    if (raw.type === 'any') return 'any';
+    if (raw.type === 'none') return 'none';
+    if (raw.type === 'auto') return 'auto';
+  }
+  return undefined;
+}
+
+/**
+ * The Responses wire's `input`, as contract messages.
+ *
+ * Three shapes arrive here and only one of them used to survive. `input` may
+ * legally be a bare string — the shorthand every quickstart uses — and the
+ * array form carries more than messages: a client that ran a tool sends back
+ * `function_call` and `function_call_output` items, which have no role at all.
+ * Mapping those as messages turned each into an empty `user` turn, so the model
+ * was shown a blank where its own tool's output should have been and reissued
+ * the same call.
+ */
+function messagesFromResponsesInput(input) {
+  if (typeof input === 'string') return [{ role: 'user', content: input }];
+  if (!Array.isArray(input)) return [];
+
+  const messages = [];
+  /** Tool traffic attaches to the message before it, or opens one if there is none. */
+  const carry = (item) => {
+    if (!messages.length) messages.push({ role: 'user', content: '', items: [] });
+    const last = messages[messages.length - 1];
+    (last.items ??= []).push(item);
+  };
+
+  for (const entry of input) {
+    if (entry?.type === 'function_call') {
+      carry({
+        type: 'function_call',
+        id: entry.id,
+        callId: entry.call_id ?? entry.id,
+        name: entry.name,
+        arguments: typeof entry.arguments === 'string' ? entry.arguments : JSON.stringify(entry.arguments ?? {}),
+      });
+      continue;
+    }
+    if (entry?.type === 'function_call_output') {
+      carry({
+        type: 'function_call_output',
+        callId: entry.call_id ?? entry.id,
+        output: typeof entry.output === 'string' ? entry.output : JSON.stringify(entry.output ?? ''),
+      });
+      continue;
+    }
+
+    const role = entry?.role === 'assistant' || entry?.role === 'developer' || entry?.role === 'system'
+      ? entry.role
+      : 'user';
+    messages.push({ role, content: contentFromParts(entry?.content) });
+  }
+  return messages;
+}
+
+/**
+ * Every part of a content list, not the first one.
+ *
+ * `content?.[0]?.text` dropped a second paragraph and every image silently.
+ * Parts are handed on in the contract's own shape — `{type:'text'}` and
+ * `{type:'image'}` — because that is what the adapters already translate.
+ */
+function contentFromParts(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+
+  const parts = [];
+  for (const part of content) {
+    if (typeof part === 'string') { parts.push({ type: 'text', text: part }); continue; }
+    if (part?.type === 'input_image' || part?.type === 'image') {
+      const url = part.image_url ?? part.url;
+      const match = typeof url === 'string' ? url.match(/^data:([^;]+);base64,(.*)$/) : null;
+      if (match) { parts.push({ type: 'image', mediaType: match[1], data: match[2] }); continue; }
+      if (part.data) { parts.push({ type: 'image', mediaType: part.mediaType ?? 'image/png', data: part.data }); continue; }
+      continue;
+    }
+    if (typeof part?.text === 'string') parts.push({ type: 'text', text: part.text });
+  }
+  // One text part is a string, because that is the cheaper shape for every
+  // adapter and the overwhelmingly common case.
+  if (parts.length === 1 && parts[0].type === 'text') return parts[0].text;
+  return parts;
+}
+
 export function gatewayRoutes(ctx) {
   const router = Router();
+
+  /** Whichever provider is the closest match for the model that was asked for. */
+  function providerFor(model, preferred) {
+    try {
+      if (preferred && ctx.providers.all().some((p) => p.name === preferred)) {
+        return ctx.providers.resolve(preferred);
+      }
+      if (ctx.providers.all().some((p) => p.name === 'antigravity')) {
+        return ctx.providers.resolve('antigravity');
+      }
+      return ctx.providers.default;
+    } catch {
+      return ctx.providers.default;
+    }
+  }
 
   // 1. Anthropic Messages API wire (Claude Code)
   router.post('/v1/messages', async (req, res) => {
     const body = req.body || {};
     const model = body.model || 'gemini-3.8-flash-high';
-    log.info('gateway_messages_turn', { model });
+    // Both real APIs default to a single document; streaming is what you opt
+    // into. A body that says nothing is not asking for SSE.
+    const streaming = body.stream === true;
+    log.info('gateway_messages_turn', { model, streaming });
 
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache, no-transform',
-      'Connection': 'keep-alive',
-    });
+    const write = (event, data) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
 
-    try {
-      // Find a matching provider in AIDA (antigravity, claude, or default)
-      let provider;
-      try {
-        if (model.startsWith('claude-') && ctx.providers.all().some(p => p.name === 'claude')) {
-          provider = ctx.providers.resolve('claude');
-        } else if (ctx.providers.all().some(p => p.name === 'antigravity')) {
-          provider = ctx.providers.resolve('antigravity');
-        } else {
-          provider = ctx.providers.default;
-        }
-      } catch {
-        provider = ctx.providers.default;
+    if (streaming) {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        'Connection': 'keep-alive',
+      });
+    }
+
+    const messageId = 'msg_' + Date.now();
+
+    // The blocks, built the same way whether or not anyone is watching them
+    // arrive: streaming writes each frame as it lands, and the non-streaming
+    // reply is this list. One loop, so the two cannot drift.
+    const blocks = [];
+    let open = null;              // index of the block currently open, if any
+    let sawToolUse = false;
+    let stopReason = null;
+    let usage = null;
+
+    // Thinking is relayed only when the request asked for it. The wire produces
+    // thinking blocks solely under `thinking`, so a client that did not ask has
+    // no reason to expect the block type — and several providers here reason
+    // whether or not anyone requested it.
+    const wantsThinking = Boolean(body.thinking);
+
+    const closeBlock = () => {
+      if (open === null) return;
+      if (streaming) write('content_block_stop', { type: 'content_block_stop', index: open });
+      open = null;
+    };
+    const openBlock = (block) => {
+      closeBlock();
+      blocks.push(block);
+      open = blocks.length - 1;
+      if (streaming) {
+        const start = block.type === 'tool_use'
+          ? { type: 'tool_use', id: block.id, name: block.name, input: {} }
+          : (block.type === 'thinking' ? { type: 'thinking', thinking: '' } : { type: 'text', text: '' });
+        write('content_block_start', { type: 'content_block_start', index: open, content_block: start });
       }
+    };
+    const delta = (d) => {
+      if (streaming) write('content_block_delta', { type: 'content_block_delta', index: open, delta: d });
+    };
 
-      // Blocks are opened lazily, in the order the provider emits them.
-      // Opening a text block up front made every turn start with one, so a
-      // reply that led with thinking — or that was a tool call and no prose at
-      // all — shipped an empty text block the client still had to render.
-      let index = -1;
-      let open = null;            // type of the block currently open, if any
-      let sawToolUse = false;
-      let stopReason = null;
-      let usage = null;
-
-      // Thinking is relayed only when the request asked for it. The wire
-      // produces thinking blocks solely under `thinking`, so a client that did
-      // not ask has no reason to expect the block type — and several providers
-      // here reason whether or not anyone requested it.
-      const wantsThinking = Boolean(body.thinking);
-
-      const closeBlock = () => {
-        if (open === null) return;
-        res.write(`event: content_block_stop\ndata: ${JSON.stringify({
-          type: 'content_block_stop', index
-        })}\n\n`);
-        open = null;
-      };
-
-      const openBlock = (type, contentBlock) => {
-        closeBlock();
-        index += 1;
-        open = type;
-        res.write(`event: content_block_start\ndata: ${JSON.stringify({
-          type: 'content_block_start', index, content_block: contentBlock
-        })}\n\n`);
-      };
-
-      const writeDelta = (delta) => {
-        res.write(`event: content_block_delta\ndata: ${JSON.stringify({
-          type: 'content_block_delta', index, delta
-        })}\n\n`);
-      };
-
-      res.write(`event: message_start\ndata: ${JSON.stringify({
+    if (streaming) {
+      write('message_start', {
         type: 'message_start',
         message: {
-          id: 'msg_' + Date.now(),
+          id: messageId,
           type: 'message',
           role: 'assistant',
           content: [],
@@ -112,8 +245,12 @@ export function gatewayRoutes(ctx) {
           stop_reason: null,
           stop_sequence: null,
           usage: { input_tokens: 0, output_tokens: 0 },
-        }
-      })}\n\n`);
+        },
+      });
+    }
+
+    try {
+      const provider = providerFor(model, model.startsWith('claude-') ? 'claude' : null);
 
       for await (const event of provider.stream({
         model,
@@ -122,35 +259,39 @@ export function gatewayRoutes(ctx) {
         maxTokens: body.max_tokens,
         temperature: body.temperature,
         tools: body.tools,
-        effort: body.effort || (body.thinking?.budget_tokens ? 'medium' : undefined),
+        toolChoice: toContractToolChoice(body.tool_choice),
+        // The number the caller actually asked for, not a rung standing in for
+        // it: claude.js takes a budget directly, and the round trip through six
+        // named levels turned every request into 2,048 tokens.
+        thinkingBudget: body.thinking?.budget_tokens,
+        effort: body.effort,
         signal: req.signal,
       })) {
         if (event.type === 'error') {
-          res.write(`event: error\ndata: ${JSON.stringify({
-            type: 'error',
-            error: { type: 'api_error', message: event.message || 'Provider error' }
-          })}\n\n`);
-          res.end();
+          const detail = { type: 'api_error', message: event.message || 'Provider error' };
+          if (streaming) {
+            write('error', { type: 'error', error: detail });
+            res.end();
+          } else {
+            res.status(502).json({ type: 'error', error: detail });
+          }
           return;
         }
         if (event.type === 'text' && event.text) {
-          if (open !== 'text') openBlock('text', { type: 'text', text: '' });
-          writeDelta({ type: 'text_delta', text: event.text });
+          if (blocks[open]?.type !== 'text') openBlock({ type: 'text', text: '' });
+          blocks[open].text += event.text;
+          delta({ type: 'text_delta', text: event.text });
         } else if (event.type === 'thinking' && event.text && wantsThinking) {
-          if (open !== 'thinking') openBlock('thinking', { type: 'thinking', thinking: '' });
-          writeDelta({ type: 'thinking_delta', thinking: event.text });
+          if (blocks[open]?.type !== 'thinking') openBlock({ type: 'thinking', thinking: '' });
+          blocks[open].thinking += event.text;
+          delta({ type: 'thinking_delta', thinking: event.text });
         } else if (event.type === 'tool_use') {
           // One whole block per call: the provider hands over the input already
           // parsed, so there is no partial JSON to stream. The client still
           // needs the delta — `input` on content_block_start is always `{}`,
           // and a reader that trusted it would run every tool with no arguments.
-          openBlock('tool_use', {
-            type: 'tool_use', id: event.id, name: event.name, input: {}
-          });
-          writeDelta({
-            type: 'input_json_delta',
-            partial_json: JSON.stringify(event.input ?? {}),
-          });
+          openBlock({ type: 'tool_use', id: event.id, name: event.name, input: event.input ?? {} });
+          delta({ type: 'input_json_delta', partial_json: JSON.stringify(event.input ?? {}) });
           closeBlock();
           sawToolUse = true;
         } else if (event.type === 'done') {
@@ -163,26 +304,48 @@ export function gatewayRoutes(ctx) {
 
       // A turn that produced nothing still owes the client one block: readers
       // index into content[0], and no blocks at all reads as malformed rather
-      // than as empty.
-      if (index === -1) {
-        openBlock('text', { type: 'text', text: '' });
+      // than as empty. Opened through the same helper so the streaming path
+      // gets the frames too, rather than only the JSON path getting the block.
+      if (blocks.length === 0) {
+        openBlock({ type: 'text', text: '' });
         closeBlock();
       }
 
-      res.write(`event: message_delta\ndata: ${JSON.stringify({
-        type: 'message_delta',
-        delta: {
-          stop_reason: anthropicStopReason(stopReason, sawToolUse),
+      const finalStop = anthropicStopReason(stopReason, sawToolUse);
+      const finalUsage = anthropicUsage(usage);
+
+      if (!streaming) {
+        res.json({
+          id: messageId,
+          type: 'message',
+          role: 'assistant',
+          model,
+          content: blocks,
+          stop_reason: finalStop,
           stop_sequence: null,
-        },
-        usage: anthropicUsage(usage),
-      })}\n\n`);
-      res.write(`event: message_stop\ndata: ${JSON.stringify({ type: 'message_stop' })}\n\n`);
+          usage: finalUsage,
+        });
+        return;
+      }
+
+      write('message_delta', {
+        type: 'message_delta',
+        delta: { stop_reason: finalStop, stop_sequence: null },
+        usage: finalUsage,
+      });
+      write('message_stop', { type: 'message_stop' });
       res.end();
     } catch (err) {
       log.error('gateway_messages_failed', { error: err.message });
-      res.write(`event: error\ndata: ${JSON.stringify({ type: 'error', error: { type: 'api_error', message: err.message } })}\n\n`);
-      res.end();
+      const detail = { type: 'api_error', message: err.message };
+      if (streaming) {
+        write('error', { type: 'error', error: detail });
+        res.end();
+      } else if (!res.headersSent) {
+        res.status(502).json({ type: 'error', error: detail });
+      } else {
+        res.end();
+      }
     }
   });
 
@@ -190,110 +353,221 @@ export function gatewayRoutes(ctx) {
   router.post('/v1/responses', async (req, res) => {
     const body = req.body || {};
     const model = body.model || 'gpt-5.6-turbo';
-    log.info('gateway_responses_turn', { model });
+    const streaming = body.stream === true;
+    log.info('gateway_responses_turn', { model, streaming });
 
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache, no-transform',
-      'Connection': 'keep-alive',
-    });
+    const write = (event, data) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    if (streaming) {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        'Connection': 'keep-alive',
+      });
+    }
 
     const respId = 'resp_' + Date.now();
     const msgId = 'msg_' + Date.now();
 
-    res.write(`event: response.created\ndata: ${JSON.stringify({
-      type: 'response.created',
-      response: { id: respId, status: 'in_progress', model, output: [] }
-    })}\n\n`);
+    // Output items, in the order they were produced. The message is opened
+    // lazily like the Anthropic blocks are: a turn that is a tool call and no
+    // prose should not ship an empty message item before it.
+    const output = [];
+    let messageOpen = false;
+    let fullText = '';
+    let stopReason = null;
+    let usage = null;
+    let calls = 0;
 
-    res.write(`event: response.output_item.added\ndata: ${JSON.stringify({
-      type: 'response.output_item.added', output_index: 0, item: { id: msgId, type: 'message', role: 'assistant', content: [] }
-    })}\n\n`);
+    const responseObject = (status, extra = {}) => ({
+      id: respId,
+      object: 'response',
+      status,
+      model,
+      output,
+      ...(usage ? { usage: responsesUsage(usage) } : {}),
+      ...extra,
+    });
 
-    res.write(`event: response.content_part.added\ndata: ${JSON.stringify({
-      type: 'response.content_part.added', output_index: 0, content_index: 0, part: { type: 'text', text: '' }
-    })}\n\n`);
+    /** A failure is the response object, in a failed state — not a bare error. */
+    const fail = (error, httpStatus = 502) => {
+      if (streaming) {
+        write('response.failed', { type: 'response.failed', response: responseObject('failed', { error }) });
+        res.end();
+      } else if (!res.headersSent) {
+        res.status(httpStatus).json({ error });
+      } else {
+        res.end();
+      }
+    };
+
+    if (streaming) {
+      write('response.created', { type: 'response.created', response: responseObject('in_progress') });
+    }
 
     try {
-      let provider;
-      try {
-        if ((model.startsWith('gpt-') || model.startsWith('o1') || model.startsWith('o3')) && ctx.providers.all().some(p => p.name === 'codex')) {
-          provider = ctx.providers.resolve('codex');
-        } else if (ctx.providers.all().some(p => p.name === 'antigravity')) {
-          provider = ctx.providers.resolve('antigravity');
-        } else {
-          provider = ctx.providers.default;
-        }
-      } catch {
-        provider = ctx.providers.default;
-      }
+      const looksOpenAi = model.startsWith('gpt-') || model.startsWith('o1') || model.startsWith('o3');
+      const provider = providerFor(model, looksOpenAi ? 'codex' : null);
 
-      let fullText = '';
-      const messages = (body.input || []).map((item) => {
-        let role = item.role;
-        if (role !== 'assistant' && role !== 'developer' && role !== 'system') {
-          role = 'user';
-        }
-        return {
-          role,
-          content: typeof item.content === 'string' ? item.content : (item.content?.[0]?.text || ''),
-        };
-      });
-
+      const messages = messagesFromResponsesInput(body.input);
       const system = body.instructions || body.system;
-      const maxTokens = body.max_output_tokens || body.max_tokens;
-      const effort = body.reasoning?.effort || body.effort;
-      const tools = body.tools;
-      const temperature = body.temperature;
+
+      const openMessage = () => {
+        if (messageOpen) return;
+        messageOpen = true;
+        output.push({ id: msgId, type: 'message', status: 'in_progress', role: 'assistant', content: [] });
+        if (streaming) {
+          const index = output.length - 1;
+          write('response.output_item.added', {
+            type: 'response.output_item.added',
+            output_index: index,
+            item: { id: msgId, type: 'message', status: 'in_progress', role: 'assistant', content: [] },
+          });
+          write('response.content_part.added', {
+            type: 'response.content_part.added',
+            item_id: msgId,
+            output_index: index,
+            content_index: 0,
+            part: { type: 'output_text', text: '', annotations: [] },
+          });
+        }
+      };
 
       for await (const event of provider.stream({
         model,
         messages: messages.length ? messages : [{ role: 'user', content: 'hello' }],
         system,
-        maxTokens,
-        temperature,
-        tools,
-        effort,
+        maxTokens: body.max_output_tokens || body.max_tokens,
+        temperature: body.temperature,
+        tools: body.tools,
+        toolChoice: toContractToolChoice(body.tool_choice),
+        effort: body.reasoning?.effort || body.effort,
         signal: req.signal,
       })) {
         if (event.type === 'error') {
-          res.write(`event: response.failed\ndata: ${JSON.stringify({
-            type: 'response.failed',
-            error: { message: event.message, code: event.code }
-          })}\n\n`);
-          res.end();
+          fail({ code: event.code ?? 'provider_error', message: event.message || 'Provider error' });
           return;
         }
         if (event.type === 'text' && event.text) {
+          openMessage();
           fullText += event.text;
-          res.write(`event: response.output_text.delta\ndata: ${JSON.stringify({
-            type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: event.text
-          })}\n\n`);
+          if (streaming) {
+            write('response.output_text.delta', {
+              type: 'response.output_text.delta',
+              item_id: msgId,
+              output_index: output.length - 1,
+              content_index: 0,
+              delta: event.text,
+            });
+          }
+        } else if (event.type === 'tool_use') {
+          // A relayed call is its own output item, exactly as the real wire
+          // reports one: added, its arguments, then done. The client runs it
+          // and comes back with a `function_call_output` in the next request.
+          calls += 1;
+          const args = typeof event.arguments === 'string'
+            ? event.arguments
+            : JSON.stringify(event.input ?? {});
+          const callId = event.callId ?? event.id;
+          const item = {
+            id: event.id ?? callId,
+            type: 'function_call',
+            status: 'completed',
+            call_id: callId,
+            name: event.name,
+            arguments: args,
+          };
+          output.push(item);
+          if (streaming) {
+            const index = output.length - 1;
+            write('response.output_item.added', {
+              type: 'response.output_item.added',
+              output_index: index,
+              item: { ...item, status: 'in_progress', arguments: '' },
+            });
+            write('response.function_call_arguments.delta', {
+              type: 'response.function_call_arguments.delta',
+              item_id: item.id,
+              output_index: index,
+              delta: args,
+            });
+            write('response.function_call_arguments.done', {
+              type: 'response.function_call_arguments.done',
+              item_id: item.id,
+              output_index: index,
+              arguments: args,
+            });
+            write('response.output_item.done', {
+              type: 'response.output_item.done',
+              output_index: index,
+              item,
+            });
+          }
+        } else if (event.type === 'done') {
+          stopReason = event.stopReason ?? stopReason;
+          usage = event.usage ?? usage;
         }
       }
 
-      res.write(`event: response.output_text.done\ndata: ${JSON.stringify({
-        type: 'response.output_text.done', output_index: 0, content_index: 0, text: fullText
-      })}\n\n`);
+      // The message item's content is written once, at the end: the parts are
+      // `output_text`, which is what the deltas above have been claiming all
+      // along — a `text` part after an `output_text` delta tells a reader two
+      // different things about the same content.
+      if (messageOpen) {
+        const index = output.findIndex((item) => item.id === msgId && item.type === 'message');
+        output[index] = {
+          id: msgId,
+          type: 'message',
+          status: 'completed',
+          role: 'assistant',
+          content: [{ type: 'output_text', text: fullText, annotations: [] }],
+        };
+        if (streaming) {
+          write('response.output_text.done', {
+            type: 'response.output_text.done',
+            item_id: msgId,
+            output_index: index,
+            content_index: 0,
+            text: fullText,
+          });
+          write('response.content_part.done', {
+            type: 'response.content_part.done',
+            item_id: msgId,
+            output_index: index,
+            content_index: 0,
+            part: { type: 'output_text', text: fullText, annotations: [] },
+          });
+          write('response.output_item.done', {
+            type: 'response.output_item.done',
+            output_index: index,
+            item: output[index],
+          });
+        }
+      }
 
-      res.write(`event: response.content_part.done\ndata: ${JSON.stringify({
-        type: 'response.content_part.done', output_index: 0, content_index: 0, part: { type: 'text', text: fullText }
-      })}\n\n`);
+      // A turn holding a relayed call is not finished — it is waiting on the
+      // client to run it, which is what `requires_action` says on this wire.
+      const status = calls > 0 || stopReason === 'tool_use' ? 'requires_action' : 'completed';
+      const done = responseObject(status);
 
-      res.write(`event: response.output_item.done\ndata: ${JSON.stringify({
-        type: 'response.output_item.done', output_index: 0, item: { id: msgId, type: 'message', status: 'completed', role: 'assistant', content: [{ type: 'text', text: fullText }] }
-      })}\n\n`);
-
-      res.write(`event: response.completed\ndata: ${JSON.stringify({
-        type: 'response.completed', response: { id: respId, status: 'completed', model, output: [{ id: msgId, type: 'message', status: 'completed', role: 'assistant', content: [{ type: 'text', text: fullText }] }] }
-      })}\n\n`);
-
+      if (!streaming) {
+        res.json(done);
+        return;
+      }
+      write(status === 'completed' ? 'response.completed' : 'response.incomplete', {
+        type: status === 'completed' ? 'response.completed' : 'response.incomplete',
+        response: done,
+      });
+      // Not part of the Responses SSE — it is Chat Completions' sentinel — but
+      // it was being sent before this rewrite and nothing asked for it to go.
+      // Removing it is a change to what a client waits for, made for tidiness.
       res.write('data: [DONE]\n\n');
       res.end();
     } catch (err) {
       log.error('gateway_responses_failed', { error: err.message });
-      res.write(`event: response.failed\ndata: ${JSON.stringify({ type: 'response.failed', error: { message: err.message } })}\n\n`);
-      res.end();
+      fail({ code: err?.code ?? 'gateway_error', message: err.message });
     }
   });
 

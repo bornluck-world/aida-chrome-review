@@ -22,6 +22,19 @@ function toWireModel(id) {
   return CLAUDE_ALIASES[id] || id;
 }
 
+/**
+ * The contract's tool choice on Anthropic's wire.
+ *
+ * Four spellings for the same four intentions; naming a tool is `type: 'tool'`
+ * with the name beside it rather than a type of its own.
+ */
+function toAnthropicToolChoice(choice) {
+  if (choice === 'any') return { type: 'any' };
+  if (choice === 'none') return { type: 'none' };
+  if (choice && typeof choice === 'object' && choice.name) return { type: 'tool', name: choice.name };
+  return { type: 'auto' };
+}
+
 export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
   const home = config.home;
   const storeOpts = home ? { home } : {};
@@ -60,7 +73,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     return estimateTokens(text);
   }
 
-  async function* stream({ messages = [], system, tools, effort: turnEffort, signal, model: reqModel, maxTokens, temperature } = {}) {
+  async function* stream({ messages = [], system, tools, toolChoice, effort: turnEffort, signal, model: reqModel, maxTokens, temperature, thinkingBudget } = {}) {
     if (!connected()) {
       yield errorEvent(new ProviderError('not_connected', 'Not signed in to Claude — connect it on the Subs tab.'));
       return;
@@ -128,6 +141,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
       stream: true,
       ...(effectiveSystem ? { system: effectiveSystem } : {}),
       ...(tools?.length ? { tools } : {}),
+      ...(tools?.length && toolChoice ? { tool_choice: toAnthropicToolChoice(toolChoice) } : {}),
     };
     const headers = {
       'anthropic-version': '2023-06-01',
@@ -141,7 +155,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
       headers['user-agent'] = 'claude-cli/2.1.261 (external, sdk-cli)';
     }
 
-    if (effort && effort !== 'none') {
+    if (thinkingBudget || (effort && effort !== 'none')) {
       const budgetMap = {
         low: 1024,
         medium: 2048,
@@ -149,7 +163,13 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
         xhigh: 8192,
         max: 16384,
       };
-      const budget = budgetMap[effort] ?? 2048;
+      // A stated budget wins over the rung. This wire takes the number, and the
+      // rung is only ever this layer's approximation of one — a caller asking
+      // for 32k that arrives as `medium` is handed 2048, a sixteenth of what it
+      // asked for, with nothing anywhere reporting the cut.
+      const budget = Number.isFinite(thinkingBudget) && thinkingBudget > 0
+        ? Math.floor(thinkingBudget)
+        : (budgetMap[effort] ?? 2048);
       reqBody.thinking = { type: 'enabled', budget_tokens: budget };
       if (reqBody.max_tokens <= budget) {
         reqBody.max_tokens = budget + 2048;

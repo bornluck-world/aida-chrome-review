@@ -214,6 +214,22 @@ function toContents(messages) {
   return contents;
 }
 
+/**
+ * The contract's tool choice on Gemini's wire.
+ *
+ * The shape is a mode rather than a choice — `AUTO`, `ANY`, `NONE` — and naming
+ * a tool is `ANY` narrowed by `allowedFunctionNames`, which is the only place
+ * these three wires disagree about more than spelling.
+ */
+function toGeminiToolConfig(choice) {
+  if (choice === 'none') return { functionCallingConfig: { mode: 'NONE' } };
+  if (choice === 'any') return { functionCallingConfig: { mode: 'ANY' } };
+  if (choice && typeof choice === 'object' && choice.name) {
+    return { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: [choice.name] } };
+  }
+  return { functionCallingConfig: { mode: 'AUTO' } };
+}
+
 export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
   // `home` is seeded onto the provider entry so the store reads the same
   // `.aida` the rest of the agent does — it matters under an `AIDA_HOME`
@@ -272,7 +288,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     };
   }
 
-  async function* stream({ messages, system, tools, maxTokens, signal, model: reqModel, temperature: reqTemp } = {}) {
+  async function* stream({ messages, system, tools, toolChoice, maxTokens, signal, model: reqModel, temperature: reqTemp } = {}) {
     if (!connected()) {
       // A turn to a signed-out subscription is a stated failure the panel can
       // read, not a throw that ends the turn without a reason.
@@ -301,6 +317,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         contents: toContents(messages),
         ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
         ...(tools?.length ? { tools: [{ functionDeclarations: toFunctionDeclarations(tools) }] } : {}),
+        ...(tools?.length && toolChoice ? { toolConfig: toGeminiToolConfig(toolChoice) } : {}),
         generationConfig: { temperature: reqTemp ?? temperature, maxOutputTokens: params.maxOutputTokens },
       },
     };

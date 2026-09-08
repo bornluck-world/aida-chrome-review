@@ -8317,3 +8317,90 @@ signed-out subscription while leaving an api provider alone, and the rungs
 resolving per model for an api provider and per subscription for a sub.
 **The panel half is lifted and run, not opened in a browser** — the two
 dropdowns have not been seen side by side at 345px.
+
+---
+
+### The gateway's second pass, and one signal that was answering two questions
+
+Eight wire incompatibilities, found by re-reading both specs against the code
+rather than by anything failing. They share a shape: each one produces a stream
+that *looks* well-formed, which is why none of them announced itself.
+
+**The biggest was not a translation bug at all.** `codex.js` read
+`const useTools = Boolean(tools?.length) && typeof executeTool === 'function'`,
+and used that one value to answer two different questions — *should I send these
+tools*, and *should I run them myself*. The first is about the request; the
+second is about who owns the machine the tool runs on. A gateway client owns its
+own tools and passes no executor, so `useTools` was false and **the tools were
+never sent**: the model was never told they existed, and the turn could only be
+prose. The return leg was empty because there was nothing to return. Splitting it
+into `sendTools` and `runTools` is the whole fix, and it makes codex behave the
+way claude.js already did. Chat is unaffected — it supplies an executor, so it
+keeps its internal loop.
+
+The contract now says this out loud: `executeTool`'s **absence is meaningful**.
+Given tools and no executor, an adapter yields the call and ends the turn. The
+same split is in `openai-compat.js`, for the same reason.
+
+**Streaming is opt-in, which is what both real APIs do.** Both routes called
+`res.writeHead(…text/event-stream…)` before looking at the body, so `stream:
+false` — and a body that said nothing — got SSE where a JSON document was
+specified. Nothing in daily use hit it, because Claude Code and Codex both
+stream; what hit it was everything else pointed at the endpoint, which got an
+event stream where it expected JSON and failed at the parse. Both handlers now
+build the same structure either way and choose the shape at the end, so the two
+paths cannot drift. A non-streaming failure also gets a real HTTP status, which
+SSE gives up by construction.
+
+**Three fixes to what `/v1/responses` accepts**, all in one mapper:
+
+- `input` may be a bare string — the shorthand every quickstart uses. It threw
+  `input.map is not a function` *after* three frames had been written, so it
+  read as an internal fault rather than a rejected shape.
+- Only `content[0].text` survived, so a second paragraph and every image were
+  dropped in silence.
+- `function_call` and `function_call_output` items carry **no role**, so the
+  role-defaulting branch rewrote them to `user` and the content lookup produced
+  `''`. **A tool result arrived as an empty user message.** The model saw a
+  blank turn where its own tool's output belonged and reissued the same call —
+  which the loop guard would eventually kill as stuck, blaming the model. They
+  travel as typed `items` on the contract now, because flattening them to prose
+  loses the id tying a result to its call, and that id is the whole mechanism.
+
+**And three to what it emits:** content parts are `output_text` with
+`annotations` — `text` is not a part type this API has, and the deltas were
+already claiming `output_text`, so a reader was being told two different things
+about one piece of content. A relayed call is a real `function_call` output item
+with its `added`/`arguments.delta`/`arguments.done`/`done` frames, and the turn
+ends `requires_action` rather than `completed`, because a turn waiting on the
+client to run something is not finished. A failure is the response object in a
+`failed` state rather than a bare top-level `error`, so a client tracking the id
+it opened can close it out.
+
+`data: [DONE]` stays. It belongs to Chat Completions rather than to this wire,
+but it was already being sent and removing it changes what a client waits for —
+a tidiness change with a real failure mode, made for no stated reason.
+
+**Two parameters were being dropped and one was being mangled.** `tool_choice`
+now reaches the provider in the contract's spelling and each adapter puts it
+back into its own: Anthropic's `{type}` object, OpenAI's bare string where `any`
+is called `required`, and Gemini's `functionCallingConfig` mode — where naming a
+tool is `ANY` narrowed by `allowedFunctionNames`, the one place these wires
+disagree about more than spelling.
+
+`thinking.budget_tokens` was the mangling. The gateway turned *any* budget into
+the string `medium`, and claude.js turned `medium` back into **2,048** — so a
+client asking for 32,000 got a sixteenth of it and one asking for 1,024 got
+double, with nothing anywhere reporting the change. The number is carried as
+`thinkingBudget` now and used directly by the wire that takes a number; the rung
+remains the fallback for callers that only have one. Note the second effect this
+had: that same code raises `max_tokens` to `budget + 2048`, so a flattened
+budget also quietly lowered the output ceiling a caller had asked for.
+
+Covered by nine tests against a request-capturing stub: the JSON document on
+both wires, string input, every content part surviving, tool items arriving as
+tool items with their call ids, a relayed `function_call` with its frames and
+`requires_action`, `tool_choice` from either wire's spelling (and absent when
+nobody asked), the budget arriving as its own number, and a failure as both a
+failed response object and a real HTTP status. **Still not verified against a
+live client** — the stub proves the frames, not that Codex consumes them.
