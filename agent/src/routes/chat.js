@@ -1,3 +1,4 @@
+import { estimateTokens } from '../providers/tokenizer.js';
 import { Router } from 'express';
 import { openStream } from '../sse.js';
 import { errorEvent } from '../providers/base.js';
@@ -1042,7 +1043,9 @@ export function chatRoutes(ctx) {
         // help because it fires on `done` — which is withheld above on exactly
         // the rounds that need it. Assistant turns are never touched: their
         // signatures are what the next request is refused for losing.
-        const shrunk = compactHouseTools(conversation);
+        const pDesc = typeof provider.describe === 'function' ? provider.describe() : {};
+        const contextLimit = pDesc.contextSize || pDesc.maxTokens || 128000;
+        const shrunk = compactHouseTools(conversation, { contextLimit });
         if (shrunk.compacted) log.info('tool_history_compacted', { round: seen.round, ...shrunk });
 
         log.info('tool_iteration', { n: guard.rounds, calls: toolCalls.length, stopReason });

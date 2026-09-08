@@ -116,9 +116,26 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
 
     if (!isApiKey) {
       // ChatGPT subscription backend (Responses API)
+      function formatResponsesContent(content) {
+        if (typeof content === 'string') return content;
+        if (Array.isArray(content)) {
+          return content.map((part) => {
+            if (part?.type === 'image' && part?.data) {
+              return {
+                type: 'input_image',
+                image_url: `data:${part.mediaType || 'image/png'};base64,${part.data}`,
+              };
+            }
+            if (part?.type === 'text') return { type: 'input_text', text: part.text };
+            return part;
+          });
+        }
+        return String(content ?? '');
+      }
+
       const inputItems = messages.map((m) => ({
         role: m.role === 'assistant' ? 'assistant' : 'user',
-        content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+        content: formatResponsesContent(m.content),
       }));
       if (system && !inputItems.some((m) => m.role === 'system')) {
         inputItems.unshift({ role: 'system', content: system });
@@ -300,7 +317,8 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         }
 
         // Condense older tool results in-flight so long agentic loops stay within budget
-        compactResponsesTools(inputItems);
+        const contextLimit = 1050000;
+      compactResponsesTools(inputItems, { contextLimit });
       }
     } else {
       // Pay-as-you-go developer API key fallback (Chat Completions API)

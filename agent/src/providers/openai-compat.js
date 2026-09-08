@@ -1,3 +1,4 @@
+import { estimateTokens } from './tokenizer.js';
 import {
   ProviderError, textEvent, thinkingEvent, doneEvent,
   retryableStatus, keyEnvVar, describeHttpError, describeBody,
@@ -326,10 +327,45 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       // adapter appeared to return nothing.
       const thinking = choice.delta?.reasoning_content ?? choice.delta?.reasoning;
       if (thinking) yield thinkingEvent(thinking);
-      const text = choice.delta?.content;
+
+      let text = choice.delta?.content;
       if (text) {
-        collected.text += text;
-        yield textEvent(text);
+        // Parse inline <think>...</think> tags if model streams reasoning inside content
+        if (text.includes('<think>')) {
+          const parts = text.split('<think>');
+          if (parts[0]) {
+            collected.text += parts[0];
+            yield textEvent(parts[0]);
+          }
+          if (parts[1]) {
+            if (parts[1].includes('</think>')) {
+              const sub = parts[1].split('</think>');
+              yield thinkingEvent(sub[0]);
+              if (sub[1]) {
+                collected.text += sub[1];
+                yield textEvent(sub[1]);
+              }
+            } else {
+              collected.inThinkTag = true;
+              yield thinkingEvent(parts[1]);
+            }
+          }
+        } else if (collected.inThinkTag) {
+          if (text.includes('</think>')) {
+            const sub = text.split('</think>');
+            yield thinkingEvent(sub[0]);
+            collected.inThinkTag = false;
+            if (sub[1]) {
+              collected.text += sub[1];
+              yield textEvent(sub[1]);
+            }
+          } else {
+            yield thinkingEvent(text);
+          }
+        } else {
+          collected.text += text;
+          yield textEvent(text);
+        }
       }
       if (choice.delta?.tool_calls) mergeToolCalls(collected.calls, choice.delta.tool_calls);
       // Non-streaming servers answer the same request with a whole message.
@@ -699,6 +735,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
   // See PLAN.md open question 5.
   return {
     name,
+    count(text) { return estimateTokens(text); },
     type: 'openai-compat',
     // A getter, not a snapshot: `setModel` changes what this provider talks
     // to, and a plain property would have frozen the value taken at startup —

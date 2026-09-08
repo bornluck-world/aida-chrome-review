@@ -74,12 +74,31 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     }
 
     const model = toWireModel(currentModel());
-    const formatted = messages.map((m) => {
-      const role = m.role === 'assistant' ? 'assistant' : 'user';
-      if (typeof m.content === 'string') return { role, content: m.content };
-      if (Array.isArray(m.content)) return { role, content: m.content };
-      return { role, content: String(m.content ?? '') };
-    });
+    function formatClaudeContent(content) {
+      if (typeof content === 'string') return content;
+      if (Array.isArray(content)) {
+        return content.map((part) => {
+          if (part?.type === 'image' && part?.data) {
+            return {
+              type: 'image',
+              source: {
+                type: 'base64',
+                media_type: part.mediaType || 'image/png',
+                data: part.data,
+              },
+            };
+          }
+          if (part?.type === 'text') return { type: 'text', text: part.text };
+          return part;
+        });
+      }
+      return String(content ?? '');
+    }
+
+    const formatted = messages.map((m) => ({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: formatClaudeContent(m.content),
+    }));
 
     const effort = turnEffort ?? currentEffort();
     const isApiKey = Boolean(token.startsWith('sk-ant-api'));

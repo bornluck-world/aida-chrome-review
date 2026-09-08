@@ -809,3 +809,214 @@ test('claude stream handles 429 with backoff retry and emits rate_limited', asyn
     globalThis.fetch = originalFetch;
   }
 });
+
+
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { saveSub, setSubModels } from '../src/subs/store.js';
+import { createAntigravityProvider } from '../src/providers/antigravity.js';
+import { createClaudeSubProvider } from '../src/providers/claude.js';
+import { createCodexProvider } from '../src/providers/codex.js';
+import { createOpenAICompatProvider } from '../src/providers/openai-compat.js';
+
+async function withHome(fn) {
+  const home = mkdtempSync(join(tmpdir(), 'aida-subs-test-'));
+  try {
+    return await fn(home);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+test('antigravity stream handles 429 with backoff retry and emits rate_limited', async () => {
+  const originalFetch = globalThis.fetch;
+  let callCount = 0;
+
+  try {
+    globalThis.fetch = async (url, opts) => {
+      if (String(url).includes('oauth2.googleapis.com')) {
+        return new Response(JSON.stringify({ access_token: 'test_token', expires_in: 3600 }), { status: 200 });
+      }
+
+      callCount++;
+      if (callCount === 1) {
+        return new Response(JSON.stringify({ error: { message: 'Resource exhausted, please wait' } }), {
+          status: 429,
+          headers: { 'retry-after': '0' },
+        });
+      }
+
+      const sse = [
+        'data: {"candidates":[{"content":{"parts":[{"text":"Success after AG retry."}]},"finishReason":"STOP"}]}',
+        '',
+      ].join('\n\n');
+      return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+
+    await withHome(async (home) => {
+      saveSub('antigravity', { refreshToken: 'dummy_refresh' }, { home });
+      setSubModels('antigravity', ['gemini-3.8-flash-high'], { home });
+      const ag = createAntigravityProvider({ config: { home } });
+      const events = [];
+
+      for await (const ev of ag.stream({
+        messages: [{ role: 'user', content: 'hello' }],
+      })) {
+        events.push(ev);
+      }
+
+      assert.equal(callCount, 2, 'called fetch twice (initial 429 + retry)');
+      const rateLimitedEv = events.find((e) => e.type === 'rate_limited');
+      assert.ok(rateLimitedEv, 'emitted rate_limited event');
+      assert.equal(rateLimitedEv.attempt, 1, 'attempt is 1');
+
+      const textEv = events.find((e) => e.type === 'text');
+      assert.ok(textEv, 'emitted text event after retry');
+      assert.ok(textEv.text.includes('Success after AG retry'), 'received expected reply text');
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('all subs support multimodal vision image content (claude, codex, antigravity)', async () => {
+  const originalFetch = globalThis.fetch;
+  const capturedRequests = {};
+
+  try {
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u.includes('oauth2.googleapis.com')) {
+        return new Response(JSON.stringify({ access_token: 'token', expires_in: 3600 }), { status: 200 });
+      }
+      if (u.includes('anthropic.com')) {
+        capturedRequests['claude'] = JSON.parse(opts.body);
+        return new Response('data: {"type":"message_stop"}\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      }
+      if (u.includes('openai.com') || u.includes('/responses')) {
+        capturedRequests['codex'] = JSON.parse(opts.body);
+        return new Response('data: {"type":"response.done","response":{"status":"completed"}}\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      }
+      if (u.includes('streamGenerateContent')) {
+        capturedRequests['antigravity'] = JSON.parse(opts.body);
+        return new Response('data: {"candidates":[{"finishReason":"STOP"}]}\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      }
+      return new Response('{}', { status: 200 });
+    };
+
+    await withHome(async (home) => {
+      const imageMessage = [
+        { role: 'user', content: [
+          { type: 'text', text: 'Analyze this image' },
+          { type: 'image', mediaType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' },
+        ]},
+      ];
+
+      // 1. Claude
+      saveSub('claude', { refreshToken: 'r', sessionKey: 'sk-ant-test' }, { home });
+      const claude = createClaudeSubProvider({ config: { home } });
+      for await (const _ of claude.stream({ messages: imageMessage })) {}
+      const claudeContent = capturedRequests['claude']?.messages?.[0]?.content;
+      assert.ok(Array.isArray(claudeContent), 'claude content is array');
+      const claudeImagePart = claudeContent.find((p) => p.type === 'image');
+      assert.equal(claudeImagePart?.source?.type, 'base64');
+      assert.equal(claudeImagePart?.source?.media_type, 'image/png');
+
+      // 2. Antigravity
+      saveSub('antigravity', { refreshToken: 'r' }, { home });
+      setSubModels('antigravity', ['gemini-3.8-flash-high'], { home });
+      const ag = createAntigravityProvider({ config: { home } });
+      for await (const _ of ag.stream({ messages: imageMessage })) {}
+      const agParts = capturedRequests['antigravity']?.request?.contents?.[0]?.parts;
+      assert.ok(Array.isArray(agParts), 'antigravity parts is array');
+      const agImagePart = agParts.find((p) => p.inlineData);
+      assert.equal(agImagePart?.inlineData?.mimeType, 'image/png');
+
+      // 3. Codex
+      saveSub('codex', { refreshToken: 'r', sessionKey: 'sess-test' }, { home });
+      const codex = createCodexProvider({ config: { home } });
+      for await (const _ of codex.stream({ messages: imageMessage })) {}
+      const codexItems = capturedRequests['codex']?.input;
+      assert.ok(Array.isArray(codexItems), 'codex input is array');
+      const codexUserItem = codexItems.find((i) => i.role === 'user');
+      const codexImagePart = codexUserItem?.content?.find((c) => c.type === 'input_image');
+      assert.ok(codexImagePart?.image_url?.startsWith('data:image/png;base64,'), 'codex formatted input_image url');
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('openai-compat streams reasoning from <think> tags and reasoning_content', async () => {
+  const originalFetch = globalThis.fetch;
+
+  try {
+    const sse = [
+      'data: {"choices":[{"delta":{"content":"<think>pondering the problem</think>the answer is 42"}}]}',
+      'data: [DONE]',
+      '',
+    ].join('\n\n');
+
+    globalThis.fetch = async () => new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+
+    const p = createOpenAICompatProvider({
+      name: 'openrouter',
+      config: {
+        baseUrl: 'https://openrouter.ai/api/v1',
+        model: 'openrouter/luna',
+      },
+      apiKey: 'test-key',
+    });
+
+    const events = [];
+    for await (const ev of p.stream({ messages: [{ role: 'user', content: 'test' }] })) {
+      events.push(ev);
+    }
+
+    const thinkingEvents = events.filter((e) => e.type === 'thinking');
+    assert.ok(thinkingEvents.length > 0, 'received thinking event from <think> tag');
+    assert.equal(thinkingEvents[0].text, 'pondering the problem');
+
+    const textEvents = events.filter((e) => e.type === 'text');
+    assert.ok(textEvents.length > 0, 'received text event');
+    assert.equal(textEvents[0].text, 'the answer is 42');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('isHalfContext triggers aggressive auto-compaction at 50% contextLimit', async () => {
+  const { isHalfContext, compactHouseTools } = await import('../src/chat/compact-tools.js');
+
+  const contextLimit = 1000; // 50% is 500 tokens (~2000 chars)
+
+  // Create a conversation below 500 tokens
+  const smallConversation = [
+    { role: 'user', content: 'hello' },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'call_1', name: 'read', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'A'.repeat(1000) }] },
+  ];
+  assert.equal(isHalfContext(smallConversation, contextLimit), false);
+
+  // Create a conversation above 500 tokens (e.g. 2400 chars -> ~600 tokens)
+  const largeConversation = [
+    { role: 'user', content: 'hello' },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'call_1', name: 'read', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'A'.repeat(3000) }] },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'call_2', name: 'read', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_2', content: 'B'.repeat(1000) }] },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'call_3', name: 'read', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_3', content: 'C'.repeat(1000) }] },
+  ];
+  assert.equal(isHalfContext(largeConversation, contextLimit), true);
+
+  // In normal mode, keep is 5 so none of the 3 results are compacted.
+  // In 1/2 context mode, keep becomes 2, so the oldest result (call_1) is auto-compacted!
+  const normalResult = compactHouseTools(JSON.parse(JSON.stringify(largeConversation)), { contextLimit: 100000 });
+  assert.equal(normalResult.compacted, 0, 'normal mode leaves recent 3 calls alone');
+
+  const halfContextResult = compactHouseTools(JSON.parse(JSON.stringify(largeConversation)), { contextLimit: 1000 });
+  assert.equal(halfContextResult.compacted, 1, 'half context mode compacts the aged out tool result');
+});

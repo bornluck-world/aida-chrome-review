@@ -1,3 +1,5 @@
+import { estimateTokens } from './tokenizer.js';
+import { waitFor, sleep, MAX_ATTEMPTS } from './rate-limit.js';
 import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
 import { antigravityConfig, userAgent } from '../subs/antigravity/constants.js';
 import { accessToken } from '../subs/antigravity/auth.js';
@@ -180,6 +182,29 @@ function toContents(messages) {
       continue;
     }
 
+    if (Array.isArray(raw)) {
+      const parts = [];
+      for (const part of raw) {
+        if (part?.type === 'image' && part?.data) {
+          parts.push({
+            inlineData: {
+              mimeType: part.mediaType || 'image/png',
+              data: part.data,
+            },
+          });
+        } else if (typeof part === 'string') {
+          parts.push({ text: part });
+        } else if (part?.text) {
+          parts.push({ text: part.text });
+        }
+      }
+      contents.push({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: parts.length ? parts : [{ text: '' }],
+      });
+      continue;
+    }
+
     contents.push({
       role: m.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: flatten(raw) }],
@@ -281,37 +306,51 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     };
 
     let res;
-    try {
-      // `streamGenerateContent?alt=sse` rather than `generateContent`. This was
-      // the only adapter of the four that waited for a whole response and then
-      // said all of it at once, which on a reasoning model is a minute of blank
-      // panel — and a tool loop multiplies that by the number of rounds.
-      res = await fetch(`${c.apiBase}/v1internal:streamGenerateContent?alt=sse`, {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${token}`,
-          'content-type': 'application/json',
-          'user-agent': userAgent(c),
-          'x-goog-api-client': c.apiClient,
-        },
-        body: JSON.stringify(body),
-        signal,
-      });
-    } catch (err) {
-      // An abort is the user's Stop, not a failure to report.
-      if (signal?.aborted) { yield doneEvent('aborted'); return; }
-      yield errorEvent(new ProviderError('connection_failed', err.message, { retryable: true }));
-      return;
-    }
+    let attempt = 0;
+    for (;;) {
+      try {
+        res = await fetch(`${c.apiBase}/v1internal:streamGenerateContent?alt=sse`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${token}`,
+            'content-type': 'application/json',
+            'user-agent': userAgent(c),
+            'x-goog-api-client': c.apiClient,
+          },
+          body: JSON.stringify(body),
+          signal,
+        });
+      } catch (err) {
+        if (signal?.aborted) { yield doneEvent('aborted'); return; }
+        yield errorEvent(new ProviderError('connection_failed', err.message, { retryable: true }));
+        return;
+      }
 
-    if (!res.ok) {
-      // Read as text: a failure from this backend is JSON, but a gateway in
-      // front of it answers HTML, and `res.json()` on that throws away the
-      // status page that says what actually went wrong.
+      if (res.ok) break;
+
       const raw = await res.text().catch(() => '');
       let detail = raw.slice(0, 300);
-      try { detail = JSON.parse(raw)?.error?.message || detail; } catch { /* not JSON, keep the page */ }
-      const code = res.status === 401 || res.status === 403 ? 'unauthorized' : 'backend_error';
+      try { detail = JSON.parse(raw)?.error?.message || detail; } catch {}
+
+      const isQuotaRefusal = /quota exhausted/i.test(detail);
+      if (!isQuotaRefusal && (res.status === 429 || res.status === 529)) {
+        const wait = waitFor(res, attempt);
+        if (wait && attempt < MAX_ATTEMPTS - 1) {
+          yield { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated };
+          try {
+            await sleep(wait.ms, signal);
+            attempt++;
+            continue;
+          } catch {
+            yield doneEvent('aborted');
+            return;
+          }
+        }
+      }
+
+      const code = res.status === 401 || res.status === 403 ? 'unauthorized'
+        : res.status === 429 ? 'rate_limited'
+        : 'backend_error';
       yield errorEvent(new ProviderError(
         code,
         `Antigravity: ${detail || `HTTP ${res.status}`}`,
@@ -420,6 +459,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
 
   return {
     name,
+    count(text) { return estimateTokens(text); },
     type: 'antigravity',
     get model() {
       return currentModel();
