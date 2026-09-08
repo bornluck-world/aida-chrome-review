@@ -236,8 +236,21 @@ export async function clearProviderKey(name) {
  * than being appended beside it — a chain of paragraphs, each describing the
  * one before, is how a conversation forgets its own beginning.
  */
-export async function compactChat({ provider, messages, summary }) {
-  return request('/chat/compact', { method: 'POST', body: { provider, messages, summary } });
+export async function compactChat({ provider, messages, summary, id }) {
+  return request('/chat/compact', { method: 'POST', body: { provider, messages, summary, id } });
+}
+
+/**
+ * End a compaction that is still running.
+ *
+ * There is no deadline behind this any more, which is what makes it necessary
+ * rather than convenient: a summary is one POST with no stream to disconnect,
+ * so without a stop a model that never finishes never finishes. `id` is the one
+ * the caller gave when it started, so a stop ends the compaction that button
+ * started rather than whichever is running.
+ */
+export async function stopCompact({ id }) {
+  return request('/chat/compact/stop', { method: 'POST', body: { id } });
 }
 
 /**

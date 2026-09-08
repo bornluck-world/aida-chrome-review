@@ -1773,3 +1773,47 @@ test('the last thing in a turn is the answer, not a control about the working', 
   // agreeing with the replayed one rather than a second rule.
   assert.match(panelJs, /t\.bubble\.before\(collapseTurnControl\(whole, \{/);
 });
+
+test('the compact button stays pressable while it is the stop', () => {
+  // The bar is redrawn at every turn boundary, and it used to decide the
+  // button's state from `turnInFlight || empty` alone. With the deadline gone,
+  // a redraw landing mid-compaction would disable the only way out of one.
+  const from = panelJs.indexOf('function syncChatBar(');
+  const body = panelJs.slice(from, panelJs.indexOf('\n}\n', from));
+  assert.match(
+    body,
+    /compact\.disabled = compacting \? false : \(turnInFlight \|\| empty\)/,
+    'a running compaction keeps its own button enabled',
+  );
+});
+
+test('one click means compact or stop, decided by what is running', () => {
+  const from = panelJs.indexOf("el('chatCompact')?.addEventListener('click'");
+  const handler = panelJs.slice(from, panelJs.indexOf('});', from));
+  assert.match(handler, /if \(compacting\) return stopCompacting\(\)/, 'a running compaction is stopped');
+  assert.match(handler, /compactChat\(\)/, 'and otherwise one is started');
+
+  // The id is what makes a stop end *this* compaction rather than whichever is
+  // running, so it has to be generated at the start and sent with the request.
+  const compactFrom = panelJs.indexOf('async function compactChat(');
+  const compactBody = panelJs.slice(compactFrom, panelJs.indexOf('\n}\n', compactFrom));
+  assert.match(compactBody, /const id = newId\('c'\)/);
+  assert.match(compactBody, /compacting = id/);
+  assert.match(compactBody, /MSG\.CHAT_COMPACT,[\s\S]*?\n\s*id,/, 'the request carries it');
+  assert.match(compactBody, /compacting = null/, 'and it is cleared however the request ends');
+});
+
+test('a stopped compaction is not reported back as a failure', () => {
+  // The person watching pressed Stop. Telling them "Could not compact" reports
+  // their own decision to them as an error.
+  const from = panelJs.indexOf('async function compactChat(');
+  const body = panelJs.slice(from, panelJs.indexOf('\n}\n', from));
+  // Structural, not positional: the phrase "Could not compact" also appears in
+  // the comment explaining the guard, so "which comes first" answers a question
+  // about the prose rather than about the code.
+  assert.match(
+    body,
+    /if \(res\.error !== 'compact_stopped'[\s\S]{0,200}?notice\(`Could not compact/,
+    'the notice is inside the guard, not beside it',
+  );
+});

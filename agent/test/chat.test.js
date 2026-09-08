@@ -707,68 +707,111 @@ test('a detached tool loop carries on, and can still be stopped', async (t) => {
   });
 });
 
-test('compaction gives up rather than hanging', async (t) => {
+test('a compaction runs until it is stopped, and the stop is what stops it', async (t) => {
   // Measured on three local models with one 24-message transcript: 1.8s, 55.7s,
-  // and 179s ending in nothing at all. The panel disables the button and writes
-  // "Compacting…" for the duration, so on two of the three the honest
-  // description of the feature was that it hangs.
+  // and 179s ending in nothing at all. A clock cannot tell those apart — it cut
+  // the 55.7s model off with barely any margin while a genuinely hung one looked
+  // identical to a working one for the full two minutes. A person can tell, so
+  // a person stops it.
   const agent = await startTestAgent();
   t.after(() => agent.close());
 
   let sawSignal = null;
+  let started;
+  const running = new Promise((resolve) => { started = resolve; });
   withProvider(agent, {
     name: 'stub', type: 'stub', model: 'slow-1',
     async *stream({ signal }) {
       sawSignal = signal;
-      // Never finishes on its own — exactly the case the deadline is for.
+      started();
+      // Never finishes on its own. Nothing here bounds it any more, so this
+      // test would hang forever if the stop did not work — which is the point.
       await new Promise((resolve) => { signal?.addEventListener('abort', resolve, { once: true }); });
       yield { type: 'done', stopReason: 'aborted' };
     },
     async test() { return { ok: true }; },
   });
-  // A minute is too long to wait in a suite; the rule is what is under test.
-  agent.ctx.compactDeadlineMs = 300;
 
-  const res = await agent.fetch('/chat/compact', {
+  const compacting = agent.fetch('/chat/compact', {
     method: 'POST',
     headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ provider: 'stub', messages: [{ role: 'user', content: 'hello' }] }),
+    body: JSON.stringify({ provider: 'stub', id: 'k1', messages: [{ role: 'user', content: 'hello' }] }),
   });
-  const body = await res.json();
 
+  await running;
+  const stop = await agent.fetch('/chat/compact/stop', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ id: 'k1' }),
+  });
+  assert.deepEqual(await stop.json(), { stopped: true });
+
+  const res = await compacting;
+  const body = await res.json();
   assert.ok(sawSignal, 'the provider is given a signal it can be stopped with');
-  assert.equal(res.status, 504);
-  assert.equal(body.error, 'compact_timeout');
-  assert.match(body.detail, /slow-1/, 'the model that was too slow is named');
-  assert.match(body.detail, /shorter conversation|faster model/, 'and what to do about it');
+  assert.equal(res.status, 409);
+  assert.equal(body.error, 'compact_stopped');
+  assert.match(body.detail, /Stopped after/, 'and it says it was stopped rather than that it failed');
 });
 
-test('a partial summary is thrown away rather than saved', async (t) => {
+test('stopping a compaction that is not running says so rather than failing', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  // Already finished, never started, and stopped a moment ago are the same
+  // thing from here, and a button pressed a beat late is not an error.
+  const res = await agent.fetch('/chat/compact/stop', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ id: 'never-ran' }),
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { stopped: false });
+
+  const bad = await agent.fetch('/chat/compact/stop', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  assert.equal(bad.status, 400);
+});
+
+test('a stopped compaction throws its partial summary away', async (t) => {
   // Compaction *replaces* the transcript. Half a summary, cut mid-sentence,
   // looks complete and is missing whatever came after the cut — which is worse
   // than no summary, because nothing says anything is gone.
   const agent = await startTestAgent();
   t.after(() => agent.close());
 
+  let started;
+  const running = new Promise((resolve) => { started = resolve; });
   withProvider(agent, {
     name: 'stub', type: 'stub', model: 'slow-1',
     async *stream({ signal }) {
       yield { type: 'text', text: 'Notes: the first decision was' };
+      started();
       await new Promise((resolve) => { signal?.addEventListener('abort', resolve, { once: true }); });
       yield { type: 'done', stopReason: 'aborted' };
     },
     async test() { return { ok: true }; },
   });
-  agent.ctx.compactDeadlineMs = 300;
 
-  const res = await agent.fetch('/chat/compact', {
+  const compacting = agent.fetch('/chat/compact', {
     method: 'POST',
     headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ provider: 'stub', messages: [{ role: 'user', content: 'hello' }] }),
+    body: JSON.stringify({ provider: 'stub', id: 'k2', messages: [{ role: 'user', content: 'hello' }] }),
   });
-  const body = await res.json();
 
-  assert.equal(res.status, 504);
+  await running;
+  await agent.fetch('/chat/compact/stop', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ id: 'k2' }),
+  });
+
+  const res = await compacting;
+  const body = await res.json();
+  assert.equal(res.status, 409);
   assert.equal(body.summary, undefined, 'the fragment must not reach the transcript');
 });
 

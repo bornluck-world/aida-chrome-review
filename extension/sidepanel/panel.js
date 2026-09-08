@@ -3853,28 +3853,34 @@ async function compactChat({ auto = null } = {}) {
   if (!provider || tail.length === 0) return;
 
   const button = el('chatCompact');
-  button.disabled = true;
 
   /*
-   * A counter, because on a local model this is not instant and a frozen label
-   * is indistinguishable from a broken one.
+   * The same button, now saying Stop.
    *
    * Measured on this machine, one 24-message transcript: LFM2.5-230M 1.8s,
-   * MiniCPM5-1B 55.7s, Qwen3.5-0.8B 179s and then a failure. For most of that
-   * the only thing on screen was a greyed-out button reading "Compacting…",
-   * which is why this arrived as a bug report about hanging. The agent now
-   * gives up at sixty seconds; this says how far through that we are.
+   * MiniCPM5-1B 55.7s, Qwen3.5-0.8B 179s and then a failure. It used to grey
+   * itself out and write "Compacting…" for all of that while a two-minute clock
+   * decided the outcome — so the only control anyone had over a run that was
+   * going nowhere was to wait for a deadline that could not tell a slow model
+   * from a stuck one. The clock is gone; this is what replaced it, and it stays
+   * enabled because it is now the way out.
    */
+  const id = newId('c');
+  compacting = id;
   const since = Date.now();
   const tick = () => {
     const seconds = Math.round((Date.now() - since) / 1000);
-    button.textContent = seconds < 2 ? 'Compacting…' : `Compacting… ${seconds}s`;
+    button.textContent = seconds < 2 ? 'Stop' : `Stop · ${seconds}s`;
   };
   tick();
+  button.disabled = false;
+  button.title = 'Stop compacting';
   const ticking = setInterval(tick, 1_000);
 
   const res = await send(MSG.CHAT_COMPACT, {
     provider,
+    // Named, so Stop ends *this* compaction rather than whichever is running.
+    id,
     // With the reasoning, which is the one reader it is worth the tokens for.
     // A turn's own working does not go back to the model on every later turn —
     // it already spent it — but a summariser deciding what a turn was *for*
@@ -3888,10 +3894,17 @@ async function compactChat({ auto = null } = {}) {
     ...(conversationSummary ? { summary: conversationSummary } : {}),
   });
   clearInterval(ticking);
+  compacting = null;
   button.textContent = 'Compact';
+  button.title = '';
 
   if (!res.ok) {
-    notice(`Could not compact: ${explainReply(res)}`);
+    // A stop is an outcome, not a failure: the person watching asked for it and
+    // already knows. Saying "Could not compact" would report their own decision
+    // back to them as an error.
+    if (res.error !== 'compact_stopped' && res.data?.error !== 'compact_stopped') {
+      notice(`Could not compact: ${explainReply(res)}`);
+    }
     syncChatBar();
     return;
   }
@@ -3989,6 +4002,9 @@ function maybeAutoCompact(share) {
   compactChat({ auto: share });
 }
 
+/** Which compaction is running, by the id it was started with. */
+let compacting = null;
+
 /**
  * Compact means nothing with nothing to act on — or while a reply is still
  * arriving, which would drop the history out from under it.
@@ -3999,7 +4015,10 @@ function syncChatBar() {
   // would spend a model call producing a summary of a summary.
   const empty = liveView().tail.length === 0;
   const compact = el('chatCompact');
-  if (compact) compact.disabled = turnInFlight || empty;
+  // While a compaction is running the button is Stop, and Stop is the one thing
+  // that must stay pressable — a redraw landing mid-compaction would otherwise
+  // disable the only way out of it.
+  if (compact) compact.disabled = compacting ? false : (turnInFlight || empty);
   // Switching conversation mid-reply would leave the stream writing into a
   // transcript that is no longer on screen, so the picker follows the same
   // rule the two buttons do.
@@ -4012,7 +4031,32 @@ function syncChatBar() {
 // Wrapped, not passed directly: a click hands its `MouseEvent` to the first
 // parameter, which would arrive as `{ auto: undefined }`'s evil twin — an
 // event object destructured for a property it does not have.
-el('chatCompact')?.addEventListener('click', () => compactChat());
+el('chatCompact')?.addEventListener('click', () => {
+  if (compacting) return stopCompacting();
+  compactChat();
+});
+
+/**
+ * End the running compaction.
+ *
+ * The request that started it stays open and returns `compact_stopped`, which
+ * is what puts the button back — so this does not restore it here, and the two
+ * cannot disagree about whether anything is still running.
+ */
+async function stopCompacting() {
+  const id = compacting;
+  if (!id) return;
+  const button = el('chatCompact');
+  button.textContent = 'Stopping…';
+  button.disabled = true;
+  const res = await send(MSG.CHAT_COMPACT_STOP, { id });
+  if (!res.ok) {
+    // The compaction is still running, so the button goes back to being its
+    // stop rather than to saying Compact.
+    notice(`Could not stop: ${explainReply(res)}`);
+    button.disabled = false;
+  }
+}
 
 /* ---------- Chat: sessions ---------- */
 

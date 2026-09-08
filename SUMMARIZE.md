@@ -8404,3 +8404,48 @@ tool items with their call ids, a relayed `function_call` with its frames and
 nobody asked), the budget arriving as its own number, and a failure as both a
 failed response object and a real HTTP status. **Still not verified against a
 live client** — the stub proves the frames, not that Codex consumes them.
+
+---
+
+### A compaction runs until it is done or until someone stops it
+
+The two-minute deadline is gone, and what replaced it is a button.
+
+The clock was there because a summary has no stream to disconnect: it is one
+POST that answers when it is finished, so a model that would never finish had
+nothing to stop it. But a clock cannot tell a slow model from a stuck one, and
+the measurements say the difference is the whole question — one 24-message
+transcript took LFM2.5-230M 1.8s, MiniCPM5-1B 55.7s, and Qwen3.5-0.8B 179s
+before failing. Two minutes cut off the middle one with barely any margin while
+a genuinely hung provider looked identical to a working one for the full two.
+
+A person can tell those apart. So the compaction is registered while it runs,
+`POST /chat/compact/stop` ends it by the `id` its caller gave it, and otherwise
+it takes as long as it takes. Naming it matters: a stop ends the compaction that
+button started rather than whichever one happens to be running. An unnamed
+compaction still runs and simply cannot be interrupted — the old behaviour,
+minus the clock that used to interrupt it.
+
+The button is the same button. It used to grey itself out and write
+"Compacting…" for the duration, which is the state that arrived as a bug report
+about hanging; now it says `Stop`, ticks the seconds, and stays enabled. That
+last part is load-bearing in a way that is easy to lose: `syncChatBar` is
+redrawn at every turn boundary and set the button from `turnInFlight || empty`,
+so a redraw landing mid-compaction would have disabled the only way out of one.
+
+A stop is an outcome rather than a failure. The request answers `409
+compact_stopped`, and the panel says nothing — the person watching pressed the
+button and already knows. Reporting "Could not compact" would be handing them
+their own decision back as an error.
+
+What a stop does *not* do is keep what was written. That was already true of the
+deadline and the reasoning is unchanged: compaction replaces the transcript, and
+half a summary cut mid-sentence looks complete while missing whatever came after
+the cut — worse than no summary, because nothing says anything is gone.
+
+Covered by five tests: a compaction that never ends on its own is ended by its
+stop (the test would hang if it were not — nothing bounds it any more), a stop
+for an id that is not running answers `stopped: false` rather than failing, a
+missing id is a 400, a stopped compaction returns no summary, and three panel
+assertions that the button stays enabled while it is the stop, that one click
+means both things, and that the stopped case is guarded before the notice.

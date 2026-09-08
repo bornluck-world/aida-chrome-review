@@ -42,6 +42,7 @@ export const MSG = {
   CHAT_COUNT: 'aida/chatCount',
   // Summarise the conversation so the panel can drop the transcript.
   CHAT_COMPACT: 'aida/chatCompact',
+  CHAT_COMPACT_STOP: 'aida/chatCompactStop',
   // Say what one command established, so the panel can drop its output.
   CHAT_DESCRIBE_RUN: 'aida/chatDescribeRun',
   // Is this job still going? Asked when a conversation is reopened and a run

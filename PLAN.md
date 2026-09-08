@@ -352,7 +352,8 @@ Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` i
 | **Chat** | | |
 | `POST` | `/chat` | SSE stream of `StreamEvent`, including the agentic tool loop |
 | `POST` | `/chat/preview` | the exact outgoing body — system, transcript, unsent draft ([D108](SUMMARIZE.md#d108)) |
-| `POST` | `/chat/compact` | summarise the transcript into the prompt rather than a faked turn ([D87](SUMMARIZE.md#d87)) |
+| `POST` | `/chat/compact` | summarise the transcript into the prompt rather than a faked turn ([D87](SUMMARIZE.md#d87)). Runs until it finishes or until it is stopped — there is no deadline. `id` names it so it can be |
+| `POST` | `/chat/compact/stop` | end a running compaction by that `id`. The partial summary is discarded, and the original request answers `409 compact_stopped` |
 | `GET`&nbsp;/&nbsp;`POST`&nbsp;/&nbsp;`PATCH`&nbsp;/&nbsp;`DELETE` | `/sessions[/:id]` | chat sessions: list, create, read, rename or re-point, delete (§17) |
 | `GET`&nbsp;/&nbsp;`PUT` | `/memory` | the memory file behind §17.6 |
 | `GET` | `/skills` | every skill folder, **including the ones that failed to parse** — a typo in `skill.json` must not become a skill that silently never runs. Also `shells`, which is what `run_shell` would actually run |

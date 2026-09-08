@@ -50,26 +50,20 @@ const COUNT_LIMIT = MAX_CHARS;
 const ROUNDS_WORTH_SAYING = 8;
 
 /**
- * How long compaction gets before it is called off.
+ * Compactions that are still running, by the id their caller gave them.
  *
- * Measured on this machine, same 24-message transcript: LFM2.5-230M finished in
- * 1.8s, MiniCPM5-1B in 55.7s, and Qwen3.5-0.8B ran for **179 seconds** and then
- * produced nothing at all — it spent the whole token budget thinking. The panel
- * disables the button and writes "Compacting…" for the duration, so on two of
- * the three local models the honest description of the feature was that it
- * hangs.
+ * There used to be a two-minute deadline here instead, because a summary has no
+ * stream to disconnect — it is one POST that answers when it is done — so a
+ * model that would never finish had nothing to stop it but a clock. The clock
+ * was always the wrong instrument: it cannot tell a slow model from a stuck
+ * one, and it cut off MiniCPM at 52s with barely any margin while a genuinely
+ * hung provider looked identical to a working one for the full two minutes.
  *
- * Two minutes rather than one, and the difference matters. A minute cuts off
- * MiniCPM at 52s with barely any margin — and failing to compact is worse than
- * compacting slowly, because the conversation is still too long afterwards and
- * that model has no faster path. The deadline is here to bound the hopeless
- * case, not to police the slow one.
- *
- * What makes the wait bearable is the panel's counter rather than the number
- * here: a label ticking 1s, 2s, 3s is a machine working, where a frozen one is
- * a machine broken, and they looked identical.
+ * A person can tell the difference, so a person stops it. The compaction is
+ * held here while it runs, `POST /chat/compact/stop` ends it by name, and
+ * otherwise it takes as long as it takes.
  */
-const COMPACT_DEADLINE_MS = 120_000;
+const compactions = new Map();
 
 /**
  * How long a single run's description may be.
@@ -325,18 +319,17 @@ function composeTurn(ctx, provider, requestSystem, session) {
  * the same failure two ways is how a panel ends up with two error messages for
  * one cause.
  */
-async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 4_096 }) {
+async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 4_096, signal }) {
   let summary = '';
   let thought = 0;
-  // Wall clock, not a token count. The budget below is about how much the
-  // model may *write*; this is about how long the user may be left looking at
-  // a disabled button, and only the second one was ever bounded.
-  const deadline = AbortSignal.timeout(ctx.compactDeadlineMs ?? COMPACT_DEADLINE_MS);
+  // Whatever the caller gave us, or nothing at all. A compaction runs until it
+  // finishes or until someone stops it; there is no clock here any more.
+  const deadline = signal ?? new AbortController().signal;
   const startedAt = Date.now();
-  const tooSlow = () => ({
-    status: 504,
-    error: 'compact_timeout',
-    detail: `${provider.model} did not finish within ${Math.round((Date.now() - startedAt) / 1000)}s. ${advice}`,
+  const stopped = () => ({
+    status: 409,
+    error: 'compact_stopped',
+    detail: `Stopped after ${Math.round((Date.now() - startedAt) / 1000)}s. ${advice}`,
   });
 
   try {
@@ -373,8 +366,8 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
     // stream to disconnect. Reporting it as a provider failure would blame the
     // model for a rule we imposed.
     if (deadline.aborted) {
-      log.warn('summarise_timeout', { provider: provider.name, model: provider.model, ms: Date.now() - startedAt });
-      return tooSlow();
+      log.info('summarise_stopped', { provider: provider.name, model: provider.model, ms: Date.now() - startedAt });
+      return stopped();
     }
     log.warn('summarise_failed', { provider: provider.name, code: err?.code, message: err?.message });
     return { status: 502, error: err?.code ?? 'compact_failed', detail: err?.message };
@@ -386,8 +379,8 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
   // a summary cut mid-sentence is worse than none — it looks complete and is
   // missing whatever came after the cut.
   if (deadline.aborted) {
-    log.warn('summarise_timeout', { provider: provider.name, model: provider.model, ms: Date.now() - startedAt });
-    return tooSlow();
+    log.info('summarise_stopped', { provider: provider.name, model: provider.model, ms: Date.now() - startedAt });
+    return stopped();
   }
 
   summary = summary.trim();
@@ -600,11 +593,28 @@ export function chatRoutes(ctx) {
           + ' or refer to it as a summary.'
         : '');
 
-    const answer = await askForSummary(ctx, provider, {
-      text: transcript,
-      system,
-      advice: 'Compact a shorter conversation, or switch to a faster model for this.',
-    });
+    // The caller names its own compaction, so it can stop the one it started
+    // rather than whatever happens to be running. An unnamed compaction still
+    // runs — it simply cannot be interrupted, which is the old behaviour minus
+    // the clock that used to interrupt it.
+    const id = typeof req.body.id === 'string' && req.body.id ? req.body.id : null;
+    const control = new AbortController();
+    if (id) compactions.set(id, control);
+
+    let answer;
+    try {
+      answer = await askForSummary(ctx, provider, {
+        text: transcript,
+        system,
+        advice: 'Compact a shorter conversation, or switch to a faster model for this.',
+        signal: control.signal,
+      });
+    } finally {
+      // Whatever happened — answered, stopped, threw — this one is no longer
+      // running, and a registry that kept it would let a later stop abort a
+      // controller nothing is listening to.
+      if (id) compactions.delete(id);
+    }
     if (answer.error) return res.status(answer.status).json({ error: answer.error, detail: answer.detail });
 
     log.info('chat_compacted', { provider: provider.name, messages: req.body.messages.length, chars: answer.summary.length });
@@ -612,6 +622,27 @@ export function chatRoutes(ctx) {
     // lost half a conversation is first of all a question about who produced
     // it, and the picker has usually moved on by the time anyone asks.
     res.json({ summary: answer.summary, replaced: req.body.messages.length, model: provider.model ?? null });
+  });
+
+  /**
+   * Stop a compaction that is still running.
+   *
+   * Idempotent, and honest about which case it is in: a compaction that already
+   * finished, one that was never started, and one that was stopped a moment ago
+   * are indistinguishable from here, so this answers `stopped: false` for all
+   * three rather than inventing a failure for a button that arrived late.
+   */
+  router.post('/chat/compact/stop', (req, res) => {
+    const id = req.body?.id;
+    if (typeof id !== 'string' || !id) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'id must be a non-empty string' });
+    }
+    const control = compactions.get(id);
+    if (!control) return res.json({ stopped: false });
+    control.abort();
+    compactions.delete(id);
+    log.info('compact_stopped', { id });
+    res.json({ stopped: true });
   });
 
   /**
