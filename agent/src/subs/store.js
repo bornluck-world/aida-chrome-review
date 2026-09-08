@@ -154,11 +154,29 @@ function syncWithCliCredentials(id, raw, home) {
       if (existsSync(p)) {
         const cred = JSON.parse(readFileSync(p, 'utf8'));
         const oauth = cred.claudeAiOauth || {};
+        let changed = false;
         if (oauth.accessToken && oauth.accessToken !== raw.accessToken) {
           raw.accessToken = oauth.accessToken;
-          if (oauth.refreshToken) raw.refreshToken = oauth.refreshToken;
-          if (oauth.expiresAt) raw.expiresAt = oauth.expiresAt;
-          if (oauth.subscriptionType) raw.subscriptionType = oauth.subscriptionType;
+          changed = true;
+        }
+        if (oauth.refreshToken && oauth.refreshToken !== raw.refreshToken) {
+          raw.refreshToken = oauth.refreshToken;
+          changed = true;
+        }
+        if (oauth.expiresAt && oauth.expiresAt !== raw.expiresAt) {
+          raw.expiresAt = oauth.expiresAt;
+          changed = true;
+        }
+        if (oauth.subscriptionType && oauth.subscriptionType !== raw.subscriptionType) {
+          raw.subscriptionType = oauth.subscriptionType;
+          changed = true;
+        }
+        const email = oauth.email || cred.email;
+        if (email && email !== raw.email) {
+          raw.email = email;
+          changed = true;
+        }
+        if (changed) {
           write(id, raw, home);
         }
       }
@@ -167,10 +185,25 @@ function syncWithCliCredentials(id, raw, home) {
       if (existsSync(p)) {
         const cred = JSON.parse(readFileSync(p, 'utf8'));
         const tokens = cred.tokens || {};
+        let changed = false;
         if (tokens.access_token && tokens.access_token !== raw.accessToken) {
           raw.accessToken = tokens.access_token;
-          if (tokens.refresh_token) raw.refreshToken = tokens.refresh_token;
-          if (tokens.account_id) raw.accountId = tokens.account_id;
+          changed = true;
+        }
+        if (tokens.refresh_token && tokens.refresh_token !== raw.refreshToken) {
+          raw.refreshToken = tokens.refresh_token;
+          changed = true;
+        }
+        if (tokens.account_id && tokens.account_id !== raw.accountId) {
+          raw.accountId = tokens.account_id;
+          changed = true;
+        }
+        const email = extractCodexEmail(tokens);
+        if (email && email !== raw.email) {
+          raw.email = email;
+          changed = true;
+        }
+        if (changed) {
           write(id, raw, home);
         }
       }

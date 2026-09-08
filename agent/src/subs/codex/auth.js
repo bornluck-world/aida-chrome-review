@@ -91,12 +91,10 @@ export async function accessToken({ config = {}, home, deps = {} } = {}) {
   // If active accessToken is stored, use it directly
   if (stored.accessToken) {
     cacheAccess(stored.accessToken, 3600);
-    if (!stored.email || !stored.email.includes('@')) {
-      const em = extractEmail({ access_token: stored.accessToken });
-      if (em) {
-        stored.email = em;
-        saveSub(SUB_ID, stored, home ? { home } : {});
-      }
+    const em = extractEmail({ access_token: stored.accessToken });
+    if (em && stored.email !== em) {
+      stored.email = em;
+      saveSub(SUB_ID, stored, home ? { home } : {});
     }
     return stored.accessToken;
   }

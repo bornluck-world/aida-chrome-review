@@ -5460,7 +5460,7 @@ async function loadProviders() {
       el: el('apiModels'),
       // A subscription is not an API provider — it has no key and its own tab —
       // so it is kept out of this list even though it is `!isLocal`.
-      keep: (item) => !isLocal(item) && item.type !== 'antigravity',
+      keep: (item) => !isLocal(item) && !SUB_TYPES.has(item.type),
       empty: 'No API providers configured. Set a key in the agent’s environment and restart it.',
     },
   ].filter((list) => list.el);
@@ -8073,6 +8073,7 @@ for (const [id, approved] of [
 }
 
 async function setView(view) {
+  await flushSubModels();
   activeView = view;
   el('relayPanel').hidden = view !== 'relay';
   el('flowPanel').hidden = view !== 'flow';
@@ -8358,11 +8359,26 @@ async function renderSubDetail(body, quotaBox, id) {
  * reads the selection live.
  */
 let subModelsTimer = null;
+let pendingSubModels = null;
+
+async function flushSubModels() {
+  if (subModelsTimer) {
+    clearTimeout(subModelsTimer);
+    subModelsTimer = null;
+  }
+  if (pendingSubModels) {
+    const { id, models } = pendingSubModels;
+    pendingSubModels = null;
+    const res = await send(MSG.SUB_SET_MODELS, { id, models });
+    if (res.ok) await loadProviders();
+  }
+}
+
 function saveSubModels(id, models) {
+  pendingSubModels = { id, models };
   if (subModelsTimer) clearTimeout(subModelsTimer);
   subModelsTimer = setTimeout(async () => {
-    const res = await send(MSG.SUB_SET_MODELS, { id, models });
-    if (res.ok) loadProviders();
+    await flushSubModels();
   }, 400);
 }
 
@@ -8481,9 +8497,22 @@ function subCard(sub) {
       refresh.disabled = true;
       refresh.textContent = 'Refreshing…';
       try {
-        // Quota only. The model list is not re-read, so a tick still settling
-        // on its debounce is not overwritten by the set the server last stored.
-        await renderSubQuota(quota, sub.id);
+        await flushSubModels();
+        // 1. Re-read subscription status and update email / account state line
+        const subsRes = await send(MSG.SUBS);
+        if (subsRes.ok) {
+          const freshSub = subsRes.data?.subs?.find((s) => s.id === sub.id);
+          if (freshSub) {
+            const isEmail = typeof freshSub.email === 'string' && freshSub.email.includes('@');
+            state.textContent = isEmail ? `Connected · ${freshSub.email}` : (freshSub.connected ? 'Connected' : 'Not connected');
+            state.dataset.tone = freshSub.connected ? 'ok' : 'muted';
+            dot.dataset.tone = freshSub.built && freshSub.connected ? 'ok' : 'muted';
+            dot.title = freshSub.built && freshSub.connected ? 'Signed in' : 'Not signed in';
+          }
+        }
+        // 2. Re-read models, selection checkboxes, and quota
+        detail.dataset.loaded = '1';
+        await renderSubDetail(detail, quota, sub.id);
       } finally {
         refresh.textContent = 'Refresh';
         refresh.disabled = false;
@@ -8675,7 +8704,11 @@ el('relayBtn')?.addEventListener('click', () => setView('relay'));
 el('flowBtn')?.addEventListener('click', () => setView('flow'));
 el('modelsBtn')?.addEventListener('click', () => setView('models'));
 el('chatBtn')?.addEventListener('click', () => setView('chat'));
-el('modelsRefresh')?.addEventListener('click', refreshRelaySites);
+el('modelsRefresh')?.addEventListener('click', () => {
+  refreshRelaySites();
+  if (modelsSource === 'subs') loadSubs();
+  loadProviders();
+});
 el('modelsWebBtn')?.addEventListener('click', () => setModelsSource('web'));
 el('modelsLocalBtn')?.addEventListener('click', () => setModelsSource('local'));
 el('modelsApiBtn')?.addEventListener('click', () => setModelsSource('api'));

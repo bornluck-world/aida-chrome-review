@@ -166,7 +166,7 @@ export async function fetchQuota(token, opts = {}) {
           resetsAt: '—',
         });
 
-        if (data.email && (!stored?.email || !stored.email.includes('@'))) {
+        if (data.email && stored?.email !== data.email) {
           stored.email = data.email;
           saveSub('codex', stored, opts.home ? { home: opts.home } : {});
         }
