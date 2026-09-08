@@ -8510,9 +8510,8 @@ function subCard(sub) {
             dot.title = freshSub.built && freshSub.connected ? 'Signed in' : 'Not signed in';
           }
         }
-        // 2. Re-read models, selection checkboxes, and quota
-        detail.dataset.loaded = '1';
-        await renderSubDetail(detail, quota, sub.id);
+        // 2. Re-read quota
+        await renderSubQuota(quota, sub.id);
       } finally {
         refresh.textContent = 'Refresh';
         refresh.disabled = false;
