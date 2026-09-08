@@ -251,15 +251,22 @@ export function saveSub(id, record, { home = aidaHome() } = {}) {
   }, home);
 }
 
-export function subEffort(id, { home = aidaHome() } = {}) {
+/**
+ * The effort rung in force for a subscription.
+ *
+ * `fallback` is the descriptor's own default, because the right unset value is
+ * a property of the subscription rather than of the store: Antigravity sends no
+ * effort at all, and a shared `medium` claimed a rung it has no field for.
+ */
+export function subEffort(id, { home = aidaHome(), fallback = 'medium' } = {}) {
   const stored = readSub(id, { home });
-  return typeof stored?.effort === 'string' ? stored.effort : 'medium';
+  return typeof stored?.effort === 'string' ? stored.effort : fallback;
 }
 
-export function setSubEffort(id, effort, { home = aidaHome() } = {}) {
+export function setSubEffort(id, effort, { home = aidaHome(), fallback = 'medium' } = {}) {
   const stored = readSub(id, { home });
-  if (!stored) return 'medium';
-  const val = typeof effort === 'string' && effort ? effort : 'medium';
+  if (!stored) return fallback;
+  const val = typeof effort === 'string' && effort ? effort : fallback;
   write(id, { ...stored, effort: val }, home);
   return val;
 }

@@ -1503,3 +1503,74 @@ test('a turn that produced nothing still ships one block', async (t) => {
   assert.equal(events.filter((e) => e.type === 'content_block_stop').length, 1);
   assert.equal(events.at(-1).type, 'message_stop');
 });
+
+// ---------------------------------------------------------------------------
+// Sub defaults, and the two surfaces that read them.
+
+test('codex defaults to luna at max effort, and claude to opus-5 at high', async () => {
+  const { CODEX_MODELS } = await import('../src/subs/codex/constants.js');
+  const { CLAUDE_MODELS } = await import('../src/subs/claude/constants.js');
+  const subs = createSubs();
+  const byId = Object.fromEntries(subs.list().map((s) => [s.id, s]));
+
+  assert.deepEqual(subs.get('codex').defaultModels, ['gpt-5.6-luna']);
+  assert.equal(subs.get('codex').defaultEffort, 'max');
+  assert.deepEqual(subs.get('claude').defaultModels, ['claude-opus-5']);
+  assert.equal(subs.get('claude').defaultEffort, 'high');
+
+  // Both ids are real, or a fresh sign-in ticks nothing and falls back to the
+  // whole list — which looks like the default never applied.
+  assert.ok(CODEX_MODELS.some((m) => m.id === 'gpt-5.6-luna'), 'luna is a model codex has');
+  assert.ok(CLAUDE_MODELS.some((m) => m.id === 'claude-opus-5'), 'opus-5 is a model claude has');
+
+  // The rungs each subscription publishes, which is what a surface draws.
+  assert.deepEqual(byId.antigravity.efforts, ['none'], 'antigravity has no effort field to set');
+  assert.equal(byId.antigravity.effort, 'none');
+  assert.ok(byId.codex.efforts.includes('max'));
+  assert.ok(byId.claude.efforts.includes('high'));
+});
+
+test('an unset effort falls back to the subscription default, not a shared medium', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { subEffort } = await import('../src/subs/store.js');
+  const home = mkdtempSync(join(tmpdir(), 'aida-effort-'));
+  try {
+    // Nothing stored for any of them: what comes back is the descriptor's own
+    // default, because the right unset value is a property of the subscription.
+    assert.equal(subEffort('claude', { home, fallback: 'high' }), 'high');
+    assert.equal(subEffort('codex', { home, fallback: 'max' }), 'max');
+    assert.equal(subEffort('antigravity', { home, fallback: 'none' }), 'none');
+    // And with no fallback given, the old shared default still stands.
+    assert.equal(subEffort('claude', { home }), 'medium');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('an effort rung a subscription does not offer is refused', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const headers = {
+    authorization: `Bearer ${agent.token}`,
+    'content-type': 'application/json',
+  };
+
+  // Antigravity's request body carries no effort field, so `high` is not a
+  // level it would send quietly — it is a value with nowhere to go.
+  const refused = await agent.fetch('/subs/antigravity/effort', {
+    method: 'PUT', headers, body: JSON.stringify({ effort: 'high' }),
+  });
+  assert.equal(refused.status, 400);
+  const body = await refused.json();
+  assert.equal(body.error, 'invalid_request');
+  assert.match(body.detail, /none/, 'and it says which rungs it does have');
+
+  // The same rung on a subscription that has it is accepted.
+  const ok = await agent.fetch('/subs/codex/effort', {
+    method: 'PUT', headers, body: JSON.stringify({ effort: 'high' }),
+  });
+  assert.equal(ok.status, 200);
+});

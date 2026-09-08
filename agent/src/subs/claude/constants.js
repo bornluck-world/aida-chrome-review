@@ -6,6 +6,12 @@ export const CLAUDE = {
   scopes: ['openid', 'email', 'profile'],
 };
 
+// The rung a fresh sign-in runs at, and the ones it may be moved to. Kept
+// beside the models because it is a fact about this subscription rather
+// than a shared default the store could guess.
+export const DEFAULT_EFFORT = 'high';
+export const EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+
 export const CLAUDE_MODELS = [
   { id: 'claude-haiku-4-5-20251001', maxTokens: 200000, maxOutputTokens: 64000 },
   { id: 'claude-sonnet-4-6', maxTokens: 1000000, maxOutputTokens: 128000 },

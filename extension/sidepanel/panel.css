@@ -334,6 +334,25 @@ body.panel {
   overflow: hidden;
 }
 .model-pick:focus-within { border-color: var(--accent); }
+/*
+  Effort sits inside the same bordered group as the model, because the two are
+  one decision — which model answers, and how hard it thinks. It is sized to its
+  content rather than sharing the row equally: the model id is the long half and
+  the rung is one short word, and splitting 50/50 truncated the id at 345px.
+*/
+#chatModelEffort {
+  flex: 0 0 auto;
+  max-width: 42%;
+  border-left: 1px solid var(--line);
+}
+/* Disabled reads as "nothing to choose here" rather than as broken, so it keeps
+   the field background and only dims its text. A subscription whose wire has no
+   effort field lands here, showing `none`. */
+#chatModelEffort:disabled {
+  color: var(--muted);
+  opacity: 1;
+  cursor: default;
+}
 .chat-model select {
   flex: 1;
   min-width: 0;

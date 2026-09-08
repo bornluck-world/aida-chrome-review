@@ -8253,3 +8253,67 @@ empty text block, both usage dialects are read, thinking appears only when
 enabled, and a turn that produced nothing still ships one block because readers
 index into `content[0]`. **Not verified against a live Claude Code client** —
 the stub proves the frames, not that anything consumes them.
+
+---
+
+### Effort is chosen beside the model, and a signed-out subscription is not a choice
+
+Three changes to the same row, because they are the same decision: which model
+answers, and how hard it thinks.
+
+**A signed-out subscription was still being offered.** `currentModel()` falls
+back to a hard-coded id when nothing is ticked — `claude-haiku-4-5-20251001`,
+`gpt-5.6-turbo` — so a subscription with no stored credential still reported a
+model, and the chat picker, which skips only `ok === false`, listed it. Picking
+it produced `not_connected` on the first turn. The providers now publish
+`connected`, the registry forwards it, and the picker drops any subscription
+that answers `false`. Deliberately only the picker: the Subs tab still lists
+every subscription, connected or not, because that tab is where you go to
+connect one.
+
+An api provider has no such field and must not be filtered by a question it
+never answers, so the test is `connected === false` rather than falsy.
+
+**Defaults moved to what the subscription is actually for.** Codex now ticks
+`gpt-5.6-luna` at `max`, Claude `claude-opus-5` at `high`. These are the
+descriptor's `defaultModels`/`defaultEffort`, applied on a fresh sign-in;
+an already-connected subscription keeps whatever is ticked, since that was
+chosen by a person. `config.json` carries the same two model ids so the
+committed default and the sign-in default cannot drift apart.
+
+**The unset effort is a property of the subscription, not of the store.**
+`subEffort` returned a shared `'medium'` for anything unset, which claimed a
+rung for Antigravity — whose request body has no effort field at all. It now
+takes the descriptor's own default as a fallback, and `PUT /subs/:id/effort`
+validates against that subscription's `efforts` rather than one global list, so
+`high` on Antigravity is a stated 400 instead of a stored value nothing sends.
+
+**The control itself is a second dropdown in the chat model row**, inside the
+same bordered group: `[model][effort] [Apply][Cancel]`. Both halves are pending
+until Apply, and either one being different is enough to enable it — an Apply
+that watched only the model left a changed rung unsaveable.
+
+Reading is uniform and writing is not, which is the shape of the underlying
+storage rather than an inconsistency worth hiding. Both kinds publish `options`,
+so one function answers "what rungs does this have, and which is in force" for
+either. But an api provider keeps effort **per model** — Luna offers six rungs
+and Gemini three, and one value across both would claim a level a model does not
+have — while a subscription keeps **one rung for the whole subscription**, which
+is what its wire has. So the write goes to `/subs/:id/effort` for one and
+`/providers/:name/options` for the other, keyed for subscriptions by the sub id,
+which is the provider's *type*: the name is whatever `config.json` called it and
+is not addressable there.
+
+Anything with no rungs — a local model, an api model whose catalog declares
+none, Antigravity — shows a disabled control reading `none` rather than no
+control at all, so the row does not reflow as you move down the list. A stored
+rung a model does not offer is shown as `(not offered)` rather than silently
+replaced, matching what the api provider's own row already did.
+
+Covered by five tests: the defaults and the rungs each subscription publishes,
+the fallback resolving per subscription rather than to `medium`, a refused rung
+on Antigravity against an accepted one on Codex, the picker dropping a
+signed-out subscription while leaving an api provider alone, and the rungs
+resolving per model for an api provider and per subscription for a sub.
+**The panel half is lifted and run, not opened in a browser** — the two
+dropdowns have not been seen side by side at 345px.

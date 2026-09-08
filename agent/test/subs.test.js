@@ -1204,3 +1204,101 @@ test('a model is credited to whoever made it, not to the subscription reselling 
   // Prefix-anchored: a model that merely mentions a family is not credited to it.
   assert.equal(vendorOf('acme-gemini-clone'), null);
 });
+
+/**
+ * The chat picker's two lifted helpers, run against the panel's own SUB_TYPES.
+ *
+ * Same reasoning as the test above: the panel touches the DOM at module scope
+ * and cannot be imported, so the functions are lifted and run ([D139](../../SUMMARIZE.md#d139)).
+ */
+function liftPicker() {
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  const lift = (name) => {
+    const from = panelJs.indexOf(`function ${name}(`);
+    assert.ok(from > 0, `${name} is not in panel.js under that name`);
+    return panelJs.slice(from, panelJs.indexOf('\n}\n', from) + 2);
+  };
+  const subTypes = panelJs.match(/^const SUB_TYPES = new Set\(\[.*\]\);$/m)[0];
+  return new Function(
+    `${subTypes}\n${lift('vendorModel')}\n${lift('chatChoices')}\n${lift('effortOptionsFor')}`
+    + `\nreturn { chatChoices, effortOptionsFor };`,
+  )();
+}
+
+test('a subscription that is not signed in is not offered in the chat picker', () => {
+  // The provider reports a model even when signed out — `currentModel()` falls
+  // back to a hard-coded id when nothing is ticked — so without `connected` a
+  // signed-out Claude was a choice whose only answer is `not_connected`.
+  const { chatChoices } = liftPicker();
+
+  const choices = chatChoices([
+    { name: 'claude', type: 'claude', ok: true, connected: false, model: 'claude-haiku-4-5-20251001' },
+    {
+      name: 'codex', type: 'codex', ok: true, connected: true,
+      model: 'gpt-5.6-luna', models: [{ id: 'gpt-5.6-luna', vendor: 'openai' }],
+    },
+    // No `connected` field at all: an api provider, which is not a
+    // subscription and must not be filtered by a question it never answers.
+    { name: 'openrouter', type: 'openai-compat', ok: true, model: 'openai/gpt-5.6-luna' },
+  ]);
+
+  assert.ok(!choices.some((c) => c.provider === 'claude'), 'the signed-out subscription is gone entirely');
+  assert.ok(choices.some((c) => c.provider === 'codex'), 'the connected one stays');
+  assert.ok(choices.some((c) => c.provider === 'openrouter'), 'and a provider with no such field is untouched');
+});
+
+test('effort rungs come from the model, and a model with none disables the control', () => {
+  const { effortOptionsFor } = liftPicker();
+  const providers = [
+    {
+      name: 'claude', type: 'claude', ok: true, connected: true, model: 'claude-opus-5',
+      options: { efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], effort: 'high' },
+    },
+    {
+      // Antigravity's request body has no effort field, so there is one rung
+      // and nothing to choose between.
+      name: 'antigravity', type: 'antigravity', ok: true, connected: true, model: 'gemini-3.8-flash-high',
+      options: { efforts: ['none'], effort: 'none' },
+    },
+    {
+      name: 'openrouter', type: 'openai-compat', ok: true, model: 'openai/gpt-5.6-luna',
+      options: {
+        efforts: ['low', 'high', 'max'],
+        effort: 'max',
+        byModel: {
+          'openai/gpt-5.6-luna': { efforts: ['low', 'high', 'max'], effort: 'max' },
+          'google/gemini-3.7-flash': { efforts: ['low', 'medium', 'high'], effort: 'high' },
+        },
+      },
+    },
+    { name: 'lfm2.5-230m', type: 'local', ok: true, model: 'LFM2.5-230M' },
+  ];
+
+  // A subscription's rung is per subscription, so it is the same whichever of
+  // its models is picked.
+  const claude = effortOptionsFor(providers, 'claude', 'claude-opus-5');
+  assert.equal(claude.effort, 'high');
+  assert.equal(claude.disabled, false);
+  assert.ok(claude.efforts.includes('max'));
+
+  const antigravity = effortOptionsFor(providers, 'antigravity', 'gemini-3.8-flash-high');
+  assert.deepEqual(antigravity.efforts, ['none']);
+  assert.equal(antigravity.effort, 'none');
+  assert.equal(antigravity.disabled, true, 'one rung is not a choice');
+
+  // An api provider's rungs are per model: two models of one provider differ,
+  // which is the whole reason this is not a single value.
+  const luna = effortOptionsFor(providers, 'openrouter', 'openai/gpt-5.6-luna');
+  assert.deepEqual(luna.efforts, ['low', 'high', 'max']);
+  assert.equal(luna.effort, 'max');
+  const gemini = effortOptionsFor(providers, 'openrouter', 'google/gemini-3.7-flash');
+  assert.deepEqual(gemini.efforts, ['low', 'medium', 'high']);
+  assert.equal(gemini.effort, 'high');
+
+  // A local model has no rungs to publish, and neither has a provider that is
+  // not in the list at all.
+  const local = effortOptionsFor(providers, 'lfm2.5-230m', 'LFM2.5-230M');
+  assert.deepEqual(local.efforts, ['none']);
+  assert.equal(local.disabled, true);
+  assert.equal(effortOptionsFor(providers, 'gone', 'x').disabled, true);
+});

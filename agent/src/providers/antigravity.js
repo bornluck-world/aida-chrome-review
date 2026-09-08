@@ -1,9 +1,9 @@
 import { estimateTokens } from './tokenizer.js';
 import { waitFor, sleep, MAX_ATTEMPTS } from './rate-limit.js';
 import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
-import { antigravityConfig, userAgent } from '../subs/antigravity/constants.js';
+import { antigravityConfig, userAgent, DEFAULT_EFFORT, EFFORTS } from '../subs/antigravity/constants.js';
 import { accessToken } from '../subs/antigravity/auth.js';
-import { readSub, subSelection, subLimits } from '../subs/store.js';
+import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { flatten } from './content.js';
 import { parseSSE } from './sse.js';
 
@@ -506,6 +506,17 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     // whether a command can be run and whether a procedure that runs commands
     // is allowed to explain how.
     supportsTools: true,
+    // Whether this subscription can answer at all. `currentModel()` falls back
+    // to a hard-coded id when nothing is ticked, so a signed-out subscription
+    // still reports a model and was offered as a choice that could only fail —
+    // the surfaces need to be able to tell those apart.
+    get connected() { return connected(); },
+    // The same shape `openai-compat` publishes, so a surface draws one effort
+    // control for both kinds. A subscription's rung is per subscription rather
+    // than per model, which is why there is no `byModel` here.
+    get options() {
+      return { efforts: EFFORTS, effort: subEffort(SUB_ID, { ...storeOpts, fallback: DEFAULT_EFFORT }) };
+    },
     describe,
     setModel,
     stream,

@@ -1,5 +1,6 @@
 import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
 import { accessToken } from '../subs/claude/auth.js';
+import { DEFAULT_EFFORT, EFFORTS } from '../subs/claude/constants.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { estimateTokens } from './tokenizer.js';
 import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS } from './rate-limit.js';
@@ -36,7 +37,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
   }
 
   function currentEffort() {
-    return config.effort ?? subEffort(SUB_ID, storeOpts);
+    return config.effort ?? subEffort(SUB_ID, { ...storeOpts, fallback: DEFAULT_EFFORT });
   }
 
   const limitsNow = () => subLimits(SUB_ID, currentModel(), storeOpts) ?? {};
@@ -407,6 +408,15 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     get models() {
       return offered().map((id) => ({ id, vendor: 'anthropic', contextTokens: subLimits(SUB_ID, id, storeOpts)?.contextTokens }));
     },
+    // Whether this subscription can answer at all. `currentModel()` falls back
+    // to a hard-coded id when nothing is ticked, so a signed-out subscription
+    // still reports a model and was offered as a choice that could only fail —
+    // the surfaces need to be able to tell those apart.
+    get connected() { return connected(); },
+    // The same shape `openai-compat` publishes, so a surface draws one effort
+    // control for both kinds. A subscription's rung is per subscription rather
+    // than per model, which is why there is no `byModel` here.
+    get options() { return { efforts: EFFORTS, effort: currentEffort() }; },
     describe,
     stream,
     test,

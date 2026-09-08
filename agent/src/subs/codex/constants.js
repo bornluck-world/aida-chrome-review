@@ -6,6 +6,9 @@ export const CODEX = {
   scopes: ['openid', 'profile', 'email', 'offline_access'],
 };
 
+export const DEFAULT_EFFORT = 'max';
+export const EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+
 export const CODEX_MODELS = [
   { id: 'gpt-5.6-sol', maxTokens: 1050000, maxOutputTokens: 128000 },
   { id: 'gpt-5.6-terra', maxTokens: 1050000, maxOutputTokens: 128000 },

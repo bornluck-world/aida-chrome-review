@@ -266,3 +266,10 @@ export function userAgent({
 export function resetUserAgentCache() {
   cachedUserAgent = null;
 }
+
+/**
+ * Antigravity's request body has no reasoning-effort field, so there is no
+ * rung to choose and `none` is the only honest option to offer.
+ */
+export const DEFAULT_EFFORT = 'none';
+export const EFFORTS = ['none'];

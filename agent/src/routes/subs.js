@@ -39,6 +39,9 @@ async function ensureDefaultSelection(ctx, id, sub, token, available = null) {
     // Recorded on the way past, so a connection made before the Subs tab is
     // ever opened still knows what its models can hold.
     setSubLimits(id, limits, { home });
+    // The rung a fresh sign-in runs at, written once so it is a stored choice
+    // like the models are rather than a default re-derived on every read.
+    if (sub.defaultEffort) setSubEffort(id, sub.defaultEffort, { home, fallback: sub.defaultEffort });
     const wanted = (sub.defaultModels ?? []).filter((m) => models.includes(m));
     return setSubModels(id, wanted.length ? wanted : models, { home });
   } catch (err) {
@@ -207,11 +210,17 @@ export function subsRoutes(ctx) {
     const sub = ctx.subs.get(req.params.id);
     if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
     const { effort } = req.body ?? {};
-    const valid = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+    // Against this subscription's own rungs rather than a shared list:
+    // Antigravity's wire has no effort field, so `high` is not a level it sends
+    // quietly — it is a value with nowhere to go.
+    const valid = sub.efforts ?? ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
     if (typeof effort !== 'string' || !valid.includes(effort)) {
       return res.status(400).json({ error: 'invalid_request', detail: `effort must be one of: ${valid.join(', ')}` });
     }
-    const saved = setSubEffort(req.params.id, effort, { home: ctx.config.home });
+    const saved = setSubEffort(req.params.id, effort, {
+      home: ctx.config.home,
+      fallback: sub.defaultEffort,
+    });
     res.json({ effort: saved });
   });
 

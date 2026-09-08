@@ -5557,6 +5557,11 @@ function chatChoices(providers) {
   const choices = [];
   for (const item of providers) {
     if (item.ok === false) continue;
+    // A subscription that is not signed in offers nothing, even though it still
+    // reports a model: the provider falls back to a hard-coded id when nothing
+    // is ticked, so without this a signed-out Claude appeared in the list as a
+    // choice whose only possible answer is `not_connected`.
+    if (item.connected === false) continue;
     if (item.type === 'local') {
       choices.push({
         provider: item.name,
@@ -5616,6 +5621,7 @@ function renderChatModels(providers) {
     select.append(option);
   }
   appliedChoice = current;
+  renderChatEffort(providers);
   syncChatModelButtons();
   // On first paint too, so the limit is on screen before the first turn
   // rather than only after one.
@@ -5630,10 +5636,17 @@ let appliedChoice = null;
 
 function syncChatModelButtons() {
   const select = el('chatModel');
-  const changed = Boolean(select?.value) && select.value !== appliedChoice;
+  const effort = el('chatModelEffort');
+  // Either half is a pending change: the row is one decision with two controls,
+  // and an Apply that only watched the model left a changed rung unsaveable.
+  const changed = (Boolean(select?.value) && select.value !== appliedChoice)
+    || (Boolean(effort?.value) && !effort.disabled && effort.value !== appliedEffort);
   el('chatModelApply').disabled = !changed;
   el('chatModelCancel').disabled = !changed;
 }
+
+/** The rung actually in force, against which a pending change is measured. */
+let appliedEffort = null;
 
 async function applyChatModel() {
   const select = el('chatModel');
@@ -5654,6 +5667,11 @@ async function applyChatModel() {
     item.model = model;
   }
 
+  if (!(await applyChatEffort(provider, model))) {
+    syncChatModelButtons();
+    return;
+  }
+
   selectedProvider = provider;
   await setSettings({ selectedProvider });
   appliedChoice = select.value;
@@ -5671,13 +5689,125 @@ async function applyChatModel() {
   if (overviewOpen()) refreshSentBody();
 }
 
-el('chatModel')?.addEventListener('change', syncChatModelButtons);
+el('chatModel')?.addEventListener('change', () => {
+  // A different model has different rungs, and may have none at all, so the
+  // effort control is rebuilt rather than left showing the last model's list.
+  renderChatEffort(providerCache);
+  syncChatModelButtons();
+});
+el('chatModelEffort')?.addEventListener('change', syncChatModelButtons);
 el('chatModelApply')?.addEventListener('click', applyChatModel);
 el('chatModelCancel')?.addEventListener('click', () => {
   const select = el('chatModel');
   if (appliedChoice) select.value = appliedChoice;
+  renderChatEffort(providerCache);
   syncChatModelButtons();
 });
+
+/**
+ * The effort rungs the chosen model offers, and the one in force.
+ *
+ * Two storage shapes answer the same question. A subscription carries one rung
+ * for the whole subscription — that is what the wire has, one setting per
+ * account — while an api provider carries one per model, because Luna offers
+ * six rungs and Gemini three and a shared value would claim a level the model
+ * does not have. Reading is uniform because both publish `options`; only the
+ * write differs, which is what `applyChatEffort` is for.
+ *
+ * Anything with no rungs to offer — a local model, an api model whose catalog
+ * declares none, Antigravity whose request body has no effort field at all —
+ * answers `['none']`, and the control is disabled rather than removed so the
+ * row does not reflow as you move down the list.
+ */
+function effortOptionsFor(providers, provider, model) {
+  const item = providers.find((p) => p.name === provider);
+  if (!item) return { efforts: ['none'], effort: 'none', disabled: true };
+
+  if (SUB_TYPES.has(item.type)) {
+    const efforts = item.options?.efforts?.length ? item.options.efforts : ['none'];
+    return {
+      efforts,
+      effort: item.options?.effort ?? efforts[0],
+      disabled: efforts.length < 2,
+    };
+  }
+
+  const per = item.options?.byModel?.[model] ?? (model === item.model ? item.options : null);
+  const efforts = per?.efforts?.length ? per.efforts : null;
+  if (!efforts) return { efforts: ['none'], effort: 'none', disabled: true };
+  return { efforts, effort: per.effort ?? efforts[0], disabled: false };
+}
+
+/** Draw the effort control for whichever choice the model select is showing. */
+function renderChatEffort(providers) {
+  const select = el('chatModelEffort');
+  const choice = el('chatModel')?.value;
+  if (!select) return;
+  if (!choice) {
+    select.innerHTML = '';
+    select.append(new Option('none', 'none'));
+    select.disabled = true;
+    appliedEffort = 'none';
+    return;
+  }
+
+  const [provider, model] = choice.split('::');
+  const { efforts, effort, disabled } = effortOptionsFor(providers, provider, model);
+  select.innerHTML = '';
+  // A stored rung the model does not offer is shown rather than silently
+  // replaced — the same treatment the api provider's own row gives it, because
+  // a value that quietly becomes something else is the harder bug to see.
+  if (effort && !efforts.includes(effort)) {
+    const odd = new Option(`${effort} (not offered)`, effort);
+    odd.selected = true;
+    select.append(odd);
+  }
+  for (const rung of efforts) {
+    const option = new Option(rung, rung);
+    option.selected = rung === effort;
+    select.append(option);
+  }
+  select.disabled = disabled;
+  select.title = disabled
+    ? 'This model has no reasoning effort to set'
+    : `Reasoning effort for ${model}`;
+  appliedEffort = select.value;
+}
+
+/**
+ * Write the chosen rung back, to whichever store owns it.
+ *
+ * Returns false on a failure so `applyChatModel` can leave the buttons live
+ * rather than reporting a change that did not land.
+ */
+async function applyChatEffort(provider, model) {
+  const select = el('chatModelEffort');
+  if (!select || select.disabled || select.value === appliedEffort) return true;
+
+  const item = providerCache.find((p) => p.name === provider);
+  const effort = select.value;
+  // A subscription's id is its type — `codex`, `claude`, `antigravity` — which
+  // is what `/subs/:id/effort` is keyed by. The provider *name* is whatever
+  // config.json called it, and is not addressable there.
+  const res = SUB_TYPES.has(item?.type)
+    ? await send(MSG.SUB_SET_EFFORT, { id: item.type, effort })
+    : await send(MSG.SET_PROVIDER_OPTIONS, { name: provider, model, effort });
+
+  if (!res.ok) {
+    notice(`Could not set effort: ${explainReply(res)}`);
+    return false;
+  }
+  // Keep the cache honest, so reopening the tab does not show the old rung.
+  if (item) {
+    if (SUB_TYPES.has(item.type)) {
+      item.options = { ...(item.options ?? {}), effort };
+    } else if (item.options?.byModel?.[model]) {
+      item.options.byModel[model] = { ...item.options.byModel[model], effort };
+    }
+  }
+  appliedEffort = effort;
+  return true;
+}
 
 /* ---------- Chat: the instructions the model is given ---------- */
 

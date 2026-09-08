@@ -164,6 +164,11 @@ export function createRegistry(config) {
           ...(p.models?.length ? { models: p.models } : {}),
           // Per-model controls the panel draws: reasoning effort, thinking.
           ...(p.options ? { options: p.options } : {}),
+          // A subscription says whether it is signed in. Without it a
+          // signed-out one is indistinguishable from a working provider —
+          // it still reports a model — and gets offered as a choice that can
+          // only answer `not_connected`.
+          ...(typeof p.connected === 'boolean' ? { connected: p.connected } : {}),
           // Whether a key is set and where it came from. Never the key.
           ...(p.type === 'openai-compat' || p.type === 'anthropic'
             ? { key: keySource(p.name, p.type) }
