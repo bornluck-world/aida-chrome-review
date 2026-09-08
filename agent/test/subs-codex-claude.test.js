@@ -1302,3 +1302,204 @@ test('token caching is strictly isolated across different home directories', asy
   await assert.rejects(() => codexAccessToken({ home: homeB }), { code: 'not_connected' });
   await assert.rejects(() => claudeAccessToken({ home: homeB }), { code: 'not_connected' });
 });
+// ---------------------------------------------------------------------------
+// Gateway: the Anthropic wire's return leg. `tools` has been forwarded into the
+// provider for a while; these cover what comes back out, which is the half a
+// coding client actually depends on.
+
+/** Parse an SSE body into its decoded `data:` payloads, in order. */
+function sseEvents(text) {
+  return text
+    .split('\n')
+    .filter((line) => line.startsWith('data: '))
+    .map((line) => line.slice(6))
+    .filter((payload) => payload && payload !== '[DONE]')
+    .map((payload) => JSON.parse(payload));
+}
+
+function gatewayPost(agent, body) {
+  return agent.fetch('/v1/messages', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${agent.token}`,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+test('a tool_use event is relayed as a tool_use block, with its arguments', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, {
+    name: 'stub', type: 'stub', model: 'stub-model',
+    async *stream() {
+      yield { type: 'text', text: 'Reading it now.' };
+      yield { type: 'tool_use', id: 'toolu_01', name: 'read_file', input: { path: 'a.js', limit: 20 } };
+      yield { type: 'done', stopReason: 'tool_use' };
+    },
+    async test() { return { ok: true }; },
+  });
+
+  const res = await gatewayPost(agent, {
+    model: 'claude-fable-5',
+    messages: [{ role: 'user', content: 'read a.js' }],
+    tools: [{ name: 'read_file', input_schema: { type: 'object' } }],
+  });
+  const events = sseEvents(await res.text());
+
+  const starts = events.filter((e) => e.type === 'content_block_start');
+  const toolStart = starts.find((e) => e.content_block?.type === 'tool_use');
+  assert.ok(toolStart, 'a tool_use block is opened');
+  assert.equal(toolStart.content_block.id, 'toolu_01');
+  assert.equal(toolStart.content_block.name, 'read_file');
+
+  // The arguments ride in the delta, never on the start frame — a reader that
+  // trusted `content_block_start.input` would call every tool with nothing.
+  const argDelta = events.find((e) => e.delta?.type === 'input_json_delta');
+  assert.ok(argDelta, 'the arguments are streamed as input_json_delta');
+  assert.deepEqual(JSON.parse(argDelta.delta.partial_json), { path: 'a.js', limit: 20 });
+  assert.equal(argDelta.index, toolStart.index, 'the delta belongs to the tool block');
+
+  // Text and the call are separate blocks, and the text one is closed first.
+  const textStart = starts.find((e) => e.content_block?.type === 'text');
+  assert.ok(textStart, 'the prose is its own block');
+  assert.notEqual(textStart.index, toolStart.index);
+
+  const stops = events.filter((e) => e.type === 'content_block_stop').map((e) => e.index);
+  assert.ok(stops.includes(textStart.index) && stops.includes(toolStart.index),
+    'every opened block is closed');
+
+  const messageDelta = events.find((e) => e.type === 'message_delta');
+  assert.equal(messageDelta.delta.stop_reason, 'tool_use',
+    'the turn ends as tool_use so the client knows to run it and come back');
+});
+
+test('a relayed tool call sets stop_reason even when the provider reported end_turn', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  // A provider that runs its own tool loop finishes as `end_turn` — true of
+  // itself, wrong for the client, which is being handed a call to execute.
+  withProvider(agent, {
+    name: 'stub', type: 'stub', model: 'stub-model',
+    async *stream() {
+      yield { type: 'tool_use', id: 'toolu_02', name: 'ls', input: {} };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  });
+
+  const res = await gatewayPost(agent, { model: 'claude-fable-5', messages: [] });
+  const events = sseEvents(await res.text());
+
+  assert.equal(events.find((e) => e.type === 'message_delta').delta.stop_reason, 'tool_use');
+
+  // And nothing opened a text block it never wrote to.
+  const starts = events.filter((e) => e.type === 'content_block_start');
+  assert.equal(starts.length, 1, 'only the tool block is opened');
+  assert.equal(starts[0].index, 0, 'it is the first block, not the second');
+});
+
+test('usage and stop_reason come from the done event rather than an estimate', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, {
+    name: 'stub', type: 'stub', model: 'stub-model',
+    async *stream() {
+      yield { type: 'text', text: 'x'.repeat(400) };   // 100 tokens by the old length/4 guess
+      yield {
+        type: 'done',
+        stopReason: 'max_tokens',
+        usage: { input_tokens: 1234, output_tokens: 7, cache_read_input_tokens: 88 },
+      };
+    },
+    async test() { return { ok: true }; },
+  });
+
+  const res = await gatewayPost(agent, { model: 'claude-fable-5', messages: [] });
+  const messageDelta = sseEvents(await res.text()).find((e) => e.type === 'message_delta');
+
+  assert.equal(messageDelta.delta.stop_reason, 'max_tokens', 'the real stop reason survives');
+  assert.equal(messageDelta.usage.input_tokens, 1234, 'input tokens are reported at all');
+  assert.equal(messageDelta.usage.output_tokens, 7, 'and are the measured count, not length/4');
+  assert.equal(messageDelta.usage.cache_read_input_tokens, 88);
+});
+
+test('usage in the OpenAI dialect is read too', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, {
+    name: 'stub', type: 'stub', model: 'stub-model',
+    async *stream() {
+      yield { type: 'text', text: 'hi' };
+      yield { type: 'done', stopReason: 'end_turn', usage: { prompt_tokens: 11, completion_tokens: 2 } };
+    },
+    async test() { return { ok: true }; },
+  });
+
+  const res = await gatewayPost(agent, { model: 'gemini-3.8-flash-high', messages: [] });
+  const usage = sseEvents(await res.text()).find((e) => e.type === 'message_delta').usage;
+  assert.equal(usage.input_tokens, 11);
+  assert.equal(usage.output_tokens, 2);
+});
+
+test('thinking is relayed when the request asked for it, and dropped when it did not', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, {
+    name: 'stub', type: 'stub', model: 'stub-model',
+    async *stream() {
+      yield { type: 'thinking', text: 'weighing it up' };
+      yield { type: 'text', text: 'the answer' };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  });
+
+  const asked = sseEvents(await (await gatewayPost(agent, {
+    model: 'claude-fable-5', messages: [], thinking: { type: 'enabled', budget_tokens: 1024 },
+  })).text());
+
+  const thinkingDelta = asked.find((e) => e.delta?.type === 'thinking_delta');
+  assert.ok(thinkingDelta, 'thinking reaches a client that enabled it');
+  assert.equal(thinkingDelta.delta.thinking, 'weighing it up');
+  const thinkingStart = asked.find((e) => e.content_block?.type === 'thinking');
+  assert.equal(thinkingStart.index, 0, 'it leads, in the order the provider emitted it');
+  assert.equal(asked.find((e) => e.content_block?.type === 'text').index, 1);
+
+  // Without `thinking`, the wire has no such block type and a client has no
+  // reason to expect one — several providers here reason regardless.
+  const unasked = sseEvents(await (await gatewayPost(agent, {
+    model: 'claude-fable-5', messages: [],
+  })).text());
+  assert.ok(!unasked.some((e) => e.delta?.type === 'thinking_delta'), 'otherwise it is dropped');
+  assert.ok(!unasked.some((e) => e.content_block?.type === 'thinking'));
+  assert.equal(unasked.find((e) => e.delta?.type === 'text_delta').delta.text, 'the answer',
+    'and the answer is untouched');
+});
+
+test('a turn that produced nothing still ships one block', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, {
+    name: 'stub', type: 'stub', model: 'stub-model',
+    async *stream() { yield { type: 'done', stopReason: 'end_turn' }; },
+    async test() { return { ok: true }; },
+  });
+
+  const events = sseEvents(await (await gatewayPost(agent, {
+    model: 'claude-fable-5', messages: [],
+  })).text());
+
+  const starts = events.filter((e) => e.type === 'content_block_start');
+  assert.equal(starts.length, 1, 'readers index into content[0]; no blocks reads as malformed');
+  assert.equal(starts[0].content_block.type, 'text');
+  assert.equal(events.filter((e) => e.type === 'content_block_stop').length, 1);
+  assert.equal(events.at(-1).type, 'message_stop');
+});

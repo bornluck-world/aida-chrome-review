@@ -374,6 +374,9 @@ Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` i
 | `POST` | `/browser/shot` | photograph a dragged rectangle or the whole scrolling page ([D133](SUMMARIZE.md#d133)) |
 | `GET` | `/bridge/stream?instance=<name>` | extension ⇄ agent channel — SSE down, `POST /bridge/response` back. `instance` names the browser ([D15](SUMMARIZE.md#d15)) |
 | `ALL` | `/mcp` | Streamable HTTP MCP transport — 404 unless `mcp.enabled` (§12.1) |
+| **Gateway** | | |
+| `POST` | `/v1/messages` | the Anthropic Messages wire, for a client that speaks it (Claude Code). Streams only. Blocks are opened in the order the provider emits them, `tool_use` is relayed as a `tool_use` block whose arguments ride in an `input_json_delta`, and `thinking` is relayed only when the request enabled it. `stop_reason` and `usage` come from the provider's `done` event |
+| `POST` | `/v1/responses` | the OpenAI Responses wire, for Codex. Forwards model, instructions, tools, effort and the token cap; **the return leg still carries text only** — tool calls and reasoning are dropped in both directions (§0.2) |
 | **Flow** | | |
 | `GET` | `/flow` | every Flow run |
 | `POST` | `/flow/start` | bind the active ChatGPT conversation and start its protocol monitor. `shell` is fixed for the run, because the setup prompt teaches one shell's syntax ([D160](SUMMARIZE.md#d160)) |

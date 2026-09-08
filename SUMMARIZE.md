@@ -8176,3 +8176,80 @@ windows/amd64`, 32 models, the default present. The platform half is now true
 even though nothing currently checks it — the header is a claim about this
 machine, and a claim that is false only stays harmless until the day it is read.
 
+
+---
+
+### The gateway's return leg, and why forwarding tools without it was worse than nothing
+
+`/v1/messages` forwarded `model`, `max_tokens`, `temperature`, `tools`,
+`system` and `effort` into the provider, and translated exactly two of the
+contract's event types back out: `text` and `error`. The `for await` loop had no
+branch for anything else, so `thinking`, `tool_use` and `done` fell through it
+silently.
+
+**Forwarding `tools` while dropping `tool_use` is the worst of the three
+states.** With no tools forwarded, a model answers in prose and the turn is
+merely limited. With both halves, it works. With only the first, the model is
+told it has tools, calls one, and the client is handed a text-only stream ending
+`stop_reason: end_turn` — a turn that did nothing, reported as a turn that
+finished. Nothing errors, on either side. That is the shape of a bug that gets
+diagnosed as the model being lazy.
+
+Four things were fixed in the one loop, because they are all the same loop:
+
+**Blocks are opened lazily, in the order the provider emits them.** A text block
+was opened before the stream started, so every turn began with one whether or
+not any text arrived — a reply that led with thinking, or that was a tool call
+and no prose at all, shipped an empty text block for the client to render.
+Indices are now assigned as blocks open, and each is closed before the next
+opens.
+
+**`tool_use` is one whole block.** [claude.js](agent/src/providers/claude.js)
+hands over the input already parsed, so there is nothing to stream
+incrementally: the block opens with `input: {}`, the arguments follow as a
+single `input_json_delta`, and it closes. The empty `input` on the start frame
+is not an omission — it is what the wire specifies, and a reader that trusted it
+instead of the delta would call every tool with no arguments.
+
+**`stop_reason` is derived, not copied.** A provider that runs its own tool loop
+— codex.js does — finishes as `end_turn`, which is true of the provider and
+wrong for the client, who is being handed a call to execute. Having relayed one
+is the only reliable signal, so relaying a `tool_use` block sets `tool_use`
+regardless of what the provider said. Everything else is passed through against
+the wire's own list and falls back to `end_turn`; `aborted` is ours alone and
+has no wire spelling.
+
+**Usage is read rather than estimated.** `output_tokens` was
+`Math.ceil(text.length / 4)` summed over the deltas, and `input_tokens` was the
+`0` from `message_start` that nothing ever revised. Both real counts were
+already on the `done` event and simply unread. Usage arrives in whichever
+dialect the provider speaks — claude.js reports both pairs, everything else only
+`prompt_tokens`/`completion_tokens` — so both are accepted, and cache counts are
+passed through where they exist. A number that is guessed and a number that is
+measured look identical downstream, which is the reason to stop guessing rather
+than to guess better.
+
+**Thinking is relayed only when the request asked for it.** The wire produces
+thinking blocks solely under `thinking`, and several providers here reason
+whether or not anyone requested it, so relaying unconditionally would send a
+block type to clients with no reason to expect one. One caveat is known and
+unfixed: the real API signs each thinking block, and these are unsigned, so a
+client that returns them verbatim on the next turn is sending something upstream
+may reject. Nothing here depends on it yet.
+
+**Not done, and named rather than left to be discovered:** `/v1/responses` still
+carries text only. Codex's own tool loop lives inside the adapter
+([codex.js](agent/src/providers/codex.js) executes calls and feeds the results
+back into its input list), so relaying through it needs a bypass — the client
+owns the tools, runs them on the user's machine, and routing them through AIDA
+would both duplicate the work and step around the client's approval flow. Its
+input mapping also keeps only `role` plus the first text part, so the
+`function_call_output` items a client sends back are discarded on the way in.
+
+Covered by six tests against a stub provider: the arguments survive the relay
+and belong to the tool block, prose and call are separate blocks and both close,
+a relayed call overrides a provider's `end_turn`, a call-only turn opens no
+empty text block, both usage dialects are read, thinking appears only when
+enabled, and a turn that produced nothing still ships one block because readers
+index into `content[0]`. **Not verified against a live Claude Code client** —
+the stub proves the frames, not that anything consumes them.

@@ -1,6 +1,37 @@
 import { Router } from 'express';
 import { log } from '../logger.js';
 
+// The provider contract's stop reasons are not the Anthropic wire's. `aborted`
+// is ours alone, and a relayed tool call is only visible from having relayed
+// one — a provider that runs its own tool loop finishes as `end_turn` and is
+// telling the truth about itself, not about what the client is being handed.
+const ANTHROPIC_STOP_REASONS = new Set([
+  'end_turn', 'max_tokens', 'stop_sequence', 'tool_use', 'pause_turn', 'refusal',
+]);
+
+function anthropicStopReason(stopReason, sawToolUse) {
+  if (sawToolUse) return 'tool_use';
+  return ANTHROPIC_STOP_REASONS.has(stopReason) ? stopReason : 'end_turn';
+}
+
+// Usage arrives in whichever dialect the provider speaks: claude.js reports
+// both pairs, everything else only the OpenAI one. Reading a single pair meant
+// a real count was there and went unread, which is worse than not having it —
+// the estimate it fell back to (text length / 4) looks like a measurement.
+function anthropicUsage(usage) {
+  if (!usage) return { input_tokens: 0, output_tokens: 0 };
+  const input = usage.input_tokens ?? usage.prompt_tokens ?? 0;
+  const output = usage.output_tokens ?? usage.completion_tokens ?? 0;
+  return {
+    input_tokens: Number.isFinite(input) ? input : 0,
+    output_tokens: Number.isFinite(output) ? output : 0,
+    ...(usage.cache_creation_input_tokens
+      ? { cache_creation_input_tokens: usage.cache_creation_input_tokens } : {}),
+    ...(usage.cache_read_input_tokens
+      ? { cache_read_input_tokens: usage.cache_read_input_tokens } : {}),
+  };
+}
+
 export function gatewayRoutes(ctx) {
   const router = Router();
 
@@ -31,16 +62,59 @@ export function gatewayRoutes(ctx) {
         provider = ctx.providers.default;
       }
 
+      // Blocks are opened lazily, in the order the provider emits them.
+      // Opening a text block up front made every turn start with one, so a
+      // reply that led with thinking — or that was a tool call and no prose at
+      // all — shipped an empty text block the client still had to render.
+      let index = -1;
+      let open = null;            // type of the block currently open, if any
+      let sawToolUse = false;
+      let stopReason = null;
+      let usage = null;
+
+      // Thinking is relayed only when the request asked for it. The wire
+      // produces thinking blocks solely under `thinking`, so a client that did
+      // not ask has no reason to expect the block type — and several providers
+      // here reason whether or not anyone requested it.
+      const wantsThinking = Boolean(body.thinking);
+
+      const closeBlock = () => {
+        if (open === null) return;
+        res.write(`event: content_block_stop\ndata: ${JSON.stringify({
+          type: 'content_block_stop', index
+        })}\n\n`);
+        open = null;
+      };
+
+      const openBlock = (type, contentBlock) => {
+        closeBlock();
+        index += 1;
+        open = type;
+        res.write(`event: content_block_start\ndata: ${JSON.stringify({
+          type: 'content_block_start', index, content_block: contentBlock
+        })}\n\n`);
+      };
+
+      const writeDelta = (delta) => {
+        res.write(`event: content_block_delta\ndata: ${JSON.stringify({
+          type: 'content_block_delta', index, delta
+        })}\n\n`);
+      };
+
       res.write(`event: message_start\ndata: ${JSON.stringify({
         type: 'message_start',
-        message: { id: 'msg_' + Date.now(), type: 'message', role: 'assistant', content: [], model, usage: { input_tokens: 0, output_tokens: 0 } }
+        message: {
+          id: 'msg_' + Date.now(),
+          type: 'message',
+          role: 'assistant',
+          content: [],
+          model,
+          stop_reason: null,
+          stop_sequence: null,
+          usage: { input_tokens: 0, output_tokens: 0 },
+        }
       })}\n\n`);
 
-      res.write(`event: content_block_start\ndata: ${JSON.stringify({
-        type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' }
-      })}\n\n`);
-
-      let totalTokens = 0;
       for await (const event of provider.stream({
         model,
         messages: body.messages || [{ role: 'user', content: 'hello' }],
@@ -60,15 +134,49 @@ export function gatewayRoutes(ctx) {
           return;
         }
         if (event.type === 'text' && event.text) {
-          res.write(`event: content_block_delta\ndata: ${JSON.stringify({
-            type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: event.text }
-          })}\n\n`);
-          totalTokens += Math.ceil(event.text.length / 4);
+          if (open !== 'text') openBlock('text', { type: 'text', text: '' });
+          writeDelta({ type: 'text_delta', text: event.text });
+        } else if (event.type === 'thinking' && event.text && wantsThinking) {
+          if (open !== 'thinking') openBlock('thinking', { type: 'thinking', thinking: '' });
+          writeDelta({ type: 'thinking_delta', thinking: event.text });
+        } else if (event.type === 'tool_use') {
+          // One whole block per call: the provider hands over the input already
+          // parsed, so there is no partial JSON to stream. The client still
+          // needs the delta — `input` on content_block_start is always `{}`,
+          // and a reader that trusted it would run every tool with no arguments.
+          openBlock('tool_use', {
+            type: 'tool_use', id: event.id, name: event.name, input: {}
+          });
+          writeDelta({
+            type: 'input_json_delta',
+            partial_json: JSON.stringify(event.input ?? {}),
+          });
+          closeBlock();
+          sawToolUse = true;
+        } else if (event.type === 'done') {
+          stopReason = event.stopReason ?? stopReason;
+          usage = event.usage ?? usage;
         }
       }
 
-      res.write(`event: content_block_stop\ndata: ${JSON.stringify({ type: 'content_block_stop', index: 0 })}\n\n`);
-      res.write(`event: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: totalTokens } })}\n\n`);
+      closeBlock();
+
+      // A turn that produced nothing still owes the client one block: readers
+      // index into content[0], and no blocks at all reads as malformed rather
+      // than as empty.
+      if (index === -1) {
+        openBlock('text', { type: 'text', text: '' });
+        closeBlock();
+      }
+
+      res.write(`event: message_delta\ndata: ${JSON.stringify({
+        type: 'message_delta',
+        delta: {
+          stop_reason: anthropicStopReason(stopReason, sawToolUse),
+          stop_sequence: null,
+        },
+        usage: anthropicUsage(usage),
+      })}\n\n`);
       res.write(`event: message_stop\ndata: ${JSON.stringify({ type: 'message_stop' })}\n\n`);
       res.end();
     } catch (err) {
