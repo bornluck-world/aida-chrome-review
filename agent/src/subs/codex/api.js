@@ -59,17 +59,24 @@ export async function fetchQuota(token, opts = {}) {
       if (res.ok) {
         const data = await res.json();
 
-        // Check 5-hour window in additional_rate_limits (18000 seconds)
+        const rl = data.rate_limit || {};
+        const primary = rl.primary_window;
+        const secondary = rl.secondary_window;
+
+        // Check 5-hour window (either primary or in additional_rate_limits)
         let fiveHour = null;
-        if (Array.isArray(data.additional_rate_limits)) {
+        if (primary?.limit_window_seconds === 18000) {
+          fiveHour = primary;
+        } else if (Array.isArray(data.additional_rate_limits)) {
           for (const item of data.additional_rate_limits) {
-            const rl = item.rate_limit;
-            if (rl?.primary_window?.limit_window_seconds === 18000) {
-              fiveHour = rl.primary_window;
+            const extraRl = item.rate_limit;
+            if (extraRl?.primary_window?.limit_window_seconds === 18000) {
+              fiveHour = extraRl.primary_window;
               break;
             }
           }
         }
+
         if (fiveHour) {
           const used = Number(fiveHour.used_percent) || 0;
           windows.push({
@@ -80,16 +87,23 @@ export async function fetchQuota(token, opts = {}) {
           });
         }
 
-        // Check primary 7-day window (604800 seconds)
-        const primary = data.rate_limit?.primary_window;
-        if (primary) {
-          const used = Number(primary.used_percent) || 0;
-          const isWeekly = primary.limit_window_seconds === 604800 || !fiveHour;
+        // Check 7-day window (either secondary, primary, or fallback)
+        let weekly = null;
+        if (secondary?.limit_window_seconds === 604800) {
+          weekly = secondary;
+        } else if (primary?.limit_window_seconds === 604800) {
+          weekly = primary;
+        } else if (!fiveHour && primary) {
+          weekly = primary;
+        }
+
+        if (weekly) {
+          const used = Number(weekly.used_percent) || 0;
           windows.push({
             group: 'OpenAI Codex',
-            name: isWeekly ? 'Weekly (7-Day)' : 'Primary Window',
+            name: 'Weekly (7-Day)',
             remainingFraction: Math.max(0, Math.min(1, (100 - used) / 100)),
-            resetTime: primary.reset_at ? new Date(primary.reset_at * 1000).toISOString() : null,
+            resetTime: weekly.reset_at ? new Date(weekly.reset_at * 1000).toISOString() : null,
           });
         }
 
