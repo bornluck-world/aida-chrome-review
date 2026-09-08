@@ -176,6 +176,14 @@ test('sub effort can be set, read, and configured via PUT /subs/:id/effort', asy
 test('codex fetchQuota parses real rate limit windows correctly', async () => {
   const { fetchQuota } = await import('../src/subs/codex/api.js');
 
+  // A home of its own, because fetchQuota writes what it reads back to the
+  // store: without this the fixture's email and quota land in the real
+  // ~/.aida/subs/codex.json and overwrite a signed-in account's own.
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const testHome = mkdtempSync(join(tmpdir(), 'aida-codex-live-'));
+
   const mockDeps = {
     fetchImpl: async (url) => {
       if (url.includes('wham/usage')) {
@@ -215,7 +223,7 @@ test('codex fetchQuota parses real rate limit windows correctly', async () => {
     },
   };
 
-  const quota = await fetchQuota('fake-token', { deps: mockDeps });
+  const quota = await fetchQuota('fake-token', { deps: mockDeps, home: testHome });
   assert.ok(Array.isArray(quota.windows), 'windows is an array');
   assert.equal(quota.windows.length, 2, 'has two windows');
 
@@ -239,6 +247,8 @@ test('codex fetchQuota parses real rate limit windows correctly', async () => {
   assert.equal(weeklyBucket.utilization, '11%');
   assert.equal(weeklyBucket.remaining, '89%');
   assert.equal(weeklyBucket.status, 'allowed');
+
+  rmSync(testHome, { recursive: true, force: true });
 });
 
 test('claude fetchQuota parses real rate limit windows and 4 quota buckets correctly', async () => {
@@ -1960,4 +1970,214 @@ test('an image url reaches each wire in that wire own shape', async () => {
   assert.match(codexSrc, /type: 'input_image', image_url: part\.url/, 'the responses wire takes it in the same field');
   assert.match(compatSrc, /image_url: \{ url: part\.url \?\?/, 'chat completions likewise');
   assert.match(antigravitySrc, /fileUri: part\.url/, 'gemini has only fileData for a uri');
+});
+
+/**
+ * The plans and the windows each one is billed on, as the backend states them.
+ *
+ * Free and Go are one thirty-day window and nothing else; Plus is a five-hour
+ * session window plus a weekly one; Pro x5 and Pro x20 are weekly alone. The
+ * old reader had no name for 2592000 and fell through to "Weekly (7-Day)", so
+ * a Free account read a weekly bar that reset a month out.
+ */
+const PLAN_WINDOWS = [
+  {
+    plan: 'free',
+    usage: {
+      plan_type: 'free',
+      rate_limit: {
+        allowed: true,
+        limit_reached: false,
+        primary_window: {
+          used_percent: 23,
+          limit_window_seconds: 2592000,
+          reset_after_seconds: 2592000,
+          reset_at: 1791502580,
+        },
+        secondary_window: null,
+      },
+    },
+    expect: [{ name: 'Monthly (30-Day)', bucket: '30-Day Monthly', utilization: '23%', remaining: '77%' }],
+  },
+  {
+    plan: 'go',
+    usage: {
+      plan_type: 'go',
+      rate_limit: {
+        allowed: true,
+        limit_reached: false,
+        primary_window: { used_percent: 0, limit_window_seconds: 2592000, reset_at: 1791502580 },
+        secondary_window: null,
+      },
+    },
+    expect: [{ name: 'Monthly (30-Day)', bucket: '30-Day Monthly', utilization: '0%', remaining: '100%' }],
+  },
+  {
+    plan: 'plus',
+    usage: {
+      plan_type: 'plus',
+      rate_limit: {
+        allowed: true,
+        limit_reached: false,
+        primary_window: { used_percent: 40, limit_window_seconds: 18000, reset_at: 1788577082 },
+        secondary_window: { used_percent: 12, limit_window_seconds: 604800, reset_at: 1788887208 },
+      },
+    },
+    expect: [
+      { name: 'Session (5-Hour)', bucket: '5-Hour Session', utilization: '40%', remaining: '60%' },
+      { name: 'Weekly (7-Day)', bucket: '7-Day Weekly', utilization: '12%', remaining: '88%' },
+    ],
+  },
+  {
+    plan: 'pro',
+    usage: {
+      plan_type: 'pro',
+      rate_limit: {
+        allowed: true,
+        limit_reached: false,
+        primary_window: { used_percent: 5, limit_window_seconds: 604800, reset_at: 1788887208 },
+        secondary_window: null,
+      },
+    },
+    expect: [{ name: 'Weekly (7-Day)', bucket: '7-Day Weekly', utilization: '5%', remaining: '95%' }],
+  },
+];
+
+for (const { plan, usage, expect } of PLAN_WINDOWS) {
+  test(`codex on the ${plan} plan shows the windows that plan actually has`, async () => {
+    const { fetchQuota } = await import('../src/subs/codex/api.js');
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+
+    const testHome = mkdtempSync(join(tmpdir(), `aida-codex-${plan}-`));
+    try {
+      const quota = await fetchQuota('fake-token', {
+        home: testHome,
+        deps: {
+          fetchImpl: async (url) => (url.includes('wham/usage')
+            ? { ok: true, json: async () => usage }
+            : { ok: false, status: 404 }),
+        },
+      });
+
+      assert.deepEqual(
+        quota.windows.map((w) => w.name),
+        expect.map((e) => e.name),
+        `${plan} gets exactly its own windows, in order`,
+      );
+
+      for (const want of expect) {
+        const win = quota.windows.find((w) => w.name === want.name);
+        assert.equal(win.group, 'OpenAI Codex');
+        assert.equal(win.utilization, want.utilization);
+        assert.equal(win.remaining, want.remaining);
+        assert.ok(win.resetTime.startsWith('20'), 'the reset is an ISO timestamp');
+
+        const bucket = quota.buckets.find((b) => b.bucket === want.bucket);
+        assert.ok(bucket, `${want.bucket} bucket is present`);
+        assert.equal(bucket.utilization, want.utilization);
+        assert.equal(bucket.remaining, want.remaining);
+      }
+    } finally {
+      rmSync(testHome, { recursive: true, force: true });
+    }
+  });
+}
+
+test('a thirty-day window is never called weekly, whichever slot it arrives in', async () => {
+  const { fetchQuota } = await import('../src/subs/codex/api.js');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+
+  const testHome = mkdtempSync(join(tmpdir(), 'aida-codex-monthly-'));
+  try {
+    // The same month-long window, this time in the secondary slot — the old
+    // reader labelled that one weekly too, by position rather than by length.
+    const quota = await fetchQuota('fake-token', {
+      home: testHome,
+      deps: {
+        fetchImpl: async () => ({
+          ok: true,
+          json: async () => ({
+            plan_type: 'free',
+            rate_limit: {
+              allowed: true,
+              primary_window: { used_percent: 0, limit_window_seconds: 18000, reset_at: 1788577082 },
+              secondary_window: { used_percent: 8, limit_window_seconds: 2592000, reset_at: 1791502580 },
+            },
+          }),
+        }),
+      },
+    });
+
+    assert.deepEqual(quota.windows.map((w) => w.name), ['Session (5-Hour)', 'Monthly (30-Day)']);
+    assert.ok(
+      !quota.windows.some((w) => w.name.includes('7-Day')),
+      'nothing here is a seven-day window, so nothing here says so',
+    );
+  } finally {
+    rmSync(testHome, { recursive: true, force: true });
+  }
+});
+
+test('a window of an unheard-of length is described, not renamed to a familiar one', async () => {
+  const { fetchQuota } = await import('../src/subs/codex/api.js');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+
+  const testHome = mkdtempSync(join(tmpdir(), 'aida-codex-odd-'));
+  try {
+    const quota = await fetchQuota('fake-token', {
+      home: testHome,
+      deps: {
+        fetchImpl: async () => ({
+          ok: true,
+          json: async () => ({
+            plan_type: 'plus',
+            rate_limit: {
+              allowed: true,
+              primary_window: { used_percent: 0, limit_window_seconds: 1209600, reset_at: 1791502580 },
+            },
+          }),
+        }),
+      },
+    });
+
+    assert.deepEqual(quota.windows.map((w) => w.name), ['Rolling (14-Day)']);
+    assert.equal(quota.buckets[0].bucket, '14-Day Rolling');
+  } finally {
+    rmSync(testHome, { recursive: true, force: true });
+  }
+});
+
+test('with the endpoint down, a Free account is offered one monthly gauge, not two it lacks', async () => {
+  const { fetchQuota } = await import('../src/subs/codex/api.js');
+  const { saveSub } = await import('../src/subs/store.js');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+
+  const testHome = mkdtempSync(join(tmpdir(), 'aida-codex-free-fb-'));
+  try {
+    // A plan we learned once and no windows to fall back on: the placeholder
+    // has to come from the plan, or it invents a session and a weekly limit.
+    saveSub('codex', { refreshToken: 't', lastQuota: { planType: 'free', windows: [], buckets: [] } }, { home: testHome });
+
+    const quota = await fetchQuota('fake-token', {
+      home: testHome,
+      deps: { fetchImpl: async () => ({ ok: false, status: 500 }) },
+    });
+
+    assert.deepEqual(quota.windows.map((w) => w.name), ['Monthly (30-Day)']);
+    assert.deepEqual(
+      quota.buckets.map((b) => b.bucket),
+      ['30-Day Monthly', 'Credits Balance', 'Account Status'],
+    );
+    assert.equal(quota.buckets[2].utilization, 'Plan: FREE');
+  } finally {
+    rmSync(testHome, { recursive: true, force: true });
+  }
 });

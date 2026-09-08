@@ -8,6 +8,45 @@ function formatResetTime(ts) {
 import { CODEX_MODELS } from './constants.js';
 import { readSub, saveSub } from '../store.js';
 
+/**
+ * What a rolling window is called, keyed by the length the backend states.
+ *
+ * The account's plan is not consulted here on purpose. A plan does not have a
+ * weekly window because of its name; it has whichever window its payload
+ * declares, and `limit_window_seconds` is that declaration. Plus states 18000
+ * and 604800, Pro x5 and x20 state 604800 alone, and Free and Go state
+ * 2592000 — thirty days — which is the one this table had no entry for.
+ */
+const WINDOW_NAMES = new Map([
+  [18_000, { name: 'Session (5-Hour)', bucket: '5-Hour Session' }],
+  [604_800, { name: 'Weekly (7-Day)', bucket: '7-Day Weekly' }],
+  [2_592_000, { name: 'Monthly (30-Day)', bucket: '30-Day Monthly' }],
+]);
+
+/**
+ * A name for a window of any length, including one nobody here has seen.
+ *
+ * The old code reached an unrecognised window through `!fiveHour && primary`
+ * and labelled it "Weekly (7-Day)" regardless — which is how a Free account
+ * came to read "Weekly, resets in 30 days". Describing the seconds we were
+ * given is worse-looking and never wrong; inventing a name is the reverse.
+ */
+function nameWindow(seconds) {
+  const known = WINDOW_NAMES.get(Number(seconds));
+  if (known) return known;
+  const secs = Number(seconds);
+  if (!Number.isFinite(secs) || secs <= 0) return { name: 'Rolling window', bucket: 'Rolling window' };
+  if (secs % 86_400 === 0) {
+    const days = secs / 86_400;
+    return { name: `Rolling (${days}-Day)`, bucket: `${days}-Day Rolling` };
+  }
+  const hours = Math.max(1, Math.round(secs / 3_600));
+  return { name: `Session (${hours}-Hour)`, bucket: `${hours}-Hour Session` };
+}
+
+/** Plans billed on one 30-day window, with no session or weekly window at all. */
+const MONTHLY_PLANS = new Set(['free', 'go']);
+
 export async function fetchModels(token, opts = {}) {
   const fetchImpl = opts.deps?.fetchImpl ?? fetch;
   const stored = readSub('codex', opts.home ? { home: opts.home } : {});
@@ -108,24 +147,31 @@ export async function fetchQuota(token, opts = {}) {
           });
         }
 
-        // Check 7-day window (either secondary, primary, or fallback)
-        let weekly = null;
-        if (secondary?.limit_window_seconds === 604800) {
-          weekly = secondary;
-        } else if (primary?.limit_window_seconds === 604800) {
-          weekly = primary;
-        } else if (!fiveHour && primary) {
-          weekly = primary;
+        /**
+         * The long window this account has, named by the length it states.
+         *
+         * Which one that is depends on the plan — weekly on Plus, Pro x5 and
+         * Pro x20, monthly on Free and Go — but nothing here needs to know
+         * that, because the window says so itself. Position in the payload
+         * still decides *which* window is the long one; only the label now
+         * comes from the seconds rather than from the position.
+         */
+        let longWindow = null;
+        if (secondary?.limit_window_seconds) {
+          longWindow = secondary;
+        } else if (primary && primary !== fiveHour) {
+          longWindow = primary;
         }
 
-        if (weekly) {
-          const used = Number(weekly.used_percent) || 0;
+        if (longWindow) {
+          const label = nameWindow(longWindow.limit_window_seconds);
+          const used = Number(longWindow.used_percent) || 0;
           const remainingPct = Math.max(0, 100 - used);
           const status = rl.limit_reached ? 'limit_reached' : (rl.allowed === false ? 'locked' : 'allowed');
-          const resetIso = weekly.reset_at ? new Date(weekly.reset_at * 1000).toISOString() : null;
+          const resetIso = longWindow.reset_at ? new Date(longWindow.reset_at * 1000).toISOString() : null;
           windows.push({
             group: 'OpenAI Codex',
-            name: 'Weekly (7-Day)',
+            name: label.name,
             utilization: `${used}%`,
             remaining: `${remainingPct}%`,
             status,
@@ -133,11 +179,11 @@ export async function fetchQuota(token, opts = {}) {
             resetTime: resetIso,
           });
           buckets.push({
-            bucket: '7-Day Weekly',
+            bucket: label.bucket,
             utilization: `${used}%`,
             remaining: `${remainingPct}%`,
             status,
-            resetsAt: formatResetTime(weekly.reset_at),
+            resetsAt: formatResetTime(longWindow.reset_at),
           });
         }
 
@@ -211,22 +257,25 @@ export async function fetchQuota(token, opts = {}) {
     };
   }
 
-  if (!windows.some((w) => w.name?.includes('5-Hour'))) {
-    windows.push({
-      group: 'OpenAI Codex',
-      name: 'Session (5-Hour)',
-      utilization: '0%',
-      remaining: '100%',
-      status: 'allowed',
-      remainingFraction: 1,
-      resetTime: null,
-    });
-  }
+  /**
+   * Nothing on the wire and nothing cached: draw the windows this plan has.
+   *
+   * The plan comes from the last quota we did manage to read, so it is only
+   * known for an account that has answered once. Unknown keeps the old pair,
+   * which is what an account of unknown plan most likely has; Free and Go get
+   * the single monthly gauge, because drawing them an empty session and an
+   * empty weekly bar invents two limits that do not exist on their account.
+   */
+  const plan = String(stored?.lastQuota?.planType ?? '').toLowerCase();
+  const shape = MONTHLY_PLANS.has(plan)
+    ? [nameWindow(2_592_000)]
+    : [nameWindow(18_000), nameWindow(604_800)];
 
-  if (!windows.some((w) => w.name?.includes('7-Day'))) {
+  for (const label of shape) {
+    if (windows.some((w) => w.name === label.name)) continue;
     windows.push({
       group: 'OpenAI Codex',
-      name: 'Weekly (7-Day)',
+      name: label.name,
       utilization: '0%',
       remaining: '100%',
       status: 'allowed',
@@ -236,21 +285,16 @@ export async function fetchQuota(token, opts = {}) {
   }
 
   if (buckets.length === 0) {
+    for (const label of shape) {
+      buckets.push({
+        bucket: label.bucket,
+        utilization: '0%',
+        remaining: '100%',
+        status: 'allowed',
+        resetsAt: '—',
+      });
+    }
     buckets.push(
-      {
-        bucket: '5-Hour Session',
-        utilization: '0%',
-        remaining: '100%',
-        status: 'allowed',
-        resetsAt: '—',
-      },
-      {
-        bucket: '7-Day Weekly',
-        utilization: '0%',
-        remaining: '100%',
-        status: 'allowed',
-        resetsAt: '—',
-      },
       {
         bucket: 'Credits Balance',
         utilization: 'None',
@@ -260,7 +304,7 @@ export async function fetchQuota(token, opts = {}) {
       },
       {
         bucket: 'Account Status',
-        utilization: 'Plan: Pro',
+        utilization: `Plan: ${plan ? plan.toUpperCase() : 'Pro'}`,
         remaining: 'Active',
         status: 'Normal',
         resetsAt: '—',

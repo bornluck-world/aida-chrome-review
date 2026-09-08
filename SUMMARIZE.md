@@ -8574,3 +8574,63 @@ building, and a non-subscription name still having to declare itself.
 **Verified live** against the real accounts: Codex compaction returns notes
 where it returned nothing, and all four providers were measured — openrouter
 (2.2s) and antigravity (2.9s) were working throughout.
+
+---
+
+### A quota window is named by the length it states, and Free is a month
+
+The Codex Subs tab drew a bar labelled **Weekly (7-Day)** that reset thirty days
+out. The label was invented; the reset was real. Measured on the signed-in
+account's own stored payload:
+
+```json
+"primary_window": { "used_percent": 0, "limit_window_seconds": 2592000, "reset_at": 1791502580 }
+```
+
+2,592,000 seconds is thirty days. The reader recognised exactly two lengths —
+18,000 and 604,800 — and reached anything else through a positional fallback,
+`else if (!fiveHour && primary)`, which pushed it under the hard-coded name
+`Weekly (7-Day)`. So a window was named by **where it sat in the payload**
+rather than by what it said about itself, and the one plan whose window is
+neither five hours nor a week read as the plan above it.
+
+The plans, as the backend states them:
+
+| Plan | Windows it reports |
+| --- | --- |
+| Free, Go | one 30-day window (`2592000`) |
+| Plus | 5-hour (`18000`) **and** weekly (`604800`) |
+| Pro x5, Pro x20 | weekly (`604800`) alone |
+
+**The fix reads the seconds.** `nameWindow()` maps a stated length to a name,
+with `2592000 → Monthly (30-Day)` added to the two that were already there.
+Position still decides *which* window is the long one — secondary if there is
+one, else primary when primary is not the five-hour window — but the label comes
+from the number. Nothing in the table is plan-specific, which is why Plus and
+Pro come out byte-identical to before: their lengths were already named. Only
+Free and Go change, which is the whole of the amendment asked for.
+
+A length nobody has seen is now **described rather than renamed**: 1,209,600
+reads `Rolling (14-Day)`, not `Weekly (7-Day)`. Describing the number we were
+handed is uglier and cannot be wrong; the alternative is what produced this bug.
+
+**The placeholder had the same lie in it.** With the usage endpoint down and no
+cached windows, the fallback drew an empty 5-hour bar and an empty weekly bar
+for everyone — two limits a Free account does not have. It now takes the plan
+from the last quota that *did* answer, and draws the single monthly gauge for
+Free and Go. An account of unknown plan keeps the old pair, because unknown is
+not a reason to guess *differently*.
+
+**And one found on the way.** `codex fetchQuota parses real rate limit windows
+correctly` passed no `home`, so it read the real `~/.aida/subs/codex.json`, and
+`fetchQuota` writes back what it reads — the fixture's `test@example.com` and a
+fake `lastQuota` landed on a signed-in account's own file on every `npm test`.
+It has a temp home now. The refresh token survived because `saveSub` writes the
+object it was handed, but that is luck, not design.
+
+Seven tests, and the five that matter fail without the fix while **plus and pro
+pass either way** — which is the proof that this changed nothing for them: the
+four plans each driven through the real `fetchQuota` against its own recorded
+payload, a thirty-day window in the *secondary* slot still not called weekly, an
+unheard-of length described, and the endpoint-down placeholder for a known Free
+account.
