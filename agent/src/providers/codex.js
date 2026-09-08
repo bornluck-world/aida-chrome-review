@@ -2,8 +2,12 @@ import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from '
 import { accessToken } from '../subs/codex/auth.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { estimateTokens } from './tokenizer.js';
+import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard.js';
+import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS } from './rate-limit.js';
+import { compactResponsesTools, compactOpenAiTools } from '../chat/compact-tools.js';
 
 const SUB_ID = 'codex';
+const ROUNDS_WORTH_SAYING = 8;
 
 const CODEX_ALIASES = {
   sol: 'gpt-5.6-sol',
@@ -127,8 +131,9 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       };
       if (accountId) headers['ChatGPT-Account-Id'] = accountId;
 
-      const maxRounds = useTools ? 10 : 1;
-      for (let round = 0; round < maxRounds; round++) {
+      const guard = createLoopGuard(REPEAT_LIMIT);
+
+      while (true) {
         const reqBody = {
           model,
           input: inputItems,
@@ -141,23 +146,58 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         }
 
         let res;
-        try {
-          res = await fetch('https://chatgpt.com/backend-api/codex/responses', {
-            method: 'POST',
-            headers,
-            body: JSON.stringify(reqBody),
-            signal,
-          });
-        } catch (err) {
-          if (signal?.aborted) { yield doneEvent('aborted'); return; }
-          yield errorEvent(new ProviderError('connection_failed', err.message));
-          return;
-        }
+        for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+          try {
+            res = await fetch('https://chatgpt.com/backend-api/codex/responses', {
+              method: 'POST',
+              headers,
+              body: JSON.stringify(reqBody),
+              signal,
+            });
+          } catch (err) {
+            if (signal?.aborted) { yield doneEvent('aborted'); return; }
+            if (attempt >= MAX_ATTEMPTS - 1) {
+              yield errorEvent(new ProviderError('connection_failed', err.message));
+              return;
+            }
+            await sleep(400, signal).catch(() => {});
+            continue;
+          }
 
-        if (!res.ok) {
-          const text = await res.text().catch(() => '');
-          yield errorEvent(new ProviderError('backend_error', `Codex: HTTP ${res.status} ${text.slice(0, 200)}`));
-          return;
+          if (res.ok) break;
+
+          if (res.status === 401 && attempt === 0) {
+            try {
+              const freshToken = await accessToken({ home, forceRefresh: true });
+              if (freshToken && freshToken !== token) {
+                token = freshToken;
+                headers.authorization = `Bearer ${freshToken}`;
+                continue;
+              }
+            } catch {}
+          }
+
+          const limited = res.status === 429;
+          const wait = limited ? waitFor(res, attempt) : retryWaitFor(res, attempt);
+          if (!wait || attempt >= MAX_ATTEMPTS - 1) {
+            const text = await res.text().catch(() => '');
+            const how = limited ? tooLong(res) : null;
+            const msg = how
+              ? `Codex is rate limited for ${how}. Try again later.`
+              : `Codex: HTTP ${res.status} ${text.slice(0, 200)}`;
+            yield errorEvent(new ProviderError(limited ? 'rate_limited' : 'backend_error', msg));
+            return;
+          }
+
+          yield limited
+            ? { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated }
+            : { type: 'retrying', status: res.status, attempt: attempt + 1, waitMs: wait.ms };
+          try {
+            await sleep(wait.ms, signal);
+          } catch {
+            yield doneEvent('aborted');
+            return;
+          }
         }
 
         const reader = res.body.getReader();
@@ -223,6 +263,18 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           return;
         }
 
+        const seen = guard.saw(currentCalls.map((c) => ({ name: c.name, arguments: c.arguments })));
+        if (seen.round >= ROUNDS_WORTH_SAYING) {
+          yield { type: 'tool_round', round: seen.round };
+        }
+        if (seen.stuck) {
+          yield errorEvent(new ProviderError(
+            'tool_loop_stuck',
+            stuckMessage(currentCalls.map((c) => ({ name: c.name })), REPEAT_LIMIT),
+          ));
+          return;
+        }
+
         // Execute tool calls and feed back into Responses API input
         for (const call of currentCalls) {
           if (signal?.aborted) { yield doneEvent('aborted'); return; }
@@ -246,8 +298,10 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
             output: String(result?.content ?? ''),
           });
         }
+
+        // Condense older tool results in-flight so long agentic loops stay within budget
+        compactResponsesTools(inputItems);
       }
-      yield doneEvent('end_turn');
     } else {
       // Pay-as-you-go developer API key fallback (Chat Completions API)
       const conversation = messages.map((m) => ({
@@ -258,8 +312,9 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         conversation.unshift({ role: 'system', content: system });
       }
 
-      const maxRounds = useTools ? 10 : 1;
-      for (let round = 0; round < maxRounds; round++) {
+      const guard = createLoopGuard(REPEAT_LIMIT);
+
+      while (true) {
         const reqBody = {
           model,
           messages: conversation,
@@ -271,26 +326,46 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         }
 
         let res;
-        try {
-          res = await fetch('https://api.openai.com/v1/chat/completions', {
-            method: 'POST',
-            headers: {
-              authorization: `Bearer ${token}`,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify(reqBody),
-            signal,
-          });
-        } catch (err) {
-          if (signal?.aborted) { yield doneEvent('aborted'); return; }
-          yield errorEvent(new ProviderError('connection_failed', err.message));
-          return;
-        }
+        for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+          try {
+            res = await fetch('https://api.openai.com/v1/chat/completions', {
+              method: 'POST',
+              headers: {
+                authorization: `Bearer ${token}`,
+                'content-type': 'application/json',
+              },
+              body: JSON.stringify(reqBody),
+              signal,
+            });
+          } catch (err) {
+            if (signal?.aborted) { yield doneEvent('aborted'); return; }
+            if (attempt >= MAX_ATTEMPTS - 1) {
+              yield errorEvent(new ProviderError('connection_failed', err.message));
+              return;
+            }
+            await sleep(400, signal).catch(() => {});
+            continue;
+          }
 
-        if (!res.ok) {
-          const text = await res.text().catch(() => '');
-          yield errorEvent(new ProviderError('backend_error', `OpenAI: HTTP ${res.status} ${text.slice(0, 200)}`));
-          return;
+          if (res.ok) break;
+
+          const limited = res.status === 429;
+          const wait = limited ? waitFor(res, attempt) : retryWaitFor(res, attempt);
+          if (!wait || attempt >= MAX_ATTEMPTS - 1) {
+            const text = await res.text().catch(() => '');
+            yield errorEvent(new ProviderError(limited ? 'rate_limited' : 'backend_error', `OpenAI: HTTP ${res.status} ${text.slice(0, 200)}`));
+            return;
+          }
+
+          yield limited
+            ? { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated }
+            : { type: 'retrying', status: res.status, attempt: attempt + 1, waitMs: wait.ms };
+          try {
+            await sleep(wait.ms, signal);
+          } catch {
+            yield doneEvent('aborted');
+            return;
+          }
         }
 
         const reader = res.body.getReader();
@@ -351,6 +426,18 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           return;
         }
 
+        const seen = guard.saw(validCalls.map((c) => ({ name: c.function?.name, arguments: c.function?.arguments })));
+        if (seen.round >= ROUNDS_WORTH_SAYING) {
+          yield { type: 'tool_round', round: seen.round };
+        }
+        if (seen.stuck) {
+          yield errorEvent(new ProviderError(
+            'tool_loop_stuck',
+            stuckMessage(validCalls.map((c) => ({ name: c.function?.name })), REPEAT_LIMIT),
+          ));
+          return;
+        }
+
         conversation.push({
           role: 'assistant',
           content: assistantText || null,
@@ -372,8 +459,10 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
             content: String(result?.content ?? ''),
           });
         }
+
+        // Condense older tool results
+        compactOpenAiTools(conversation);
       }
-      yield doneEvent('end_turn');
     }
   }
 

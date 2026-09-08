@@ -2,6 +2,7 @@ import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from '
 import { accessToken } from '../subs/claude/auth.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { estimateTokens } from './tokenizer.js';
+import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS } from './rate-limit.js';
 
 const SUB_ID = 'claude';
 
@@ -138,7 +139,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     let fallbackUsed = false;
     let attemptedModel = model;
 
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       try {
         const endpointUrl = isApiKey ? 'https://api.anthropic.com/v1/messages' : 'https://api.anthropic.com/v1/messages?beta=true';
         res = await fetch(endpointUrl, {
@@ -165,25 +166,51 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
         } catch {}
       }
 
-      // If 429 with retry header, retry with backoff once
-      if (res.status === 429 && res.headers.get('x-should-retry') === 'true' && attempt < 1) {
-        const retryAfter = Number(res.headers.get('retry-after')) || 1.5;
-        await new Promise((resolve) => setTimeout(resolve, retryAfter * 1000));
-        continue;
+      if (res.ok) break;
+
+      // Rate limit or server overload (429 / 529): wait according to server guidance or ladder
+      if (res.status === 429 || res.status === 529) {
+        const wait = waitFor(res, attempt);
+        if (wait && attempt < MAX_ATTEMPTS - 1) {
+          yield { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated };
+          try {
+            await sleep(wait.ms, signal);
+            continue;
+          } catch {
+            yield doneEvent('aborted');
+            return;
+          }
+        }
+
+        // If rate limit persists on primary model, fallback to Haiku
+        if (attemptedModel !== 'claude-haiku-4-5-20251001' && !fallbackUsed) {
+          fallbackUsed = true;
+          attemptedModel = 'claude-haiku-4-5-20251001';
+          reqBody.model = attemptedModel;
+          const haikuMax = subLimits(SUB_ID, attemptedModel, storeOpts)?.maxOutputTokens ?? 64000;
+          if (reqBody.max_tokens > haikuMax) {
+            reqBody.max_tokens = haikuMax;
+          }
+          attempt = -1; // reset attempts for fallback model
+          continue;
+        }
       }
 
-      // If primary model is rate-limited (429) or overloaded (529), fallback to Haiku
-      if ((res.status === 429 || res.status === 529) && attemptedModel !== 'claude-haiku-4-5-20251001' && !fallbackUsed) {
-        fallbackUsed = true;
-        attemptedModel = 'claude-haiku-4-5-20251001';
-        reqBody.model = attemptedModel;
-        const haikuMax = subLimits(SUB_ID, attemptedModel, storeOpts)?.maxOutputTokens ?? 64000;
-        if (reqBody.max_tokens > haikuMax) {
-          reqBody.max_tokens = haikuMax;
+      // 5xx transient server errors
+      if (res.status >= 500 && attempt < MAX_ATTEMPTS - 1) {
+        const retryWait = retryWaitFor(res, attempt);
+        if (retryWait) {
+          yield { type: 'retrying', status: res.status, attempt: attempt + 1, waitMs: retryWait.ms };
+          try {
+            await sleep(retryWait.ms, signal);
+            continue;
+          } catch {
+            yield doneEvent('aborted');
+            return;
+          }
         }
-        attempt = -1; // reset attempts for fallback model
-        continue;
       }
+
       break;
     }
 

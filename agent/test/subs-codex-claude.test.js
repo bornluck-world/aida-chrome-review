@@ -537,3 +537,181 @@ test('codex stream yields thinking events from response.reasoning_summary_text.d
     globalThis.fetch = originalFetch;
   }
 });
+
+test('compactResponsesTools condenses older function_call_output items and keeps the last 5 verbatim', async () => {
+  const { compactResponsesTools } = await import('../src/chat/compact-tools.js');
+
+  const items = [];
+  for (let i = 1; i <= 8; i++) {
+    items.push({ type: 'function_call', id: `fc_${i}`, call_id: `call_${i}`, name: 'run_shell', arguments: '{"command":"ls"}' });
+    items.push({ type: 'function_call_output', call_id: `call_${i}`, output: `Output of round ${i}: ` + 'x'.repeat(2000) });
+  }
+
+  const res = compactResponsesTools(items, { keep: 5, budget: 800 });
+  assert.equal(res.compacted, 3, 'compacts exactly 3 older outputs');
+
+  // Verify first 3 outputs are condensed
+  for (let i = 1; i <= 3; i++) {
+    const item = items.find((it) => it.type === 'function_call_output' && it.call_id === `call_${i}`);
+    assert.ok(item.output.length <= 800, `item ${i} is within 800 chars`);
+    assert.ok(item.output.includes('not kept'), `item ${i} contains condensation notice`);
+  }
+
+  // Verify last 5 outputs remain verbatim
+  for (let i = 4; i <= 8; i++) {
+    const item = items.find((it) => it.type === 'function_call_output' && it.call_id === `call_${i}`);
+    assert.ok(item.output.length > 2000, `item ${i} remains full length`);
+  }
+});
+
+test('codex stream continues beyond 10 rounds without premature exit', async () => {
+  const { createCodexProvider } = await import('../src/providers/codex.js');
+
+  const originalFetch = globalThis.fetch;
+  try {
+    let callCount = 0;
+    globalThis.fetch = async (url, opts) => {
+      callCount += 1;
+      if (callCount <= 12) {
+        // Return a tool call with distinct argument each round
+        const sse = [
+          `data: {"type":"response.output_item.added","item":{"type":"function_call","id":"fc_${callCount}","call_id":"call_${callCount}","name":"run_shell","arguments":"{\\\"cmd\\\":\\\"step_${callCount}\\\"}"}}`,
+          'data: {"type":"response.output_item.done","item":{"type":"function_call"}}',
+          'data: [DONE]',
+          '',
+        ].join('\n\n');
+        return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      }
+      // Round 13: finish with final text
+      const sse = [
+        'data: {"type":"response.output_text.delta","delta":"Completed all 12 steps."}',
+        'data: [DONE]',
+        '',
+      ].join('\n\n');
+      return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+
+    const codex = createCodexProvider();
+    const executedRounds = [];
+    const events = [];
+
+    for await (const ev of codex.stream({
+      messages: [{ role: 'user', content: 'run 12 commands' }],
+      tools: [{ name: 'run_shell', description: 'Run shell', input_schema: {} }],
+      executeTool: async ({ name, input }) => {
+        executedRounds.push(input.cmd);
+        return { content: `done: ${input.cmd}` };
+      },
+    })) {
+      events.push(ev);
+    }
+
+    assert.equal(executedRounds.length, 12, 'successfully executed 12 tool rounds without 10-round cutoff');
+    assert.equal(executedRounds[0], 'step_1');
+    assert.equal(executedRounds[11], 'step_12');
+
+    const doneEv = events.find((e) => e.type === 'done');
+    assert.ok(doneEv, 'ends with done event');
+
+    const toolRoundEvs = events.filter((e) => e.type === 'tool_round');
+    assert.ok(toolRoundEvs.length >= 4, 'emitted tool_round events for rounds >= 8');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('codex stream halts with tool_loop_stuck on 3 identical tool calls', async () => {
+  const { createCodexProvider } = await import('../src/providers/codex.js');
+
+  const originalFetch = globalThis.fetch;
+  try {
+    let callCount = 0;
+    globalThis.fetch = async () => {
+      callCount += 1;
+      const sse = [
+        'data: {"type":"response.output_item.added","item":{"type":"function_call","id":"fc_same","call_id":"call_same","name":"run_shell","arguments":"{\\"cmd\\":\\"check_status\\"}"}}',
+        'data: {"type":"response.output_item.done","item":{"type":"function_call"}}',
+        'data: [DONE]',
+        '',
+      ].join('\n\n');
+      return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+
+    const codex = createCodexProvider();
+    const executed = [];
+    const events = [];
+
+    for await (const ev of codex.stream({
+      messages: [{ role: 'user', content: 'check status' }],
+      tools: [{ name: 'run_shell', description: 'Run shell', input_schema: {} }],
+      executeTool: async ({ name, input }) => {
+        executed.push(input.cmd);
+        return { content: 'still running' };
+      },
+    })) {
+      events.push(ev);
+    }
+
+    // Should stop after 3 identical repetitions
+    const errEv = events.find((e) => e.type === 'error');
+    assert.ok(errEv, 'emits error event when stuck');
+    assert.equal(errEv.code, 'tool_loop_stuck', 'error code is tool_loop_stuck');
+    assert.ok(errEv.message.includes('run_shell was called 3 times running with the same arguments'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('claude stream handles 429 with backoff retry and emits rate_limited', async () => {
+  const { createClaudeSubProvider } = await import('../src/providers/claude.js');
+
+  const originalFetch = globalThis.fetch;
+  try {
+    let callCount = 0;
+    globalThis.fetch = async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        // Return 429 with Retry-After: 0.1s
+        return new Response('Rate limited', {
+          status: 429,
+          headers: { 'retry-after': '0.05' },
+        });
+      }
+      // Attempt 2 succeeds
+      const sse = [
+        'data: {"type":"message_start","message":{"id":"msg_1"}}',
+        'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
+        'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Success after retry."}}',
+        'data: {"type":"content_block_stop","index":0}',
+        'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+        'data: {"type":"message_stop"}',
+        '',
+      ].join('\n\n');
+      return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+
+    const claude = createClaudeSubProvider();
+    const events = [];
+
+    for await (const ev of claude.stream({
+      messages: [{ role: 'user', content: 'hello' }],
+    })) {
+      events.push(ev);
+    }
+
+    assert.equal(callCount, 2, 'called fetch twice (initial + retry)');
+
+    const rateLimitedEv = events.find((e) => e.type === 'rate_limited');
+    assert.ok(rateLimitedEv, 'emitted rate_limited event');
+    assert.equal(rateLimitedEv.attempt, 1, 'attempt is 1');
+
+    const textEv = events.find((e) => e.type === 'text');
+    assert.ok(textEv, 'emitted text event after successful retry');
+    assert.ok(textEv.text.includes('Success after retry'), 'contains expected text');
+
+    const doneEv = events.find((e) => e.type === 'done');
+    assert.ok(doneEv, 'ended with done event');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

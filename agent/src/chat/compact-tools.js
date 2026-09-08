@@ -180,3 +180,21 @@ export function compactOpenAiTools(conversation, { keep = KEEP_VERBATIM, budget 
   }
   return condenseOlder(slots, { keep, budget });
 }
+
+/**
+ * The OpenAI Responses API dialect: `{ type: 'function_call_output', call_id, output }` items.
+ *
+ * Used by the Codex subscription adapter (/backend-api/codex/responses), which
+ * runs its own tool loop over flat `input` item lists.
+ */
+export function compactResponsesTools(items, { keep = KEEP_VERBATIM, budget = COMPACTED_RESULT_CHARS } = {}) {
+  const slots = [];
+  for (const item of items ?? []) {
+    if (item?.type !== 'function_call_output' || typeof item.output !== 'string') continue;
+    slots.push({
+      read: () => item.output,
+      write: (text) => { item.output = text; },
+    });
+  }
+  return condenseOlder(slots, { keep, budget });
+}
