@@ -860,3 +860,82 @@ test('a skill floor is measured against the window AIDA opens, not the model car
   const large = await postJson(agent, '/chat/preview', { provider: 'stub' });
   assert.deepEqual(large.body.skills, ['big']);
 });
+
+// ---------------------------------------------------------------------------
+// What a failed compaction says, and the two live failures that said nothing.
+
+test('a provider error during compaction is reported as the provider said it', async (t) => {
+  // Measured live: codex answered HTTP 400 `Unsupported parameter:
+  // max_output_tokens`, and the panel said "gpt-6-astra returned nothing" —
+  // true of the text, and useless about the cause. The loop was accumulating
+  // text and thinking and ignoring error events entirely.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, {
+    name: 'stub', type: 'stub', model: 'gpt-6-astra',
+    async *stream() {
+      yield { type: 'error', code: 'backend_error', message: 'Codex: HTTP 400 Unsupported parameter: max_output_tokens' };
+    },
+    async test() { return { ok: true }; },
+  });
+
+  const res = await agent.fetch('/chat/compact', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ provider: 'stub', messages: [{ role: 'user', content: 'hello' }] }),
+  });
+  const body = await res.json();
+
+  assert.equal(res.status, 502);
+  assert.equal(body.error, 'backend_error', 'the provider own code, not a generic one');
+  assert.match(body.detail, /max_output_tokens/, 'and the parameter it named');
+  assert.doesNotMatch(body.detail, /returned nothing/);
+});
+
+test('a refusal is reported as a refusal, and points at the transcript', async (t) => {
+  // Also measured live: claude-opus-5 ends `refusal` with zero output tokens on
+  // some transcripts and answers the identical request on others, so the thing
+  // to change is the range being compacted rather than the instruction.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, {
+    name: 'stub', type: 'stub', model: 'claude-opus-5',
+    async *stream() {
+      yield { type: 'done', stopReason: 'refusal', usage: { input_tokens: 122, output_tokens: 0 } };
+    },
+    async test() { return { ok: true }; },
+  });
+
+  const res = await agent.fetch('/chat/compact', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ provider: 'stub', messages: [{ role: 'user', content: 'hello' }] }),
+  });
+  const body = await res.json();
+
+  assert.equal(body.error, 'compact_refused', 'not the same error as an empty reply');
+  assert.match(body.detail, /refused/);
+  assert.match(body.detail, /transcript/, 'and says which end of it to change');
+});
+
+test('an ordinary empty reply still says so, and names the stop reason it had', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, {
+    name: 'stub', type: 'stub', model: 'quiet-1',
+    async *stream() { yield { type: 'done', stopReason: 'end_turn' }; },
+    async test() { return { ok: true }; },
+  });
+
+  const res = await agent.fetch('/chat/compact', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ provider: 'stub', messages: [{ role: 'user', content: 'hello' }] }),
+  });
+  const body = await res.json();
+  assert.equal(body.error, 'empty_summary');
+  assert.match(body.detail, /quiet-1 returned nothing\./, 'a plain end_turn needs no parenthetical');
+});

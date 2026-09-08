@@ -223,7 +223,15 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           stream: true,
           store: false,
           ...(system && !inputItems.some((m) => m.role === 'system' || m.role === 'developer') ? { instructions: system } : {}),
-          ...(maxTokens ? { max_output_tokens: maxTokens } : {}),
+          // Not `max_output_tokens`. This branch is the ChatGPT subscription
+          // backend, which rejects that parameter outright — measured, HTTP 400
+          // `Unsupported parameter: max_output_tokens` — so forwarding a cap
+          // here failed every turn that carried one. Compaction always carries
+          // one, which is why compaction was the thing that broke while plain
+          // chat, which sends no cap, went on working.
+          //
+          // The platform Responses endpoint does accept it; this adapter only
+          // reaches that one with an API key, and that path is the branch below.
           ...(temperature !== undefined ? { temperature } : {}),
           ...(sendTools ? { tools: asResponsesTools(tools) } : {}),
           ...(sendTools && toolChoice ? { tool_choice: toResponsesToolChoice(toolChoice) } : {}),

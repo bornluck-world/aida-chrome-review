@@ -322,6 +322,8 @@ function composeTurn(ctx, provider, requestSystem, session) {
 async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 4_096, signal }) {
   let summary = '';
   let thought = 0;
+  let failure = null;
+  let stopReason = null;
   // Whatever the caller gave us, or nothing at all. A compaction runs until it
   // finishes or until someone stops it; there is no clock here any more.
   const deadline = signal ?? new AbortController().signal;
@@ -360,6 +362,12 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
     })) {
       if (event.type === 'text') summary += event.text;
       if (event.type === 'thinking') thought += event.text?.length ?? 0;
+      // Both of these were being dropped, which is why every failure here read
+      // as "returned nothing" — a sentence that is true of the text and says
+      // nothing about the cause. A 400, a refusal and a genuinely empty reply
+      // are three different problems with three different fixes.
+      if (event.type === 'error') failure = event;
+      if (event.type === 'done') stopReason = event.stopReason ?? stopReason;
     }
   } catch (err) {
     // An abort here is the deadline, not the user: neither route has a client
@@ -383,19 +391,37 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
     return stopped();
   }
 
+  // A provider that said what was wrong is quoted rather than summarised as
+  // silence. `gpt-6-astra returned nothing` was the report for an HTTP 400
+  // naming the parameter that caused it.
+  if (failure) {
+    log.warn('summarise_provider_error', { provider: provider.name, model: provider.model, code: failure.code });
+    return {
+      status: 502,
+      error: failure.code ?? 'compact_failed',
+      detail: `${provider.model}: ${failure.message ?? 'the provider reported an error'}`,
+    };
+  }
+
   summary = summary.trim();
   if (!summary) {
     // Say which kind of nothing. A model that thought and never answered has
-    // run out of budget mid-reasoning; one that produced nothing at all has a
-    // different problem, and the two need different fixes.
-    log.warn('summarise_empty', { provider: provider.name, model: provider.model, thoughtChars: thought });
-    return {
-      status: 502,
-      error: 'empty_summary',
-      detail: thought
+    // run out of budget mid-reasoning; one that refused has decided not to; one
+    // that produced nothing at all has a third problem. Three fixes, so three
+    // messages — and the stop reason is what tells them apart.
+    log.warn('summarise_empty', { provider: provider.name, model: provider.model, thoughtChars: thought, stopReason });
+    const detail = stopReason === 'refusal'
+      // Measured on claude-opus-5 over the claude-code path: the same request
+      // is answered or refused depending on the *transcript*, not the
+      // instruction — one mentioning a token file and a local port was refused
+      // where a shorter one was summarised. So this is about the conversation
+      // being compacted, and pointing at the prompt would send someone the
+      // wrong way.
+      ? `${provider.model} refused to summarise this conversation. That is a decision about the transcript rather than about the request — compact a different range, or use another model for this one.`
+      : thought
         ? `${provider.model} spent the whole reply thinking (${thought.toLocaleString()} characters of reasoning) and wrote nothing. Lower its reasoning effort in Tools, or try a shorter one.`
-        : `${provider.model} returned nothing.`,
-    };
+        : `${provider.model} returned nothing${stopReason && stopReason !== 'end_turn' ? ` (${stopReason})` : ''}.`;
+    return { status: 502, error: stopReason === 'refusal' ? 'compact_refused' : 'empty_summary', detail };
   }
   return { summary };
 }

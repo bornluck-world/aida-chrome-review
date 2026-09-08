@@ -97,3 +97,39 @@ test('openai-compat parses SSE frames split across chunk boundaries', async () =
   assert.equal(out.at(-1).type, 'done');
   assert.equal(out.at(-1).stopReason, 'stop');
 });
+
+test('a subscription entry with no type still builds, because its name is its type', async () => {
+  // Measured on the committed config: `antigravity`, `codex` and `claude` carry
+  // only `{ "model": ... }` — which is what the panel's model picker and every
+  // hand edit have written — and keyed on `type` alone all three read
+  // `unknown_type`. The agent reads config once at startup, so nothing said
+  // anything until a restart, at which point every subscription would have
+  // disappeared at once with the panel simply not offering them.
+  const { createRegistry } = await import('../src/providers/index.js');
+
+  const registry = createRegistry({
+    providers: {
+      antigravity: { model: 'gemini-3.8-flash-high' },
+      codex: { model: 'gpt-6-astra' },
+      claude: { model: 'claude-opus-5' },
+    },
+  });
+  const byName = Object.fromEntries(registry.list().map((p) => [p.name, p]));
+
+  assert.equal(byName.antigravity.ok, true);
+  assert.equal(byName.antigravity.type, 'antigravity');
+  assert.equal(byName.codex.type, 'codex');
+  assert.equal(byName.claude.type, 'claude');
+});
+
+test('a name that is not a built subscription still has to declare its type', async () => {
+  // The inference is for the three ids the registry defines, not for any name
+  // that happens to match a factory. A provider called `openrouter` is a label
+  // its owner chose and says nothing about which wire it speaks.
+  const { createRegistry } = await import('../src/providers/index.js');
+
+  const registry = createRegistry({ providers: { openrouter: { model: 'openai/gpt-5.6-luna' } } });
+  const [entry] = registry.list();
+  assert.equal(entry.ok, false);
+  assert.equal(entry.error, 'unknown_type');
+});

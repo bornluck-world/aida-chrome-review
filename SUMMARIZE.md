@@ -8509,3 +8509,68 @@ its own index, a capped reply reported incomplete with its reason, an image url
 surviving in both the string and object forms of `image_url` without being
 fetched, and each adapter's own url shape. **Still stubs only** — no live client
 has consumed any of it.
+
+---
+
+### "Returned nothing" was never what happened
+
+A compaction on the Codex subscription reported `gpt-6-astra returned nothing.`
+Three separate faults were hiding behind that sentence, and the sentence itself
+was the first of them.
+
+**`askForSummary` accumulated `text` and `thinking` and ignored everything
+else** — `error` events and the `done` event's `stopReason` both went past the
+loop unread. So an HTTP 400, a refusal, and a model that genuinely wrote nothing
+all arrived at the same line of code and produced the same words. Each has a
+different fix and none of them was findable from the message. All three are now
+reported as themselves.
+
+**Codex: `Unsupported parameter: max_output_tokens`, HTTP 400.** The ChatGPT
+subscription backend rejects the cap outright. It arrived with the work that
+started forwarding turn parameters, and the shape of the resulting bug is worth
+keeping: *every* compaction sends `maxTokens`, and `/chat` sends none, so
+compaction broke completely while ordinary chat kept working — which reads as a
+compaction bug rather than an adapter one. The parameter is no longer sent on
+that path. The platform endpoint does accept it, and this adapter only reaches
+that one with an API key, which is the other branch.
+
+**Claude: `stopReason: 'refusal'`, zero output tokens.** Not silence — a
+decision. And it is about the *transcript*, not the instruction, which the
+bisect settles:
+
+| system prompt | transcript | result |
+|---|---|---|
+| short | short | `end_turn`, 550 chars |
+| full | short | `end_turn`, 548 chars |
+| short | **full** | **`refusal`, empty** |
+| full | **full** | **`refusal`, empty** |
+
+The refused transcript mentions a token file, `paired.json`, an audit log and a
+loopback port; the accepted one is two lines about a Node version. Same
+instruction both times. So this is content-dependent, it will land on real
+conversations unpredictably, and no change here makes it go away — the message
+says so, and points at the range being compacted rather than at the prompt.
+
+**And one found on the way, unrelated to the report and larger than it.** The
+three subscriptions carry `{ "model": ... }` in `config.json` with **no
+`type`** — which is what the panel's model picker writes and what every hand
+edit has written — while the registry keys its factories on `type` alone.
+Measured on the committed config: `antigravity`, `codex` and `claude` all build
+as `unknown_type`. Nothing said so, because config is read once at startup and
+the running agent had been started from an earlier state; the failure was
+waiting for the next restart, where every subscription would have vanished at
+once and the panel would simply have stopped offering them. A provider name that
+is a built subscription id now implies its type. Deliberately only those three:
+`openrouter` is a label its owner chose and still has to say which wire it
+speaks.
+
+No test caught it because every fixture in the suite passes `type` explicitly —
+the config shape the product actually writes was the one shape never exercised.
+
+Five tests: a provider error reported with the provider's own code and message,
+a refusal distinguished from an empty reply and naming the transcript, a plain
+empty reply still saying so with its stop reason, a typeless subscription entry
+building, and a non-subscription name still having to declare itself.
+**Verified live** against the real accounts: Codex compaction returns notes
+where it returned nothing, and all four providers were measured — openrouter
+(2.2s) and antigravity (2.9s) were working throughout.

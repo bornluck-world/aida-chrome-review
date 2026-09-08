@@ -8,6 +8,22 @@ import { ProviderError } from './base.js';
 import { resolveApiEntry } from './api-catalog.js';
 import { providerKey, keySource } from './keys.js';
 
+/**
+ * The subscriptions, whose provider name *is* their type.
+ *
+ * A subscription is signed into rather than configured, so its config entry is
+ * only ever a model override — and every one written by hand or by the panel's
+ * model picker has been `{ "model": ... }` with no `type`. Keyed on `type`
+ * alone, those entries build nothing: measured on the committed config, all
+ * three read `unknown_type` and the next restart would have lost every
+ * subscription at once, silently, with the panel simply not offering them.
+ *
+ * Nothing else may be named this way. A provider called `openrouter` still has
+ * to say it is `openai-compat`, because that name is a label the user chose and
+ * carries no meaning; these three are the built-in ids the registry defines.
+ */
+const SUB_NAMES = new Set(['antigravity', 'codex', 'claude']);
+
 const FACTORIES = {
   anthropic: createAnthropicProvider,
   'openai-compat': createOpenAICompatProvider,
@@ -54,18 +70,19 @@ export function createRegistry(config) {
     providers.delete(name);
     broken.delete(name);
 
-    const factory = FACTORIES[entry.type];
+    const type = entry.type ?? (SUB_NAMES.has(name) ? name : undefined);
+    const factory = FACTORIES[type];
     if (!factory) {
       broken.set(name, { code: 'unknown_type', detail: `Unknown provider type "${entry.type}"` });
       return;
     }
     try {
       // Environment first, then `.aida/keys/<name>` — never config.json.
-      const apiKey = providerKey(name, entry.type);
+      const apiKey = providerKey(name, type);
       // A known hosted endpoint carries its own base URL and default model, so
       // the config entry only has to name it. An entry that names nothing
       // recognised passes through untouched.
-      const resolved = entry.type === 'openai-compat' ? resolveApiEntry(name, entry) : entry;
+      const resolved = type === 'openai-compat' ? resolveApiEntry(name, entry) : { ...entry, type };
       const provider = factory({ name, config: resolved, apiKey });
       // Any provider may describe itself in config — context window, release
       // date, what it is good at. The local adapter fills this from the
