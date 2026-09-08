@@ -102,6 +102,11 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
               },
             };
           }
+          // An image given as a URL stays one. This wire fetches it itself, so
+          // nothing has to be downloaded here to pass it on.
+          if (part?.type === 'image' && part?.url) {
+            return { type: 'image', source: { type: 'url', url: part.url } };
+          }
           if (part?.type === 'text') return { type: 'text', text: part.text };
           return part;
         });

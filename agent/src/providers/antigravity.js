@@ -192,6 +192,19 @@ function toContents(messages) {
               data: part.data,
             },
           });
+        } else if (part?.type === 'image' && part?.url) {
+          // `fileData` is the only URI-shaped image this wire has, and it is
+          // the narrowest of the three: it is documented for URIs Google itself
+          // serves rather than for any public URL, so an arbitrary one may come
+          // back as a 400 from the backend. Sent as itself regardless — a
+          // stated rejection from the model beats dropping the picture here and
+          // answering as though the question had arrived without one.
+          parts.push({
+            fileData: {
+              mimeType: part.mediaType || 'image/png',
+              fileUri: part.url,
+            },
+          });
         } else if (typeof part === 'string') {
           parts.push({ text: part });
         } else if (part?.text) {

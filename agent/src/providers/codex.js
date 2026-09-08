@@ -148,6 +148,11 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
                 image_url: `data:${part.mediaType || 'image/png'};base64,${part.data}`,
               };
             }
+            // The same field carries an ordinary URL, which is what the client
+            // sent when it did not inline the bytes.
+            if (part?.type === 'image' && part?.url) {
+              return { type: 'input_image', image_url: part.url };
+            }
             if (part?.type === 'text') return { type: 'input_text', text: part.text };
             return part;
           });

@@ -8449,3 +8449,63 @@ for an id that is not running answers `stopped: false` rather than failing, a
 missing id is a 400, a stopped compaction returns no summary, and three panel
 assertions that the button stays enabled while it is the stop, that one click
 means both things, and that the stopped case is guarded before the notice.
+
+---
+
+### The Responses output is a list of items, and three statuses it does not have
+
+Five gaps left after the second pass, all on the Responses side, and two of them
+were mine from that pass.
+
+**`requires_action` is not a status this wire has.** It belongs to the Assistants
+API, where a run waits on its caller; the comment I wrote asserting otherwise was
+simply wrong. The Responses statuses are `completed`, `failed`, `in_progress`,
+`incomplete`, `cancelled` and `queued`, and a response carrying `function_call`
+items **completes normally** — the client runs them and opens a *new* request
+with the outputs, which is why nothing has to stay open waiting.
+
+**`incomplete` does have a use, and it was going unused.** A reply cut at the
+token cap was reported `completed`, so a truncated answer looked exactly like one
+that had finished saying what it meant to. It is now `incomplete` with
+`incomplete_details: { reason: 'max_output_tokens' }`, which is the case that
+status exists for.
+
+**The output array is a list of items in the order they were produced**, and it
+was being written as though it held one. `output_index` was computed per delta
+as `output.length - 1`, which is correct only while the message is the last
+item — so on **text → call → text** the later deltas addressed the *function
+call*. The same bug had a second face: `fullText` accumulated across the whole
+turn and was written into the first message item at the end, folding prose from
+after the call into an item that came before it. A message item is now opened
+lazily, closed by a tool call, and reopened with its own id for whatever follows,
+so the array reads in the order things happened and every frame addresses its own
+item.
+
+**A remote image was being dropped in silence.** The mapper took base64 data
+URLs and inline bytes, and anything else fell off the end of the branch — so a
+question with a picture in it reached the model as a question with no picture,
+and the answer read as the model ignoring it. The contract's image part now
+carries either inline bytes *or* a `url`, and every adapter passes the url on in
+its own shape: Anthropic's `source: {type:'url'}`, `input_image.image_url` on
+both OpenAI wires, and Gemini's `fileData.fileUri`.
+
+Nothing fetches the url. That is the decision rather than a shortcut: every wire
+takes one natively, and downloading on a caller's say-so would make a localhost
+service that also runs shell commands issue arbitrary outbound requests —
+[D7](#d7)'s ambient-authority problem with a new door. The Gemini mapping is the
+weak one and is labelled as such in the code: `fileData` is documented for URIs
+Google itself serves, so an arbitrary public URL may come back as a 400. Sent
+anyway, because a stated rejection from the backend beats dropping the picture
+here and answering as though it had never been attached.
+
+**And `data: [DONE]` is gone.** It belongs to Chat Completions; this stream ends
+at its terminal lifecycle event. It was kept through the second pass on the
+grounds that removing it changes what a client waits for — which was the right
+instinct and the wrong call, since no Responses client waits for it and leaving
+it made an otherwise faithful stream carry one frame from a different protocol.
+
+Four tests: two message items either side of a call with each delta addressing
+its own index, a capped reply reported incomplete with its reason, an image url
+surviving in both the string and object forms of `image_url` without being
+fetched, and each adapter's own url shape. **Still stubs only** — no live client
+has consumed any of it.

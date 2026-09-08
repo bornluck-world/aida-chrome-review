@@ -7,7 +7,13 @@
  * paying for itself.
  *
  * A message is a role and its content, and `content` is a string or a list of
- * parts — text and images, which every adapter here already handles.
+ * parts — text and images, which every adapter here already handles. An image
+ * part is either inline (`mediaType` + base64 `data`) or a `url`, and the two
+ * are not interchangeable: the bytes are what a screenshot produces, and a url
+ * is what a caller sends when the picture is already hosted. Nothing here
+ * fetches a url to turn it into the other — every wire takes one natively, and
+ * downloading on a caller's say-so is a request-forgery surface on a service
+ * that also runs shell commands.
  *
  * `items` is the exception, and it exists for one case: a client that owns its
  * own tools. It ran the call we relayed and comes back carrying that call and

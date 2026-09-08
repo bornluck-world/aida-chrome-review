@@ -125,7 +125,10 @@ test('gateway endpoints /v1/messages and /v1/responses are exposed and stream re
   const respText = await respRes.text();
   assert.ok(respText.includes('response.created'), 'contains response.created');
   assert.ok(respText.includes('response.output_text.delta'), 'contains response.output_text.delta');
-  assert.ok(respText.includes('[DONE]'), 'contains [DONE]');
+  // `data: [DONE]` belongs to Chat Completions. This stream ends where the
+  // Responses wire says it ends, at the terminal lifecycle event.
+  assert.ok(!respText.includes('[DONE]'), 'no Chat Completions sentinel');
+  assert.ok(respText.includes('response.completed'), 'it ends at response.completed');
 });
 
 test('sub effort can be set, read, and configured via PUT /subs/:id/effort', async (t) => {
@@ -1742,9 +1745,11 @@ test('a tool call on the Responses wire is relayed as a function_call item', asy
   assert.ok(text.includes('response.function_call_arguments.delta'), 'the arguments are streamed');
   assert.ok(text.includes('response.function_call_arguments.done'));
   assert.ok(text.includes('"call_id":"call_9"'), 'with the id the client must send back');
-  // A turn holding a call the client has to run is not finished.
-  assert.ok(text.includes('response.incomplete'), 'and the turn is not reported completed');
-  assert.ok(text.includes('requires_action'));
+  // A response carrying tool calls is *completed*. `requires_action` is the
+  // Assistants API's word for a run waiting on its caller, and this wire has no
+  // such status — the client runs the calls and opens a new request with them.
+  assert.ok(text.includes('response.completed'), 'the response finishes normally');
+  assert.ok(!text.includes('requires_action'), 'not a status this wire has');
 
   const frames = text.split('\n')
     .filter((line) => line.startsWith('data: ') && !line.includes('[DONE]'))
@@ -1848,4 +1853,111 @@ test('a non-streaming failure is an HTTP error rather than a 200 with an error i
   assert.equal(res.status, 502);
   const body = await res.json();
   assert.equal(body.error.message, 'Quota exceeded for account');
+});
+
+// ---------------------------------------------------------------------------
+// Gateway, third pass: the output array as a list of items in the order they
+// were produced, and the statuses the wire actually defines.
+
+test('prose either side of a tool call is two message items, each addressed correctly', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, captureProvider([
+    { type: 'text', text: 'let me look. ' },
+    { type: 'tool_use', id: 'fc_1', callId: 'call_1', name: 'ls', input: {}, arguments: '{}' },
+    { type: 'text', text: 'there are two files.' },
+    { type: 'done', stopReason: 'end_turn' },
+  ]).provider);
+
+  const res = await post(agent, '/v1/responses', { model: 'gpt-5.6-luna', stream: true, input: 'x' });
+  const text = await res.text();
+  const frames = text.split('\n')
+    .filter((line) => line.startsWith('data: '))
+    .map((line) => JSON.parse(line.slice(6)));
+
+  const items = frames.at(-1).response.output;
+  assert.equal(items.length, 3, 'message, call, message — in the order they happened');
+  assert.equal(items[0].type, 'message');
+  assert.equal(items[1].type, 'function_call');
+  assert.equal(items[2].type, 'message');
+
+  // The second run of prose is its own item rather than being folded into the
+  // first, which would put text after the call inside an item written before it.
+  assert.equal(items[0].content[0].text, 'let me look. ');
+  assert.equal(items[2].content[0].text, 'there are two files.');
+  assert.notEqual(items[0].id, items[2].id, 'two items cannot share one identity');
+
+  // And every delta addresses its own item. `output.length - 1` was right only
+  // while the message happened to be last, so the trailing text used to be
+  // reported against the function call.
+  const deltas = frames.filter((f) => f.type === 'response.output_text.delta');
+  assert.equal(deltas.length, 2);
+  assert.equal(deltas[0].output_index, 0);
+  assert.equal(deltas[0].item_id, items[0].id);
+  assert.equal(deltas[1].output_index, 2, 'not 1, which is the call');
+  assert.equal(deltas[1].item_id, items[2].id);
+});
+
+test('a reply cut at the token cap is incomplete, and says why', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, captureProvider([
+    { type: 'text', text: 'half a sen' },
+    { type: 'done', stopReason: 'max_tokens' },
+  ]).provider);
+
+  // Reported as `completed`, a truncated reply looks exactly like one that had
+  // said everything it meant to.
+  const res = await post(agent, '/v1/responses', { model: 'gpt-5.6-luna', input: 'x' });
+  const response = await res.json();
+  assert.equal(response.status, 'incomplete');
+  assert.deepEqual(response.incomplete_details, { reason: 'max_output_tokens' });
+});
+
+test('an image given as a url is passed on as one, not dropped', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const { seen, provider } = captureProvider();
+  withProvider(agent, provider);
+
+  await post(agent, '/v1/responses', {
+    model: 'gpt-5.6-luna',
+    input: [{
+      role: 'user',
+      content: [
+        { type: 'input_text', text: 'what is this' },
+        { type: 'input_image', image_url: 'https://example.com/cat.png' },
+      ],
+    }],
+  });
+
+  const [part] = seen.messages[0].content.filter((p) => p.type === 'image');
+  assert.ok(part, 'the image survives rather than being silently discarded');
+  assert.equal(part.url, 'https://example.com/cat.png');
+  assert.equal(part.data, undefined, 'and nothing here fetched it to inline the bytes');
+
+  // The object form of the same field, which is what a chat-completions-shaped
+  // client sends.
+  await post(agent, '/v1/responses', {
+    model: 'gpt-5.6-luna',
+    input: [{ role: 'user', content: [{ type: 'input_image', image_url: { url: 'https://example.com/dog.png' } }] }],
+  });
+  assert.equal(seen.messages[0].content[0].url, 'https://example.com/dog.png');
+});
+
+test('an image url reaches each wire in that wire own shape', async () => {
+  // Lifted from the adapters rather than asserted through them: each one is a
+  // pure mapping, and the point is that no adapter quietly drops the part.
+  const { readFileSync } = await import('node:fs');
+  const claudeSrc = readFileSync(new URL('../src/providers/claude.js', import.meta.url), 'utf8');
+  const codexSrc = readFileSync(new URL('../src/providers/codex.js', import.meta.url), 'utf8');
+  const antigravitySrc = readFileSync(new URL('../src/providers/antigravity.js', import.meta.url), 'utf8');
+  const compatSrc = readFileSync(new URL('../src/providers/openai-compat.js', import.meta.url), 'utf8');
+
+  assert.match(claudeSrc, /source: \{ type: 'url', url: part\.url \}/, 'anthropic takes a url source');
+  assert.match(codexSrc, /type: 'input_image', image_url: part\.url/, 'the responses wire takes it in the same field');
+  assert.match(compatSrc, /image_url: \{ url: part\.url \?\?/, 'chat completions likewise');
+  assert.match(antigravitySrc, /fileUri: part\.url/, 'gemini has only fileData for a uri');
 });

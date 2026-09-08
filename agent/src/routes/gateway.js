@@ -143,10 +143,15 @@ function contentFromParts(content) {
   for (const part of content) {
     if (typeof part === 'string') { parts.push({ type: 'text', text: part }); continue; }
     if (part?.type === 'input_image' || part?.type === 'image') {
-      const url = part.image_url ?? part.url;
+      const url = typeof part.image_url === 'string' ? part.image_url : (part.image_url?.url ?? part.url);
       const match = typeof url === 'string' ? url.match(/^data:([^;]+);base64,(.*)$/) : null;
       if (match) { parts.push({ type: 'image', mediaType: match[1], data: match[2] }); continue; }
       if (part.data) { parts.push({ type: 'image', mediaType: part.mediaType ?? 'image/png', data: part.data }); continue; }
+      // An ordinary URL, which every one of these wires takes natively. It is
+      // passed on rather than fetched: downloading it here would make a
+      // localhost service that also runs shell commands fetch arbitrary URLs on
+      // a caller's say-so, and none of the adapters need the bytes.
+      if (typeof url === 'string' && url) { parts.push({ type: 'image', url, mediaType: part.mediaType ?? null }); continue; }
       continue;
     }
     if (typeof part?.text === 'string') parts.push({ type: 'text', text: part.text });
@@ -375,8 +380,11 @@ export function gatewayRoutes(ctx) {
     // lazily like the Anthropic blocks are: a turn that is a tool call and no
     // prose should not ship an empty message item before it.
     const output = [];
-    let messageOpen = false;
-    let fullText = '';
+    // The message currently being written, if any: its index in `output`, its
+    // own id, and the text so far. A turn can produce more than one — prose,
+    // a tool call, then more prose — and each is its own item on this wire.
+    let message = null;
+    let messageCount = 0;
     let stopReason = null;
     let usage = null;
     let calls = 0;
@@ -415,24 +423,70 @@ export function gatewayRoutes(ctx) {
       const system = body.instructions || body.system;
 
       const openMessage = () => {
-        if (messageOpen) return;
-        messageOpen = true;
-        output.push({ id: msgId, type: 'message', status: 'in_progress', role: 'assistant', content: [] });
+        if (message) return;
+        // A fresh id per item. Reusing one across two message items would give
+        // a client two different pieces of content under the same identity.
+        const id = messageCount === 0 ? msgId : `${msgId}_${messageCount}`;
+        messageCount += 1;
+        output.push({ id, type: 'message', status: 'in_progress', role: 'assistant', content: [] });
+        message = { index: output.length - 1, id, text: '' };
         if (streaming) {
-          const index = output.length - 1;
           write('response.output_item.added', {
             type: 'response.output_item.added',
-            output_index: index,
-            item: { id: msgId, type: 'message', status: 'in_progress', role: 'assistant', content: [] },
+            output_index: message.index,
+            item: { id, type: 'message', status: 'in_progress', role: 'assistant', content: [] },
           });
           write('response.content_part.added', {
             type: 'response.content_part.added',
-            item_id: msgId,
-            output_index: index,
+            item_id: id,
+            output_index: message.index,
             content_index: 0,
             part: { type: 'output_text', text: '', annotations: [] },
           });
         }
+      };
+
+      /**
+       * Finish the open message item.
+       *
+       * Called before a tool call opens its own item and again at the end, so
+       * the output array reads in the order things were produced. Recomputing
+       * an index at delta time — `output.length - 1` — was right only while the
+       * message happened to be last, so on text → call → text the later deltas
+       * addressed the function call instead.
+       */
+      const closeMessage = () => {
+        if (!message) return;
+        const { index, id, text } = message;
+        output[index] = {
+          id,
+          type: 'message',
+          status: 'completed',
+          role: 'assistant',
+          content: [{ type: 'output_text', text, annotations: [] }],
+        };
+        if (streaming) {
+          write('response.output_text.done', {
+            type: 'response.output_text.done',
+            item_id: id,
+            output_index: index,
+            content_index: 0,
+            text,
+          });
+          write('response.content_part.done', {
+            type: 'response.content_part.done',
+            item_id: id,
+            output_index: index,
+            content_index: 0,
+            part: { type: 'output_text', text, annotations: [] },
+          });
+          write('response.output_item.done', {
+            type: 'response.output_item.done',
+            output_index: index,
+            item: output[index],
+          });
+        }
+        message = null;
       };
 
       for await (const event of provider.stream({
@@ -452,12 +506,12 @@ export function gatewayRoutes(ctx) {
         }
         if (event.type === 'text' && event.text) {
           openMessage();
-          fullText += event.text;
+          message.text += event.text;
           if (streaming) {
             write('response.output_text.delta', {
               type: 'response.output_text.delta',
-              item_id: msgId,
-              output_index: output.length - 1,
+              item_id: message.id,
+              output_index: message.index,
               content_index: 0,
               delta: event.text,
             });
@@ -467,6 +521,9 @@ export function gatewayRoutes(ctx) {
           // reports one: added, its arguments, then done. The client runs it
           // and comes back with a `function_call_output` in the next request.
           calls += 1;
+          // Whatever prose came before this is a finished item: the call goes
+          // after it, and any prose after the call is an item of its own.
+          closeMessage();
           const args = typeof event.arguments === 'string'
             ? event.arguments
             : JSON.stringify(event.input ?? {});
@@ -511,46 +568,27 @@ export function gatewayRoutes(ctx) {
         }
       }
 
-      // The message item's content is written once, at the end: the parts are
-      // `output_text`, which is what the deltas above have been claiming all
-      // along — a `text` part after an `output_text` delta tells a reader two
-      // different things about the same content.
-      if (messageOpen) {
-        const index = output.findIndex((item) => item.id === msgId && item.type === 'message');
-        output[index] = {
-          id: msgId,
-          type: 'message',
-          status: 'completed',
-          role: 'assistant',
-          content: [{ type: 'output_text', text: fullText, annotations: [] }],
-        };
-        if (streaming) {
-          write('response.output_text.done', {
-            type: 'response.output_text.done',
-            item_id: msgId,
-            output_index: index,
-            content_index: 0,
-            text: fullText,
-          });
-          write('response.content_part.done', {
-            type: 'response.content_part.done',
-            item_id: msgId,
-            output_index: index,
-            content_index: 0,
-            part: { type: 'output_text', text: fullText, annotations: [] },
-          });
-          write('response.output_item.done', {
-            type: 'response.output_item.done',
-            output_index: index,
-            item: output[index],
-          });
-        }
-      }
+      closeMessage();
 
-      // A turn holding a relayed call is not finished — it is waiting on the
-      // client to run it, which is what `requires_action` says on this wire.
-      const status = calls > 0 || stopReason === 'tool_use' ? 'requires_action' : 'completed';
-      const done = responseObject(status);
+      /*
+       * A response carrying tool calls is *completed*.
+       *
+       * `requires_action` is the Assistants API's word for a run waiting on its
+       * caller; this wire has no such status — `completed`, `failed`,
+       * `in_progress`, `incomplete`, `cancelled`, `queued` — and a response
+       * holding `function_call` items finishes normally. The client runs them
+       * and opens a new request carrying the outputs, which is why nothing here
+       * needs to stay open to wait for it.
+       *
+       * `incomplete` is for a turn that stopped before it was done, which is
+       * the one case that was being reported as finished: a reply cut at the
+       * token cap looked exactly like a reply that had said everything.
+       */
+      const cutShort = stopReason === 'max_tokens';
+      const status = cutShort ? 'incomplete' : 'completed';
+      const done = responseObject(status, cutShort
+        ? { incomplete_details: { reason: 'max_output_tokens' } }
+        : {});
 
       if (!streaming) {
         res.json(done);
@@ -560,10 +598,6 @@ export function gatewayRoutes(ctx) {
         type: status === 'completed' ? 'response.completed' : 'response.incomplete',
         response: done,
       });
-      // Not part of the Responses SSE — it is Chat Completions' sentinel — but
-      // it was being sent before this rewrite and nothing asked for it to go.
-      // Removing it is a change to what a client waits for, made for tidiness.
-      res.write('data: [DONE]\n\n');
       res.end();
     } catch (err) {
       log.error('gateway_responses_failed', { error: err.message });

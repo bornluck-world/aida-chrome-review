@@ -541,7 +541,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     if (typeof content === 'string') return content;
     if (!takesImages) return flatten(content);
     return content.map((part) => (part.type === 'image'
-      ? { type: 'image_url', image_url: { url: `data:${part.mediaType};base64,${part.data}` } }
+      ? { type: 'image_url', image_url: { url: part.url ?? `data:${part.mediaType};base64,${part.data}` } }
       : { type: 'text', text: part.text }));
   }
 
