@@ -1,3 +1,10 @@
+function formatResetTime(ts) {
+  if (!ts) return '—';
+  const d = typeof ts === 'number' ? new Date(ts * 1000) : new Date(ts);
+  if (isNaN(d.getTime())) return '—';
+  return d.toISOString().replace('.000Z', 'Z');
+}
+
 import { CODEX_MODELS } from './constants.js';
 import { readSub, saveSub } from '../store.js';
 
@@ -45,6 +52,7 @@ export async function fetchQuota(token, opts = {}) {
   const stored = readSub('codex', opts.home ? { home: opts.home } : {});
   const accountId = stored?.accountId || null;
   const windows = [];
+  const buckets = [];
   const fetchImpl = opts.deps?.fetchImpl ?? fetch;
 
   try {
@@ -79,11 +87,24 @@ export async function fetchQuota(token, opts = {}) {
 
         if (fiveHour) {
           const used = Number(fiveHour.used_percent) || 0;
+          const remainingPct = Math.max(0, 100 - used);
+          const status = rl.limit_reached ? 'limit_reached' : (rl.allowed === false ? 'locked' : 'allowed');
+          const resetIso = fiveHour.reset_at ? new Date(fiveHour.reset_at * 1000).toISOString() : null;
           windows.push({
             group: 'OpenAI Codex',
             name: 'Session (5-Hour)',
+            utilization: `${used}%`,
+            remaining: `${remainingPct}%`,
+            status,
             remainingFraction: Math.max(0, Math.min(1, (100 - used) / 100)),
-            resetTime: fiveHour.reset_at ? new Date(fiveHour.reset_at * 1000).toISOString() : null,
+            resetTime: resetIso,
+          });
+          buckets.push({
+            bucket: '5-Hour Session',
+            utilization: `${used}%`,
+            remaining: `${remainingPct}%`,
+            status,
+            resetsAt: formatResetTime(fiveHour.reset_at),
           });
         }
 
@@ -99,18 +120,66 @@ export async function fetchQuota(token, opts = {}) {
 
         if (weekly) {
           const used = Number(weekly.used_percent) || 0;
+          const remainingPct = Math.max(0, 100 - used);
+          const status = rl.limit_reached ? 'limit_reached' : (rl.allowed === false ? 'locked' : 'allowed');
+          const resetIso = weekly.reset_at ? new Date(weekly.reset_at * 1000).toISOString() : null;
           windows.push({
             group: 'OpenAI Codex',
             name: 'Weekly (7-Day)',
+            utilization: `${used}%`,
+            remaining: `${remainingPct}%`,
+            status,
             remainingFraction: Math.max(0, Math.min(1, (100 - used) / 100)),
-            resetTime: weekly.reset_at ? new Date(weekly.reset_at * 1000).toISOString() : null,
+            resetTime: resetIso,
+          });
+          buckets.push({
+            bucket: '7-Day Weekly',
+            utilization: `${used}%`,
+            remaining: `${remainingPct}%`,
+            status,
+            resetsAt: formatResetTime(weekly.reset_at),
           });
         }
+
+        // 3. Credits / Overage Bucket
+        if (data.credits) {
+          const hasCredits = Boolean(data.credits.has_credits);
+          const balance = data.credits.balance != null ? `${data.credits.balance}` : '—';
+          const status = data.credits.overage_limit_reached ? 'limit_reached' : 'allowed';
+          buckets.push({
+            bucket: 'Credits Balance',
+            utilization: hasCredits ? balance : 'None',
+            remaining: hasCredits ? balance : '—',
+            status,
+            resetsAt: '—',
+          });
+        }
+
+        // 4. Account Status Bucket
+        const plan = data.plan_type ? data.plan_type.toUpperCase() : 'Plus';
+        const isLimited = Boolean(rl.limit_reached);
+        buckets.push({
+          bucket: 'Account Status',
+          utilization: `Plan: ${plan}`,
+          remaining: data.spend_control?.reached ? 'Spend Cap Reached' : 'Active',
+          status: isLimited ? 'limit_reached' : 'Normal',
+          resetsAt: '—',
+        });
 
         if (data.email && (!stored?.email || !stored.email.includes('@'))) {
           stored.email = data.email;
           saveSub('codex', stored, opts.home ? { home: opts.home } : {});
         }
+
+        return {
+          windows,
+          buckets,
+          models: [],
+          rateLimit: rl,
+          credits: data.credits,
+          spendControl: data.spend_control,
+          planType: data.plan_type,
+        };
       }
     }
   } catch {}
@@ -134,6 +203,7 @@ export async function fetchQuota(token, opts = {}) {
 
   return {
     windows,
+    buckets,
     models: [],
   };
 }

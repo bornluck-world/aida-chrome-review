@@ -194,6 +194,17 @@ test('codex fetchQuota parses real rate limit windows correctly', async () => {
   assert.ok(weekly, 'weekly 7-day window is present');
   assert.equal(weekly.remainingFraction, 0.89);
   assert.ok(weekly.resetTime.includes('2026-'), 'resetTime is ISO formatted');
+
+  assert.ok(Array.isArray(quota.buckets), 'buckets is an array');
+  assert.equal(quota.buckets.length, 3, 'has 3 quota buckets');
+  const sessionBucket = quota.buckets.find((b) => b.bucket === '5-Hour Session');
+  assert.equal(sessionBucket.utilization, '0%');
+  assert.equal(sessionBucket.remaining, '100%');
+  assert.equal(sessionBucket.status, 'allowed');
+  const weeklyBucket = quota.buckets.find((b) => b.bucket === '7-Day Weekly');
+  assert.equal(weeklyBucket.utilization, '11%');
+  assert.equal(weeklyBucket.remaining, '89%');
+  assert.equal(weeklyBucket.status, 'allowed');
 });
 
 test('claude fetchQuota parses real rate limit windows and 4 quota buckets correctly', async () => {
