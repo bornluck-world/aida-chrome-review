@@ -149,6 +149,15 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       if (accountId) headers['ChatGPT-Account-Id'] = accountId;
 
       const guard = createLoopGuard(REPEAT_LIMIT);
+      const spent = { prompt: 0, completion: 0, calls: 0, reported: false };
+      const bank = (u) => {
+        if (!u) return;
+        spent.calls += 1;
+        const p = u.turnPrompt ?? u.prompt_tokens ?? u.input_tokens;
+        const c = u.turnCompletion ?? u.completion_tokens ?? u.output_tokens;
+        if (Number.isFinite(p)) { spent.prompt += p; spent.reported = true; }
+        if (Number.isFinite(c)) { spent.completion += c; spent.reported = true; }
+      };
 
       while (true) {
         const reqBody = {
@@ -221,6 +230,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         const decoder = new TextDecoder();
         let buffer = '';
         const currentCalls = [];
+        let roundUsage = null;
 
         try {
           while (true) {
@@ -239,7 +249,18 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
                 const data = JSON.parse(payload);
                 const item = data.item || data.output_item;
 
-                if (data.type === 'response.reasoning_summary_text.delta' && data.delta) {
+                if (data.type === 'response.done' || data.type === 'response.completed') {
+                  const u = data.response?.usage || data.usage;
+                  if (u) {
+                    roundUsage = {
+                      prompt_tokens: u.input_tokens ?? u.prompt_tokens,
+                      completion_tokens: u.output_tokens ?? u.completion_tokens,
+                      total_tokens: u.total_tokens,
+                      input_token_details: u.input_token_details,
+                      output_token_details: u.output_token_details,
+                    };
+                  }
+                } else if (data.type === 'response.reasoning_summary_text.delta' && data.delta) {
                   yield thinkingEvent(data.delta);
                 } else if (data.type === 'response.output_text.delta' && data.delta) {
                   yield textEvent(data.delta);
@@ -275,8 +296,20 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           reader.releaseLock();
         }
 
+        bank(roundUsage);
+
         if (currentCalls.length === 0 || !useTools) {
-          yield doneEvent('end_turn');
+          const finalUsage = spent.reported
+            ? {
+                ...roundUsage,
+                prompt_tokens: roundUsage?.prompt_tokens ?? spent.prompt,
+                completion_tokens: roundUsage?.completion_tokens ?? spent.completion,
+                turnPrompt: spent.prompt,
+                turnCompletion: spent.completion,
+                turnCalls: spent.calls,
+              }
+            : roundUsage;
+          yield doneEvent('end_turn', finalUsage);
           return;
         }
 
@@ -391,6 +424,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         let buffer = '';
         const toolCalls = [];
         let assistantText = '';
+        let roundUsage = null;
 
         try {
           while (true) {
@@ -427,6 +461,12 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
                     if (tc.function?.arguments) toolCalls[at].function.arguments += tc.function.arguments;
                   }
                 }
+                if (data.usage) {
+                  roundUsage = {
+                    prompt_tokens: data.usage.prompt_tokens ?? data.usage.input_tokens,
+                    completion_tokens: data.usage.completion_tokens ?? data.usage.output_tokens,
+                  };
+                }
               } catch {}
             }
           }
@@ -438,9 +478,21 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           reader.releaseLock();
         }
 
+        bank(roundUsage);
+
         const validCalls = toolCalls.filter(Boolean);
         if (validCalls.length === 0 || !useTools) {
-          yield doneEvent('end_turn');
+          const finalUsage = spent.reported
+            ? {
+                ...roundUsage,
+                prompt_tokens: roundUsage?.prompt_tokens ?? spent.prompt,
+                completion_tokens: roundUsage?.completion_tokens ?? spent.completion,
+                turnPrompt: spent.prompt,
+                turnCompletion: spent.completion,
+                turnCalls: spent.calls,
+              }
+            : roundUsage;
+          yield doneEvent('end_turn', finalUsage);
           return;
         }
 

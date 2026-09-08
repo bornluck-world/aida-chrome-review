@@ -1043,3 +1043,71 @@ test('single mode tool auto-compaction at 1/2 context halves older tools in tota
   assert.ok(compactedOldTokens <= Math.ceil(initialOldTokens * 0.6), 'compacted tool output tokens reduced by approx 1/2');
   assert.ok(compactedOldTokens >= Math.floor(initialOldTokens * 0.4), 'retained half context fidelity');
 });
+
+
+test('claude stream reports both input_tokens and output_tokens in done usage', async () => {
+  const { createClaudeSubProvider } = await import('../src/providers/claude.js');
+  const originalFetch = globalThis.fetch;
+
+  try {
+    globalThis.fetch = async () => {
+      const sse = [
+        'data: {"type":"message_start","message":{"id":"msg_1","usage":{"input_tokens":150,"output_tokens":1}}}',
+        'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
+        'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello world."}}',
+        'data: {"type":"content_block_stop","index":0}',
+        'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":25}}',
+        'data: {"type":"message_stop"}',
+        '',
+      ].join('\n\n');
+      return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+
+    const claude = createClaudeSubProvider();
+    const events = [];
+    for await (const ev of claude.stream({ messages: [{ role: 'user', content: 'hello' }] })) {
+      events.push(ev);
+    }
+
+    const doneEv = events.find((e) => e.type === 'done');
+    assert.ok(doneEv, 'received done event');
+    assert.ok(doneEv.usage, 'done event has usage object');
+    assert.equal(doneEv.usage.prompt_tokens, 150, 'captured input_tokens as prompt_tokens');
+    assert.equal(doneEv.usage.completion_tokens, 25, 'captured output_tokens as completion_tokens');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('codex stream reports prompt_tokens and completion_tokens from response.done usage', async () => {
+  const { createCodexProvider } = await import('../src/providers/codex.js');
+  const originalFetch = globalThis.fetch;
+
+  try {
+    globalThis.fetch = async () => {
+      const sse = [
+        'data: {"type":"response.output_text.delta","delta":"Codex reply."}',
+        'data: {"type":"response.done","response":{"status":"completed","usage":{"input_tokens":320,"output_tokens":45,"total_tokens":365}}}',
+        'data: [DONE]',
+        '',
+      ].join('\n\n');
+      return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+
+    const codex = createCodexProvider();
+    const events = [];
+    for await (const ev of codex.stream({ messages: [{ role: 'user', content: 'test' }] })) {
+      events.push(ev);
+    }
+
+    const doneEv = events.find((e) => e.type === 'done');
+    assert.ok(doneEv, 'received done event');
+    assert.ok(doneEv.usage, 'done event has usage object');
+    assert.equal(doneEv.usage.prompt_tokens, 320, 'captured input_tokens as prompt_tokens');
+    assert.equal(doneEv.usage.completion_tokens, 45, 'captured output_tokens as completion_tokens');
+    assert.equal(doneEv.usage.turnPrompt, 320, 'turnPrompt matches total prompt');
+    assert.equal(doneEv.usage.turnCompletion, 45, 'turnCompletion matches total completion');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

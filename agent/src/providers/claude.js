@@ -254,7 +254,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     const contentBlocks = [];
     let currentBlock = null;
     let stopReason = 'end_turn';
-    let usage = null;
+    let usage = { input_tokens: 0, output_tokens: 0, reported: false };
 
     try {
       while (true) {
@@ -269,7 +269,16 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
           if (!trimmed.startsWith('data: ')) continue;
           try {
             const data = JSON.parse(trimmed.slice(6));
-            if (data.type === 'content_block_start') {
+            if (data.type === 'message_start') {
+              if (data.message?.usage) {
+                const u = data.message.usage;
+                if (Number.isFinite(u.input_tokens)) usage.input_tokens = u.input_tokens;
+                if (Number.isFinite(u.output_tokens)) usage.output_tokens = u.output_tokens;
+                if (Number.isFinite(u.cache_creation_input_tokens)) usage.cache_creation_input_tokens = u.cache_creation_input_tokens;
+                if (Number.isFinite(u.cache_read_input_tokens)) usage.cache_read_input_tokens = u.cache_read_input_tokens;
+                usage.reported = true;
+              }
+            } else if (data.type === 'content_block_start') {
               if (data.content_block?.type === 'tool_use') {
                 currentBlock = {
                   type: 'tool_use',
@@ -345,13 +354,25 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
                 stopReason = data.delta.stop_reason;
               }
               if (data.usage) {
-                usage = data.usage;
+                if (Number.isFinite(data.usage.output_tokens)) usage.output_tokens = data.usage.output_tokens;
+                if (Number.isFinite(data.usage.input_tokens)) usage.input_tokens = data.usage.input_tokens;
+                usage.reported = true;
               }
             }
           } catch {}
         }
       }
-      yield { ...doneEvent(stopReason, usage), content: contentBlocks };
+      const finalUsage = usage.reported
+        ? {
+            prompt_tokens: usage.input_tokens,
+            completion_tokens: usage.output_tokens,
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            ...(usage.cache_creation_input_tokens ? { cache_creation_input_tokens: usage.cache_creation_input_tokens } : {}),
+            ...(usage.cache_read_input_tokens ? { cache_read_input_tokens: usage.cache_read_input_tokens } : {}),
+          }
+        : null;
+      yield { ...doneEvent(stopReason, finalUsage), content: contentBlocks };
     } catch (err) {
       if (signal?.aborted) { yield doneEvent('aborted'); return; }
       yield errorEvent(new ProviderError('connection_failed', err.message));
