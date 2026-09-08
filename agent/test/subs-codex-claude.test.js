@@ -987,36 +987,43 @@ test('openai-compat streams reasoning from <think> tags and reasoning_content', 
   }
 });
 
-test('isHalfContext triggers aggressive auto-compaction at 50% contextLimit', async () => {
+test('single mode tool auto-compaction at 1/2 context halves older tools in total tokens', async () => {
   const { isHalfContext, compactHouseTools } = await import('../src/chat/compact-tools.js');
+  const { estimateTokens } = await import('../src/providers/tokenizer.js');
 
-  const contextLimit = 1000; // 50% is 500 tokens (~2000 chars)
+  const contextLimit = 1000; // 50% threshold is 500 tokens
 
-  // Create a conversation below 500 tokens
+  // 1. Below 1/2 context limit: no compaction should occur
   const smallConversation = [
     { role: 'user', content: 'hello' },
     { role: 'assistant', content: [{ type: 'tool_use', id: 'call_1', name: 'read', input: {} }] },
-    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'A'.repeat(1000) }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'A'.repeat(800) }] },
   ];
   assert.equal(isHalfContext(smallConversation, contextLimit), false);
+  const uncompacted = compactHouseTools(JSON.parse(JSON.stringify(smallConversation)), { contextLimit });
+  assert.equal(uncompacted.compacted, 0, 'tools remain completely uncompacted under 1/2 context');
 
-  // Create a conversation above 500 tokens (e.g. 2400 chars -> ~600 tokens)
+  // 2. Reaching or exceeding 1/2 context limit: auto-compact triggers
   const largeConversation = [
     { role: 'user', content: 'hello' },
     { role: 'assistant', content: [{ type: 'tool_use', id: 'call_1', name: 'read', input: {} }] },
-    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'A'.repeat(3000) }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'const a = 1;\n'.repeat(150) }] }, // ~300 tokens
     { role: 'assistant', content: [{ type: 'tool_use', id: 'call_2', name: 'read', input: {} }] },
-    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_2', content: 'B'.repeat(1000) }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_2', content: 'console.log(2);\n'.repeat(150) }] }, // ~300 tokens
     { role: 'assistant', content: [{ type: 'tool_use', id: 'call_3', name: 'read', input: {} }] },
-    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_3', content: 'C'.repeat(1000) }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_3', content: 'console.log(3);\n'.repeat(150) }] }, // ~300 tokens
   ];
   assert.equal(isHalfContext(largeConversation, contextLimit), true);
 
-  // In normal mode, keep is 5 so none of the 3 results are compacted.
-  // In 1/2 context mode, keep becomes 2, so the oldest result (call_1) is auto-compacted!
-  const normalResult = compactHouseTools(JSON.parse(JSON.stringify(largeConversation)), { contextLimit: 100000 });
-  assert.equal(normalResult.compacted, 0, 'normal mode leaves recent 3 calls alone');
+  const initialOldTokens = estimateTokens(largeConversation[2].content[0].content);
+  assert.ok(initialOldTokens > 200, 'initial older tool output has substantial tokens');
 
-  const halfContextResult = compactHouseTools(JSON.parse(JSON.stringify(largeConversation)), { contextLimit: 1000 });
-  assert.equal(halfContextResult.compacted, 1, 'half context mode compacts the aged out tool result');
+  const cloned = JSON.parse(JSON.stringify(largeConversation));
+  const compacted = compactHouseTools(cloned, { contextLimit });
+  assert.equal(compacted.compacted, 1, 'compacted older tool result past newest 2');
+
+  const compactedOldTokens = estimateTokens(cloned[2].content[0].content);
+  // Tool output tokens should be halved (~50% reduction)
+  assert.ok(compactedOldTokens <= Math.ceil(initialOldTokens * 0.6), 'compacted tool output tokens reduced by approx 1/2');
+  assert.ok(compactedOldTokens >= Math.floor(initialOldTokens * 0.4), 'retained half context fidelity');
 });

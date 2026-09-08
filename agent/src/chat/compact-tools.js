@@ -1,3 +1,4 @@
+import { estimateTokens } from '../providers/tokenizer.js';
 /**
  * Keeping a tool loop's history sendable while the loop is still running.
  *
@@ -69,16 +70,20 @@ export const COMPACTED_RESULT_CHARS = 800;
  * Estimate approximate token volume of a conversation or item list.
  */
 export function estimateVolume(conversationOrItems) {
-  let chars = 0;
+  let tokens = 0;
   for (const item of conversationOrItems ?? []) {
-    if (typeof item?.content === 'string') chars += item.content.length;
-    else if (Array.isArray(item?.content)) {
-      for (const p of item.content) chars += String(p?.text || p?.content || '').length;
+    if (typeof item?.content === 'string') {
+      tokens += estimateTokens(item.content);
+    } else if (Array.isArray(item?.content)) {
+      for (const p of item.content) {
+        const text = String(p?.text || p?.content || '');
+        if (text) tokens += estimateTokens(text);
+      }
     } else if (typeof item?.output === 'string') {
-      chars += item.output.length;
+      tokens += estimateTokens(item.output);
     }
   }
-  return Math.ceil(chars / 4);
+  return tokens;
 }
 
 /**
@@ -137,26 +142,49 @@ export function condense(text, keep) {
  * counting to five and firing — is both simpler and correct, and the pass is a
  * no-op until there are more than `keep` results.
  */
-function condenseOlder(slots, { keep, budget, contextLimit, container }) {
+function condenseOlder(slots, { keep, budget, contextLimit, container, tokenBudget }) {
   let compacted = 0;
   let freed = 0;
 
-  // If container exceeds 1/2 of context window, auto-compact older tool results aggressively
-  let effectiveKeep = keep;
-  let effectiveBudget = budget;
-  if (contextLimit && isHalfContext(container, contextLimit)) {
-    effectiveKeep = Math.min(keep, 2);
-    effectiveBudget = Math.min(budget, 400);
+  // Single mode: auto-compaction triggers only when context reaches or exceeds 1/2 of context window.
+  // If below 1/2 context, tools remain completely uncompacted.
+  if (contextLimit && !isHalfContext(container, contextLimit)) {
+    return { compacted: 0, freed: 0 };
   }
+
+  const effectiveKeep = contextLimit ? Math.min(keep, 2) : keep;
 
   for (const slot of slots.slice(0, Math.max(0, slots.length - effectiveKeep))) {
     const text = slot.read();
-    if (typeof text !== 'string' || text.length <= effectiveBudget) continue;
-    const { text: kept, cut } = condense(text, effectiveBudget);
-    slot.write(kept);
-    compacted += 1;
-    freed += cut;
+    if (typeof text !== 'string') continue;
+
+    if (contextLimit || tokenBudget) {
+      const currentTokens = estimateTokens(text);
+      if (currentTokens <= 50) continue; // Already minimal, leave untouched
+
+      // True token budget: compact tool outputs to 1/2 in total tokens
+      let targetTokens = Math.max(30, Math.floor(currentTokens / 2));
+      if (tokenBudget && tokenBudget < targetTokens) {
+        targetTokens = tokenBudget;
+      }
+
+      const ratio = targetTokens / currentTokens;
+      const targetChars = Math.max(40, Math.floor(text.length * ratio));
+      if (text.length <= targetChars) continue;
+
+      const { text: kept, cut } = condense(text, targetChars);
+      slot.write(kept);
+      compacted += 1;
+      freed += cut;
+    } else {
+      if (text.length <= budget) continue;
+      const { text: kept, cut } = condense(text, budget);
+      slot.write(kept);
+      compacted += 1;
+      freed += cut;
+    }
   }
+
   return { compacted, freed };
 }
 
@@ -171,7 +199,7 @@ function condenseOlder(slots, { keep, budget, contextLimit, container }) {
  * every assistant turn through a new object, and those turns are exactly what
  * must arrive unchanged; not copying them is the cheapest way to be sure.
  */
-export function compactHouseTools(conversation, { keep = KEEP_VERBATIM, budget = COMPACTED_RESULT_CHARS, contextLimit } = {}) {
+export function compactHouseTools(conversation, { keep = KEEP_VERBATIM, budget = COMPACTED_RESULT_CHARS, contextLimit, tokenBudget } = {}) {
   const slots = [];
   for (const message of conversation ?? []) {
     // Assistant turns are not read, not copied, not touched.
@@ -184,7 +212,7 @@ export function compactHouseTools(conversation, { keep = KEEP_VERBATIM, budget =
       });
     }
   }
-  return condenseOlder(slots, { keep, budget, contextLimit, container: conversation });
+  return condenseOlder(slots, { keep, budget, contextLimit, container: conversation, tokenBudget });
 }
 
 /**
@@ -195,7 +223,7 @@ export function compactHouseTools(conversation, { keep = KEEP_VERBATIM, budget =
  * cannot reach the conversation this walks
  * ([D173](../../../SUMMARIZE.md#d173)).
  */
-export function compactOpenAiTools(conversation, { keep = KEEP_VERBATIM, budget = COMPACTED_RESULT_CHARS, contextLimit } = {}) {
+export function compactOpenAiTools(conversation, { keep = KEEP_VERBATIM, budget = COMPACTED_RESULT_CHARS, contextLimit, tokenBudget } = {}) {
   const slots = [];
   for (const message of conversation ?? []) {
     if (message?.role !== 'tool' || typeof message.content !== 'string') continue;
@@ -204,7 +232,7 @@ export function compactOpenAiTools(conversation, { keep = KEEP_VERBATIM, budget 
       write: (text) => { message.content = text; },
     });
   }
-  return condenseOlder(slots, { keep, budget, contextLimit, container: conversation });
+  return condenseOlder(slots, { keep, budget, contextLimit, container: conversation, tokenBudget });
 }
 
 /**
@@ -213,7 +241,7 @@ export function compactOpenAiTools(conversation, { keep = KEEP_VERBATIM, budget 
  * Used by the Codex subscription adapter (/backend-api/codex/responses), which
  * runs its own tool loop over flat `input` item lists.
  */
-export function compactResponsesTools(items, { keep = KEEP_VERBATIM, budget = COMPACTED_RESULT_CHARS, contextLimit } = {}) {
+export function compactResponsesTools(items, { keep = KEEP_VERBATIM, budget = COMPACTED_RESULT_CHARS, contextLimit, tokenBudget } = {}) {
   const slots = [];
   for (const item of items ?? []) {
     if (item?.type !== 'function_call_output' || typeof item.output !== 'string') continue;
@@ -222,5 +250,5 @@ export function compactResponsesTools(items, { keep = KEEP_VERBATIM, budget = CO
       write: (text) => { item.output = text; },
     });
   }
-  return condenseOlder(slots, { keep, budget, contextLimit, container: items });
+  return condenseOlder(slots, { keep, budget, contextLimit, container: items, tokenBudget });
 }
