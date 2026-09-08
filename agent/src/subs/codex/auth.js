@@ -63,23 +63,38 @@ export async function exchangeCode({ code, redirectUri, config = {}, home, deps 
   const refreshToken = data.refresh_token || data.access_token;
   const email = extractEmail(data);
   saveSub(SUB_ID, { refreshToken, accessToken: data.access_token, accountId: data.account_id, email }, home ? { home } : {});
-  cacheAccess(data.access_token || refreshToken, data.expires_in || 3600);
+  cacheAccess(data.access_token || refreshToken, data.expires_in || 3600, home);
   return { email, expiresAt: expiryFrom(data.expires_in) };
 }
 
-let cached = { token: null, expiresAt: 0 };
+const cachedByHome = new Map();
 const SKEW_MS = 60_000;
+
+function cacheKey(home) {
+  return home ? String(home) : '__default__';
+}
 
 function expiryFrom(expiresIn) {
   return Date.now() + (Number(expiresIn) || 3600) * 1000;
 }
 
-function cacheAccess(token, expiresIn) {
-  cached = { token, expiresAt: expiryFrom(expiresIn) };
+function cacheAccess(token, expiresIn, home = null) {
+  cachedByHome.set(cacheKey(home), { token, expiresAt: expiryFrom(expiresIn) });
 }
 
-export async function accessToken({ config = {}, home, deps = {} } = {}) {
-  if (cached.token && Date.now() < cached.expiresAt - SKEW_MS) return cached.token;
+function getCached(home = null) {
+  const entry = cachedByHome.get(cacheKey(home));
+  if (entry?.token && Date.now() < entry.expiresAt - SKEW_MS) {
+    return entry.token;
+  }
+  return null;
+}
+
+export async function accessToken({ config = {}, home, deps = {}, forceRefresh = false } = {}) {
+  const cached = getCached(home);
+  if (!forceRefresh && cached) return cached;
+
+  if (forceRefresh) forgetAccess({ home });
 
   const stored = readSub(SUB_ID, home ? { home } : {});
   if (!stored) {
@@ -90,7 +105,7 @@ export async function accessToken({ config = {}, home, deps = {} } = {}) {
 
   // If active accessToken is stored, use it directly
   if (stored.accessToken) {
-    cacheAccess(stored.accessToken, 3600);
+    cacheAccess(stored.accessToken, 3600, home);
     const em = extractEmail({ access_token: stored.accessToken });
     if (em && stored.email !== em) {
       stored.email = em;
@@ -110,10 +125,10 @@ export async function accessToken({ config = {}, home, deps = {} } = {}) {
         refresh_token: stored.refreshToken,
       }, deps);
 
-      cacheAccess(data.access_token, data.expires_in);
+      cacheAccess(data.access_token, data.expires_in, home);
       stored.accessToken = data.access_token;
       saveSub(SUB_ID, stored, home ? { home } : {});
-      return cached.token;
+      return data.access_token;
     } catch {
       // If refresh fails, fall back to refreshToken as bearer if plausible
       return stored.refreshToken;
@@ -125,6 +140,10 @@ export async function accessToken({ config = {}, home, deps = {} } = {}) {
   throw err;
 }
 
-export function forgetAccess() {
-  cached = { token: null, expiresAt: 0 };
+export function forgetAccess({ home } = {}) {
+  if (home !== undefined && home !== null) {
+    cachedByHome.delete(cacheKey(home));
+  } else {
+    cachedByHome.clear();
+  }
 }

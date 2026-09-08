@@ -87,7 +87,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     return estimateTokens(text);
   }
 
-  async function* stream({ messages = [], system, tools, executeTool, effort: turnEffort, signal } = {}) {
+  async function* stream({ messages = [], system, tools, executeTool, effort: turnEffort, signal, model: reqModel, maxTokens, temperature } = {}) {
     if (!connected()) {
       yield errorEvent(new ProviderError('not_connected', 'Not signed in to Codex — connect it on the Subs tab.'));
       return;
@@ -104,7 +104,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     const stored = readSub(SUB_ID, storeOpts);
     const isApiKey = Boolean(token.startsWith('sk-') && !token.includes('.'));
     const accountId = stored?.accountId;
-    let model = toWireModel(currentModel());
+    let model = toWireModel(reqModel || currentModel());
 
     if (!isApiKey && model === 'gpt-5.6-turbo') {
       const offeredList = offered();
@@ -134,7 +134,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       }
 
       const inputItems = messages.map((m) => ({
-        role: m.role === 'assistant' ? 'assistant' : 'user',
+        role: m.role === 'assistant' ? 'assistant' : (m.role === 'developer' || m.role === 'system' ? 'developer' : 'user'),
         content: formatResponsesContent(m.content),
       }));
       if (system && !inputItems.some((m) => m.role === 'system')) {
@@ -165,6 +165,9 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           input: inputItems,
           stream: true,
           store: false,
+          ...(system && !inputItems.some((m) => m.role === 'system' || m.role === 'developer') ? { instructions: system } : {}),
+          ...(maxTokens ? { max_output_tokens: maxTokens } : {}),
+          ...(temperature !== undefined ? { temperature } : {}),
           ...(useTools ? { tools: asResponsesTools(tools) } : {}),
         };
         if (effort && effort !== 'none') {

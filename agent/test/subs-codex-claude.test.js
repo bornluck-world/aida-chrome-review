@@ -1,3 +1,13 @@
+
+function withProvider(agent, provider) {
+  agent.ctx.providers = {
+    size: 1,
+    default: provider,
+    resolve: () => provider,
+    all: () => [provider],
+    list: () => [{ name: provider.name, type: provider.type, model: provider.model, ok: true, isDefault: true }],
+  };
+}
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -68,10 +78,25 @@ test('gateway endpoints /v1/messages and /v1/responses are exposed and stream re
   const agent = await startTestAgent();
   t.after(() => agent.close());
 
+  const stubProvider = {
+    name: 'stub',
+    type: 'stub',
+    model: 'stub-model',
+    async *stream() {
+      yield { type: 'text', text: 'Hello from gateway' };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  };
+  withProvider(agent, stubProvider);
+
   // Test /v1/messages (Claude Code wire)
   const msgRes = await agent.fetch('/v1/messages', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${agent.token}`,
+    },
     body: JSON.stringify({
       model: 'gemini-3.8-flash-high',
       messages: [{ role: 'user', content: 'Say hello' }],
@@ -85,7 +110,10 @@ test('gateway endpoints /v1/messages and /v1/responses are exposed and stream re
   // Test /v1/responses (Codex wire)
   const respRes = await agent.fetch('/v1/responses', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${agent.token}`,
+    },
     body: JSON.stringify({
       model: 'gemini-3.8-flash-high',
       input: [{ role: 'user', content: 'Say hello' }],
@@ -94,6 +122,7 @@ test('gateway endpoints /v1/messages and /v1/responses are exposed and stream re
   assert.equal(respRes.status, 200);
   const respText = await respRes.text();
   assert.ok(respText.includes('response.created'), 'contains response.created');
+  assert.ok(respText.includes('response.output_text.delta'), 'contains response.output_text.delta');
   assert.ok(respText.includes('[DONE]'), 'contains [DONE]');
 });
 
@@ -836,6 +865,10 @@ import { createAntigravityProvider } from '../src/providers/antigravity.js';
 import { createClaudeSubProvider } from '../src/providers/claude.js';
 import { createCodexProvider } from '../src/providers/codex.js';
 import { createOpenAICompatProvider } from '../src/providers/openai-compat.js';
+import { accessToken as codexAccessToken } from '../src/subs/codex/auth.js';
+import { accessToken as claudeAccessToken } from '../src/subs/claude/auth.js';
+import { accessToken as agAccessToken, forgetAccess as forgetAgAccess } from '../src/subs/antigravity/auth.js';
+import { deleteSub } from '../src/subs/store.js';
 
 async function withHome(fn) {
   const home = mkdtempSync(join(tmpdir(), 'aida-subs-test-'));
@@ -1110,4 +1143,162 @@ test('codex stream reports prompt_tokens and completion_tokens from response.don
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('gateway endpoints reject unauthenticated requests with 401', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  // /v1/messages without token
+  const msgRes = await agent.fetch('/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] }),
+  });
+  assert.equal(msgRes.status, 401);
+  const msgBody = await msgRes.json();
+  assert.equal(msgBody.error, 'missing_bearer_token');
+
+  // /v1/responses without token
+  const respRes = await agent.fetch('/v1/responses', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ input: [{ role: 'user', content: 'hi' }] }),
+  });
+  assert.equal(respRes.status, 401);
+  const respBody = await respRes.json();
+  assert.equal(respBody.error, 'missing_bearer_token');
+});
+
+test('gateway endpoints propagate provider error events without emitting completion events', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const authHeaders = {
+    'content-type': 'application/json',
+    authorization: `Bearer ${agent.token}`,
+  };
+
+  const errProvider = {
+    name: 'err-stub',
+    type: 'stub',
+    model: 'err-model',
+    async *stream() {
+      yield { type: 'error', code: 'insufficient_quota', message: 'Quota exceeded for account' };
+    },
+    async test() { return { ok: true }; },
+  };
+  withProvider(agent, errProvider);
+
+  // /v1/messages should emit event: error and NOT emit message_stop
+  const msgRes = await agent.fetch('/v1/messages', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] }),
+  });
+  assert.equal(msgRes.status, 200);
+  const msgText = await msgRes.text();
+  assert.ok(msgText.includes('event: error'), 'contains event: error');
+  assert.ok(msgText.includes('Quota exceeded for account'), 'contains error message');
+  assert.ok(!msgText.includes('event: message_stop'), 'does not contain message_stop');
+
+  // /v1/responses should emit event: response.failed and NOT emit [DONE]
+  const respRes = await agent.fetch('/v1/responses', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ input: [{ role: 'user', content: 'hi' }] }),
+  });
+  assert.equal(respRes.status, 200);
+  const respText = await respRes.text();
+  assert.ok(respText.includes('event: response.failed'), 'contains event: response.failed');
+  assert.ok(respText.includes('Quota exceeded for account'), 'contains error message');
+  assert.ok(!respText.includes('[DONE]'), 'does not contain [DONE]');
+});
+
+test('gateway /v1/responses passes instructions and handles developer role', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  let capturedReq = null;
+  const captureProvider = {
+    name: 'capture-stub',
+    type: 'stub',
+    model: 'capture-model',
+    async *stream(req) {
+      capturedReq = req;
+      yield { type: 'text', text: 'ok' };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  };
+  withProvider(agent, captureProvider);
+
+  const res = await agent.fetch('/v1/responses', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${agent.token}`,
+    },
+    body: JSON.stringify({
+      model: 'gemini-3.8-flash-high',
+      instructions: 'You are an expert coder.',
+      input: [
+        { role: 'developer', content: 'System instruction' },
+        { role: 'user', content: 'Write code' },
+      ],
+    }),
+  });
+  assert.equal(res.status, 200);
+  const text = await res.text();
+  assert.ok(text.includes('response.output_text.delta'), 'contains output_text delta');
+
+  assert.ok(capturedReq, 'stream received request');
+  assert.equal(capturedReq.system, 'You are an expert coder.', 'passed instructions as system');
+  assert.equal(capturedReq.messages[0].role, 'developer', 'preserved developer role');
+  assert.equal(capturedReq.messages[1].role, 'user', 'preserved user role');
+});
+
+test('token caching is strictly isolated across different home directories', async (t) => {
+  const homeA = mkdtempSync(join(tmpdir(), 'aida-test-homeA-'));
+  const homeB = mkdtempSync(join(tmpdir(), 'aida-test-homeB-'));
+  t.after(() => {
+    try { rmSync(homeA, { recursive: true, force: true }); } catch {}
+    try { rmSync(homeB, { recursive: true, force: true }); } catch {}
+  });
+
+  // 1. Antigravity multi-home cache isolation
+  saveSub('antigravity', { refreshToken: 'r-A' }, { home: homeA });
+  saveSub('antigravity', { refreshToken: 'r-B' }, { home: homeB });
+
+  const fetchA = async () => new Response(JSON.stringify({ access_token: 'ag-token-A', expires_in: 3600 }), { status: 200 });
+  const fetchB = async () => new Response(JSON.stringify({ access_token: 'ag-token-B', expires_in: 3600 }), { status: 200 });
+
+  const agTokenA = await agAccessToken({ home: homeA, deps: { fetchImpl: fetchA } });
+  assert.equal(agTokenA, 'ag-token-A');
+
+  const agTokenB = await agAccessToken({ home: homeB, deps: { fetchImpl: fetchB } });
+  assert.equal(agTokenB, 'ag-token-B');
+
+  // Both are cached per home, not overwriting each other
+  assert.equal(await agAccessToken({ home: homeA }), 'ag-token-A');
+  assert.equal(await agAccessToken({ home: homeB }), 'ag-token-B');
+
+  // 2. Codex & Claude multi-home cache isolation
+  // When homeA is connected, accessing homeA caches its token.
+  // When homeB is disconnected, accessing homeB must NOT return homeA's cached token!
+  deleteSub('codex', { home: homeB });
+  deleteSub('claude', { home: homeB });
+
+  // Accessing homeA caches tokens for homeA
+  const codexTokenA = await codexAccessToken({ home: homeA });
+  assert.ok(codexTokenA, 'homeA codex token obtained and cached');
+
+  const claudeTokenA = await claudeAccessToken({ home: homeA });
+  assert.ok(claudeTokenA, 'homeA claude token obtained and cached');
+
+  // If token cache crossed storage homes, calling accessToken({ home: homeB })
+  // would immediately return homeA's cached token before reading homeB.
+  // With per-home isolation, homeB is read from disk, found disconnected, and rejects.
+  await assert.rejects(() => codexAccessToken({ home: homeB }), { code: 'not_connected' });
+  await assert.rejects(() => claudeAccessToken({ home: homeB }), { code: 'not_connected' });
 });

@@ -102,7 +102,7 @@ export async function exchangeCode({ code, redirectUri, config = {}, home, deps 
 
   const email = await fetchEmail(data.access_token, deps);
   saveSub(SUB_ID, { refreshToken: data.refresh_token, email }, storeOpts(home));
-  cacheAccess(data.access_token, data.expires_in);
+  cacheAccess(data.access_token, data.expires_in, home);
   return { email, expiresAt: expiryFrom(data.expires_in) };
 }
 
@@ -118,15 +118,27 @@ function storeOpts(home) {
  * to disk. Refreshed a minute before expiry so a request never races the
  * boundary.
  */
-let cached = { token: null, expiresAt: 0 };
+const cachedByHome = new Map();
 const SKEW_MS = 60_000;
+
+function cacheKey(home) {
+  return home ? String(home) : '__default__';
+}
 
 function expiryFrom(expiresIn) {
   return Date.now() + (Number(expiresIn) || 3600) * 1000;
 }
 
-function cacheAccess(token, expiresIn) {
-  cached = { token, expiresAt: expiryFrom(expiresIn) };
+function cacheAccess(token, expiresIn, home = null) {
+  cachedByHome.set(cacheKey(home), { token, expiresAt: expiryFrom(expiresIn) });
+}
+
+function getCached(home = null) {
+  const entry = cachedByHome.get(cacheKey(home));
+  if (entry?.token && Date.now() < entry.expiresAt - SKEW_MS) {
+    return entry.token;
+  }
+  return null;
 }
 
 /**
@@ -138,7 +150,8 @@ function cacheAccess(token, expiresIn) {
  * subscription is present but no longer valid.
  */
 export async function accessToken({ config = {}, home, deps = {} } = {}) {
-  if (cached.token && Date.now() < cached.expiresAt - SKEW_MS) return cached.token;
+  const cached = getCached(home);
+  if (cached) return cached;
 
   const stored = readSub(SUB_ID, storeOpts(home));
   if (!stored) {
@@ -155,11 +168,15 @@ export async function accessToken({ config = {}, home, deps = {} } = {}) {
     grant_type: 'refresh_token',
   }, deps);
 
-  cacheAccess(data.access_token, data.expires_in);
-  return cached.token;
+  cacheAccess(data.access_token, data.expires_in, home);
+  return data.access_token;
 }
 
 /** Drop the cached access token — used on sign-out so a later call re-checks the store. */
-export function forgetAccess() {
-  cached = { token: null, expiresAt: 0 };
+export function forgetAccess({ home } = {}) {
+  if (home !== undefined && home !== null) {
+    cachedByHome.delete(cacheKey(home));
+  } else {
+    cachedByHome.clear();
+  }
 }

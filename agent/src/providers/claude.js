@@ -59,7 +59,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     return estimateTokens(text);
   }
 
-  async function* stream({ messages = [], system, tools, effort: turnEffort, signal } = {}) {
+  async function* stream({ messages = [], system, tools, effort: turnEffort, signal, model: reqModel, maxTokens, temperature } = {}) {
     if (!connected()) {
       yield errorEvent(new ProviderError('not_connected', 'Not signed in to Claude — connect it on the Subs tab.'));
       return;
@@ -73,7 +73,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
       return;
     }
 
-    const model = toWireModel(currentModel());
+    const model = toWireModel(reqModel || currentModel());
     function formatClaudeContent(content) {
       if (typeof content === 'string') return content;
       if (Array.isArray(content)) {
@@ -122,7 +122,8 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     const reqBody = {
       model,
       messages: formatted,
-      max_tokens: describe().maxOutputTokens,
+      max_tokens: maxTokens ?? describe().maxOutputTokens,
+      ...(temperature !== undefined ? { temperature } : {}),
       stream: true,
       ...(effectiveSystem ? { system: effectiveSystem } : {}),
       ...(tools?.length ? { tools } : {}),

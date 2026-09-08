@@ -306,14 +306,14 @@ export function deleteSub(id, { home = aidaHome() } = {}) {
   if (!isSubId(id)) return false;
   try {
     const p = file(id, home);
-    if (!existsSync(p)) return false;
-    rmSync(p);
+    const had = existsSync(p);
+    if (had) rmSync(p);
     try {
       const dir = join(home, SUBS_DIR);
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       writeFileSync(disconnectedFile(id, home), `${Date.now()}\n`, { mode: 0o600, flag: 'w' });
     } catch {}
-    return true;
+    return had;
   } catch {
     return false;
   }

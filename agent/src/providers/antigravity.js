@@ -272,14 +272,14 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     };
   }
 
-  async function* stream({ messages, system, tools, maxTokens, signal } = {}) {
+  async function* stream({ messages, system, tools, maxTokens, signal, model: reqModel, temperature: reqTemp } = {}) {
     if (!connected()) {
       // A turn to a signed-out subscription is a stated failure the panel can
       // read, not a throw that ends the turn without a reason.
       yield errorEvent(new ProviderError('not_connected', 'Not signed in to Antigravity — connect it on the Subs tab.'));
       return;
     }
-    const model = currentModel();
+    const model = reqModel || currentModel();
     if (!model) {
       yield errorEvent(new ProviderError('no_model_selected', 'No Antigravity model is selected — tick one on the Subs tab.'));
       return;
@@ -301,7 +301,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         contents: toContents(messages),
         ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
         ...(tools?.length ? { tools: [{ functionDeclarations: toFunctionDeclarations(tools) }] } : {}),
-        generationConfig: { temperature, maxOutputTokens: params.maxOutputTokens },
+        generationConfig: { temperature: reqTemp ?? temperature, maxOutputTokens: params.maxOutputTokens },
       },
     };
 

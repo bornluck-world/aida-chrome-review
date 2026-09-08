@@ -57,8 +57,8 @@ async function ensureDefaultSelection(ctx, id, sub, token, available = null) {
  */
 
 /** The loopback URL Google redirects to — the agent's own server, any path. */
-function redirectUri(ctx) {
-  return `http://127.0.0.1:${ctx.config.port}/subs/antigravity/callback`;
+function redirectUri(ctx, id = 'antigravity') {
+  return `http://127.0.0.1:${ctx.config.port}/subs/${id}/callback`;
 }
 
 /**
@@ -73,6 +73,7 @@ export function subsCallbackRoutes(ctx) {
   const router = Router();
 
   router.get('/subs/:id/callback', async (req, res) => {
+    const subId = req.params.id || 'antigravity';
     const { code, error } = req.query;
     const done = (title, body, ok) => {
       res.status(ok ? 200 : 400).type('html').send(
@@ -89,11 +90,13 @@ export function subsCallbackRoutes(ctx) {
     }
 
     try {
-      const subId = req.params.id || 'antigravity';
-    const sub = ctx.subs.get(subId);
+      const sub = ctx.subs.get(subId);
+      if (!sub) {
+        return done('Sign-in failed', `Unknown subscription "${subId}".`, false);
+      }
       const { email } = await sub.auth.exchangeCode({
         code,
-        redirectUri: redirectUri(ctx),
+        redirectUri: redirectUri(ctx, subId),
         config: ctx.config,
         home: ctx.config.home,
       });
@@ -102,10 +105,10 @@ export function subsCallbackRoutes(ctx) {
       // a box is ticked. The access token was just cached by the exchange.
       try {
         const token = await sub.auth.accessToken({ config: ctx.config, home: ctx.config.home });
-        await ensureDefaultSelection(ctx, 'antigravity', sub, token);
+        await ensureDefaultSelection(ctx, subId, sub, token);
       } catch { /* a failed default is not a failed sign-in */ }
       log.info('sub_connected', { id: subId, email: email ? '<set>' : null });
-      return done('Signed in to Antigravity', 'You can close this window and return to AIDA.', true);
+      return done(`Signed in to ${sub?.label || subId}`, 'You can close this window and return to AIDA.', true);
     } catch (err) {
       log.warn('sub_callback_failed', { id: subId, code: err?.code, message: err?.message });
       return done('Sign-in failed', 'The token exchange did not complete. Try again from AIDA.', false);
@@ -142,7 +145,7 @@ export function subsRoutes(ctx) {
       log.info('sub_reconnected', { id: req.params.id });
       return res.json({ connected: true });
     }
-    const url = sub.auth.authUrl({ redirectUri: redirectUri(ctx), config: ctx.config });
+    const url = sub.auth.authUrl({ redirectUri: redirectUri(ctx, req.params.id), config: ctx.config });
     res.json({ authUrl: url });
   });
 
@@ -150,7 +153,7 @@ export function subsRoutes(ctx) {
   router.post('/subs/:id/logout', (req, res) => {
     const sub = ctx.subs.get(req.params.id);
     if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
-    sub.auth.forgetAccess?.();
+    sub.auth.forgetAccess?.({ home: ctx.config.home });
     const had = deleteSub(req.params.id, { home: ctx.config.home });
     log.info('sub_disconnected', { id: req.params.id, had });
     res.json({ connected: false });

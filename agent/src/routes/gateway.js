@@ -41,7 +41,24 @@ export function gatewayRoutes(ctx) {
       })}\n\n`);
 
       let totalTokens = 0;
-      for await (const event of provider.stream({ messages: body.messages || [{ role: 'user', content: 'hello' }], system: body.system })) {
+      for await (const event of provider.stream({
+        model,
+        messages: body.messages || [{ role: 'user', content: 'hello' }],
+        system: body.system,
+        maxTokens: body.max_tokens,
+        temperature: body.temperature,
+        tools: body.tools,
+        effort: body.effort || (body.thinking?.budget_tokens ? 'medium' : undefined),
+        signal: req.signal,
+      })) {
+        if (event.type === 'error') {
+          res.write(`event: error\ndata: ${JSON.stringify({
+            type: 'error',
+            error: { type: 'api_error', message: event.message || 'Provider error' }
+          })}\n\n`);
+          res.end();
+          return;
+        }
         if (event.type === 'text' && event.text) {
           res.write(`event: content_block_delta\ndata: ${JSON.stringify({
             type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: event.text }
@@ -104,19 +121,52 @@ export function gatewayRoutes(ctx) {
       }
 
       let fullText = '';
-      const messages = (body.input || []).map((item) => ({
-        role: item.role === 'assistant' ? 'assistant' : 'user',
-        content: typeof item.content === 'string' ? item.content : (item.content?.[0]?.text || ''),
-      }));
+      const messages = (body.input || []).map((item) => {
+        let role = item.role;
+        if (role !== 'assistant' && role !== 'developer' && role !== 'system') {
+          role = 'user';
+        }
+        return {
+          role,
+          content: typeof item.content === 'string' ? item.content : (item.content?.[0]?.text || ''),
+        };
+      });
 
-      for await (const event of provider.stream({ messages: messages.length ? messages : [{ role: 'user', content: 'hello' }] })) {
+      const system = body.instructions || body.system;
+      const maxTokens = body.max_output_tokens || body.max_tokens;
+      const effort = body.reasoning?.effort || body.effort;
+      const tools = body.tools;
+      const temperature = body.temperature;
+
+      for await (const event of provider.stream({
+        model,
+        messages: messages.length ? messages : [{ role: 'user', content: 'hello' }],
+        system,
+        maxTokens,
+        temperature,
+        tools,
+        effort,
+        signal: req.signal,
+      })) {
+        if (event.type === 'error') {
+          res.write(`event: response.failed\ndata: ${JSON.stringify({
+            type: 'response.failed',
+            error: { message: event.message, code: event.code }
+          })}\n\n`);
+          res.end();
+          return;
+        }
         if (event.type === 'text' && event.text) {
           fullText += event.text;
-          res.write(`event: response.text.delta\ndata: ${JSON.stringify({
-            type: 'response.text.delta', output_index: 0, content_index: 0, delta: event.text
+          res.write(`event: response.output_text.delta\ndata: ${JSON.stringify({
+            type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: event.text
           })}\n\n`);
         }
       }
+
+      res.write(`event: response.output_text.done\ndata: ${JSON.stringify({
+        type: 'response.output_text.done', output_index: 0, content_index: 0, text: fullText
+      })}\n\n`);
 
       res.write(`event: response.content_part.done\ndata: ${JSON.stringify({
         type: 'response.content_part.done', output_index: 0, content_index: 0, part: { type: 'text', text: fullText }

@@ -59,25 +59,38 @@ export async function exchangeCode({ code, redirectUri, config = {}, home, deps 
   const refreshToken = data.refresh_token || data.access_token;
   const email = (await fetchEmail(data.access_token, deps)) || data.email || null;
   saveSub(SUB_ID, { refreshToken, accessToken: data.access_token, email }, home ? { home } : {});
-  cacheAccess(data.access_token || refreshToken, data.expires_in || 3600);
+  cacheAccess(data.access_token || refreshToken, data.expires_in || 3600, home);
   return { email, expiresAt: expiryFrom(data.expires_in) };
 }
 
-let cached = { token: null, expiresAt: 0 };
+const cachedByHome = new Map();
 const SKEW_MS = 60_000;
+
+function cacheKey(home) {
+  return home ? String(home) : '__default__';
+}
 
 function expiryFrom(expiresIn) {
   return Date.now() + (Number(expiresIn) || 3600) * 1000;
 }
 
-function cacheAccess(token, expiresIn) {
-  cached = { token, expiresAt: expiryFrom(expiresIn) };
+function cacheAccess(token, expiresIn, home = null) {
+  cachedByHome.set(cacheKey(home), { token, expiresAt: expiryFrom(expiresIn) });
+}
+
+function getCached(home = null) {
+  const entry = cachedByHome.get(cacheKey(home));
+  if (entry?.token && Date.now() < entry.expiresAt - SKEW_MS) {
+    return entry.token;
+  }
+  return null;
 }
 
 export async function accessToken({ config = {}, home, deps = {}, forceRefresh = false } = {}) {
-  if (!forceRefresh && cached.token && Date.now() < cached.expiresAt - SKEW_MS) return cached.token;
+  const cached = getCached(home);
+  if (!forceRefresh && cached) return cached;
 
-  if (forceRefresh) forgetAccess();
+  if (forceRefresh) forgetAccess({ home });
 
   let stored = readSub(SUB_ID, home ? { home } : {});
   if (!stored) {
@@ -88,7 +101,7 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
 
   const isExpired = stored.expiresAt && Date.now() >= stored.expiresAt - SKEW_MS;
   if (!forceRefresh && stored.accessToken && !isExpired) {
-    cacheAccess(stored.accessToken, stored.expiresAt ? Math.max(60, Math.floor((stored.expiresAt - Date.now()) / 1000)) : 3600);
+    cacheAccess(stored.accessToken, stored.expiresAt ? Math.max(60, Math.floor((stored.expiresAt - Date.now()) / 1000)) : 3600, home);
     if (!stored.email || !stored.email.includes('@')) {
       fetchEmail(stored.accessToken, deps).then((em) => {
         if (em) {
@@ -109,7 +122,7 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
         refresh_token: stored.refreshToken,
       }, deps);
 
-      cacheAccess(data.access_token, data.expires_in);
+      cacheAccess(data.access_token, data.expires_in, home);
       stored.accessToken = data.access_token;
       if (data.refresh_token) stored.refreshToken = data.refresh_token;
       stored.expiresAt = expiryFrom(data.expires_in);
@@ -118,11 +131,11 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
         if (em) stored.email = em;
       }
       saveSub(SUB_ID, stored, home ? { home } : {});
-      return cached.token;
+      return data.access_token;
     } catch (refreshErr) {
       const reRead = readSub(SUB_ID, home ? { home } : {});
       if (reRead?.accessToken && reRead.accessToken !== stored.accessToken) {
-        cacheAccess(reRead.accessToken, 3600);
+        cacheAccess(reRead.accessToken, 3600, home);
         return reRead.accessToken;
       }
       if (stored.accessToken && !forceRefresh) {
@@ -139,6 +152,10 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
   throw err;
 }
 
-export function forgetAccess() {
-  cached = { token: null, expiresAt: 0 };
+export function forgetAccess({ home } = {}) {
+  if (home !== undefined && home !== null) {
+    cachedByHome.delete(cacheKey(home));
+  } else {
+    cachedByHome.clear();
+  }
 }

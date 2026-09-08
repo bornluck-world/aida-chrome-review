@@ -187,12 +187,12 @@ export function createApp(ctx) {
   // The OAuth callback carries no bearer token — it is Google's browser
   // redirect — so it is public like the pairing routes it sits beside.
   app.use(subsCallbackRoutes(ctx));
-  app.use(gatewayRoutes(ctx));
 
   // Everything below requires a paired origin *and* a valid token. Order
   // matters — reject an unknown origin before doing any token work.
   app.use(originGuard(ctx));
   app.use(requireAuth(ctx));
+  app.use(gatewayRoutes(ctx));
 
   app.get('/whoami', (req, res) => {
     res.json({
