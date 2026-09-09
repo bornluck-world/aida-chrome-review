@@ -1,3 +1,4 @@
+import { claudeUserAgent } from '../subs/extension-version.js';
 import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
 import { accessToken } from '../subs/claude/auth.js';
 import { DEFAULT_EFFORT, EFFORTS } from '../subs/claude/constants.js';
@@ -157,7 +158,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     } else {
       headers['authorization'] = `Bearer ${token}`;
       headers['anthropic-beta'] = 'claude-code-20250219,oauth-2025-04-20';
-      headers['user-agent'] = 'claude-cli/2.1.261 (external, sdk-cli)';
+      headers['user-agent'] = claudeUserAgent();
     }
 
     if (thinkingBudget || (effort && effort !== 'none')) {

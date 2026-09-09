@@ -1191,3 +1191,21 @@ start-aida-19222.bat      double-clickable start — the main browser
 start-aida-19223.bat      the same for a second browser (relay only)
 INSTRUCTION.md            first run, start to finish
 ```
+
+## Provider client versions
+
+Codex and Claude subscription requests derive their User-Agent versions from
+installed VS Code extensions rather than fixed request-header literals. Claude
+uses the `anthropic.claude-code` package version (including the OAuth profile
+request). Codex runs the installed `openai.chatgpt` extension's bundled client
+with `--version`: its marketplace version and client protocol version differ.
+The Codex models `client_version` parameter uses the same resolved client version.
+
+Discovery checks standard stable, Insiders and remote-server extension folders;
+`VSCODE_EXTENSIONS` can specify a custom extensions directory and
+`VSCODE_PORTABLE` adds the portable extensions directory. The newest compatible,
+non-obsolete installed version wins. Directories are rechecked on requests so
+extension updates need no AIDA restart; successful Codex binary version reads are
+cached by file path, modification time and size. Missing or unusable installs
+retain compatibility defaults (Codex 0.153.0, Claude 2.1.261). Antigravity is
+unchanged. Restart AIDA once after deploying this code to load the new resolver.

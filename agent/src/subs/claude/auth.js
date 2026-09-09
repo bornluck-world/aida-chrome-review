@@ -1,3 +1,4 @@
+import { claudeUserAgent } from '../extension-version.js';
 import { claudeConfig } from './constants.js';
 import { readSub, saveSub } from '../store.js';
 
@@ -36,7 +37,7 @@ export async function fetchEmail(accessToken, { fetchImpl = fetch } = {}) {
       headers: {
         authorization: `Bearer ${accessToken}`,
         'anthropic-beta': 'oauth-2025-04-20',
-        'user-agent': 'claude-code/2.1.260',
+        'user-agent': claudeUserAgent({ auth: true }),
       },
     });
     if (!res.ok) return null;

@@ -1,3 +1,4 @@
+import { claudeUserAgent } from '../extension-version.js';
 
 function formatResetTime(raw) {
   if (!raw) return '—';
@@ -24,7 +25,7 @@ export async function fetchModels(token, opts = {}) {
           'authorization': `Bearer ${token}`,
           'anthropic-version': '2023-06-01',
           'anthropic-beta': 'claude-code-20250219,oauth-2025-04-20',
-          'user-agent': 'claude-cli/2.1.261 (external, sdk-cli)',
+          'user-agent': claudeUserAgent(),
         },
       });
       if (res.ok) {
@@ -76,7 +77,7 @@ export async function fetchQuota(token, opts = {}) {
         headers: {
           authorization: `Bearer ${token}`,
           'anthropic-beta': 'claude-code-20250219,oauth-2025-04-20',
-          'user-agent': 'claude-cli/2.1.261 (external, sdk-cli)',
+          'user-agent': claudeUserAgent(),
         },
       });
       if (res.ok) {

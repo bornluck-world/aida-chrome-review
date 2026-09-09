@@ -1,3 +1,4 @@
+import { codexUserAgent, extensionVersion } from '../extension-version.js';
 function formatResetTime(ts) {
   if (!ts) return '—';
   const d = typeof ts === 'number' ? new Date(ts * 1000) : new Date(ts);
@@ -54,13 +55,14 @@ export async function fetchModels(token, opts = {}) {
 
   if (token) {
     try {
+      const version = extensionVersion('codex');
       const headers = {
         'Authorization': `Bearer ${token}`,
-        'User-Agent': 'codex/0.153.0 (windows-x86_64)',
+        'User-Agent': codexUserAgent(version),
       };
       if (accountId) headers['ChatGPT-Account-Id'] = accountId;
 
-      const res = await fetchImpl('https://chatgpt.com/backend-api/codex/models?client_version=0.153.0', { headers });
+      const res = await fetchImpl(`https://chatgpt.com/backend-api/codex/models?client_version=${encodeURIComponent(version)}`, { headers });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.models) && data.models.length > 0) {
@@ -98,7 +100,7 @@ export async function fetchQuota(token, opts = {}) {
     if (token) {
       const headers = {
         'Authorization': `Bearer ${token}`,
-        'User-Agent': 'codex/0.153.0 (windows-x86_64)',
+        'User-Agent': codexUserAgent(),
       };
       if (accountId) headers['ChatGPT-Account-Id'] = accountId;
 
