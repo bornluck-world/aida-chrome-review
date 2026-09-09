@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { claudeUserAgent } from '../extension-version.js';
 import { claudeConfig } from './constants.js';
 import { readSub, saveSub } from '../store.js';
@@ -31,6 +32,39 @@ async function tokenRequest(c, body, { fetchImpl = fetch } = {}) {
   return data;
 }
 
+/**
+ * A stable, non-reversible mark for the credential an email was read from.
+ *
+ * Not the token, and not a slice of it: a subscription record is the one file
+ * in `.aida` that must never leak key material, so what is stored is a hash
+ * prefix — enough to tell "same credential" from "different credential", and
+ * nothing that could be replayed.
+ */
+export function emailFingerprint(token) {
+  if (!token || typeof token !== 'string') return null;
+  return createHash('sha256').update(token).digest('hex').slice(0, 16);
+}
+
+/**
+ * Whether the stored address still describes whoever these tokens belong to.
+ *
+ * The Claude CLI's credential file states no email at all, so a stored address
+ * can only ever have come from the profile endpoint — and it stays right up
+ * until the person signs in as someone else, at which point nothing in the file
+ * contradicts it. The old check asked only whether the string *looked* like an
+ * email, which a wrong address passes as easily as a right one, so a stale
+ * label was indistinguishable from a fresh one ([D184](../../../../SUMMARIZE.md#d184)).
+ *
+ * This asks the question that actually matters: was this address fetched with
+ * the credential we are holding now? A record written before this field existed
+ * has no fingerprint, so it re-reads once and then settles.
+ */
+export function emailIsStale(stored) {
+  if (!stored?.email || !String(stored.email).includes('@')) return true;
+  const mark = emailFingerprint(stored.refreshToken || stored.accessToken);
+  return !mark || stored.emailFrom !== mark;
+}
+
 export async function fetchEmail(accessToken, { fetchImpl = fetch } = {}) {
   try {
     const res = await fetchImpl('https://api.anthropic.com/api/oauth/profile', {
@@ -59,7 +93,12 @@ export async function exchangeCode({ code, redirectUri, config = {}, home, deps 
 
   const refreshToken = data.refresh_token || data.access_token;
   const email = (await fetchEmail(data.access_token, deps)) || data.email || null;
-  saveSub(SUB_ID, { refreshToken, accessToken: data.access_token, email }, home ? { home } : {});
+  saveSub(SUB_ID, {
+    refreshToken,
+    accessToken: data.access_token,
+    email,
+    emailFrom: email ? emailFingerprint(refreshToken) : null,
+  }, home ? { home } : {});
   cacheAccess(data.access_token || refreshToken, data.expires_in || 3600, home);
   return { email, expiresAt: expiryFrom(data.expires_in) };
 }
@@ -103,10 +142,11 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
   const isExpired = stored.expiresAt && Date.now() >= stored.expiresAt - SKEW_MS;
   if (!forceRefresh && stored.accessToken && !isExpired) {
     cacheAccess(stored.accessToken, stored.expiresAt ? Math.max(60, Math.floor((stored.expiresAt - Date.now()) / 1000)) : 3600, home);
-    if (!stored.email || !stored.email.includes('@')) {
+    if (emailIsStale(stored)) {
       fetchEmail(stored.accessToken, deps).then((em) => {
         if (em) {
           stored.email = em;
+          stored.emailFrom = emailFingerprint(stored.refreshToken || stored.accessToken);
           saveSub(SUB_ID, stored, home ? { home } : {});
         }
       }).catch(() => {});
@@ -127,9 +167,12 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
       stored.accessToken = data.access_token;
       if (data.refresh_token) stored.refreshToken = data.refresh_token;
       stored.expiresAt = expiryFrom(data.expires_in);
-      if (!stored.email || !stored.email.includes('@')) {
+      if (emailIsStale(stored)) {
         const em = await fetchEmail(data.access_token, deps);
-        if (em) stored.email = em;
+        if (em) {
+          stored.email = em;
+          stored.emailFrom = emailFingerprint(stored.refreshToken || stored.accessToken);
+        }
       }
       saveSub(SUB_ID, stored, home ? { home } : {});
       return data.access_token;

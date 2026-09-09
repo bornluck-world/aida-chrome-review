@@ -190,6 +190,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D181](#d181) | A subscription speaks the house dialect — tools, skills, and streaming | 2026-08-27 |
 | [D182](#d182) | A tool loop condenses its own history while it is still running | 2026-09-03 |
 | [D183](#d183) | The Antigravity header names Go’s platform, not Node’s | 2026-09-05 |
+| [D184](#d184) | An address nobody signed in with, and the guard it satisfied | 2026-09-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -8634,3 +8635,89 @@ four plans each driven through the real `fetchQuota` against its own recorded
 payload, a thirty-day window in the *secondary* slot still not called weekly, an
 unheard-of length described, and the endpoint-down placeholder for a known Free
 account.
+
+## D184
+### An address nobody signed in with, and the guard it satisfied
+
+The Subs tab reported the same Claude account no matter which account was signed
+in. Not a caching bug and not a stale read: the address was never that account's
+in the first place.
+
+`~/.claude/.credentials.json` states **no email**. Its `claudeAiOauth` object
+carries tokens, `expiresAt`, `subscriptionType` and `scopes` — and nothing that
+names a person. So auto-discovery had nothing to read, and filled the gap with a
+literal:
+
+```js
+const email = oauth.email || raw.email || 'someone@example.com';  // the shape of it
+```
+
+Both alternatives are always `undefined`, which makes the third one not a
+fallback but **the only value this ever produced** — on every machine, for every
+account. It was written as a default for a rare case that turned out to be the
+only case.
+
+**The seed then disabled its own repair.** Three sites existed to replace it,
+each gated the same way:
+
+```js
+if (!stored.email || !stored.email.includes('@')) { /* fetch the real one */ }
+```
+
+That guard asks whether the address *looks* like an address. The literal looks
+exactly like one, so all three concluded the value was already good and the
+profile endpoint was never called. A placeholder that fails the check is a
+placeholder; one that passes it is indistinguishable from an answer.
+
+**And the sync only carried half the credential.** `syncWithCliCredentials`
+updates `accessToken`, `refreshToken`, `expiresAt` and `subscriptionType` when
+the CLI file changes — so switching accounts *did* move the tokens, and requests
+genuinely went to the new account. Its email line is `oauth.email || cred.email`,
+which is `undefined`, so the label never moved. The panel captioned the new
+account with the old name: the one part of the record that was wrong was the
+only part a person can see.
+
+**Unknown now reads as unknown**, which is what makes the existing machinery
+work: the literal is `null`, so a missing address is missing and the guards fire.
+
+**And the guard asks a question that a wrong answer can fail.** `emailIsStale`
+replaces "does this look like an email" with **"was this address read using the
+credential we are holding now?"** — tracked as `emailFrom`, a 16-character
+SHA-256 prefix of the refresh token. A hash rather than the token or a slice of
+it, because a subscription record is the file that must never carry replayable
+material; it only ever needs to answer *same credential or different one*.
+
+Signing in as somebody else writes a new refresh token, the fingerprint stops
+matching, and the address is re-read once and re-stamped. A record written
+before the field existed has no fingerprint, so it re-reads once and settles —
+the migration needs no special case. When the credential has not changed,
+nothing is fetched, so the common path costs no round trip.
+
+The bound on the cost is worth stating: AIDA's own token refresh rotates the
+credential, so the address is re-read about as often as the token is — one GET
+that returns the same string. The alternative, checking on every call, is a
+request per panel render for a value that almost never changes.
+
+**Verified live**, which is the only way this class of bug is visible: the real
+record held the literal and no fingerprint, was re-read from
+`/api/oauth/profile`, and came back as the same address — the value was right on
+this machine by coincidence, and is now right by measurement. Four tests: the
+fingerprint reveals nothing of the token and is stable per credential; a changed
+credential is stale where the old check saw nothing wrong; an account switch
+re-reads exactly once and then settles; and no file under `agent/src` contains a
+personal address at all.
+
+**A test asserted the bug.** `connected subscriptions report user emails rather
+than placeholder strings` required every connected subscription to state
+something containing `@` — which, given a credential file with no email, could
+only be satisfied by inventing one. It now permits an unresolved address and
+forbids an invented one. A test that demands a value the system cannot honestly
+produce is a test that will be satisfied dishonestly.
+
+**One found on the way.** `readSub` syncs any `claude` record against the real
+`~/.claude/.credentials.json` regardless of which AIDA home it was handed, so a
+test using a temp home still read the developer's own token — the fixture's
+credential was replaced by a live one and the test measured the machine it ran
+on. It now points `HOME`/`USERPROFILE` at an empty directory, which `os.homedir()`
+re-reads per call. The same shape as the codex fixture leak recorded just above: a temp
+`home` isolates the AIDA store and nothing else.

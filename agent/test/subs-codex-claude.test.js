@@ -10,6 +10,7 @@ function withProvider(agent, provider) {
 }
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
 
 import { createSubs } from '../src/subs/index.js';
 import { readSub, subStatus, subSelection } from '../src/subs/store.js';
@@ -32,21 +33,6 @@ test('createSubs lists antigravity, codex, and claude as built subscriptions', (
   assert.ok(byId.claude, 'claude is present');
   assert.equal(byId.claude.built, true, 'claude is built');
   assert.equal(byId.claude.label, 'Anthropic Claude');
-});
-
-test('connected subscriptions report user emails rather than placeholder strings', () => {
-  const subs = createSubs();
-  const list = subs.list();
-  const byId = Object.fromEntries(list.map((s) => [s.id, s]));
-
-  for (const id of ['antigravity', 'codex', 'claude']) {
-    const sub = byId[id];
-    if (sub && sub.connected) {
-      assert.ok(sub.email && sub.email.includes('@'), `${id} email should contain @, got ${sub.email}`);
-      assert.ok(!sub.email.startsWith('ChatGPT'), `${id} email must not be placeholder ChatGPT (...)`);
-      assert.ok(!sub.email.startsWith('Claude ('), `${id} email must not be placeholder Claude (...)`);
-    }
-  }
 });
 
 test('codex and claude api fetchModels return models with limits', async () => {
@@ -2179,5 +2165,164 @@ test('with the endpoint down, a Free account is offered one monthly gauge, not t
     assert.equal(quota.buckets[2].utilization, 'Plan: FREE');
   } finally {
     rmSync(testHome, { recursive: true, force: true });
+  }
+});
+
+test('a connected subscription reports a real address or none, never an invented one', () => {
+  // Rewritten. This test used to require every connected subscription to state
+  // an email containing `@`, which is exactly the assumption that produced the
+  // bug: the Claude CLI's credential file carries no email, so the only way to
+  // satisfy the assertion without a network call was a hardcoded literal — and
+  // a literal satisfies it forever, on every account. Unknown is now allowed;
+  // invented is not ([D184](../../SUMMARIZE.md#d184)).
+  const subs = createSubs();
+  const byId = Object.fromEntries(subs.list().map((s) => [s.id, s]));
+
+  for (const id of ['antigravity', 'codex', 'claude']) {
+    const sub = byId[id];
+    if (!sub?.connected) continue;
+    if (sub.email === null || sub.email === undefined) continue; // not resolved yet
+    assert.ok(sub.email.includes('@'), `${id} email should contain @, got ${sub.email}`);
+    assert.ok(!sub.email.startsWith('ChatGPT'), `${id} email must not be placeholder ChatGPT (...)`);
+    assert.ok(!sub.email.startsWith('Claude ('), `${id} email must not be placeholder Claude (...)`);
+  }
+});
+
+test('nothing in the agent hardcodes a personal email address', () => {
+  // The literal that caused this was one line, and it read like a harmless
+  // default. It was not a default: the value it stood in for is never present,
+  // so it was the only address the Claude subscription ever reported — the
+  // same one on every machine and after every account switch. A real address
+  // in source outlives the account it was copied from.
+  const root = new URL('../src/', import.meta.url);
+  const files = readdirSync(root, { recursive: true })
+    .map((f) => String(f).replace(/\\/g, '/'))
+    .filter((f) => f.endsWith('.js'));
+
+  const offenders = [];
+  for (const rel of files) {
+    const text = readFileSync(new URL(rel, root), 'utf8');
+    for (const m of text.matchAll(/['"`]([A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[a-z]{2,})['"`]/gi)) {
+      if (/@example\.(com|org)$/i.test(m[1])) continue; // documentation and fixtures
+      offenders.push(`${rel}: ${m[1]}`);
+    }
+  }
+  assert.deepEqual(offenders, [], 'an address in source is a default that cannot be signed out of');
+});
+
+test('an email is stale when it was read from a credential we no longer hold', async () => {
+  const { emailIsStale, emailFingerprint } = await import('../src/subs/claude/auth.js');
+
+  // The fingerprint is not the token and cannot be turned back into it: a
+  // subscription record is the file that must never carry replayable material.
+  const mark = emailFingerprint('token-A');
+  assert.equal(typeof mark, 'string');
+  assert.equal(mark.length, 16);
+  assert.ok(!'token-A'.includes(mark) && !mark.includes('token-A'), 'the mark reveals nothing of the token');
+  assert.equal(emailFingerprint('token-A'), mark, 'same credential, same mark');
+  assert.notEqual(emailFingerprint('token-B'), mark, 'different credential, different mark');
+  assert.equal(emailFingerprint(null), null);
+  assert.equal(emailFingerprint(''), null);
+
+  // Fetched with the credential in hand: current.
+  assert.equal(emailIsStale({ refreshToken: 'token-A', email: 'a@b.co', emailFrom: mark }), false);
+
+  // The account was switched, so the credential changed. This is the case the
+  // old `includes('@')` check could not see, because the wrong address looks
+  // exactly as valid as the right one.
+  assert.equal(emailIsStale({ refreshToken: 'token-B', email: 'a@b.co', emailFrom: mark }), true);
+
+  // A record written before this field existed re-reads once, then settles.
+  assert.equal(emailIsStale({ refreshToken: 'token-A', email: 'a@b.co' }), true);
+
+  // Missing or malformed is still stale, as before.
+  assert.equal(emailIsStale({ refreshToken: 'token-A', email: null, emailFrom: mark }), true);
+  assert.equal(emailIsStale({ refreshToken: 'token-A', email: 'not-an-email', emailFrom: mark }), true);
+  assert.equal(emailIsStale({}), true);
+  assert.equal(emailIsStale(null), true);
+
+  // With no credential at all there is nothing to compare against, so the
+  // answer is stale rather than a confident yes.
+  assert.equal(emailIsStale({ email: 'a@b.co', emailFrom: mark }), true);
+
+  // The access token stands in when there is no refresh token, because that is
+  // what the store falls back to when it seeds a record.
+  assert.equal(
+    emailIsStale({ accessToken: 'token-A', email: 'a@b.co', emailFrom: emailFingerprint('token-A') }),
+    false,
+  );
+});
+
+test('switching accounts re-reads the address instead of relabelling the new one', async () => {
+  const { fetchQuota } = await import('../src/subs/claude/api.js');
+  const { emailFingerprint } = await import('../src/subs/claude/auth.js');
+  const { saveSub, readSub } = await import('../src/subs/store.js');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+
+  const home = mkdtempSync(join(tmpdir(), 'aida-claude-email-'));
+
+  // A home directory of its own as well as an AIDA home. `readSub` syncs every
+  // claude record against `~/.claude/.credentials.json` on the *real* machine,
+  // so without this the developer's own token replaces the fixture's and the
+  // test measures their credentials instead of its own. `os.homedir()` reads
+  // these variables on each call, so pointing them at an empty directory makes
+  // the sync a no-op.
+  const priorHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  const fakeUserHome = mkdtempSync(join(tmpdir(), 'aida-claude-cli-'));
+  process.env.HOME = fakeUserHome;
+  process.env.USERPROFILE = fakeUserHome;
+
+  try {
+    // Signed in as the first account, address resolved from its credential.
+    saveSub('claude', {
+      refreshToken: 'token-first',
+      email: 'first@account.test',
+      emailFrom: emailFingerprint('token-first'),
+    }, { home });
+
+    let profileCalls = 0;
+    const deps = {
+      fetchImpl: async (url) => {
+        if (String(url).includes('oauth/profile')) {
+          profileCalls += 1;
+          return { ok: true, json: async () => ({ account: { email: 'second@account.test' } }) };
+        }
+        return { ok: true, json: async () => ({ five_hour: { utilization: 1 } }) };
+      },
+    };
+
+    // Nothing changed yet, so nothing is re-read: the label is not refetched on
+    // every call, only when the credential it came from is gone.
+    await fetchQuota('access-first', { deps, home });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(profileCalls, 0, 'a current address is not re-fetched');
+    assert.equal(readSub('claude', { home }).email, 'first@account.test');
+
+    // Now the person signs in as somebody else. The CLI writes a new token; no
+    // part of that file states who it belongs to.
+    const rec = readSub('claude', { home });
+    saveSub('claude', { ...rec, refreshToken: 'token-second' }, { home });
+
+    await fetchQuota('access-second', { deps, home });
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(profileCalls, 1, 'a changed credential is re-read exactly once');
+    const after = readSub('claude', { home });
+    assert.equal(after.email, 'second@account.test', 'the panel names the account actually signed in');
+    assert.equal(after.emailFrom, emailFingerprint('token-second'), 'and remembers which credential said so');
+
+    // And it settles: the next call does not ask again.
+    await fetchQuota('access-second', { deps, home });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(profileCalls, 1, 'no re-read once the address matches the credential');
+  } finally {
+    for (const [k, v] of Object.entries(priorHome)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    rmSync(fakeUserHome, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
   }
 });

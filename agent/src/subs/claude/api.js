@@ -13,7 +13,7 @@ function formatResetTime(raw) {
 
 import { CLAUDE_MODELS } from './constants.js';
 import { readSub, saveSub } from '../store.js';
-import { fetchEmail } from './auth.js';
+import { fetchEmail, emailIsStale, emailFingerprint } from './auth.js';
 
 export async function fetchModels(token, opts = {}) {
   const fetchImpl = opts.deps?.fetchImpl ?? fetch;
@@ -58,10 +58,11 @@ export async function fetchModels(token, opts = {}) {
 export async function fetchQuota(token, opts = {}) {
   const stored = readSub('claude', opts.home ? { home: opts.home } : {});
 
-  if (token && (!stored?.email || !stored?.email.includes('@'))) {
+  if (token && stored && emailIsStale(stored)) {
     fetchEmail(token, opts.deps).then((em) => {
-      if (em && stored) {
+      if (em) {
         stored.email = em;
+        stored.emailFrom = emailFingerprint(stored.refreshToken || stored.accessToken);
         saveSub('claude', stored, opts.home ? { home: opts.home } : {});
       }
     }).catch(() => {});

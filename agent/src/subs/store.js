@@ -81,7 +81,15 @@ function autoDiscoverSub(id, home) {
         const oauth = raw.claudeAiOauth || {};
         const refreshToken = oauth.refreshToken || oauth.accessToken;
         if (refreshToken) {
-          const email = oauth.email || raw.email || 'user@example.com';
+          // `null`, never a literal. The CLI's credential file carries no
+          // email at all, so a hardcoded default is not a fallback — it is the
+          // only value this ever produces, on every machine and every account.
+          // Worse, it *looks* like a real address, which satisfies the
+          // `includes('@')` guard the three backfill sites use to decide
+          // whether to fetch the real one — so the seed permanently disabled
+          // its own repair. Unknown has to read as unknown for that to work
+          // ([D184](../../../SUMMARIZE.md#d184)).
+          const email = oauth.email || raw.email || null;
           const rec = {
             refreshToken,
             accessToken: oauth.accessToken || refreshToken,
@@ -171,6 +179,11 @@ function syncWithCliCredentials(id, raw, home) {
           raw.subscriptionType = oauth.subscriptionType;
           changed = true;
         }
+        // Kept for the day the CLI does state an address: it is cheaper than a
+        // round trip. Today it never fires — the file has no email field — so
+        // what actually keeps the label honest is `emailIsStale` in
+        // `claude/auth.js`, which re-reads the profile whenever the credential
+        // the address was derived from is no longer the credential in hand.
         const email = oauth.email || cred.email;
         if (email && email !== raw.email) {
           raw.email = email;
