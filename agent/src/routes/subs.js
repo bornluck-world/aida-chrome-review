@@ -78,12 +78,19 @@ export function subsCallbackRoutes(ctx) {
 
   router.get('/subs/:id/callback', async (req, res) => {
     const subId = req.params.id || 'antigravity';
-    const { code, error } = req.query;
+    const { code, state, error } = req.query;
+    // Every value on this page goes through here. `subId` is a path segment off
+    // a URL anyone can hand the browser, and it is interpolated into the markup
+    // twice — so a link could otherwise choose the script that runs on the
+    // agent's own origin, which is the origin holding the pairing token.
+    const esc = (v) => String(v).replace(/[&<>"']/g, (ch) => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+    ));
     const done = (title, body, ok) => {
       res.status(ok ? 200 : 400).type('html').send(
-        `<!doctype html><meta charset="utf-8"><title>${title}</title>`
+        `<!doctype html><meta charset="utf-8"><title>${esc(title)}</title>`
         + '<body style="font-family:system-ui;text-align:center;padding-top:60px;color:#222">'
-        + `<h1 style="color:${ok ? '#2e7d32' : '#c62828'}">${title}</h1><p>${body}</p>`
+        + `<h1 style="color:${ok ? '#2e7d32' : '#c62828'}">${esc(title)}</h1><p>${esc(body)}</p>`
         + '<script>setTimeout(()=>window.close(),1500)</script></body>',
       );
     };
@@ -99,7 +106,12 @@ export function subsCallbackRoutes(ctx) {
         return done('Sign-in failed', `Unknown subscription "${subId}".`, false);
       }
       const { email } = await sub.auth.exchangeCode({
+        // Handed to every subscription, checked by the ones that sent it. It is
+        // the provider echoing back what `authUrl` minted, so it is what tells
+        // this callback apart from a `GET` any page could have driven at a
+        // loopback port.
         code,
+        state,
         redirectUri: redirectUri(ctx, subId),
         config: ctx.config,
         home: ctx.config.home,
@@ -115,7 +127,15 @@ export function subsCallbackRoutes(ctx) {
       return done(`Signed in to ${sub?.label || subId}`, 'You can close this window and return to AIDA.', true);
     } catch (err) {
       log.warn('sub_callback_failed', { id: subId, code: err?.code, message: err?.message });
-      return done('Sign-in failed', 'The token exchange did not complete. Try again from AIDA.', false);
+      // A rejected `state` already carries the sentence a person can act on —
+      // start again, or "that did not come from you" — and replacing it with
+      // "the token exchange did not complete" would describe a request that was
+      // never made. Everything else keeps the generic line, which is right for
+      // a failure whose detail belongs in the log rather than on a web page.
+      const detail = err?.code === 'oauth_state'
+        ? err.message
+        : 'The token exchange did not complete. Try again from AIDA.';
+      return done('Sign-in failed', detail, false);
     }
   });
 

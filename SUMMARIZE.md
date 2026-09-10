@@ -192,6 +192,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D183](#d183) | The Antigravity header names Go’s platform, not Node’s | 2026-09-05 |
 | [D184](#d184) | An address nobody signed in with, and the guard it satisfied | 2026-09-10 |
 | [D185](#d185) | A card that stays where you left it, and a wait you can stop | 2026-09-10 |
+| [D186](#d186) | The sign-in leg had never been run, and Anthropic checks the parameter it omitted | 2026-09-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -8796,3 +8797,51 @@ quota beside it. A signed-out card and a placeholder both fold, and refusing
 them would leave exactly those two springing open on every paint. The id is
 still checked against the registry, so the file cannot grow an entry for a
 subscription that does not exist.
+
+## D186
+### The sign-in leg had never been run, and Anthropic checks the parameter it omitted
+
+`Invalid OAuth Request — Missing state parameter`. The Claude consent URL
+carried `client_id`, `redirect_uri`, `response_type` and `scope`, and nothing
+else. Anthropic rejects that before the page is drawn.
+
+This is the leg [D178](#d178) recorded as *"the browser sign-in leg is the one
+left to a human"* — everything either side of it is unit-tested against
+recorded shapes, and the one hop nothing had exercised is the one that was
+wrong. Codex's `authUrl` is the same four parameters; it has not been run
+either, and is not fixed here because nothing has reported what OpenAI checks.
+
+**`state` is not decoration on this flow.** The callback is a plain `GET` on a
+loopback port, so without it any page the user happens to visit can drive a code
+into this agent. It is minted with the URL, kept in the process, and checked
+before the token request rather than after — redeeming a code that came back
+under a state nobody minted is exactly what the parameter exists to prevent.
+
+**PKCE goes with it**, in the same helper and for the same reason it is one
+step: a challenge in the URL and a verifier that stays here, so a code
+intercepted on the way back cannot be redeemed alone. Sending state and then
+discovering the exchange wanted `code_verifier` would have been two rounds of
+the same trip.
+
+Both live in memory, not in `.aida`. Their lifetime is minutes, the process that
+builds the URL serves the callback, and an agent restarted mid-sign-in cannot
+complete the exchange anyway — the provider is holding a challenge whose
+verifier is gone. "Start again" is a better answer than a verifier written to
+disk for a sign-in nobody finished. The entry is single use, so a replayed
+callback is refused too, and a second Connect replaces the first: the tab that
+is open is the second one.
+
+**The failure page says which failure it was.** A rejected state carries a
+sentence a person can act on, and it is told from a token-endpoint error by its
+own code (`oauth_state`) rather than by sniffing message text — the page shows
+that message, and it can only do that for text this repo wrote.
+
+**And it escapes what it echoes.** `done()` interpolated the subscription id —
+a path segment off a URL anyone can hand a browser — into the markup twice,
+unescaped. On loopback, but the agent's origin is the origin holding the pairing
+token, so a link could have chosen the script that runs there.
+
+What is verified is the parameter Anthropic named. `scope`, `tokenUrl` and the
+loopback `redirect_uri` this client id will accept are **still unproven** — they
+are the next things to fail if they are wrong, and the first two are already
+overridable through `config.subs.claude`.

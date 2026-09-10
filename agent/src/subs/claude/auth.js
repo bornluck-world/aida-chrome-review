@@ -2,16 +2,30 @@ import { createHash } from 'node:crypto';
 import { claudeUserAgent } from '../extension-version.js';
 import { claudeConfig } from './constants.js';
 import { readSub, saveSub } from '../store.js';
+import { beginAuth, takeAuth } from '../pkce.js';
 
 const SUB_ID = 'claude';
 
+/**
+ * The consent URL, with the two parameters Anthropic will not authorize without.
+ *
+ * `state` is required outright — omitting it answers *"Invalid OAuth Request —
+ * Missing state parameter"* before the page is ever drawn — and PKCE is how
+ * this flow proves the code came back to whoever asked for it. Both halves are
+ * minted together in `pkce.js`; the private ones stay in this process and are
+ * consumed by `exchangeCode` below.
+ */
 export function authUrl({ redirectUri, config = {} } = {}) {
   const c = claudeConfig(config);
+  const { state, codeChallenge } = beginAuth(SUB_ID);
   const params = new URLSearchParams({
     client_id: c.clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
     scope: c.scopes.join(' '),
+    code_challenge: codeChallenge,
+    code_challenge_method: 'S256',
+    state,
   });
   return `${c.authUrl}?${params.toString()}`;
 }
@@ -82,13 +96,22 @@ export async function fetchEmail(accessToken, { fetchImpl = fetch } = {}) {
   }
 }
 
-export async function exchangeCode({ code, redirectUri, config = {}, home, deps = {} } = {}) {
+export async function exchangeCode({ code, state, redirectUri, config = {}, home, deps = {} } = {}) {
   const c = claudeConfig(config);
+  // Before the network call, not after: a code that came back with the wrong
+  // state is one this agent never asked for, and redeeming it would be the
+  // thing the parameter exists to prevent.
+  const { codeVerifier } = takeAuth(SUB_ID, state);
   const data = await tokenRequest(c, {
     client_id: c.clientId,
     code,
     grant_type: 'authorization_code',
     redirect_uri: redirectUri,
+    // The other half of the challenge that travelled in the URL. Required by
+    // the server once a challenge was sent, and sent unconditionally here
+    // because `authUrl` always sends one.
+    code_verifier: codeVerifier,
+    state,
   }, deps);
 
   const refreshToken = data.refresh_token || data.access_token;

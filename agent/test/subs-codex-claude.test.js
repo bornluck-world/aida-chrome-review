@@ -2326,3 +2326,131 @@ test('switching accounts re-reads the address instead of relabelling the new one
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+/* ---------- the Claude consent URL, and the code that comes back ---------- */
+
+/**
+ * The sign-in leg, which had never been run: the authorize request carried no
+ * `state` at all, and Anthropic refuses one that does not — *"Invalid OAuth
+ * Request — Missing state parameter"*, before the consent page is drawn.
+ */
+
+test('the Claude consent URL carries a state and a PKCE challenge, fresh each time', async () => {
+  const { authUrl } = await import('../src/subs/claude/auth.js');
+  const redirectUri = 'http://127.0.0.1:8765/subs/claude/callback';
+
+  const first = new URL(authUrl({ redirectUri }));
+  const q = first.searchParams;
+
+  assert.equal(q.get('response_type'), 'code');
+  assert.equal(q.get('redirect_uri'), redirectUri);
+  // The parameter whose absence is the reported failure.
+  assert.ok(q.get('state'), 'a state is sent');
+  assert.ok(q.get('state').length >= 40, 'and it is a secret, not a marker');
+  // PKCE: the challenge travels, the verifier does not.
+  assert.equal(q.get('code_challenge_method'), 'S256');
+  assert.ok(q.get('code_challenge'), 'a challenge is sent');
+  assert.equal(q.has('code_verifier'), false, 'and never the verifier itself');
+
+  // A second Connect is a second sign-in. Reusing a state would mean one
+  // callback could answer for a different attempt.
+  const second = new URL(authUrl({ redirectUri }));
+  assert.notEqual(second.searchParams.get('state'), q.get('state'));
+  assert.notEqual(second.searchParams.get('code_challenge'), q.get('code_challenge'));
+});
+
+test('a code that comes back with the wrong state is refused before the network', async () => {
+  const { authUrl, exchangeCode } = await import('../src/subs/claude/auth.js');
+  await withHome(async (home) => {
+    const redirectUri = 'http://127.0.0.1:8765/subs/claude/callback';
+    const state = new URL(authUrl({ redirectUri })).searchParams.get('state');
+
+    // The callback route is a plain GET on loopback, so a page the user happens
+    // to visit can drive one. Without the check it would be redeemed.
+    let called = false;
+    const deps = { fetchImpl: async () => { called = true; return new Response('{}', { status: 200 }); } };
+
+    await assert.rejects(
+      () => exchangeCode({ code: 'c', state: 'not-the-one', redirectUri, home, deps }),
+      (err) => err.code === 'oauth_state' && /did not come back with the state/.test(err.message),
+    );
+    await assert.rejects(
+      () => exchangeCode({ code: 'c', redirectUri, home, deps }),
+      (err) => err.code === 'oauth_state',
+      'and a callback with no state at all is the same refusal',
+    );
+    assert.equal(called, false, 'no token request was made for either');
+
+    // The real state was consumed by the first attempt, so a replay of the
+    // genuine callback is refused too — single use, not merely checked.
+    await assert.rejects(
+      () => exchangeCode({ code: 'c', state, redirectUri, home, deps }),
+      (err) => err.code === 'oauth_state' && /no longer in progress/.test(err.message),
+    );
+    assert.equal(called, false);
+  });
+});
+
+test('the exchange sends the verifier for the challenge that went out', async () => {
+  const { createHash } = await import('node:crypto');
+  const { authUrl, exchangeCode, forgetAccess } = await import('../src/subs/claude/auth.js');
+  await withHome(async (home) => {
+    const redirectUri = 'http://127.0.0.1:8765/subs/claude/callback';
+    const url = new URL(authUrl({ redirectUri }));
+    const state = url.searchParams.get('state');
+    const challenge = url.searchParams.get('code_challenge');
+
+    let body = null;
+    const deps = {
+      fetchImpl: async (target, init) => {
+        // The profile fetch rides the same stub; only the token call is asserted.
+        if (String(target).includes('/oauth/profile')) {
+          return new Response(JSON.stringify({ account: { email: 'me@example.com' } }), { status: 200 });
+        }
+        body = JSON.parse(init.body);
+        return new Response(JSON.stringify({ access_token: 'a-tok', refresh_token: 'r-tok', expires_in: 3600 }), { status: 200 });
+      },
+    };
+
+    const out = await exchangeCode({ code: 'the-code', state, redirectUri, home, deps });
+    forgetAccess({ home });
+
+    assert.equal(body.grant_type, 'authorization_code');
+    assert.equal(body.code, 'the-code');
+    assert.equal(body.state, state, 'the state is echoed to the token endpoint too');
+    // The proof the two halves are one pair: the verifier that was kept hashes
+    // to the challenge that was sent. A mismatch here is a flow that authorizes
+    // and then fails to redeem, which is the harder failure to read.
+    assert.equal(createHash('sha256').update(body.code_verifier).digest('base64url'), challenge);
+
+    assert.equal(out.email, 'me@example.com');
+    assert.equal(readSub('claude', { home }).refreshToken, 'r-tok');
+  });
+});
+
+test('the callback page states a rejected state, and escapes the id it echoes', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  // Nothing in flight: the page says so, rather than reporting a token exchange
+  // that was never attempted.
+  const cold = await agent.fetch('/subs/claude/callback?code=c&state=forged');
+  assert.equal(cold.status, 400);
+  assert.match(await cold.text(), /no longer in progress/);
+
+  // And with a sign-in genuinely under way, a code arriving under a state this
+  // agent did not mint is named as that — "try again" is not the fix for it.
+  const { authUrl } = await import('../src/subs/claude/auth.js');
+  authUrl({ redirectUri: 'http://127.0.0.1:8765/subs/claude/callback' });
+  const forged = await agent.fetch('/subs/claude/callback?code=c&state=forged');
+  assert.equal(forged.status, 400);
+  assert.match(await forged.text(), /state it was started with/);
+
+  // The id is a path segment off a URL anyone can hand the browser, and it is
+  // echoed into the page. Escaped, so a link cannot choose the script that runs
+  // on the agent's own origin.
+  const xss = await agent.fetch(`/subs/${encodeURIComponent('<script>x</script>')}/callback?code=c`);
+  const page = await xss.text();
+  assert.equal(page.includes('<script>x</script>'), false, 'not as markup');
+  assert.match(page, /&lt;script&gt;/, 'as text');
+});
