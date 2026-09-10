@@ -4050,9 +4050,14 @@ async function compactChat({ auto = null } = {}) {
   // so a panel closed between the two keeps the summary, which is the right way
   // round.
   if (session) {
-    send(MSG.SESSION_PATCH, { id: session.id, shortMemory: conversationSummary }).then((r) => {
-      if (r.ok) session = { ...session, ...r.data };
-    });
+    const sessionId = session.id;
+    send(MSG.SESSION_PATCH, { id: sessionId, shortMemory: conversationSummary }).then((r) => {
+      if (r.ok) {
+        if (session?.id === sessionId) session = { ...session, ...r.data };
+      } else {
+        notice(`Could not save this conversation's memory: ${explainReply(r)}`);
+      }
+    }).catch((err) => notice(`Could not save this conversation's memory: ${err.message}`));
   }
   if (session) saveTranscript();
   // Redrawn rather than emptied: the log now shows the summary where the lines

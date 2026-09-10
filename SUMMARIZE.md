@@ -198,6 +198,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D189](#d189) | The line named the model, and the model it named was the picker’s | 2026-09-10 |
 | [D190](#d190) | The compaction budget was a fallback chain with no live link in it | 2026-09-11 |
 | [D191](#d191) | `mode: 0o600` was documentation, and NTFS was not reading it | 2026-09-11 |
+| [D192](#d192) | A compaction is not saved until its summary reaches memory | 2026-09-11 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -9465,3 +9466,72 @@ is `C:\Development\aida-chrome`. It failed for anyone whose checkout lives
 there and passed for everyone else, whichever way the skill was written. The
 absence is now asserted against the source file, where a hardcoded path would
 actually be, and the expansion is checked against this repository's own root.
+
+
+## D192
+
+### A compaction is not saved until its summary reaches memory
+
+The reported summary was 12,021 characters; short memory allowed 8,000. The
+model call succeeded and the panel updated its module-level summary, but its
+PATCH ignored non-OK replies. Switching conversations read the empty disk value
+back over the good working copy. The summariser and store had been sized
+independently, so a successful compaction looked persistent when it was not.
+
+**The budget is output, not context.** POST /chat/compact now passes
+max(floor(outputCeilingFor(provider, model) * 0.8), 1024). Resolution mirrors
+contextWindowFor: named model maxOutputTokens, provider maxOutputTokens,
+describe({ model }).maxOutputTokens, then 8,192 (the existing Antigravity fallback).
+Only positive finite metadata participates. The caps include Luna 102,400,
+Gemini 52,428, DeepSeek 307,200, Agnes 52,400, and unstated metadata 6,553.
+No transcript tokenizing or context-window calculation occurs on this path.
+The prompt is unchanged; askForSummary's 4,096 default and describe-run behavior
+are untouched. Compact gains no size-based disable condition; automatic
+compaction and its recorded group are unchanged.
+
+**Both memory ceilings are removed.** Short and long memory remain strings,
+but have no character cap, and /memory no longer returns limit. Inspection also
+found a separate 40,000-character compaction-summary ceiling. That had to go:
+a cap allowing roughly 410,000 characters cannot coexist with a record that
+rejects them. Other transcript validation and record-count limits remain.
+
+**A refused write is visible.** The compaction-memory PATCH reports both non-OK
+responses and rejected transport promises through notice. Its successful reply
+only merges into the same session, not a conversation opened while it was in
+flight. The sibling branch save already reported rejection and was left alone.
+The in-memory summary and compaction history remain available if saving fails;
+this is notification, not an automatic retry or an atomic server transaction.
+
+**Disk edits are read at the boundary where they matter.** Store reload(id)
+validates the requested id and the file's matching session id, normalizes absent
+or invalid compactions to [], and replaces the cached entry. An unreadable or
+missing file logs session_unreadable and leaves the cache intact. GET
+/sessions/:id reloads before get; ordinary get and list, including the per-turn
+path, do not gain a disk read. An edit not yet opened can still be overwritten
+by a cached save; this is reload-on-open, not filesystem watching or merging.
+
+**Proven:** 14 added tests; 82/82 focused tests pass. Generated summaries of
+12,021 and 410,000 characters survive memory PATCH, compaction-record PATCH,
+GET reload, and a new store. Budgets cover metadata precedence, fallback,
+rounding and the minimum. Tests execute the panel save handler's refusal and
+transport-error paths and exercise cached list versus disk-edited GET, bad
+JSON, mismatched ids, missing files, and hide/unhide reloads.
+
+Root npm test: 1,010 total, 983 passing, 15 failing, 12 skipped. Fourteen failures
+reproduce in unchanged HEAD; the fifteenth reproduces there using synthetic
+subscription metadata matching local effort. The older supplied baseline was
+not the current checkout's baseline. Details and retained logs are in PLAN.md.
+
+**Live after restarting 8787:** Chrome 19222, dedicated test session
+c-mtw50n2h-lych, codex/gpt-6-astra, wrote a 465-character summary equal to its
+compaction record. It survived a swap. A direct JSON edit appeared on the next
+swap, 491 characters including its marker. The exact reported conversation
+c-mtw1pn8u-p4dk was absent, so its recovery remains blocked, not silently
+substituted with another conversation. Test sessions and evidence were retained.
+
+**Accepted risk:** 20% output headroom is not a proof that a full transcript fits
+a small remaining context window. A provider may still refuse it. A very large
+summary also rides every subsequent system prompt; there is deliberately no
+fixed ceiling or length instruction. If summaries prove too large in practice,
+the agreed lever is a word target in the prompt, not truncating the useful end
+with a smaller cap.

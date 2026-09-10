@@ -339,7 +339,7 @@ test('compacting asks for the least reasoning the model offers, and a real budge
   assert.equal(status, 200);
   assert.equal(body.summary, 'notes');
   assert.equal(asked.effort, 'none', 'the cheapest rung, not the stored one');
-  assert.equal(asked.maxTokens, 4_096);
+  assert.equal(asked.maxTokens, 6_553);
   assert.deepEqual(asked.tools, [], 'summarising is not a turn that reaches for a shell');
 });
 
@@ -939,3 +939,36 @@ test('an ordinary empty reply still says so, and names the stop reason it had', 
   assert.equal(body.error, 'empty_summary');
   assert.match(body.detail, /quiet-1 returned nothing\./, 'a plain end_turn needs no parenthetical');
 });
+
+for (const [label, metadata, expected] of [
+  ['named luna beats provider and other models', { models: [{ id: 'other', maxOutputTokens: 65536 }, { id: 'chosen', maxOutputTokens: 128000 }], maxOutputTokens: 2048, describe: () => ({ maxOutputTokens: 4096 }) }, 102400],
+  ['gemini rounds down', { models: [{ id: 'chosen', maxOutputTokens: 65536 }] }, 52428],
+  ['deepseek has no fixed cap', { models: [{ id: 'chosen', maxOutputTokens: 384000 }] }, 307200],
+  ['agnes', { models: [{ id: 'chosen', maxOutputTokens: 65500 }] }, 52400],
+  ['provider fallback', { maxOutputTokens: 10000, describe: () => ({ maxOutputTokens: 2048 }) }, 8000],
+  ['describe fallback', { describe: ({ model }) => { assert.equal(model, 'chosen'); return { maxOutputTokens: 20000 }; } }, 16000],
+  ['unstated ceiling fallback', { models: [{ id: 'chosen' }] }, 6553],
+  ['absurdly small ceiling floors at 1024', { models: [{ id: 'chosen', maxOutputTokens: 1 }] }, 1024],
+  ['invalid ceiling falls through', { models: [{ id: 'chosen', maxOutputTokens: -1 }], maxOutputTokens: 0 }, 6553],
+]) {
+  test('compaction output budget: ' + label, async (t) => {
+    const agent = await startTestAgent();
+    t.after(() => agent.close());
+    let asked;
+    withProvider(agent, {
+      ...stubProvider([]), ...metadata,
+      // No context-window lookup or transcript tokenizing on this path.
+      get contextTokens() { throw Error('compaction read context window'); },
+      count() { throw Error('compaction tokenized transcript'); },
+      async *stream(request) {
+        asked = request;
+        yield { type: 'text', text: 'summary' };
+        yield { type: 'done', stopReason: 'end_turn' };
+      },
+    });
+    const result = await postJson(agent, '/chat/compact', { model: 'chosen', messages: [{ role: 'user', content: 'hello' }] });
+    assert.equal(result.status, 200);
+    assert.equal(asked.maxTokens, expected);
+    assert.equal(asked.model, 'chosen');
+  });
+}

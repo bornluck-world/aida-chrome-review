@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { contentProblem } from '../providers/content.js';
-import { isSessionId, MAX_COMPACTIONS, MAX_MESSAGES, MEMORY_LIMIT } from '../sessions/store.js';
+import { isSessionId, MAX_COMPACTIONS, MAX_MESSAGES } from '../sessions/store.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 import { allToolNames } from './chat.js';
 import { log } from '../logger.js';
@@ -10,9 +10,8 @@ import { log } from '../logger.js';
  *
  * Generous against what the panel writes — it caps stored output at 4,000
  * characters a call — and a bound rather than a target. These exist so a caller
- * that is not the panel cannot make a session file that is slow to open, which
- * is the same argument `MEMORY_LIMIT` makes about a field that rides in every
- * request.
+ * that is not the panel cannot make a session file that is slow to open:
+ * each file is read and rewritten whole.
  */
 const THINKING_LIMIT = 100_000;
 /**
@@ -24,12 +23,6 @@ const THINKING_LIMIT = 100_000;
  * group can say which lines it stands for, and they are never shown.
  */
 const ID_LIMIT = 64;
-/**
- * A compaction summary. Generous against what a 4,096-token reply can be, and
- * bounded for the reason every other field here is: a session file is read and
- * rewritten whole on every save.
- */
-const SUMMARY_LIMIT = 40_000;
 const TOOL_RUN_LIMIT = 40_000;
 /**
  * How many tool runs one turn may carry.
@@ -76,12 +69,6 @@ function invalidPatch(body) {
   }
   if (body.shortMemory !== undefined) {
     if (typeof body.shortMemory !== 'string') return 'shortMemory must be a string';
-    // Named, not silently truncated: memory rides in every request, so a
-    // caller that goes over needs to know it did rather than discover later
-    // that half of what it wrote is missing.
-    if (body.shortMemory.length > MEMORY_LIMIT) {
-      return `shortMemory must be at most ${MEMORY_LIMIT} characters (it goes into every request)`;
-    }
   }
   if (body.messages !== undefined) {
     if (!Array.isArray(body.messages)) return 'messages must be an array';
@@ -142,10 +129,9 @@ function invalidPatch(body) {
       }
       // What the model reasoned, and what it ran, so a reopened conversation is
       // the same conversation rather than the answers with the working removed.
-      // Panel bookkeeping like `model` and `at`, and bounded here for the same
-      // reason `shortMemory` is: a session file is read and rewritten whole on
-      // every save, so one enormous field makes a conversation slow to open for
-      // the rest of its life.
+      // Panel bookkeeping like `model` and `at`, and bounded here because a
+      // session file is read and rewritten whole on every save, so one enormous
+      // field makes a conversation slow to open for the rest of its life.
       if (m.thinking !== undefined) {
         if (typeof m.thinking !== 'string') return 'message thinking must be a string';
         if (m.thinking.length > THINKING_LIMIT) return `message thinking must be at most ${THINKING_LIMIT} characters`;
@@ -223,9 +209,6 @@ function invalidPatch(body) {
       if (group.id.length > ID_LIMIT) return `compaction id must be at most ${ID_LIMIT} characters`;
       if (typeof group.summary !== 'string' || !group.summary.trim()) {
         return 'each compaction needs a summary';
-      }
-      if (group.summary.length > SUMMARY_LIMIT) {
-        return `compaction summary must be at most ${SUMMARY_LIMIT} characters`;
       }
       // What the group stands for: a run of conversation, or one tool run
       // inside a turn that is otherwise still live. Absent is `transcript`,
@@ -337,6 +320,7 @@ export function sessionRoutes(ctx) {
     if (!isSessionId(req.params.id)) {
       return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
     }
+    ctx.sessions.reload(req.params.id);
     const session = ctx.sessions.get(req.params.id);
     if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
     res.json(withWorkdir(ctx, session));
@@ -378,7 +362,7 @@ export function sessionRoutes(ctx) {
    * whether it applies.
    */
   router.get('/memory', (_req, res) => {
-    res.json({ long: ctx.sessions.longMemory, limit: MEMORY_LIMIT });
+    res.json({ long: ctx.sessions.longMemory });
   });
 
   router.put('/memory', (req, res) => {
@@ -386,15 +370,9 @@ export function sessionRoutes(ctx) {
     if (typeof long !== 'string') {
       return res.status(400).json({ error: 'invalid_request', detail: 'long must be a string' });
     }
-    if (long.length > MEMORY_LIMIT) {
-      return res.status(400).json({
-        error: 'memory_too_large',
-        detail: `Long-term memory must be at most ${MEMORY_LIMIT} characters (it goes into every request).`,
-      });
-    }
     ctx.sessions.setLongMemory(long);
     log.info('memory_saved', { chars: long.length });
-    res.json({ long: ctx.sessions.longMemory, limit: MEMORY_LIMIT });
+    res.json({ long: ctx.sessions.longMemory });
   });
 
   return router;

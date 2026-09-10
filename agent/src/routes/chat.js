@@ -1,4 +1,3 @@
-import { estimateTokens } from '../providers/tokenizer.js';
 import { Router } from 'express';
 import { openStream } from '../sse.js';
 import { errorEvent } from '../providers/base.js';
@@ -359,6 +358,17 @@ function contextWindowFor(provider, model) {
     ?? 128_000;
 }
 
+/** The output ceiling is independent of the context window (D192). */
+function outputCeilingFor(provider, model) {
+  const positive = (n) => (Number.isFinite(Number(n)) && Number(n) > 0 ? Number(n) : null);
+  const listed = (provider.models ?? []).find((m) => (m.id ?? m) === model);
+  const described = typeof provider.describe === 'function' ? provider.describe({ model }) : {};
+  return positive(listed?.maxOutputTokens)
+    ?? positive(provider.maxOutputTokens)
+    ?? positive(described?.maxOutputTokens)
+    ?? 8_192;
+}
+
 async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 4_096, signal, model = null }) {
   let summary = '';
   let thought = 0;
@@ -387,8 +397,7 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
       // shell here would be acting on a conversation rather than describing it.
       tools: [],
       /**
-       * The least reasoning the model offers, and a budget four times what it
-       * was.
+       * The least reasoning the model offers, with the caller's output budget.
        *
        * `max_tokens` on this dialect counts **reasoning tokens too**. Luna's
        * standing effort is `max`, so a 1,024-token budget was spent thinking
@@ -679,6 +688,7 @@ export function chatRoutes(ctx) {
         advice: 'Compact a shorter conversation, or switch to a faster model for this.',
         signal: control.signal,
         model: namedModel(req.body, provider),
+        maxTokens: Math.max(Math.floor(outputCeilingFor(provider, namedModel(req.body, provider)) * 0.8), 1_024),
       });
     } finally {
       // Whatever happened — answered, stopped, threw — this one is no longer

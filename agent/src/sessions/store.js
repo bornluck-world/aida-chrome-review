@@ -53,14 +53,6 @@ export const MAX_MESSAGES = 2_000;
  */
 export const MAX_COMPACTIONS = 200;
 
-/**
- * Memory goes into the system prompt of every request, so its size is a tax on
- * every turn rather than a one-off. 8,000 characters is roughly 2,000 tokens:
- * noticeable against a hosted model's million and a real bite out of a local
- * model's 32k, which is exactly why it is stated rather than left to grow.
- */
-export const MEMORY_LIMIT = 8_000;
-
 /** Long enough to tell two conversations apart in a dropdown, short enough to read. */
 const TITLE_LIMIT = 60;
 
@@ -170,9 +162,9 @@ export function createSessionStore({ home = aidaHome() } = {}) {
     writeFileSync(join(home, MEMORY_FILE), JSON.stringify({ long: longMemory }, null, 2), 'utf8');
   }
 
-  // Read once at startup, like config and skills. A session that will not parse
-  // is recorded and skipped rather than thrown — one bad file must not stop the
-  // agent, and the same rule already governs providers and skills.
+  // Read at startup and again when a conversation is opened. A session that
+  // will not parse is recorded and skipped rather than thrown — one bad file
+  // must not stop the agent, and the same rule governs providers and skills.
   try {
     for (const entry of readdirSync(dir)) {
       if (!entry.endsWith('.json')) continue;
@@ -219,6 +211,21 @@ export function createSessionStore({ home = aidaHome() } = {}) {
     },
 
     get(id) {
+      return visible(id);
+    },
+
+    /** Only opening a conversation refreshes it; turns and list stay cached. */
+    reload(id) {
+      if (!isSessionId(id)) return null;
+      try {
+        const session = JSON.parse(readFileSync(file(id), 'utf8'));
+        if (!isSessionId(session?.id) || session.id !== id) throw new Error('session id does not match file');
+        if (!Array.isArray(session.compactions)) session.compactions = [];
+        sessions.set(id, session);
+      } catch (err) {
+        // A bad hand edit must not discard the last readable conversation.
+        log.warn('session_unreadable', { file: id + '.json', message: err?.message });
+      }
       return visible(id);
     },
 

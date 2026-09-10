@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createSessionStore, isSessionId, newSessionId, MEMORY_LIMIT, MAX_MESSAGES } from '../src/sessions/store.js';
+import { createSessionStore, isSessionId, newSessionId, MAX_MESSAGES } from '../src/sessions/store.js';
 import { sessionWorkdir, flowWorkdir, safeSegment } from '../src/sessions/workdir.js';
 
 function withHome(fn) {
@@ -286,32 +286,17 @@ test('a session id that is not one is refused before it reaches the disk', async
   }
 });
 
-test('memory has a stated limit, and going over is an error rather than a truncation', async (t) => {
+test('long memory over the old limit is stored without truncation or a limit field', async (t) => {
   const { startTestAgent } = await import('./helpers.js');
   const agent = await startTestAgent();
   t.after(() => agent.close());
-  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
-
-  const ok = await agent.fetch('/memory', {
-    method: 'PUT',
-    headers: auth,
-    body: JSON.stringify({ long: 'prefers PowerShell 7' }),
-  });
-  assert.equal(ok.status, 200);
-  assert.deepEqual(await ok.json(), { long: 'prefers PowerShell 7', limit: MEMORY_LIMIT });
-
-  const tooBig = await agent.fetch('/memory', {
-    method: 'PUT',
-    headers: auth,
-    body: JSON.stringify({ long: 'x'.repeat(MEMORY_LIMIT + 1) }),
-  });
-  assert.equal(tooBig.status, 400);
-  const body = await tooBig.json();
-  assert.equal(body.error, 'memory_too_large');
-  assert.match(body.detail, /every request/, 'the reason for the cap is the message');
-
-  // The rejected write did not land.
-  assert.equal((await (await agent.fetch('/memory', { headers: auth })).json()).long, 'prefers PowerShell 7');
+  const headers = { authorization: 'Bearer ' + agent.token, 'content-type': 'application/json' };
+  const long = 'x'.repeat(410_000);
+  const saved = await agent.fetch('/memory', { method: 'PUT', headers, body: JSON.stringify({ long }) });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(await saved.json(), { long });
+  assert.deepEqual(await (await agent.fetch('/memory', { headers })).json(), { long });
+  assert.equal(createSessionStore({ home: agent.ctx.config.home }).longMemory, long);
 });
 
 test('a session directory is only created when something is written to it', () => {
@@ -523,4 +508,45 @@ test('a stored turn says who answered it, not only what model', async (t) => {
   // The last accepted patch had no provider, so the record has none — the
   // store keeps the message it was given rather than merging fields forward.
   assert.equal(back.messages.at(-1).provider, undefined);
+});
+
+test('opening a session reloads a hand edit while list and get remain cached', async (t) => {
+  const { startTestAgent } = await import('./helpers.js');
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const headers = { authorization: 'Bearer ' + agent.token };
+  const original = agent.ctx.sessions.create({ title: 'cached' });
+  const file = join(agent.ctx.config.home, 'sessions', original.id + '.json');
+  const edited = { ...original, title: 'edited in IDE', shortMemory: 'hand edited', compactions: null };
+  writeFileSync(file, JSON.stringify(edited));
+  assert.equal(agent.ctx.sessions.get(original.id).shortMemory, '');
+  const list = await (await agent.fetch('/sessions', { headers })).json();
+  assert.equal(list.sessions[0].title, 'cached');
+  const opened = await (await agent.fetch('/sessions/' + original.id, { headers })).json();
+  assert.equal(opened.title, 'edited in IDE');
+  assert.equal(opened.shortMemory, 'hand edited');
+  assert.deepEqual(opened.compactions, []);
+  agent.ctx.sessions.update(original.id, { title: 'next save' });
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).shortMemory, 'hand edited');
+});
+
+test('reload rejects unsafe or mismatched ids and keeps cached data for unreadable or missing files', () => {
+  withHome(home => {
+    const store = createSessionStore({ home });
+    const session = store.create({ title: 'keep' });
+    const file = join(home, 'sessions', session.id + '.json');
+    assert.equal(store.reload('../escape'), null);
+    for (const contents of ['{ broken', '{}', JSON.stringify({ ...session, id: 'c-other-1' })]) {
+      writeFileSync(file, contents);
+      assert.equal(store.reload(session.id).title, 'keep');
+      assert.equal(store.get('c-other-1'), null);
+    }
+    rmSync(file);
+    assert.equal(store.reload(session.id).title, 'keep');
+    writeFileSync(file, JSON.stringify({ ...session, hide: true }));
+    assert.equal(store.reload(session.id), null);
+    assert.deepEqual(store.list(), []);
+    writeFileSync(file, JSON.stringify({ ...session, hide: false }));
+    assert.equal(store.reload(session.id).title, 'keep');
+  });
 });

@@ -225,7 +225,7 @@ test('a compaction record is checked like anything else written to disk', async 
   assert.equal((await patch([{ ...good, covers: undefined }])).status, 400);
   assert.equal((await patch([{ ...good, covers: [12] }])).status, 400);
   assert.equal((await patch([{ ...good, summary: '   ' }])).status, 400);
-  assert.equal((await patch([{ ...good, summary: 'x'.repeat(40_001) }])).status, 400);
+  assert.equal((await patch([{ ...good, summary: 'x'.repeat(40_001) }])).status, 200);
   assert.equal((await patch([{ ...good, previous: 12 }])).status, 400);
   assert.equal((await patch([{ ...good, at: 'yesterday' }])).status, 400);
 
@@ -471,4 +471,50 @@ test('describe-run refuses a request with no command', async (t) => {
   const { status, body } = await api(agent, '/chat/describe-run', { provider: 'stub', command: '  ' });
   assert.equal(status, 400);
   assert.equal(body.error, 'invalid_request');
+});
+
+for (const size of [12021, 410000]) {
+  test('a generated ' + size + '-character summary reaches short memory and its record survives reopening', async (t) => {
+    const agent = await startTestAgent();
+    t.after(() => agent.close());
+    const summary = 's'.repeat(size);
+    withProvider(agent, {
+      name: 'stub', model: 'chosen', maxOutputTokens: 384000,
+      async *stream() { yield { type: 'text', text: summary }; yield { type: 'done', stopReason: 'end_turn' }; },
+    });
+    const created = await api(agent, '/sessions', {});
+    const id = created.body.id;
+    const messages = [line('m-1'), line('m-2', 'assistant')];
+    const compacted = await api(agent, '/chat/compact', { messages });
+    assert.equal(compacted.status, 200);
+    const group = { id: 'k-1', at: Date.now(), covers: ['m-1', 'm-2'], previous: null, summary: compacted.body.summary };
+    // These are the panel's two writes, not just an in-memory store update.
+    const memory = await api(agent, '/sessions/' + id, { shortMemory: compacted.body.summary }, 'PATCH');
+    assert.equal(memory.status, 200);
+    const record = await api(agent, '/sessions/' + id, { messages, compactions: [group] }, 'PATCH');
+    assert.equal(record.status, 200);
+    const reopened = await api(agent, '/sessions/' + id, undefined, 'GET');
+    assert.equal(reopened.body.shortMemory, summary);
+    assert.equal(reopened.body.compactions[0].summary, summary);
+    const restarted = createSessionStore({ home: agent.ctx.config.home }).get(id);
+    assert.equal(restarted.shortMemory, summary);
+    assert.equal(restarted.messages.length, 2);
+  });
+}
+
+test('a refused compaction memory write produces a notice, including transport failures', async () => {
+  const from = panelJs.indexOf('    const sessionId = session.id;', panelJs.indexOf('conversationSummary = summary;'));
+  const end = panelJs.indexOf('\n  }', from);
+  assert.ok(from > 0 && end > from);
+  const source = panelJs.slice(from, end).replace('    send(', '    return send(');
+  const write = new Function('session', 'conversationSummary', 'send', 'MSG', 'notice', 'explainReply', source);
+  for (const send of [async () => ({ ok: false, error: 'disk full' }), async () => { throw Error('bridge disconnected'); }]) {
+    const notices = [];
+    await write({ id: 'c-test-1' }, 'notes', send, { SESSION_PATCH: 'patch' }, text => notices.push(text), r => r.error);
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], /Could not save this conversation's memory: (disk full|bridge disconnected)/);
+  }
+  const notices = [];
+  await write({ id: 'c-test-1' }, 'notes', async () => ({ ok: true, data: {} }), { SESSION_PATCH: 'patch' }, text => notices.push(text), r => r.error);
+  assert.deepEqual(notices, []);
 });
