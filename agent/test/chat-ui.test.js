@@ -334,7 +334,10 @@ test('New opens on the conversation, wherever you pressed it from', () => {
   const block = panelJs.slice(panelJs.indexOf('async function newSession'));
   const body = block.slice(0, block.indexOf('async function deleteCurrentSession'));
   assert.match(body, /setChatSection\('conversation'\)/);
-  assert.match(body, /el\('input'\)\?\.focus\(\)/);
+  // Through the one helper, not straight at the composer: a conversation that
+  // cannot send yet has nothing to type into, and the caret goes to the choice
+  // that is blocking instead. `focusChatEntry` is where that rule lives.
+  assert.match(body, /focusChatEntry\(\)/);
 });
 
 test('a restored transcript still says which model wrote each reply', () => {
@@ -1816,4 +1819,21 @@ test('a stopped compaction is not reported back as a failure', () => {
     /if \(res\.error !== 'compact_stopped'[\s\S]{0,200}?notice\(`Could not compact/,
     'the notice is inside the guard, not beside it',
   );
+});
+
+test('the balloon is on the row because the group it points at clips', () => {
+  // `.model-pick` draws the border for the select pair, which needs
+  // `overflow: hidden` for the corners — and that clips an absolutely
+  // positioned pseudo-element out of existence. A balloon set on the select
+  // would be set correctly and never drawn, which is the failure with no
+  // symptom. The row is the nearest ancestor that does not clip.
+  const group = panelCss.match(/\.model-pick \{[^}]*\}/s)?.[0] ?? '';
+  assert.match(group, /overflow: hidden/, 'the group still clips, so the row is still the host');
+  assert.match(panelHtml, /<div class="chat-model" id="chatModelRow">/, 'the row is addressable');
+  assert.ok(
+    panelJs.includes("pinModelPrompt(el('chatModelRow')"),
+    'the panel pins it to the row it just gave an id to',
+  );
+  // balloon.css makes every host `cursor: pointer`; this row is not clickable.
+  assert.match(panelCss, /\.chat-model\[data-balloon-pos\] \{ cursor: default; \}/);
 });

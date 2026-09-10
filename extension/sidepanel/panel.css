@@ -316,6 +316,14 @@ body.panel {
      rather than squeezing the picker it is asking you to use. */
   flex-wrap: wrap;
 }
+/*
+  balloon.css gives every tooltip host `cursor: pointer`, and this row is not
+  clickable — a pointer over a label promises a click that is not there. The
+  balloon is pinned to the row rather than to the `select` inside it because
+  `.model-pick` is `overflow: hidden`, which clips a pseudo-element away
+  entirely: the tooltip would exist, and nothing would ever draw it.
+*/
+.chat-model[data-balloon-pos] { cursor: default; }
 /* Why Send is off. Amber rather than red: nothing has failed — a choice has not
    been made yet, or the one that was made is no longer on offer. */
 .chat-model-hint {

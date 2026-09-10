@@ -915,7 +915,7 @@ async function branchFrom(id) {
 
   await loadSessions({ prefer: created.data.id });
   setChatSection('conversation');
-  el('input')?.focus();
+  focusChatEntry();
 }
 
 function setToolStatus(card, text, kind = '') {
@@ -2857,7 +2857,7 @@ el('composer').addEventListener('submit', (e) => {
   const refusal = whyCannotSend();
   if (refusal) {
     notice(refusal);
-    el('chatModel')?.focus();
+    focusChatEntry();
     return;
   }
   input.value = '';
@@ -4055,18 +4055,79 @@ let compacting = null;
  * arriving, which would drop the history out from under it.
  */
 /**
- * Why this conversation cannot send, in a sentence, or null when it can.
+ * Why this conversation cannot send: what to do about it, and what happened.
  *
- * One function so the disabled button, the refused Enter and the line under the
- * composer are always saying the same thing — three copies of this rule is how
- * a button ends up greyed out with nothing explaining it.
+ * One function so the disabled button, the refused Enter, the balloon on the
+ * picker and the line under the row are always saying the same thing — three
+ * copies of this rule is how a button ends up greyed out with nothing
+ * explaining it.
+ *
+ * In two parts because it is read in two places at two sizes. `prompt` is the
+ * instruction, short enough to live in a balloon pinned to the control it names;
+ * `detail` is what a first run has nothing to say about and a lapsed binding
+ * does — which model this conversation is still asking for. Joined, they are
+ * the sentence `whyCannotSend` has always returned.
  */
-function whyCannotSend() {
-  if (!selectedProvider || !selectedModel) return 'Pick a model first.';
+function sendRefusal() {
+  if (!selectedProvider || !selectedModel) {
+    return { prompt: 'Pick a model first', detail: '' };
+  }
   if (!boundIsAvailable(providerCache)) {
-    return `This conversation is bound to ${displayChoiceLabel(boundChoiceKey())}, which is not available. Pick another to continue.`;
+    return {
+      prompt: 'Pick another to continue',
+      detail: `This conversation is bound to ${displayChoiceLabel(boundChoiceKey())}, which is not available.`,
+    };
   }
   return null;
+}
+
+/** The refusal as one sentence, for the Send tooltip and for a refused Enter. */
+function whyCannotSend() {
+  const refusal = sendRefusal();
+  if (!refusal) return null;
+  return refusal.detail ? `${refusal.detail} ${refusal.prompt}.` : `${refusal.prompt}.`;
+}
+
+/**
+ * Put the instruction on the control it is about, and leave it there.
+ *
+ * `data-balloon-visible` rather than letting hover or focus summon it: this is a
+ * standing condition of the conversation, not a hint about a control, and a
+ * bubble you have to go looking for with the pointer is not there at the moment
+ * it matters. It is pinned the whole time the refusal holds and comes off when a
+ * model is applied, which is the only thing that clears it.
+ *
+ * The host is the **row**, not the `select`. `.model-pick` is `overflow: hidden`
+ * so that the group's border can own the corners, and an absolutely positioned
+ * pseudo-element inside it is clipped out of existence — the tooltip would be
+ * set correctly and never appear. The row also has no `role`, so `aria-label`
+ * here is invisible to assistive technology rather than stealing the accessible
+ * name off the picker; Send's own `title` carries the sentence for that.
+ */
+function pinModelPrompt(host, refusal) {
+  if (!host) return;
+  if (refusal) {
+    host.setAttribute('aria-label', refusal.prompt);
+    host.setAttribute('data-balloon-pos', 'up-left');
+    host.setAttribute('data-balloon-visible', '');
+  } else {
+    host.removeAttribute('aria-label');
+    host.removeAttribute('data-balloon-pos');
+    host.removeAttribute('data-balloon-visible');
+  }
+}
+
+/**
+ * Where typing starts.
+ *
+ * The composer, normally. But a conversation that cannot send has nothing to
+ * type into: dropping the caret in an empty box whose Enter is refused is an
+ * invitation to write a message that will not go. Focus lands on the choice
+ * that is blocking instead — which is also the control the balloon is on.
+ */
+function focusChatEntry() {
+  if (sendRefusal()) el('chatModel')?.focus();
+  else el('input')?.focus();
 }
 
 function syncChatBar() {
@@ -4083,19 +4144,21 @@ function syncChatBar() {
   // transcript that is no longer on screen, so the picker follows the same
   // rule the two buttons do.
   renderSessionPicker();
-  // Send, and the reason it is off. The hint sits under the composer rather
-  // than in a toast, because it is a standing condition of this conversation —
-  // not an event that happened once and can be dismissed.
-  const refusal = whyCannotSend();
+  // Send, and the reason it is off — said on the row it is about rather than in
+  // a toast, because it is a standing condition of this conversation and not an
+  // event that happened once and can be dismissed. The instruction is pinned to
+  // the picker; the line under the row carries only what the instruction cannot.
+  const refusal = sendRefusal();
   const sendBtn = el('send');
   if (sendBtn) {
     sendBtn.disabled = Boolean(refusal);
-    sendBtn.title = refusal ?? '';
+    sendBtn.title = whyCannotSend() ?? '';
   }
+  pinModelPrompt(el('chatModelRow'), refusal);
   const hint = el('chatModelHint');
   if (hint) {
-    hint.textContent = refusal ?? '';
-    hint.hidden = !refusal;
+    hint.textContent = refusal?.detail ?? '';
+    hint.hidden = !refusal?.detail;
   }
   // Called at every turn boundary, which is exactly when the history Overview
   // shows has grown by a message.
@@ -5182,7 +5245,7 @@ async function newSession() {
   // nobody has written yet — makes you find the transcript before you can
   // begin.
   setChatSection('conversation');
-  el('input')?.focus();
+  focusChatEntry();
 }
 
 /**

@@ -8976,3 +8976,64 @@ gives the same answer it gives against the real one, which is what it should
 always have done. Two failures remain, and they are genuine — the same two fail
 either way, and one of them (`rate_limited` on a 429) had been masked entirely
 by the credential.
+
+---
+
+### The instruction goes on the control, and stays there
+
+An unbound conversation already refused to send and already said why: `Send`
+disabled with the sentence in its `title`, Enter refused with a toast, and a
+line of amber under the model row. Three places, and none of them is where you
+act. The line under the row is read once and then stops being read — it is
+static text a few pixels from a picker it is talking about — and a `title` needs
+a pointer parked on a button that is greyed out.
+
+**The instruction is now a balloon pinned to the model row.**
+`data-balloon-visible`, not hover and not focus: this is a standing condition of
+the conversation, not a hint about a control, and a bubble you have to go
+looking for is not there at the moment it matters. It goes up the whole time the
+refusal holds and comes down when a model is applied, which is the only thing
+that clears it.
+
+**The host is the row, not the `select`.** `.model-pick` is `overflow: hidden`
+so the group's border can own the corners of the two pickers inside it — and an
+absolutely positioned pseudo-element inside a clipping box is clipped out of
+existence. A balloon set on `#chatModel` would have every attribute correct and
+would never be drawn once: a failure with no symptom, no error and nothing in
+the DOM to suggest it. `.chat-model` is the nearest ancestor that does not clip,
+and it now has an id for the panel to find it by. The row also carries no
+`role`, so `aria-label` there is invisible to assistive technology rather than
+stealing the accessible name off the picker — the sentence still reaches a
+screen reader through Send's own `title`.
+
+**The refusal was split rather than copied.** `whyCannotSend` returned one
+sentence, which is too long to pin to a control and, for a first run, is the
+whole message. `sendRefusal` returns the two parts it was always made of:
+
+| | `prompt` | `detail` |
+| --- | --- | --- |
+| First run | Pick a model first | — |
+| Binding no longer offered | Pick another to continue | This conversation is bound to *x*, which is not available. |
+
+`whyCannotSend` is now those two joined, and returns **the same two sentences it
+always did** — which is why the three tests written against it pass untouched.
+The balloon takes `prompt`; the line under the row takes `detail` and is absent
+on a first run, where it had been repeating the balloon word for word. One
+condition, one function, four renderings.
+
+**And the caret follows.** `newSession` and the branch path both put focus in
+the composer, which on a first run is a box whose Enter is refused — an
+invitation to write a message that will not go. `focusChatEntry` sends it to the
+picker while the picker is what is in the way, and to the composer otherwise.
+That is also what raises the balloon on a keyboard, since balloon.css shows on
+`:focus` too.
+
+Four tests, all lifted out of `panel.js` and run rather than matched as source
+([D139](#d139)): the two-part refusal joining back to the exact sentences the
+old one returned, the balloon pinned and then every attribute taken off again —
+a stray `data-balloon-visible` left behind pins an empty bubble, which
+balloon.css draws as a small blank box — the caret landing on the picker while
+unbound and in the composer when not, and the `overflow: hidden` on
+`.model-pick` asserted as the standing reason the host is the row. That last one
+is a source assertion on purpose: it is the fact that would silently un-fix
+this.

@@ -709,7 +709,7 @@
         act on it. Two rows a few pixels apart that solve the same problem
         differently read as an oversight, which is what they were.
       -->
-      <div class="chat-model">
+      <div class="chat-model" id="chatModelRow">
         <div class="model-pick">
           <select id="chatModel" aria-label="Which model answers"></select>
           <select id="chatModelEffort" aria-label="Reasoning effort"></select>
@@ -722,6 +722,12 @@
           Why Send is off, when it is. A standing condition of this conversation
           rather than an event, so it stays on the row it is about instead of
           going to a toast that can be dismissed while the condition remains.
+
+          The *instruction* is not here any more — it is a balloon pinned to the
+          row itself, where the control you are being told to use is. This line
+          carries only what the instruction cannot: which model a conversation
+          still wants when that model is no longer on offer. A first run has no
+          detail to give, so on a first run this line is not there at all.
         -->
         <div class="chat-model-hint" id="chatModelHint" hidden></div>
       </div>

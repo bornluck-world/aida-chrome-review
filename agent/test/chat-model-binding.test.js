@@ -37,9 +37,9 @@ function constLine(name) {
  * `SUB_TYPES` and `choiceKey` are scraped rather than written out here: a copy
  * of either would keep passing after the panel changed its mind.
  */
-function liftPicker({ providerCache, selectedProvider = null, selectedModel = null }) {
+function liftPicker({ providerCache, selectedProvider = null, selectedModel = null, el = () => null }) {
   return new Function(
-    'providerCache', 'selectedProvider', 'selectedModel',
+    'providerCache', 'selectedProvider', 'selectedModel', 'el',
     [
       constLine('SUB_TYPES'),
       constLine('choiceKey'),
@@ -48,10 +48,24 @@ function liftPicker({ providerCache, selectedProvider = null, selectedModel = nu
       slice('boundChoiceKey'),
       slice('boundIsAvailable'),
       slice('displayChoiceLabel'),
+      slice('sendRefusal'),
       slice('whyCannotSend'),
-      'return { whyCannotSend, boundChoiceKey, boundIsAvailable, chatChoices };',
+      slice('pinModelPrompt'),
+      slice('focusChatEntry'),
+      'return { sendRefusal, whyCannotSend, pinModelPrompt, focusChatEntry,'
+        + ' boundChoiceKey, boundIsAvailable, chatChoices };',
     ].join('\n'),
-  )(providerCache, selectedProvider, selectedModel);
+  )(providerCache, selectedProvider, selectedModel, el);
+}
+
+/** An element that records what was put on it, since there is no DOM here. */
+function fakeHost() {
+  const attrs = new Map();
+  return {
+    attrs,
+    setAttribute: (k, v) => attrs.set(k, v),
+    removeAttribute: (k) => attrs.delete(k),
+  };
 }
 
 const CATALOGUE = [
@@ -156,4 +170,74 @@ test('a binding survives a restart, and null is how it is undone', () => {
     store.update(id, { title: 'renamed' });
     assert.equal(store.get(id).model, 'claude-opus-5');
   });
+});
+
+/* ---------- the refusal, said where it can be acted on ---------- */
+
+test('the refusal is one condition in two sizes, and joins back to its sentence', () => {
+  const unbound = liftPicker({ providerCache: CATALOGUE });
+  assert.deepEqual(unbound.sendRefusal(), { prompt: 'Pick a model first', detail: '' });
+  // The sentence the Send tooltip and a refused Enter have always used is the
+  // two halves joined, not a third copy of the rule.
+  assert.equal(unbound.whyCannotSend(), 'Pick a model first.');
+
+  const shrunk = [{ ...CATALOGUE[0], models: [{ id: 'gemini-3.8-flash-high' }] }, CATALOGUE[1]];
+  const lapsed = liftPicker({
+    providerCache: shrunk,
+    selectedProvider: 'antigravity',
+    selectedModel: 'claude-sonnet-4-6',
+  });
+  const refusal = lapsed.sendRefusal();
+  // A first run has nothing to explain; a lapsed binding does, and what it has
+  // to say is which model this conversation is still asking for.
+  assert.equal(refusal.prompt, 'Pick another to continue');
+  assert.match(refusal.detail, /bound to antigravity · claude-sonnet-4-6, which is not available\.$/);
+  assert.equal(lapsed.whyCannotSend(), `${refusal.detail} ${refusal.prompt}.`);
+
+  assert.equal(
+    liftPicker({ providerCache: CATALOGUE, selectedProvider: 'antigravity', selectedModel: 'gemini-3.8-flash-high' })
+      .sendRefusal(),
+    null,
+    'a conversation that can send is refusing nothing',
+  );
+});
+
+test('the instruction is pinned to the model row until a model is picked', () => {
+  const p = liftPicker({ providerCache: CATALOGUE });
+  const host = fakeHost();
+
+  p.pinModelPrompt(host, p.sendRefusal());
+  assert.equal(host.attrs.get('aria-label'), 'Pick a model first');
+  // Pinned, not summoned: hover and focus both leave, and the condition does
+  // not. `data-balloon-visible` is the only attribute that keeps it up.
+  assert.ok(host.attrs.has('data-balloon-visible'), 'the balloon is locked open');
+  // Above the row, so the bubble points down at the picker it is about rather
+  // than sitting on the tab bar below it.
+  assert.equal(host.attrs.get('data-balloon-pos'), 'up-left');
+
+  // Applying a model is the one thing that takes it down, and it takes down
+  // every attribute: a stray `data-balloon-visible` left behind would pin an
+  // empty bubble, which balloon.css draws as a small blank box.
+  p.pinModelPrompt(host, null);
+  assert.equal(host.attrs.size, 0, 'nothing is left on the row');
+});
+
+test('autofocus goes to the picker while the picker is what is in the way', () => {
+  const focused = [];
+  const el = (id) => ({ focus: () => focused.push(id) });
+
+  liftPicker({ providerCache: CATALOGUE, el }).focusChatEntry();
+  assert.deepEqual(focused, ['chatModel'], 'an unbound conversation puts you on the model');
+
+  focused.length = 0;
+  liftPicker({
+    providerCache: CATALOGUE,
+    selectedProvider: 'antigravity',
+    selectedModel: 'gemini-3.8-flash-high',
+    el,
+  }).focusChatEntry();
+  // Nothing is in the way, so the caret goes where the typing happens. Landing
+  // in a composer whose Enter is refused is an invitation to write a message
+  // that will not go.
+  assert.deepEqual(focused, ['input'], 'a bound conversation puts you in the composer');
 });
