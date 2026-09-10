@@ -13,18 +13,24 @@ const compare = (a, b) => {
   return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || Number(!a.includes('-')) - Number(!b.includes('-'));
 };
 
-/** Read local VS Code installs, not marketplace versions. Re-scan so updates are
- * picked up without restarting AIDA; only binary --version results are cached.
- * Codex's marketplace version is NOT the bundled protocol client's version.
+/**
+ * Every usable local install of one provider's extension, newest first.
+ *
+ * Split out of `extensionVersion` because the version is not the only thing
+ * worth reading off a local install: the Claude extension also bundles the
+ * OAuth client the sign-in has to present itself as, and that scrape needs the
+ * same "which install counts" rules — obsolete entries skipped, a mismatched
+ * `targetPlatform` skipped, publisher checked case-insensitively. Two copies of
+ * those rules would drift, and the one that drifted would read a version out of
+ * one install and a client id out of another.
  */
-export function extensionVersion(provider, {
+export function extensionInstalls(provider, {
   home = homedir(), env = process.env, platform = process.platform, arch = process.arch,
   roots = env.VSCODE_EXTENSIONS ? [env.VSCODE_EXTENSIONS] : [
     ...(env.VSCODE_PORTABLE ? [join(env.VSCODE_PORTABLE, 'extensions')] : []),
     join(home, '.vscode', 'extensions'), join(home, '.vscode-insiders', 'extensions'),
     join(home, '.vscode-server', 'extensions'), join(home, '.vscode-server-insiders', 'extensions'),
   ],
-  run = execFileSync,
 } = {}) {
   if (!IDS[provider]) throw new Error(`Unknown extension provider: ${provider}`);
   const candidates = [];
@@ -46,7 +52,17 @@ export function extensionVersion(provider, {
     } catch { /* VS Code need not be installed. */ }
   }
   candidates.sort((a, b) => compare(b.version, a.version));
-  for (const candidate of candidates) {
+  return candidates;
+}
+
+/** Read local VS Code installs, not marketplace versions. Re-scan so updates are
+ * picked up without restarting AIDA; only binary --version results are cached.
+ * Codex's marketplace version is NOT the bundled protocol client's version.
+ */
+export function extensionVersion(provider, {
+  platform = process.platform, arch = process.arch, run = execFileSync, ...scan
+} = {}) {
+  for (const candidate of extensionInstalls(provider, { platform, arch, ...scan })) {
     if (provider === 'claude') return candidate.version;
     const os = { win32: 'windows', darwin: 'macos', linux: 'linux' }[platform];
     const cpu = { x64: 'x86_64', arm64: 'aarch64' }[arch];

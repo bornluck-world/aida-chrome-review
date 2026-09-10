@@ -7,6 +7,18 @@ import { beginAuth, takeAuth } from '../pkce.js';
 const SUB_ID = 'claude';
 
 /**
+ * The loopback URL this client's registration will redirect to.
+ *
+ * Not the shape the other subscriptions use. Anthropic's own client builds
+ * `http://localhost:<port>/callback` — `localhost` rather than `127.0.0.1`, and
+ * a bare `/callback` rather than a path per subscription — and a registration
+ * that pins a loopback shape rejects anything else with a `redirect_uri`
+ * complaint at the consent page. Stated here, beside the client id it belongs
+ * to, and read by the route that both builds the URL and serves the callback.
+ */
+export const REDIRECT = { host: 'localhost', path: '/callback' };
+
+/**
  * The consent URL, with the two parameters Anthropic will not authorize without.
  *
  * `state` is required outright — omitting it answers *"Invalid OAuth Request —

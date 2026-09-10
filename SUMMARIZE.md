@@ -193,6 +193,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D184](#d184) | An address nobody signed in with, and the guard it satisfied | 2026-09-10 |
 | [D185](#d185) | A card that stays where you left it, and a wait you can stop | 2026-09-10 |
 | [D186](#d186) | The sign-in leg had never been run, and Anthropic checks the parameter it omitted | 2026-09-10 |
+| [D187](#d187) | The OAuth client is read off the installed extension, not copied into this repo | 2026-09-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -8845,3 +8846,57 @@ What is verified is the parameter Anthropic named. `scope`, `tokenUrl` and the
 loopback `redirect_uri` this client id will accept are **still unproven** — they
 are the next things to fail if they are wrong, and the first two are already
 overridable through `config.subs.claude`.
+
+## D187
+### The OAuth client is read off the installed extension, because a copy of it had gone stale in four places at once
+
+[D186](#d186) added the `state` Anthropic named. Behind it sat four values that
+would each have failed in turn, and every one of them was a copy of something
+that had moved:
+
+| kept here | what the installed extension states |
+| --- | --- |
+| `9d1c250a-e61b-449e-ba8a-5e4a50d2444a` | `9d1c250a-e61b-44d9-88ed-5944d1962f5e` |
+| `https://claude.ai/oauth/authorize` | `https://claude.com/cai/oauth/authorize` |
+| `https://claude.ai/api/auth/oauth/token` | `https://platform.claude.com/v1/oauth/token` |
+| `openid email profile` | `user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload` |
+
+Note the client id: same first half, different second. That is not a value that
+moved — it is a value that was mistyped, and it looked right enough to survive
+review.
+
+**So it is not kept any more.** `anthropic.claude-code` bundles its production
+OAuth config, `extension-version.js` already finds that install and follows it
+across updates ([D183](#d183)), and the sign-in now reads the client out of the
+same place the user agent comes from. Resolution order is recorded values →
+installed extension → `config.subs.claude`: a floor for a machine with no VS
+Code, the local client because it is the one that works today, and a stated
+setting last because that is a decision.
+
+**The bundle is minified, so the scrape is anchored on values rather than
+names.** The production config is the object whose `BASE_API_URL` is
+`api.anthropic.com`, and every field is read from inside that object — the
+local config sitting beside it also has a plain-string `CLIENT_ID`, so anything
+keyed on `CLIENT_ID:"` alone reads the wrong one. Scopes are collected from the
+whole file instead, because they are assembled out of minified locals; every
+scope appears there as a literal and nothing else in three megabytes matches the
+shape. `org:create_api_key` is left out: creating an API key is the console
+flow's business, and this is a subscription signing in to answer turns.
+
+**A partial scrape returns `null`, not a partial answer.** A consent page opened
+without `user:inference` authorises a token that cannot answer a turn, and that
+failure surfaces a long way from the thing that caused it. Same for a client id
+that is not a UUID, or the bundle's own all-zeroes design placeholder.
+
+**And the redirect had to move too.** The `redirect_uri` is not free: Anthropic's
+client builds `http://localhost:<port>/callback` — `localhost`, not
+`127.0.0.1`, and a bare path, not one per subscription — and a registration that
+pins a loopback shape rejects anything else at the consent page. Claude's auth
+module states its shape, `redirectUri` reads it, and `subsCallbackRoutes`
+registers the path from the same place, so the URL sent to the provider and the
+route that catches it cannot disagree. Everything else keeps
+`http://127.0.0.1:<port>/subs/<id>/callback`.
+
+Codex's four parameters are the same shape of copy and are still untouched:
+nothing has reported what OpenAI checks, and its extension bundles a config that
+could be read the same way when something does.

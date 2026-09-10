@@ -2454,3 +2454,49 @@ test('the callback page states a rejected state, and escapes the id it echoes', 
   assert.equal(page.includes('<script>x</script>'), false, 'not as markup');
   assert.match(page, /&lt;script&gt;/, 'as text');
 });
+
+test('Claude redirects to the loopback shape its own client uses, and the agent serves it', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const { authUrl, REDIRECT } = await import('../src/subs/claude/auth.js');
+
+  // `localhost` and a bare `/callback`, not `127.0.0.1/subs/claude/callback`.
+  // A registration that pins a loopback shape rejects anything else, and it
+  // rejects it at the consent page — after the click, before the account.
+  assert.deepEqual(REDIRECT, { host: 'localhost', path: '/callback' });
+
+  // The route the provider will come back to exists, and it is Claude's: only
+  // Claude checks state, so a forged one reaching that check is the proof.
+  authUrl({ redirectUri: `http://${REDIRECT.host}:8765${REDIRECT.path}` });
+  const back = await agent.fetch(`${REDIRECT.path}?code=c&state=forged`);
+  assert.equal(back.status, 400);
+  assert.match(await back.text(), /state it was started with/);
+
+  // It is public, like the other callback: the provider's redirect carries no
+  // bearer token, and the agent's own token is not in that browser.
+  assert.notEqual(back.status, 401);
+
+  // And nothing else moved: a subscription that states no shape still gets the
+  // per-id path under `127.0.0.1`.
+  const listed = await (await agent.fetch('/subs', { headers: { authorization: `Bearer ${agent.token}` } })).json();
+  assert.match(listed.redirectUri, /^http:\/\/127\.0\.0\.1:\d+\/subs\/antigravity\/callback$/);
+});
+
+test('the Claude consent URL is the one the installed client would send', async () => {
+  const { authUrl } = await import('../src/subs/claude/auth.js');
+  const { claudeConfig } = await import('../src/subs/claude/constants.js');
+  const c = claudeConfig();
+  const url = new URL(authUrl({ redirectUri: 'http://localhost:8765/callback' }));
+
+  // Every one of these was wrong when it was a copy kept in this repo: a client
+  // id whose second half did not match, `claude.ai/oauth/authorize` for an
+  // endpoint that moved to `claude.com/cai/`, and the OIDC scope trio for a
+  // flow that speaks `user:*`.
+  assert.equal(`${url.origin}${url.pathname}`, c.authUrl);
+  assert.equal(url.searchParams.get('client_id'), c.clientId);
+  assert.equal(url.searchParams.get('scope'), c.scopes.join(' '));
+  assert.match(url.searchParams.get('scope'), /\buser:inference\b/);
+  assert.doesNotMatch(url.searchParams.get('scope'), /\bopenid\b/);
+  assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+  assert.ok(url.searchParams.get('state'));
+});

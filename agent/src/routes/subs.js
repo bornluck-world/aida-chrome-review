@@ -60,9 +60,22 @@ async function ensureDefaultSelection(ctx, id, sub, token, available = null) {
  * the origin guard and the token like the rest of the API.
  */
 
-/** The loopback URL Google redirects to — the agent's own server, any path. */
+/**
+ * The loopback URL a provider redirects to — the agent's own server.
+ *
+ * A desktop OAuth client is *allowed* to redirect anywhere on loopback, but a
+ * given registration need not *accept* anywhere: Anthropic's pins the shape its
+ * own client uses, so Claude states one (`REDIRECT` in its auth module) and
+ * gets `http://localhost:<port>/callback` where everything else gets
+ * `http://127.0.0.1:<port>/subs/<id>/callback`. A stated `config.subs.<id>
+ * .redirectUri` wins over both, so a registration that moves can be followed
+ * without a release.
+ */
 function redirectUri(ctx, id = 'antigravity') {
-  return `http://127.0.0.1:${ctx.config.port}/subs/${id}/callback`;
+  const stated = ctx.config.subs?.[id]?.redirectUri;
+  if (stated) return stated;
+  const shape = ctx.subs.get(id)?.auth?.REDIRECT;
+  return `http://${shape?.host ?? '127.0.0.1'}:${ctx.config.port}${shape?.path ?? `/subs/${id}/callback`}`;
 }
 
 /**
@@ -76,8 +89,7 @@ function redirectUri(ctx, id = 'antigravity') {
 export function subsCallbackRoutes(ctx) {
   const router = Router();
 
-  router.get('/subs/:id/callback', async (req, res) => {
-    const subId = req.params.id || 'antigravity';
+  const handle = async (subId, req, res) => {
     const { code, state, error } = req.query;
     // Every value on this page goes through here. `subId` is a path segment off
     // a URL anyone can hand the browser, and it is interpolated into the markup
@@ -137,7 +149,21 @@ export function subsCallbackRoutes(ctx) {
         : 'The token exchange did not complete. Try again from AIDA.';
       return done('Sign-in failed', detail, false);
     }
-  });
+  };
+
+  router.get('/subs/:id/callback', (req, res) => handle(req.params.id || 'antigravity', req, res));
+
+  // And whatever else a subscription's registration insists on. The path is
+  // read from the same place `redirectUri` reads it, so the URL sent to the
+  // provider and the route that catches it cannot disagree — which would fail
+  // as a 404 in the user's browser, after a consent they already gave.
+  const claimed = new Set();
+  for (const { id } of ctx.subs.list()) {
+    const path = ctx.subs.get(id)?.auth?.REDIRECT?.path;
+    if (!path || claimed.has(path)) continue;
+    claimed.add(path);
+    router.get(path, (req, res) => handle(id, req, res));
+  }
 
   return router;
 }
