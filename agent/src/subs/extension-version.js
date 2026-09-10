@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, release } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
@@ -82,14 +82,56 @@ export function extensionVersion(provider, {
   return FALLBACK[provider];
 }
 
-export function codexUserAgent(version = extensionVersion('codex')) {
-  const os = { win32: 'windows', darwin: 'macos' }[process.platform] || process.platform;
-  const arch = { x64: 'x86_64', arm64: 'aarch64' }[process.arch] || process.arch;
-  return `codex/${version} (${os}-${arch})`;
+/** VS Code identity observed in live responses traffic. Missing metadata is omitted. */
+export function vscodeVersion({ env = process.env, platform = process.platform, paths } = {}) {
+  const candidates = paths ?? [
+    env.VSCODE_APP_ROOT && join(env.VSCODE_APP_ROOT, 'package.json'),
+    platform === 'win32' && env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'Programs', 'Microsoft VS Code', 'resources', 'app', 'package.json'),
+    platform === 'win32' && env.ProgramFiles && join(env.ProgramFiles, 'Microsoft VS Code', 'resources', 'app', 'package.json'),
+    platform === 'darwin' && '/Applications/Visual Studio Code.app/Contents/Resources/app/package.json',
+    platform === 'darwin' && join(homedir(), 'Applications/Visual Studio Code.app/Contents/Resources/app/package.json'),
+    platform === 'linux' && '/usr/share/code/resources/app/package.json',
+    platform === 'linux' && '/usr/lib/code/resources/app/package.json',
+  ].filter(Boolean);
+  if (!paths && platform === 'win32') {
+    for (const root of [env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'Programs', 'Microsoft VS Code'), env.ProgramFiles && join(env.ProgramFiles, 'Microsoft VS Code')].filter(Boolean)) {
+      try {
+        const dirs = readdirSync(root, { withFileTypes: true }).filter(e => e.isDirectory() && /^[a-f0-9]{8,40}$/i.test(e.name));
+        dirs.sort((a, b) => statSync(join(root, b.name)).mtimeMs - statSync(join(root, a.name)).mtimeMs);
+        for (const dir of dirs) candidates.push(join(root, dir.name, 'resources', 'app', 'package.json'));
+      } catch {}
+    }
+  }
+  for (const path of candidates) {
+    try { const v = JSON.parse(readFileSync(path, 'utf8')).version; if (validVersion(v)) return v; } catch {}
+  }
+  return null;
+}
+
+export function codexUserAgent(version = extensionVersion('codex'), {
+  platform = process.platform, arch = process.arch, osRelease = release(),
+  editorVersion = vscodeVersion(), extensionPackageVersion = extensionInstalls('codex')[0]?.version,
+  includeExtension = true,
+} = {}) {
+  const os = { win32: 'Windows', darwin: 'Mac OS', linux: 'Linux' }[platform] || platform;
+  const cpu = { x64: 'x86_64', arm64: 'aarch64' }[arch] || arch;
+  const editor = editorVersion ? ` vscode/${editorVersion}` : '';
+  const extension = includeExtension && extensionPackageVersion ? ` (VS Code; ${extensionPackageVersion})` : '';
+  return `codex_vscode/${version} (${os} ${osRelease}; ${cpu})${editor}${extension}`;
 }
 
 export function claudeUserAgent({ auth = false } = {}) {
   const version = extensionVersion('claude');
-  return auth ? `claude-code/${version}` : `claude-cli/${version} (external, sdk-cli)`;
+  if (auth) return `claude-code/${version}`;
+  let sdk = '';
+  for (const candidate of extensionInstalls('claude')) {
+    if (candidate.version !== version) continue;
+    try {
+      const source = readFileSync(join(candidate.path, 'extension.js'), 'utf8');
+      const match = source.match(/CLAUDE_AGENT_SDK_VERSION\s*=\s*["'](\d+\.\d+\.\d+)["']/);
+      if (match) { sdk = `, agent-sdk/${match[1]}`; break; }
+    } catch { /* No SDK metadata: do not invent a version. */ }
+  }
+  return `claude-cli/${version} (external, claude-vscode${sdk})`;
 }
 

@@ -11,7 +11,7 @@ import { subUserAgent } from '../user-agent.js';
  * installed client answers instead.
  */
 function clientVersion(ua) {
-  return /^codex\/(\S+)/.exec(String(ua ?? ''))?.[1] ?? extensionVersion('codex');
+  return /^codex(?:_vscode)?\/(\S+)/.exec(String(ua ?? ''))?.[1] ?? extensionVersion('codex');
 }
 function formatResetTime(ts) {
   if (!ts) return '—';
@@ -69,7 +69,7 @@ export async function fetchModels(token, opts = {}) {
 
   if (token) {
     try {
-      const ua = subUserAgent('codex', opts);
+      const ua = subUserAgent('codex', opts)?.replace(/ (\(VS Code; [^)]+\))$/, '');
       const version = clientVersion(ua);
       const headers = {
         'Authorization': `Bearer ${token}`,

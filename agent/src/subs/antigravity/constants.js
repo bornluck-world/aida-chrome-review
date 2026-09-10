@@ -258,7 +258,7 @@ export function userAgent({
   if (override) return override;
   if (cachedUserAgent) return cachedUserAgent;
   const version = pinned || claimedVersion(ideVersion({ platform, env, home, paths }));
-  cachedUserAgent = `antigravity/${version} ${goPlatform(platform)}/${goArch(arch)}`;
+  cachedUserAgent = `antigravity/ide/${version} (aidev_client; os_type=${goPlatform(platform)}; arch=${goArch(arch)})`;
   return cachedUserAgent;
 }
 

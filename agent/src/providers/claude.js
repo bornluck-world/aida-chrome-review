@@ -188,7 +188,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
 
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       try {
-        const endpointUrl = isApiKey ? 'https://api.anthropic.com/v1/messages' : 'https://api.anthropic.com/v1/messages?beta=true';
+        const endpointUrl = 'https://api.anthropic.com/v1/messages';
         res = await fetch(endpointUrl, {
           method: 'POST',
           headers,
