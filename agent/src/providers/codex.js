@@ -1,4 +1,4 @@
-import { codexUserAgent } from '../subs/extension-version.js';
+import { subUserAgent } from '../subs/user-agent.js';
 import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
 import { accessToken } from '../subs/codex/auth.js';
 import { DEFAULT_EFFORT, EFFORTS } from '../subs/codex/constants.js';
@@ -202,7 +202,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       const headers = {
         authorization: `Bearer ${token}`,
         'content-type': 'application/json',
-        'user-agent': codexUserAgent(),
+        'user-agent': subUserAgent(SUB_ID, { config, home }),
       };
       if (accountId) headers['ChatGPT-Account-Id'] = accountId;
 

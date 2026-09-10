@@ -2,6 +2,7 @@ import { Router } from 'express';
 
 import { subStatus, deleteSub, subSelection, setSubModels, setSubLimits, hasSubSelection, subEffort, setSubEffort, reconnectSub } from '../subs/store.js';
 import { setSubExpanded } from '../panel-state.js';
+import { recordSubUserAgents } from '../subs/user-agent.js';
 import { log } from '../logger.js';
 
 /**
@@ -291,9 +292,27 @@ export function subsRoutes(ctx) {
     res.json({ expanded });
   });
 
-  /** Remaining quota: the rolling windows and the per-model fractions. */
+  /**
+   * Remaining quota: the rolling windows and the per-model fractions.
+   *
+   * Also the second of the two moments a subscription re-reads which client it
+   * is presenting itself as. This route is what the card's Refresh button
+   * drives, and Refresh is the gesture that means "go and look again" — so the
+   * `User-Agent` is re-derived here, before the quota call that will use it.
+   * Ordered that way deliberately: a header that has just been repaired should
+   * be on the request that reports whether the repair worked.
+   */
   router.get('/subs/:id/quota', async (req, res) => {
     await withToken(ctx, req, res, async (sub, token) => {
+      try {
+        recordSubUserAgents(req.params.id, { config: ctx.config, home: ctx.config.home });
+      } catch (err) {
+        // A quota reading is still worth having with a stale header, and this
+        // route's job is the quota. Said out loud rather than swallowed,
+        // because a header that will not re-derive is the thing that breaks
+        // the subscription next.
+        log.warn('sub_user_agent_not_recorded', { id: req.params.id, message: err?.message });
+      }
       const quota = await sub.api.fetchQuota(token, { config: ctx.config });
       res.json(quota);
     });

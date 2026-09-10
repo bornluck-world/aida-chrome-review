@@ -1,4 +1,5 @@
-import { antigravityConfig, userAgent } from './constants.js';
+import { antigravityConfig } from './constants.js';
+import { subUserAgent } from '../user-agent.js';
 import { log } from '../../logger.js';
 
 /**
@@ -10,20 +11,20 @@ import { log } from '../../logger.js';
  * token, the derived `User-Agent`, and `x-goog-api-client`.
  */
 
-function headers(token, c) {
+function headers(token, c, ua) {
   return {
     authorization: `Bearer ${token}`,
     'content-type': 'application/json',
-    'user-agent': userAgent(c),
+    'user-agent': ua,
     'x-goog-api-client': c.apiClient,
   };
 }
 
-async function post(path, body, token, { config = {}, fetchImpl = fetch } = {}) {
+async function post(path, body, token, { config = {}, fetchImpl = fetch, home = config.home } = {}) {
   const c = antigravityConfig(config);
   const res = await fetchImpl(`${c.apiBase}${path}`, {
     method: 'POST',
-    headers: headers(token, c),
+    headers: headers(token, c, subUserAgent('antigravity', { config, home })),
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));

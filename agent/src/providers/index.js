@@ -82,7 +82,14 @@ export function createRegistry(config) {
       // A known hosted endpoint carries its own base URL and default model, so
       // the config entry only has to name it. An entry that names nothing
       // recognised passes through untouched.
-      const resolved = type === 'openai-compat' ? resolveApiEntry(name, entry) : { ...entry, type };
+      // A subscription provider reads the store and sends a `User-Agent` that
+      // comes out of it, so it needs to know which `.aida` and which stated
+      // defaults apply. Its config entry is `config.providers.<name>`, which
+      // carries neither — it had been falling through to `aidaHome()` by
+      // accident, which is right in production and invisible everywhere else.
+      const resolved = type === 'openai-compat'
+        ? resolveApiEntry(name, entry)
+        : { ...entry, type, ...(SUB_NAMES.has(type) ? { home: config.home, subs: config.subs } : {}) };
       const provider = factory({ name, config: resolved, apiKey });
       // Any provider may describe itself in config — context window, release
       // date, what it is good at. The local adapter fills this from the

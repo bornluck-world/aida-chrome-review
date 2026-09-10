@@ -1,0 +1,148 @@
+import { readSub, saveSub } from './store.js';
+import { codexUserAgent, claudeUserAgent } from './extension-version.js';
+import { userAgent as antigravityUserAgent, resetUserAgentCache } from './antigravity/constants.js';
+
+/**
+ * The header a subscription presents itself with, and where it comes from.
+ *
+ * Every one of these backends refuses a request whose `User-Agent` it does not
+ * recognise, and refuses it in words about permission rather than about the
+ * header — a 403 that reads like a dead credential ([D183](../../../SUMMARIZE.md#d183)).
+ * The value was derived on every call from whatever client happened to be
+ * installed, which meant the thing most likely to break a subscription was the
+ * one thing nobody could see or set.
+ *
+ * It is a stored field now. The record is what goes on the wire:
+ *
+ * | order | source | who moves it |
+ * | --- | --- | --- |
+ * | 1 | `.aida/subs/<id>.json` | signing in, Refresh, or you, in an editor |
+ * | 2 | `config.subs.<id>` | you, and only read when 1 has nothing |
+ * | 3 | the installed client | itself — read at sign-in and Refresh only |
+ * | 4 | the compiled floor | a release |
+ *
+ * **The config value is a fallback and not a pin**, which is what keeps the two
+ * halves of this from cancelling out. If a stated default outranked the
+ * installed client, then Refresh — whose whole job is to go and look again —
+ * would write back the value it already had, and the setting meant to help you
+ * would be the setting that froze you. So sign-in and Refresh write 3 into 1,
+ * and 2 is what answers when 1 has been emptied: delete the line from the
+ * record and the stated default takes over on the next request.
+ *
+ * The upshot at the two ends: a VS Code update no longer silently changes what
+ * AIDA claims to be mid-session, and a 403 can be answered by editing one line
+ * of JSON rather than by shipping a release.
+ *
+ * The trade, stated because it is real: a stored string names *this* machine's
+ * OS and CPU, so a record copied to another machine claims the wrong platform —
+ * which is the bug D183 was. Refresh re-derives it, and that is the repair.
+ */
+
+/** Claude speaks as two different clients; the other two speak as one. */
+const FIELDS = { userAgent: 'api', authUserAgent: 'auth' };
+
+const DERIVERS = {
+  antigravity: {
+    // Handed the sub config so `ideVersion` — which install to read — still
+    // applies. `userAgent` has been stripped out of it by the caller; see
+    // `deriveSubUserAgents` for why that key cannot be honoured here.
+    api: (subConfig) => antigravityUserAgent(subConfig),
+  },
+  codex: {
+    api: () => codexUserAgent(),
+  },
+  claude: {
+    api: () => claudeUserAgent(),
+    auth: () => claudeUserAgent({ auth: true }),
+  },
+};
+
+/**
+ * Whether a stored or stated value can be put in a header at all.
+ *
+ * This value now comes out of a file a person edits, and goes straight into an
+ * outbound request. A newline in it is a second header of the editor's
+ * choosing; a control character is a `TypeError` thrown from inside `fetch`,
+ * which surfaces as a broken subscription rather than as a bad setting. A
+ * `User-Agent` is printable ASCII by specification, so anything else is
+ * ignored in favour of the next source down — a wrong setting should cost you
+ * the setting, not the subscription.
+ */
+function usable(value) {
+  return typeof value === 'string' && /^[\x20-\x7E]+$/.test(value.trim()) ? value.trim() : null;
+}
+
+/** Which fields this subscription has anything to say for. */
+function fieldsFor(id) {
+  const derivers = DERIVERS[id];
+  if (!derivers) return [];
+  return Object.entries(FIELDS).filter(([, kind]) => derivers[kind]).map(([field]) => field);
+}
+
+/**
+ * What the installed client says it is — which is what signing in and Refresh
+ * write down.
+ *
+ * Deliberately blind to the stated default: this is step 3 of the table above,
+ * and folding step 2 in here is exactly the mistake that would make Refresh
+ * unable to pick up an update. Antigravity's own `userAgent` key is stripped
+ * for the same reason — that key predates this and meant "use this instead of
+ * looking", and it is a fallback now like every other subscription's.
+ * `ideVersion` is left in place, because pinning *which install* to read is
+ * still a question about looking.
+ */
+export function deriveSubUserAgents(id, config = {}) {
+  const subConfig = { ...(config.subs?.[id] ?? {}), userAgent: undefined };
+  const out = {};
+  for (const field of fieldsFor(id)) {
+    const value = usable(DERIVERS[id][FIELDS[field]](subConfig));
+    if (value) out[field] = value;
+  }
+  return out;
+}
+
+/**
+ * The header to send for one subscription, on one leg of its traffic.
+ *
+ * `kind` is `'api'` for the backend and `'auth'` for the sign-in and profile
+ * calls, which Claude makes as a different client. A subscription with nothing
+ * to say for a leg — every one but Claude, for `'auth'` — falls back to its
+ * `'api'` value rather than to nothing, because a request with no `User-Agent`
+ * is the case these backends refuse hardest.
+ */
+export function subUserAgent(id, { kind = 'api', config = {}, home = config.home } = {}) {
+  const field = kind === 'auth' && DERIVERS[id]?.auth ? 'authUserAgent' : 'userAgent';
+  let stored = null;
+  try {
+    stored = usable(readSub(id, home ? { home } : {})?.[field]);
+  } catch { /* Nothing signed in, or a record that will not parse: fall through. */ }
+  const stated = usable(config.subs?.[id]?.[field]);
+  return stored ?? stated ?? deriveSubUserAgents(id, config)[field] ?? null;
+}
+
+/**
+ * Re-read the installed client and write what it says into the record.
+ *
+ * The two moments this happens are signing in and Refresh, which is the whole
+ * of the contract: nothing else moves the value, so what the file says is what
+ * has been sent since the last time somebody asked for it to change.
+ *
+ * Antigravity memoises its header for the life of the process — the lookup is
+ * a dozen file opens on a header asked for on every call — so Refresh would
+ * otherwise re-record the value it already had, which is the one case Refresh
+ * exists for. Forgetting it first is what makes an IDE update reachable.
+ *
+ * Returns what was written, or `null` when there is no record to write onto: a
+ * subscription nobody has signed into has no place to keep this, and creating
+ * one would invent a connection.
+ */
+export function recordSubUserAgents(id, { config = {}, home = config.home } = {}) {
+  if (!DERIVERS[id]) return null;
+  if (id === 'antigravity') resetUserAgentCache();
+  const stored = readSub(id, home ? { home } : {});
+  if (!stored) return null;
+  const derived = deriveSubUserAgents(id, config);
+  if (!Object.keys(derived).length) return null;
+  saveSub(id, { ...stored, ...derived }, home ? { home } : {});
+  return derived;
+}

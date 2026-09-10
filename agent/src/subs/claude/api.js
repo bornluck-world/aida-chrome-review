@@ -1,4 +1,4 @@
-import { claudeUserAgent } from '../extension-version.js';
+import { subUserAgent } from '../user-agent.js';
 
 function formatResetTime(raw) {
   if (!raw) return '—';
@@ -25,7 +25,7 @@ export async function fetchModels(token, opts = {}) {
           'authorization': `Bearer ${token}`,
           'anthropic-version': '2023-06-01',
           'anthropic-beta': 'claude-code-20250219,oauth-2025-04-20',
-          'user-agent': claudeUserAgent(),
+          'user-agent': subUserAgent('claude', opts),
         },
       });
       if (res.ok) {
@@ -59,7 +59,7 @@ export async function fetchQuota(token, opts = {}) {
   const stored = readSub('claude', opts.home ? { home: opts.home } : {});
 
   if (token && stored && emailIsStale(stored)) {
-    fetchEmail(token, opts.deps).then((em) => {
+    fetchEmail(token, { ...opts.deps, config: opts.config, home: opts.home }).then((em) => {
       if (em) {
         stored.email = em;
         stored.emailFrom = emailFingerprint(stored.refreshToken || stored.accessToken);
@@ -78,7 +78,7 @@ export async function fetchQuota(token, opts = {}) {
         headers: {
           authorization: `Bearer ${token}`,
           'anthropic-beta': 'claude-code-20250219,oauth-2025-04-20',
-          'user-agent': claudeUserAgent(),
+          'user-agent': subUserAgent('claude', opts),
         },
       });
       if (res.ok) {

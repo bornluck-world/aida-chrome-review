@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { claudeUserAgent } from '../extension-version.js';
+import { subUserAgent, deriveSubUserAgents } from '../user-agent.js';
 import { claudeConfig } from './constants.js';
 import { readSub, saveSub } from '../store.js';
 import { beginAuth, takeAuth } from '../pkce.js';
@@ -91,13 +91,13 @@ export function emailIsStale(stored) {
   return !mark || stored.emailFrom !== mark;
 }
 
-export async function fetchEmail(accessToken, { fetchImpl = fetch } = {}) {
+export async function fetchEmail(accessToken, { fetchImpl = fetch, config = {}, home = config.home } = {}) {
   try {
     const res = await fetchImpl('https://api.anthropic.com/api/oauth/profile', {
       headers: {
         authorization: `Bearer ${accessToken}`,
         'anthropic-beta': 'oauth-2025-04-20',
-        'user-agent': claudeUserAgent({ auth: true }),
+        'user-agent': subUserAgent(SUB_ID, { kind: 'auth', config, home }),
       },
     });
     if (!res.ok) return null;
@@ -144,7 +144,7 @@ export async function exchangeCode({ code, state, redirectUri, config = {}, home
    * relabels the card ([D184](../../../../SUMMARIZE.md#d184)) — one token use
    * later rather than immediately, and never with a blank in between.
    */
-  const fetched = (await fetchEmail(data.access_token, deps)) || data.email || null;
+  const fetched = (await fetchEmail(data.access_token, { ...deps, config, home })) || data.email || null;
   const email = fetched ?? (readSub(SUB_ID, home ? { home } : {})?.email ?? null);
 
   saveSub(SUB_ID, {
@@ -157,6 +157,12 @@ export async function exchangeCode({ code, state, redirectUri, config = {}, home
     expiresAt: expiryFrom(data.expires_in),
     email,
     emailFrom: fetched ? emailFingerprint(refreshToken) : null,
+  // Recorded here because signing in is one of the two moments this value is
+  // allowed to move. What the installed client says now is what this
+  // subscription will present itself as until somebody presses Refresh — so a
+  // VS Code update mid-session cannot quietly change who AIDA claims to be,
+  // and a 403 about permission can be answered by editing this file.
+    ...deriveSubUserAgents(SUB_ID, config),
   }, home ? { home } : {});
   /*
    * Cached only when the address was confirmed.
@@ -211,7 +217,7 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
   if (!forceRefresh && stored.accessToken && !isExpired) {
     cacheAccess(stored.accessToken, stored.expiresAt ? Math.max(60, Math.floor((stored.expiresAt - Date.now()) / 1000)) : 3600, home);
     if (emailIsStale(stored)) {
-      fetchEmail(stored.accessToken, deps).then((em) => {
+      fetchEmail(stored.accessToken, { ...deps, config, home }).then((em) => {
         if (em) {
           stored.email = em;
           stored.emailFrom = emailFingerprint(stored.refreshToken || stored.accessToken);
@@ -236,7 +242,7 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
       if (data.refresh_token) stored.refreshToken = data.refresh_token;
       stored.expiresAt = expiryFrom(data.expires_in);
       if (emailIsStale(stored)) {
-        const em = await fetchEmail(data.access_token, deps);
+        const em = await fetchEmail(data.access_token, { ...deps, config, home });
         if (em) {
           stored.email = em;
           stored.emailFrom = emailFingerprint(stored.refreshToken || stored.accessToken);

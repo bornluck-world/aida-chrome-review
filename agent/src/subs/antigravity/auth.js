@@ -1,5 +1,6 @@
 import { antigravityConfig } from './constants.js';
 import { readSub, saveSub } from '../store.js';
+import { deriveSubUserAgents } from '../user-agent.js';
 
 /**
  * The OAuth half of the Antigravity subscription.
@@ -101,7 +102,16 @@ export async function exchangeCode({ code, redirectUri, config = {}, home, deps 
   }
 
   const email = await fetchEmail(data.access_token, deps);
-  saveSub(SUB_ID, { refreshToken: data.refresh_token, email }, storeOpts(home));
+  saveSub(SUB_ID, {
+    refreshToken: data.refresh_token,
+    email,
+  // Recorded here because signing in is one of the two moments this value is
+  // allowed to move. What the installed client says now is what this
+  // subscription will present itself as until somebody presses Refresh — so a
+  // VS Code update mid-session cannot quietly change who AIDA claims to be,
+  // and a 403 about permission can be answered by editing this file.
+    ...deriveSubUserAgents(SUB_ID, config),
+  }, storeOpts(home));
   cacheAccess(data.access_token, data.expires_in, home);
   return { email, expiresAt: expiryFrom(data.expires_in) };
 }

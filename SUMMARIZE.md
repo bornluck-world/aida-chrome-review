@@ -9128,3 +9128,82 @@ token use re-reads the profile. That may well be deliberate — following a
 `claude login` in the terminal is a reasonable thing to want — but if it is, then
 signing in through AIDA is decorative for anyone who has the CLI installed, and
 the fingerprint check cannot ever settle. It is left alone here.
+
+---
+
+### A subscription writes down which client it claims to be
+
+The `User-Agent` is the one header these three backends will end a subscription
+over, and it is the one nobody could see. Antigravity refuses an unrecognised
+one with a 403 about permission ([D183](#d183)); Codex's `client_version` gates
+which models come back; Antigravity's claimed IDE version decides whether the
+model list is 26 entries or 32. All three were derived fresh on **every call**
+from whatever client happened to be installed on the machine — so a VS Code
+update at lunchtime changed what AIDA claimed to be that afternoon, silently,
+and the only way to answer a 403 was to ship a release.
+
+It is a stored field now: `userAgent` in `.aida/subs/<id>.json`, and for Claude
+— which speaks as `claude-code` when authenticating and `claude-cli` when
+calling the API — `authUserAgent` beside it. Four sources, in order:
+
+| order | source | who moves it |
+| --- | --- | --- |
+| 1 | `.aida/subs/<id>.json` | signing in, Refresh, or a person in an editor |
+| 2 | `config.subs.<id>` | a person, and only read when 1 has nothing |
+| 3 | the installed client | itself — read at sign-in and Refresh only |
+| 4 | the compiled floor | a release |
+
+**The config value is a fallback and not a pin, and that is the whole design.**
+The obvious shape — a stated setting outranks a derived one, which is what
+`claudeConfig` does for everything else in that block — cancels the feature out.
+If `config.subs.codex.userAgent` beat the installed client, then Refresh, whose
+entire job is to go and look again, would write back the value it already had:
+the setting meant to help you would be the setting that froze you. So sign-in
+and Refresh write **3 into 1**, and **2** answers when 1 has been emptied. Delete
+the line from the record and the stated default takes over on the next request.
+
+Antigravity's own `userAgent` key, which predates this and meant *use this
+instead of looking*, is folded into that rule — it is a fallback like the others
+now. `ideVersion` is left where it was, because pinning **which install to read**
+is still a question about looking.
+
+**Two moments, and no others.** `exchangeCode` writes it in the same `saveSub`
+as the credential, and `GET /subs/:id/quota` — the route the card's Refresh
+button drives — re-derives before the quota call, so a header that has just been
+repaired is on the request that reports whether the repair worked. Antigravity
+memoises its header for the life of the process, a dozen file opens being too
+much to pay per call, so Refresh forgets that first; without it Refresh would
+faithfully re-record the value it already had, which is the one case Refresh
+exists for.
+
+**A header out of a file a person edits is an injection seam.** A newline in it
+is a second header of the editor's choosing, and a control character is a
+`TypeError` thrown from inside `fetch` — which surfaces as a dead subscription
+rather than as a bad setting. `User-Agent` is printable ASCII by specification,
+so anything else is ignored in favour of the next source down: a wrong setting
+should cost you the setting, not the subscription. The same rule covers a record
+that will not parse at all.
+
+**The trade, stated because it is real.** A stored string names *this* machine's
+OS and CPU, so a record copied to another machine claims the wrong platform —
+which is exactly the bug D183 was. Storing the version alone would have been
+immune, at the cost of not being able to paste in a header shape AIDA has no
+formatter for. The string was chosen deliberately; Refresh re-derives it, and
+that is the repair.
+
+Also: `providers/index.js` now hands a subscription provider `home` and `subs`.
+Its config entry is `config.providers.<name>`, which carries neither, so the
+store lookups inside those three adapters had been falling through to
+`aidaHome()` **by accident** — right in production, invisible everywhere else,
+and half of why the six tests in the 2026-09-10 note could read a real `.aida`.
+
+Thirteen tests. The precedence at each of the four levels, including the one
+that matters most — a stated default failing to pin, asserted as *Refresh
+records what it looked up*. Claude's two halves editable apart. A subscription
+with one client sending it on both legs rather than sending none. Four
+unusable values ignored, CRLF among them. `recordSubUserAgents` leaving the
+address, the credential and the model list alone. Signing in, driven through the
+real `exchangeCode`. And Refresh driven through the real route, asserting the
+re-derived header was on the outgoing request — which caught the test's own
+first draft, where a global `fetch` stub answered the request the test made *to
+the agent*, returning a 200 the assertion accepted while the route never ran.

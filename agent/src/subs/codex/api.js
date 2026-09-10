@@ -1,4 +1,18 @@
-import { codexUserAgent, extensionVersion } from '../extension-version.js';
+import { extensionVersion } from '../extension-version.js';
+import { subUserAgent } from '../user-agent.js';
+
+/**
+ * The version the backend is told about, taken from the header we are sending.
+ *
+ * `client_version` and the `User-Agent` name the same client, and the backend
+ * sees both — so reading the number out of the header we actually send is what
+ * keeps a pinned or hand-edited header from contradicting the query string
+ * beside it. A header in some other shape has no number to read, and the
+ * installed client answers instead.
+ */
+function clientVersion(ua) {
+  return /^codex\/(\S+)/.exec(String(ua ?? ''))?.[1] ?? extensionVersion('codex');
+}
 function formatResetTime(ts) {
   if (!ts) return '—';
   const d = typeof ts === 'number' ? new Date(ts * 1000) : new Date(ts);
@@ -55,10 +69,11 @@ export async function fetchModels(token, opts = {}) {
 
   if (token) {
     try {
-      const version = extensionVersion('codex');
+      const ua = subUserAgent('codex', opts);
+      const version = clientVersion(ua);
       const headers = {
         'Authorization': `Bearer ${token}`,
-        'User-Agent': codexUserAgent(version),
+        'User-Agent': ua,
       };
       if (accountId) headers['ChatGPT-Account-Id'] = accountId;
 
@@ -100,7 +115,7 @@ export async function fetchQuota(token, opts = {}) {
     if (token) {
       const headers = {
         'Authorization': `Bearer ${token}`,
-        'User-Agent': codexUserAgent(),
+        'User-Agent': subUserAgent('codex', opts),
       };
       if (accountId) headers['ChatGPT-Account-Id'] = accountId;
 

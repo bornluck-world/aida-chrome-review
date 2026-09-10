@@ -1,7 +1,8 @@
 import { estimateTokens } from './tokenizer.js';
 import { waitFor, sleep, MAX_ATTEMPTS } from './rate-limit.js';
 import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
-import { antigravityConfig, userAgent, DEFAULT_EFFORT, EFFORTS } from '../subs/antigravity/constants.js';
+import { antigravityConfig, DEFAULT_EFFORT, EFFORTS } from '../subs/antigravity/constants.js';
+import { subUserAgent } from '../subs/user-agent.js';
 import { accessToken } from '../subs/antigravity/auth.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { flatten } from './content.js';
@@ -344,7 +345,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
           headers: {
             authorization: `Bearer ${token}`,
             'content-type': 'application/json',
-            'user-agent': userAgent(c),
+            'user-agent': subUserAgent(SUB_ID, { config, home }),
             'x-goog-api-client': c.apiClient,
           },
           body: JSON.stringify(body),

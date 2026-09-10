@@ -1,5 +1,6 @@
 import { codexConfig } from './constants.js';
 import { readSub, saveSub } from '../store.js';
+import { deriveSubUserAgents } from '../user-agent.js';
 
 const SUB_ID = 'codex';
 
@@ -62,7 +63,18 @@ export async function exchangeCode({ code, redirectUri, config = {}, home, deps 
 
   const refreshToken = data.refresh_token || data.access_token;
   const email = extractEmail(data);
-  saveSub(SUB_ID, { refreshToken, accessToken: data.access_token, accountId: data.account_id, email }, home ? { home } : {});
+  saveSub(SUB_ID, {
+    refreshToken,
+    accessToken: data.access_token,
+    accountId: data.account_id,
+    email,
+  // Recorded here because signing in is one of the two moments this value is
+  // allowed to move. What the installed client says now is what this
+  // subscription will present itself as until somebody presses Refresh — so a
+  // VS Code update mid-session cannot quietly change who AIDA claims to be,
+  // and a 403 about permission can be answered by editing this file.
+    ...deriveSubUserAgents(SUB_ID, config),
+  }, home ? { home } : {});
   cacheAccess(data.access_token || refreshToken, data.expires_in || 3600, home);
   return { email, expiresAt: expiryFrom(data.expires_in) };
 }
