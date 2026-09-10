@@ -400,11 +400,37 @@ test('codex fetchQuota falls back to canonical rolling windows and buckets when 
 });
 
 
-test('claude and codex providers implement count(text) and supportsTools: true', async () => {
+/**
+ * A signed-in Claude, in a throwaway `.aida` of its own.
+ *
+ * These used to build the provider with no config at all, which resolves to the
+ * *real* `.aida` beside this checkout. They passed or failed according to
+ * whether the developer happened to be signed in — and the token path does not
+ * only read: `accessToken` rewrites the record when it refreshes, so a test run
+ * was writing to a live credential file. Measured here: with `AIDA_HOME` set to
+ * an empty directory, six of them failed.
+ *
+ * `expiresAt` is far out so nothing reaches for the network to renew it; the
+ * tests below stub `fetch` for the API call they are actually about.
+ */
+function signedInClaude(t) {
+  const home = mkdtempSync(join(tmpdir(), 'aida-claude-'));
+  t?.after?.(() => rmSync(home, { recursive: true, force: true }));
+  saveSub('claude', {
+    refreshToken: 'r-fixture',
+    accessToken: 'a-fixture',
+    expiresAt: Date.now() + 3_600_000,
+    email: 'fixture@example.test',
+    models: ['claude-opus-5', 'claude-sonnet-4-6'],
+  }, { home });
+  return { config: { home } };
+}
+
+test('claude and codex providers implement count(text) and supportsTools: true', async (t) => {
   const { createClaudeSubProvider } = await import('../src/providers/claude.js');
   const { createCodexProvider } = await import('../src/providers/codex.js');
 
-  const claude = createClaudeSubProvider();
+  const claude = createClaudeSubProvider(signedInClaude(t));
   assert.equal(claude.supportsTools, true, 'claude provider declares supportsTools: true');
   assert.equal(typeof claude.count, 'function', 'claude provider implements count function');
   assert.equal(claude.count(''), 0);
@@ -459,12 +485,12 @@ test('/chat/count route returns token counts for claude and codex', async (t) =>
   assert.equal(codexData.why, null);
 });
 
-test('skills requiring tools qualify for claude and codex providers', async () => {
+test('skills requiring tools qualify for claude and codex providers', async (t) => {
   const { meetsRequirements } = await import('../src/skills/index.js');
   const { createClaudeSubProvider } = await import('../src/providers/claude.js');
   const { createCodexProvider } = await import('../src/providers/codex.js');
 
-  const claude = createClaudeSubProvider();
+  const claude = createClaudeSubProvider(signedInClaude(t));
   const codex = createCodexProvider();
 
   const toolRequirement = { requiresTools: true };
@@ -481,7 +507,7 @@ test('skills requiring tools qualify for claude and codex providers', async () =
   assert.equal(meetsRequirements(toolRequirement, codexCapability), true, 'codex passes requiresTools check');
 });
 
-test('claude stream handles tool_use events and preserves assistant content blocks', async () => {
+test('claude stream handles tool_use events and preserves assistant content blocks', async (t) => {
   const { createClaudeSubProvider } = await import('../src/providers/claude.js');
 
   const originalFetch = globalThis.fetch;
@@ -506,7 +532,7 @@ test('claude stream handles tool_use events and preserves assistant content bloc
       });
     };
 
-    const claude = createClaudeSubProvider();
+    const claude = createClaudeSubProvider(signedInClaude(t));
     const events = [];
     for await (const ev of claude.stream({
       messages: [{ role: 'user', content: 'list files' }],
@@ -586,7 +612,7 @@ test('codex stream executes tools via executeTool and continues loop to completi
   }
 });
 
-test('claude stream yields thinking events and preserves signature in content blocks', async () => {
+test('claude stream yields thinking events and preserves signature in content blocks', async (t) => {
   const { createClaudeSubProvider } = await import('../src/providers/claude.js');
 
   const originalFetch = globalThis.fetch;
@@ -612,7 +638,7 @@ test('claude stream yields thinking events and preserves signature in content bl
       });
     };
 
-    const claude = createClaudeSubProvider();
+    const claude = createClaudeSubProvider(signedInClaude(t));
     const events = [];
     for await (const ev of claude.stream({
       messages: [{ role: 'user', content: 'run echo hi' }],
@@ -796,7 +822,7 @@ test('codex stream halts with tool_loop_stuck on 3 identical tool calls', async 
   }
 });
 
-test('claude stream handles 429 with backoff retry and emits rate_limited', async () => {
+test('claude stream handles 429 with backoff retry and emits rate_limited', async (t) => {
   const { createClaudeSubProvider } = await import('../src/providers/claude.js');
 
   const originalFetch = globalThis.fetch;
@@ -830,7 +856,7 @@ test('claude stream handles 429 with backoff retry and emits rate_limited', asyn
       return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
     };
 
-    const claude = createClaudeSubProvider();
+    const claude = createClaudeSubProvider(signedInClaude(t));
     const events = [];
 
     for await (const ev of claude.stream({
@@ -1079,7 +1105,7 @@ test('single mode tool auto-compaction at 1/2 context halves older tools in tota
 });
 
 
-test('claude stream reports both input_tokens and output_tokens in done usage', async () => {
+test('claude stream reports both input_tokens and output_tokens in done usage', async (t) => {
   const { createClaudeSubProvider } = await import('../src/providers/claude.js');
   const originalFetch = globalThis.fetch;
 
@@ -1097,7 +1123,7 @@ test('claude stream reports both input_tokens and output_tokens in done usage', 
       return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
     };
 
-    const claude = createClaudeSubProvider();
+    const claude = createClaudeSubProvider(signedInClaude(t));
     const events = [];
     for await (const ev of claude.stream({ messages: [{ role: 'user', content: 'hello' }] })) {
       events.push(ev);
@@ -1290,6 +1316,14 @@ test('token caching is strictly isolated across different home directories', asy
   // When homeB is disconnected, accessing homeB must NOT return homeA's cached token!
   deleteSub('codex', { home: homeB });
   deleteSub('claude', { home: homeB });
+
+  // Signed in explicitly, rather than by whatever this machine happens to have
+  // in `~/.codex` and `~/.claude`. Both sides of the isolation have to be
+  // *stated* for the assertion to mean anything — reached through
+  // auto-discovery, this passed on the developer's laptop and failed everywhere
+  // else, and the token path rewrites the record it reads.
+  saveSub('codex', { refreshToken: 'r-A', accessToken: 'a-A', expiresAt: Date.now() + 3_600_000 }, { home: homeA });
+  saveSub('claude', { refreshToken: 'r-A', accessToken: 'a-A', expiresAt: Date.now() + 3_600_000 }, { home: homeA });
 
   // Accessing homeA caches tokens for homeA
   const codexTokenA = await codexAccessToken({ home: homeA });

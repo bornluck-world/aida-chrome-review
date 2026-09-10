@@ -244,7 +244,34 @@ test('the session id survives every hop between panel and agent', () => {
   assert.match(clientJs, /previewChat\(\{[^}]*sessionId[^}]*\}\)/);
   assert.match(clientJs, /body:\s*\{ provider, system, sessionId \}/);
   assert.match(clientJs, /function\* chat\(\{[^}]*sessionId[^}]*\}\)/);
-  assert.match(clientJs, /JSON\.stringify\(\{ messages, system, provider, sessionId, messageId \}\)/);
+  // The field, not the whole line. Pinning the exact object literal made this
+  // fail the next time a field was *correctly* added beside it, which teaches
+  // the wrong lesson — the guarantee is "sessionId is in the body", not "the
+  // body has these five fields in this order".
+  assert.match(clientJs, /JSON\.stringify\(\{[^}]*\bsessionId\b[^}]*\}\)/);
+});
+
+test('the model and the rung survive every hop too', () => {
+  // The same trap again, and this is the instance that proves the guard earns
+  // its keep: a conversation is bound to a model and the agent pins the turn to
+  // whatever the body names, so a `model` dropped in transit is a turn quietly
+  // answered by whatever the shared provider last pointed at — which is the
+  // behaviour the binding exists to end ([D188](../../SUMMARIZE.md#d188)).
+  const clientJs = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
+  const backgroundJs = readFileSync(new URL('../../extension/background.js', import.meta.url), 'utf8');
+
+  for (const field of ['model', 'effort']) {
+    assert.match(panelJs, new RegExp(`^      ${field}: `, 'm'), `panel → worker: ${field}`);
+    assert.match(clientJs, new RegExp(`function\\* chat\\(\\{[^}]*\\b${field}\\b[^}]*\\}\\)`), `worker → client: ${field}`);
+    assert.match(clientJs, new RegExp(`JSON\\.stringify\\(\\{[^}]*\\b${field}\\b[^}]*\\}\\)`), `client → agent: ${field}`);
+  }
+
+  // Compaction is a model call made on the conversation's behalf, so it goes to
+  // the conversation's model too — and it is destructured by name in the
+  // worker, which is precisely where a field goes missing.
+  assert.match(backgroundJs, /MSG\.CHAT_COMPACT\]:\s*\(\{[^}]*\bmodel\b[^}]*\}\)/);
+  assert.match(clientJs, /compactChat\(\{[^}]*\bmodel\b[^}]*\}\)/);
+  assert.match(clientJs, /describeRun\(\{[^}]*\bmodel\b[^}]*\}\)/);
 });
 
 test('the message id survives every hop too', () => {

@@ -1583,7 +1583,7 @@ test('a turn names the message it writes, so picking it up rewrites rather than 
   // its own comment says why — so a field added to the payload and not to the
   // body is silently dropped, which is exactly what happened.
   const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
-  assert.match(client, /body: JSON\.stringify\(\{ messages, system, provider, sessionId, messageId \}\)/);
+  assert.match(client, /body: JSON\.stringify\(\{[^}]*\bmessageId\b[^}]*\}\)/);
 });
 
 test('the snapshot text lands in one place, not two', () => {

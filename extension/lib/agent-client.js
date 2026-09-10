@@ -247,8 +247,8 @@ export async function clearProviderKey(name) {
  * than being appended beside it — a chain of paragraphs, each describing the
  * one before, is how a conversation forgets its own beginning.
  */
-export async function compactChat({ provider, messages, summary, id }) {
-  return request('/chat/compact', { method: 'POST', body: { provider, messages, summary, id } });
+export async function compactChat({ provider, model, messages, summary, id }) {
+  return request('/chat/compact', { method: 'POST', body: { provider, model, messages, summary, id } });
 }
 
 /**
@@ -271,12 +271,12 @@ export async function stopCompact({ id }) {
  * conversation and the least interesting to re-read, and this is what stands
  * in its place once somebody collapses it.
  */
-export async function describeRun({ provider, runs }) {
+export async function describeRun({ provider, model, runs }) {
   // `runs` whole, not one run's fields spread out. An agentic turn can carry
   // hundreds of commands and they are described together — one call, one set of
   // notes — so a signature that named a single command's fields silently sent
   // nothing at all and the route answered "each run needs a non-empty command".
-  return request('/chat/describe-run', { method: 'POST', body: { provider, runs } });
+  return request('/chat/describe-run', { method: 'POST', body: { provider, model, runs } });
 }
 
 /** A job the agent may or may not still have: its state, and everything it printed. */
@@ -606,7 +606,7 @@ async function* sseEvents(res) {
  * "client went away" and uses to abort the provider stream. Without it, a
  * closed panel keeps a model generating — and billing.
  */
-export async function* chat({ messages, system, provider, sessionId, messageId, signal }) {
+export async function* chat({ messages, system, provider, model, effort, sessionId, messageId, signal }) {
   const settings = await getSettings();
   if (!settings.token) throw new AgentError('not_paired', 0);
 
@@ -624,7 +624,11 @@ export async function* chat({ messages, system, provider, sessionId, messageId, 
       // the agent reads this conversation's memory, skills, tools and working
       // directory from it, and a field silently dropped in transit is a turn
       // composed against the wrong conversation with nothing to show for it.
-      body: JSON.stringify({ messages, system, provider, sessionId, messageId }),
+      // `model` and `effort` are named here for the same reason `sessionId` is:
+      // the conversation is bound to them, the agent pins the model for the
+      // whole turn from this field, and one dropped in transit is a turn
+      // answered by a model nobody chose.
+      body: JSON.stringify({ messages, system, provider, model, effort, sessionId, messageId }),
       signal,
     });
   } catch (err) {

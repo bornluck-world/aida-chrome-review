@@ -319,7 +319,19 @@ function composeTurn(ctx, provider, requestSystem, session) {
  * the same failure two ways is how a panel ends up with two error messages for
  * one cause.
  */
-async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 4_096, signal }) {
+/**
+ * The model a request names, or the provider's own when it names none.
+ *
+ * A conversation is bound to a model, so a call made on its behalf — a turn, a
+ * compaction, a run description — should be made *as* that conversation and not
+ * as whatever the shared provider was last pointed at
+ * ([D188](../../../SUMMARIZE.md#d188)).
+ */
+function namedModel(body, provider) {
+  return typeof body?.model === 'string' && body.model ? body.model : provider.model;
+}
+
+async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 4_096, signal, model = null }) {
   let summary = '';
   let thought = 0;
   let failure = null;
@@ -339,6 +351,10 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
       signal: deadline,
       messages: [{ role: 'user', content: text }],
       system,
+      // The conversation's own model, when the caller named one. Null falls
+      // through to the provider's current choice, which is right for a caller
+      // that never bound one.
+      ...(model ? { model } : {}),
       // No tools: this is a summarising turn, and a model reaching for the
       // shell here would be acting on a conversation rather than describing it.
       tools: [],
@@ -634,6 +650,7 @@ export function chatRoutes(ctx) {
         system,
         advice: 'Compact a shorter conversation, or switch to a faster model for this.',
         signal: control.signal,
+        model: namedModel(req.body, provider),
       });
     } finally {
       // Whatever happened — answered, stopped, threw — this one is no longer
@@ -733,6 +750,7 @@ export function chatRoutes(ctx) {
 
     const answer = await askForSummary(ctx, provider, {
       text,
+      model: namedModel(req.body, provider),
       system: runs.length === 1
         ? 'A command was run and this is its record. Say in one line what it '
           + 'established — the version, the path, the count, the error, whatever '
@@ -871,11 +889,35 @@ export function chatRoutes(ctx) {
      * finishes or is stopped. `chat_finished` records `attached` so a turn that
      * ended with no reader is answerable after the fact.
      */
+    /**
+     * The model this turn answers on, decided once and never re-read.
+     *
+     * A turn is not one request. A tool-calling run re-enters `provider.stream`
+     * per round, and every adapter resolves `reqModel || currentModel()` — so
+     * with nothing passed, `currentModel()` was asked again each round and a
+     * switch in the picker (or a *second conversation* starting on the same
+     * shared provider) moved the turn mid-flight. Measured: round 1 to
+     * `gemini-3.8-flash-high`, round 2 to `claude-sonnet-4-6`, one turn.
+     *
+     * Two things made that worse than "it used a different model". The turn
+     * records its model here, at creation, so `chat_finished` reported the one
+     * it *started* with. And the conversation being replayed carries the first
+     * model's `thoughtSignature` parts, which the second is not the author of
+     * ([D181](../../../SUMMARIZE.md#d181)).
+     *
+     * The body names it because the conversation owns it now: a session is
+     * bound to a model, and two sessions may hold different ones at once
+     * ([D188](../../../SUMMARIZE.md#d188)). Falling back to `provider.model`
+     * keeps a caller that names nothing — the gateway, a `curl` — working as
+     * it did.
+     */
+    const model = namedModel(req.body, provider);
+
     const turn = ctx.turns.create({
       sessionId: req.body.sessionId ?? null,
       messageId: req.body.messageId ?? null,
       provider: provider.name,
-      model: provider.model,
+      model,
     });
 
     // Every event the loop produces goes to the turn, which records it and
@@ -978,6 +1020,10 @@ export function chatRoutes(ctx) {
           messages: conversation,
           system,
           tools,
+          // Every round of this loop, from the one decision above. This is the
+          // whole of the fix: the adapters already honour a named model, and
+          // nothing was naming one.
+          model,
           effort: req.body.effort,
           signal: turn.signal,
           // For adapters whose runtime calls the tool itself rather than

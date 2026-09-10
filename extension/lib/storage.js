@@ -25,6 +25,18 @@ const DEFAULTS = {
   token: null,
   selectedProvider: null,
   /**
+   * The last model choice applied, as `{ provider, model, effort }`.
+   *
+   * Not what answers a turn — a conversation carries its own choice, in its own
+   * session record. This is only the seed for the *next* new conversation, so
+   * pressing New lands you on what you were last using rather than on nothing.
+   *
+   * Null means nothing has ever been chosen on this browser, and a fresh
+   * conversation then starts genuinely unbound: the picker is empty and the
+   * composer says so rather than answering on a guess.
+   */
+  lastModelChoice: null,
+  /**
    * The system prompt the Chat tab sends, editable in the panel.
    *
    * `null` rather than the text itself: the panel owns the default wording, and

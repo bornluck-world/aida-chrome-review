@@ -312,6 +312,17 @@ body.panel {
   gap: 6px;
   flex: none;
   padding: 8px 14px 0;
+  /* So the refusal hint can take a line of its own under the row it is about,
+     rather than squeezing the picker it is asking you to use. */
+  flex-wrap: wrap;
+}
+/* Why Send is off. Amber rather than red: nothing has failed — a choice has not
+   been made yet, or the one that was made is no longer on offer. */
+.chat-model-hint {
+  flex: 0 0 100%;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--warn);
 }
 /*
   The same box as `.session-pick`: one border, one radius, `var(--field)` behind

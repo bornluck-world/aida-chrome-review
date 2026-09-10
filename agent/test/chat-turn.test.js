@@ -347,3 +347,111 @@ test('coming back to a parked turn asks again', async (t) => {
   await r2.cancel().catch(() => {});
   assert.equal(now.state, 'running', 'and the turn is no longer parked');
 });
+
+/* ---------- the model a turn answers on ---------- */
+
+/**
+ * A provider whose model is live, the way every real one is.
+ *
+ * `provider.model` is a getter over a mutable choice and `stream` resolves
+ * `reqModel || currentModel()` — that is antigravity, claude and codex alike.
+ * The stub reproduces it so the route is tested against the shape it actually
+ * talks to rather than a frozen string.
+ */
+function switchableProvider({ afterFirstRound = null } = {}) {
+  let active = 'model-a';
+  const asked = [];
+  let round = 0;
+  return {
+    provider: {
+      name: 'switchable',
+      type: 'stub',
+      get model() { return active; },
+      supportsTools: true,
+      setModel(next) { active = next; return { name: 'switchable', model: next, changed: true }; },
+      async *stream({ signal, model: reqModel }) {
+        round += 1;
+        asked.push(reqModel || active);
+        await new Promise((r) => setTimeout(r, 10));
+        if (signal?.aborted) return;
+        if (round > 1) {
+          yield { type: 'text', text: 'done' };
+          yield { type: 'done', stopReason: 'end_turn' };
+          return;
+        }
+        yield { type: 'tool_use', id: 'call-1', name: 'run_shell', input: { command: 'echo hi' } };
+        yield { type: 'done', stopReason: 'tool_use' };
+        // Exactly between the rounds, which is the window the picker fires in.
+        // Driving it from a marker in the event stream made the switch race the
+        // second round and quietly never happen — an assertion that passed
+        // because nothing had moved.
+        afterFirstRound?.((next) => { active = next; });
+      },
+      async test() { return { ok: true }; },
+    },
+    asked,
+    switchTo(next) { active = next; },
+  };
+}
+
+/** Run a turn to completion and hand back every event it produced. */
+async function runTurn(agent, body) {
+  const res = await agent.fetch('/chat', {
+    method: 'POST',
+    headers: { ...auth(agent), 'content-type': 'application/json' },
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'go' }], ...body }),
+  });
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+  }
+  return buf;
+}
+
+test('a turn holds its model across every round, even when the picker moves', async (t) => {
+  const agent = await startTestAgent({ shells: fakeShells() });
+  t.after(() => agent.close());
+  agent.ctx.config.shellMode = 'auto';
+  agent.ctx.config.hostedShellMode = 'auto';
+  let moved = false;
+  const p = switchableProvider({
+    afterFirstRound: (setActive) => { setActive('model-b'); moved = true; },
+  });
+  withProvider(agent, p.provider);
+
+  await runTurn(agent, {});
+
+  assert.equal(moved, true, 'the picker really did move between the rounds');
+  assert.equal(p.asked.length, 2, 'the run took two rounds');
+  // Before the fix these were `model-a` then `model-b` — measured, not
+  // theorised. The second round replays the first model's own output, which on
+  // Gemini carries a `thoughtSignature` the second model did not write.
+  assert.deepEqual(p.asked, ['model-a', 'model-a'], 'both rounds went to the model the turn started on');
+  // And the picker did move: the turn held its own, it did not merely fail to
+  // switch because nothing changed.
+  assert.equal(p.provider.model, 'model-b');
+});
+
+test('the conversation names the model, and two of them can differ at once', async (t) => {
+  const agent = await startTestAgent({ shells: fakeShells() });
+  t.after(() => agent.close());
+  const p = switchableProvider();
+  withProvider(agent, p.provider);
+
+  // A session binds its own model, so what the body names is what answers —
+  // not whatever the shared provider was last pointed at.
+  await runTurn(agent, { model: 'bound-to-this-session', messages: [{ role: 'user', content: 'go' }] });
+  assert.equal(p.asked.at(-1), 'bound-to-this-session');
+  assert.equal(p.provider.model, 'model-a', 'and naming it did not repoint the shared provider');
+
+  // A caller that names nothing — the gateway, a `curl` — still gets the
+  // provider's own current choice, exactly as before.
+  const p2 = switchableProvider();
+  withProvider(agent, p2.provider);
+  await runTurn(agent, {});
+  assert.equal(p2.asked[0], 'model-a');
+});

@@ -58,7 +58,9 @@ function invalidPatch(body) {
   if (!body || typeof body !== 'object') return 'body must be an object';
 
   if (body.title !== undefined && typeof body.title !== 'string') return 'title must be a string';
-  for (const field of ['instruction']) {
+  // `null` is how a conversation is unbound again, so it passes; anything that
+  // is neither a string nor null is a caller inventing a shape.
+  for (const field of ['instruction', 'provider', 'model', 'effort']) {
     if (body[field] !== undefined && body[field] !== null && typeof body[field] !== 'string') {
       return `${field} must be a string or null`;
     }

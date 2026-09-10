@@ -2607,6 +2607,13 @@ function runTurn({ followId = null } = {}) {
       // from this session's short-term memory.
       messages: forWire(liveView().tail),
       provider: selectedProvider ?? undefined,
+      // The conversation's own model and rung, named on every turn. The agent
+      // pins the model for the whole turn from this, so a switch made while
+      // this one runs cannot move its later rounds — and two conversations can
+      // hold different models at once, which one shared setting could not
+      // express ([D188](../../SUMMARIZE.md#d188)).
+      model: selectedModel ?? undefined,
+      effort: appliedEffort ?? undefined,
       // Exactly what the Instruction pane shows. Memory is *not* folded in
       // here: the agent holds it, so sending a copy would let the two drift
       // and the Overview would be a view of the wrong one.
@@ -2625,7 +2632,7 @@ function runTurn({ followId = null } = {}) {
   // is only ever decoration.
   countOutgoing({
     provider: selectedProvider ?? defaultProvider,
-    model: el('chatModel')?.value.split('::')[1] ?? null,
+    model: selectedModel,
   });
 }
 
@@ -2844,6 +2851,15 @@ el('composer').addEventListener('submit', (e) => {
   e.preventDefault();
   const text = input.value.trim();
   if (!text || port) return;
+  // Nothing is answered on a guess. The button is already disabled for both of
+  // these, so this is the second gate — Enter reaches `requestSubmit` without
+  // going near the button ([D188](../../SUMMARIZE.md#d188)).
+  const refusal = whyCannotSend();
+  if (refusal) {
+    notice(refusal);
+    el('chatModel')?.focus();
+    return;
+  }
   input.value = '';
   // Back to one line after sending — unless a height was chosen, which sending
   // a message is no reason to discard.
@@ -3058,7 +3074,19 @@ el('openSidePanelBtn')?.addEventListener('click', async () => {
 /* ---------- Multi-Tab & Multi-Provider Selection Handlers ---------- */
 
 let attachedTabsContext = [];
+/**
+ * The conversation's model, and the provider that answers it.
+ *
+ * Read from the open session rather than held for the panel: a session is bound
+ * to a model, so switching conversation switches the model with it, and two
+ * conversations may hold different ones at once. Both null means *unbound* —
+ * nothing has been chosen — which the composer refuses to send on
+ * ([D188](../../SUMMARIZE.md#d188)).
+ */
 let selectedProvider = null;
+let selectedModel = null;
+/** The seed for the next New, separate from what any conversation is bound to. */
+let lastModelChoice = null;
 let defaultProvider = null;
 let localInstance = null;
 /** Browsers attached to the agent right now: [{ instance, headless }]. */
@@ -3110,8 +3138,13 @@ function renderProviderLabel() {
   // It names the *model*, not the provider. "openrouter" said nothing about
   // which of four models was about to answer, and the provider is the least
   // interesting half of the answer once more than one model sits behind it.
-  const name = selectedProvider ?? defaultProvider ?? 'No provider';
-  el('model').textContent = displayModelName(name) ?? name;
+  // Unbound is a state worth naming: the wordmark is visible from every tab, and
+  // "No model" is the standing answer to "what would answer if I typed now".
+  if (!selectedProvider || !selectedModel) {
+    el('model').textContent = 'No model';
+    return;
+  }
+  el('model').textContent = displayModelName(selectedProvider, selectedModel) ?? selectedModel;
 }
 
 /**
@@ -3123,12 +3156,21 @@ function renderProviderLabel() {
  * Not called `modelLabel`: `turn()` already binds that to the element showing
  * which model wrote a reply, and one of the two would have shadowed the other.
  */
-function displayModelName(providerName) {
+/**
+ * A model's human name.
+ *
+ * `model` is passed in rather than read off the provider, because the provider
+ * carries one shared choice and a conversation carries its own — reading
+ * `item.model` here named whatever was last applied anywhere, in every
+ * conversation ([D188](../../SUMMARIZE.md#d188)).
+ */
+function displayModelName(providerName, model = selectedModel) {
   const item = providerCache.find((p) => p.name === providerName);
   if (!item || item.ok === false) return null;
-  if (item.type === 'local') return item.model ?? null;
-  const entry = item.models?.find((m) => (m.id ?? m) === item.model);
-  return entry?.label ?? item.model ?? null;
+  const id = model ?? item.model;
+  if (item.type === 'local') return id ?? null;
+  const entry = item.models?.find((m) => (m.id ?? m) === id);
+  return entry?.label ?? id ?? null;
 }
 
 /**
@@ -3153,7 +3195,7 @@ function displayModelName(providerName) {
  *
  * Measured, from OpenRouter's own `input_modalities`, not from a model card.
  */
-function modelTakesImages(providerName = selectedProvider ?? defaultProvider, model = null) {
+function modelTakesImages(providerName = selectedProvider ?? defaultProvider, model = selectedModel) {
   const item = providerCache.find((p) => p.name === providerName);
   if (!item || item.type === 'local') return false;
   const chosen = model ?? item.model;
@@ -3879,6 +3921,9 @@ async function compactChat({ auto = null } = {}) {
 
   const res = await send(MSG.CHAT_COMPACT, {
     provider,
+    // On this conversation's model, not on whatever the shared provider points
+    // at: a compaction is a model call made on its behalf.
+    model: selectedModel ?? undefined,
     // Named, so Stop ends *this* compaction rather than whichever is running.
     id,
     // With the reasoning, which is the one reader it is worth the tokens for.
@@ -4009,6 +4054,21 @@ let compacting = null;
  * Compact means nothing with nothing to act on — or while a reply is still
  * arriving, which would drop the history out from under it.
  */
+/**
+ * Why this conversation cannot send, in a sentence, or null when it can.
+ *
+ * One function so the disabled button, the refused Enter and the line under the
+ * composer are always saying the same thing — three copies of this rule is how
+ * a button ends up greyed out with nothing explaining it.
+ */
+function whyCannotSend() {
+  if (!selectedProvider || !selectedModel) return 'Pick a model first.';
+  if (!boundIsAvailable(providerCache)) {
+    return `This conversation is bound to ${displayChoiceLabel(boundChoiceKey())}, which is not available. Pick another to continue.`;
+  }
+  return null;
+}
+
 function syncChatBar() {
   // The live portion, not the archive: after a compaction there is a full
   // archive and nothing to compact, and a button offering to summarise nothing
@@ -4023,6 +4083,20 @@ function syncChatBar() {
   // transcript that is no longer on screen, so the picker follows the same
   // rule the two buttons do.
   renderSessionPicker();
+  // Send, and the reason it is off. The hint sits under the composer rather
+  // than in a toast, because it is a standing condition of this conversation —
+  // not an event that happened once and can be dismissed.
+  const refusal = whyCannotSend();
+  const sendBtn = el('send');
+  if (sendBtn) {
+    sendBtn.disabled = Boolean(refusal);
+    sendBtn.title = refusal ?? '';
+  }
+  const hint = el('chatModelHint');
+  if (hint) {
+    hint.textContent = refusal ?? '';
+    hint.hidden = !refusal;
+  }
   // Called at every turn boundary, which is exactly when the history Overview
   // shows has grown by a message.
   if (overviewOpen()) renderSentBody();
@@ -4370,6 +4444,12 @@ async function openSession(id) {
   }
 
   session = res.data;
+  // The model comes with the conversation. This is the whole of "switch session,
+  // switch model": everything downstream reads these two, and the picker is
+  // redrawn from them below ([D188](../../SUMMARIZE.md#d188)).
+  selectedProvider = session.provider ?? null;
+  selectedModel = session.model ?? null;
+  appliedEffort = session.effort ?? null;
   await setSettings({ sessionId: session.id });
   /*
    * The name box, unconditionally.
@@ -4438,6 +4518,10 @@ async function openSession(id) {
   renderTranscript();
   renderSessionPicker();
   renderContextUsage(null);
+  // The model bar too — it is drawn from this conversation's binding, so
+  // without this it would keep naming the model of the one just left.
+  renderChatModels(providerCache);
+  renderProviderLabel();
   syncChatBar();
   // Both lists are drawn from the session's own choices, and both can be on
   // screen before it has loaded — opening Chat fetches the session and the
@@ -4581,6 +4665,7 @@ async function collapseRuns(runs, button, { onDone = null } = {}) {
   button.disabled = true;
   button.textContent = wanted.length > 1 ? `Collapsing ${wanted.length}…` : 'Collapsing…';
   const res = await send(MSG.CHAT_DESCRIBE_RUN, {
+    model: selectedModel ?? undefined,
     provider,
     // Condensed on the way out. A live card holds everything the job printed —
     // megabytes, on a build — and `condense` is idempotent, so a run already
@@ -5052,6 +5137,30 @@ async function newSession() {
     return;
   }
   session = res.data;
+  // A new conversation starts on what you were last using — the one part of a
+  // model choice that is still panel-wide. Written to the session as a real
+  // binding rather than left implicit, so it reads back the same as any other
+  // conversation's and survives a reopened panel.
+  //
+  // Nothing to seed from is the first run, and the first run starts unbound:
+  // the picker is empty and the composer says to pick a model.
+  if (lastModelChoice?.provider && lastModelChoice?.model) {
+    selectedProvider = lastModelChoice.provider;
+    selectedModel = lastModelChoice.model;
+    appliedEffort = lastModelChoice.effort ?? null;
+    const bound = await send(MSG.SESSION_PATCH, {
+      id: session.id,
+      provider: selectedProvider,
+      model: selectedModel,
+      effort: appliedEffort,
+    });
+    if (bound.ok) session = bound.data;
+    else Object.assign(session, { provider: selectedProvider, model: selectedModel, effort: appliedEffort });
+  } else {
+    selectedProvider = null;
+    selectedModel = null;
+    appliedEffort = null;
+  }
   sessionList = [{ ...session, messageCount: 0 }, ...sessionList];
   await setSettings({ sessionId: session.id });
   // New arrays rather than emptied ones, for the reason `openSession` gives.
@@ -5064,6 +5173,8 @@ async function newSession() {
   renderTranscript();
   renderSessionPicker();
   renderContextUsage(null);
+  renderChatModels(providerCache);
+  renderProviderLabel();
   syncChatBar();
   // Show the conversation, whichever pane you pressed New from. Starting one
   // is always a prelude to typing in it, and the alternative — a fresh
@@ -5642,14 +5753,31 @@ function chatChoices(providers) {
 /** `provider::model` — one value the <select> can carry for both halves. */
 const choiceKey = (choice) => `${choice.provider}::${choice.model}`;
 
-function currentChoiceKey(providers) {
-  const name = selectedProvider ?? defaultProvider;
-  const item = providers.find((p) => p.name === name && p.ok !== false);
-  // Fall back to the default provider — LFM locally — rather than to whatever
-  // happens to be first, so an unreachable saved choice degrades predictably.
-  const usable = item ?? providers.find((p) => p.name === defaultProvider && p.ok !== false)
-    ?? providers.find((p) => p.ok !== false);
-  return usable ? choiceKey({ provider: usable.name, model: usable.model }) : null;
+/**
+ * What this conversation is bound to, or null if it is bound to nothing.
+ *
+ * No fallback. It used to fall back to the default provider and then to
+ * whatever was first, which is right for a panel-wide setting and wrong for a
+ * conversation: the binding is a statement about *this* conversation, and
+ * quietly answering as something else is the failure the whole change is
+ * against ([D188](../../SUMMARIZE.md#d188)).
+ */
+function boundChoiceKey() {
+  if (!selectedProvider || !selectedModel) return null;
+  return choiceKey({ provider: selectedProvider, model: selectedModel });
+}
+
+/**
+ * Whether the bound model is one that could actually answer right now.
+ *
+ * A binding outlives the thing it names: a model is un-ticked on the Subs tab,
+ * a subscription is signed out, a key is removed. The conversation goes on
+ * naming it — losing the binding would be losing the record of a choice — and
+ * the composer refuses until another is picked.
+ */
+function boundIsAvailable(providers) {
+  const key = boundChoiceKey();
+  return Boolean(key) && chatChoices(providers).some((c) => choiceKey(c) === key);
 }
 
 function renderChatModels(providers) {
@@ -5657,8 +5785,25 @@ function renderChatModels(providers) {
   if (!select) return;
 
   const choices = chatChoices(providers);
-  const current = currentChoiceKey(providers);
+  const current = boundChoiceKey();
   select.innerHTML = '';
+
+  // Unbound: an empty picker that says so, rather than one silently resting on
+  // a model nobody chose. This is the first-run state, and the state a
+  // conversation started before bindings existed is in.
+  if (!current) {
+    const placeholder = new Option('Pick a model…', '');
+    placeholder.selected = true;
+    select.append(placeholder);
+  } else if (!choices.some((c) => choiceKey(c) === current)) {
+    // Bound to something that is not on offer. Shown, named, and selected, so
+    // the bar says which model this conversation wants rather than appearing to
+    // rest on a different one.
+    const gone = new Option(`${displayChoiceLabel(current)} — unavailable`, current);
+    gone.selected = true;
+    select.append(gone);
+  }
+
   for (const choice of choices) {
     const option = new Option(choice.label, choiceKey(choice));
     option.selected = choiceKey(choice) === current;
@@ -5673,6 +5818,13 @@ function renderChatModels(providers) {
     const [provider, model] = current.split('::');
     renderContextLimit(provider, model);
   }
+  syncChatBar();
+}
+
+/** `provider::model` read back out for a choice nothing offers any more. */
+function displayChoiceLabel(key) {
+  const [provider, model] = String(key).split('::');
+  return `${provider} · ${model}`;
 }
 
 /** What is actually in force, against which a pending change is measured. */
@@ -5692,32 +5844,43 @@ function syncChatModelButtons() {
 /** The rung actually in force, against which a pending change is measured. */
 let appliedEffort = null;
 
+/**
+ * Apply the picker to *this conversation*.
+ *
+ * Nothing is pointed anywhere globally any more. It used to `PUT
+ * /providers/:name/model`, which changed one shared object every session and
+ * every window read — so opening an old conversation silently re-pointed it,
+ * and a switch made while a turn was running moved that turn's later rounds.
+ * The choice is written to the session record instead, and the turn carries it
+ * ([D188](../../SUMMARIZE.md#d188)).
+ */
 async function applyChatModel() {
   const select = el('chatModel');
+  if (!select?.value || !session) return;
   const [provider, model] = select.value.split('::');
+  const effortSelect = el('chatModelEffort');
+  const effort = effortSelect && !effortSelect.disabled ? effortSelect.value : null;
   el('chatModelApply').disabled = true;
   el('chatModelCancel').disabled = true;
 
-  // A hosted provider may need to be pointed at a different model first; a
-  // local one is its own model and has nothing to switch.
-  const item = providerCache.find((p) => p.name === provider);
-  if (item && item.type !== 'local' && item.model !== model) {
-    const res = await send(MSG.SET_PROVIDER_MODEL, { name: provider, model });
-    if (!res.ok) {
-      notice(`Could not switch model: ${explainReply(res)}`);
-      syncChatModelButtons();
-      return;
-    }
-    item.model = model;
-  }
-
-  if (!(await applyChatEffort(provider, model))) {
+  const res = await send(MSG.SESSION_PATCH, { id: session.id, provider, model, effort });
+  if (!res.ok) {
+    notice(`Could not set the model: ${explainReply(res)}`);
     syncChatModelButtons();
     return;
   }
 
   selectedProvider = provider;
-  await setSettings({ selectedProvider });
+  selectedModel = model;
+  appliedEffort = effort;
+  session.provider = provider;
+  session.model = model;
+  session.effort = effort;
+  // The seed for the next New, which is the one thing about a model choice that
+  // is still panel-wide. Kept apart from the binding on purpose: this is "what
+  // you were last using", not "what this conversation is".
+  lastModelChoice = { provider, model, effort };
+  await setSettings({ lastModelChoice });
   appliedChoice = select.value;
   renderProviderLabel();
   renderContextLimit(provider, model);
@@ -5731,6 +5894,9 @@ async function applyChatModel() {
   // A different model can qualify for different skills, so the body that
   // would be sent is not the same body it was a moment ago.
   if (overviewOpen()) refreshSentBody();
+  // Send was refusing while this conversation was unbound, or bound to
+  // something no longer offered. It is neither now.
+  syncChatBar();
 }
 
 el('chatModel')?.addEventListener('change', () => {
@@ -5755,8 +5921,11 @@ el('chatModelCancel')?.addEventListener('click', () => {
  * for the whole subscription — that is what the wire has, one setting per
  * account — while an api provider carries one per model, because Luna offers
  * six rungs and Gemini three and a shared value would claim a level the model
- * does not have. Reading is uniform because both publish `options`; only the
- * write differs, which is what `applyChatEffort` is for.
+ * does not have. Reading is uniform because both publish `options`.
+ *
+ * Both are now only the *default*, for a conversation that has not chosen. What
+ * this conversation runs at is on its session record and rides in the turn, the
+ * same as the model it is bound to ([D188](../../SUMMARIZE.md#d188)).
  *
  * Anything with no rungs to offer — a local model, an api model whose catalog
  * declares none, Antigravity whose request body has no effort field at all —
@@ -5796,7 +5965,14 @@ function renderChatEffort(providers) {
   }
 
   const [provider, model] = choice.split('::');
-  const { efforts, effort, disabled } = effortOptionsFor(providers, provider, model);
+  const offered = effortOptionsFor(providers, provider, model);
+  const { efforts, disabled } = offered;
+  // This conversation's own rung wins, when it has one. What the provider
+  // stores is the default for a conversation that never chose — and it is
+  // shared, so reading it here would show one session another's rung.
+  const effort = session?.effort && session.provider === provider && session.model === model
+    ? session.effort
+    : offered.effort;
   select.innerHTML = '';
   // A stored rung the model does not offer is shown rather than silently
   // replaced — the same treatment the api provider's own row gives it, because
@@ -5816,41 +5992,6 @@ function renderChatEffort(providers) {
     ? 'This model has no reasoning effort to set'
     : `Reasoning effort for ${model}`;
   appliedEffort = select.value;
-}
-
-/**
- * Write the chosen rung back, to whichever store owns it.
- *
- * Returns false on a failure so `applyChatModel` can leave the buttons live
- * rather than reporting a change that did not land.
- */
-async function applyChatEffort(provider, model) {
-  const select = el('chatModelEffort');
-  if (!select || select.disabled || select.value === appliedEffort) return true;
-
-  const item = providerCache.find((p) => p.name === provider);
-  const effort = select.value;
-  // A subscription's id is its type — `codex`, `claude`, `antigravity` — which
-  // is what `/subs/:id/effort` is keyed by. The provider *name* is whatever
-  // config.json called it, and is not addressable there.
-  const res = SUB_TYPES.has(item?.type)
-    ? await send(MSG.SUB_SET_EFFORT, { id: item.type, effort })
-    : await send(MSG.SET_PROVIDER_OPTIONS, { name: provider, model, effort });
-
-  if (!res.ok) {
-    notice(`Could not set effort: ${explainReply(res)}`);
-    return false;
-  }
-  // Keep the cache honest, so reopening the tab does not show the old rung.
-  if (item) {
-    if (SUB_TYPES.has(item.type)) {
-      item.options = { ...(item.options ?? {}), effort };
-    } else if (item.options?.byModel?.[model]) {
-      item.options.byModel[model] = { ...item.options.byModel[model], effort };
-    }
-  }
-  appliedEffort = effort;
-  return true;
 }
 
 /* ---------- Chat: the instructions the model is given ---------- */
@@ -6949,7 +7090,9 @@ async function refresh() {
 }
 
 getSettings().then((settings) => {
-  selectedProvider = settings.selectedProvider;
+  // Only the seed for a new conversation. What answers a turn comes from the
+  // session, which `openSession` reads a moment later.
+  lastModelChoice = settings.lastModelChoice ?? null;
   localInstance = settings.instance;
   // An empty string is a deliberate "send no instructions"; only an absent
   // setting falls back to the default text.

@@ -718,6 +718,12 @@
           <button type="button" class="secondary" id="chatModelApply" disabled>Apply</button>
           <button type="button" class="secondary" id="chatModelCancel" disabled>Cancel</button>
         </div>
+        <!--
+          Why Send is off, when it is. A standing condition of this conversation
+          rather than an event, so it stays on the row it is about instead of
+          going to a toast that can be dismissed while the condition remains.
+        -->
+        <div class="chat-model-hint" id="chatModelHint" hidden></div>
       </div>
 
       <!--

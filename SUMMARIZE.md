@@ -194,6 +194,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D185](#d185) | A card that stays where you left it, and a wait you can stop | 2026-09-10 |
 | [D186](#d186) | The sign-in leg had never been run, and Anthropic checks the parameter it omitted | 2026-09-10 |
 | [D187](#d187) | The OAuth client is read off the installed extension, not copied into this repo | 2026-09-10 |
+| [D188](#d188) | A conversation is bound to a model | 2026-09-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -8900,3 +8901,78 @@ route that catches it cannot disagree. Everything else keeps
 Codex's four parameters are the same shape of copy and are still untouched:
 nothing has reported what OpenAI checks, and its extension bundles a config that
 could be read the same way when something does.
+
+## D188
+### A conversation is bound to a model
+
+The model was one setting for the whole panel, pointed at a shared provider
+object by `PUT /providers/:name/model`. Three things followed from that, and
+the first is the one that started this:
+
+**A turn could change model halfway through.** A turn is not one request — a
+tool-calling run re-enters `provider.stream` per round, and every adapter
+resolves `reqModel || currentModel()`, where `currentModel()` reads a mutable
+`active`. Nothing was passing `reqModel`. Measured against the real Antigravity
+adapter: round 1 to `gemini-3.8-flash-high`, round 2 to `claude-sonnet-4-6`, one
+turn. Two things made that worse than "it used a different model" — the turn
+records its model at creation, so `chat_finished` reported the one it *started*
+with; and the conversation being replayed carries the first model's
+`thoughtSignature` parts, which the second did not write ([D181](#d181)).
+
+**And it was not only the picker.** The provider instance is shared, so a second
+conversation starting on the same provider moved the first one's later rounds
+too.
+
+**The binding.** `provider`, `model` and `effort` live on the session record in
+`.aida/sessions/<id>.json`, beside `instruction`, `skills` and `tools` — all of
+which are already "what this conversation is". Switching conversation switches
+the model with it; two conversations hold different models at once, which one
+shared setting could not express at all.
+
+The turn carries it: `POST /chat` names the model, the route pins it **once**
+and hands the same value to every round. `namedModel` falls back to
+`provider.model`, so a caller that names nothing — the gateway, a `curl` — works
+exactly as before. Compaction and run-description go the same way: they are
+model calls made on a conversation's behalf, so they are made *as* that
+conversation. Nothing writes the shared provider setting from the chat bar any
+more.
+
+**Four decisions, each the strict reading:**
+
+- **Empty means empty.** A first run starts unbound — the picker shows *Pick a
+  model…* and the composer refuses. No fallback to the default provider, and
+  none to whatever is first: those are right for a panel-wide setting and wrong
+  for a conversation, where answering on a guess is the whole failure.
+- **New seeds from the last choice.** `lastModelChoice` in `chrome.storage` is
+  the one part of this that is still panel-wide, and it is deliberately not the
+  binding — it is "what you were last using", written to the new session as a
+  real binding so it reads back like any other.
+- **A binding outlives what it names.** Un-tick the model on the Subs tab, sign
+  the subscription out, remove the key: the conversation goes on naming its
+  choice, the picker marks it *unavailable*, and Send is blocked with the reason.
+  Losing the binding would lose the record of a decision; silently rebinding is
+  the thing being fixed.
+- **Effort binds too.** It is applied by the same Apply button, so binding half
+  of the pair would restore a conversation at another one's rung. What the
+  subscription stores stays the default for a caller that never chose.
+
+`whyCannotSend` is one function, read by the disabled button, the refused Enter
+key and the line under the composer — three copies of that rule is how a button
+ends up greyed out with nothing explaining it. And Enter is gated separately
+from the button, because `requestSubmit` never goes near it.
+
+### What this turned up: four tests were reading a real credential
+
+`createClaudeSubProvider()` with no config resolves to the **real** `.aida`
+beside this checkout. Six tests did that, and they passed or failed according to
+whether the developer happened to be signed in — which is why the note in
+§Tests kept calling them an "environment class". Worse than flaky: `accessToken`
+rewrites the record when it refreshes, so a test run was writing to a live
+credential file. The mtime proved it.
+
+They have homes of their own now, seeded with a credential that does not expire.
+Measured both ways: with `AIDA_HOME` pointed at an empty directory the suite
+gives the same answer it gives against the real one, which is what it should
+always have done. Two failures remain, and they are genuine — the same two fail
+either way, and one of them (`rate_limited` on a 429) had been masked entirely
+by the credential.

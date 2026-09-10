@@ -93,6 +93,23 @@ function emptySession(id, now) {
     /** Null means the config default. An array is an explicit choice, and can only narrow. */
     skills: null,
     tools: null,
+    /**
+     * Which model answers here, and at what rung.
+     *
+     * Bound to the conversation rather than held once for the whole panel: the
+     * model is part of what a conversation *is* — a long shell run and a
+     * question about a paragraph are not the same choice — and a setting shared
+     * across sessions meant opening an old one silently re-pointed it at
+     * whatever the last one used.
+     *
+     * All three null means **nothing has been chosen**, which is not the same
+     * as a default. The picker starts empty and the composer refuses to send
+     * until a model is named, so no turn is ever answered on a guess
+     * ([D188](../../../SUMMARIZE.md#d188)).
+     */
+    provider: null,
+    model: null,
+    effort: null,
     /** This session's own running summary. Long-term memory is shared and lives elsewhere. */
     shortMemory: '',
     /**
@@ -231,6 +248,12 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (patch.instruction === null || typeof patch.instruction === 'string') session.instruction = patch.instruction;
       if (patch.skills === null || Array.isArray(patch.skills)) session.skills = patch.skills;
       if (patch.tools === null || Array.isArray(patch.tools)) session.tools = patch.tools;
+      // Null is a value here — it is how a conversation goes back to unbound —
+      // so the three are written whenever they are *present*, not when they
+      // are truthy.
+      for (const field of ['provider', 'model', 'effort']) {
+        if (patch[field] === null || typeof patch[field] === 'string') session[field] = patch[field];
+      }
       if (typeof patch.shortMemory === 'string') session.shortMemory = patch.shortMemory;
       if (typeof patch.useLongMemory === 'boolean') session.useLongMemory = patch.useLongMemory;
       if (Array.isArray(patch.compactions)) {
