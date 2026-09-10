@@ -127,14 +127,47 @@ export async function exchangeCode({ code, state, redirectUri, config = {}, home
   }, deps);
 
   const refreshToken = data.refresh_token || data.access_token;
-  const email = (await fetchEmail(data.access_token, deps)) || data.email || null;
+
+  /*
+   * The address, and whether this credential is what it was read with.
+   *
+   * A `null` from the profile call used to be written straight through, and
+   * `saveSub` treats a stated `null` as a decision rather than as silence — so
+   * one unanswered request replaced a known address with nothing, and a card
+   * that had named an account went back to saying only "Connected" at the very
+   * moment somebody signed in. That is the wrong half of the trade to take.
+   *
+   * Keeping the address is the right half *provided nothing claims it was
+   * checked*. `emailFrom` stays null, which is exactly what `emailIsStale`
+   * reads, so the next use of this credential re-reads the profile and either
+   * confirms this address or replaces it. Signing in as somebody else still
+   * relabels the card ([D184](../../../../SUMMARIZE.md#d184)) — one token use
+   * later rather than immediately, and never with a blank in between.
+   */
+  const fetched = (await fetchEmail(data.access_token, deps)) || data.email || null;
+  const email = fetched ?? (readSub(SUB_ID, home ? { home } : {})?.email ?? null);
+
   saveSub(SUB_ID, {
     refreshToken,
     accessToken: data.access_token,
+    // Written here rather than left to merge: `saveSub` keeps a prior record's
+    // fields, so a fresh token was inheriting the *previous* sign-in's expiry —
+    // a new credential labelled with an old deadline, which reads as expired or
+    // as good for an hour depending only on when the last one was minted.
+    expiresAt: expiryFrom(data.expires_in),
     email,
-    emailFrom: email ? emailFingerprint(refreshToken) : null,
+    emailFrom: fetched ? emailFingerprint(refreshToken) : null,
   }, home ? { home } : {});
-  cacheAccess(data.access_token || refreshToken, data.expires_in || 3600, home);
+  /*
+   * Cached only when the address was confirmed.
+   *
+   * `accessToken` re-reads the profile whenever the stored fingerprint does not
+   * match the credential in hand — but a cache hit returns before it reaches
+   * that check, and this cache lasts an hour. The callback route asks for a
+   * token a moment later to pick default models, and an empty cache is what
+   * turns that ask into the repair instead of an hour of waiting.
+   */
+  if (fetched) cacheAccess(data.access_token || refreshToken, data.expires_in || 3600, home);
   return { email, expiresAt: expiryFrom(data.expires_in) };
 }
 

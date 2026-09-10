@@ -897,12 +897,37 @@ import { accessToken as claudeAccessToken } from '../src/subs/claude/auth.js';
 import { accessToken as agAccessToken, forgetAccess as forgetAgAccess } from '../src/subs/antigravity/auth.js';
 import { deleteSub } from '../src/subs/store.js';
 
+/**
+ * A throwaway `.aida` **and** a throwaway user home.
+ *
+ * The second half is not tidiness. `readSub` reads `~/.claude/.credentials.json`
+ * and `~/.codex/auth.json` on every call, whatever `home` it was given — that is
+ * how a subscription the CLI signed in is picked up — so a test that passes a
+ * temp home is still reading the developer's live credential, and an assertion
+ * that fails **prints it**. `the exchange sends the verifier for the challenge
+ * that went out` compared its own `r-tok` against a real `sk-ant-…` refresh
+ * token and put it on stdout, which is where this was noticed.
+ *
+ * `os.homedir()` reads `USERPROFILE` on Windows and `HOME` elsewhere, so both
+ * are swapped and both are put back. Restored in `finally`, and the values are
+ * captured rather than assumed present: deleting a variable that was never set
+ * is not the same as restoring it.
+ */
 async function withHome(fn) {
   const home = mkdtempSync(join(tmpdir(), 'aida-subs-test-'));
+  const userHome = mkdtempSync(join(tmpdir(), 'aida-user-home-'));
+  const prior = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
+  process.env.USERPROFILE = userHome;
+  process.env.HOME = userHome;
   try {
     return await fn(home);
   } finally {
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     rmSync(home, { recursive: true, force: true });
+    rmSync(userHome, { recursive: true, force: true });
   }
 }
 
@@ -991,7 +1016,12 @@ test('all subs support multimodal vision image content (claude, codex, antigravi
       ];
 
       // 1. Claude
-      saveSub('claude', { refreshToken: 'r', sessionKey: 'sk-ant-test' }, { home });
+      // An access token as well as a refresh one, or `accessToken()` spends the
+      // refresh grant on the real `platform.claude.com` and never reaches the
+      // stub. This passed before only on a machine where `readSub` could pull a
+      // live credential out of `~/.claude` — which is to say it tested the
+      // developer's laptop ([D160](../../SUMMARIZE.md#d160)), with a real token.
+      saveSub('claude', { refreshToken: 'r', accessToken: 'a', sessionKey: 'sk-ant-test' }, { home });
       const claude = createClaudeSubProvider({ config: { home } });
       for await (const _ of claude.stream({ messages: imageMessage })) {}
       const claudeContent = capturedRequests['claude']?.messages?.[0]?.content;
@@ -2533,4 +2563,120 @@ test('the Claude consent URL is the one the installed client would send', async 
   assert.doesNotMatch(url.searchParams.get('scope'), /\bopenid\b/);
   assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
   assert.ok(url.searchParams.get('state'));
+});
+
+/* ---------- the address a fresh sign-in leaves on the card ---------- */
+
+/**
+ * One sign-in, driven through the real `exchangeCode`.
+ *
+ * `profile` is what `https://api.anthropic.com/api/oauth/profile` answers: an
+ * address, or `null` for a call that does not come back — which is the case the
+ * card was going blank on.
+ */
+async function connectClaude({ home, profile, expiresIn = 3600, refreshToken = 'r-tok' }) {
+  const { authUrl, exchangeCode } = await import('../src/subs/claude/auth.js');
+  const redirectUri = 'http://127.0.0.1:8765/subs/claude/callback';
+  const state = new URL(authUrl({ redirectUri })).searchParams.get('state');
+  const deps = {
+    fetchImpl: async (target) => {
+      if (String(target).includes('/oauth/profile')) {
+        return profile
+          ? new Response(JSON.stringify({ account: { email: profile } }), { status: 200 })
+          : new Response('nope', { status: 500 });
+      }
+      return new Response(JSON.stringify({
+        access_token: `a-${refreshToken}`,
+        refresh_token: refreshToken,
+        expires_in: expiresIn,
+      }), { status: 200 });
+    },
+  };
+  return exchangeCode({ code: 'the-code', state, redirectUri, home, deps });
+}
+
+test('a sign-in whose profile call fails keeps the address, and says it is unchecked', async () => {
+  const { emailIsStale, forgetAccess } = await import('../src/subs/claude/auth.js');
+  await withHome(async (home) => {
+    // The card was already naming an account, from a sign-in that did answer.
+    await connectClaude({ home, profile: 'me@example.com', refreshToken: 'first' });
+    assert.equal(readSub('claude', { home }).email, 'me@example.com');
+    forgetAccess({ home });
+
+    // Sign in again, and this time the profile endpoint does not answer. The
+    // address used to be replaced with `null` here — `saveSub` reads a stated
+    // null as a decision — and the card went back to saying only "Connected".
+    const out = await connectClaude({ home, profile: null, refreshToken: 'second' });
+    const stored = readSub('claude', { home });
+    assert.equal(stored.email, 'me@example.com', 'the address survives an unanswered profile call');
+    assert.equal(out.email, 'me@example.com', 'and the callback route is told the same thing');
+
+    // Kept, but not vouched for: nothing claims this address was read with the
+    // credential now in hand, which is the whole of what makes it repairable.
+    assert.equal(stored.emailFrom, null, 'the address is not fingerprinted against a credential it was not read with');
+    assert.equal(emailIsStale(stored), true, 'so the next use of this credential re-reads it');
+  });
+});
+
+test('an unchecked address is replaced the next time the credential is used', async () => {
+  const { accessToken, emailIsStale, forgetAccess, emailFingerprint } = await import('../src/subs/claude/auth.js');
+  await withHome(async (home) => {
+    await connectClaude({ home, profile: 'me@example.com', refreshToken: 'first' });
+    forgetAccess({ home });
+    await connectClaude({ home, profile: null, refreshToken: 'second' });
+
+    // Somebody else signed in, and the profile endpoint is answering again.
+    // D184's guarantee is that the card cannot go on naming the wrong account —
+    // this is that guarantee arriving one token use later instead of never.
+    const deps = {
+      fetchImpl: async (target) => (String(target).includes('/oauth/profile')
+        ? new Response(JSON.stringify({ account: { email: 'someone-else@example.com' } }), { status: 200 })
+        : new Response(JSON.stringify({ access_token: 'a-third', expires_in: 3600 }), { status: 200 })),
+    };
+    await accessToken({ home, deps, forceRefresh: true });
+
+    const stored = readSub('claude', { home });
+    assert.equal(stored.email, 'someone-else@example.com', 'the account that is actually signed in');
+    assert.equal(stored.emailFrom, emailFingerprint(stored.refreshToken || stored.accessToken));
+    assert.equal(emailIsStale(stored), false, 'and it settles rather than re-reading forever');
+  });
+});
+
+test('an unchecked address leaves the token cache empty, which is what makes the repair happen', async () => {
+  const { accessToken, forgetAccess } = await import('../src/subs/claude/auth.js');
+  const { saveSub } = await import('../src/subs/store.js');
+
+  // A cache hit returns before `accessToken` reaches the staleness check, and
+  // this cache lasts an hour — so caching an unconfirmed sign-in is an hour of
+  // a card that cannot fix itself. Observed by changing the record underneath:
+  // a cached token ignores the file, an uncached one reads it.
+  await withHome(async (home) => {
+    await connectClaude({ home, profile: 'me@example.com', refreshToken: 'first' });
+    saveSub('claude', { refreshToken: 'first', accessToken: 'moved-on' }, { home });
+    assert.equal(await accessToken({ home }), 'a-first', 'a confirmed sign-in is cached');
+  });
+
+  await withHome(async (home) => {
+    forgetAccess({ home });
+    await connectClaude({ home, profile: null, refreshToken: 'first' });
+    saveSub('claude', { refreshToken: 'first', accessToken: 'moved-on' }, { home });
+    assert.equal(await accessToken({ home }), 'moved-on', 'an unconfirmed one goes back to the record');
+  });
+});
+
+test('a fresh grant carries its own expiry, not the last sign-in own', async () => {
+  await withHome(async (home) => {
+    // `saveSub` keeps a prior record's fields, and `exchangeCode` did not state
+    // an expiry — so a new token inherited the previous sign-in's deadline and
+    // read as expired or as good for an hour depending only on when that one
+    // was minted.
+    await connectClaude({ home, profile: 'me@example.com', refreshToken: 'first', expiresIn: 1 });
+    const stale = readSub('claude', { home }).expiresAt;
+
+    await connectClaude({ home, profile: 'me@example.com', refreshToken: 'second', expiresIn: 3600 });
+    const fresh = readSub('claude', { home }).expiresAt;
+
+    assert.ok(fresh > stale, 'the new deadline is the new grant own');
+    assert.ok(fresh > Date.now() + 3_000_000, 'and it is roughly an hour out, not one second');
+  });
 });

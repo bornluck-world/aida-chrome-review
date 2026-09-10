@@ -9037,3 +9037,94 @@ unbound and in the composer when not, and the `overflow: hidden` on
 `.model-pick` asserted as the standing reason the host is the row. That last one
 is a source assertion on purpose: it is the fact that would silently un-fix
 this.
+
+---
+
+### Signing in took the address off the card, and the tests were reading a real credential
+
+Connect the Claude subscription and the card went back to saying just
+**Connected**, with the account it had been naming gone. The address came back
+later, on its own, which is what made it read as a refresh problem rather than a
+sign-in one.
+
+It is one line in `exchangeCode`:
+
+```js
+const email = (await fetchEmail(data.access_token, deps)) || data.email || null;
+```
+
+and one rule in `saveSub`:
+
+```js
+email: record.email !== undefined ? record.email : (prior?.email ?? null),
+```
+
+A stated `null` is a decision, and silence was being stated as one. Any profile
+call that did not come back — and it is called against a token issued a moment
+earlier, at the noisiest point in the flow — replaced a known address with
+nothing.
+
+**Keeping the address is the right half of that trade, provided nothing claims
+it was checked.** `emailFrom` now stays `null` when the profile call did not
+answer, which is exactly what `emailIsStale` reads, so the next use of the
+credential re-reads the profile and either confirms this address or replaces it.
+[D184](#d184)'s guarantee — a card cannot go on naming an account you are no
+longer signed in as — is intact; it arrives one token use later instead of
+never, and without a blank in between.
+
+**That "next use" had to be made to happen.** `exchangeCode` cached the access
+token for an hour, and a cache hit returns from `accessToken` before it reaches
+the staleness check — so an unconfirmed label would have sat there for the hour.
+The cache is now filled only when the address was confirmed. The callback route
+asks for a token a moment later to pick default models, and that ask is the
+repair.
+
+**And a third thing in the same write:** `exchangeCode` never stated
+`expiresAt`, and `saveSub` merges over a prior record — so a freshly minted
+token inherited the *previous* sign-in's deadline, reading as expired or as good
+for an hour depending only on when that one was minted.
+
+**What this turned up: the suite was reading a live credential and printing it.**
+
+`readSub` reads `~/.claude/.credentials.json` and `~/.codex/auth.json` on every
+call, whatever `home` it was handed — that is how a subscription the CLI signed
+in gets picked up. So the homes-of-their-own work recorded on 2026-09-10 isolated
+the `.aida` half and not this one. `the exchange sends the verifier for the
+challenge that went out` passed a temp home throughout, read the developer's real
+Anthropic refresh token, compared it against its own `r-tok` fixture, and **put
+the real token on stdout** as the assertion diff.
+
+**This was already written down.** PLAN §16 carries the row *"A temp `home`
+isolates the store, not the machine"*, recorded during [D184](#d184), naming the
+file, the cause and the fix — point `HOME`/`USERPROFILE` somewhere empty,
+`os.homedir()` reads them per call. It was a note about a trap rather than a
+change to the fixture, so the fixture kept the trap. A trap table earns its place
+only where something reads it; this one is now applied where it was aimed.
+`withHome` swaps `USERPROFILE` and `HOME` alongside the AIDA home and restores
+both — capturing the prior values rather than deleting them, since unsetting a
+variable that was set is not the same as putting it back.
+
+Closing that unmasked one more: `all subs support multimodal vision image
+content` had been passing only where `readSub` could find a live credential to
+lend it an access token. Without one it spends the refresh grant on the real
+`platform.claude.com` and never reaches its own stub. It stores an access token
+now, which is the fixture it always needed — it had been testing the developer's
+laptop ([D160](#d160)), with a real token.
+
+Four tests, all through the real `exchangeCode`: an unanswered profile call
+keeping the address and marking it unchecked, a different account replacing it on
+the next use of the credential, the token cache left empty for an unconfirmed
+sign-in — observed by moving the record underneath and seeing which value comes
+back — and a fresh grant carrying its own expiry. Three of the four fail without
+the change; the fourth is D184's guarantee, which has to keep passing either way.
+
+**Not fixed, and it wants a decision.** `readSub` does not only *seed* from the
+CLI's credential file, it **re-syncs from it on every read** — so tokens minted
+by AIDA's own OAuth are replaced by the Claude CLI's within milliseconds of being
+written. Measured directly: save a record with AIDA's own tokens, read it back,
+and both the access and refresh token are the CLI's. `emailFrom` then never
+matches the credential in hand, so `emailIsStale` is permanently true and every
+token use re-reads the profile. That may well be deliberate — following a
+`claude login` in the terminal is a reasonable thing to want — but if it is, then
+signing in through AIDA is decorative for anyone who has the CLI installed, and
+the fingerprint check cannot ever settle. It is left alone here.
