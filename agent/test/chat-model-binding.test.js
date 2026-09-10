@@ -211,9 +211,10 @@ test('the instruction is pinned to the model row until a model is picked', () =>
   // Pinned, not summoned: hover and focus both leave, and the condition does
   // not. `data-balloon-visible` is the only attribute that keeps it up.
   assert.ok(host.attrs.has('data-balloon-visible'), 'the balloon is locked open');
-  // Above the row, so the bubble points down at the picker it is about rather
-  // than sitting on the tab bar below it.
-  assert.equal(host.attrs.get('data-balloon-pos'), 'up-left');
+  // Below the row and right-aligned: the panel is 345px wide and this bubble is
+  // the widest thing on the row, so anchoring it to the right edge is what
+  // keeps it inside a panel whose `overflow-x` is pinned hidden.
+  assert.equal(host.attrs.get('data-balloon-pos'), 'down-right');
 
   // Applying a model is the one thing that takes it down, and it takes down
   // every attribute: a stray `data-balloon-visible` left behind would pin an
