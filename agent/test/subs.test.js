@@ -505,7 +505,16 @@ test('a fold is remembered in .aida, apart from the credential that may not exis
 
     // The file is state, not a secret, but it lives in the same directory as
     // one — so it is written at the same mode rather than world-readable.
-    assert.equal(statSync(join(home, 'panel.json')).mode & 0o777, 0o600);
+    //
+    // On Windows the mode is not the mechanism: NTFS ignores it, and what
+    // actually keeps this directory closed is the ACL `restrictToOwner` puts on
+    // the store — asserted in `private-files.test.js`, which is where the
+    // guarantee lives on that platform ([D191](../../SUMMARIZE.md#d191)). This
+    // used to fail here as `438 !== 384` and read as a platform quirk, which is
+    // how a credential file sitting at `644` went unnoticed.
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(join(home, 'panel.json')).mode & 0o777, 0o600);
+    }
     assert.equal(readFileSync(join(home, 'panel.json'), 'utf8').includes('refreshToken'), false);
   });
 });

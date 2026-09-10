@@ -196,6 +196,8 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D187](#d187) | The OAuth client is read off the installed extension, not copied into this repo | 2026-09-10 |
 | [D188](#d188) | A conversation is bound to a model | 2026-09-10 |
 | [D189](#d189) | The line named the model, and the model it named was the picker’s | 2026-09-10 |
+| [D190](#d190) | The compaction budget was a fallback chain with no live link in it | 2026-09-11 |
+| [D191](#d191) | `mode: 0o600` was documentation, and NTFS was not reading it | 2026-09-11 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -9319,3 +9321,147 @@ provider's (`a-model-the-provider-is-not-on` against a provider on
 `LFM2.5-230M`), carries the rung, and reports `null` for `none`; the turn record
 agrees; and a message carrying `provider` and `effort` survives a PATCH and a
 re-read, with a non-string provider refused at 400.
+
+---
+
+## D190
+### The compaction budget was a fallback chain with no live link in it
+
+In-turn tool compaction ([D182](#d182)) shrinks older tool results while a loop
+is still running, measured against the model's context window. The route asked
+for that window like this:
+
+```js
+const pDesc = provider.describe();
+const contextLimit = pDesc.contextSize || pDesc.maxTokens || 128000;
+```
+
+**Every link in that chain was dead.** `contextSize` is hardcoded `null` in all
+five hosted adapters — anthropic, antigravity, claude, codex and openai-compat —
+and it is a local-runtime concept there, meaning "the window AIDA opened".
+`describe()` has no `maxTokens` at all; the field is `maxOutputTokens`, which is
+the reply ceiling and not the window. So the expression resolved to the literal
+`128000` for every hosted provider, on every turn, and it looked like a
+carefully ordered fallback while resolving to its own last resort:
+
+```
+describe() keys       : model, maxOutputTokens, stream, effort, thinking, temperature, contextSize
+describe().contextSize: null
+describe().maxTokens  : undefined
+provider.contextTokens: 1050000      ← the right answer, on the same object
+chat.js computes      : 128000
+```
+
+Both directions are wrong and only one is loud. A million-token model condensed
+tool output it had eight times the room for — invisible, because the run still
+finishes and the model still answers from the condensed history, which is the
+feature working. A model under 128k never compacted at all and overflowed
+instead, which is the shape that gets reported as "the provider rejected the
+request" rather than as a budget read off the wrong number.
+
+`contextWindowFor(provider, model)` asks in the order the facts actually exist:
+the **named model's** own window, because one provider serves several and they
+differ by an order of magnitude; then the provider's current one, for a
+subscription that publishes one window rather than a list; then what a local
+runtime opened, which is the real ceiling there rather than a number off a model
+card. The flat default survives only as the answer for a provider that states
+nothing at all.
+
+The lesson is about the shape rather than the numbers. A chain of `||`
+fallbacks reads as defensive and cannot report that it fell all the way
+through — every link was plausible, none resolved, and the value it produced
+was in range and therefore never questioned. A default that is indistinguishable
+from a measurement is a default nobody will ever look at.
+
+---
+
+## D191
+### `mode: 0o600` was documentation, and NTFS was not reading it
+
+Every sensitive write in the agent passes a mode. The token, the paired
+origins, the panel state, each API key, each subscription credential — `0o600`
+on the file, `0o700` on the directory, each with a comment saying why. On
+Windows all of it is ignored: `chmodSync` there toggles the read-only attribute
+and nothing else. Measured on the real install:
+
+```
+.aida/token              mode 644
+.aida/panel.json         mode 644
+.aida/subs/claude.json   mode 644   ← holds a refresh token
+.aida/subs/codex.json    mode 644   ← holds a refresh token
+```
+
+And `644` understates it, because the mode is not the mechanism. What `.aida`
+actually inherited from the repository directory above it, read off the real
+install:
+
+```
+BUILTIN\Administrators:(I)(OI)(CI)(F)
+NT AUTHORITY\SYSTEM:(I)(OI)(CI)(F)
+BUILTIN\Users:(I)(OI)(CI)(RX)
+NT AUTHORITY\Authenticated Users:(I)(M)
+NT AUTHORITY\Authenticated Users:(I)(OI)(CI)(IO)(M)
+```
+
+So every account on the machine could **read** a refresh token for a paid
+subscription, and any authenticated one could **modify** it — a bearer token an
+attacker can rewrite is worth more than one they can only read. It had been that
+way for as long as the store existed. Afterwards, the same directory:
+
+```
+NT AUTHORITY\SYSTEM:(OI)(CI)(F)
+MSI\Xdeck:(OI)(CI)(F)
+```
+
+with `keys/`, `sessions/`, `subs/` and every file under them inheriting exactly
+those two and nothing else.
+
+**Two tests were reporting it and being read as platform quirks.** `438 !== 384`
+is `0o666` against `0o600`, and `438 !== 493` is `0o666` against `0o755`; both
+sat in the "known Windows failures" bucket for weeks. A test that fails for the
+right reason and is filed under the wrong one is worse than no test, because it
+also consumes the attention that would have found the problem.
+
+**The fix is one grant on the directory.** `restrictToOwner` runs from
+`loadConfig`, the one thing that happens before anything reads or writes the
+store: `icacls /inheritance:r` drops the entries inherited from the parent —
+which is where the world-readability came from — and two grants put back the
+owner and `S-1-5-18`. Owner plus SYSTEM is exactly what `0600` means: another
+*user* is locked out, another process of the same user is not, and SYSTEM stays
+because removing it takes the machine's own services with it. On this machine
+the entries actually removed were a sandbox group with Modify and a second SID
+besides.
+
+**Two ways to write that call wrongly, both measured in a temp store before it
+went near a real one.**
+
+The obvious single call is `/inheritance:r /grant:r "user:(OI)(CI)F" /T`. `/T`
+applies `/inheritance:r` to every child as well, stripping what they inherited,
+while `(OI)(CI)` on a *file* is inherit-only and grants that file nothing. The
+files end up with an **empty DACL** — not world-readable, not owner-readable,
+unopenable. The next read was `EPERM` on the agent's own token. A hardening
+step that locks the owner out is an outage wearing a security fix's clothes,
+and the test that now guards it simply reads the token back.
+
+The second is `<dir>\*` for "the children". `icacls` resolved that pattern
+against sibling directories in `%TEMP%` and applied `/reset` to the store
+itself, undoing the grant set one line above it. Children are named explicitly
+from `readdirSync` instead, and `/reset` per child restores inheritance so each
+takes the entries just set — which is the repair, since the token already on
+disk is the one that is exposed.
+
+All of it best effort: `restrictToOwner` logs and returns rather than throwing,
+because it runs on the path that starts the agent.
+
+**And two tests said the wrong thing rather than being wrong.** The mode
+assertions now hold on POSIX and defer to `private-files.test.js` on Windows,
+where the guarantee is an ACL; the bash-script one skips, because Windows has no
+execute bit to assert and loosening it to `& 0o111` would pass vacuously
+everywhere. A third, unrelated, was worse: `a skill's checkout path is filled
+in` asserted that the *expanded* `browser-control` body contains no
+`C:\Development`, which cannot tell a hardcoded path from a correct one —
+`{{AIDA_ROOT}}` expands to wherever the repository is, and on this machine that
+is `C:\Development\aida-chrome`. It failed for anyone whose checkout lives
+there and passed for everyone else, whichever way the skill was written. The
+absence is now asserted against the source file, where a hardcoded path would
+actually be, and the expansion is checked against this repository's own root.

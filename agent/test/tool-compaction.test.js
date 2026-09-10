@@ -233,3 +233,62 @@ test('a conversation with nothing in it is not a special case', () => {
   assert.deepEqual(compactOpenAiTools([]), { compacted: 0, freed: 0 });
   assert.deepEqual(compactOpenAiTools(undefined), { compacted: 0, freed: 0 });
 });
+
+test("the budget is the window this turn's model has, not a flat 128,000", () => {
+  // The route read `describe().contextSize || describe().maxTokens || 128000`,
+  // and every link in it was dead: `contextSize` is hardcoded `null` in all
+  // five hosted adapters, and `describe()` has no `maxTokens` — the field is
+  // `maxOutputTokens`. So a careful-looking fallback resolved to 128,000 for
+  // every hosted provider, and this pass ran against a number that had nothing
+  // to do with the model. Measured before the fix
+  // ([D190](../../SUMMARIZE.md#d190)).
+  const routeSrc = readFileSync(new URL('../src/routes/chat.js', import.meta.url), 'utf8');
+  const at = routeSrc.indexOf('function contextWindowFor(');
+  assert.ok(at > 0, 'the route resolves the window in one named place');
+  const fn = routeSrc.slice(at, routeSrc.indexOf('\n}\n', at) + 2);
+  const contextWindowFor = new Function(`${fn}\nreturn contextWindowFor;`)();
+
+  // The named model's own window wins, because one provider serves several and
+  // they differ by an order of magnitude.
+  const router = {
+    models: [
+      { id: 'openai/gpt-5.6-luna', contextTokens: 1_050_000 },
+      { id: 'google/gemini-3.7-flash', contextTokens: 1_048_576 },
+    ],
+    contextTokens: 1_050_000,
+    describe: () => ({ contextSize: null }),
+  };
+  assert.equal(contextWindowFor(router, 'google/gemini-3.7-flash'), 1_048_576);
+  assert.notEqual(contextWindowFor(router, 'google/gemini-3.7-flash'), 128_000, 'and not the old flat number');
+
+  // Then the provider's current one, for a subscription that publishes one
+  // window rather than a list.
+  assert.equal(
+    contextWindowFor({ models: null, contextTokens: 200_000, describe: () => ({ contextSize: null }) }, 'claude-opus-5'),
+    200_000,
+  );
+
+  // Then what a local runtime actually opened. `contextSize` means that there,
+  // and it is the real ceiling rather than a number off a model card.
+  assert.equal(
+    contextWindowFor({ models: null, contextTokens: null, describe: () => ({ contextSize: 32_768 }) }, 'lfm'),
+    32_768,
+  );
+
+  // A model listed with no window of its own falls through rather than
+  // resolving to zero and compacting everything on every round.
+  assert.equal(contextWindowFor({ models: [{ id: 'x' }], contextTokens: 512_000, describe: () => ({}) }, 'x'), 512_000);
+
+  // And the flat default survives only for a provider that states nothing.
+  assert.equal(
+    contextWindowFor({ models: null, contextTokens: null, describe: () => ({ contextSize: null }) }, 'mystery'),
+    128_000,
+  );
+
+  // A provider with no `describe` at all is a legal stub, and asking it must
+  // not throw in the middle of a tool round.
+  assert.equal(contextWindowFor({ models: null, contextTokens: null }, 'stub'), 128_000);
+
+  // The dead reads are gone rather than left beside the new call.
+  assert.ok(!routeSrc.includes('pDesc.maxTokens'), 'describe() has no maxTokens to read');
+});

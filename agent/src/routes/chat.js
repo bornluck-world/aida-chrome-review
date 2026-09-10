@@ -331,6 +331,34 @@ function namedModel(body, provider) {
   return typeof body?.model === 'string' && body.model ? body.model : provider.model;
 }
 
+/**
+ * How much this turn's model can hold, for the in-turn tool compaction.
+ *
+ * This used to read `describe().contextSize || describe().maxTokens || 128000`,
+ * and **every link in that chain was dead**: `contextSize` is hardcoded `null`
+ * in all five hosted adapters, and `describe()` has no `maxTokens` at all — the
+ * field is `maxOutputTokens`. So the fallback that looks careful resolved to a
+ * flat 128,000 for every hosted provider, measured. A million-token model
+ * condensed tool output it had eight times the room for, and anything below
+ * 128k never compacted and overflowed instead
+ * ([D190](../../../SUMMARIZE.md#d190)).
+ *
+ * The named model's own window first, because a provider serves several and
+ * they differ by an order of magnitude. Then the provider's current one, then
+ * what a local runtime actually opened — `contextSize` means that there, and it
+ * is the real ceiling rather than a number off a model card. The flat default
+ * survives only as the answer for a provider that states nothing.
+ */
+function contextWindowFor(provider, model) {
+  const positive = (n) => (Number.isFinite(Number(n)) && Number(n) > 0 ? Number(n) : null);
+  const listed = (provider.models ?? []).find((m) => (m.id ?? m) === model);
+  const described = typeof provider.describe === 'function' ? provider.describe({ model }) : {};
+  return positive(listed?.contextTokens)
+    ?? positive(provider.contextTokens)
+    ?? positive(described?.contextSize)
+    ?? 128_000;
+}
+
 async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 4_096, signal, model = null }) {
   let summary = '';
   let thought = 0;
@@ -1175,10 +1203,7 @@ export function chatRoutes(ctx) {
         // help because it fires on `done` — which is withheld above on exactly
         // the rounds that need it. Assistant turns are never touched: their
         // signatures are what the next request is refused for losing.
-        // For this turn's model. An adapter that takes no `model` here ignores
-        // it and answers for its own, exactly as before.
-        const pDesc = typeof provider.describe === 'function' ? provider.describe({ model }) : {};
-        const contextLimit = pDesc.contextSize || pDesc.maxTokens || 128000;
+        const contextLimit = contextWindowFor(provider, model);
         const shrunk = compactHouseTools(conversation, { contextLimit });
         if (shrunk.compacted) log.info('tool_history_compacted', { round: seen.round, ...shrunk });
 

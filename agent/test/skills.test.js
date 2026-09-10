@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadSkills, skillsFor, composeSkills, skillsDirectory, fillPlaceholders, SKILL_CHAR_BUDGET } from '../src/skills/index.js';
 
 /**
@@ -452,8 +453,33 @@ test('a skill\'s checkout path is filled in, and an unknown token is left alone'
   const { skills } = loadSkills(skillsDirectory());
   const body = skills.get('browser-control').body;
   assert.ok(!body.includes('{{AIDA_ROOT}}'), 'the token is expanded');
-  assert.ok(!body.includes('C:\\Development'), 'and no checkout path is written down');
   assert.match(body, /node \S+[\\/]cdp[\\/]cdp\.mjs/);
+
+  /*
+   * The absence is asserted against the **source**, not the expansion.
+   *
+   * This used to read `!body.includes('C:\\Development')` on the expanded body,
+   * which cannot tell a hardcoded path from a correct one: `{{AIDA_ROOT}}`
+   * legitimately expands to wherever the repository is, and on the machine this
+   * was written on that is `C:\Development\aida-chrome` — so it failed for
+   * anyone whose checkout lives there and passed for everyone else, whether or
+   * not the skill was right ([D191](../../SUMMARIZE.md#d191)).
+   *
+   * What is forbidden is a path written into the file, and the file is where to
+   * look for it.
+   */
+  const source = readFileSync(new URL('../../skills/browser-control/SKILL.md', import.meta.url), 'utf8');
+  assert.ok(source.includes('{{AIDA_ROOT}}'), 'the source names the token rather than a path');
+  // A drive letter is exactly one letter, so the lookbehind is what keeps
+  // `https://example.com` out of it — the first draft of this matched the `s:`
+  // in every URL the skill quotes.
+  assert.ok(!/(?<![A-Za-z])[A-Za-z]:[\\/]/.test(source), 'and no drive-lettered path is written down');
+  assert.ok(!/^\s*\/(Users|home)\//m.test(source), 'nor a POSIX home');
+
+  // And the expansion really is this checkout, which is the other half: a token
+  // replaced by the wrong root is as broken as one never replaced.
+  const root = fileURLToPath(new URL('../../', import.meta.url)).replace(/[\\/]+$/, '');
+  assert.ok(body.includes(root), 'the token expands to the repository this is running from');
 
   // An unknown token is left exactly as it is rather than blanked, so a typo
   // shows up in Overview as itself instead of as a hole where a path should be.

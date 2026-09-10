@@ -8,6 +8,7 @@ import { API_CATALOG } from './providers/api-catalog.js';
 // `paths.js` was created for. A module with no dependencies of its own cannot
 // take part in the import cycle that once deadlocked this file.
 import { SHELL_IDS } from './shell/shells.js';
+import { restrictToOwner } from './private-files.js';
 
 // Re-exported: this was defined here, and plenty already imports it from here.
 export { REPOSITORY_ROOT };
@@ -361,7 +362,23 @@ export function persistProviderDevice({ provider, device, catalog, configFile = 
 }
 
 export function loadConfig({ home = aidaHome(), configFile = configPath() } = {}) {
-  mkdirSync(home, { recursive: true });
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  /**
+   * The store, locked to its owner — here because this is the one thing that
+   * runs before anything reads or writes it.
+   *
+   * Every sensitive write below this passes `mode: 0o600` and every directory
+   * `0o700`, and **NTFS ignores every one of them**: measured on a real
+   * install, `.aida/token` and both subscription credential files sat at `644`,
+   * readable by any account on the machine. One grant on the directory covers
+   * the whole store through inheritance, and the children already there are
+   * repaired in the same pass ([D191](../SUMMARIZE.md#d191)).
+   *
+   * Best effort by design — `restrictToOwner` logs and returns rather than
+   * throwing. An agent that will not start because a permission could not be
+   * tightened has turned a hardening step into an outage.
+   */
+  restrictToOwner(home);
 
   const fromFile = readJson(configFile) ?? {};
 

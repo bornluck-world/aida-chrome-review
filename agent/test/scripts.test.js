@@ -93,7 +93,14 @@ test('a bash script gets a shebang, no BOM, and an executable mode', (t) => {
   assert.match(content, /^#!\/usr\/bin\/env bash\n/);
   assert.match(content, /echo "héllo"/);
   // Executable, so the file the user is invited to inspect is one they can run.
-  assert.equal(statSync(path).mode & 0o777, 0o755);
+  //
+  // Where an execute bit exists. Windows has none — it decides by extension and
+  // runs a `.sh` through the interpreter named on the command line — and
+  // `chmodSync` there only toggles the read-only attribute, so the file lands
+  // at `0o666` and asserting `0o755` fails on a machine where nothing is wrong.
+  // Skipped rather than loosened to `& 0o111`, which would pass vacuously on
+  // every platform ([D191](../../SUMMARIZE.md#d191)).
+  if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o777, 0o755);
 });
 
 test('a script that brings its own shebang is not given a second one', (t) => {
