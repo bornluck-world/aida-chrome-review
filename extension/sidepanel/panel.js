@@ -222,6 +222,14 @@ function turn(role, text = '', modelName = '', index = null, at = null) {
   who.className = 'who';
   const label = document.createElement('span');
   label.textContent = role === 'user' ? 'You' : role === 'error' ? 'Error' : 'AIDA';
+  // Who answered, which the model id does not say on its own. `claude-opus-5`
+  // arrives through the Claude subscription and through an API key; a Luna
+  // through Codex and through OpenRouter. Those differ in quota, in cost and
+  // in which credential was spent, and a transcript that names only the model
+  // cannot tell you which of them wrote the line you are rereading
+  // ([D189](../../SUMMARIZE.md#d189)).
+  const provider = document.createElement('span');
+  provider.className = 'who-provider';
   // Its own element, so the model name can be filled in when the `start` event
   // arrives without rewriting the label and losing it.
   const model = document.createElement('span');
@@ -231,6 +239,11 @@ function turn(role, text = '', modelName = '', index = null, at = null) {
   // is a transcript you cannot audit, and with five configured that is the
   // first question you ask of an answer you did not expect.
   model.textContent = modelName;
+  // What it reasoned at. Empty for the models that offer no rungs, which is
+  // most of them — `max` and `low` on one model are two different answers to
+  // the same question, and a rung on a model that has none is noise.
+  const effort = document.createElement('span');
+  effort.className = 'who-effort';
   // Its own element for the same reason the model name is: it arrives at a
   // different moment. A turn is drawn the instant it starts and stamped when it
   // has something to stamp, so this is filled in rather than baked into `who`.
@@ -244,7 +257,7 @@ function turn(role, text = '', modelName = '', index = null, at = null) {
   // moves while the turn runs — so, like both of those, its own element.
   const rounds = document.createElement('span');
   rounds.className = 'who-rounds';
-  who.append(label, model, rounds, when);
+  who.append(label, provider, model, effort, rounds, when);
 
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
@@ -291,7 +304,32 @@ function turn(role, text = '', modelName = '', index = null, at = null) {
   // the other; anything else can still shift the ones already there, so both
   // are redrawn either way.
   renderRails();
-  return { wrap, bubble, model, when, rounds };
+  return { wrap, bubble, who, provider, model, effort, when, rounds };
+}
+
+/**
+ * Say what produced a turn: the provider, the model, and the rung.
+ *
+ * One function for all four moments a turn learns this — the `start` event,
+ * a `snapshot` after reattaching, a fresh bubble at a round boundary, and a
+ * conversation reopened from disk — because they were three separate lines
+ * setting one element, and the fourth was added by forgetting to.
+ *
+ * `none` is not a rung. It is what the effort control reports for a model with
+ * nothing to set, so showing it would put a reasoning budget against a model
+ * that has none.
+ */
+function stampWho(t, { provider = null, model = null, effort = null } = {}) {
+  // A note has a line where a turn has a row. Nothing to stamp.
+  if (!t?.provider || !t?.model) return;
+  const rung = effort && effort !== 'none' ? effort : '';
+  t.provider.textContent = provider ?? '';
+  t.model.textContent = model ?? '';
+  t.effort.textContent = rung;
+  // The row is 345px wide and the model id is the long part, so the visible
+  // line ellipsises. The full reading is on hover, where nothing is cut.
+  const full = [provider, model, rung ? `${rung} effort` : null].filter(Boolean).join(' · ');
+  if (t.who) t.who.title = full;
 }
 
 /**
@@ -1844,7 +1882,10 @@ function runTurn({ followId = null } = {}) {
   // Handing back the real object means a field added to a turn is a field
   // `target()` already has.
   const first = turn('assistant');
-  const { wrap, bubble, model: modelLabel } = first;
+  // No `model` here any more: the three fields that say what produced a turn
+  // are set together by `stampWho`, from the whole object rather than from a
+  // destructured element each of them would have needed one of.
+  const { wrap, bubble } = first;
   bubble.classList.add('cursor');
 
   let answer = '';
@@ -2041,7 +2082,7 @@ function runTurn({ followId = null } = {}) {
     // first one names its model: this is the transcript from here on, and a
     // turn that says "AIDA" and nothing else in its fourth round is a turn you
     // cannot tell apart from a fresh reply.
-    live.model.textContent = turnModel ?? '';
+    stampWho(live, { provider: turnProvider, model: turnModel, effort: turnEffort });
     live.rounds.textContent = roundsLabel(rounds);
     live.bubble.classList.add('cursor');
     answer = '';
@@ -2080,6 +2121,12 @@ function runTurn({ followId = null } = {}) {
       role: 'assistant',
       content: prose,
       model: turnModel ?? undefined,
+      // Beside the model, and stored for the same reason. `turnProvider` is
+      // seeded from the picker and replaced by the `start` event, so what is
+      // written is what the agent said it used rather than what the panel
+      // intended — and the two differ exactly when it matters.
+      provider: turnProvider ?? undefined,
+      effort: turnEffort ?? undefined,
       at,
       ...(rounds ? { rounds } : {}),
       // The reasoning and the commands that produced this reply, so a reopened
@@ -2106,6 +2153,11 @@ function runTurn({ followId = null } = {}) {
   // can have moved on to another one by then.
   let turnProvider = selectedProvider ?? defaultProvider;
   let turnModel = null;
+  // Null until the agent says otherwise. The panel's own `appliedEffort` is
+  // `none` for a model with no rungs, and the agent normalises that away — so
+  // this waits for its answer rather than seeding a value it would then have
+  // to unsay.
+  let turnEffort = null;
 
   port.onMessage.addListener((event) => {
     switch (event.type) {
@@ -2122,9 +2174,13 @@ function runTurn({ followId = null } = {}) {
           if (own.session?.id) liveTurns.set(own.session.id, { id: event.turnId, working: true });
           renderSessionPicker();
         }
-        if (event.model) modelLabel.textContent = event.model;
         if (event.provider) turnProvider = event.provider;
         if (event.model) turnModel = event.model;
+        // Whatever the turn reasons at, or nothing — a model with no rungs
+        // sends no effort, and `undefined` here has to clear a rung left over
+        // from a previous turn rather than keep showing it.
+        turnEffort = event.effort ?? null;
+        stampWho(first, { provider: turnProvider, model: turnModel, effort: turnEffort });
         break;
 
       /**
@@ -2137,8 +2193,12 @@ function runTurn({ followId = null } = {}) {
        */
       case 'snapshot': {
         const snap = event.turn ?? {};
-        if (snap.model) { modelLabel.textContent = snap.model; turnModel = snap.model; }
+        if (snap.model) turnModel = snap.model;
         if (snap.provider) turnProvider = snap.provider;
+        if (snap.effort !== undefined) turnEffort = snap.effort;
+        // Onto the bubble this turn is writing into, not the first one: a
+        // reattach mid-run happens after any number of round boundaries.
+        stampWho(target(), { provider: turnProvider, model: turnModel, effort: turnEffort });
         if (snap.thinking) {
           think ??= thinkingBlock(target().wrap);
           think.body.textContent = snap.thinking;
@@ -4555,6 +4615,12 @@ async function openSession(id) {
       role: m.role,
       content: m.content,
       ...(m.model ? { model: m.model } : {}),
+      // Beside the model, and named here for exactly the reason the comment
+      // below gives about `rounds`: a field the store keeps and this list
+      // forgets is written to disk, returned by the route, and dropped on the
+      // way back in — correct at every step and gone by the time you read it.
+      ...(m.provider ? { provider: m.provider } : {}),
+      ...(m.effort ? { effort: m.effort } : {}),
       ...(Number.isFinite(m.at) ? { at: m.at } : {}),
       // Every field the store keeps has to be named here, and this list is the
       // reason the comment above it exists — `rounds` was written to disk,
@@ -4889,7 +4955,12 @@ function compactedBlock(group) {
   // the picker has moved on.
   const by = document.createElement('div');
   by.className = 'compacted-by';
-  by.textContent = [group.model || group.provider, stamp(group.at)].filter(Boolean).join(' · ');
+  // Both, joined the way a turn's own line joins them, rather than the model
+  // *or* the provider: the record has held both since it was first written,
+  // and showing one of them made a summary the one thing in the transcript
+  // that said less than it knew.
+  const wrote = [group.provider, group.model].filter(Boolean).join('/');
+  by.textContent = [wrote, stamp(group.at)].filter(Boolean).join(' · ');
 
   details.append(head, body);
   if (by.textContent) details.append(by);
@@ -5034,6 +5105,9 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
     const i = from + offset;
     blocksAt(i);
     const t = turn(m.role === 'user' ? 'user' : 'assistant', m.content, m.model ?? '', i, m.at ?? null);
+    // A line written before these were recorded has a model and nothing else,
+    // and stamps as it always did: the row shows what the record holds.
+    stampWho(t, m);
     // How much work it took, beside who did it. Written by the turn that made
     // the message, so a reread says "4 rounds" a week later exactly as the
     // composer hint said it while the turn was running.

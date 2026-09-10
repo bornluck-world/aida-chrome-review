@@ -195,6 +195,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D186](#d186) | The sign-in leg had never been run, and Anthropic checks the parameter it omitted | 2026-09-10 |
 | [D187](#d187) | The OAuth client is read off the installed extension, not copied into this repo | 2026-09-10 |
 | [D188](#d188) | A conversation is bound to a model | 2026-09-10 |
+| [D189](#d189) | The line named the model, and the model it named was the picker’s | 2026-09-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -9207,3 +9208,114 @@ real `exchangeCode`. And Refresh driven through the real route, asserting the
 re-derived header was on the outgoing request — which caught the test's own
 first draft, where a global `fetch` stub answered the request the test made *to
 the agent*, returning a 200 the assertion accepted while the route never ran.
+
+---
+
+## D189
+### The line named the model, and the model it named was the picker’s
+
+A reply in the transcript was captioned with a model id and nothing else. Three
+separate faults sat under that, and each one hid the next.
+
+**The id does not say who answered.** `claude-opus-5` reaches the panel through
+the Claude subscription and through an API key. A Luna reaches it through Codex
+and through OpenRouter. Those differ in quota, in cost, and in which credential
+was spent — the first things anyone asks of a reply they did not expect — and
+the reply named none of them. The rung is the same kind of fact: `max` and `low`
+on one model are two different answers to the same question.
+
+The transcript was already inconsistent about this. A **compaction** record has
+carried `provider` *and* `model` since it was first written, and its caption
+rendered `group.model || group.provider` — so a summary knew both and showed
+one, while a reply knew one. The session file's own `provider` field is no help
+either: it is the *current* binding, so a conversation that ran across three
+providers reports whichever the picker is on now. One of this repo's own
+sessions is exactly that — fourteen assistant turns across `gpt-5.6-sol`,
+`gpt-5.6-luna` and `gpt-6-astra`, with two compactions recording `antigravity`
+and `codex`, and a session record saying `openrouter`.
+
+**The model it did name was the picker's, not the turn's.** The `start` event
+sent `provider.model` — the shared, mutable selection — while the turn pinned
+its own two lines above ([D188](#d188)). The panel writes what that event says
+into the message, so a conversation bound to a second model was captioned with
+the first, and switching the picker *in another conversation* renamed this one's
+reply. The turn record and `chat_finished` had the right value all along; only
+the thing a person reads had the wrong one.
+
+**And one adapter never read the binding at all.** Every other adapter resolves
+`reqModel || currentModel()`. `openai-compat` destructured no `model` in
+`stream` — so the id on the wire was always the provider-wide selection.
+Measured against a stub before it was touched:
+
+```
+provider default : openai/gpt-5.6-luna
+turn asked for   : google/gemini-3.7-flash
+actually sent    : openai/gpt-5.6-luna
+```
+
+Choosing a model for a conversation on that adapter did nothing; only the
+provider-wide setting moved it. It failed in the direction that hides: a
+plausible answer arrives from a real model, and the caption named the provider's
+default — which is what the request used — so the label and the wire agreed with
+each other and neither agreed with the picker. The knobs went the same way:
+rungs, output caps and whether the model can see are all per model, and all
+were resolved against the selection while a different model was being sent to.
+`entry()`, `knobs()` and `describe()` now take an id, and `stream` passes the
+turn's.
+
+**What a line says now.** `provider`, `model` and `effort`, written onto the
+message and shown as `codex/gpt-6-astra · high` — the provider joined to the
+model because they are one fact, the rung set apart because it is a setting
+rather than part of the name. The row is 345px and the model id is the variable
+part, so it ellipsises there and the unabbreviated reading is the row's
+`title`.
+
+`none` is normalised away at the route rather than stored. It is what the
+panel's effort control reports for a model with no rungs to offer — an absent
+setting, not a level — and writing it down would put a reasoning budget against
+every local model the panel ever ran.
+
+**One function sets all three**, at each of the four moments a turn learns them:
+the `start` event, a `snapshot` after reattaching, a fresh bubble at a round
+boundary, and a conversation reopened from disk. They had been three lines
+setting one element, and the fourth existed by having been forgotten — a shape
+worth naming, because the next field added would have made it four and five.
+
+**And the loader had to be told.** Reopening a conversation rebuilds each
+message field by field, and a field the store keeps and that list forgets is
+written to disk, returned by the route, and dropped between the two — correct at
+every step and gone by the time anyone looks. That is exactly how `rounds` was
+lost once already; the comment saying so was two lines above the change.
+
+### What this turned up: the last two failing tests, and a token in the output
+
+[D188](#d188) left two failures called genuine, after giving six credential-
+reading tests homes of their own. Both were fixture faults, and both are fixed:
+
+- **`AIDA_HOME` isolates the store, not the machine.** `readSub` syncs every
+  claude record against `~/.claude/.credentials.json`, read from the *real* home
+  whatever AIDA home it was handed. So a fixture written into a temp directory
+  came back holding the developer's own tokens. It surfaced as an assertion that
+  printed a live `sk-ant-ort01-…` refresh token into the test output where
+  `r-tok` was expected. `HOME`/`USERPROFILE` now point at an empty directory for
+  that whole file — `os.homedir()` reads them per call, and `node --test` gives
+  each file its own process, so nothing else is touched.
+- **A fire-and-forget fetch inside the path under test.** `accessToken` refetches
+  the address when the stored one is stale ([D184](#d184)), without awaiting it.
+  A fixture with no `emailFrom` is stale, so that call landed on whatever stub
+  the test had installed and swallowed the first scripted response — the 429 the
+  retry test scripted was answered to nobody, and the turn saw the success. The
+  fixture now carries the fingerprint of the credential it holds, which is what
+  a signed-in account actually looks like.
+
+Isolating the machine then exposed two more that had been passing on the
+developer's own credentials — one needed the machine to be signed in to Codex to
+have a subscription to set a rung on, the other borrowed a live Claude session
+because its fixture had no unexpired access token. Both now carry their own.
+
+**Verified live** against a real agent on a second port, so the one already
+running was left alone: `start` names the bound model rather than the
+provider's (`a-model-the-provider-is-not-on` against a provider on
+`LFM2.5-230M`), carries the rung, and reports `null` for `none`; the turn record
+agrees; and a message carrying `provider` and `effort` survives a PATCH and a
+re-read, with a non-string provider refused at 400.

@@ -455,3 +455,52 @@ test('the conversation names the model, and two of them can differ at once', asy
   await runTurn(agent, {});
   assert.equal(p2.asked[0], 'model-a');
 });
+
+test('the start event names the model the turn is bound to, and the rung', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  withProvider(agent, slowProvider());
+
+  // `provider.model` is the shared, mutable selection. The start event sent it
+  // until 2026-09-10, and the panel writes what the start event says into the
+  // transcript — so a conversation bound to a second model was captioned with
+  // the first, and switching the picker in *another* conversation renamed this
+  // one's reply ([D189](../../SUMMARIZE.md#d189)).
+  const { reader, start } = await beginTurn(agent, {
+    messages: [{ role: 'user', content: 'go' }],
+    model: 'bound-model',
+    effort: 'high',
+  });
+  t.after(() => reader.cancel().catch(() => {}));
+
+  assert.equal(start.provider, 'slow');
+  assert.equal(start.model, 'bound-model', 'the turn names its own model, not the provider it ran through');
+  assert.notEqual(start.model, 'slow-1', 'and the provider really did have a different one selected');
+  assert.equal(start.effort, 'high', 'and the rung it reasons at, which the model id does not say');
+
+  // The same three on the record, so a panel that reattaches labels the reply
+  // the same way the panel that started it did.
+  const one = await (await agent.fetch(`/chat/turns/${start.turnId}`, { headers: auth(agent) })).json();
+  assert.equal(one.model, 'bound-model');
+  assert.equal(one.effort, 'high');
+});
+
+test('a model with no rungs records no rung, rather than recording "none"', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  withProvider(agent, slowProvider());
+
+  // `none` is what the panel's effort control reports for a model with nothing
+  // to set — an absent setting, not a level. Written down it would put a
+  // reasoning budget against a model that has none, and the transcript would
+  // then claim a fact about every local model it ever ran.
+  const { reader, start } = await beginTurn(agent, {
+    messages: [{ role: 'user', content: 'go' }],
+    effort: 'none',
+  });
+  t.after(() => reader.cancel().catch(() => {}));
+
+  assert.equal(start.effort, null);
+  const one = await (await agent.fetch(`/chat/turns/${start.turnId}`, { headers: auth(agent) })).json();
+  assert.equal(one.effort, null);
+});

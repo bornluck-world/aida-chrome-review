@@ -430,7 +430,7 @@ test('none of it reaches a provider', () => {
   // which runs were collapsed, and that lookup legitimately mentions a group's
   // `id`. What matters is that none of it reaches the object being sent.
   const mapped = body.slice(body.indexOf('.map((m) =>'));
-  for (const field of ['id', 'rounds', 'model', 'at']) {
+  for (const field of ['id', 'rounds', 'model', 'provider', 'effort', 'at']) {
     assert.ok(!mapped.includes(`${field}:`), `${field} must not reach the wire`);
   }
   // And a turn cut before it said anything is dropped whole: it is a record of
@@ -489,4 +489,38 @@ test('a stored turn says how many rounds it took', async (t) => {
 
   const back = await (await agent.fetch(`/sessions/${created.id}`, { headers: auth })).json();
   assert.equal(back.messages.at(-1).rounds, 0);
+});
+
+test('a stored turn says who answered it, not only what model', async (t) => {
+  // The model id does not identify the account that answered.
+  // `claude-opus-5` reaches the panel through the Claude subscription and
+  // through an API key; a Luna through Codex and through OpenRouter. Those
+  // differ in quota, in cost and in which credential was spent, so a reread
+  // that can only name the model cannot answer the first question anyone asks
+  // of an unexpected reply ([D189](../../SUMMARIZE.md#d189)).
+  const { startTestAgent } = await import('./helpers.js');
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+  const created = await (await agent.fetch('/sessions', { method: 'POST', headers: auth, body: '{}' })).json();
+  const patch = async (message) => (await agent.fetch(`/sessions/${created.id}`, {
+    method: 'PATCH', headers: auth,
+    body: JSON.stringify({ messages: [{ role: 'assistant', content: 'ok', ...message }] }),
+  })).status;
+
+  assert.equal(await patch({ model: 'gpt-6-astra', provider: 'codex', effort: 'high' }), 200);
+  // Absent is a real answer: a line written before these were recorded, and a
+  // model with no rungs, both legitimately have nothing to say here.
+  assert.equal(await patch({ model: 'gpt-6-astra' }), 200);
+  // Checked like anything else that reaches the disk.
+  assert.equal(await patch({ provider: 7 }), 400);
+  assert.equal(await patch({ effort: ['high'] }), 400);
+  assert.equal(await patch({ provider: 'x'.repeat(121) }), 400);
+
+  const back = await (await agent.fetch(`/sessions/${created.id}`, { headers: auth })).json();
+  assert.equal(back.messages.at(-1).model, 'gpt-6-astra');
+  // The last accepted patch had no provider, so the record has none — the
+  // store keeps the message it was given rather than merging fields forward.
+  assert.equal(back.messages.at(-1).provider, undefined);
 });

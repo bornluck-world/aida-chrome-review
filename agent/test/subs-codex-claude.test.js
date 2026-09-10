@@ -18,6 +18,28 @@ import { fetchModels as fetchCodexModels } from '../src/subs/codex/api.js';
 import { fetchModels as fetchClaudeModels } from '../src/subs/claude/api.js';
 import { startTestAgent } from './helpers.js';
 
+/**
+ * A home of its own for the *machine*, not only for the AIDA store.
+ *
+ * `readSub` syncs every claude record against `~/.claude/.credentials.json`,
+ * and it reads that from the real home whatever AIDA home it was handed — so a
+ * fixture written into a temp directory came back holding the developer's own
+ * tokens, and the tests measured this machine rather than themselves. It is
+ * not a theoretical hazard: it surfaced as a failure that printed a live
+ * `sk-ant-ort01-…` refresh token into the test output, where the expected
+ * value was `r-tok` ([D189](../../SUMMARIZE.md#d189), and the same shape as
+ * [D184](../../SUMMARIZE.md#d184)).
+ *
+ * File-wide rather than per test, because every fixture here is exposed to it
+ * and the one that was not isolated is the one that leaked. `node --test` runs
+ * each file in its own process, so this reaches nothing else. `os.homedir()`
+ * reads these variables on each call, which is what makes an empty directory
+ * enough to turn the sync into a no-op.
+ */
+const machineHome = mkdtempSync(join(tmpdir(), 'aida-no-real-home-'));
+process.env.HOME = machineHome;
+process.env.USERPROFILE = machineHome;
+
 test('createSubs lists antigravity, codex, and claude as built subscriptions', () => {
   const subs = createSubs();
   const list = subs.list();
@@ -120,6 +142,14 @@ test('gateway endpoints /v1/messages and /v1/responses are exposed and stream re
 test('sub effort can be set, read, and configured via PUT /subs/:id/effort', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
+
+  // A subscription of its own to set a rung on. `setSubEffort` has nothing to
+  // write when there is no record and hands back the default instead, so
+  // without this the test needed the machine to be signed in to Codex — it was
+  // reading the developer's own `~/.codex/auth.json` and passing because of
+  // it. Now the home is empty (see `machineHome`) and the fixture is the
+  // fixture ([D189](../../SUMMARIZE.md#d189)).
+  saveSub('codex', { refreshToken: 'r-fixture' }, { home: agent.ctx.config.home });
 
   const authHeaders = {
     authorization: `Bearer ${agent.token}`,
@@ -421,6 +451,13 @@ function signedInClaude(t) {
     accessToken: 'a-fixture',
     expiresAt: Date.now() + 3_600_000,
     email: 'fixture@example.test',
+    // Read from the credential this fixture holds, which is what a signed-in
+    // account looks like. Without it the record is stale, and `accessToken`
+    // fires a fire-and-forget profile fetch that lands on whatever stub the
+    // test installed — swallowing the first scripted response, so the 429 the
+    // retry test scripts was answered to nobody and the turn saw the success
+    // ([D189](../../SUMMARIZE.md#d189)).
+    emailFrom: emailFingerprint('r-fixture'),
     models: ['claude-opus-5', 'claude-sonnet-4-6'],
   }, { home });
   return { config: { home } };
@@ -893,7 +930,7 @@ import { createClaudeSubProvider } from '../src/providers/claude.js';
 import { createCodexProvider } from '../src/providers/codex.js';
 import { createOpenAICompatProvider } from '../src/providers/openai-compat.js';
 import { accessToken as codexAccessToken } from '../src/subs/codex/auth.js';
-import { accessToken as claudeAccessToken } from '../src/subs/claude/auth.js';
+import { accessToken as claudeAccessToken, emailFingerprint } from '../src/subs/claude/auth.js';
 import { accessToken as agAccessToken, forgetAccess as forgetAgAccess } from '../src/subs/antigravity/auth.js';
 import { deleteSub } from '../src/subs/store.js';
 
@@ -1016,12 +1053,18 @@ test('all subs support multimodal vision image content (claude, codex, antigravi
       ];
 
       // 1. Claude
-      // An access token as well as a refresh one, or `accessToken()` spends the
-      // refresh grant on the real `platform.claude.com` and never reaches the
-      // stub. This passed before only on a machine where `readSub` could pull a
-      // live credential out of `~/.claude` — which is to say it tested the
-      // developer's laptop ([D160](../../SUMMARIZE.md#d160)), with a real token.
-      saveSub('claude', { refreshToken: 'r', accessToken: 'a', sessionKey: 'sk-ant-test' }, { home });
+      // An access token as well as a refresh one, and one that has not expired:
+      // otherwise `accessToken()` spends the refresh grant on the real
+      // `platform.claude.com` and never reaches the stub. This passed before
+      // only on a machine where `readSub` could pull a live credential out of
+      // `~/.claude` — which is to say it tested the developer's laptop
+      // ([D160](../../SUMMARIZE.md#d160)), with a real token.
+      saveSub('claude', {
+        refreshToken: 'r',
+        accessToken: 'a-fixture',
+        expiresAt: Date.now() + 3_600_000,
+        sessionKey: 'sk-ant-test',
+      }, { home });
       const claude = createClaudeSubProvider({ config: { home } });
       for await (const _ of claude.stream({ messages: imageMessage })) {}
       const claudeContent = capturedRequests['claude']?.messages?.[0]?.content;
@@ -2326,18 +2369,9 @@ test('switching accounts re-reads the address instead of relabelling the new one
   const { tmpdir } = await import('node:os');
 
   const home = mkdtempSync(join(tmpdir(), 'aida-claude-email-'));
-
-  // A home directory of its own as well as an AIDA home. `readSub` syncs every
-  // claude record against `~/.claude/.credentials.json` on the *real* machine,
-  // so without this the developer's own token replaces the fixture's and the
-  // test measures their credentials instead of its own. `os.homedir()` reads
-  // these variables on each call, so pointing them at an empty directory makes
-  // the sync a no-op.
-  const priorHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-  const fakeUserHome = mkdtempSync(join(tmpdir(), 'aida-claude-cli-'));
-  process.env.HOME = fakeUserHome;
-  process.env.USERPROFILE = fakeUserHome;
-
+  // The machine's home is already pointed at an empty directory for the whole
+  // file — see `machineHome` above. This test is what found that hazard; every
+  // fixture here needed it.
   try {
     // Signed in as the first account, address resolved from its credential.
     saveSub('claude', {
@@ -2382,11 +2416,6 @@ test('switching accounts re-reads the address instead of relabelling the new one
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(profileCalls, 1, 'no re-read once the address matches the credential');
   } finally {
-    for (const [k, v] of Object.entries(priorHome)) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
-    rmSync(fakeUserHome, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   }
 });

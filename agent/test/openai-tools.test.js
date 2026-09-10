@@ -964,3 +964,57 @@ test('a server that reports no usage leaves the count absent, not zero', async (
     assert.equal(done.usage, null);
   });
 });
+
+test("a turn's own model is the one on the wire, not the provider's selection", async () => {
+  // Every other adapter resolved `reqModel || currentModel()`; this one
+  // destructured no `model` at all, so a conversation bound to a second model
+  // was answered by the first and nothing said so. Measured against a stub
+  // before it was fixed: asked for `b`, sent `a`
+  // ([D189](../../SUMMARIZE.md#d189)).
+  const p = provider([{ id: 'a' }, { id: 'b' }]);
+  p.setModel('a');
+  await withFetch([() => sse([delta({ content: 'hi' }), delta({}, 'stop')])], async (sent) => {
+    await drain(p.stream({ messages: [{ role: 'user', content: 'x' }], model: 'b' }));
+    assert.equal(sent[0].model, 'b', 'the turn named b, so b answers');
+  });
+  // And naming it is not a switch: the provider is shared, and a turn that
+  // repointed it would move every other conversation on it.
+  assert.equal(p.model, 'a');
+
+  // A caller that names nothing still gets the provider's own choice.
+  await withFetch([() => sse([delta({ content: 'hi' }), delta({}, 'stop')])], async (sent) => {
+    await drain(p.stream({ messages: [{ role: 'user', content: 'x' }] }));
+    assert.equal(sent[0].model, 'a');
+  });
+});
+
+test('the rungs and the caps belong to the model the turn named', async () => {
+  // The knobs are per model — six rungs on one, three on another, none on a
+  // third — so resolving them against the *selected* model while sending a
+  // *named* one described a request that was not being made. Two ways for that
+  // to go wrong, and this pins both: a rung the named model does not offer
+  // must be dropped, and one it does offer must survive.
+  const p = provider([
+    { id: 'thinker', efforts: ['low', 'high'], maxOutputTokens: 64_000 },
+    { id: 'plain', maxOutputTokens: 8_000 },
+  ]);
+  p.setModel('plain');
+
+  await withFetch([() => sse([delta({ content: 'hi' }), delta({}, 'stop')])], async (sent) => {
+    await drain(p.stream({ messages: [{ role: 'user', content: 'x' }], model: 'thinker', effort: 'high' }));
+    assert.deepEqual(sent[0].reasoning, { effort: 'high' }, "the named model's own rung goes out");
+    assert.equal(sent[0].max_tokens, 64_000, "and the named model's own output cap");
+  });
+
+  await withFetch([() => sse([delta({ content: 'hi' }), delta({}, 'stop')])], async (sent) => {
+    await drain(p.stream({ messages: [{ role: 'user', content: 'x' }], model: 'plain', effort: 'high' }));
+    assert.equal(sent[0].reasoning, undefined, 'a model with no rungs is sent no rung');
+    assert.equal(sent[0].max_tokens, 8_000);
+  });
+
+  // The preview says the same thing, because it is the same resolution — a
+  // pane that computed its own would drift from the request it describes.
+  assert.equal(p.describe({ model: 'thinker' }).model, 'thinker');
+  assert.equal(p.describe({ model: 'thinker' }).maxOutputTokens, 64_000);
+  assert.equal(p.describe().model, 'plain', 'and with nothing named it still answers for the selection');
+});

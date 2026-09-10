@@ -244,3 +244,87 @@ test('autofocus goes to the picker while the picker is what is in the way', () =
   // that will not go.
   assert.deepEqual(focused, ['input'], 'a bound conversation puts you in the composer');
 });
+
+/** `stampWho`, over plain objects — it only ever sets `textContent`/`title`. */
+function liftStamp() {
+  return new Function(`${slice('stampWho')}
+return stampWho;`)();
+}
+const cell = () => ({ textContent: 'stale' });
+const row = () => ({ who: cell(), provider: cell(), model: cell(), effort: cell() });
+
+test('a line says who answered it, not only what model', () => {
+  const stampWho = liftStamp();
+
+  const t = row();
+  stampWho(t, { provider: 'codex', model: 'gpt-6-astra', effort: 'high' });
+  assert.equal(t.provider.textContent, 'codex');
+  assert.equal(t.model.textContent, 'gpt-6-astra');
+  assert.equal(t.effort.textContent, 'high');
+  // The row is 345px and the model id is the long part, so the visible line
+  // ellipsises. The unabbreviated reading is on hover.
+  assert.equal(t.who.title, 'codex · gpt-6-astra · high effort');
+
+  // `none` is what the effort control reports for a model with nothing to set.
+  // Shown, it would put a reasoning budget against a model that has none.
+  const plain = row();
+  stampWho(plain, { provider: 'antigravity', model: 'gemini-3.8-flash-high', effort: 'none' });
+  assert.equal(plain.effort.textContent, '');
+  assert.equal(plain.who.title, 'antigravity · gemini-3.8-flash-high');
+
+  // A line written before any of this was recorded still reads as itself.
+  const old = row();
+  stampWho(old, { model: 'claude-opus-5' });
+  assert.equal(old.provider.textContent, '');
+  assert.equal(old.effort.textContent, '');
+  assert.equal(old.who.title, 'claude-opus-5');
+
+  // Every field is set on every stamp, never only the ones that arrived: a
+  // turn is stamped again at each round boundary, and leaving a rung behind
+  // would caption a later round with an earlier round's setting.
+  const reused = row();
+  stampWho(reused, { provider: 'codex', model: 'gpt-6-astra', effort: 'high' });
+  stampWho(reused, { provider: 'claude', model: 'claude-opus-5' });
+  assert.equal(reused.effort.textContent, '');
+  assert.equal(reused.provider.textContent, 'claude');
+
+  // A note is a line where a turn is a row, and has none of these to set.
+  assert.doesNotThrow(() => stampWho({ model: cell() }, { provider: 'codex', model: 'x' }));
+  assert.doesNotThrow(() => stampWho(null, { model: 'x' }));
+});
+
+test('who answered survives the trip to disk and back', () => {
+  // Rebuilding each message field by field on the way in is what dropped
+  // `rounds`: written to disk, returned by the route, and lost between the two
+  // — every step correct on its own. Named here so the same hole is not dug
+  // twice.
+  const home = mkdtempSync(join(tmpdir(), 'aida-who-'));
+  try {
+    const store = createSessionStore({ home });
+    const s = store.create();
+    store.update(s.id, {
+      messages: [
+        { id: 'm-1', role: 'user', content: 'go' },
+        { id: 'm-2', role: 'assistant', content: 'done', model: 'gpt-6-astra', provider: 'codex', effort: 'high' },
+      ],
+    });
+
+    const reopened = createSessionStore({ home }).get(s.id);
+    const reply = reopened.messages.at(-1);
+    assert.equal(reply.model, 'gpt-6-astra');
+    assert.equal(reply.provider, 'codex');
+    assert.equal(reply.effort, 'high');
+
+    // And the panel names all three when it reads a session back in. A field
+    // the store keeps and this list forgets is gone by the time anyone looks.
+    const load = panelJs.slice(panelJs.indexOf('  for (const m of session.messages ?? []) {'));
+    for (const field of ['model', 'provider', 'effort']) {
+      assert.ok(
+        load.includes(`...(m.${field} ? { ${field}: m.${field} } : {})`),
+        `${field} must be carried over when a conversation is reopened`,
+      );
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

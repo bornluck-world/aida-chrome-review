@@ -897,6 +897,37 @@ body.panel {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/** Who answered — the provider, in front of the model and joined to it by a
+    slash, because `codex/gpt-6-astra` reads as one fact and two spans with a
+    gap between them read as two. Never shrinks: provider names are a word and
+    the model id is the variable-width part, so the ellipsis belongs there. */
+.who .who-provider {
+  font-family: var(--mono);
+  font-weight: 400;
+  letter-spacing: 0;
+  opacity: 0.55;
+  white-space: nowrap;
+  flex: none;
+}
+.who .who-provider:not(:empty) + .who-model { margin-left: -6px; }
+.who .who-provider:not(:empty)::after {
+  content: '/';
+  padding-left: 1px;
+}
+/** The rung it reasoned at, when the model has rungs. Set apart from the model
+    id rather than run on: it is a setting, not part of the name, and at 10px a
+    trailing word would read as a suffix of the model. */
+.who .who-effort {
+  font-weight: 400;
+  letter-spacing: 0;
+  opacity: 0.7;
+  white-space: nowrap;
+  flex: none;
+}
+.who .who-effort:not(:empty)::before {
+  content: '· ';
+  opacity: 0.6;
+}
 /** How many tool rounds the reply took. Beside the model rather than out at the
     edge with the clock: both answer "what produced this", and the count is only
     there on the turns that had one, so a row that ends up crowded is a row

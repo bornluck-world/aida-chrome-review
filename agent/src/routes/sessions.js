@@ -117,6 +117,18 @@ function invalidPatch(body) {
       // stored, so it is checked like anything else that gets written to disk.
       if (m.model !== undefined && typeof m.model !== 'string') return 'message model must be a string';
       if (typeof m.model === 'string' && m.model.length > 120) return 'message model is too long';
+      // Which provider it answered through, and at what reasoning rung. Stored
+      // for the same reason `model` is and checked here for the same reason:
+      // the model id alone does not say who answered. `claude-opus-5` reaches
+      // the panel through the Claude subscription and through an API key, and
+      // those differ in quota, in cost and in which credential was used — the
+      // first questions asked of a reply nobody expected
+      // ([D189](../../../SUMMARIZE.md#d189)).
+      for (const field of ['provider', 'effort']) {
+        if (m[field] === undefined) continue;
+        if (typeof m[field] !== 'string') return `message ${field} must be a string`;
+        if (m[field].length > 120) return `message ${field} is too long`;
+      }
       // When it was said. The panel's bookkeeping like `model` is — stripped
       // before the wire, kept on disk — so a reopened transcript can still put
       // a time against each turn instead of only against the session.

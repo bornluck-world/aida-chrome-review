@@ -87,8 +87,16 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
   let model = config.model ?? 'gpt-4o-mini';
   const offered = (config.models ?? []).map((m) => m.id ?? m);
 
-  /** The catalogue entry for whichever model is selected right now. */
-  const entry = () => (config.models ?? []).find((m) => (m.id ?? m) === model);
+  /**
+   * The catalogue entry for a model — the one named, or the one selected.
+   *
+   * Takes an id because a turn names its own model and the provider-wide
+   * selection is only the default. Everything read out of here is per model —
+   * the output cap, whether it can see, which rungs it offers — so resolving
+   * them against the *selected* model while sending a *named* one described a
+   * request that was not being made.
+   */
+  const entry = (id = model) => (config.models ?? []).find((m) => (m.id ?? m) === id);
 
   /**
    * Point this provider at another model, now.
@@ -460,14 +468,14 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
    * `chat_template_kwargs.enable_thinking` is Agnes's template argument. A
    * model that declares neither gets neither field on the wire.
    */
-  function knobs(effortOverride = null) {
-    const current = entry();
+  function knobs(effortOverride = null, id = model) {
+    const current = entry(id);
     const body = {};
 
     // An override is for one request — a summarisation turn asking for less
     // reasoning than the model's standing setting, say. It never touches the
     // stored value, so the next ordinary turn is unaffected.
-    const chosen = effortOverride ?? effortFor(model);
+    const chosen = effortOverride ?? effortFor(id);
     // Only an effort the model actually offers. A stale setting left over from
     // another model — six rungs on Luna, three on Gemini — would otherwise be
     // sent to a vendor that rejects it.
@@ -497,13 +505,18 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
    * Pure: no fetch, no model load, nothing mutated. Preview calls it on every
    * keystroke-debounced refresh.
    */
-  function describe({ maxTokens = null, effort = null } = {}) {
-    const body = knobs(effort);
+  function describe({ maxTokens = null, effort = null, model: reqModel = null } = {}) {
+    // The turn's model when it named one, the provider's otherwise. A turn is
+    // bound to a model ([D188](../../../SUMMARIZE.md#d188)) and this adapter
+    // was the one that never read the binding, so `stream` sent whatever the
+    // provider was last pointed at — see the note on its signature.
+    const id = reqModel || model;
+    const body = knobs(effort, id);
     return {
-      model,
+      model: id,
       // A model's own cap when it publishes one, rather than a flat 4,096 that
       // silently truncates a vendor offering sixteen times that.
-      maxOutputTokens: maxTokens ?? config.maxTokens ?? entry()?.maxOutputTokens ?? 4096,
+      maxOutputTokens: maxTokens ?? config.maxTokens ?? entry(id)?.maxOutputTokens ?? 4096,
       stream: true,
       // What is *actually* going on the wire: an effort the model does not
       // offer is dropped by `knobs`, and reporting the stored one would say a
@@ -545,7 +558,24 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       : { type: 'text', text: part.text }));
   }
 
-  async function* stream({ messages, system, maxTokens, signal, tools, toolChoice, executeTool, effort = null }) {
+  /**
+   * `model` is the turn's own, and until 2026-09-10 this adapter ignored it.
+   *
+   * Every other adapter resolves `reqModel || currentModel()`; this one
+   * destructured no `model` at all, so the id on the wire was always the
+   * provider-wide selection. Measured against a stub endpoint: a turn asking
+   * for `google/gemini-3.7-flash` on a provider pointed at
+   * `openai/gpt-5.6-luna` sent `openai/gpt-5.6-luna` — so choosing a model in
+   * Chat did nothing here, and two conversations on one provider could not
+   * hold different ones ([D189](../../../SUMMARIZE.md#d189)).
+   *
+   * It failed silently in the direction that hides it: a plausible answer
+   * arrives from a real model, just not the one asked for, and the panel
+   * labelled the reply with the provider's default — which is what the request
+   * used — so the label and the wire agreed with each other and neither
+   * agreed with the picker.
+   */
+  async function* stream({ messages, system, maxTokens, signal, tools, toolChoice, executeTool, effort = null, model: reqModel = null }) {
     // Sending the tools and running them are separate decisions — the same
     // split as codex.js. A caller with no executor owns its tools itself.
     const sendTools = Boolean(tools?.length);
@@ -554,12 +584,14 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     // rather than a request the vendor rejects wholesale. The panel does not
     // let you attach one to such a model, but a model can be *switched* after
     // the image is already in the transcript.
-    const takesImages = entry()?.images === true;
+    // The same resolution the body below uses, so a model that cannot see is
+    // the model actually being sent to.
+    const takesImages = entry(reqModel || model)?.images === true;
     const shaped = messages.map((m) => ({ ...m, content: asContent(m.content, takesImages) }));
     const conversation = system ? [{ role: 'system', content: system }, ...shaped] : [...shaped];
 
     // The same resolution the preview shows. One place decides `max_tokens`.
-    const params = describe({ maxTokens, effort });
+    const params = describe({ maxTokens, effort, model: reqModel });
 
     const guard = createLoopGuard();
     let contentLength = 0;
@@ -608,7 +640,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
           ...(params.stream ? { stream_options: { include_usage: true } } : {}),
           max_tokens: params.maxOutputTokens,
           messages: conversation,
-          ...knobs(effort),
+          ...knobs(effort, params.model),
           ...(sendTools ? { tools: asFunctions(tools) } : {}),
           ...(sendTools && toolChoice ? { tool_choice: toolChoiceFor(toolChoice) } : {}),
         },

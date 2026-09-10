@@ -160,6 +160,10 @@ export function createTurns({ jobs = null, awake = null } = {}) {
       messageId: turn.messageId,
       provider: turn.provider,
       model: turn.model,
+      // The rung this turn runs at, beside the model it runs on. A panel that
+      // reattaches labels the reply from this, and "which model" without "at
+      // what effort" is half of what produced the answer.
+      effort: turn.effort,
       startedAt: turn.startedAt,
       finishedAt: turn.finishedAt,
       rounds: turn.rounds,
@@ -265,7 +269,7 @@ export function createTurns({ jobs = null, awake = null } = {}) {
     turn.events.emit('end', snapshot(turn));
   }
 
-  function create({ sessionId = null, messageId = null, provider, model }) {
+  function create({ sessionId = null, messageId = null, provider, model, effort = null }) {
     const turn = {
       id: newTurnId(),
       state: TURN_STATE.RUNNING,
@@ -277,6 +281,13 @@ export function createTurns({ jobs = null, awake = null } = {}) {
       messageId,
       provider,
       model,
+      // Decided with the model and for the same reason: a conversation is
+      // bound to both ([D188](../../../SUMMARIZE.md#d188)), and a turn that
+      // recorded one without the other could not say what produced its reply.
+      // Null when the model offers no rungs, which is most of them — an
+      // absent rung and `none` are the same fact and only one of them is
+      // worth putting in a transcript.
+      effort,
       startedAt: Date.now(),
       finishedAt: null,
       rounds: 0,

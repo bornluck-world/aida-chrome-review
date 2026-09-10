@@ -912,12 +912,24 @@ export function chatRoutes(ctx) {
      * it did.
      */
     const model = namedModel(req.body, provider);
+    /**
+     * The rung this turn runs at, recorded beside the model it runs on.
+     *
+     * `none` is normalised away rather than stored. It is what the panel's
+     * effort control reports for a model with no rungs to offer — an absent
+     * setting, not a level — and writing it into a transcript would put a
+     * reasoning budget against a model that has none.
+     */
+    const effort = typeof req.body.effort === 'string' && req.body.effort && req.body.effort !== 'none'
+      ? req.body.effort
+      : null;
 
     const turn = ctx.turns.create({
       sessionId: req.body.sessionId ?? null,
       messageId: req.body.messageId ?? null,
       provider: provider.name,
       model,
+      effort,
     });
 
     // Every event the loop produces goes to the turn, which records it and
@@ -967,7 +979,24 @@ export function chatRoutes(ctx) {
       // the turn by route, and later to find it again after going away.
       turnId: turn.id,
       provider: provider.name,
-      model: provider.model,
+      /**
+       * The turn's model, not the provider's.
+       *
+       * This said `provider.model` until 2026-09-10, which is the shared,
+       * mutable selection — so the label named whatever the picker was last
+       * pointed at, and the panel wrote that name into the transcript. A
+       * conversation bound to a second model was captioned with the first;
+       * switching the picker in *another* conversation renamed this one's
+       * reply. The turn already pins its model two lines up, and this is the
+       * same value the loop and `chat_finished` use
+       * ([D189](../../../SUMMARIZE.md#d189)).
+       */
+      model,
+      // What it reasons at, when the model has rungs at all. The panel shows
+      // it beside the model: `max` and `low` on one model are two different
+      // answers to the same question, and a transcript that records only the
+      // name cannot tell them apart.
+      effort,
       skills: skillsUsed,
       tools: tools.map((t) => t.name),
     });
@@ -1146,7 +1175,9 @@ export function chatRoutes(ctx) {
         // help because it fires on `done` — which is withheld above on exactly
         // the rounds that need it. Assistant turns are never touched: their
         // signatures are what the next request is refused for losing.
-        const pDesc = typeof provider.describe === 'function' ? provider.describe() : {};
+        // For this turn's model. An adapter that takes no `model` here ignores
+        // it and answers for its own, exactly as before.
+        const pDesc = typeof provider.describe === 'function' ? provider.describe({ model }) : {};
         const contextLimit = pDesc.contextSize || pDesc.maxTokens || 128000;
         const shrunk = compactHouseTools(conversation, { contextLimit });
         if (shrunk.compacted) log.info('tool_history_compacted', { round: seen.round, ...shrunk });

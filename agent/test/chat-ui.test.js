@@ -782,7 +782,7 @@ test('the live turn and the first turn are the same shape, so stamping cannot th
   // Open at the end: a turn that grows a field is a turn `target()` grows it
   // too, which is the guarantee. Pinning the exact list would make adding one
   // a test failure, which is the mistake this file has already made twice.
-  assert.match(panelJs, /return \{ wrap, bubble, model, when[^}]*\};/);
+  assert.match(panelJs, /return \{ wrap, bubble, who, provider, model, effort, when[^}]*\};/);
 });
 
 test('a browser read goes to this browser, not to whichever the agent defaults to', () => {
@@ -998,7 +998,13 @@ test('a reply says how many rounds it took, beside who wrote it', () => {
   const ask = panelJs.slice(panelJs.indexOf('function runTurn('));
   const cont = ask.slice(ask.indexOf('const continueTurn'));
   assert.match(cont.slice(0, cont.indexOf('\n  };')), /live\.rounds\.textContent = roundsLabel\(rounds\)/);
-  assert.match(cont.slice(0, cont.indexOf('\n  };')), /live\.model\.textContent = turnModel/);
+  // Through `stampWho`, which is the one place all three of provider, model
+  // and rung are set — a later bubble that named only the model would be the
+  // fourth site to say this and the third spelling of it.
+  assert.match(
+    cont.slice(0, cont.indexOf('\n  };')),
+    /stampWho\(live, \{ provider: turnProvider, model: turnModel, effort: turnEffort \}\)/,
+  );
 });
 
 test('every turn says its date, not only its time', () => {
@@ -1836,4 +1842,59 @@ test('the balloon is on the row because the group it points at clips', () => {
   );
   // balloon.css makes every host `cursor: pointer`; this row is not clickable.
   assert.match(panelCss, /\.chat-model\[data-balloon-pos\] \{ cursor: default; \}/);
+});
+
+test('a reply is captioned with the provider and the rung, not the model alone', () => {
+  // The model id does not say who answered: `claude-opus-5` arrives through
+  // the Claude subscription and through an API key, a Luna through Codex and
+  // through OpenRouter, and those differ in quota, cost and credential
+  // ([D189](../../SUMMARIZE.md#d189)).
+  assert.match(panelJs, /provider\.className = 'who-provider';/);
+  assert.match(panelJs, /effort\.className = 'who-effort';/);
+  // Read left to right: who, through what, on what, at what rung, how much
+  // work, when. The clock keeps the far edge.
+  assert.match(panelJs, /who\.append\(label, provider, model, effort, rounds, when\);/);
+
+  // One function sets all three, at every moment a turn learns them — the
+  // start event, a snapshot after reattaching, a new bubble at a round
+  // boundary, and a conversation reopened from disk. They were separate lines
+  // setting one element, and the fourth was added by forgetting to.
+  for (const site of [
+    /stampWho\(first, \{ provider: turnProvider, model: turnModel, effort: turnEffort \}\)/,
+    /stampWho\(target\(\), \{ provider: turnProvider, model: turnModel, effort: turnEffort \}\)/,
+    /stampWho\(live, \{ provider: turnProvider, model: turnModel, effort: turnEffort \}\)/,
+    /stampWho\(t, m\);/,
+  ]) assert.match(panelJs, site);
+
+  // And it is written down, or a reopened conversation knows less than the one
+  // that was on screen a moment ago.
+  const push = assistantPush(panelJs);
+  assert.match(push, /provider: turnProvider/);
+  assert.match(push, /effort: turnEffort/);
+
+  // Never onto the wire, for the reason every other panel field stays off it:
+  // an adapter has no use for it, and a strict vendor rejects what it does not
+  // expect.
+  assert.match(panelJs, /messages: forWire\(liveView\(\)\.tail\)/);
+  const sessions = readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
+  assert.match(sessions, /message \$\{field\} must be a string/);
+
+  // The provider joins the model with a slash rather than sitting a gap away:
+  // `codex/gpt-6-astra` reads as one fact, two spans with 6px between them
+  // read as two. The rung is set apart, because it is a setting and not part
+  // of the name.
+  const prov = panelCss.match(/\.who \.who-provider \{[^}]*\}/s)?.[0] ?? '';
+  assert.match(prov, /flex: none/, 'the provider is a word; the model id is what ellipsises');
+  assert.match(panelCss, /\.who \.who-provider:not\(:empty\)::after \{\s*content: '\/';/);
+  assert.match(panelCss, /\.who \.who-effort:not\(:empty\)::before \{\s*content: '· ';/);
+  // Both hidden when there is nothing to say, so a line from before any of
+  // this was recorded reads exactly as it did.
+  assert.match(panelCss, /\.who \.who-provider:not\(:empty\)/);
+});
+
+test('a summary says what wrote it as fully as a reply does', () => {
+  // The compaction record has carried both since it was first written, and the
+  // caption showed `model || provider` — which made a summary the one thing in
+  // the transcript that said less than it knew.
+  assert.match(panelJs, /\[group\.provider, group\.model\]\.filter\(Boolean\)\.join\('\/'\)/);
 });
