@@ -4108,7 +4108,7 @@ function pinModelPrompt(host, refusal) {
   if (!host) return;
   if (refusal) {
     host.setAttribute('aria-label', refusal.prompt);
-    host.setAttribute('data-balloon-pos', 'down-right');
+    host.setAttribute('data-balloon-pos', 'down');
     host.setAttribute('data-balloon-visible', '');
   } else {
     host.removeAttribute('aria-label');
