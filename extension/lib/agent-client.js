@@ -160,6 +160,17 @@ export async function subSetEffort(id, effort) {
 }
 
 /**
+ * Remember whether a subscription's card is folded open.
+ *
+ * In the agent rather than `chrome.storage` because it is state about this
+ * agent's subscriptions, and the panel is opened against it from more than one
+ * window.
+ */
+export async function subSetExpanded(id, expanded) {
+  return request(`/subs/${encodeURIComponent(id)}/expanded`, { method: 'PUT', body: { expanded } });
+}
+
+/**
  * Start fetching a local provider's weights.
  *
  * Returns as soon as the transfer starts. Progress is read by polling

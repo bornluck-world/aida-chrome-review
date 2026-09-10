@@ -1,4 +1,5 @@
 import { subStatus, subEffort } from './store.js';
+import { subsExpanded } from '../panel-state.js';
 import * as antigravityAuth from './antigravity/auth.js';
 import * as antigravityApi from './antigravity/api.js';
 import * as codexAuth from './codex/auth.js';
@@ -13,13 +14,19 @@ import { DEFAULT_EFFORT as CLAUDE_EFFORT, EFFORTS as CLAUDE_EFFORTS } from './cl
  * The subscription registry.
  *
  * A subscription is a model source you sign into rather than configure.
- * Antigravity, OpenAI Codex, and Anthropic Claude are first-class built subscriptions.
+ * Google Antigravity, OpenAI Codex, and Anthropic Claude are first-class built
+ * subscriptions.
  */
 
 const DESCRIPTORS = [
   {
     id: 'antigravity',
-    label: 'Antigravity',
+    // The maker, like the two below it. On its own "Antigravity" names a
+    // product a lot of people have not heard of; beside "OpenAI Codex" and
+    // "Anthropic Claude" it also read as the odd one out, as though it were a
+    // different kind of thing. The id stays `antigravity` — it is a path
+    // segment, a filename in `.aida/subs/`, and a provider key.
+    label: 'Google Antigravity',
     built: true,
     auth: antigravityAuth,
     api: antigravityApi,
@@ -65,13 +72,19 @@ export function createSubs(config = {}) {
      * the ones that are — whether it is connected and as whom. Never a token.
      */
     list() {
+      const opts = config.home ? { home: config.home } : {};
+      // Read once for the whole list rather than per card: it is one file, and
+      // the answer has to be the same for every row drawn from this paint.
+      const folded = subsExpanded(opts);
       return DESCRIPTORS.map((d) => {
-        if (!d.built) return { id: d.id, label: d.label, built: false, connected: false };
-        const status = subStatus(d.id, config.home ? { home: config.home } : {});
-        const effort = subEffort(d.id, {
-          ...(config.home ? { home: config.home } : {}),
-          fallback: d.defaultEffort,
-        });
+        // `null`, not `false`. Absent means nobody has folded this card either
+        // way, and the panel's own rule — a connected card opens — is what
+        // should apply then. `false` would say "left shut", which is a
+        // different thing and would fold every connected card on first sight.
+        const expanded = typeof folded[d.id] === 'boolean' ? folded[d.id] : null;
+        if (!d.built) return { id: d.id, label: d.label, built: false, connected: false, expanded };
+        const status = subStatus(d.id, opts);
+        const effort = subEffort(d.id, { ...opts, fallback: d.defaultEffort });
         return {
           id: d.id,
           label: d.label,
@@ -79,6 +92,7 @@ export function createSubs(config = {}) {
           connected: status.connected,
           email: status.email,
           effort,
+          expanded,
           // The rungs this subscription actually has, so a surface draws the
           // choice rather than assuming every sub offers the same six.
           efforts: d.efforts ?? null,

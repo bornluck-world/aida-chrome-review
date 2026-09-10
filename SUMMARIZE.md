@@ -191,6 +191,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D182](#d182) | A tool loop condenses its own history while it is still running | 2026-09-03 |
 | [D183](#d183) | The Antigravity header names Go’s platform, not Node’s | 2026-09-05 |
 | [D184](#d184) | An address nobody signed in with, and the guard it satisfied | 2026-09-10 |
+| [D185](#d185) | A card that stays where you left it, and a wait you can stop | 2026-09-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -8721,3 +8722,77 @@ credential was replaced by a live one and the test measured the machine it ran
 on. It now points `HOME`/`USERPROFILE` at an empty directory, which `os.homedir()`
 re-reads per call. The same shape as the codex fixture leak recorded just above: a temp
 `home` isolates the AIDA store and nothing else.
+
+## D185
+### A card that stays where you left it, and a wait you can stop
+
+Three things about the Subs tab, all of them about a card being where you put
+it.
+
+**The subscription is named by its maker.** `Antigravity` became **Google
+Antigravity**, beside `OpenAI Codex` and `Anthropic Claude`. On its own it named
+a product a lot of people have not heard of, and next to two labels that both
+lead with a company it read as a different *kind* of thing rather than the third
+of three. The id stays `antigravity` — it is a path segment, a filename in
+`.aida/subs/`, and a provider key, and none of those are a label.
+
+**A sign-in you can stop.** Pressing Connect opened the consent page and put the
+card into `Waiting for sign-in…` for up to three minutes, with nothing to press.
+The thing being waited on happens in another tab and may never happen at all —
+a consent screen closed, an account picker walked away from — and until the
+deadline ran out the card sat there claiming to be busy.
+
+Cancel is **panel-side only, and deliberately**. The agent holds no pending
+state for a sign-in: the callback route takes a code whenever one arrives. So
+Cancel drops the *watch*, not the sign-in. The consent tab is left open rather
+than closed out from under a half-typed password, and finishing it there still
+connects the subscription — the panel finds out on its next refresh instead of
+the moment it lands.
+
+What made this more than a flag is the race. The poll ticks every two seconds
+and each tick `await`s `/subs`, so Cancel can be pressed while a request is in
+the air; a boolean cannot see that, and the reply would land afterwards and
+redraw the card back into the state the person just left. The poll is held as an
+**object**, and both the scheduled tick and the resumed one check they still
+belong to the current poll. Cancel also clears the pending timer, because
+`pollSubs` refuses to start a second poll while one is running — a Cancel that
+left the old one standing would make Connect do nothing, for ever.
+
+**The fold is stored in `.aida`.** Which cards are open survived a redraw and
+nothing else: it was scraped off the DOM about to be replaced, as a set of ids
+that were open. Reopen the panel and every connected card was open again,
+including the one you had just folded shut. Worse, a set of *open* ids cannot
+represent shut — a card collapsed a moment before a redraw sprang back.
+
+It goes in `.aida/panel.json`, not `chrome.storage` and not the credential
+record.
+
+- **Not `chrome.storage`**, because a fold is a fact about *this agent's*
+  subscriptions and one agent is looked at through several windows and more than
+  one browser profile.
+- **Not the credential record**, because a subscription that is signed *out* has
+  no record at all and a placeholder never had one — and both are cards that
+  open and shut. Nothing here is a secret either, so it has no business in the
+  0600 file whose every write is a rewrite of a refresh token. (It is written
+  0600 anyway: it shares a directory with one.)
+
+**Absent is not `false`.** `/subs` reports `expanded: null` for a card nobody has
+ever folded either way, and the panel's own rule then applies — a connected
+subscription opens, so its checkboxes are visible without a click ([D179](#d179)).
+Defaulting the field to `false` would have folded every connected card on first
+sight, which is the same "where is the checkbox?" this rule exists to answer.
+
+Two more things the shape forced. `<details>` **queues** its `toggle` event
+rather than dispatching it, so the `setAttribute('open')` that paints a card
+arrives at the same listener a click does; without a guard, every paint of every
+card would write back the value it had just been painted from. And the panel
+keeps what it last *watched happen* in a `Map` that outranks the stored value,
+because a redraw can land in the gap between the click and the save — `loadSubs`
+is called from a poll tick, from Sign out, from Refresh. Once the save lands the
+two agree.
+
+The route is the one thing here **not** gated on `connected`, unlike models and
+quota beside it. A signed-out card and a placeholder both fold, and refusing
+them would leave exactly those two springing open on every paint. The id is
+still checked against the registry, so the file cannot grow an entry for a
+subscription that does not exist.

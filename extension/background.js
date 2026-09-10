@@ -89,6 +89,7 @@ const handlers = {
   [MSG.SUB_QUOTA]: ({ id }) => agent.subQuota(id),
   [MSG.SUB_SET_MODELS]: ({ id, models }) => agent.subSetModels(id, models),
   [MSG.SUB_SET_EFFORT]: ({ id, effort }) => agent.subSetEffort(id, effort),
+  [MSG.SUB_SET_EXPANDED]: ({ id, expanded }) => agent.subSetExpanded(id, expanded),
   [MSG.TEST_PROVIDER]: ({ name }) => agent.testProvider(name),
   [MSG.DOWNLOAD_MODEL]: ({ name }) => agent.downloadProviderModel(name),
   [MSG.LOAD_MODEL]: ({ name }) => agent.loadProviderModel(name),

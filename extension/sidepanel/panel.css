@@ -2695,7 +2695,11 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 .sub-card.is-placeholder .sub-body { border-top: 0; padding-top: 0; }
 /* In the summary, pushed to the far edge: the one control a subscription has,
    reachable without opening the card. */
-.sub-actions { display: flex; gap: 6px; margin-left: auto; }
+/* One button, until a sign-in is out — then it is "Waiting for sign-in…" and
+   the Cancel that ends it, which is wider than this row was built for. Wrapping
+   lets the pair drop under the title instead of running off the card: `.sub-btn`
+   is `flex: none`, so nothing here shrinks to make room. */
+.sub-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
 /* Smaller than a body button, because it now sits on the title's line: a
    full-height control there sets the row's height and dwarfs the name beside
    it. `flex: none` so a long account name cannot squeeze the label to nothing. */

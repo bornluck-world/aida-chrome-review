@@ -165,3 +165,162 @@ test('renderSubQuota renders quota buckets table when buckets array is present',
   assert.equal(tableRows.length, 5, 'header row + 4 data rows');
 });
 
+
+/* ---------- the sign-in wait, and the way out of it ---------- */
+
+/**
+ * Fake timers, so a poll that ticks every two seconds is a test that takes
+ * none. The names are the `new Function` parameters below, which shadow the
+ * globals inside the lifted source.
+ */
+function fakeTimers() {
+  const pending = new Map();
+  let next = 1;
+  return {
+    setTimeout: (fn) => { pending.set(next, fn); return next++; },
+    clearTimeout: (id) => { pending.delete(id); },
+    /** Run every callback queued right now, and only those. */
+    async flush() {
+      const due = [...pending.entries()];
+      pending.clear();
+      for (const [, fn] of due) await fn();
+    },
+    get size() { return pending.size; },
+  };
+}
+
+function liftPoll({ reply }) {
+  const timers = fakeTimers();
+  const seen = [];
+  const send = async (type) => { seen.push(type); return reply(); };
+  const lifted = new Function(
+    'send', 'MSG', 'loadSubs', 'loadProviders', 'setTimeout', 'clearTimeout',
+    `let subsPoll = null;\n${slice('pollSubs')}\n${slice('cancelSubPoll')}\n`
+    + 'return { pollSubs, cancelSubPoll, polling: () => subsPoll !== null };',
+  )(
+    send,
+    { SUBS: 'aida/subs' },
+    () => seen.push('redraw'),
+    () => seen.push('providers'),
+    timers.setTimeout,
+    timers.clearTimeout,
+  );
+  return { ...lifted, timers, seen };
+}
+
+const CONNECTED = { ok: true, data: { subs: [{ id: 'antigravity', connected: true }] } };
+const NOT_YET = { ok: true, data: { subs: [{ id: 'antigravity', connected: false }] } };
+
+test('a sign-in that lands redraws the card and refreshes the picker', async () => {
+  let answer = NOT_YET;
+  const { pollSubs, timers, seen, polling } = liftPoll({ reply: () => answer });
+
+  pollSubs('antigravity');
+  await timers.flush();
+  assert.deepEqual(seen, ['aida/subs'], 'still waiting, and it has asked once');
+  assert.equal(polling(), true);
+
+  answer = CONNECTED;
+  await timers.flush();
+  assert.deepEqual(seen, ['aida/subs', 'aida/subs', 'redraw', 'providers']);
+  assert.equal(polling(), false, 'and it stops asking');
+  assert.equal(timers.size, 0, 'with nothing left scheduled');
+});
+
+test('cancelling a sign-in stops the poll, including the tick already awaiting a reply', async () => {
+  // The race Cancel actually has to survive: the button is pressed while a
+  // `/subs` request is in the air. A plain boolean flag could not see this —
+  // the reply lands after the cancel, and the redraw it triggers would put the
+  // card back into the state the person just left.
+  let land = null;
+  const inFlight = new Promise((resolve) => { land = resolve; });
+  const { pollSubs, cancelSubPoll, timers, seen, polling } = liftPoll({ reply: () => inFlight });
+
+  pollSubs('antigravity');
+  const tick = timers.flush();
+  cancelSubPoll();
+  assert.equal(polling(), false);
+
+  land(CONNECTED);
+  await tick;
+
+  assert.deepEqual(seen, ['aida/subs'], 'the reply is read and dropped — no redraw, no picker refresh');
+  assert.equal(timers.size, 0, 'and no further tick was scheduled');
+});
+
+test('a cancelled wait can be started again', async () => {
+  // `pollSubs` refuses to start a second poll while one is running, so a Cancel
+  // that left the old one standing would make Connect do nothing for ever.
+  const { pollSubs, cancelSubPoll, timers, seen, polling } = liftPoll({ reply: () => CONNECTED });
+
+  pollSubs('antigravity');
+  cancelSubPoll();
+  assert.equal(timers.size, 0, 'the scheduled tick is cleared, not left to fire');
+
+  pollSubs('antigravity');
+  assert.equal(polling(), true);
+  await timers.flush();
+  assert.ok(seen.includes('redraw'));
+});
+
+test('the Cancel button ends the wait without touching the sign-in itself', () => {
+  const connect = slice('connectSub');
+  const wait = connect.slice(connect.indexOf('authUrl'));
+
+  assert.match(wait, /Waiting for sign-in…/, 'it is the waiting state this appears in');
+  assert.match(wait, /cancelSubPoll\(\)/, 'and pressing it drops the watch');
+  assert.match(wait, /button\.disabled = false/, 'and puts Connect back');
+  // The consent page is the user's own tab, possibly with a password half
+  // typed in it. Cancel stops waiting; it does not reach into the browser.
+  assert.doesNotMatch(wait, /tabs\.remove|tabs\.update/);
+});
+
+/* ---------- which cards are folded open ---------- */
+
+function liftFold() {
+  const subFolds = new Map();
+  const subStartsOpen = new Function(
+    'subFolds', `${slice('subStartsOpen')}\nreturn subStartsOpen;`,
+  )(subFolds);
+  return { subStartsOpen, subFolds };
+}
+
+test('a card opens as it was left, and a card nobody has folded follows the old rule', () => {
+  const { subStartsOpen, subFolds } = liftFold();
+
+  // Never folded either way: `null` from the agent, and the rule that predates
+  // the store applies — connected opens, so the checkboxes are not hidden
+  // behind a click on a card that looks like a static line.
+  assert.equal(subStartsOpen({ id: 'antigravity', connected: true, expanded: null }), true);
+  assert.equal(subStartsOpen({ id: 'copilot', connected: false, expanded: null }), false);
+  // A subscription listed before the fold was stored carries no field at all.
+  assert.equal(subStartsOpen({ id: 'claude', connected: true }), true);
+
+  // Stored, and it wins over the connected default in both directions —
+  // including the one that matters, a connected card deliberately folded shut.
+  assert.equal(subStartsOpen({ id: 'antigravity', connected: true, expanded: false }), false);
+  assert.equal(subStartsOpen({ id: 'copilot', connected: false, expanded: true }), true);
+
+  // And what this panel just watched happen beats both, for the redraw that
+  // lands before the save does.
+  subFolds.set('antigravity', true);
+  assert.equal(subStartsOpen({ id: 'antigravity', connected: true, expanded: false }), true);
+});
+
+test('a card records only a fold somebody performed, not the one the paint queued', () => {
+  // `<details>` queues its `toggle` event rather than dispatching it, so the
+  // `setAttribute('open')` that paints a card arrives at the same listener a
+  // click does. Without the guard, every paint of every card would write back
+  // the value it was just painted from — on a list of five, on every redraw.
+  const card = slice('subCard');
+  const handler = card.slice(card.indexOf("card.addEventListener('toggle'"));
+  const body = handler.slice(0, handler.indexOf('\n  });'));
+
+  assert.match(body, /if \(card\.open === folded\) return;/, 'the paint\'s own toggle is not a change');
+  assert.match(body, /subFolds\.set\(sub\.id, card\.open\)/, 'what the panel saw, ahead of the save');
+  assert.match(body, /MSG\.SUB_SET_EXPANDED/, 'and the save itself');
+
+  // The old in-memory scrape is gone: it only survived a redraw, and it could
+  // only remember *open*, so a card just folded shut sprang back.
+  assert.doesNotMatch(slice('loadSubs'), /details\[open\]/);
+});

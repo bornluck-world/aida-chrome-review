@@ -8321,8 +8321,42 @@ async function setView(view) {
  * selectable, which is a later adapter.
  */
 
-/** True while a sign-in is mid-flight, so its poll is not started twice. */
-let subsPolling = false;
+/**
+ * What the panel last saw a card do, ahead of the save that records it.
+ *
+ * The fold is stored in `.aida` and comes back on `/subs`, but a redraw can
+ * land in the gap between the click and the write — `loadSubs()` is called from
+ * a poll tick, from Sign out, from the Refresh button — and the card would then
+ * snap back to the value the agent had a moment ago. This is what the panel
+ * knows and the agent is catching up to; once the save lands the two agree.
+ */
+const subFolds = new Map();
+
+/**
+ * Whether a subscription's card is painted open.
+ *
+ * Three answers in order of how recent they are: what this panel just watched
+ * happen, then what the agent has stored, then — for a card nobody has ever
+ * folded either way — the rule that predates the store, which is that a
+ * connected subscription opens so its checkboxes are visible without a click.
+ * `null` from the agent is that never-folded case, and is deliberately not
+ * `false`: shut-because-unset would fold every connected card on first sight.
+ */
+function subStartsOpen(sub) {
+  if (subFolds.has(sub.id)) return subFolds.get(sub.id);
+  return typeof sub.expanded === 'boolean' ? sub.expanded : Boolean(sub.connected);
+}
+
+/**
+ * The sign-in poll in flight, or `null`.
+ *
+ * An object rather than a boolean because Cancel needs something to *mark*: a
+ * tick is scheduled on a `setTimeout` whose handle only this holds, and the
+ * tick that is already awaiting `/subs` cannot be un-scheduled at all. Both
+ * check that the poll they belong to is still the current one, so a cancelled
+ * wait cannot come back to life on a reply that was already in the air.
+ */
+let subsPoll = null;
 
 /** A remaining-fraction bar, green→amber→red, the same reading as the quota script. */
 function quotaBar(fraction, label) {
@@ -8562,6 +8596,23 @@ function subCard(sub) {
   card.className = 'sub-card';
   card.dataset.sub = sub.id;
 
+  // Open or shut as it was left. `setAttribute` rather than a `.open =` write,
+  // which the Flow policy-card test counts across the whole file.
+  const startOpen = subStartsOpen(sub);
+  if (startOpen) card.setAttribute('open', '');
+
+  // Every card, including a placeholder and a signed-out one — those are the
+  // two that return early below, and they fold like any other.
+  let folded = startOpen;
+  card.addEventListener('toggle', () => {
+    // `toggle` is queued rather than dispatched, so the attribute set above
+    // arrives here as an event too. Only a real change is worth a write.
+    if (card.open === folded) return;
+    folded = card.open;
+    subFolds.set(sub.id, card.open);
+    send(MSG.SUB_SET_EXPANDED, { id: sub.id, expanded: card.open });
+  });
+
   const summary = document.createElement('summary');
   // Signed in or not, at a glance and without reading. Green only for a live
   // connection; a subscription that is merely *built* is grey like one that is
@@ -8751,15 +8802,11 @@ function subCard(sub) {
     renderSubDetail(detail, quota, sub.id).catch((err) => showError(detail, String(err?.message ?? err)));
   };
 
-  if (sub.connected) {
-    // Open by default: a connected subscription should show its checkboxes
-    // without a click, because a collapsed card with the disclosure marker
-    // hidden looks like a static "connected" line with nothing to press — which
-    // is exactly "where is the checkbox?". `setAttribute` rather than a `.open =`
-    // write, which the Flow policy-card test counts across the whole file.
-    card.setAttribute('open', '');
-    loadDetail();
-  }
+  // A card that is painted open has a body to fill straight away. Still gated on
+  // `connected`, because the models and the quota are a signed-in read: a
+  // signed-out card left open shows its state line and its Connect button, and
+  // asking for either would only put a 409 under them.
+  if (startOpen && sub.connected) loadDetail();
   card.addEventListener('toggle', () => { if (card.open) loadDetail(); });
 
   return card;
@@ -8794,8 +8841,47 @@ async function connectSub(id, button, errorTarget = null) {
   if (res.data?.authUrl) {
     chrome.tabs.create({ url: res.data.authUrl });
     button.textContent = 'Waiting for sign-in…';
+    // The wait is up to three minutes, on something that happens in a different
+    // tab and may never happen at all — a consent screen closed, an account
+    // picker walked away from. Without this the card says "Waiting for sign-in…"
+    // with nothing to press until the deadline runs out.
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'secondary sub-btn sub-cancel';
+    cancel.textContent = 'Cancel';
+    cancel.title = 'Stop waiting for this sign-in';
+    cancel.addEventListener('click', (e) => {
+      e.preventDefault();
+      // The buttons live in the `<summary>`, where a click folds the card shut
+      // underneath the thing being pressed.
+      e.stopPropagation();
+      cancelSubPoll();
+      cancel.remove();
+      button.disabled = false;
+      button.textContent = 'Connect';
+    });
+    // Beside Connect rather than replacing it, so what is being cancelled stays
+    // legible: the disabled "Waiting for sign-in…" is the sentence, and this is
+    // the way out of it. Into the action row, which is where Connect already is.
+    button.parentElement.append(cancel);
     pollSubs(id);
   }
+}
+
+/**
+ * Stop waiting for a sign-in.
+ *
+ * Panel-side only, and deliberately: the consent page is open in the user's own
+ * tab and the agent holds no pending state for it — the callback route takes a
+ * code whenever one arrives. So this drops the *watch*, not the sign-in, and
+ * the tab is left alone rather than closed out from under a half-typed
+ * password. Finishing it there still connects the subscription; the panel finds
+ * out on its next refresh instead of the moment it lands.
+ */
+function cancelSubPoll() {
+  if (!subsPoll) return;
+  clearTimeout(subsPoll.timer);
+  subsPoll = null;
 }
 
 /**
@@ -8806,17 +8892,24 @@ async function connectSub(id, button, errorTarget = null) {
  * panel polling forever. The tab is redrawn the moment it connects.
  */
 function pollSubs(id) {
-  if (subsPolling) return;
-  subsPolling = true;
+  if (subsPoll) return;
+  const poll = { id, timer: null };
+  subsPoll = poll;
   const deadline = Date.now() + 180_000;
   const tick = async () => {
-    if (Date.now() > deadline) { subsPolling = false; loadSubs(); return; }
+    // Cancelled while this tick was queued.
+    if (subsPoll !== poll) return;
+    if (Date.now() > deadline) { subsPoll = null; loadSubs(); return; }
     const res = await send(MSG.SUBS);
+    // And cancelled while the request was out, which is the window a plain flag
+    // could not see: the reply lands after Cancel, and a redraw here would put
+    // the card back into the state the person just left.
+    if (subsPoll !== poll) return;
     const found = res.ok ? res.data.subs.find((s) => s.id === id) : null;
-    if (found?.connected) { subsPolling = false; loadSubs(); loadProviders(); return; }
-    setTimeout(tick, 2_000);
+    if (found?.connected) { subsPoll = null; loadSubs(); loadProviders(); return; }
+    poll.timer = setTimeout(tick, 2_000);
   };
-  setTimeout(tick, 2_000);
+  poll.timer = setTimeout(tick, 2_000);
 }
 
 /** Draw the subscription list from `/subs`. */
@@ -8831,18 +8924,12 @@ async function loadSubs() {
     return;
   }
 
-  // Keep which cards are open across a redraw, so a poll landing does not snap
-  // a card the user had expanded shut.
-  const expanded = new Set([...list.querySelectorAll('details[open]')].map((d) => d.dataset.sub));
+  // Which cards are open is no longer scraped off the DOM about to be thrown
+  // away: `subCard` paints each one from the stored fold, so a redraw lands on
+  // the same shape the person left — this time across a reopened panel too, not
+  // only across this paint.
   list.innerHTML = '';
-  for (const sub of res.data.subs) {
-    const cardEl = subCard(sub);
-    // `open` attribute set on the element, not through a `.open =` write — the
-    // property setter reads, across the whole file, like the Flow policy card's
-    // one legitimate writer, and this is a different card entirely.
-    if (expanded.has(sub.id)) cardEl.setAttribute('open', '');
-    list.append(cardEl);
-  }
+  for (const sub of res.data.subs) list.append(subCard(sub));
 }
 
 /**

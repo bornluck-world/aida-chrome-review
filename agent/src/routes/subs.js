@@ -1,6 +1,7 @@
 import { Router } from 'express';
 
 import { subStatus, deleteSub, subSelection, setSubModels, setSubLimits, hasSubSelection, subEffort, setSubEffort, reconnectSub } from '../subs/store.js';
+import { setSubExpanded } from '../panel-state.js';
 import { log } from '../logger.js';
 
 /**
@@ -222,6 +223,26 @@ export function subsRoutes(ctx) {
       fallback: sub.defaultEffort,
     });
     res.json({ effort: saved });
+  });
+
+  /**
+   * Remember whether this subscription's card is folded open.
+   *
+   * Not gated on `built` or on `connected`, unlike everything else here: a
+   * placeholder and a signed-out subscription are still cards that open and
+   * shut, and refusing to remember their fold would leave exactly those two
+   * springing back on every paint. Nothing is read from the subscription to
+   * answer this, so there is nothing to be unauthorized for.
+   */
+  router.put('/subs/:id/expanded', (req, res) => {
+    if (!ctx.subs.get(req.params.id)) {
+      return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
+    }
+    if (typeof req.body?.expanded !== 'boolean') {
+      return res.status(400).json({ error: 'invalid_request', detail: 'expanded must be a boolean' });
+    }
+    const expanded = setSubExpanded(req.params.id, req.body.expanded, { home: ctx.config.home });
+    res.json({ expanded });
   });
 
   /** Remaining quota: the rolling windows and the per-model fractions. */

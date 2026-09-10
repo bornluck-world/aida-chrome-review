@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { startTestAgent } from './helpers.js';
 import { saveSub, readSub, subStatus, deleteSub, isSubId, subSelection, setSubModels, setSubLimits, subLimits } from '../src/subs/store.js';
 import { createSubs } from '../src/subs/index.js';
+import { subsExpanded, setSubExpanded } from '../src/panel-state.js';
 import { normaliseModels, normaliseQuota, normaliseLimits } from '../src/subs/antigravity/api.js';
 import { authUrl, accessToken, exchangeCode, forgetAccess } from '../src/subs/antigravity/auth.js';
 import { ideVersion, userAgent, resetUserAgentCache, idePaths, goPlatform, goArch, claimedVersion, MIN_VERSION } from '../src/subs/antigravity/constants.js';
@@ -480,6 +481,61 @@ test('exchanging a code stores the refresh token and looks up the email', async 
   });
 });
 
+/* ---------- which cards are folded open ---------- */
+
+test('a fold is remembered in .aida, apart from the credential that may not exist', async () => {
+  await withHome((home) => {
+    // Nothing recorded is not the same as everything shut — the panel's own
+    // rule applies to a card nobody has folded, so absence has to stay absent.
+    assert.deepEqual(subsExpanded({ home }), {});
+
+    // A subscription that is signed *out*, and a placeholder that was never
+    // built, are still cards that open and shut. Neither has a credential file
+    // to hang this off, which is why it is not a field on the record.
+    assert.equal(subStatus('copilot', { home }).connected, false);
+    setSubExpanded('copilot', true, { home });
+    setSubExpanded('antigravity', false, { home });
+    assert.deepEqual(subsExpanded({ home }), { copilot: true, antigravity: false });
+
+    // And it does not go near the token: signing in, and out again, leaves the
+    // fold alone.
+    saveSub('antigravity', { refreshToken: 'r-fold' }, { home });
+    deleteSub('antigravity', { home });
+    assert.equal(subsExpanded({ home }).antigravity, false);
+
+    // The file is state, not a secret, but it lives in the same directory as
+    // one — so it is written at the same mode rather than world-readable.
+    assert.equal(statSync(join(home, 'panel.json')).mode & 0o777, 0o600);
+    assert.equal(readFileSync(join(home, 'panel.json'), 'utf8').includes('refreshToken'), false);
+  });
+});
+
+test('a panel.json edited into nonsense loses the fold, not the request', async () => {
+  await withHome((home) => {
+    writeFileSync(join(home, 'panel.json'), 'not json at all');
+    // The answer to "which cards are open" is "nothing has been recorded",
+    // which is exactly the answer for a machine that has never folded one.
+    assert.deepEqual(subsExpanded({ home }), {});
+    // And a write over the top repairs it rather than throwing.
+    setSubExpanded('claude', true, { home });
+    assert.deepEqual(subsExpanded({ home }), { claude: true });
+  });
+});
+
+test('the subs list says which cards are folded, and null for the ones nobody has', async () => {
+  await withHome((home) => {
+    setSubExpanded('antigravity', false, { home });
+    const listed = createSubs({ home }).list();
+    const by = Object.fromEntries(listed.map((s) => [s.id, s]));
+
+    assert.equal(by.antigravity.expanded, false, 'left shut, and it stays shut');
+    // `null`, never `false`. The panel reads `false` as "deliberately folded",
+    // so defaulting to it here would fold every connected card on first sight.
+    assert.equal(by.claude.expanded, null);
+    assert.equal(by.copilot.expanded, null, 'a placeholder is a card too');
+  });
+});
+
 /* ---------- the routes ---------- */
 
 test('the callback is public and the panel routes need a token', async (t) => {
@@ -513,6 +569,31 @@ test('login hands back a consent URL; an unknown subscription is a 404', async (
 
   const bad = await agent.fetch('/subs/nope/login', { method: 'POST', headers: auth });
   assert.equal(bad.status, 404);
+});
+
+test('the fold is saved for any card, signed in or not, and only for a real subscription', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+  const put = (id, body) => agent.fetch(`/subs/${id}/expanded`, { method: 'PUT', headers: auth, body: JSON.stringify(body) });
+
+  // Not gated on `connected`, unlike models and quota below: a signed-out card
+  // and a placeholder both fold, and refusing them would leave exactly those
+  // two springing open on every paint.
+  assert.equal((await put('antigravity', { expanded: false })).status, 200);
+  assert.equal((await (await put('copilot', { expanded: true })).json()).expanded, true);
+
+  const listed = await (await agent.fetch('/subs', { headers: auth })).json();
+  assert.equal(listed.subs.find((s) => s.id === 'antigravity').expanded, false);
+  assert.equal(listed.subs.find((s) => s.id === 'copilot').expanded, true);
+
+  // A boolean, because this becomes a value the panel reads back as one —
+  // "yes" the string would round-trip as something that is not a fold.
+  assert.equal((await put('antigravity', { expanded: 'yes' })).status, 400);
+  assert.equal((await put('antigravity', {})).status, 400);
+  // And the id is checked against the registry before it is written, so the
+  // file cannot grow an entry for a subscription that does not exist.
+  assert.equal((await put('nope', { expanded: true })).status, 404);
 });
 
 test('models and quota refuse a disconnected subscription with 409, not a blank list', async (t) => {
