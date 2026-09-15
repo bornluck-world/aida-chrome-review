@@ -1,4 +1,4 @@
-import { MSG, PORT_CHAT, PORT_JOB, PORT_TURN } from './lib/messages.js';
+import { MSG, PORT_BROWSER, PORT_CHAT, PORT_JOB, PORT_TURN } from './lib/messages.js';
 import * as agent from './lib/agent-client.js';
 import { startBridge, stopBridge } from './lib/bridge.js';
 import { keepAwake, restoreKeepAwake } from './lib/power.js';
@@ -119,7 +119,9 @@ const handlers = {
   [MSG.SKILLS]: () => agent.listSkills(),
   [MSG.BROWSER_TABS]: ({ port } = {}) => agent.browserTabs({ port }),
   [MSG.BROWSER_PAGE]: ({ id, port, text } = {}) => agent.browserPage({ id, port, text }),
-  [MSG.BROWSER_PICK]: ({ id, port } = {}) => agent.browserPick({ id, port }),
+  [MSG.BROWSER_PICK]: ({ id, port, hint } = {}) => agent.browserPick({ id, port, hint }),
+  [MSG.BROWSER_PICK_CANCEL]: () => agent.browserPickCancel(),
+  [MSG.BROWSER_RESELECT]: ({ id, picked, port } = {}) => agent.browserReselect({ id, picked, port }),
   [MSG.SHELL_POLICY]: () => agent.shellPolicy(),
   [MSG.SET_SHELL_MODE]: ({ origin, mode }) => agent.setShellMode({ origin, mode }),
   [MSG.TEST_KEY]: ({ name, key }) => agent.testProviderKey({ name, key }),
@@ -288,6 +290,39 @@ chrome.runtime.onConnect.addListener((port) => {
           code: err?.code ?? 'failed',
           message: err?.message ?? String(err),
         });
+      }
+    } finally {
+      try {
+        port.postMessage({ type: 'closed' });
+      } catch {
+        /* port already disconnected */
+      }
+    }
+  });
+});
+
+/**
+ * Page and Tabs, step by step. Short-lived: one request, a handful of lines,
+ * one answer — and closing the port only stops the forwarding.
+ */
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== PORT_BROWSER) return;
+
+  const controller = new AbortController();
+  let active = false;
+  port.onDisconnect.addListener(() => controller.abort());
+
+  port.onMessage.addListener(async (msg) => {
+    if (msg?.type !== 'start' || active) return;
+    active = true;
+    try {
+      for await (const event of agent.browserStream(msg.kind, msg.body ?? {}, { signal: controller.signal })) {
+        if (controller.signal.aborted) break;
+        port.postMessage(event);
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        port.postMessage({ type: 'error', error: err?.code ?? 'failed', detail: err?.message ?? String(err) });
       }
     } finally {
       try {

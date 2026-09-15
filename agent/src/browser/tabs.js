@@ -25,6 +25,22 @@ import { log } from '../logger.js';
 
 const DEFAULT_PORT = 19222;
 const CONNECT_TIMEOUT_MS = 3_000;
+/**
+ * How long one tab gets to say whether it is in front.
+ *
+ * The focus probe asks every open tab, all at once, and waits for all of them.
+ * With no bound of its own each call inherited the transport's twenty seconds,
+ * so one frozen renderer — a tab blocked on an `alert`, a discarded tab, a page
+ * mid-crash — held Page and Tabs for twenty seconds while every other tab had
+ * answered in milliseconds. A tab that has not answered in this long is not
+ * the one anybody is looking at.
+ */
+const PROBE_TIMEOUT_MS = 1_500;
+
+const noop = () => {};
+
+/** A tab as a person would name it in a status line. */
+const nameOf = (t) => (t?.title || t?.url || t?.targetId || 'a tab').slice(0, 60);
 
 /**
  * Pages only, and only pages a person would call a tab.
@@ -66,27 +82,54 @@ function fail(code, message) {
  * One `Runtime.evaluate` per open tab, which is why this is called when the
  * answer is needed and never on a timer.
  */
-async function activity(session, targets) {
+async function activity(session, targets, { onStep = noop, timeoutMs = PROBE_TIMEOUT_MS } = {}) {
   const out = new Map();
+  const bounded = { timeoutMs };
+  let answered = 0;
+  onStep(`Asking ${targets.length} tab${targets.length === 1 ? '' : 's'} which one is in front…`);
   await Promise.all(targets.map(async (t) => {
+    let sessionId = null;
     try {
-      const { sessionId } = await session.send('Target.attachToTarget', {
+      ({ sessionId } = await session.send('Target.attachToTarget', {
         targetId: t.targetId,
         flatten: true,
-      });
+      }, undefined, bounded));
       const { result } = await session.send('Runtime.evaluate', {
         expression: '({ visible: document.visibilityState === "visible", focused: document.hasFocus() })',
         returnByValue: true,
-      }, sessionId);
+      }, sessionId, bounded);
       out.set(t.targetId, result.value ?? {});
-      await session.send('Target.detachFromTarget', { sessionId });
+      answered += 1;
+      onStep(`${answered}/${targets.length} answered — ${nameOf(t)}`);
     } catch {
       // A tab that will not answer is not an error: it may be a crashed
       // renderer or an error page, and it still belongs in the list.
       out.set(t.targetId, {});
+      onStep(`No answer from ${nameOf(t)} — skipped`);
+    } finally {
+      if (sessionId) await session.send('Target.detachFromTarget', { sessionId }, undefined, bounded).catch(() => {});
     }
   }));
   return out;
+}
+
+/**
+ * The tab the browser says was last in front, among several that could be.
+ *
+ * Only a tie-breaker. `document.hasFocus()` is false on every page while AIDA's
+ * own panel holds focus — which is exactly when its buttons are clicked — so
+ * with two windows open there are two visible candidates and nothing on the
+ * CDP side to choose between them. The extension can ask Chrome which tab was
+ * active in the last-focused window, and sends that as `hint`; it is matched by
+ * URL, then title, because a CDP target id and a `chrome.tabs` id are different
+ * numbering schemes for the same tab.
+ */
+function byHint(candidates, hint) {
+  if (!hint?.url) return null;
+  const sameUrl = candidates.filter((t) => t.url === hint.url);
+  if (sameUrl.length === 1) return sameUrl[0];
+  if (sameUrl.length > 1) return sameUrl.find((t) => t.title === hint.title) ?? sameUrl[0];
+  return null;
 }
 
 /**
@@ -128,6 +171,93 @@ const SHOT_TIMEOUT_MS = 45_000;
  * `Runtime.evaluate`, and a regex would be one escaping layer away from a
  * syntax error inside the page rather than here.
  */
+/**
+ * Find a picked element again, show it, and make sure it still carries its mark.
+ *
+ * The mark first, because it is exact. When it is gone — the page re-rendered
+ * and the framework rebuilt the node without an attribute it never put there —
+ * the clues the pick recorded are what find it: its tag, the structural path,
+ * the attributes a framework tends to keep, and the start of its text. A
+ * candidate must match the tag and score at least four across the rest, so a
+ * page that now holds a different `button` in the same place is not mistaken
+ * for the one that was picked. Found that way, it is stamped with its old
+ * number again, unless something else has taken that number since.
+ *
+ * Returns `{ found: false }` rather than throwing: "that element is not on this
+ * page any more" is an answer, and the panel's answer to it is removing the tag.
+ *
+ * Built by a function so the clues travel as JSON, and — like the other two
+ * scripts — with **no backslashes** in the template.
+ */
+const RESELECT = (args) => `((args) => {
+  const KEY = 'data-aida-selector';
+  const WS = new RegExp('[' + String.fromCharCode(9, 10, 11, 12, 13, 32) + ']+', 'g');
+  const flat = (s) => String(s || '').replace(WS, ' ').trim();
+  const ELLIPSIS = String.fromCharCode(8230);
+  const clue = (s) => flat(s).split(ELLIPSIS)[0];
+
+  let el = document.querySelector('[' + KEY + '="' + args.index + '"]');
+  let how = el ? 'mark' : null;
+
+  if (!el) {
+    const tag = String(args.describes || '').split('#')[0].split('.')[0].toLowerCase();
+    const attrs = args.attrs || {};
+    const text = clue(args.text);
+    const pool = new Set();
+    const add = (list) => { for (const node of list) { if (pool.size < 4000) pool.add(node); } };
+    try { if (args.path) add(document.querySelectorAll(args.path)); } catch (e) { /* a path from another layout */ }
+    if (tag) { try { add(document.getElementsByTagName(tag)); } catch (e) { /* not a tag name */ } }
+
+    let best = null;
+    let bestScore = 0;
+    pool.forEach((node) => {
+      if (tag && node.tagName.toLowerCase() !== tag) return;
+      let score = 0;
+      try { if (args.path && node.matches(args.path)) score += 2; } catch (e) { /* ignore */ }
+      Object.keys(attrs).forEach((key) => {
+        const value = node.getAttribute(key);
+        if (value && clue(value).slice(0, 79) === clue(attrs[key]).slice(0, 79)) score += 2;
+      });
+      if (text && flat(node.textContent).startsWith(text)) score += 3;
+      if (score > bestScore) { best = node; bestScore = score; }
+    });
+
+    if (best && bestScore >= 4) {
+      el = best;
+      how = 'fingerprint';
+      // Its old number if that is still free; the next one if another element
+      // has taken it since, so the reference is never shared by two elements.
+      if (!document.querySelector('[' + KEY + '="' + args.index + '"]')) {
+        el.setAttribute(KEY, String(args.index));
+      } else {
+        const used = Array.from(document.querySelectorAll('[' + KEY + ']'))
+          .map((n) => Number(n.getAttribute(KEY)))
+          .filter((n) => Number.isInteger(n) && n > 0);
+        el.setAttribute(KEY, String(Math.max.apply(null, used) + 1));
+      }
+    }
+  }
+
+  if (!el) return { found: false, url: location.href, title: document.title };
+
+  el.scrollIntoView({ block: 'center', inline: 'nearest' });
+  const was = el.style.outline;
+  const wasOffset = el.style.outlineOffset;
+  el.style.outline = '2px solid #f0a45a';
+  el.style.outlineOffset = '2px';
+  setTimeout(() => { el.style.outline = was; el.style.outlineOffset = wasOffset; }, 1600);
+
+  const index = Number(el.getAttribute(KEY));
+  return {
+    found: true,
+    how: how,
+    index: index,
+    selector: '[' + KEY + '="' + index + '"]',
+    url: location.href,
+    title: document.title,
+  };
+})(${JSON.stringify(args)})`;
+
 /**
  * Let the user drag a rectangle, and hand back the box in CSS pixels.
  *
@@ -385,7 +515,29 @@ const PICK_ELEMENT = `(() => {
  * shipped `${SHOT_TIMEOUT_MS}` as literal text and came back as a syntax error
  * from inside somebody else's page.
  */
-export const SCRIPTS = { PICK_ELEMENT, DRAG_RECT };
+export const SCRIPTS = { PICK_ELEMENT, DRAG_RECT, RESELECT };
+
+/**
+ * The first of several promises to succeed; rejected only if every one fails.
+ *
+ * `Promise.any` with the first rejection as the reason rather than an
+ * `AggregateError`, so a pick where every page refused the overlay reports the
+ * same named failure one page refusing it always did.
+ */
+function firstAnswer(promises) {
+  return new Promise((resolve, reject) => {
+    let failed = 0;
+    let firstError = null;
+    for (const p of promises) {
+      p.then(resolve, (err) => {
+        firstError ??= err;
+        failed += 1;
+        if (failed === promises.length) reject(firstError);
+      });
+    }
+    if (promises.length === 0) reject(fail('no_tab', 'No tab to pick from.'));
+  });
+}
 
 export function createBrowserTabs(config, { connect: connectFn = connect } = {}) {
   const portFor = (port) => Number(port) || config.relay?.port || DEFAULT_PORT;
@@ -398,21 +550,52 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
    * at" — and note that *nothing* reports `focused` while AIDA's own panel has
    * it, which is why `visible` is a real fallback and not a formality.
    */
-  async function resolve(session, tabs, id) {
+  async function resolve(session, tabs, id, { hint = null, onStep = noop } = {}) {
     if (id) {
       const named = tabs.find((t) => t.targetId === id);
       if (!named) throw fail('no_tab', `That tab is no longer open (${id}).`);
+      onStep(`Using the tab you chose: ${nameOf(named)}`);
       return named;
     }
-    const seen = await activity(session, tabs);
-    return tabs.find((t) => seen.get(t.targetId)?.focused)
-      ?? tabs.find((t) => seen.get(t.targetId)?.visible)
-      ?? tabs[0];
+    const seen = await activity(session, tabs, { onStep });
+    const focused = tabs.filter((t) => seen.get(t.targetId)?.focused);
+    const visible = tabs.filter((t) => seen.get(t.targetId)?.visible);
+    if (focused.length === 1) {
+      onStep(`In front: ${nameOf(focused[0])}`);
+      return focused[0];
+    }
+    if (focused.length === 0 && visible.length === 1) {
+      onStep(`Visible: ${nameOf(visible[0])}`);
+      return visible[0];
+    }
+    // Several could be it, or none says so. The last-focused tab decides, and
+    // the line says that it was a tie-break rather than a reading.
+    const candidates = focused.length ? focused : visible.length ? visible : tabs;
+    if (candidates.length === 1) {
+      onStep(`Only one tab: ${nameOf(candidates[0])}`);
+      return candidates[0];
+    }
+    const last = byHint(candidates, hint);
+    if (last) {
+      onStep(`${candidates.length} tabs could be it — using the last focused: ${nameOf(last)}`);
+      return last;
+    }
+    onStep(`${candidates.length} tabs could be it and none was last focused — using ${nameOf(candidates[0])}`);
+    return candidates[0];
   }
 
-  async function withSession(port, fn) {
+  /**
+   * The pick running now, so a second press of the button can end it.
+   *
+   * One at a time: the panel has one Selector button, and a new pick already
+   * replaces an overlay left in a page ([PICK_ELEMENT](#)).
+   */
+  let activePick = null;
+
+  async function withSession(port, fn, onStep = noop) {
     const resolved = portFor(port);
     let session;
+    onStep(`Connecting to Chrome on port ${resolved}…`);
     try {
       session = await connectFn(resolved);
     } catch {
@@ -430,11 +613,13 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
 
   return {
     /** Every open tab, with the one in front marked. */
-    async list({ port } = {}) {
+    async list({ port, onStep = noop } = {}) {
       return withSession(port, async (session, resolved) => {
         const { targetInfos } = await session.send('Target.getTargets');
         const tabs = targetInfos.filter(isTab);
-        const seen = await activity(session, tabs);
+        onStep(`Connected — ${tabs.length} tab${tabs.length === 1 ? '' : 's'} open`);
+        const seen = await activity(session, tabs, { onStep });
+        onStep('Done');
         return {
           port: resolved,
           tabs: tabs.map((t) => ({
@@ -448,7 +633,7 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
             visible: Boolean(seen.get(t.targetId)?.visible),
           })),
         };
-      });
+      }, onStep);
     },
 
     /**
@@ -458,13 +643,14 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
      * button means. A named id is the Tabs picker, where the choice was
      * already made and must not be second-guessed by a focus check.
      */
-    async read({ port, id = null, text = true } = {}) {
+    async read({ port, id = null, text = true, hint = null, onStep = noop } = {}) {
       return withSession(port, async (session, resolved) => {
         const { targetInfos } = await session.send('Target.getTargets');
         const tabs = targetInfos.filter(isTab);
+        onStep(`Connected — ${tabs.length} tab${tabs.length === 1 ? '' : 's'} open`);
         if (tabs.length === 0) throw fail('no_tab', `No open tabs on port ${resolved}.`);
 
-        const target = await resolve(session, tabs, id);
+        const target = await resolve(session, tabs, id, { hint, onStep });
 
         // Identity only. The panel attaches an id and a URL and lets the model
         // fetch the content itself if it wants it, so pulling up to 40,000
@@ -491,7 +677,7 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
         const page = result.value ?? {};
         log.info('tab_read', { port: resolved, id: target.targetId, chars: page.chars ?? 0 });
         return { port: resolved, id: target.targetId, ...page };
-      });
+      }, onStep);
     },
 
     /**
@@ -508,49 +694,155 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
      * destroys the promise's realm and the evaluate would otherwise hang for as
      * long as the socket stays open.
      */
-    async pick({ port, id = null } = {}) {
+    async pick({ port, id = null, hint = null, onStep = noop } = {}) {
       return withSession(port, async (session, resolved) => {
         const { targetInfos } = await session.send('Target.getTargets');
         const tabs = targetInfos.filter(isTab);
         if (tabs.length === 0) throw fail('no_tab', `No open tabs on port ${resolved}.`);
-        const target = await resolve(session, tabs, id);
 
-        const { sessionId } = await session.send('Target.attachToTarget', {
-          targetId: target.targetId,
-          flatten: true,
+        /*
+         * Where the overlay goes: every tab a person can see, not the one the
+         * focus probe guessed.
+         *
+         * The picker used to go into `resolve()`'s answer alone, and with two
+         * windows side by side that answer is a tie-break — so the page you
+         * moved the mouse into was often not the page listening for the click.
+         * Now each visible page listens, only the one under the pointer draws
+         * a box (mousemove only reaches the window the pointer is in), and the
+         * first page to answer — a click, a click on nothing, or Escape — ends
+         * the pick everywhere else. A named tab is still just that tab.
+         */
+        let targets;
+        if (id) {
+          targets = [await resolve(session, tabs, id, { onStep })];
+        } else {
+          const seen = await activity(session, tabs, { onStep });
+          const visible = tabs.filter((t) => seen.get(t.targetId)?.visible);
+          targets = visible.length ? visible : [await resolve(session, tabs, null, { hint, onStep: noop })];
+        }
+        onStep(`Picker open in ${targets.length} tab${targets.length === 1 ? '' : 's'} — click an element`);
+
+        const attached = [];
+        let settled = false;
+        const cancelOthers = async (why, except = null) => {
+          await Promise.all(attached
+            .filter((a) => a.target !== except)
+            .map((a) => session.send('Runtime.evaluate', {
+              expression: 'window.__aidaPickCancel && window.__aidaPickCancel(' + JSON.stringify(why) + ')',
+              returnByValue: true,
+            }, a.sessionId, { timeoutMs: 2_000 }).catch(() => {})));
+        };
+
+        const runs = targets.map(async (target) => {
+          const { sessionId } = await session.send('Target.attachToTarget', {
+            targetId: target.targetId,
+            flatten: true,
+          });
+          attached.push({ target, sessionId });
+          if (settled) return new Promise(() => {});
+          const answer = await session.send('Runtime.evaluate', {
+            expression: PICK_ELEMENT,
+            returnByValue: true,
+            awaitPromise: true,
+            // Same as the capture below: the picker waits on a person, and
+            // the transport's twenty seconds silently overrode the
+            // forty-five this documents.
+          }, sessionId, { timeoutMs: PICK_TIMEOUT_MS + 10_000 });
+          if (answer.exceptionDetails) {
+            throw fail('page_unreadable', answer.exceptionDetails.exception?.description ?? 'the page refused the picker');
+          }
+          return { target, value: answer.result?.value ?? {} };
         });
 
-        let answer;
+        const me = { cancel: (why) => cancelOthers(why) };
+        activePick = me;
+        let winner;
         try {
-          answer = await Promise.race([
-            session.send('Runtime.evaluate', {
-              expression: PICK_ELEMENT,
-              returnByValue: true,
-              awaitPromise: true,
-              // Same as the capture below: the picker waits on a person, and
-              // the transport's twenty seconds silently overrode the
-              // forty-five this documents.
-            }, sessionId, { timeoutMs: PICK_TIMEOUT_MS + 10_000 }),
+          winner = await Promise.race([
+            firstAnswer(runs),
             new Promise((_, reject) => setTimeout(
               () => reject(fail('pick_timeout', 'The page stopped answering — it may have navigated mid-pick.')),
               PICK_TIMEOUT_MS + 5_000,
             )),
           ]);
+          settled = true;
+          // Whichever page answered, the others are still listening. Told to
+          // stop rather than left to time out, or an overlay sits on a page
+          // for forty-five seconds after the pick that owned it is over.
+          await cancelOthers('elsewhere', winner.target);
         } finally {
-          await session.send('Target.detachFromTarget', { sessionId }).catch(() => {});
+          settled = true;
+          if (activePick === me) activePick = null;
+          await Promise.all(attached.map((a) => session.send('Target.detachFromTarget', { sessionId: a.sessionId }).catch(() => {})));
         }
 
-        if (answer.exceptionDetails) {
-          throw fail('page_unreadable', answer.exceptionDetails.exception?.description ?? 'the page refused the picker');
-        }
-        const out = answer.result?.value ?? {};
+        const out = winner.value;
         log.info('element_picked', {
           port: resolved,
-          id: target.targetId,
+          id: winner.target.targetId,
+          tabs: targets.length,
           index: out.picked?.index ?? null,
           cancelled: out.cancelled ?? null,
         });
-        return { port: resolved, id: target.targetId, ...out };
+        return { port: resolved, id: winner.target.targetId, ...out };
+      }, onStep);
+    },
+
+    /**
+     * End a pick from outside the page.
+     *
+     * Escape is heard by the page, and the page does not have the keyboard
+     * when the click that started the pick landed in AIDA's panel — so Escape
+     * "sometimes did nothing", which was every time focus stayed in the panel.
+     * A second press of the Selector button calls this instead, and the pick
+     * resolves the way Escape would have: a 200 with `cancelled`.
+     */
+    async cancelPick() {
+      if (!activePick) return { cancelled: false };
+      await activePick.cancel('button');
+      return { cancelled: true };
+    },
+
+    /**
+     * Bring a picked element's tab to the front, find the element, and show it.
+     *
+     * `{ found: false }` is an answer, not an error, for the same reason a
+     * cancelled pick is: the tab closed or the element left the page, and the
+     * panel's response is to drop the tag. A browser with no debug port is
+     * still a failure — the element may be fine, and nothing could look.
+     */
+    async reselect({ port, id, picked } = {}) {
+      return withSession(port, async (session, resolved) => {
+        const { targetInfos } = await session.send('Target.getTargets');
+        const target = targetInfos.filter(isTab).find((t) => t.targetId === id);
+        if (!target) return { port: resolved, id, found: false, reason: 'tab_closed' };
+
+        // In front first, so the scroll and the outline happen where you are
+        // looking — and a background tab is throttled until it is shown.
+        await session.send('Target.activateTarget', { targetId: id }).catch(() => {});
+
+        const { sessionId } = await session.send('Target.attachToTarget', { targetId: id, flatten: true });
+        let answer;
+        try {
+          answer = await session.send('Runtime.evaluate', {
+            expression: RESELECT({
+              index: picked?.index,
+              describes: picked?.describes ?? '',
+              path: picked?.path ?? '',
+              attrs: picked?.attrs ?? {},
+              text: picked?.text ?? '',
+            }),
+            returnByValue: true,
+          }, sessionId, { timeoutMs: 5_000 });
+        } finally {
+          await session.send('Target.detachFromTarget', { sessionId }).catch(() => {});
+        }
+        if (answer.exceptionDetails) {
+          return { port: resolved, id, found: false, reason: 'page_unreadable' };
+        }
+        const out = answer.result?.value ?? { found: false };
+        log.info('element_reselected', { port: resolved, id, found: Boolean(out.found), how: out.how ?? null });
+        return { port: resolved, id, ...out, ...(out.found ? {} : { reason: out.reason ?? 'not_found' }) };
       });
     },
 

@@ -19,6 +19,76 @@ export function browserRoutes(ctx) {
     });
   };
 
+  /**
+   * A tab hint from the extension, or null.
+   *
+   * Which tab Chrome last had active in its last-focused window — the one fact
+   * CDP cannot see — used only to break a tie between tabs that are all visible.
+   */
+  const hintOf = (body) => {
+    const hint = body?.hint;
+    if (!hint || typeof hint !== 'object' || typeof hint.url !== 'string') return null;
+    return { url: hint.url, title: typeof hint.title === 'string' ? hint.title : '' };
+  };
+
+  /**
+   * The same work as a plain route, reported step by step as it happens.
+   *
+   * Page and Tabs were one request each, and the whole of what the panel could
+   * show while they ran was that it was waiting. The wait was real — one tab
+   * that will not answer the focus probe holds everything behind it — and it
+   * was invisible, so it read as a panel that had hung. These say what is
+   * happening, in order, down to which tab has not answered.
+   *
+   * Server-sent events over POST: `step` frames while it runs, then exactly one
+   * `result` or `error`, then the response ends. A client that goes away stops
+   * receiving; the work is short and is not cancelled for it.
+   */
+  const streamed = (work) => async (req, res) => {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+    });
+    const started = Date.now();
+    const frame = (event) => {
+      if (res.writableEnded) return;
+      res.write(`data: ${JSON.stringify(event)}\n\n`);
+    };
+    const onStep = (text) => frame({ type: 'step', text, ms: Date.now() - started });
+    try {
+      frame({ type: 'result', data: await work(req, onStep), ms: Date.now() - started });
+    } catch (err) {
+      log.warn('browser_tabs_failed', { code: err?.code, message: err?.message });
+      frame({
+        type: 'error',
+        error: err?.code ?? 'tabs_failed',
+        detail: err?.message ?? 'could not read tabs',
+        ms: Date.now() - started,
+      });
+    }
+    res.end();
+  };
+
+  router.post('/browser/tabs/stream', streamed((req, onStep) => ctx.browser.list({
+    port: req.body?.port,
+    onStep,
+  })));
+
+  router.post('/browser/page/stream', streamed((req, onStep) => {
+    const id = req.body?.id;
+    if (id !== undefined && id !== null && typeof id !== 'string') {
+      throw Object.assign(new Error('id must be a string'), { code: 'invalid_request' });
+    }
+    return ctx.browser.read({
+      port: req.body?.port,
+      id: id ?? null,
+      text: req.body?.text ?? true,
+      hint: hintOf(req.body),
+      onStep,
+    });
+  }));
+
   router.get('/browser/tabs', async (req, res) => {
     try {
       res.json(await ctx.browser.list({ port: req.query.port }));
@@ -39,6 +109,7 @@ export function browserRoutes(ctx) {
       res.json(await ctx.browser.read({
         port: req.body?.port,
         id: id ?? null,
+        hint: hintOf(req.body),
         // Defaults to including the text, so an older caller keeps what it had.
         text: req.body?.text ?? true,
       }));
@@ -60,7 +131,34 @@ export function browserRoutes(ctx) {
       return res.status(400).json({ error: 'invalid_request', detail: 'id must be a string' });
     }
     try {
-      res.json(await ctx.browser.pick({ port: req.body?.port, id: id ?? null }));
+      res.json(await ctx.browser.pick({ port: req.body?.port, id: id ?? null, hint: hintOf(req.body) }));
+    } catch (err) {
+      failed(res, err);
+    }
+  });
+
+  /** End the pick that is waiting, as Escape would. A 200 either way. */
+  router.post('/browser/pick/cancel', async (_req, res) => {
+    res.json(await ctx.browser.cancelPick());
+  });
+
+  /**
+   * Find a picked element again: its tab to the front, the element scrolled to
+   * and outlined, its mark restored if the page had dropped it.
+   *
+   * `{ found: false }` is a 200 — the element or the tab is gone, which is an
+   * answer the panel acts on by removing the tag.
+   */
+  router.post('/browser/reselect', async (req, res) => {
+    const { id, picked } = req.body ?? {};
+    if (typeof id !== 'string' || !id) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'id must be a string' });
+    }
+    if (!picked || typeof picked !== 'object' || !Number.isInteger(picked.index)) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'picked.index must be a whole number' });
+    }
+    try {
+      res.json(await ctx.browser.reselect({ port: req.body?.port, id, picked }));
     } catch (err) {
       failed(res, err);
     }

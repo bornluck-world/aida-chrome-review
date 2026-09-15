@@ -1,4 +1,4 @@
-import { MSG, PORT_CHAT, PORT_JOB, PORT_TURN, send } from '../lib/messages.js';
+import { MSG, PORT_BROWSER, PORT_CHAT, PORT_JOB, PORT_TURN, send } from '../lib/messages.js';
 import { getSettings, setSettings } from '../lib/storage.js';
 import { SITES } from '../lib/sites/index.js';
 import { renderMarkdown } from './markdown.js';
@@ -2967,7 +2967,13 @@ el('stop').addEventListener('click', () => {
  */
 el('page').addEventListener('click', async () => {
   const btn = el('page');
-  btn.disabled = true;
+  // Guarded rather than disabled: a disabled control is one the eye skips, and
+  // the balloon on it is the whole of what this click now shows.
+  if (btn.dataset.busy) return;
+  btn.dataset.busy = '1';
+  const say = (text) => showStatusBalloon(btn, text);
+  say('Starting…');
+
   // Through the agent over CDP, not through `chrome.scripting` — injecting
   // needs host permission for the page's URL, and AIDA lists eight chat sites,
   // so this button used to work on those and quietly fail elsewhere.
@@ -2976,8 +2982,12 @@ el('page').addEventListener('click', async () => {
   // was thousands of characters of navigation and boilerplate spent before the
   // model had read the question, and with `browser-control` the model can fetch
   // exactly the part it wants — by this id — for the cost of one command.
-  const res = await send(MSG.BROWSER_PAGE, { text: false });
-  btn.disabled = false;
+  //
+  // Streamed, so each step of finding the page is said on the button as it
+  // happens. Finding it was the slow part — one tab that would not answer the
+  // focus probe held everything — and it used to be a button that went grey.
+  const res = await browserSteps('page', { text: false, hint: await lastFocusedHint() }, (step) => say(step.text));
+  delete btn.dataset.busy;
 
   if (!res.ok) {
     const why = {
@@ -2986,14 +2996,115 @@ el('page').addEventListener('click', async () => {
       page_unreadable: 'That page would not answer.',
       not_paired: 'Not paired with the agent.',
     };
-    return notice(why[res.error] ?? `Could not read the page: ${explainReply(res)}`);
+    say(why[res.error] ?? `Could not read the page: ${explainReply(res)}`);
+    releaseStatusBalloon(btn, 6_000);
+    return;
   }
 
   const page = res.data;
   input.value = [tabReference(page), '', input.value].join('\n');
   input.dispatchEvent(new Event('input'));
   input.focus();
+  say(`Attached: ${(page.title || page.url || 'the page').slice(0, 60)}`);
+  releaseStatusBalloon(btn, 2_500);
 });
+
+/**
+ * Say something on a control's balloon, pinned open.
+ *
+ * The control's own label is kept aside and put back by
+ * `releaseStatusBalloon`, so the hover hint it had is what it has again once
+ * the status is over. A second status before the release replaces the text
+ * and cancels the pending release.
+ */
+const statusBalloonTimers = new WeakMap();
+
+function showStatusBalloon(host, text) {
+  if (!host) return;
+  clearTimeout(statusBalloonTimers.get(host));
+  if (host.dataset.restLabel === undefined) {
+    host.dataset.restLabel = host.getAttribute('aria-label') ?? '';
+    host.dataset.restLength = host.getAttribute('data-balloon-length') ?? '';
+  }
+  host.setAttribute('aria-label', text);
+  host.setAttribute('data-balloon-length', 'large');
+  host.setAttribute('data-balloon-visible', '');
+}
+
+function releaseStatusBalloon(host, afterMs = 0) {
+  if (!host) return;
+  clearTimeout(statusBalloonTimers.get(host));
+  statusBalloonTimers.set(host, setTimeout(() => {
+    host.removeAttribute('data-balloon-visible');
+    if (host.dataset.restLabel !== undefined) {
+      host.setAttribute('aria-label', host.dataset.restLabel);
+      if (host.dataset.restLength) host.setAttribute('data-balloon-length', host.dataset.restLength);
+      else host.removeAttribute('data-balloon-length');
+      delete host.dataset.restLabel;
+      delete host.dataset.restLength;
+    }
+  }, afterMs));
+}
+
+/**
+ * Which tab Chrome last had active in its last focused normal window.
+ *
+ * Sent to the agent as a tie-breaker only. While this panel has focus no page
+ * reports `hasFocus()`, so with two windows open the agent sees two visible
+ * tabs and nothing to choose between them — this is the one fact that can.
+ * `normal` so a docked AIDA window is not the answer.
+ */
+async function lastFocusedHint() {
+  try {
+    const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
+    const [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
+    return tab?.url ? { url: tab.url, title: tab.title ?? '' } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Page or Tabs through the worker's streaming port.
+ *
+ * Resolves to the same `{ ok, data }` / `{ ok: false, error, detail }` shape
+ * `send` gives, so the callers read like they did; `onStep` hears each line as
+ * it arrives.
+ *
+ * A worker from before this port existed ignores the connection outright —
+ * no message, no disconnect — so the first event has to arrive within a few
+ * seconds or this answers as a stale extension rather than waiting forever.
+ * The agent writes its first step the moment the request lands.
+ */
+const BROWSER_FIRST_EVENT_MS = 8_000;
+
+function browserSteps(kind, body, onStep) {
+  return new Promise((resolve) => {
+    let finished = false;
+    let heard = false;
+    const port = chrome.runtime.connect({ name: PORT_BROWSER });
+    const finish = (value) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(silence);
+      try { port.disconnect(); } catch { /* already gone */ }
+      resolve(value);
+    };
+    const silence = setTimeout(() => {
+      if (!heard) finish({ ok: false, error: 'extension_stale' });
+    }, BROWSER_FIRST_EVENT_MS);
+
+    port.onMessage.addListener((event) => {
+      heard = true;
+      if (event?.type === 'step') onStep?.(event);
+      else if (event?.type === 'result') finish({ ok: true, data: event.data });
+      else if (event?.type === 'error') finish({ ok: false, error: event.error, detail: event.detail });
+      else if (event?.type === 'closed') finish({ ok: false, error: 'failed', detail: 'The agent ended without an answer.' });
+    });
+    port.onDisconnect.addListener(() => finish({ ok: false, error: 'failed', detail: 'The extension worker went away.' }));
+    port.postMessage({ type: 'start', kind, body });
+  });
+}
 
 /**
  * A tab, as a line the model can act on.
@@ -3084,17 +3195,40 @@ function formatBytes(bytes) {
  * Numbers are reused: clicking the same element twice gives back the number it
  * already has, so `3` means one element for the life of the page.
  */
+/** Whether a pick is waiting on a click, so a second press cancels it. */
+let picking = false;
+
 el('pickElement')?.addEventListener('click', async () => {
   const btn = el('pickElement');
-  const wasLabel = btn.textContent;
-  btn.disabled = true;
-  // The panel keeps focus while you go and click in the page, so the button
-  // has to say that this is now waiting on you rather than on the machine.
-  btn.textContent = 'Click one…';
 
-  const res = await send(MSG.BROWSER_PICK, {});
-  btn.disabled = false;
+  /*
+   * The second press ends it.
+   *
+   * Escape is heard by the page, and the page does not have the keyboard when
+   * the press that started the pick landed here — so Escape did nothing exactly
+   * when focus stayed in the panel, which is most of the time. The button is
+   * where your pointer already is.
+   */
+  if (picking) {
+    btn.textContent = 'Cancelling…';
+    const stop = await send(MSG.BROWSER_PICK_CANCEL, {});
+    if (!stop.ok) notice(`Could not cancel the pick: ${explainReply(stop)}`);
+    return;
+  }
+
+  picking = true;
+  const wasLabel = btn.textContent;
+  // The panel keeps focus while you go and click in the page, so the button
+  // has to say that this is now waiting on you — and what pressing it does now.
+  btn.textContent = 'Cancel pick';
+  btn.setAttribute('aria-pressed', 'true');
+
+  // Every visible tab listens; the one you click in answers. The hint only
+  // matters when no tab is visible and one has to be guessed.
+  const res = await send(MSG.BROWSER_PICK, { hint: await lastFocusedHint() });
+  picking = false;
   btn.textContent = wasLabel;
+  btn.removeAttribute('aria-pressed');
 
   if (!res.ok) {
     const why = {
@@ -3107,8 +3241,9 @@ el('pickElement')?.addEventListener('click', async () => {
     return notice(why[res.error] ?? `Could not pick an element: ${explainReply(res)}`);
   }
 
-  // Escape, a click on nothing, or forty-five seconds of not choosing. All of
-  // them are answers rather than failures, so none of them gets an error card.
+  // Escape, a click on nothing, the button pressed again, or forty-five seconds
+  // of not choosing. All of them are answers rather than failures, so none of
+  // them gets an error card.
   if (!res.data?.picked) return;
 
   const pick = res.data;
@@ -3259,7 +3394,12 @@ function modelTakesImages(providerName = selectedProvider ?? defaultProvider, mo
   const item = providerCache.find((p) => p.name === providerName);
   if (!item || item.type === 'local') return false;
   const chosen = model ?? item.model;
-  return item.models?.find((m) => (m.id ?? m) === chosen)?.images === true;
+  const entry = item.models?.find((m) => (m.id ?? m) === chosen);
+  // Subscriptions default to seeing: their models are stored as bare names
+  // with no catalogue entry to say so, and every one the three adapters serve
+  // takes images. A model entry that says `images: false` still wins.
+  if (SUB_TYPES.has(item.type)) return entry?.images !== false;
+  return entry?.images === true;
 }
 
 /**
@@ -3276,13 +3416,14 @@ function strandedImages() {
 
 function updateAttachmentUI() {
   const bar = el('attachmentBar');
-  const tabs = attachedTabsContext.filter((item) => !item.element && !item.file && !item.image);
+  // No Tabs section: a tab is attached as its reference line in the draft and
+  // nothing else, the way Page always was. The tag beside it was a second copy
+  // of the same line that could disagree with the first once either was edited.
   const picks = attachedTabsContext.filter((item) => item.element);
   const files = attachedTabsContext.filter((item) => item.file);
   const images = attachedTabsContext.filter((item) => item.image);
 
   bar.hidden = attachedTabsContext.length === 0;
-  fillAttachGroup('attachTabsGroup', 'attachTabTags', tabs);
   fillAttachGroup('attachElementsGroup', 'attachElementTags', picks);
   fillAttachGroup('attachFilesGroup', 'attachFileTags', files);
   fillAttachGroup('attachImagesGroup', 'attachImageTags', images);
@@ -3326,7 +3467,21 @@ function fillAttachGroup(groupId, tagsId, items) {
     // description of the element — is text the *page* chose.
     const text = document.createElement('span');
     text.textContent = label;
-    text.title = item.element ? `${item.picked.selector}\n${item.url}` : item.url;
+    text.title = item.element ? `${item.picked.selector}\n${item.url}\nClick to find it in the page` : item.url;
+    if (item.element) {
+      // Clicking a selector finds it again: its tab to the front, the element
+      // scrolled to and outlined, and its reference back in the draft.
+      text.className = 'tag-reselect';
+      text.setAttribute('role', 'button');
+      text.tabIndex = 0;
+      text.addEventListener('click', () => reselectElement(item));
+      text.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          reselectElement(item);
+        }
+      });
+    }
     badge.append(text);
 
     const drop = document.createElement('button');
@@ -3347,6 +3502,54 @@ function fillAttachGroup(groupId, tagsId, items) {
     badge.append(drop);
     tags.append(badge);
   }
+}
+
+/**
+ * Find a picked element again from its tag.
+ *
+ * Its tab comes to the front and the agent looks for the mark, then for the
+ * clues the pick recorded if the page re-rendered and dropped it. Found: the
+ * element is scrolled to and outlined, and its reference goes back into the
+ * draft — replacing the old one if the number changed. Not found, or the tab
+ * is gone: the tag is removed, because a selector that points at nothing is
+ * worse than no selector — the model would act on it.
+ *
+ * A browser that cannot be reached is *not* a reason to remove it. Nothing
+ * looked, so nothing was learned about the element.
+ */
+async function reselectElement(item) {
+  const n = item.picked?.index;
+  const res = await send(MSG.BROWSER_RESELECT, { id: item.id, picked: item.picked, port: item.port });
+  if (!res.ok) {
+    notice(`Could not look for selector #${n}: ${explainReply(res)}`);
+    return;
+  }
+
+  if (!res.data?.found) {
+    const at = attachedTabsContext.indexOf(item);
+    if (at !== -1) attachedTabsContext.splice(at, 1);
+    updateAttachmentUI();
+    notice(res.data?.reason === 'tab_closed'
+      ? `Selector #${n} removed — its tab is closed.`
+      : `Selector #${n} removed — it is no longer on that page.`);
+    return;
+  }
+
+  const before = elementReference(item);
+  if (Number.isInteger(res.data.index) && res.data.index > 0 && res.data.index !== n) {
+    item.picked = { ...item.picked, index: res.data.index, selector: res.data.selector };
+    updateAttachmentUI();
+  }
+  const line = elementReference(item);
+
+  if (input.value.includes(before)) {
+    input.value = input.value.replace(before, line);
+  } else if (!input.value.includes(line)) {
+    const rest = input.value.replace(/^[\s]+/, '');
+    input.value = `${line}\n\n${rest}`;
+  }
+  input.dispatchEvent(new Event('input'));
+  input.focus();
 }
 
 /* ---------- attaching from this machine ---------- */
@@ -3666,6 +3869,39 @@ el('attachImage')?.addEventListener('click', () => {
   el('imageFileInput')?.click();
 });
 
+/**
+ * Ctrl+V of a picture attaches it, through the same resizer as Image….
+ *
+ * Only when the clipboard is a picture and not text: copying cells from a
+ * spreadsheet or a paragraph from a word processor also puts a rendered image
+ * on the clipboard, and attaching that on every text paste would be wrong far
+ * more often than right. A screenshot tool, or "Copy image" in a browser,
+ * carries no plain text and is attached.
+ *
+ * Attached even when the chosen model cannot read it — the bar says so, as it
+ * does for any image, and switching to a model that can sends it.
+ */
+input?.addEventListener('paste', async (event) => {
+  const items = [...(event.clipboardData?.items ?? [])];
+  const files = items
+    .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+    .map((item) => item.getAsFile())
+    .filter(Boolean);
+  if (files.length === 0) return;
+  if (items.some((item) => item.kind === 'string' && item.type === 'text/plain')) return;
+
+  event.preventDefault();
+  for (const file of files) {
+    const name = file.name && file.name !== 'image.png' ? file.name : 'pasted image';
+    try {
+      attachedTabsContext = [...attachedTabsContext, await prepareImage(file, name)];
+    } catch {
+      notice('Could not read the pasted image.');
+    }
+  }
+  updateAttachmentUI();
+});
+
 el('imageFileInput')?.addEventListener('change', async (event) => {
   const files = [...(event.target.files ?? [])];
   // The input keeps its value, so picking the same file twice in a row would
@@ -3683,17 +3919,73 @@ el('imageFileInput')?.addEventListener('change', async (event) => {
 });
 
 // Multi-Tab Modal
+/** Which opening of the tab picker is current, so a slow one cannot draw over a newer one. */
+let tabPickerOpening = 0;
+
 el('multiTabBtn')?.addEventListener('click', async () => {
   const modal = el('tabPickerModal');
   const tabListEl = el('tabList');
-  tabListEl.textContent = 'Loading tabs…';
+  const opening = ++tabPickerOpening;
   modal.hidden = false;
 
-  const res = await send(MSG.BROWSER_TABS, {});
+  /*
+   * Loading, and what loading is doing.
+   *
+   * The list comes from asking every open tab whether it is in front, and one
+   * tab that will not answer holds the rest — so "Loading tabs…" over a long
+   * wait read as a panel that had hung. The log says each step as the agent
+   * reports it, including which tab has not answered.
+   */
+  const status = document.createElement('div');
+  status.className = 'tab-loading';
+  const spinner = document.createElement('span');
+  spinner.className = 'tab-spinner';
+  spinner.setAttribute('aria-hidden', 'true');
+  const statusText = document.createElement('span');
+  statusText.textContent = 'Loading tabs…';
+  status.append(spinner, statusText);
+  const log = document.createElement('ol');
+  log.className = 'tab-log';
+  log.setAttribute('aria-live', 'polite');
+  tabListEl.replaceChildren(status, log);
+
+  const started = Date.now();
+  const tick = setInterval(() => {
+    statusText.textContent = `Loading tabs · ${((Date.now() - started) / 1000).toFixed(1)}s`;
+  }, 100);
+
+  const res = await browserSteps('tabs', {}, (step) => {
+    if (opening !== tabPickerOpening) return;
+    const line = document.createElement('li');
+    const at = document.createElement('span');
+    at.className = 'tab-log-at';
+    at.textContent = `${((step.ms ?? 0) / 1000).toFixed(1)}s`;
+    const what = document.createElement('span');
+    what.textContent = step.text;
+    line.append(at, what);
+    log.append(line);
+    line.scrollIntoView({ block: 'nearest' });
+  });
+  clearInterval(tick);
+  if (opening !== tabPickerOpening) return;
+
   if (!res.ok || !res.data) {
-    showError(tabListEl, `Could not load tabs: ${explainReply(res)}`);
+    spinner.remove();
+    status.classList.add('is-error');
+    // Through `showError`, so it carries a dismiss control; the log stays
+    // under it, since the log is where the reason it failed is.
+    showError(statusText, `Could not load tabs: ${explainReply(res)}`);
     return;
   }
+
+  // Folded once it has done its job: the list is what you came for, and the
+  // log stays one click away for when the list took longer than it should.
+  const seconds = ((Date.now() - started) / 1000).toFixed(1);
+  const details = document.createElement('details');
+  details.className = 'tab-log-wrap';
+  const summary = document.createElement('summary');
+  summary.textContent = `Log · ${log.children.length} step${log.children.length === 1 ? '' : 's'} · ${seconds}s`;
+  details.append(summary, log);
 
   tabListEl.replaceChildren();
   for (const tab of res.data.tabs ?? []) {
@@ -3723,6 +4015,7 @@ el('multiTabBtn')?.addEventListener('click', async () => {
     tabListEl.append(label);
   }
   if ((res.data.tabs ?? []).length === 0) tabListEl.textContent = 'No open tabs on the debug port.';
+  tabListEl.append(details);
 });
 
 el('closeTabModal')?.addEventListener('click', () => {
@@ -3744,11 +4037,10 @@ el('confirmTabSelection')?.addEventListener('click', async () => {
   if (failures.length) notice(`${failures.length} tab(s) could not be read: ${explainReply(failures[0])}`);
   if (pages.length === 0) return;
 
-  // Tabs replace *tabs*. This was a plain assignment, which also threw away any
-  // element you had picked — a separate section, a separate decision, and one
-  // that vanished without a word the moment you attached a page after it.
-  attachedTabsContext = [...attachedTabsContext.filter((item) => item.element || item.file || item.image), ...pages];
-  updateAttachmentUI();
+  // No tag, and nothing else in the attachment list is touched: a tab is its
+  // reference line in the draft, the same as Page. That also ends the old
+  // hazard here, where attaching tabs rewrote the list and each new kind of
+  // attachment was one more thing it could evict.
 
   /*
    * The references, then a blank line, then the caret — and whatever was

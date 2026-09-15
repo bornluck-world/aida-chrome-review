@@ -475,17 +475,15 @@ test('the chat bar is two groups, and the right one stays together', () => {
   assert.match(panelCss.match(/\.chat-bar \{[^}]*\}/s)?.[0] ?? '', /flex-wrap: wrap/);
 });
 
-test('tabs and picked elements are attached in separate sections', () => {
-  // Two kinds of thing: a document AIDA will read, and a mark AIDA wrote into a
-  // page. In one row they were told apart by a border colour alone.
-  for (const id of ['attachTabsGroup', 'attachTabTags', 'attachElementsGroup', 'attachElementTags']) {
-    assert.match(panelHtml, new RegExp(`id="${id}"`), `${id} is in the bar`);
+test('a tab is a reference in the draft, and only a picked element gets a tag', () => {
+  // Tabs used to get a tag as well as their reference line — two copies of one
+  // fact that disagreed as soon as either was edited. Page never had one.
+  for (const id of ['attachTabsGroup', 'attachTabTags']) {
+    assert.doesNotMatch(panelHtml, new RegExp(`id="${id}"`), `${id} is gone from the bar`);
   }
-  // Asserted as the rule rather than as the literal expression: a fourth kind
-  // of attachment should not break a test about the first two.
-  const tabsFilter = panelJs.match(/const tabs = attachedTabsContext\.filter\(\(item\) => ([^)]*)\)/)?.[1] ?? '';
-  for (const kind of ['element', 'file', 'image']) {
-    assert.ok(tabsFilter.includes(`!item.${kind}`), `a tab is not a ${kind}: ${tabsFilter}`);
+  assert.doesNotMatch(panelJs, /fillAttachGroup\('attachTabsGroup'/);
+  for (const id of ['attachElementsGroup', 'attachElementTags']) {
+    assert.match(panelHtml, new RegExp(`id="${id}"`), `${id} is in the bar`);
   }
   assert.match(panelJs, /const picks = attachedTabsContext\.filter\(\(item\) => item\.element\)/);
   // An empty section is not an empty label sitting in the bar.
@@ -516,21 +514,15 @@ test('attaching tabs does not throw away a picked element', () => {
   // It was a plain assignment over the whole list, so a page attached after an
   // element removed the element — silently, and the composer still carried the
   // reference line telling the model to use a mark that was no longer sent.
-  assert.ok(keptOnTabAttach().includes('item.element'), 'a picked element survives a tab attach');
+  // Tabs no longer touch the list at all, which is the strongest form of that.
+  assert.doesNotMatch(tabAttachHandler(), /attachedTabsContext\s*=/, 'the tab picker leaves the attachment list alone');
 });
 
-/**
- * What the tab picker promises to keep when it replaces the tab list.
- *
- * Found by walking back from `, ...pages]` rather than by matching the whole
- * assignment: the list of kinds grows every time a section is added, and a
- * test that pins the literal breaks on work it has nothing to say about.
- */
-function keptOnTabAttach() {
-  const end = panelJs.indexOf(', ...pages]');
-  if (end === -1) return '';
-  const arrow = panelJs.lastIndexOf('(item) => ', end);
-  return arrow === -1 ? '' : panelJs.slice(arrow + '(item) => '.length, end).replace(/\)+$/, '');
+/** The body of the tab picker's confirm handler. */
+function tabAttachHandler() {
+  const start = panelJs.indexOf("el('confirmTabSelection')?.addEventListener");
+  if (start === -1) return '';
+  return panelJs.slice(start, panelJs.indexOf('\n});', start));
 }
 
 test('every message can be quoted, copied and branched from', () => {
@@ -635,12 +627,10 @@ test('a mistyped path is caught before it costs a turn', () => {
 test('files are their own section, and tabs do not evict them', () => {
   assert.match(panelHtml, /id="attachFilesGroup"/);
   assert.match(panelJs, /const files = attachedTabsContext\.filter\(\(item\) => item\.file\)/);
-  // The tab picker replaces tabs. It has already eaten one kind of attachment
-  // by being a plain assignment; every new section is another chance to.
-  const kept = keptOnTabAttach();
-  for (const kind of ['element', 'file', 'image']) {
-    assert.ok(kept.includes(`item.${kind}`), `attaching tabs must not evict a ${kind}: ${kept}`);
-  }
+  // The tab picker once ate other attachments by being a plain assignment over
+  // the list; it does not write to the list now, so it cannot evict anything.
+  assert.ok(tabAttachHandler().length > 0, 'the handler is found');
+  assert.doesNotMatch(tabAttachHandler(), /attachedTabsContext\s*=/);
 });
 
 test('an image is offered only to a model that can read one', () => {
@@ -650,6 +640,9 @@ test('an image is offered only to a model that can read one', () => {
   const body = fn.slice(0, fn.indexOf('\n}'));
   assert.match(body, /item\.type === 'local'\) return false/);
   assert.match(body, /\.images === true/);
+  // A subscription model is a bare name with no catalogue entry, and every one
+  // the adapters serve reads images — so it sees unless a model says it cannot.
+  assert.match(body, /SUB_TYPES\.has\(item\.type\)\) return entry\?\.images !== false/);
   // And it is said where the attachment is, not at send time — you should find
   // out while you are still choosing a model.
   assert.match(panelJs, /function strandedImages\(\)/);

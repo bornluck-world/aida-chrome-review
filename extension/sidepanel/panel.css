@@ -683,6 +683,33 @@ body.panel {
 .tab-pick > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-pick-id { font-family: var(--mono); font-size: 9.5px; color: var(--muted); }
 
+/*
+ * The tab picker while it loads: a spinner, the elapsed time, and the agent's
+ * steps as they arrive. Folded into a <details> once the list is drawn.
+ */
+.tab-loading { display: flex; align-items: center; gap: 8px; padding: 6px 2px; font-size: 12px; }
+.tab-loading.is-error { color: var(--bad); }
+.tab-spinner {
+  width: 12px; height: 12px; flex: 0 0 auto;
+  border: 2px solid var(--line); border-top-color: var(--accent);
+  border-radius: 50%; animation: tab-spin 0.8s linear infinite;
+}
+@keyframes tab-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .tab-spinner { animation: none; } }
+.tab-log {
+  list-style: none; margin: 0; padding: 4px 0; max-height: 9em; overflow-y: auto;
+  font-family: var(--mono); font-size: 10px; color: var(--muted);
+}
+.tab-log li { display: flex; gap: 8px; min-width: 0; }
+.tab-log li > span:last-child { overflow-wrap: anywhere; }
+.tab-log-at { flex: 0 0 3.2em; text-align: right; opacity: 0.8; }
+.tab-log-wrap { margin-top: 6px; font-size: 11px; color: var(--muted); }
+.tab-log-wrap summary { cursor: pointer; }
+
+/* A selector tag finds its element again when clicked. */
+.tag-reselect { cursor: pointer; }
+.tag-reselect:hover, .tag-reselect:focus-visible { text-decoration: underline; }
+
 .memory-label { font-size: 10.5px; color: var(--muted); margin-top: 4px; }
 .memory-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .memory-actions button { flex: 0 0 auto; font-size: 10.5px; padding: 4px 10px; margin-left: auto; }

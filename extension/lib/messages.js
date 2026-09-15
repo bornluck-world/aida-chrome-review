@@ -78,6 +78,8 @@ export const MSG = {
   BROWSER_TABS: 'aida/browserTabs',
   BROWSER_PAGE: 'aida/browserPage',
   BROWSER_PICK: 'aida/browserPick',
+  BROWSER_PICK_CANCEL: 'aida/browserPickCancel',
+  BROWSER_RESELECT: 'aida/browserReselect',
   // The shell ceiling, read and set from the Tools panel. It was already
   // settable — by editing config.json and restarting — which is a poor answer
   // to "why is this asking me to approve every command?".
@@ -133,6 +135,15 @@ export const PORT_JOB = 'aida/job';
  * that closes is a reader leaving, not a decision.
  */
 export const PORT_TURN = 'aida/turn';
+
+/**
+ * Page and Tabs, reported step by step.
+ *
+ * A port rather than one message because the answer is many lines over a few
+ * seconds — which tab is being asked, which one has not answered — and those
+ * lines are the point: the wait they describe used to look like a hang.
+ */
+export const PORT_BROWSER = 'aida/browser';
 
 /** Every type this build of the extension knows how to send. */
 const KNOWN_TYPES = new Set(Object.values(MSG));

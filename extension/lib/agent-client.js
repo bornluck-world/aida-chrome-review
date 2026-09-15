@@ -508,8 +508,53 @@ export async function browserPage({ id, port, text } = {}) {
  * timeout is set, deliberately: the deadline belongs to the page, which is the
  * only side that knows whether the overlay is still up.
  */
-export async function browserPick({ id, port } = {}) {
-  return request('/browser/pick', { method: 'POST', body: { id, port: await ownPort(port) } });
+export async function browserPick({ id, port, hint } = {}) {
+  return request('/browser/pick', { method: 'POST', body: { id, port: await ownPort(port), hint } });
+}
+
+/** End the pick that is waiting — the Selector button pressed a second time. */
+export async function browserPickCancel() {
+  return request('/browser/pick/cancel', { method: 'POST', body: {} });
+}
+
+/** Bring a picked element's tab forward, find the element, and outline it. */
+export async function browserReselect({ id, picked, port } = {}) {
+  return request('/browser/reselect', { method: 'POST', body: { id, picked, port: await ownPort(port) } });
+}
+
+/**
+ * Page or Tabs, as the steps happen: `step` events, then one `result` or `error`.
+ *
+ * `kind` is `page` or `tabs`, and names the route; the body is what the plain
+ * route takes, plus the last-focused `hint` for Page.
+ */
+export async function* browserStream(kind, body = {}, { signal } = {}) {
+  if (kind !== 'page' && kind !== 'tabs') throw new AgentError('invalid_request', 0);
+  const settings = await getSettings();
+  if (!settings.token) throw new AgentError('not_paired', 0);
+
+  const base = agentBase({ port: settings.port });
+  let res;
+  try {
+    res = await fetch(`${base}/browser/${kind}/stream`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${settings.token}`,
+        accept: 'text/event-stream',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ ...body, port: await ownPort(body.port) }),
+      signal,
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+    throw new AgentError('agent_unreachable', 0);
+  }
+  if (!res.ok) {
+    const data = safeParse(await res.text());
+    throw new AgentError(data?.error ?? `http_${res.status}`, res.status);
+  }
+  yield* sseEvents(res);
 }
 
 /**

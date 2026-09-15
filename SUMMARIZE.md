@@ -9535,3 +9535,114 @@ summary also rides every subsequent system prompt; there is deliberately no
 fixed ceiling or length instruction. If summaries prove too large in practice,
 the agreed lever is a word target in the prompt, not truncating the useful end
 with a smaller cap.
+
+
+## D193
+
+### Browser context says what it is doing, and picks from the page you point at
+
+Five reports in one pass: Page and Tabs sat silent for seconds, Escape often did
+nothing during a pick, a pick only worked in one of several visible pages, a tab
+got a tag that duplicated its own reference line, and subscription models were
+refused images every adapter already sends.
+
+**The wait had one cause, and it was a missing timeout.** Finding "the tab in
+front" asks every open tab for `document.hasFocus()` and `visibilityState`, all
+at once, and waits for all of them. No call carried a bound of its own, so each
+inherited the CDP transport's twenty seconds: one tab blocked on an `alert`, a
+discarded tab or a crashing renderer held Page and Tabs while every other tab
+had answered in milliseconds. Each probe call now carries 1.5 seconds and a tab
+that misses it is skipped, which is the treatment an unreadable tab already got.
+Measured against the real browser afterwards: three tabs, about 70ms.
+
+**And now it is visible.** `POST /browser/page/stream` and
+`POST /browser/tabs/stream` run the same work as the plain routes and write
+server-sent `step` frames as it happens — connecting, how many tabs, each tab
+answering or being skipped by name, which one was chosen and why — then exactly
+one `result` or `error`. The worker relays them on a new `PORT_BROWSER`. Page
+pins its balloon open and rewrites it per step, ending on "Attached: title" or
+the error; Tabs shows a spinner, elapsed seconds and the log lines, folded into
+a `<details>` once the list is drawn. The plain routes remain for other callers.
+
+**Ambiguity is broken by the last-focused tab, and says so.** While AIDA's panel
+has focus no page reports `hasFocus()`, which is exactly when its buttons are
+clicked, so two windows side by side meant two visible candidates and document
+order choosing between them. The panel now sends the active tab of Chrome's
+last-focused *normal* window as a `hint`, matched by URL then title, because a
+CDP target id and a `chrome.tabs` id number the same tab differently. It is used
+only to break a tie, and the step line says it was a tie-break, not a reading.
+
+**A pick listens in every visible tab.** The overlay used to go into the focus
+probe's single guess, so the page under the mouse was often not the one waiting
+for the click. It is injected into each visible tab now; only the one under the
+pointer draws a box, because `mousemove` only reaches that window. The first
+page to answer — a click, a click on nothing, Escape — wins, and the others are
+told to cancel with `elsewhere` rather than left with an overlay for forty-five
+seconds. Background tabs are skipped: nobody can click them. A named tab is
+still exactly that tab.
+
+**The second press cancels, because Escape cannot be relied on.** Escape is
+heard by the page, and the page does not have the keyboard when the press that
+started the pick landed in the panel. `POST /browser/pick/cancel` ends the
+waiting pick through the same `__aidaPickCancel` hook, and the pick resolves as
+`cancelled: 'button'` — an answer, like every other cancel, not an error.
+
+**A selector tag finds its element again.** Clicking it runs
+`POST /browser/reselect`: the tab is activated first, then the page looks for
+the mark, then — if a re-render dropped it — for the recorded clues. A clue
+match must share the tag and score at least four across path (2), each stable
+attribute (2) and the start of the text (3), so a different button in the same
+place is not taken for the one picked. Found that way it gets its old number
+back, or the next free one if another element has taken it, and the panel
+updates the tag and swaps the reference line in the draft. Found either way, it
+is scrolled to, outlined, and its reference is put back in the textbox.
+`{ found: false }` — element gone or tab closed — removes the tag with a
+notice, because a selector pointing at nothing is worse than none: the model
+would act on it. A browser that could not be reached leaves the tag alone;
+nothing looked, so nothing was learned. `RESELECT` is built by a function so
+the clues travel as JSON, and like the other injected scripts carries no
+backslash in its template.
+
+**A tab is its reference line, not a tag as well.** Page never made one. Tabs
+did, and the tag was a second copy of a fact that already sat in the draft and
+disagreed with it as soon as either was edited. The Tabs group is gone from the
+bar and the tab picker no longer writes to the attachment list — which also
+retires the hazard it kept re-creating, where each new kind of attachment was
+one more thing a tab attach could evict.
+
+**Subscription models see.** `modelTakesImages` read `images === true` off the
+model entry, and subscription models are stored as bare names with no entry to
+carry it, so every one was refused a picture the adapters send. For `claude`,
+`codex` and `antigravity` it is now true unless an entry says `images: false`.
+
+**Ctrl+V attaches a picture** through the same resizer as Image…, including the
+warning when the chosen model cannot read it. Only when the clipboard has no
+plain text: spreadsheets and word processors put a rendered image beside copied
+text, and attaching that on every text paste would be wrong far more often than
+right. Screenshot tools and "Copy image" carry none, so they attach.
+
+**A worker that predates the port answers nothing at all.** An MV3 worker
+ignores a `connect` to a port name it has no listener for — no message and no
+disconnect — so `browserSteps` treats eight seconds without a first event as
+`extension_stale` rather than waiting for ever. The agent writes its first step
+the moment the request arrives, so a live worker is never close to that.
+
+**Proven:** 8 new tests in `browser-tabs.test.js` and 5 rewritten across it and
+`chat-ui.test.js`; all 13 fail against the previous source. They cover the
+steps in order down to the skipped tab, the probe bound on every attach and
+evaluate, the last-focused tie-break and its fallback, a pick injected into
+every visible tab but not a background one with the other page cancelled and
+both detached, the second press resolving a waiting pick as `button`, reselect
+activating the tab before it looks, both `found: false` reasons, the built
+`RESELECT` parsing with no escapes, and the streamed routes' frames, error frame
+and 400. Root `npm test`: 1,019 total, 997 passing, 15 failing, 7 cancelled —
+the same 15 failures and 7 cancellations as a clean checkout (1,011 total),
+diffed by name. Live, read-only: `list` and `read` against Chrome on 19222
+reported every step, 0 focused and 1 visible with a terminal in front.
+
+**Not yet exercised live:** the multi-tab overlay, the button cancel and
+reselect in real pages, which inject into open tabs and wait for a restart of
+8787 and a reload of the extension. The clue threshold is a judgment, not a
+measurement: a page that rebuilds an element *and* changes its text and
+attributes will lose the tag, which is the intended side to err on.
+

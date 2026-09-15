@@ -232,27 +232,41 @@ test('the routes answer, and name the port when Chrome is not listening', async 
 
 /* ---------- the element picker ---------- */
 
-test('a pick returns the mark left on the element, from the tab in front', async () => {
-  const seen = [];
+test('a pick listens in every visible tab, and the one clicked in answers', async () => {
+  // The picker used to go into one tab — the focus probe's guess — and with two
+  // windows side by side the page under the mouse was often not the one
+  // listening. Every visible page listens now; the first to answer wins.
+  const injected = [];
+  const cancelled = [];
+  let releaseT1;
   const session = fakeSession(
-    [page('t1', 'https://example.com/a'), page('t2', 'https://example.com/b')],
+    [page('t1', 'https://example.com/a'), page('t2', 'https://example.com/b'), page('bg', 'https://example.com/c')],
     {
       evaluate: (id, expression) => {
-        // The activity probe runs against every tab first; only the picker
-        // expression is the one under test.
-        if (!expression.includes('data-aida-selector')) {
-          return { result: { value: { visible: true, focused: id === 't2' } } };
+        if (expression.startsWith('window.__aidaPickCancel')) {
+          cancelled.push([id, expression]);
+          if (id === 't1') releaseT1();
+          return { result: { value: null } };
         }
-        seen.push(id);
-        return {
-          result: {
-            value: {
-              url: 'https://example.com/b',
-              title: 'B',
-              picked: { index: 3, selector: '[data-aida-selector="3"]', describes: 'h2#title.price' },
+        if (expression.includes('data-aida-picker')) {
+          injected.push(id);
+          // t1 waits for a click that never comes; t2 is where the click lands.
+          if (id === 't1') {
+            return new Promise((resolve) => {
+              releaseT1 = () => resolve({ result: { value: { cancelled: 'elsewhere' } } });
+            });
+          }
+          return {
+            result: {
+              value: {
+                url: 'https://example.com/b',
+                title: 'B',
+                picked: { index: 3, selector: '[data-aida-selector="3"]', describes: 'h2#title.price' },
+              },
             },
-          },
-        };
+          };
+        }
+        return { result: { value: { visible: id !== 'bg', focused: false } } };
       },
     },
   );
@@ -260,12 +274,15 @@ test('a pick returns the mark left on the element, from the tab in front', async
   const tabs = createBrowserTabs({}, { connect: async () => session });
   const out = await tabs.pick({});
 
-  assert.deepEqual(seen, ['t2'], 'the focused tab, not the first one listed');
-  assert.equal(out.id, 't2');
+  assert.deepEqual(injected.sort(), ['t1', 't2'], 'every visible tab, and not the background one');
+  assert.equal(out.id, 't2', 'the tab that was clicked in');
   assert.equal(out.picked.selector, '[data-aida-selector="3"]');
+  // The other page is told to stop rather than left with an overlay for 45s.
+  assert.deepEqual(cancelled.map(([id]) => id), ['t1']);
+  assert.match(cancelled[0][1], /"elsewhere"/);
   // The session is handed back whatever happens; a leaked attachment keeps a
   // debugger banner on the user's tab.
-  assert.ok(session.detached.includes('s-t2'));
+  assert.ok(session.detached.includes('s-t1') && session.detached.includes('s-t2'));
 });
 
 test('a cancelled pick is an answer, not an error', async () => {
@@ -397,4 +414,185 @@ test('both injected scripts are valid JavaScript once built', () => {
     assert.ok(!script.includes('${'), 'nothing was left uninterpolated');
     build(script);
   }
+});
+
+
+/* ---------- saying what it is doing ---------- */
+
+test('the steps of finding the page are reported in order, down to the tab that did not answer', async () => {
+  const session = fakeSession([page('t1', 'https://a.test', 'Alpha'), page('t2', 'https://b.test', 'Beta')], {
+    evaluate: (id, expression) => {
+      if (expression.includes('visibilityState')) {
+        if (id === 't1') throw new Error('Target closed');
+        return { result: { value: { visible: true, focused: true } } };
+      }
+      return { result: { value: {} } };
+    },
+  });
+  const steps = [];
+  const tabs = createBrowserTabs({}, { connect: async () => session });
+  const out = await tabs.read({ text: false, onStep: (text) => steps.push(text) });
+
+  assert.equal(out.id, 't2');
+  assert.match(steps[0], /Connecting to Chrome on port 19222/);
+  assert.match(steps[1], /Connected — 2 tabs open/);
+  assert.ok(steps.some((line) => /No answer from Alpha — skipped/.test(line)), steps.join(' | '));
+  assert.match(steps.at(-1), /In front: Beta/);
+});
+
+test('one frozen tab cannot hold the focus probe for the transport\'s twenty seconds', async () => {
+  // Each probe call carries its own short bound. Without one it inherited the
+  // CDP default, and a tab blocked on an alert held Page and Tabs for 20s.
+  const bounds = [];
+  const session = fakeSession([page('t1', 'https://a.test')], {
+    evaluate: () => ({ result: { value: { visible: true, focused: true } } }),
+  });
+  const send = session.send.bind(session);
+  session.send = (method, params, sessionId, options) => {
+    if (method === 'Target.attachToTarget' || method === 'Runtime.evaluate') bounds.push(options?.timeoutMs);
+    return send(method, params, sessionId);
+  };
+  await createBrowserTabs({}, { connect: async () => session }).list({});
+  assert.ok(bounds.length >= 2);
+  for (const ms of bounds) assert.ok(ms > 0 && ms <= 2_000, `probe bounded, got ${ms}`);
+});
+
+test('several visible tabs and none focused: the last-focused tab decides, and says so', async () => {
+  const session = fakeSession([page('t1', 'https://a.test', 'A'), page('t2', 'https://b.test', 'B')], {
+    evaluate: (_id, expression) => (expression.includes('visibilityState')
+      ? { result: { value: { visible: true, focused: false } } }
+      : { result: { value: {} } }),
+  });
+  const steps = [];
+  const tabs = createBrowserTabs({}, { connect: async () => session });
+  const out = await tabs.read({ text: false, hint: { url: 'https://b.test', title: 'B' }, onStep: (t) => steps.push(t) });
+  assert.equal(out.id, 't2', 'not document order');
+  assert.match(steps.at(-1), /2 tabs could be it — using the last focused: B/);
+
+  const guessed = await tabs.read({ text: false, hint: { url: 'https://elsewhere.test' } });
+  assert.equal(guessed.id, 't1', 'a hint that matches nothing falls back to the first candidate');
+});
+
+/* ---------- ending a pick, and finding a pick again ---------- */
+
+test('a second press ends a waiting pick the way Escape would', async () => {
+  let release;
+  const session = fakeSession([page('t1', 'https://a.test')], {
+    evaluate: (_id, expression) => {
+      if (expression.startsWith('window.__aidaPickCancel')) {
+        release(JSON.parse(expression.match(/\((".*")\)$/)[1]));
+        return { result: { value: null } };
+      }
+      if (expression.includes('data-aida-picker')) {
+        return new Promise((resolve) => {
+          release = (why) => resolve({ result: { value: { cancelled: why } } });
+        });
+      }
+      return { result: { value: { visible: true, focused: true } } };
+    },
+  });
+  const tabs = createBrowserTabs({}, { connect: async () => session });
+
+  assert.deepEqual(await tabs.cancelPick(), { cancelled: false }, 'nothing waiting is not an error');
+  const waiting = tabs.pick({});
+  // Let the pick reach the page before pressing again.
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(await tabs.cancelPick(), { cancelled: true });
+  const out = await waiting;
+  assert.equal(out.cancelled, 'button');
+  assert.equal(out.picked, undefined);
+});
+
+test('reselect brings the tab forward and reports what the page found', async () => {
+  const activated = [];
+  const session = fakeSession([page('t1', 'https://a.test')], {
+    evaluate: (_id, expression) => {
+      assert.match(expression, /data-aida-selector/);
+      return { result: { value: { found: true, how: 'fingerprint', index: 3, selector: '[data-aida-selector="3"]' } } };
+    },
+  });
+  const send = session.send.bind(session);
+  session.send = (method, params, sessionId, options) => {
+    if (method === 'Target.activateTarget') { activated.push(params.targetId); return Promise.resolve({}); }
+    return send(method, params, sessionId, options);
+  };
+  const tabs = createBrowserTabs({}, { connect: async () => session });
+
+  const out = await tabs.reselect({ id: 't1', picked: { index: 3, describes: 'button', text: 'Buy' } });
+  assert.deepEqual(activated, ['t1'], 'in front before it scrolls');
+  assert.equal(out.found, true);
+  assert.equal(out.how, 'fingerprint');
+  assert.ok(session.detached.includes('s-t1'));
+});
+
+test('a reselect that cannot find its element, or its tab, answers rather than throws', async () => {
+  const session = fakeSession([page('t1', 'https://a.test')], {
+    evaluate: () => ({ result: { value: { found: false } } }),
+  });
+  const send = session.send.bind(session);
+  session.send = (method, ...rest) => (method === 'Target.activateTarget' ? Promise.resolve({}) : send(method, ...rest));
+  const tabs = createBrowserTabs({}, { connect: async () => session });
+
+  const gone = await tabs.reselect({ id: 't1', picked: { index: 9 } });
+  assert.equal(gone.found, false);
+  assert.equal(gone.reason, 'not_found');
+
+  const closed = await tabs.reselect({ id: 'nope', picked: { index: 9 } });
+  assert.equal(closed.found, false);
+  assert.equal(closed.reason, 'tab_closed');
+});
+
+test('the reselect script parses once built and carries no escapes', () => {
+  const built = SCRIPTS.RESELECT({
+    index: 3,
+    describes: 'button#buy.primary',
+    path: 'main > div:nth-of-type(2) > button',
+    attrs: { 'aria-label': 'Buy "now"' },
+    text: 'Buy now for £5…',
+  });
+  assert.doesNotThrow(() => new Function(`return ${built};`));
+  assert.ok(!String(SCRIPTS.RESELECT).includes(String.fromCharCode(92)), 'the template carries no escapes');
+  // Mark first, then the clues — and a found element is shown, not just reported.
+  assert.ok(built.indexOf("how = el ? 'mark' : null") < built.indexOf("how = 'fingerprint'"));
+  assert.match(built, /scrollIntoView/);
+});
+
+test('page and tabs stream their steps, then one result', async (t) => {
+  const { startTestAgent } = await import('./helpers.js');
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+
+  agent.ctx.browser = createBrowserTabs({}, {
+    connect: async () => fakeSession([page('t1', 'https://a.test', 'A')], {
+      evaluate: () => ({ result: { value: { visible: true, focused: true } } }),
+    }),
+  });
+
+  const frames = async (path, body) => {
+    const res = await agent.fetch(path, { method: 'POST', headers: auth, body: JSON.stringify(body) });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type'), /text\/event-stream/);
+    return (await res.text()).split('\n\n').filter(Boolean).map((f) => JSON.parse(f.replace(/^data: /, '')));
+  };
+
+  const page1 = await frames('/browser/page/stream', { text: false });
+  assert.ok(page1.length > 2);
+  assert.ok(page1.slice(0, -1).every((f) => f.type === 'step' && typeof f.text === 'string'));
+  assert.equal(page1.at(-1).type, 'result');
+  assert.equal(page1.at(-1).data.id, 't1');
+
+  const list = await frames('/browser/tabs/stream', {});
+  assert.deepEqual(list.at(-1).data.tabs.map((tab) => tab.id), ['t1']);
+
+  agent.ctx.browser = createBrowserTabs({}, { connect: async () => { throw new Error('nope'); } });
+  const down = await frames('/browser/page/stream', {});
+  assert.equal(down.at(-1).type, 'error');
+  assert.equal(down.at(-1).error, 'browser_not_connected');
+
+  const cancel = await agent.fetch('/browser/pick/cancel', { method: 'POST', headers: auth, body: '{}' });
+  assert.deepEqual(await cancel.json(), { cancelled: false });
+
+  const bad = await agent.fetch('/browser/reselect', { method: 'POST', headers: auth, body: JSON.stringify({ id: 't1' }) });
+  assert.equal(bad.status, 400);
 });
