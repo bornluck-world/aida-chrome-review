@@ -10027,3 +10027,67 @@ found, where the old test found no window. Two tests in `chat-ui.test.js`: the
 ordering and the ancestry walk, which fails with the script stashed, and a
 regression guard on the `.sh` sending TERM before KILL.
 
+
+## D200
+
+### One subscription, three houses' models, and a request shaped for one of them
+
+Antigravity resells Gemini, Claude and GPT-OSS behind one endpoint, and AIDA
+built one request for all of them. Gemini answered it. Claude did not, and it
+failed in three separate places — each one hidden until the one before it was
+fixed, which is why this is written down in the order it was found.
+
+**Every message: the output ceiling belonged to another model.** `describe()`
+read limits for `currentModel()` — whatever the provider was pointed at — while a
+turn names its own ([D188](#d188)). A conversation bound to Claude, on a
+provider pointed at Gemini, went out with Gemini's `maxOutputTokens: 65536`
+against Claude's 64,000 and came back `Request contains an invalid argument`.
+`chat.js` had been passing `describe({ model })` all along; the adapter ignored
+the argument. Limits are read for the turn's model now, and an ask above the
+ceiling is clamped, because above it is only ever a 400.
+
+**The body now matches the IDE's, from fields the backend publishes.**
+`fetchAvailableModels` states a `thinkingBudget` and `supportsThinking` per model
+— 1024 for Claude, 8192 for GPT-OSS, 1001 / 4000 / −1 across the Gemini
+variants — and the IDE's captured requests carry exactly those numbers in
+`generationConfig.thinkingConfig`. They are stored with the other limits and
+sent the same way, with `includeThoughts: true`. `temperature` is **not** sent
+beside them: the IDE never does, and the Anthropic side rejects a temperature
+other than 1 with thinking on. `systemInstruction` carries `role: 'user'`, as
+the IDE's does. A record from before these fields were stored sends exactly the
+request that went out before — nothing is invented for a model that said
+nothing.
+
+**After a tool call: empty parts.** Claude streams `{ text: "" }` either side of
+a function call. Replayed verbatim, the backend made each one an Anthropic text
+block: `messages.1.content.0.text.text: Field required`. Gemini's side shrugs at
+them, which is why every Gemini tool loop worked.
+
+**With thinking on: fragments.** Claude's reasoning arrives as a `thought` part
+per streamed chunk, with the signature on a later part of its own. Replayed as
+it came, each fragment became its own thinking block and every unsigned one was
+refused: `thinking.signature: Field required`. The IDE never sends fragments —
+its capture shows one `thought` part per turn holding all of the reasoning,
+signed, for Claude and Gemini alike. So a run of thoughts is joined at replay,
+and **a signature ends a run**: two signed thoughts are never folded together,
+so no signature is lost or moved onto reasoning it did not sign. That is what
+keeps this inside [D181](#d181)'s verbatim rule rather than against it. Shaped
+at replay rather than at collection, so a conversation already saved works again
+without a rewrite.
+
+**Not a body problem: GPT-OSS capacity.** Most attempts answered
+`MODEL_CAPACITY_EXHAUSTED` (503) — and so did the IDE's own capture, for the
+same model, on the same afternoon. When it had capacity it completed a full tool
+loop with the new body. The backend's per-model experiments include
+`retry_model_capacity_exhausted`, so the IDE retries this; AIDA reports it and
+stops. That is a separate decision, not taken here.
+
+**Proven live, through the real adapter and the real shell tool:** a first
+message and a two-round tool loop on `claude-sonnet-4-6`,
+`claude-opus-4-6-thinking`, `gemini-3.8-flash-high` and `gemini-3.1-pro-low` —
+all pass, where both Claude models failed before — with the `generationConfig`
+sent compared field by field to the IDE capture. Five tests in `subs.test.js`;
+four fail with the adapter stashed, and the fifth is the guard that an old record
+sends the old request. Root `npm test`: 1,069 total, 1,048 passing, 14 failing,
+7 cancelled — no failing name that did not fail before.
+

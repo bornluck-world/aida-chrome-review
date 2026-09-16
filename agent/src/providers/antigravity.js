@@ -98,6 +98,68 @@ export function vendorOf(id) {
   return VENDORS.find(([pattern]) => pattern.test(name))?.[1] ?? null;
 }
 
+/**
+ * A part with nothing in it: no text, no call, no signature.
+ *
+ * Claude streams these through Antigravity — an empty `{ text: "" }` before a
+ * function call and another after it — and the backend turns each one it is
+ * sent back into an Anthropic text block, which Anthropic refuses outright:
+ * `messages.1.content.0.text.text: Field required`. Gemini's side shrugs at
+ * them, which is why a tool loop worked on every Gemini model and failed on
+ * the second round of every Claude one.
+ *
+ * Narrow on purpose. "Replay verbatim" is still the rule ([D181](../../../SUMMARIZE.md#d181)):
+ * a part can carry a signature on an empty text, and that one is load-bearing
+ * — only a part whose every key is empty prose is dropped.
+ */
+function isEmptyPart(part) {
+  if (!part || typeof part !== 'object') return false;
+  const keys = Object.keys(part);
+  return keys.every((k) => k === 'text' || k === 'thought') && !part.text;
+}
+
+/**
+ * A model turn's parts, shaped the way the IDE sends them back.
+ *
+ * Claude's reasoning arrives through Antigravity in fragments — a `thought`
+ * part per streamed chunk, then one more carrying the only `thoughtSignature`.
+ * Replayed as they came, the backend made each fragment its own Anthropic
+ * thinking block and Anthropic refused every block but the signed one:
+ * `messages.1.content.1.thinking.signature: Field required`. The IDE never sends
+ * fragments. It sends one `thought` part holding the whole of the reasoning,
+ * signed — measured in its own capture, for Claude and for Gemini alike.
+ *
+ * So a run of consecutive `thought` parts becomes one, text joined in order
+ * and the signature kept. **A signature ends a run**, which is what keeps this
+ * inside the verbatim rule ([D181](../../../SUMMARIZE.md#d181)): two signed
+ * thoughts are never folded together, so no signature is ever lost or moved
+ * onto reasoning it did not sign. Then parts with nothing left in them go.
+ */
+function forReplay(parts) {
+  const out = [];
+  let run = null;
+  const close = () => {
+    if (run) out.push(run);
+    run = null;
+  };
+  for (const part of parts) {
+    if (part && typeof part === 'object' && part.thought === true && !part.functionCall) {
+      if (!run) {
+        run = { ...part, text: part.text ?? '' };
+      } else {
+        run.text += part.text ?? '';
+        if (part.thoughtSignature) run.thoughtSignature = part.thoughtSignature;
+      }
+      if (part.thoughtSignature) close();
+      continue;
+    }
+    close();
+    out.push(part);
+  }
+  close();
+  return out.filter((part) => !isEmptyPart(part));
+}
+
 /** A part this adapter produced, as opposed to prose the panel stored. */
 function isModelPart(part) {
   return Boolean(part) && typeof part === 'object'
@@ -155,7 +217,13 @@ function toContents(messages) {
       for (const part of raw) {
         if (part?.functionCall?.id) known.set(part.functionCall.id, part.functionCall.name);
       }
-      contents.push({ role: 'model', parts: raw });
+      // Filtered at replay rather than when the parts were collected, so a
+      // conversation already saved with the empty parts in it works again
+      // without being rewritten.
+      const parts = forReplay(raw);
+      // A model turn that was nothing but empty parts carries nothing, and an
+      // empty `parts` array is its own 400.
+      if (parts.length) contents.push({ role: 'model', parts });
       continue;
     }
 
@@ -270,8 +338,19 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     return list[0] ?? null;
   }
 
-  /** What the current model can hold, as the backend last stated it. */
-  const limitsNow = () => subLimits(SUB_ID, currentModel(), storeOpts) ?? {};
+  /**
+   * What a model can hold and how it reasons, as the backend last stated it.
+   *
+   * **Per model, not per provider.** This read `currentModel()` — the model
+   * the provider happens to be pointed at — while a turn names its own
+   * ([D188](../../../SUMMARIZE.md#d188)). So a conversation bound to Claude,
+   * on a provider whose active model was Gemini, was sent Gemini's 65,536
+   * output ceiling against Claude's 64,000, and every message it sent came
+   * back `Request contains an invalid argument`. The subscription resells
+   * three houses' models; one set of numbers for all of them was never right.
+   */
+  const limitsFor = (model) => subLimits(SUB_ID, model, storeOpts) ?? {};
+  const limitsNow = () => limitsFor(currentModel());
 
   /**
    * The parameters a turn carries, resolved by the code that sends them.
@@ -279,25 +358,45 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
    * The same seam every other adapter exposes for Overview ([D76](../../../SUMMARIZE.md#d76)).
    * `stream` reads it below, so the pane cannot drift from the request.
    */
-  function describe({ maxTokens = null } = {}) {
-    const stated = limitsNow();
+  function describe({ maxTokens = null, model: forModel = null } = {}) {
+    const model = forModel || currentModel();
+    const stated = limitsFor(model);
+    // The request the IDE sends, which differs per family only through what
+    // the backend publishes for each model: its output ceiling and its thinking
+    // budget. Thinking is sent when the model says it thinks and states a
+    // budget; a record from before those fields were stored sends neither, and
+    // is exactly the request that went out before this.
+    const thinkingBudget = stated.supportsThinking === true && Number.isFinite(stated.thinkingBudget)
+      ? stated.thinkingBudget
+      : null;
+    const ceiling = Number.isFinite(stated.maxOutputTokens) ? stated.maxOutputTokens : null;
+    const asked = maxTokens ?? config.maxTokens ?? ceiling ?? FALLBACK_MAX_OUTPUT;
     return {
-      model: currentModel(),
+      model,
       // The model's own ceiling before the fallback, because 8,192 is not a
       // conservative default here — it is a truncated reply. Gemini 3 reasons
       // on every turn and charges the thinking to this same budget: a probe
       // that answered in 26 tokens spent 157 thinking, so a cap sized for a
       // non-reasoning model cuts the answer off before it starts. An explicit
       // `maxTokens` from the caller still wins over both.
-      maxOutputTokens: maxTokens ?? config.maxTokens ?? stated.maxOutputTokens ?? FALLBACK_MAX_OUTPUT,
+      //
+      // Clamped to the ceiling when there is one: an ask above it is never a
+      // larger reply, only a 400.
+      maxOutputTokens: ceiling === null ? asked : Math.min(asked, ceiling),
       stream: true,
       effort: null,
       // Gemini 3 reasons on every turn and bills it as `thoughtsTokenCount`,
       // and there is no field to turn it off. Named for the reason the
       // Anthropic adapter names its own: "no thinking field" and "thinking that
       // cannot be turned off" are different facts about a request.
-      thinking: 'always on · signed',
-      temperature,
+      thinking: thinkingBudget === null
+        ? 'always on · signed'
+        : `budget ${thinkingBudget === -1 ? 'dynamic' : thinkingBudget} · signed`,
+      thinkingBudget,
+      // Not sent alongside thinking, which is what the IDE does and what the
+      // Anthropic side requires: a temperature other than 1 with thinking on is
+      // a rejected request, not a cooler one.
+      temperature: thinkingBudget === null ? temperature : null,
       contextSize: null,
     };
   }
@@ -323,16 +422,23 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       return;
     }
 
-    const params = describe({ maxTokens });
+    const params = describe({ maxTokens, model });
     const body = {
       project: c.project,
       model,
       request: {
         contents: toContents(messages),
-        ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+        // `role: 'user'` is what the IDE sends on every family.
+        ...(system ? { systemInstruction: { role: 'user', parts: [{ text: system }] } } : {}),
         ...(tools?.length ? { tools: [{ functionDeclarations: toFunctionDeclarations(tools) }] } : {}),
         ...(tools?.length && toolChoice ? { toolConfig: toGeminiToolConfig(toolChoice) } : {}),
-        generationConfig: { temperature: reqTemp ?? temperature, maxOutputTokens: params.maxOutputTokens },
+        generationConfig: {
+          ...(params.temperature === null ? {} : { temperature: reqTemp ?? params.temperature }),
+          maxOutputTokens: params.maxOutputTokens,
+          ...(params.thinkingBudget === null
+            ? {}
+            : { thinkingConfig: { includeThoughts: true, thinkingBudget: params.thinkingBudget } }),
+        },
       },
     };
 

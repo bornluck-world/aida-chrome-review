@@ -123,6 +123,14 @@ export function normaliseLimits(data) {
     limits[id] = {
       contextTokens: Number.isFinite(context) ? context : null,
       maxOutputTokens: Number.isFinite(output) ? output : null,
+      // How the model reasons, as the backend publishes it — and exactly what
+      // the IDE puts in `generationConfig.thinkingConfig`: 1024 for Claude,
+      // 8192 for GPT-OSS, 1001 or 4000 or -1 (dynamic) across the Gemini
+      // variants. Read rather than tabulated, for the reason the ceilings are.
+      // Only when stated, so a record that never carried them is not handed a
+      // budget nobody published.
+      ...(typeof value.thinkingBudget === 'number' ? { thinkingBudget: value.thinkingBudget } : {}),
+      ...(typeof value.supportsThinking === 'boolean' ? { supportsThinking: value.supportsThinking } : {}),
     };
   }
   return limits;

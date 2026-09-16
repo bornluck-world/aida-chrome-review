@@ -967,6 +967,162 @@ test('a tool call comes back as tool_use, and the model turn replays byte for by
   });
 });
 
+/* ---------- one subscription, three houses' models ---------- */
+
+/**
+ * Limits as the backend publishes them, recorded from `fetchAvailableModels`:
+ * the thinking budget is per model and it is what the IDE sends, to the token.
+ */
+const RESOLD = {
+  'gemini-3.7-flash-high': { contextTokens: 1_048_576, maxOutputTokens: 65_536, thinkingBudget: -1, supportsThinking: true },
+  'claude-sonnet-4-6': { contextTokens: 250_000, maxOutputTokens: 64_000, thinkingBudget: 1024, supportsThinking: true },
+  'gpt-oss-120b-medium': { contextTokens: 131_072, maxOutputTokens: 32_768, thinkingBudget: 8192, supportsThinking: true },
+};
+
+test('the thinking budget and whether a model thinks are stored only when the backend states them', () => {
+  const limits = normaliseLimits({
+    models: {
+      'claude-sonnet-4-6': { maxTokens: 250_000, maxOutputTokens: 64_000, thinkingBudget: 1024, supportsThinking: true },
+      'gemini-3.8-flash-high': { maxTokens: 1_048_576, maxOutputTokens: 65_536, thinkingBudget: -1, supportsThinking: true },
+      'plain': { maxTokens: 8_000, maxOutputTokens: 1_000 },
+    },
+  });
+  assert.equal(limits['claude-sonnet-4-6'].thinkingBudget, 1024);
+  assert.equal(limits['claude-sonnet-4-6'].supportsThinking, true);
+  assert.equal(limits['gemini-3.8-flash-high'].thinkingBudget, -1, '-1 is dynamic, and it is a stated value');
+  assert.deepEqual(limits.plain, { contextTokens: 8_000, maxOutputTokens: 1_000 }, 'nothing invented for a model that said nothing');
+});
+
+test('a turn is sized for the model it names, not the one the provider is pointed at', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    await withProvider(home, () => sse([frame([{ text: 'ok' }], { finishReason: 'STOP' })]), async (p, sent) => {
+      setSubModels('antigravity', Object.keys(RESOLD), { home });
+      setSubLimits('antigravity', RESOLD, { home });
+      assert.equal(p.model, 'gemini-3.7-flash-high', 'the provider is pointed at Gemini');
+
+      // Bound to Claude. This used to go out with Gemini's 65,536 ceiling and
+      // come back `Request contains an invalid argument` on every message.
+      await drain(p.stream({ model: 'claude-sonnet-4-6', messages: [{ role: 'user', content: 'hi' }], system: 's' }));
+      assert.deepEqual(sent[0].request.generationConfig, {
+        maxOutputTokens: 64_000,
+        thinkingConfig: { includeThoughts: true, thinkingBudget: 1024 },
+      }, 'the IDE body for Claude, to the field — and no temperature beside thinking');
+      assert.equal(sent[0].request.systemInstruction.role, 'user');
+
+      await drain(p.stream({ model: 'gpt-oss-120b-medium', messages: [{ role: 'user', content: 'hi' }] }));
+      assert.deepEqual(sent[1].request.generationConfig, {
+        maxOutputTokens: 32_768,
+        thinkingConfig: { includeThoughts: true, thinkingBudget: 8192 },
+      });
+
+      // An ask above the ceiling is only ever a 400, never a longer reply.
+      await drain(p.stream({ model: 'gpt-oss-120b-medium', maxTokens: 100_000, messages: [{ role: 'user', content: 'hi' }] }));
+      assert.equal(sent[2].request.generationConfig.maxOutputTokens, 32_768);
+
+      // And Overview reads the same seam the request is built from.
+      assert.equal(p.describe({ model: 'claude-sonnet-4-6' }).maxOutputTokens, 64_000);
+      assert.equal(p.describe({ model: 'claude-sonnet-4-6' }).thinkingBudget, 1024);
+    });
+  });
+});
+
+test('a model whose limits predate the thinking fields sends exactly the request it used to', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    await withProvider(home, () => sse([frame([{ text: 'ok' }], { finishReason: 'STOP' })]), async (p, sent) => {
+      setSubLimits('antigravity', { 'gemini-3.7-flash-high': { contextTokens: 1_048_576, maxOutputTokens: 65_536 } }, { home });
+      await drain(p.stream({ messages: [{ role: 'user', content: 'hi' }] }));
+      assert.deepEqual(sent[0].request.generationConfig, { temperature: 0.7, maxOutputTokens: 65_536 });
+    });
+  });
+});
+
+test('Claude\'s streamed reasoning is replayed as one signed thought, the way the IDE sends it', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    // The parts Claude streams through Antigravity, recorded: empty text, three
+    // thought fragments, an empty one, the signature on a sixth, the call, and
+    // another empty text. Replayed as they came, the backend made each fragment
+    // its own thinking block — `thinking.signature: Field required` — and each
+    // empty text its own text block — `text.text: Field required`.
+    const streamed = [
+      { text: '' },
+      { thought: true, text: 'The user wants ' },
+      { thought: true, text: 'me to run ' },
+      { thought: true, text: 'echo.' },
+      { thought: true, text: '' },
+      { thought: true, thoughtSignature: 'SIG-A', text: '' },
+      { functionCall: { name: 'run_shell', args: { command: 'echo hi' }, id: 'toolu_1' } },
+      { text: '' },
+    ];
+    let round = 0;
+    await withProvider(home, () => {
+      round += 1;
+      return round === 1
+        ? sse([frame(streamed, { finishReason: 'STOP' })])
+        : sse([frame([{ text: 'it printed hi' }], { finishReason: 'STOP' })]);
+    }, async (p, sent) => {
+      const first = await drain(p.stream({ messages: [{ role: 'user', content: 'run echo' }], tools: [SHELL_TOOL] }));
+      const done = first.find((e) => e.type === 'done');
+      const call = first.find((e) => e.type === 'tool_use');
+
+      await drain(p.stream({
+        messages: [
+          { role: 'user', content: 'run echo' },
+          { role: 'assistant', content: done.content },
+          { role: 'user', content: [{ type: 'tool_result', tool_use_id: call.id, content: 'hi' }] },
+        ],
+        tools: [SHELL_TOOL],
+      }));
+
+      const model = sent[1].request.contents[1];
+      assert.equal(model.role, 'model');
+      assert.deepEqual(model.parts, [
+        { thought: true, text: 'The user wants me to run echo.', thoughtSignature: 'SIG-A' },
+        { functionCall: { name: 'run_shell', args: { command: 'echo hi' }, id: 'toolu_1' } },
+      ]);
+      // What was collected is still what arrived. The shaping happens at replay,
+      // so a conversation saved before this works again without a rewrite.
+      assert.deepEqual(done.content, streamed);
+    });
+  });
+});
+
+test('two signed thoughts are never folded into one, and a turn of nothing is not sent', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    await withProvider(home, () => sse([frame([{ text: 'ok' }], { finishReason: 'STOP' })]), async (p, sent) => {
+      await drain(p.stream({
+        messages: [
+          { role: 'user', content: 'a' },
+          {
+            role: 'assistant',
+            content: [
+              { thought: true, text: 'first', thoughtSignature: 'S1' },
+              { thought: true, text: 'second' },
+              { thought: true, text: '', thoughtSignature: 'S2' },
+              // A signature on an empty text is load-bearing and stays.
+              { text: '', thoughtSignature: 'S3' },
+            ],
+          },
+          { role: 'user', content: 'b' },
+          { role: 'assistant', content: [{ text: '' }, { thought: true, text: '' }] },
+          { role: 'user', content: 'c' },
+        ],
+      }));
+      const contents = sent[0].request.contents;
+      assert.deepEqual(contents.map((c) => c.role), ['user', 'model', 'user', 'user'],
+        'the empty model turn is gone rather than sent as an empty parts array');
+      assert.deepEqual(contents[1].parts, [
+        { thought: true, text: 'first', thoughtSignature: 'S1' },
+        { thought: true, text: 'second', thoughtSignature: 'S2' },
+        { text: '', thoughtSignature: 'S3' },
+      ]);
+    });
+  });
+});
+
 test('a failed command reaches the model as an error, not as output', async () => {
   forgetAccess();
   await withHome(async (home) => {
