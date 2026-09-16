@@ -92,6 +92,14 @@ export const MSG = {
   CLEAR_KEY: 'aida/clearKey',
   // Reasoning effort and the thinking switch, both per model.
   SET_PROVIDER_OPTIONS: 'aida/setProviderOptions',
+  // Which of a local or API provider's models appear in the Chat picker. The
+  // subscription equivalent is SUB_SET_MODELS; they are separate because the
+  // two tick lists live in separate files, beside the thing each describes.
+  SET_PROVIDER_MODELS: 'aida/setProviderModels',
+  // Which Models tab was last open, remembered by the agent so it is the same
+  // one in the next window.
+  PANEL_STATE: 'aida/panelState',
+  SET_MODELS_TAB: 'aida/setModelsTab',
   EXEC_DECISION: 'aida/execDecision',
   EXEC_KILL: 'aida/execKill',
   // `pageContext`, `multiPageContext` and `allTabs` used to live here. They

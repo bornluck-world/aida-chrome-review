@@ -58,6 +58,12 @@ const DESCRIPTORS = [
 
 const byId = new Map(DESCRIPTORS.map((d) => [d.id, d]));
 
+/**
+ * Which provider types are subscriptions. One list, read by the surfaces that
+ * have to tell a signed-into model source from a metered one.
+ */
+export const SUB_IDS = new Set(DESCRIPTORS.map((d) => d.id));
+
 export function createSubs(config = {}) {
   return {
     /** Descriptor lookup for the route layer. Null for an unknown id. */
@@ -82,7 +88,7 @@ export function createSubs(config = {}) {
         const expanded = typeof folded[d.id] === 'boolean' ? folded[d.id] : null;
         if (!d.built) return { id: d.id, label: d.label, built: false, connected: false, expanded };
         const status = subStatus(d.id, opts);
-        const effort = subEffort(d.id, { ...opts, fallback: d.defaultEffort });
+        const effort = subEffort(d.id, { ...opts, fallback: d.defaultEffort, efforts: d.efforts });
         return {
           id: d.id,
           label: d.label,

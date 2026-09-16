@@ -4,6 +4,7 @@ import { createAnthropicProvider } from './anthropic.js';
 import { createOpenAICompatProvider } from './openai-compat.js';
 import { createLocalProvider } from './local.js';
 import { createAntigravityProvider } from './antigravity.js';
+import { SUB_IDS } from '../subs/index.js';
 import { ProviderError } from './base.js';
 import { resolveApiEntry } from './api-catalog.js';
 import { providerKey, keySource } from './keys.js';
@@ -22,7 +23,7 @@ import { providerKey, keySource } from './keys.js';
  * to say it is `openai-compat`, because that name is a label the user chose and
  * carries no meaning; these three are the built-in ids the registry defines.
  */
-const SUB_NAMES = new Set(['antigravity', 'codex', 'claude']);
+export const SUB_NAMES = SUB_IDS;
 
 const FACTORIES = {
   anthropic: createAnthropicProvider,

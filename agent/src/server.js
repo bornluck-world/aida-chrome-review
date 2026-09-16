@@ -4,6 +4,7 @@ import { healthRoutes } from './routes/health.js';
 import { pairRoutes } from './routes/pair.js';
 import { chatRoutes } from './routes/chat.js';
 import { providerRoutes } from './routes/providers.js';
+import { panelRoutes } from './routes/panel.js';
 import { requireAuth } from './middleware/auth.js';
 import { originGuard } from './middleware/origin.js';
 import { notFound, errorHandler } from './middleware/errors.js';
@@ -207,6 +208,7 @@ export function createApp(ctx) {
     });
   });
   app.use(providerRoutes(ctx));
+  app.use(panelRoutes(ctx));
   app.use(sessionRoutes(ctx));
   app.use(browserRoutes(ctx));
   app.use(fileRoutes(ctx));

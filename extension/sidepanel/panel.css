@@ -2793,36 +2793,8 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
    place in the card instead of moving with the length of the account name. */
 .sub-status { display: flex; align-items: center; gap: 8px; }
 .sub-refresh { margin-left: auto; }
-.sub-effort-wrap {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 10.5px;
-  color: var(--muted);
-}
-.sub-effort-label {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-}
-.sub-effort-select {
-  padding: 2px 6px;
-  font-size: 10.5px;
-  line-height: 1.4;
-  border-radius: 4px;
-  border: 1px solid var(--border);
-  background: var(--bg-surface);
-  color: var(--fg);
-  outline: none;
-  cursor: pointer;
-}
-.sub-effort-select:focus {
-  border-color: var(--primary);
-}
-.sub-effort-wrap + .sub-refresh {
-  margin-left: 0;
-}
+/* The reasoning-effort dropdown that sat here is gone — effort is chosen in
+   Chat, beside the composer that spends it. */
 /* Its own box so the Refresh button can redraw it without touching the model
    list below it. `:empty` because a zero-height child still earns the body's
    8px gap — a subscription with no quota drawn would keep a hole where it
@@ -2892,6 +2864,15 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   cursor: pointer;
 }
 .sub-model input { width: auto; flex: none; margin: 0; }
+/* The same box on a Local or API row. It leads the name for the reason the
+   subscription list's does: the tick is the row's one decision, and a control
+   that trails a model id sits at a different place on every line. */
+.model-tick {
+  width: auto;
+  flex: none;
+  margin: 0 2px 0 0;
+  cursor: pointer;
+}
 .sub-model-name {
   flex: 1;
   min-width: 0;

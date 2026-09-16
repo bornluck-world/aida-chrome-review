@@ -11,6 +11,8 @@ const FACTORIES_FOR_TEST = {
   anthropic: createAnthropicProvider,
 };
 import { persistProviderDevice, persistProviderModel, persistProviderFields } from '../config.js';
+import { selectedModels, setSelectedModels } from '../providers/selection.js';
+import { SUB_NAMES } from '../providers/index.js';
 import { log } from '../logger.js';
 
 /**
@@ -38,14 +40,26 @@ export function providerRoutes(ctx) {
    * collapsing them would show a model as ready that cannot answer a thing.
    */
   router.get('/providers', async (req, res) => {
+    const home = ctx.config.home;
+    /**
+     * Which of this provider's models are offered in Chat.
+     *
+     * Not reported for a subscription: it keeps its tick list beside its
+     * credential in `.aida/subs/`, and its provider already filters on it — a
+     * second `selected` here would be a second answer to one question.
+     */
+    const ticks = (entry) => (SUB_NAMES.has(entry.type)
+      ? {}
+      : { selected: selectedModels(entry.name, home ? { home } : {}) });
     const providers = await Promise.all(
       ctx.providers.list().map(async (entry) => {
-        if (entry.type !== 'local') return entry;
+        if (entry.type !== 'local') return { ...entry, ...ticks(entry) };
         const status = await modelStatus(entry.modelFile, entry.expectedBytes);
         const downloading = active?.name === entry.name ? active : null;
         const provider = ctx.providers.resolve(entry.name);
         return {
           ...entry,
+          ...ticks(entry),
           // Whether the weights are loaded right now, and on what. The panel
           // shows a reload in progress from `state`, which is why this is not
           // folded into `weights` — one is about the file, the other about the
@@ -179,6 +193,50 @@ export function providerRoutes(ctx) {
    * the shortlist it published, so a model the panel had no business asking
    * for is refused there rather than trusted here.
    */
+  /**
+   * Tick which of a provider's models appear in the Chat picker.
+   *
+   * The same gesture a subscription has had since it had a tick list, for the
+   * same reason: one API provider's catalog can list a dozen models and the
+   * dropdown was every one of them. **Nothing is ticked until something is** —
+   * there is no seeding here, unlike a subscription, because a catalog lists
+   * what could be configured rather than what this machine has a key for.
+   *
+   * Validated against what the provider actually offers, so a tick cannot
+   * name a model no request could be sent to. A provider that serves one model
+   * offers exactly that one.
+   */
+  router.put('/providers/:name/models', (req, res) => {
+    let provider;
+    try {
+      provider = ctx.providers.resolve(req.params.name);
+    } catch (err) {
+      return res.status(404).json({ error: err.code, detail: err.message });
+    }
+    if (SUB_NAMES.has(provider.type)) {
+      return res.status(400).json({
+        error: 'use_subs_route',
+        detail: `${provider.name} is a subscription — tick its models at PUT /subs/${provider.type}/models.`,
+      });
+    }
+    const { models } = req.body ?? {};
+    if (!Array.isArray(models) || models.some((m) => typeof m !== 'string')) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'models must be an array of strings' });
+    }
+    const offered = provider.models?.length
+      ? provider.models.map((m) => m.id ?? m)
+      : (provider.model ? [provider.model] : []);
+    const unknown = models.filter((m) => !offered.includes(m));
+    if (unknown.length) {
+      return res.status(400).json({
+        error: 'unknown_model',
+        detail: `${provider.name} does not offer: ${unknown.join(', ')}`,
+      });
+    }
+    const saved = setSelectedModels(provider.name, models, ctx.config.home ? { home: ctx.config.home } : {});
+    res.json({ name: provider.name, models: saved });
+  });
+
   router.post('/providers/:name/model', (req, res) => {
     let provider;
     try {

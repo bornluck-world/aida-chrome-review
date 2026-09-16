@@ -48,6 +48,40 @@ function folds(state) {
 }
 
 /**
+ * The Models view's tabs, in the order they are drawn.
+ *
+ * Subs first, because a signed-into connection is how most people get a model
+ * now — Web led when it was the only source that needed nothing installed and
+ * nothing paid for, and that stopped being the common case.
+ */
+export const MODELS_TABS = ['subs', 'api', 'local', 'web'];
+
+/**
+ * Which Models tab was last open. `subs` until somebody clicks something.
+ *
+ * Remembered rather than fixed because the tab you want is the one you were
+ * last working in — a key just typed, a model just downloaded — and a view that
+ * reopens somewhere else makes you pay for the trip twice.
+ */
+export function modelsTab({ home = aidaHome() } = {}) {
+  const val = read(home).modelsTab;
+  return MODELS_TABS.includes(val) ? val : MODELS_TABS[0];
+}
+
+/** Remember which Models tab is open. Returns what was stored. */
+export function setModelsTab(tab, { home = aidaHome() } = {}) {
+  if (!MODELS_TABS.includes(tab)) throw new Error(`invalid models tab: ${tab}`);
+  const state = read(home);
+  mkdirSync(home, { recursive: true });
+  writeFileSync(
+    file(home),
+    `${JSON.stringify({ ...state, modelsTab: tab }, null, 2)}\n`,
+    { mode: 0o600, flag: 'w' },
+  );
+  return tab;
+}
+
+/**
  * Which subscription cards have been left open, as `{ id: boolean }`.
  *
  * Absent means *never folded either way*, which is not the same as shut — the

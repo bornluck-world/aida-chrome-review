@@ -4096,6 +4096,11 @@ el('confirmTabSelection')?.addEventListener('click', async () => {
  */
 function providerRow(listEl, item) {
   const name = item.name;
+  // What this provider has ticked right now, mutated in place as boxes are
+  // clicked so a run of clicks is one saved list rather than a race between
+  // several. A subscription is not drawn from here — its ticks are on its own
+  // card — so this is always the `.aida/models.json` list.
+  const ticked = new Set(item.selected ?? []);
 
   // A hosted provider with a shortlist is listed flat — one row per model,
   // the way local weights are. The dropdown that used to live here asked the
@@ -4117,20 +4122,15 @@ function providerRow(listEl, item) {
       row.className = 'popover-item';
       const text = document.createElement('span');
       text.textContent = `${name} · ${id}`;
-      row.append(text, keyChip(item, name));
+      row.append(modelTick(name, id, ticked), text, keyChip(item, name));
       block.append(row);
       if (typeof entry === 'object') block.append(apiMetaRow(entry));
-      // On every row, because effort *is* per model now. Each row shows and
-      // sets its own; the thinking switch stays with the model in use, since
-      // it is the provider's template argument rather than a per-model one.
-      const per = item.options?.byModel?.[id];
-      if (per?.efforts?.length || (id === item.model && item.options?.thinkingToggle)) {
-        block.append(optionsRow(name, {
-          ...item.options,
-          efforts: per?.efforts ?? null,
-          effort: per?.effort ?? null,
-          thinkingToggle: id === item.model ? item.options?.thinkingToggle : false,
-        }, id));
+      // Only on the row for the model in use: the thinking switch is the
+      // provider's template argument rather than a per-model one. Effort was
+      // the per-model control that put a row on every line, and it has moved
+      // to Chat.
+      if (id === item.model && item.options?.thinkingToggle) {
+        block.append(optionsRow(name, { ...item.options, thinkingToggle: true }, id));
       }
       listEl.append(block);
     }
@@ -4161,6 +4161,10 @@ function providerRow(listEl, item) {
     if (item.state === 'ready') block.classList.add('is-active');
   }
 
+  // A working provider with one model is ticked as that one model. A broken
+  // one has nothing to tick: there is no model behind the name to offer, and a
+  // box that saves nothing is worse than no box.
+  if (item.ok !== false && item.model) label.append(modelTick(name, item.model, ticked));
   label.append(span);
   // Any keyed provider, working or broken — a broken one is the likeliest to
   // need a key typed into it, so the row it offers must be the same row.
@@ -4171,7 +4175,7 @@ function providerRow(listEl, item) {
   if (item.ok !== false && item.type !== 'local') {
     const chosen = item.models?.find((m) => (m.id ?? m) === item.model);
     if (chosen && typeof chosen === 'object') block.append(apiMetaRow(chosen));
-    if (item.options) block.append(optionsRow(name, item.options));
+    if (item.options?.thinkingToggle) block.append(optionsRow(name, item.options));
   }
 
   // What the model is, before you commit to downloading several hundred
@@ -4181,6 +4185,74 @@ function providerRow(listEl, item) {
   // its own state: the weights are a separate, large, downloadable thing.
   if (item.weights) block.append(weightsRow(name, item));
   listEl.append(block);
+}
+
+/**
+ * The box that decides whether a model is offered in Chat.
+ *
+ * **Nothing is offered until it is ticked.** That is the opposite of a
+ * subscription, where every model is seeded on first sight, and it is the right
+ * default here for a different reason: an API provider's catalog lists what the
+ * vendor *sells*, so seeding it would fill the picker with models this machine
+ * has no key for. A local provider is one model, and ticking it is how it gets
+ * into the dropdown at all.
+ */
+function modelTick(provider, model, ticked) {
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.className = 'model-tick';
+  box.checked = ticked.has(model);
+  box.title = `Offer ${model} in Chat`;
+  box.setAttribute('aria-label', box.title);
+  box.addEventListener('click', (event) => {
+    // The row around it opens a key dialog on some providers; this click is
+    // the box's alone.
+    event.stopPropagation();
+  });
+  box.addEventListener('change', () => {
+    if (box.checked) ticked.add(model); else ticked.delete(model);
+    saveProviderModels(provider, [...ticked]);
+  });
+  return box;
+}
+
+/**
+ * Persist a provider's ticks, debounced, and refresh the Chat dropdown.
+ *
+ * Debounced for the reason the subscription list is: ticking a run of boxes is
+ * one decision, not one save per click. Keyed by provider, because two
+ * providers' lists are two separate files' worth of state and a single pending
+ * slot would drop the first when the second was touched.
+ */
+const providerModelTimers = new Map();
+const pendingProviderModels = new Map();
+
+async function flushProviderModels(provider) {
+  const timer = providerModelTimers.get(provider);
+  if (timer) {
+    clearTimeout(timer);
+    providerModelTimers.delete(provider);
+  }
+  if (!pendingProviderModels.has(provider)) return;
+  const models = pendingProviderModels.get(provider);
+  pendingProviderModels.delete(provider);
+  const res = await send(MSG.SET_PROVIDER_MODELS, { name: provider, models });
+  if (!res.ok) {
+    notice(`Could not save which models to offer: ${explainReply(res)}`);
+    return;
+  }
+  // Only the Chat picker is rebuilt. Repainting the list would throw away the
+  // boxes underneath the cursor mid-run, which is exactly when this fires — so
+  // the cache is corrected by hand rather than re-fetched.
+  providerCache = providerCache.map((p) => (p.name === provider ? { ...p, selected: models } : p));
+  renderChatModels(providerCache);
+}
+
+function saveProviderModels(provider, models) {
+  pendingProviderModels.set(provider, models);
+  const timer = providerModelTimers.get(provider);
+  if (timer) clearTimeout(timer);
+  providerModelTimers.set(provider, setTimeout(() => { flushProviderModels(provider); }, 400));
 }
 
 /**
@@ -5978,11 +6050,16 @@ el('keyReset')?.addEventListener('click', async () => {
 });
 
 /**
- * The controls a hosted model publishes: reasoning effort, and thinking.
+ * The controls a hosted model publishes. Thinking, and nothing else.
  *
- * Both are drawn from what the model declares rather than from a house list —
- * Luna offers six effort rungs and Gemini three, so a shared dropdown would
- * offer settings one of them rejects. A model declaring neither gets no row.
+ * **Reasoning effort used to be here and is now only in Chat**, beside the
+ * composer that spends it. It was two controls asking one question from two
+ * places, and they answered differently: this one set a provider-wide default
+ * while Chat's sets the rung *this conversation* runs at
+ * ([D188](../../SUMMARIZE.md#d188)). A setting you change on a tab that only
+ * describes models, which then does not apply to the conversation you go back
+ * to, is worse than no setting. The stored default survives — it is what seeds
+ * a conversation that has never chosen — it just has no dial here any more.
  */
 function optionsRow(name, options, modelId = null) {
   const row = document.createElement('div');
@@ -6001,33 +6078,6 @@ function optionsRow(name, options, modelId = null) {
       showError(note, `Could not save: ${explainReply(res)}`);
     }
   };
-
-  if (options.efforts?.length) {
-    const wrap = document.createElement('label');
-    wrap.className = 'option-label';
-    wrap.textContent = 'effort';
-    const select = document.createElement('select');
-    select.className = 'device-select';
-    select.setAttribute('aria-label', `Reasoning effort for ${name}`);
-    // A `select` whose value matches no option shows the first one, which
-    // reads as a choice and is not — Gemini appeared to be set to `low`
-    // because its real setting was a rung it does not have. If that ever
-    // happens again it says so rather than picking for us.
-    if (options.effort && !options.efforts.includes(options.effort)) {
-      const odd = new Option(`${options.effort} (not offered)`, '');
-      odd.disabled = true;
-      odd.selected = true;
-      select.append(odd);
-    }
-    for (const level of options.efforts) {
-      const option = new Option(level, level);
-      option.selected = level === options.effort;
-      select.append(option);
-    }
-    select.addEventListener('change', () => save({ effort: select.value }, 'saved'));
-    wrap.append(select);
-    row.append(wrap);
-  }
 
   if (options.thinkingToggle) {
     const wrap = document.createElement('label');
@@ -6193,7 +6243,16 @@ function chatChoices(providers) {
     // is ticked, so without this a signed-out Claude appeared in the list as a
     // choice whose only possible answer is `not_connected`.
     if (item.connected === false) continue;
+    // What a local or API provider has ticked on the Models tab. A subscription
+    // has no `selected` here — its provider already filters on its own tick
+    // list — so `null` means "this one does not answer the question".
+    const ticked = Array.isArray(item.selected) ? new Set(item.selected) : null;
     if (item.type === 'local') {
+      // Untiled, it is not offered. Unlike a subscription there is no seeding,
+      // so a fresh install has an empty picker until something is ticked —
+      // which is the point: the alternative filled it with every model in the
+      // catalog, keyed or not.
+      if (ticked && !ticked.has(item.model)) continue;
       choices.push({
         provider: item.name,
         model: item.model,
@@ -6216,6 +6275,7 @@ function chatChoices(providers) {
     const kind = SUB_TYPES.has(item.type) ? 'subs' : 'api';
     for (const entry of models) {
       const id = entry.id ?? entry;
+      if (ticked && !ticked.has(id)) continue;
       choices.push({
         provider: item.name,
         model: id,
@@ -7642,9 +7702,10 @@ let relayTranscriptCount = 0;
 let relayTranscriptRunId = null;
 // Matches the initial `active` / `hidden` state in index.html — see the note
 // on the tab strip there. `modelsSource` does the same for the Models view's
-// own strip, where Web is the tab that needs nothing installed.
+// own strip, where Subs now leads; the agent remembers which was last open and
+// `loadModelsTab` moves it as soon as that read lands.
 let activeView = 'flow';
-let modelsSource = 'web';
+let modelsSource = 'subs';
 let currentRelayRun = null;
 let selectedRelaySource = null;
 const MAX_RELAY_TURNS = 2_147_483_646;
@@ -8906,7 +8967,7 @@ async function setView(view) {
   // relay view still needs them even though the list itself now lives under
   // Models. Fetch once rather than on every switch.
   if (view === 'relay' && !relaySites.length) await refreshRelaySites();
-  if (view === 'models') await Promise.all([refreshRelaySites(), loadProviders()]);
+  if (view === 'models') await Promise.all([refreshRelaySites(), loadProviders(), loadModelsTab()]);
   if (view === 'chat') {
     // Which conversations are still working, before one is opened — a turn
     // outlives this page, so a panel that has just been opened has no memory of
@@ -9362,41 +9423,12 @@ function subCard(sub) {
       }
     });
 
-    if (sub.id === 'codex' || sub.id === 'claude') {
-      const effortWrap = document.createElement('label');
-      effortWrap.className = 'sub-effort-wrap';
-      effortWrap.title = `Reasoning effort for ${sub.label}`;
-
-      const effortLabel = document.createElement('span');
-      effortLabel.className = 'sub-effort-label';
-      effortLabel.textContent = 'effort';
-
-      const effortSelect = document.createElement('select');
-      effortSelect.className = 'sub-effort-select';
-      effortSelect.setAttribute('aria-label', `Reasoning effort for ${sub.label}`);
-
-      const levels = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
-      const currentEffort = sub.effort || 'medium';
-      for (const lvl of levels) {
-        const opt = new Option(lvl, lvl);
-        opt.selected = lvl === currentEffort;
-        effortSelect.append(opt);
-      }
-
-      effortSelect.addEventListener('change', async () => {
-        const val = effortSelect.value;
-        effortSelect.disabled = true;
-        try {
-          await send(MSG.SUB_SET_EFFORT, { id: sub.id, effort: val });
-        } finally {
-          effortSelect.disabled = false;
-        }
-      });
-
-      effortWrap.append(effortLabel, effortSelect);
-      status.append(effortWrap);
-    }
-
+    // A reasoning-effort dropdown used to sit here, beside Refresh. It set one
+    // rung for the whole subscription while Chat's control sets the rung this
+    // *conversation* runs at, so two controls disagreed about one question and
+    // the one on this tab was the one that did not apply to what you were
+    // typing. Effort is chosen in Chat now; what is stored here still seeds a
+    // conversation that has never chosen.
     status.append(refresh);
   }
   bodyWrap.append(status);
@@ -9552,12 +9584,16 @@ async function loadSubs() {
 }
 
 /**
- * Which source the Models view is showing: relay sites, local weights, hosted
- * APIs, or subscriptions. Purely a view switch — the first three were already
+ * Which source the Models view is showing: subscriptions, hosted APIs, local
+ * weights, or relay sites. Purely a view switch — the other three were already
  * fetched when the view opened, so this stays instant; Subs loads on first show.
+ *
+ * `remember` is false only for the load that *applies* what was remembered,
+ * which would otherwise write back the value it just read.
  */
-function setModelsSource(source) {
+function setModelsSource(source, { remember = true } = {}) {
   modelsSource = source;
+  if (remember) send(MSG.SET_MODELS_TAB, { tab: source });
   for (const [id, name] of [
     ['modelsWebBtn', 'web'],
     ['modelsLocalBtn', 'local'],
@@ -9577,6 +9613,22 @@ function setModelsSource(source) {
   // subscription means a network round trip the panel should not make until
   // someone asks for it.
   if (source === 'subs') loadSubs();
+}
+
+/**
+ * Open the Models view on the tab it was last left on.
+ *
+ * Read from the agent rather than `chrome.storage`, for the reason the
+ * subscription folds are: one agent is looked at through several windows and
+ * more than one browser profile, and a tab that springs back in the second
+ * window is not remembered at all. A failed read is not worth a message — the
+ * strip stays where the markup put it.
+ */
+async function loadModelsTab() {
+  const res = await send(MSG.PANEL_STATE);
+  const tab = res.ok ? res.data?.modelsTab : null;
+  if (typeof tab === 'string' && tab !== modelsSource) setModelsSource(tab, { remember: false });
+  else if (modelsSource === 'subs') loadSubs();
 }
 
 el('relayBtn')?.addEventListener('click', () => setView('relay'));

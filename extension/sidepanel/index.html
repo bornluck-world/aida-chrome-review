@@ -299,20 +299,23 @@
 
     <section class="models-panel" id="modelsPanel" hidden>
       <!--
-        Three sources of the same thing — something that can answer a turn —
-        split because what you *do* with each is different: a relay site is
-        probed, a local model is downloaded and loaded, an API provider needs a
-        key in the environment. Web leads because it is the one that works
-        with nothing installed and nothing paid for.
+        Four sources of the same thing — something that can answer a turn —
+        split because what you *do* with each is different: a subscription is
+        signed into, an API provider needs a key in the environment, a local
+        model is downloaded and loaded, a relay site is probed. Ordered by how
+        people actually get a model now: Web led when it was the only one that
+        needed nothing installed and nothing paid for, and a signed-in
+        subscription has taken that place. Which one is open is remembered by
+        the agent, so the second window opens where the first was left.
       -->
       <nav class="models-tabs" aria-label="Model source">
-        <button class="models-tab active" id="modelsWebBtn" type="button" aria-selected="true">Web</button>
-        <button class="models-tab" id="modelsLocalBtn" type="button" aria-selected="false">Local</button>
+        <button class="models-tab active" id="modelsSubsBtn" type="button" aria-selected="true">Subs</button>
         <button class="models-tab" id="modelsApiBtn" type="button" aria-selected="false">API</button>
-        <button class="models-tab" id="modelsSubsBtn" type="button" aria-selected="false">Subs</button>
+        <button class="models-tab" id="modelsLocalBtn" type="button" aria-selected="false">Local</button>
+        <button class="models-tab" id="modelsWebBtn" type="button" aria-selected="false">Web</button>
       </nav>
 
-      <div class="models-source" id="modelsWebSource">
+      <div class="models-source" id="modelsWebSource" hidden>
         <div class="models-head">
           <div>
             <strong>Web relay models</strong>
@@ -344,6 +347,8 @@
         <div class="models-note">
           Weights download once and stay on disk. Only one model is held in
           memory at a time — loading a second unloads the first.
+          Tick a model to offer it in <strong>Chat</strong>; nothing is offered
+          until you tick it.
         </div>
       </div>
 
@@ -359,12 +364,13 @@
           Keys come from the agent's environment, or from
           <code>.aida/keys/&lt;name&gt;</code> — never from <code>config.json</code>,
           which is meant to be committed, and never from the extension.
-          Pick which of these answers in <strong>Chat</strong>; the highlighted
-          row is the one in use now.
+          Tick a model to offer it in <strong>Chat</strong>, where you pick which
+          one answers; nothing is offered until you tick it. Ticks are kept in
+          <code>.aida/models.json</code>.
         </div>
       </div>
 
-      <div class="models-source" id="modelsSubsSource" hidden>
+      <div class="models-source" id="modelsSubsSource">
         <div class="models-head">
           <div>
             <strong>Subscriptions</strong>
@@ -380,8 +386,9 @@
         <div class="models-note">
           Sign-in opens a provider page in your browser. The refresh token is
           kept in <code>.aida/subs/</code>, never in <code>config.json</code> and
-          never in the extension. Models here are shown, not yet selectable in
-          Chat.
+          never in the extension. Tick a model to offer it in
+          <strong>Chat</strong>; reasoning effort is set there too, beside the
+          model that uses it.
         </div>
       </div>
     </section>

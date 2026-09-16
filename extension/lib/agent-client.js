@@ -212,6 +212,38 @@ export async function setProviderModel({ name, model }) {
   });
 }
 
+/**
+ * Tick which of a local or API provider's models appear in the Chat picker.
+ *
+ * The subscription equivalent is `subSetModels`. Kept apart because the two
+ * tick lists are stored apart — a subscription's beside its credential, a
+ * provider's in `.aida/models.json` — and one route that served both would have
+ * to guess which file a name meant.
+ */
+export async function setProviderModels({ name, models }) {
+  return request(`/providers/${encodeURIComponent(name)}/models`, {
+    method: 'PUT',
+    body: { models },
+  });
+}
+
+/**
+ * What the panel was left looking like, for the parts that are not about one
+ * subscription — currently which Models tab was open.
+ *
+ * In the agent rather than `chrome.storage` for the reason the subscription
+ * folds are: one agent is looked at through several windows and more than one
+ * browser profile.
+ */
+export async function panelState() {
+  return request('/panel');
+}
+
+/** Remember which Models tab is open, so the next window opens on it. */
+export async function setModelsTab(tab) {
+  return request('/panel/models-tab', { method: 'PUT', body: { tab } });
+}
+
 /** Reasoning effort and the thinking switch, validated against the model. */
 export async function setProviderOptions({ name, options }) {
   return request(`/providers/${encodeURIComponent(name)}/options`, {

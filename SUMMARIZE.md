@@ -9905,3 +9905,67 @@ assertions in `subs.test.js` were rewritten to say the list is exactly the three
 built subscriptions. Root `npm test`: 1,040 total, 1,018 passing, 15 failing, 7
 cancelled — the same set by name as a clean checkout, in both directions.
 
+
+## D198
+
+### Ticks for the sources that never had them, and effort where it is spent
+
+Four complaints about the Models view, and three of them are the same
+complaint: a control that describes is not a control that applies.
+
+**A local or API model is offered in Chat only once it is ticked.** A
+subscription has had a tick list since it had more models than anyone wanted;
+the other two sources had none, so the Chat dropdown was every model in every
+catalog — a dozen OpenRouter ids beside one local weight, most of them without a
+key on this machine. `.aida/models.json` holds them, keyed by provider, and
+`GET /providers` reports each one's list as `selected`.
+
+**Nothing is seeded.** That is the opposite of the subscription rule
+([D162](#d162), [D197](#d197)) and it is deliberate, because the two lists
+answer different questions. A subscription's models are the *point* of signing
+in: all of them, until you say otherwise. An API catalog is a list of what a
+vendor sells, so seeding it would fill the picker with models no request could
+be paid for. The consequence is that absence and `[]` say the same thing here,
+and nothing has to tell them apart — which is why that store is forty lines
+where the subscription one could not be.
+
+**The cost, stated plainly:** an existing install's Chat picker loses its local
+and API entries until they are ticked. A conversation bound to one of them keeps
+its binding and refuses to send, which is what an un-ticked model already did
+([D188](#d188)) — the binding is a record of a choice and is not quietly moved.
+
+**The tabs read Subs, API, Local, Web**, and which one was open is remembered in
+`.aida/panel.json` beside the card folds. Web led because it was the one source
+that needed nothing installed and nothing paid for, and a signed-in subscription
+has taken that place. Remembered in the agent rather than `chrome.storage` for
+the reason the folds are: one agent is looked at through several windows.
+
+**Reasoning effort has left the Models view for the composer that spends it.**
+There were two controls asking one question from two places, and they answered
+differently — the Models one set a provider-wide *default* while Chat's sets the
+rung **this conversation** runs at ([D188](#d188)). A dial on a tab that only
+describes models, which then does not apply to the conversation you go back to,
+is worse than no dial. The stored default survives and still seeds a
+conversation that has never chosen; it just has no dial of its own. The thinking
+switch stays, because it is the provider's template argument and has nowhere
+else to be set.
+
+**A stored rung outlives the ladder that offered it.** Antigravity read
+"medium (not offered)" everywhere: the rung was written when this store had one
+shared default and survived the descriptor narrowing to `['none']`, on a
+subscription whose request body has no effort field at all. `subEffort` now
+clamps to the rungs the caller names. Reporting a setting that cannot be sent is
+the wrong kind of honesty — nobody chose it here.
+
+**The suite had already written this one down.** `codex defaults to luna at max
+effort, and claude to opus-5 at high` asserts `byId.antigravity.effort === 'none'`
+and had been **failing on this machine** for exactly this reason — `createSubs()`
+with no home reads the real `.aida/subs/antigravity.json`, stale rung and all.
+It was counted among the standing failures rather than read. A test that fails
+only where the bug is reachable is the test doing its job.
+
+**Proven:** 21 tests in `model-ticks.test.js`; with the changed files stashed,
+13 of them fail. Root `npm test`: 1,061 total, 1,040 passing, 14 failing, 7
+cancelled — no name fails that did not fail on a clean checkout, and one that
+did now passes, which is the one above.
+

@@ -546,7 +546,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     // control for both kinds. A subscription's rung is per subscription rather
     // than per model, which is why there is no `byModel` here.
     get options() {
-      return { efforts: EFFORTS, effort: subEffort(SUB_ID, { ...storeOpts, fallback: DEFAULT_EFFORT }) };
+      return { efforts: EFFORTS, effort: subEffort(SUB_ID, { ...storeOpts, fallback: DEFAULT_EFFORT, efforts: EFFORTS }) };
     },
     describe,
     setModel,

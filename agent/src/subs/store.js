@@ -270,10 +270,20 @@ export function saveSub(id, record, { home = aidaHome() } = {}) {
  * `fallback` is the descriptor's own default, because the right unset value is
  * a property of the subscription rather than of the store: Antigravity sends no
  * effort at all, and a shared `medium` claimed a rung it has no field for.
+ *
+ * `efforts`, when the caller knows them, is what the answer is **clamped** to.
+ * A rung outlives the ladder that offered it: Antigravity's stored `medium` was
+ * written when this store had one shared default, and it survived the descriptor
+ * narrowing to `['none']` — so every surface drew "medium (not offered)" on a
+ * subscription whose request body has no effort field at all. Reporting a rung
+ * the subscription cannot send is the wrong kind of honesty; the stored value is
+ * not a choice anyone made here.
  */
-export function subEffort(id, { home = aidaHome(), fallback = 'medium' } = {}) {
+export function subEffort(id, { home = aidaHome(), fallback = 'medium', efforts = null } = {}) {
   const stored = readSub(id, { home });
-  return typeof stored?.effort === 'string' ? stored.effort : fallback;
+  const rung = typeof stored?.effort === 'string' ? stored.effort : fallback;
+  if (Array.isArray(efforts) && efforts.length && !efforts.includes(rung)) return fallback;
+  return rung;
 }
 
 export function setSubEffort(id, effort, { home = aidaHome(), fallback = 'medium' } = {}) {
