@@ -293,10 +293,18 @@ export function loadSkills(directory = skillsDirectory()) {
 /**
  * The skills that apply to one surface, provider and set of capabilities.
  *
- * A skill reaches a prompt one of two ways:
+ * A skill reaches a prompt one of three ways:
  *
- *   - **config names it** for that surface, or
- *   - it declares `auto` requirements the provider meets.
+ *   - **config names it** for that surface,
+ *   - it declares `auto` requirements the provider meets, or
+ *   - **a conversation ticks it**.
+ *
+ * The third is the only way an off-by-default skill is ever used. A skill
+ * with no `auto` block and no config entry exists precisely so that nothing
+ * turns it on without somebody asking — `traffic-capture` puts a certificate
+ * authority in the user's trust store — and a tick in one conversation is that
+ * asking, scoped to where it was asked. Before this a session could only
+ * narrow, so ticking one did nothing at all while the panel drew it as on.
  *
  * The surface gate binds either way: a skill enabled — by config or by `auto` —
  * for a surface it does not declare stays off. Same rule as `webShellMode`,
@@ -316,19 +324,25 @@ export function skillsFor({ skills, config, surface, provider, capability, shell
   for (const [id, skill] of skills) {
     if (autoApplies(skill.auto, capability)) candidates.add(id);
   }
+  // A ticked skill is a candidate in its own right. Every gate below still
+  // binds — the surface, `disabled`, the provider pin, the requirements floor,
+  // the shell — so a tick is consent to a skill, never a way past what makes
+  // one safe to send.
+  if (Array.isArray(selected)) for (const id of selected) candidates.add(id);
 
   /**
    * A session's own selection.
    *
    * `null` means "no opinion" — config and `auto` decide, which is what every
-   * caller did before sessions existed. An array is an explicit choice, and it
-   * behaves like every other layer here: it may *narrow* and never widen. A
-   * session cannot switch on a skill this surface does not declare, and it
-   * cannot revive one `disabled` has switched off.
+   * caller did before sessions existed. An array is an explicit choice: what is
+   * in it is what the conversation uses, including an off-by-default skill
+   * ticked on purpose. It still cannot switch on a skill this surface does not
+   * declare, and it cannot revive one `disabled` has switched off.
    *
    * The empty array is therefore meaningful and must not be confused with
    * `null`: it means "none", which is exactly what unticking every box says.
    */
+  const askedFor = (id) => named.includes(id) || (Array.isArray(selected) && selected.includes(id));
   const chosen = [];
   for (const id of candidates) {
     if (disabled.has(id)) continue;
@@ -341,7 +355,7 @@ export function skillsFor({ skills, config, surface, provider, capability, shell
     if (!skill.surfaces.includes(surface)) {
       // Only worth a warning when someone asked for it by name. An auto skill
       // declining a surface it never claimed is the mechanism working.
-      if (named.includes(id)) {
+      if (askedFor(id)) {
         log.warn('skill_surface_not_declared', { skill: id, surface, declares: skill.surfaces });
       }
       continue;
@@ -354,7 +368,7 @@ export function skillsFor({ skills, config, surface, provider, capability, shell
     // because an auto skill declining a model it cannot work on is the
     // mechanism working, and a named one declining is a thing worth knowing.
     if (!meetsRequirements(skill.requires, capability)) {
-      if (named.includes(id)) {
+      if (askedFor(id)) {
         log.warn('skill_requirements_not_met', { skill: id, requires: skill.requires, capability });
       }
       continue;

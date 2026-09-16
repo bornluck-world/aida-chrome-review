@@ -1,6 +1,6 @@
 {
   "name": "traffic-capture",
-  "description": "Record the HTTP and HTTPS traffic of anything running on this machine, by driving mitmproxy from the shell. Off unless named in config.skills, because a capture trusts a new certificate authority for the length of its run.",
+  "description": "Record the HTTP and HTTPS traffic of anything running on this machine, by driving mitmproxy from the shell. Off until ticked for a conversation (or named in config.skills), because a capture trusts a new certificate authority for the length of its run.",
   "surfaces": [
     "chat"
   ],

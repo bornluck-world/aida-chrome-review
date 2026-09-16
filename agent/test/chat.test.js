@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestAgent, fakeShells } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadSkills } from '../src/skills/index.js';
@@ -436,6 +436,79 @@ test('a session may narrow skills and tools, and may not widen them', async (t) 
   assert.deepEqual(none.body.tools, []);
   assert.deepEqual(none.body.availableTools, ['run_shell'],
     'the panel still needs the full list to draw boxes for what was unticked');
+});
+
+test('an off-by-default skill is used where a conversation ticks it, and nowhere else', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'aida-skills-optin-'));
+  const skill = (id, manifest, body = `I am ${id}.`) => {
+    mkdirSync(join(dir, id), { recursive: true });
+    writeFileSync(join(dir, id, 'skill.json'), JSON.stringify(manifest), 'utf8');
+    writeFileSync(join(dir, id, 'SKILL.md'), body, 'utf8');
+  };
+  // The shape of `traffic-capture`: no `auto`, not in config, a floor.
+  skill('capture', { surfaces: ['chat'], tools: ['run_shell'], requires: { minContextTokens: 200000, requiresTools: true } });
+  skill('always', { surfaces: ['chat'], auto: { requiresTools: true } });
+  skill('banned', { surfaces: ['chat'] });
+  skill('flowonly', { surfaces: ['flow'] });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const agent = await startTestAgent({ shellMode: 'auto', skills: { disabled: ['banned'] } });
+  t.after(() => agent.close());
+  agent.ctx.skills = loadSkills(dir);
+  agent.ctx.shells = fakeShells(['powershell']);
+  withProvider(agent, { ...stubProvider([]), supportsTools: true, contextTokens: 1_050_000 });
+
+  // Untouched: off. That is the whole point of a skill with no `auto`.
+  const other = agent.ctx.sessions.create();
+  const untouched = await postJson(agent, '/chat/preview', { provider: 'stub', sessionId: other.id });
+  assert.deepEqual(untouched.body.skills, ['always']);
+
+  // Ticked in this conversation: on. This used to do nothing while the panel
+  // drew the box as ticked, so the skill looked enabled and never loaded.
+  const s = agent.ctx.sessions.create();
+  agent.ctx.sessions.update(s.id, { skills: ['capture', 'banned', 'flowonly'] });
+  const ticked = await postJson(agent, '/chat/preview', { provider: 'stub', sessionId: s.id });
+  assert.deepEqual(ticked.body.skills, ['capture'],
+    'a tick turns it on — and cannot revive a disabled skill or bring one to a surface it never declared');
+  assert.match(ticked.body.system, /I am capture\./);
+
+  // Scoped to the conversation that asked.
+  const stillOther = await postJson(agent, '/chat/preview', { provider: 'stub', sessionId: other.id });
+  assert.deepEqual(stillOther.body.skills, ['always']);
+
+  // A tick is consent to a skill, not a way past its floor.
+  withProvider(agent, { ...stubProvider([]), supportsTools: true, contextTokens: 32_000 });
+  const small = await postJson(agent, '/chat/preview', { provider: 'stub', sessionId: s.id });
+  assert.deepEqual(small.body.skills, [], 'a model under the floor does not get it, ticked or not');
+});
+
+test('the skill list says which skills a conversation gets without choosing', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'aida-skills-default-'));
+  for (const [id, manifest] of [
+    ['named', { surfaces: ['chat'] }],
+    ['auto', { surfaces: ['chat'], auto: { requiresTools: true } }],
+    ['optin', { surfaces: ['chat'] }],
+  ]) {
+    mkdirSync(join(dir, id), { recursive: true });
+    writeFileSync(join(dir, id, 'skill.json'), JSON.stringify(manifest), 'utf8');
+    writeFileSync(join(dir, id, 'SKILL.md'), id, 'utf8');
+  }
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const agent = await startTestAgent({ skills: { chat: ['named'] } });
+  t.after(() => agent.close());
+  agent.ctx.skills = loadSkills(dir);
+
+  const res = await agent.fetch('/skills', { headers: { authorization: `Bearer ${agent.token}` } });
+  const byId = Object.fromEntries((await res.json()).skills.map((s) => [s.id, s.chatDefault]));
+  assert.deepEqual(byId, { named: 'config', auto: 'auto', optin: null });
+
+  // And the panel draws its boxes from that rather than ticking everything —
+  // which drew `traffic-capture` as on, and would have saved it as chosen on
+  // the first click anywhere in the list.
+  const panel = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  assert.match(panel, /box\.checked = chosen \? chosen\.includes\(skill\.id\) : onByDefault\(skill\);/);
+  assert.ok(!panel.includes('box.checked = chosen ? chosen.includes(skill.id) : true;'));
 });
 
 test('a chat command runs in its own conversation directory, and is told so', async (t) => {

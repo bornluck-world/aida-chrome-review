@@ -10091,3 +10091,50 @@ four fail with the adapter stashed, and the fifth is the guard that an old recor
 sends the old request. Root `npm test`: 1,069 total, 1,048 passing, 14 failing,
 7 cancelled — no failing name that did not fail before.
 
+
+## D201
+
+### A tick turns an off-by-default skill on, for that conversation
+
+`traffic-capture` was ticked in a conversation — its saved selection was exactly
+`['traffic-capture']` — and never reached Overview. Two things, one of them a
+rule and one of them the panel lying about the rule.
+
+**The rule was narrowing-only.** A session's skill list could remove what
+config and `auto` enabled and never add to it. That is right for a skill that
+loads on its own and wrong for one that exists to be asked for: `traffic-capture`
+has no `auto` block and no config entry *on purpose*, because it trusts a
+certificate authority, and the only way left to ask for it was editing
+`config.json` — which turns it on in every conversation rather than the one that
+wanted it. **A tick is that asking, scoped to where it was asked.** A ticked
+skill is now a candidate in its own right, and every gate still binds: the
+surface it declares, `config.skills.disabled`, a provider pin, the requirements
+floor, the shell. A tick is consent to a skill, never a way past what makes one
+safe to send. Tools stay narrowing-only; this is about instructions, and a skill
+still cannot grant a tool.
+
+**The panel drew every box ticked** when a conversation had not chosen, with a
+comment saying that was "what is actually true of the next turn". It was true
+of every skill except the off-by-default ones — so `traffic-capture` looked
+enabled and was not. Under the new rule it would have been worse than misleading:
+the first click anywhere in the list saved every ticked box, which would have
+switched every opt-in skill on without anyone meaning to. `/skills` now says
+how each skill arrives in Chat without choosing — `config`, `auto`, or `null`
+for off until ticked — and the boxes start from that, with the row saying "off
+by default — tick to use it in this conversation".
+
+**Proven:** against the live agent, with the request the panel actually sends,
+the ticked conversation's Overview now lists `traffic-capture` on Codex,
+Antigravity and Claude. Two tests in `chat.test.js`, both failing without the
+change: the opt-in through the real `/chat/preview` — off untouched, on where
+ticked, not in another conversation, and still refused for a disabled skill, a
+surface it never declared, and a model under its floor — and the defaults
+`/skills` reports with the panel drawing from them. The narrowing test beside
+them is unchanged and passes. Root `npm test`: 1,071 total, 1,050 passing, 14
+failing, 7 cancelled.
+
+**Noticed, not changed:** Overview's preview sends the provider and not the
+conversation's model, so a requirements floor is checked against the model the
+provider is pointed at. It made no difference here — every model involved clears
+200k — but it is the same shape as [D200](#d200)'s output ceiling.
+

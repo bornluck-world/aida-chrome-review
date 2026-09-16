@@ -6967,9 +6967,13 @@ function renderSkills() {
   const chosen = session?.skills ?? null;
   const forChat = (skillCatalog.skills ?? []).filter((s) => s.surfaces.includes('chat'));
 
+  // What a conversation with no opinion actually gets: config's list and the
+  // `auto` skills. An off-by-default skill is not in it, and must not be drawn
+  // as though it were.
+  const onByDefault = (skill) => skill.chatDefault !== null && skill.chatDefault !== undefined;
   el('skillCount').textContent = chosen
     ? `${chosen.length} of ${forChat.length} chosen`
-    : `${forChat.length} available · none narrowed`;
+    : `${forChat.filter(onByDefault).length} of ${forChat.length} on by default`;
 
   if (forChat.length === 0) {
     host.textContent = 'No skills declare the chat surface.';
@@ -6982,10 +6986,11 @@ function renderSkills() {
 
     const box = document.createElement('input');
     box.type = 'checkbox';
-    // Null means "no opinion", which is every skill config and `auto` would
-    // have loaded anyway — so an untouched list shows them all ticked, which
-    // is what is actually true of the next turn.
-    box.checked = chosen ? chosen.includes(skill.id) : true;
+    // Null means "no opinion": config and `auto` decide, so an untouched list
+    // ticks exactly those. It used to tick *everything*, which drew an
+    // off-by-default skill as on — `traffic-capture` looked enabled and never
+    // loaded — and meant the first click saved every skill as chosen.
+    box.checked = chosen ? chosen.includes(skill.id) : onByDefault(skill);
     // A skill switched off in config is off everywhere, and no session may
     // revive it. Offering a box that cannot do anything would be a lie.
     box.disabled = disabled.has(skill.id);
@@ -7009,6 +7014,9 @@ function renderSkills() {
       wrongModel ? `only on ${skill.providers.join(', ')} — not the model in use` : '',
       skill.tools?.length ? `asks for ${skill.tools.join(', ')}` : '',
       skill.auto ? 'loads automatically when the model qualifies' : '',
+      // Said on the row because it is the one fact about this skill the box
+      // cannot show: ticking it is what turns it on, here and nowhere else.
+      skill.chatDefault === null && !disabled.has(skill.id) ? 'off by default — tick to use it in this conversation' : '',
     ].filter(Boolean).join(' · ');
     if (wrongModel) row.classList.add('is-inapplicable');
     text.append(name, why);

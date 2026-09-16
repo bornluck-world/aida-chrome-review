@@ -278,6 +278,7 @@ export function sessionRoutes(ctx) {
    * `skill.json` becomes a skill that silently never runs.
    */
   router.get('/skills', (_req, res) => {
+    const namedForChat = new Set(ctx.config.skills?.chat ?? []);
     res.json({
       skills: [...ctx.skills.skills.values()].map((skill) => ({
         id: skill.id,
@@ -288,6 +289,13 @@ export function sessionRoutes(ctx) {
         providers: skill.providers ?? null,
         auto: skill.auto ?? null,
         chars: skill.body?.length ?? 0,
+        // How a conversation that has not chosen gets this skill in Chat:
+        // `config` names it, `auto` offers it when the model qualifies, and
+        // `null` means **off until ticked**. The panel draws its box from
+        // this. It used to draw every box ticked, which was a lie about exactly
+        // the skills that are off by default — and a tick saved from that list
+        // would have switched every one of them on without anybody meaning to.
+        chatDefault: namedForChat.has(skill.id) ? 'config' : (skill.auto ? 'auto' : null),
       })),
       broken: [...ctx.skills.broken.entries()].map(([id, detail]) => ({ id, detail })),
       // Config's own off switch, which no session may override — a skill named

@@ -7,9 +7,10 @@ rather than a program. The skill that drives it is `skills/traffic-capture`.
 
 **The skill is off by default.** It has no `auto` block, so no model switches it
 on by being capable enough — using it puts a certificate authority in the user's
-trust store, and that is not a capability to acquire by accident. Enable it by
-naming `traffic-capture` in `config.skills.chat`. The helper below is a command
-like any other and needs no skill to run.
+trust store, and that is not a capability to acquire by accident. Tick it on a
+conversation's Skills tab to use it there, or name `traffic-capture` in
+`config.skills.chat` to have it everywhere. The helper below is a command like
+any other and needs no skill to run.
 
 ```
 node proxy/capture.mjs start [--app NAME] [--hosts RE] [--system] [--for 10m] [--redact]
