@@ -373,6 +373,10 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     const asked = maxTokens ?? config.maxTokens ?? ceiling ?? FALLBACK_MAX_OUTPUT;
     return {
       model,
+      // Its window, by name, for a caller asking about a model that is not
+      // ticked and so not in `models` — the skill floor, which must not borrow
+      // another model's number or call a stated one unknown.
+      contextTokens: Number.isFinite(stated.contextTokens) ? stated.contextTokens : null,
       // The model's own ceiling before the fallback, because 8,192 is not a
       // conservative default here — it is a truncated reply. Gemini 3 reasons
       // on every turn and charges the thinking to this same budget: a probe

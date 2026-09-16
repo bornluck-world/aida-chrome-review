@@ -482,6 +482,89 @@ test('an off-by-default skill is used where a conversation ticks it, and nowhere
   assert.deepEqual(small.body.skills, [], 'a model under the floor does not get it, ticked or not');
 });
 
+test('a skill floor is measured against the conversation\'s model, not the one the provider is pointed at', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'aida-skills-floor-'));
+  mkdirSync(join(dir, 'big'), { recursive: true });
+  writeFileSync(join(dir, 'big', 'skill.json'), JSON.stringify({
+    surfaces: ['chat'],
+    auto: { minContextTokens: 200000, requiresTools: true },
+    requires: { minContextTokens: 200000, requiresTools: true },
+  }), 'utf8');
+  writeFileSync(join(dir, 'big', 'SKILL.md'), 'Needs room.', 'utf8');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const agent = await startTestAgent({ shellMode: 'auto', skills: {} });
+  t.after(() => agent.close());
+  agent.ctx.skills = loadSkills(dir);
+  agent.ctx.shells = fakeShells(['powershell']);
+
+  // One subscription, three sizes — the Antigravity shape. `model` is what the
+  // provider is pointed at, and `contextTokens` is that model's window.
+  let seenSystem = null;
+  const provider = {
+    ...stubProvider([]),
+    supportsTools: true,
+    models: [
+      { id: 'huge', contextTokens: 1_000_000 },
+      { id: 'tiny', contextTokens: 32_000 },
+      { id: 'mystery' },
+    ],
+    model: 'huge',
+    contextTokens: 1_000_000,
+    async *stream({ system }) {
+      seenSystem = system;
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+  };
+  withProvider(agent, provider);
+  const preview = (body) => postJson(agent, '/chat/preview', { provider: 'stub', ...body });
+
+  // The dangerous direction: pointed at a million, bound to 32k. This used to
+  // hand the small model a skill written for 200k.
+  const small = agent.ctx.sessions.create();
+  agent.ctx.sessions.update(small.id, { provider: 'stub', model: 'tiny' });
+  const bound = await preview({ sessionId: small.id });
+  assert.equal(bound.body.model, 'tiny', 'the preview is of the conversation\'s model, found from its binding');
+  assert.deepEqual(bound.body.skills, [], 'and the floor is measured against it');
+
+  // Named explicitly, which is what the panel now sends.
+  assert.deepEqual((await preview({ sessionId: small.id, model: 'huge' })).body.skills, ['big']);
+
+  // A model whose window nobody stated is unknown, and unknown is not a pass —
+  // not a borrowed number from the model the provider happens to be on.
+  assert.deepEqual((await preview({ model: 'mystery' })).body.skills, []);
+
+  // A subscription's `models` is only what is ticked. A model the adapter sizes
+  // by name but nobody ticked still has a known window, and gets it.
+  provider.describe = ({ model } = {}) => ({ model, contextTokens: model === 'unticked' ? 300_000 : null });
+  assert.deepEqual((await preview({ model: 'unticked' })).body.skills, ['big']);
+  // An adapter that ignores the name and describes its active model must not
+  // lend that model's window to the one asked about.
+  provider.describe = () => ({ model: 'huge', contextTokens: 1_000_000 });
+  assert.deepEqual((await preview({ model: 'mystery' })).body.skills, []);
+  delete provider.describe;
+
+  // The other direction still works: pointed small, bound big.
+  provider.model = 'tiny';
+  provider.contextTokens = 32_000;
+  const large = agent.ctx.sessions.create();
+  agent.ctx.sessions.update(large.id, { provider: 'stub', model: 'huge' });
+  assert.deepEqual((await preview({ sessionId: large.id })).body.skills, ['big']);
+
+  // And the real turn composes the same way the preview does.
+  await collect(agent, { provider: 'stub', model: 'huge', sessionId: large.id, messages: [{ role: 'user', content: 'hi' }] });
+  assert.match(seenSystem ?? '', /Needs room\./);
+  seenSystem = null;
+  await collect(agent, { provider: 'stub', model: 'tiny', sessionId: large.id, messages: [{ role: 'user', content: 'hi' }] });
+  assert.doesNotMatch(seenSystem ?? '', /Needs room\./);
+
+  // The panel sends the model it is bound to, and the worker passes it on.
+  const panel = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  const background = readFileSync(new URL('../../extension/background.js', import.meta.url), 'utf8');
+  assert.match(panel, /model: selectedProvider && provider === selectedProvider \? selectedModel \?\? undefined : undefined,/);
+  assert.match(background, /\[MSG\.CHAT_PREVIEW\]: \(\{ provider, model, system, sessionId \}\) => agent\.previewChat\(\{ provider, model, system, sessionId \}\)/);
+});
+
 test('the skill list says which skills a conversation gets without choosing', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'aida-skills-default-'));
   for (const [id, manifest] of [

@@ -242,7 +242,9 @@ test('the session id survives every hop between panel and agent', () => {
   assert.match(backgroundJs, /MSG\.CHAT_PREVIEW\]:\s*\(\{[^}]*sessionId[^}]*\}\)/);
   // client → agent, on both the preview and the stream
   assert.match(clientJs, /previewChat\(\{[^}]*sessionId[^}]*\}\)/);
-  assert.match(clientJs, /body:\s*\{ provider, system, sessionId \}/);
+  // By field, for the reason given below: this pinned `{ provider, system,
+  // sessionId }` exactly and failed when `model` was correctly added to it.
+  assert.match(clientJs, /\/chat\/preview', \{ method: 'POST', body: \{[^}]*\bsessionId\b[^}]*\} \}/);
   assert.match(clientJs, /function\* chat\(\{[^}]*sessionId[^}]*\}\)/);
   // The field, not the whole line. Pinning the exact object literal made this
   // fail the next time a field was *correctly* added beside it, which teaches

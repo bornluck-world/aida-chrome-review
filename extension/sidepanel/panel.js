@@ -6648,6 +6648,10 @@ async function refreshSentBody() {
 
   const res = await send(MSG.CHAT_PREVIEW, {
     provider,
+    // The conversation's model, when it is bound to this provider. Without it
+    // the agent composed the preview for whatever the provider was pointed at,
+    // so a skill's context floor was measured against the wrong model.
+    model: selectedProvider && provider === selectedProvider ? selectedModel ?? undefined : undefined,
     system: systemForTurn() || undefined,
     // Named, so the preview is composed with this conversation's memory and
     // its chosen skills — a preview of somebody else's turn is worse than none.

@@ -445,8 +445,8 @@ export async function statFile({ path }) {
 }
 
 /** What a turn would send to this provider, composed by the agent. */
-export async function previewChat({ provider, system, sessionId }) {
-  return request('/chat/preview', { method: 'POST', body: { provider, system, sessionId } });
+export async function previewChat({ provider, model, system, sessionId }) {
+  return request('/chat/preview', { method: 'POST', body: { provider, model, system, sessionId } });
 }
 
 /**

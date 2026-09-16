@@ -10133,8 +10133,53 @@ surface it never declared, and a model under its floor — and the defaults
 them is unchanged and passes. Root `npm test`: 1,071 total, 1,050 passing, 14
 failing, 7 cancelled.
 
-**Noticed, not changed:** Overview's preview sends the provider and not the
-conversation's model, so a requirements floor is checked against the model the
-provider is pointed at. It made no difference here — every model involved clears
-200k — but it is the same shape as [D200](#d200)'s output ceiling.
+**Noticed, then fixed in [D202](#d202):** Overview's preview sent the provider and
+not the conversation's model, so a requirements floor was checked against the
+model the provider was pointed at.
+
+
+## D202
+
+### A skill's floor is measured against the model that will answer
+
+The skill gate asked `provider.contextTokens` how big the model was. That is the
+window of whatever the provider is **pointed at**, and a subscription serves
+several models while a conversation is bound to one of them ([D188](#d188)) —
+the [D200](#d200) output-ceiling fault again, this time in the skill gate. It was
+not only Overview: the real turn composed the same way. The dangerous direction
+is the quiet one — a conversation bound to a 32k model, on a provider pointed at
+a million-token one, was handed skills written for 200k.
+
+**Overview did not even send the model.** The panel sent the provider, and the
+service worker destructures each message field by name, so a `model` added in the
+panel alone would have vanished in transit — the trap `flow-ui.test.js` exists to
+catch. It is threaded through panel, worker and client now, and the preview route
+falls back to the conversation's own binding when the model is not named, so an
+older panel still previews the right model.
+
+**`skillWindowFor`, not `contextWindowFor`.** The existing helper answers "how
+much room should compaction assume" and falls back to 128,000; a floor must treat
+an unknown window as unknown or a small model gets a large skill on a guess. The
+order: a local runtime's opened `contextSize`; the named model's entry in
+`models`; the adapter's `describe({ model })` **only if it answers for that
+model** — a subscription's `models` is just what is ticked, so an unticked model
+the backend sized would otherwise read as unknown, and an adapter that ignores
+the name must not lend its active model's number; and the provider-wide window
+only when it is about this model. Antigravity's `describe` reports `contextTokens`
+per model for this.
+
+**One test changed on purpose.** `the session id survives every hop` pinned the
+client's body as the literal `{ provider, system, sessionId }` — beside a comment
+warning that pinning the exact literal fails the next time a field is correctly
+added. It did. It checks for the field now, as that comment says.
+
+**Proven live:** the same conversation previewed on Antigravity lists
+`traffic-capture` for `claude-sonnet-4-6` (250k, not ticked) and
+`gemini-3.8-flash-high` (1M), and not for `tab_flash_lite_preview` (16k); Codex
+still lists it. The preview's output ceiling follows the named model too — 64,000
+for Claude, 4,096 for the lite model. One test in `chat.test.js`, failing without
+the change, drives both directions through the preview and the real `/chat` turn,
+an unknown window, an unticked model sized by name, and an adapter that ignores
+the name. Root `npm test`: 1,072 total, 1,051 passing, 14 failing, 7 cancelled —
+no new failing name.
 

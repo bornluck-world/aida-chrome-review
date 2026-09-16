@@ -226,7 +226,40 @@ function memoryBlock(ctx, sessionId) {
  * Skills come *after* the caller's system text so a skill cannot silently
  * override what the front-end asked for.
  */
-function composeSystem(ctx, provider, requestSystem, session = null) {
+/**
+ * The window a skill's floor is measured against, for the model a turn names.
+ *
+ * Not `contextWindowFor`, and the difference is deliberate: that one answers
+ * "how much room should compaction assume" and falls back to 128,000, while a
+ * floor must treat an unknown window as unknown — "unknown is not a pass" — or a
+ * 32k model would be handed a skill written for 200k on a guess.
+ *
+ * **The named model's own entry first.** This read `provider.contextTokens`,
+ * which is the model the provider is *pointed at*; a subscription serves
+ * several, and a conversation bound to one of them was gated on another's
+ * window — the [D200](../../../SUMMARIZE.md#d200) shape, in the skill gate. The
+ * provider-wide number is only trusted when it is about this model: the model
+ * is the active one, or the provider has no list and so only one model.
+ * `contextSize` still leads for a local runtime, where it is the window
+ * actually opened rather than a model card's claim (D75).
+ */
+function skillWindowFor(provider, model) {
+  const positive = (n) => (Number.isFinite(Number(n)) && Number(n) > 0 ? Number(n) : null);
+  if (positive(provider.contextSize)) return positive(provider.contextSize);
+  const list = provider.models ?? [];
+  const listed = list.find((m) => (m.id ?? m) === model);
+  if (positive(listed?.contextTokens)) return positive(listed.contextTokens);
+  // The adapter, asked about this model by name. A subscription's `models` is
+  // only what is *ticked*, so a model the backend sized but nobody ticked is
+  // absent from it and still has a known window.
+  const described = typeof provider.describe === 'function' ? provider.describe({ model }) : null;
+  if (described?.model === model && positive(described?.contextTokens)) return positive(described.contextTokens);
+  const aboutThisModel = !model || model === provider.model || list.length === 0;
+  if (!aboutThisModel) return null;
+  return positive(provider.contextTokens) ?? positive(provider.meta?.contextTokens) ?? null;
+}
+
+function composeSystem(ctx, provider, requestSystem, session = null, model = null) {
   const chosen = skillsFor({
     skills: ctx.skills.skills,
     config: ctx.config,
@@ -251,10 +284,7 @@ function composeSystem(ctx, provider, requestSystem, session = null) {
     // would also look right, because the hosted models the gate is *for* report
     // the same number either way.
     capability: {
-      contextTokens: provider.contextSize
-        ?? provider.contextTokens
-        ?? provider.meta?.contextTokens
-        ?? null,
+      contextTokens: skillWindowFor(provider, model ?? provider.model),
       supportsTools: Boolean(provider.supportsTools),
     },
   });
@@ -295,8 +325,8 @@ function sessionOf(ctx, id) {
  * there is a tool to use it — and that is only known once the skills have
  * asked and the policy has answered.
  */
-function composeTurn(ctx, provider, requestSystem, session) {
-  const { system, tools: requested, used, trimmed } = composeSystem(ctx, provider, requestSystem, session);
+function composeTurn(ctx, provider, requestSystem, session, model = null) {
+  const { system, tools: requested, used, trimmed } = composeSystem(ctx, provider, requestSystem, session, model);
   const tools = toolsFor(ctx, provider, requested, session?.tools ?? null);
   const workdir = workdirBlock(ctx, session, tools);
   return { system: [system, workdir].filter(Boolean).join('\n\n'), tools, used, trimmed };
@@ -502,8 +532,10 @@ export function chatRoutes(ctx) {
    * an unreported parameter must not read as an absent one
    * ([D73](../../../SUMMARIZE.md#d73)).
    */
-  function describeTurn(provider, tools) {
-    const described = provider.describe?.();
+  function describeTurn(provider, tools, model = null) {
+    // For the model the turn names — an adapter serving several sizes the
+    // request per model, and describing the active one showed its numbers.
+    const described = provider.describe?.(model ? { model } : undefined);
     if (!described) return null;
     // The tool count belongs to the composition, not to the adapter: it is
     // what *this* turn was narrowed down to, and the names are already beside
@@ -523,15 +555,22 @@ export function chatRoutes(ctx) {
     }
 
     const session = sessionOf(ctx, req.body?.sessionId);
-    const { system, tools, used, trimmed } = composeTurn(ctx, provider, req.body?.system, session);
+    // The model this preview is *of*: the one named, else the conversation's
+    // own binding when it is on this provider, else the provider's. Overview
+    // used to send only the provider, so a floor was measured against whatever
+    // that provider was last pointed at rather than the model that would answer.
+    const model = typeof req.body?.model === 'string' && req.body.model
+      ? req.body.model
+      : (session?.provider === provider.name && session?.model ? session.model : provider.model);
+    const { system, tools, used, trimmed } = composeTurn(ctx, provider, req.body?.system, session, model);
     res.json({
       provider: provider.name,
-      model: provider.model,
+      model,
       // What the request carries besides its words: the output cap, the
       // reasoning effort actually being sent, the thinking toggle. Resolved by
       // the same code the turn runs, so this is a view of the request rather
       // than a second opinion about it.
-      parameters: describeTurn(provider, tools),
+      parameters: describeTurn(provider, tools, model),
       system: system ?? '',
       skills: used,
       // Chosen for this turn and then dropped for want of room. Named rather
@@ -994,7 +1033,7 @@ export function chatRoutes(ctx) {
 
     const started = turn.startedAt;
     const session = sessionOf(ctx, req.body.sessionId);
-    const { system, tools, used: skillsUsed } = composeTurn(ctx, provider, req.body.system, session);
+    const { system, tools, used: skillsUsed } = composeTurn(ctx, provider, req.body.system, session, model);
     // Every command this turn runs lands in the conversation's own directory,
     // which is also what the prompt above told the model.
     const cwd = session ? sessionWorkdir(ctx.config, session.id) : null;
