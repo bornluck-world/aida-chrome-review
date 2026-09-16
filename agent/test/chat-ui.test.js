@@ -834,6 +834,46 @@ test('stopping is double-clickable too, and still leaves the browsers alone', ()
   assert.match(attrs, /\*\.bat text eol=crlf/);
 });
 
+test('stopping kills the watchdog first, and finds the window it was never looking at', () => {
+  const ps1 = readFileSync(new URL('../../stop-aida.ps1', import.meta.url), 'utf8');
+
+  // The launcher's tree is three deep — window, supervisor, listener — so the
+  // window is the listener's *grandparent*. Looking at one parent found the
+  // supervisor, which carries no -EncodedCommand, so the test never matched
+  // and the console window was left at its -NoExit prompt every time.
+  assert.match(ps1, /function Get-Ancestry\(\[int\]\$processId\)/);
+  assert.match(ps1, /\$window = \$chain \| Where-Object \{ Test-LauncherWindow \$_ \}/);
+
+  // Order is the other half. Stop-Process is a TerminateProcess, which reaches
+  // Node as a non-zero exit with no signal — a crash as far as the supervisor
+  // is concerned — so killing the listener first had the agent back inside a
+  // second. The watchdog goes first, then what it was watching, then the window.
+  const supervisorFirst = ps1.indexOf('stopping its supervisor');
+  const thenAgent = ps1.indexOf('Info "stopping $($process.ProcessName)');
+  const thenWindow = ps1.indexOf('closing its console window');
+  assert.ok(supervisorFirst > 0, 'the supervisor is stopped at all');
+  assert.ok(supervisorFirst < thenAgent, 'and before the agent it would otherwise restart');
+  assert.ok(thenAgent < thenWindow, 'and the window goes last');
+
+  // The old check slept once for 600ms, which is shorter than the supervisor's
+  // 500ms backoff plus a node start — so it could report a free port into the
+  // gap while the agent was on its way back up.
+  assert.ok(!ps1.includes('Start-Sleep -Milliseconds 600'), 'no single sleep to race');
+  assert.match(ps1, /if \(\$free -ge 2\) \{ break \}/, 'the port has to read free twice');
+});
+
+test('stopping on macOS signals rather than terminates, which is why it needs none of that', () => {
+  const sh = readFileSync(new URL('../../stop-aida.sh', import.meta.url), 'utf8');
+  // SIGTERM is the one exit `shouldRestart` reads as "stopped", so the
+  // supervisor declines to restart and then exits on its own — nothing holds
+  // its event loop once the child is gone. The .ps1 has no equivalent, which
+  // is the whole reason it has to reach for the supervisor by hand.
+  assert.match(sh, /kill -TERM "\$pid"/);
+  const term = sh.indexOf('kill -TERM');
+  const kill = sh.indexOf('kill -KILL');
+  assert.ok(term > 0 && term < kill, 'TERM first, KILL only for what ignores it');
+});
+
 test('a truncated reply is continued, and the note stops naming a control that does not exist', () => {
   // The old note ended "…or give this model a larger output budget in Models."
   // The Models tab only *displays* `maxOutputTokens`; there has never been a

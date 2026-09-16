@@ -9977,3 +9977,53 @@ anyway and pressing "no key" also toggled the model.
 cancelled — no name fails that did not fail on a clean checkout, and one that
 did now passes, which is the one above.
 
+
+## D199
+
+### Stop killed the wrong process, in the wrong order, and left the window open
+
+Asked a plain question — does `stop-aida` close its PowerShell window or leave
+one sitting there? — and the answer turned out to be neither: on Windows it left
+the window **and** the agent came back.
+
+The launcher builds a tree three deep, which is what both faults turn on:
+
+```
+powershell.exe -NoExit -EncodedCommand "...AIDA agent :8787..."   <- the window
+  node agent/src/supervisor.js                                    <- the watchdog
+    node agent/src/index.js                                       <- the listener
+```
+
+**The window was never found.** The script took the listener's *parent* and
+tested it for an `-EncodedCommand` that decodes to `AIDA agent`. That test is
+right and stays; it was applied one level too shallow. The parent is the
+supervisor, whose command line is a plain `node agent/src/supervisor.js`, so the
+match failed every time and the "closing its console window" branch had never
+once run. It walks the ancestry now.
+
+**And the agent restarted.** `Stop-Process -Force` is a `TerminateProcess`,
+which reaches Node as a non-zero exit code with **no signal** — indistinguishable
+from a crash. `shouldRestart` declines only for `SIGINT`/`SIGTERM`, so the
+supervisor did exactly its job and put the agent back after its 500ms backoff.
+Measured this session, by accident: a force-kill of the child was how the new
+code got loaded in the first place. The fix is ordering — the watchdog first,
+then the thing it was watching, then the window.
+
+**The check could not have caught it.** Step 4 slept once for 600ms and read the
+port. That is 500ms of backoff plus a node start, so the usual outcome was a
+free port read in the gap and `agent stopped; port 8787 is free` printed over an
+agent on its way back up. It polls now, and the port has to read free twice.
+
+**`stop-aida.sh` was right all along, for a reason worth naming.** It sends
+`SIGTERM`, which is the one exit the supervisor reads as *stopped* rather than
+*crashed*, so it declines to restart and then exits on its own — nothing holds
+its event loop once the child is gone. Windows has no equivalent to send, which
+is exactly why the `.ps1` has to reach for the supervisor by hand. The
+platforms differ in what they can express, not in what they want.
+
+**Proven:** the ancestry walk was dry-run against the live tree before anything
+was killed — listener `26576`, supervisor `50932`, window `50480`, all three
+found, where the old test found no window. Two tests in `chat-ui.test.js`: the
+ordering and the ancestry walk, which fails with the script stashed, and a
+regression guard on the `.sh` sending TERM before KILL.
+

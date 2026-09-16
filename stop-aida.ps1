@@ -83,47 +83,101 @@ if (-not $health -and -not $Force) {
 }
 
 # --------------------------------------------------------------- 3. stop it
+#
+# The launcher builds a tree three deep, and every level of it matters:
+#
+#   powershell.exe -NoExit -EncodedCommand "...AIDA agent :8787..."  <- window
+#     node agent/src/supervisor.js                                   <- watchdog
+#       node agent/src/index.js                                      <- listener
+#
+# This used to stop the listener and look at its *parent* for the window. Both
+# halves were wrong. The parent is the supervisor, so the window - the
+# grandparent - was never found and sat at its -NoExit prompt afterwards. And
+# the supervisor reads a force-kill as a crash: Stop-Process is a
+# TerminateProcess, which reaches Node as a non-zero exit code with no signal,
+# and only SIGINT/SIGTERM mean "stopped". So it put the agent straight back
+# after its 500ms backoff while the check below slept 600ms and announced the
+# port free.
+#
+# Order is the fix: the watchdog first, then the thing it was watching, then
+# the window.
+
+function Get-Ancestry([int]$processId) {
+    $chain = @()
+    $seen = @{}
+    $current = $processId
+    # Bounded by what has been seen rather than by trusting the tree: Windows
+    # reuses pids, so a ParentProcessId can point back into the chain, and this
+    # must not spin.
+    while ($current -and -not $seen.ContainsKey($current)) {
+        $seen[$current] = $true
+        $proc = Get-CimInstance Win32_Process -Filter "ProcessId = $current" -ErrorAction SilentlyContinue
+        if (-not $proc) { break }
+        $chain += $proc
+        $current = [int]$proc.ParentProcessId
+    }
+    return $chain
+}
+
+function Test-LauncherWindow($proc) {
+    # Identified by the *command line*, not the window title: MainWindowTitle
+    # reads empty across sessions, so a title test silently never matches. The
+    # launcher hands the window -EncodedCommand (see the quoting note in
+    # start-aida.ps1), and decoding it is exact - an interactive shell someone
+    # ran `node agent/src/index.js` from has no encoded command, and must not
+    # be closed underneath them.
+    if (-not $proc -or -not $proc.CommandLine) { return $false }
+    if ($proc.CommandLine -notmatch '-EncodedCommand\s+([A-Za-z0-9+/=]+)') { return $false }
+    try {
+        $decoded = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1]))
+        return $decoded -like '*AIDA agent*'
+    } catch {
+        return $false
+    }
+}
+
 foreach ($processId in $pids) {
     $process = Get-Process -Id $processId -ErrorAction SilentlyContinue
     if (-not $process) { continue }
-    Info "stopping $($process.ProcessName) (PID $processId)"
 
-    # The launcher runs the agent inside its own visible PowerShell window, and
-    # that window survives node exiting - by design, so a crash stays readable.
-    # Here the exit is intentional, so the window is closed too rather than
-    # left sitting at its "press Enter to close" prompt.
-    #
-    # Identified by the parent's *command line*, not its window title:
-    # MainWindowTitle reads empty across sessions, so a title test silently
-    # never matches. The launcher hands the child -EncodedCommand (see the
-    # quoting note in start-aida.ps1), and decoding it is exact - an
-    # interactive shell someone ran `node agent/src/index.js` from has no
-    # encoded command, and must not be closed underneath them.
-    $parentId = (Get-CimInstance Win32_Process -Filter "ProcessId = $processId" -ErrorAction SilentlyContinue).ParentProcessId
-    $parentIsLauncher = $false
-    if ($parentId) {
-        $parentCmd = (Get-CimInstance Win32_Process -Filter "ProcessId = $parentId" -ErrorAction SilentlyContinue).CommandLine
-        if ($parentCmd -match '-EncodedCommand\s+([A-Za-z0-9+/=]+)') {
-            try {
-                $decoded = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1]))
-                $parentIsLauncher = $decoded -like '*AIDA agent*'
-            } catch {
-                $parentIsLauncher = $false
-            }
-        }
+    $chain = Get-Ancestry $processId
+    $supervisor = $chain | Where-Object {
+        $_.ProcessId -ne $processId -and $_.CommandLine -match 'supervisor\.js'
+    } | Select-Object -First 1
+    $window = $chain | Where-Object { Test-LauncherWindow $_ } | Select-Object -First 1
+
+    # Before the agent, or it is restarted out from under the next line.
+    if ($supervisor) {
+        Info "stopping its supervisor (PID $($supervisor.ProcessId))"
+        Stop-Process -Id $supervisor.ProcessId -Force -ErrorAction SilentlyContinue
     }
 
+    Info "stopping $($process.ProcessName) (PID $processId)"
     Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue
 
-    if ($parentIsLauncher) {
-        Info "closing its console window (PID $parentId)"
-        Stop-Process -Id $parentId -Force -ErrorAction SilentlyContinue
+    # The launcher runs the agent inside its own visible window, and that window
+    # survives node exiting - by design, so a crash stays readable. Here the
+    # exit is intentional, so the window goes with it rather than being left at
+    # a prompt that looks like the agent is still up.
+    if ($window) {
+        Info "closing its console window (PID $($window.ProcessId))"
+        Stop-Process -Id $window.ProcessId -Force -ErrorAction SilentlyContinue
     }
 }
 
 # --------------------------------------------------------------- 4. verify
-Start-Sleep -Milliseconds 600
-$still = @(Get-NetTCPConnection -LocalPort $AgentPort -State Listen -ErrorAction SilentlyContinue)
+#
+# Polled, and it has to see the port free *twice*. A single 600ms sleep was
+# shorter than the supervisor's restart, so the old version could report
+# success into the gap while the agent was on its way back up.
+$still = $null
+$free = 0
+for ($i = 0; $i -lt 20; $i++) {
+    Start-Sleep -Milliseconds 250
+    $still = @(Get-NetTCPConnection -LocalPort $AgentPort -State Listen -ErrorAction SilentlyContinue)
+    if ($still) { $free = 0 } else { $free++ }
+    if ($free -ge 2) { break }
+}
 if ($still) {
     Write-Error "port $AgentPort is still held by PID $(($still.OwningProcess | Select-Object -Unique) -join ', ')"
     exit 1
