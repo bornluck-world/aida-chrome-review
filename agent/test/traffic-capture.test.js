@@ -292,3 +292,33 @@ test('the launcher pass-through went with the browser mode it was added for', ()
   }
   assert.doesNotMatch(helper, /cdp\/cdp\.mjs'/, 'and it no longer drives a browser at all');
 });
+
+test('the capture skill is off unless a config names it', async () => {
+  /*
+   * Every other shipped skill may switch itself on through `auto` when a model
+   * is capable enough. This one must not: using it adds a certificate authority
+   * to the user's trust store for the length of a run, and a capability that
+   * changes what the machine trusts is not one a model should acquire by being
+   * large. It is opt-in, through `config.skills.chat`.
+   */
+  const { loadSkills, skillsFor } = await import('../src/skills/index.js');
+  const { skills } = loadSkills();
+  const skill = skills.get('traffic-capture');
+  assert.ok(skill, 'the skill loads');
+  assert.equal(skill.auto, null, 'no auto block, so nothing enables it on its own');
+  // It still states what it needs, which binds however it is switched on.
+  assert.equal(skill.requires.requiresTools, true);
+
+  const capability = { supportsTools: true, contextTokens: 1_000_000 };
+  const chosen = (config) => skillsFor({
+    skills, config, surface: 'chat', provider: 'codex', capability, shells: ['powershell'],
+  }).map((s) => s.id);
+
+  assert.ok(!chosen({ skills: { chat: [] } }).includes('traffic-capture'),
+    'the largest model does not get it for free');
+  assert.ok(chosen({ skills: { chat: ['traffic-capture'] } }).includes('traffic-capture'),
+    'and naming it is enough');
+  // `disabled` still wins, as it does for every other route in.
+  assert.ok(!chosen({ skills: { chat: ['traffic-capture'], disabled: ['traffic-capture'] } })
+    .includes('traffic-capture'));
+});

@@ -9842,7 +9842,14 @@ real request. After `stop`: zero mitmproxy CAs in the user store, no mitmdump
 running, `ProxyEnable` back at 0. Root `npm test`: 1,037 total, 1,015 passing,
 15 failing, 7 cancelled — the same set by name as a clean checkout.
 
+**Off unless a config names it.** The manifest carries no `auto` block, so
+unlike every other shipped skill no model switches this one on by being capable
+enough. Using it puts a certificate authority in the user's trust store, and a
+capability that changes what the machine trusts is not one to acquire by being
+large. `requires` stays, because it binds however the skill is switched on.
+Asserted: the largest model does not get it, naming it in `config.skills.chat`
+does, and `disabled` still wins.
+
 **Not covered:** `--system` end to end (the registry pair is unit-tested and the
 second mode is asserted, but no live run moved the machine's proxy setting), and
 the watchdog surviving in a shell that does not kill it.
-

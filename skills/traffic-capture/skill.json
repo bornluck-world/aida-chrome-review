@@ -1,17 +1,12 @@
 {
   "name": "traffic-capture",
-  "description": "Record what one of AIDA's browsers actually sends and receives, by running mitmproxy from the shell.",
+  "description": "Record the HTTP and HTTPS traffic of anything running on this machine, by driving mitmproxy from the shell. Off unless named in config.skills, because a capture trusts a new certificate authority for the length of its run.",
   "surfaces": [
     "chat"
   ],
   "tools": [
     "run_shell"
   ],
-  "auto": {
-    "match": "all",
-    "minContextTokens": 200000,
-    "requiresTools": true
-  },
   "requires": {
     "minContextTokens": 200000,
     "requiresTools": true
