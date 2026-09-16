@@ -9700,3 +9700,77 @@ thing throughout, which is why the turn was still there to find. A live turn
 stranded by the old behaviour is recovered by reloading the extension and
 opening its conversation.
 
+
+## D195
+
+### Watching the wire is a shipped tool, not a script rewritten per conversation
+
+The strings pinned in `captured-user-agents.test.js` were found by hand: a
+throwaway venv, eighty lines of mitmproxy Python written twice, `settings.json`
+patched and restored, and a five-minute self-destruct. It worked. It also left a
+venv, two manager scripts and a `proxy-state.txt` on disk that are still there,
+and it put the part that must not be got wrong — the restore — in prose the
+model re-derived each time.
+
+So the machinery is `proxy/capture.mjs` and the skill is `traffic-capture`,
+which is the division `cdp/cdp.mjs` and `browser-control` already use. The
+loader requires it: *a skill never ships executable code*
+([skills/index.js](agent/src/skills/index.js)).
+
+**Only the AIDA browsers, and only by restarting one.** Routing means
+`--proxy-server`, which is a launch flag — a running browser cannot be moved
+onto a proxy. `start` closes the named instance with `Browser.close` (not a
+kill; that profile is mid-write), relaunches it through the repository's own
+launcher, and `stop` puts it back. Proxying another application, editing another
+program's settings, a system-wide proxy and installing the CA into the OS trust
+store were each considered and declined; the skill does not describe them
+either, or the model would try them.
+
+**Two costs, taken deliberately.** The browser runs with
+`--ignore-certificate-errors`, so for the length of a capture it accepts a
+forged certificate from anyone, on a profile holding real logins. And bodies are
+recorded in full, so the files hold credentials. The mitigation is the deadline
+and `stop`; `--redact` masks the four credential headers and writes no raw flow
+file, because a flow file cannot be redacted without an addon and a
+half-redacted file invites being shared.
+
+**The launcher gained a pass-through**, `-ChromeArgs` / `--chrome-args`,
+appended last. Deliberately not a `-Proxy` switch: the launcher starts Chrome,
+and teaching it what a proxy is would put half of this in a PowerShell script
+where it cannot be tested.
+
+**Three things only the live run could have told us**, and all three were wrong
+first:
+
+*The readiness check asked the proxy for a URL.* Port 18889 was probed with
+`GET /json/version`, the way the CDP port is — and mitmproxy answered *"Request
+destination unknown"*, because a proxy is not a web server. The check never
+passed, `start` reported that mitmdump had not started, and the mitmdump it had
+already spawned was left holding the port with no `state.json` beside it, which
+is a capture `stop` cannot find. Readiness is now a TCP connection opening, and
+a failed start kills what it spawned.
+
+*The launcher was detached, and detaching did nothing.* Not "started and
+failed": nothing ran, and `launcher.log` was empty, because a shell that runs
+its children in a job object takes the whole tree down when the parent exits.
+The fix is to wait for the launcher — what survives is what the *launcher*
+starts, and Chrome is still there when it returns. Waiting also makes a failure
+legible, which is the second half of the same bug: the first version sent its
+output to nowhere, so diagnosing it meant re-running the launcher by hand.
+
+*The deadline could not be left to the watchdog* for the same reason. It is
+still spawned, and every later command also stops a capture whose deadline has
+passed — a browser trusting any certificate is not something to leave to a
+process that may already have been killed.
+
+**Proven:** 12 tests in `traffic-capture.test.js`, and a live pass on 19223.
+Chrome came up carrying both flags, 5.2MB of decrypted HTTPS was recorded
+including Chrome's own updater user-agent, `status` reported the sizes and the
+deadline, and `stop` left the browser back up with **zero** capture flags on its
+command line, no mitmdump running and 18889 closed. A capture planted with a
+past deadline was stopped by the next command, browser restored.
+
+**Not covered:** the watchdog surviving in a shell that does not kill it — the
+opportunistic check is what this relies on here. And the `.sh` launcher's
+pass-through is asserted as source, not run; this machine is Windows.
+

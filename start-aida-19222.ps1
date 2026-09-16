@@ -9,7 +9,10 @@
 
 param(
     [string]$ProfileName = 'Isolated',
-    [int]$AgentPort = 8787
+    [int]$AgentPort = 8787,
+    # Passed straight through to Chrome. proxy/capture.mjs uses this to add
+    # --proxy-server and --ignore-certificate-errors for a capture.
+    [string]$ChromeArgs = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,6 +21,7 @@ $ErrorActionPreference = 'Stop'
     -AgentPort $AgentPort `
     -ProfileName $ProfileName `
     -Slot '19222c' `
+    -ChromeArgs $ChromeArgs `
     -NoKill `
     -EnableRelay
 exit $LASTEXITCODE

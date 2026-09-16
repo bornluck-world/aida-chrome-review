@@ -53,6 +53,9 @@ NO_AGENT=0
 ENABLE_RELAY=0
 HEADLESS=0
 FOREGROUND=0
+# Extra Chrome flags, space separated. A pass-through: proxy/capture.mjs adds
+# --proxy-server and --ignore-certificate-errors through it.
+CHROME_EXTRA_ARGS=""
 
 usage() {
   cat <<'USAGE'
@@ -79,6 +82,7 @@ while [ $# -gt 0 ]; do
     --no-agent) NO_AGENT=1; shift ;;
     --enable-relay) ENABLE_RELAY=1; shift ;;
     --headless) HEADLESS=1; shift ;;
+    --chrome-args) CHROME_EXTRA_ARGS=$2; shift 2 ;;
     --foreground) FOREGROUND=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage; exit 1 ;;
@@ -410,6 +414,12 @@ else
   # Started on a blank tab, not on the Setup page: the extension id — and so
   # that page's URL — does not exist until the extension is loaded in step 3.
   ARGS+=("about:blank")
+
+  # Appended last, so a caller's flag wins over a default above it.
+  if [ -n "$CHROME_EXTRA_ARGS" ]; then
+    read -r -a extra_args <<< "$CHROME_EXTRA_ARGS"
+    ARGS+=("${extra_args[@]}")
+  fi
 
   nohup "$CHROME" "${ARGS[@]}" >/dev/null 2>&1 &
   wait_for "http://127.0.0.1:$PORT/json/version" 40 0.5 \

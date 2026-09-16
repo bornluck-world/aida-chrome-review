@@ -1,0 +1,19 @@
+{
+  "name": "traffic-capture",
+  "description": "Record what one of AIDA's browsers actually sends and receives, by running mitmproxy from the shell.",
+  "surfaces": [
+    "chat"
+  ],
+  "tools": [
+    "run_shell"
+  ],
+  "auto": {
+    "match": "all",
+    "minContextTokens": 200000,
+    "requiresTools": true
+  },
+  "requires": {
+    "minContextTokens": 200000,
+    "requiresTools": true
+  }
+}
