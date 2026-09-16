@@ -21,13 +21,6 @@
 .PARAMETER Slot
     Suffix for the profile copy directory.
 
-.PARAMETER ChromeArgs
-    Extra flags appended to Chrome's own command line, space separated.
-
-    A pass-through rather than a named feature: the launcher's job is starting
-    Chrome, and teaching it what a proxy is would put half of proxy/capture.mjs
-    in a PowerShell script where it cannot be tested.
-
 .PARAMETER Headless
     Run with no window, for unattended background work. Off by default.
 
@@ -43,8 +36,7 @@ param (
     [switch]$NoExtension,
     [switch]$NoKill,
     [string]$Slot = "",
-    [switch]$Headless,
-    [string]$ChromeArgs = ""
+    [switch]$Headless
 )
 
 $ChromeUserData = "$env:LOCALAPPDATA\Google\Chrome\User Data"
@@ -230,12 +222,6 @@ foreach ($targetProfile in $SelectedProfiles) {
         "--user-data-dir=`"$TargetProfileDir`"",
         "--profile-directory=`"Default`""
     )
-
-    # Appended last, so a caller's flag wins over a default above it. Used by
-    # proxy/capture.mjs to add --proxy-server and --ignore-certificate-errors.
-    if ($ChromeArgs) {
-        $ArgList += ($ChromeArgs -split '\s+' | Where-Object { $_ })
-    }
 
     # Headless. Measured with cdp/verify-headless.mjs on Chrome 151, not assumed:
     # Extensions.loadUnpacked works, the service worker starts, and chrome.power

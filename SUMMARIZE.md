@@ -9774,3 +9774,75 @@ past deadline was stopped by the next command, browser restored.
 opportunistic check is what this relies on here. And the `.sh` launcher's
 pass-through is asserted as source, not run; this machine is Windows.
 
+
+## D196
+
+### Capture stops being about the browser
+
+[D195](#d195) shipped a capture that could only see AIDA's own browsers, and only
+by restarting one: routing meant `--proxy-server`, a launch flag, so a program
+already running could never be captured as it stood. That is a narrow tool for a
+question — *what does this client really send?* — that is not about browsers at
+all. It is replaced rather than extended.
+
+**mitmproxy's local redirect mode is the whole unlock.** `--mode local` takes
+traffic out of the socket layer, so anything already running is recorded as it
+is: nothing restarted, no proxy setting written, no environment variable set.
+Measured here without administrator rights, against a named process. `--app`
+names processes and repeats; with none, it is every process on the machine,
+which is the default by decision. `--hosts` narrows by destination. `--system`
+additionally points the Windows proxy setting at the capture — and adds a
+`regular` proxy for it to reach, because a redirector listens nowhere and there
+would otherwise be no address to name.
+
+So `--app chrome.exe` is the old feature with none of the cost, and the browser
+path went, taking the `-ChromeArgs` pass-through D195 opened in the launchers
+with it. A hole nothing uses is a way in that nothing tests.
+
+**What a capture now changes, and what undoes it.** mitmproxy's CA is added to
+the *current user's* trust store, which is what makes intercepted TLS work at
+all and is the most invasive thing in this repository: until it is removed,
+anything that CA signs is trusted by every program reading the Windows store. No
+administrator rights, nothing outside the account. `stop` removes it, the
+deadline removes it, and any later command removes it once expired — three
+routes, because leaving it is the failure that matters.
+
+**Four things only running it could have shown.**
+
+*A local redirector has no listener.* Readiness was a TCP probe, so `start`
+reported that mitmdump had not started while it was running perfectly. Every
+mode writes its CA at startup, and that file is the signal now. The log cannot
+be: writing to a file, mitmdump block buffers, so its first lines take seconds
+to arrive — which also explains a capture that reads as zero bytes moments after
+a request.
+
+*Spawned plainly, the proxy dies with the command that started it.* Measured
+both ways in one run: plain spawn gone, detached spawn alive. So `start`
+reported success and recorded nothing, with empty logs because the buffers went
+with the process. The rule is not "always detach" — the launcher in D195 needed
+the opposite — it is **detach what must outlive the command, wait for what must
+report.**
+
+*A per-capture CA is wrong in a way only the second capture shows.* The store is
+keyed by subject and every mitmproxy CA is called `mitmproxy`, so the second
+capture installed a different certificate under the same name; TLS failed with
+an SSL error, with a stale CA from a capture nobody stopped sitting beside it.
+One authority, in `.aida/proxy-ca`, makes trusting and untrusting idempotent and
+makes `-delstore mitmproxy` mean exactly one thing.
+
+*Some clients ignore the Windows store.* MSYS curl refused the intercepted
+certificate where PowerShell accepted it; Node, Python's `requests` and Git's
+bundled curl are the same class. The skill says so rather than pretending the
+CA install covers everything.
+
+**Proven:** 17 tests, and a live pass. `--app powershell.exe` intercepted a
+request that returned **200 under full certificate validation** — interception
+and trust together — with the flow in `capture.log`. `--app curl.exe` recorded a
+real request. After `stop`: zero mitmproxy CAs in the user store, no mitmdump
+running, `ProxyEnable` back at 0. Root `npm test`: 1,037 total, 1,015 passing,
+15 failing, 7 cancelled — the same set by name as a clean checkout.
+
+**Not covered:** `--system` end to end (the registry pair is unit-tested and the
+second mode is asserted, but no live run moved the machine's proxy setting), and
+the watchdog surviving in a shell that does not kill it.
+

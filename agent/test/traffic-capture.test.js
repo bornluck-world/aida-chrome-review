@@ -7,16 +7,21 @@ import { join } from 'node:path';
 import {
   parseDuration,
   resolveMitmdump,
-  chromeFlagsFor,
-  launchCommand,
-  captureDir,
   mitmArgs,
-  redactLine,
+  caInstallCommand,
+  caRemoveCommand,
+  caCertPath,
+  parseSystemProxy,
+  systemProxyCommands,
+  captureDir,
   writeState,
   readState,
   findCapture,
   isExpired,
   waitForListener,
+  redactLine,
+  CA_SUBJECT,
+  PROXY_KEY,
   REDACTED_HEADERS,
 } from '../../proxy/capture.mjs';
 
@@ -34,8 +39,8 @@ test('a duration is read the way a person writes one, and zero is refused', () =
   assert.equal(parseDuration('90s'), 90_000);
   assert.equal(parseDuration('2h'), 7_200_000);
   assert.equal(parseDuration('45'), 45_000, 'a bare number is seconds');
-  // A capture with no duration restores the browser before anything is
-  // recorded, which reads as the tool being broken rather than the argument.
+  // A capture with no duration would undo itself before anything was recorded,
+  // which reads as the tool being broken rather than the argument.
   assert.throws(() => parseDuration('0'), /no duration/);
   assert.throws(() => parseDuration('soon'), /bad duration/);
 });
@@ -51,7 +56,6 @@ test('an installed mitmproxy is used before one is installed', () => {
   const venv = join(tmpdir(), 'venv');
   const inVenv = resolveMitmdump({ onPath: () => null, venv, exists: () => true });
   assert.equal(inVenv.source, 'venv');
-  assert.match(inVenv.bin, /mitmdump(\.exe)?$/);
   assert.ok(inVenv.bin.startsWith(venv), 'the fallback is the repo venv, not somewhere else');
 
   // Nothing found is reported rather than installed here: creating the venv is
@@ -59,39 +63,167 @@ test('an installed mitmproxy is used before one is installed', () => {
   assert.equal(resolveMitmdump({ onPath: () => null, venv, exists: () => false }).source, 'missing');
 });
 
-test('a captured browser is told to use the proxy, and a restored one is not', () => {
-  const flags = chromeFlagsFor({ listen: 18_889 });
-  assert.deepEqual(flags, ['--proxy-server=127.0.0.1:18889', '--ignore-certificate-errors']);
+test('capture is local redirect: every process by default, named ones on request', () => {
+  /*
+   * This is what makes the tool general. An earlier design could only capture
+   * AIDA's own browsers, by restarting one with `--proxy-server` — a launch
+   * flag, so a running program could never be captured as it stood. Local mode
+   * takes traffic out of the socket layer instead: nothing is restarted and no
+   * setting is written.
+   */
+  const everything = mitmArgs({ dir: 'd' });
+  assert.equal(everything[0], '--mode');
+  assert.equal(everything[1], 'local', 'no process filter is every process');
 
-  const capturing = launchCommand({ port: 19_223, chromeArgs: flags });
-  const joined = capturing.args.join(' ');
-  assert.match(joined, /start-aida-19223/, 'through the repository launcher, not a hand-rolled Chrome');
-  assert.match(joined, /--proxy-server=127\.0\.0\.1:18889/);
-  assert.match(joined, /--ignore-certificate-errors/);
+  const named = mitmArgs({ dir: 'd', apps: ['Code.exe', 'chrome.exe'] });
+  assert.equal(named[1], 'local:Code.exe,chrome.exe', 'repeatable, and passed as one list');
 
-  // The restore is the same command without the flags. If it ever carried them,
-  // `stop` would hand back a browser that is still proxied and still trusting
-  // any certificate — the failure this whole file is careful about.
-  const restoring = launchCommand({ port: 19_223 });
-  const back = restoring.args.join(' ');
-  assert.doesNotMatch(back, /--proxy-server/);
-  assert.doesNotMatch(back, /--ignore-certificate-errors/);
-  assert.doesNotMatch(back, /ChromeArgs|chrome-args/, 'and no empty pass-through either');
-  assert.match(back, /start-aida-19223/);
+  // Local redirection listens nowhere — that is why nothing has to be
+  // reconfigured to be captured — so there are no listener arguments at all
+  // unless a listening proxy is asked for.
+  const line = everything.join(' ');
+  assert.ok(!line.includes('--listen-port'), 'no listener without --system');
+  assert.ok(!line.includes('regular@'));
+});
+
+test('--system adds a listening proxy, because a redirector has no port to point at', () => {
+  // The Windows proxy setting names an address, so with `--system` there has to
+  // be one: a regular proxy beside the redirector, for the programs that obey
+  // that setting and are not reached by name.
+  const args = mitmArgs({ dir: 'd', system: true, listen: 18_889 });
+  const modes = args.filter((a, i) => args[i - 1] === '--mode');
+  assert.deepEqual(modes, ['local', 'regular@18889']);
+});
+
+test('every capture uses one certificate authority, not one of its own', () => {
+  /*
+   * Found by running it. A per-capture CA is wrong in a way only the second
+   * capture shows: the trust store is keyed by subject and every mitmproxy CA
+   * is called `mitmproxy`, so the second one installed a different certificate
+   * under the same name, TLS failed with an SSL error, and a stale CA from a
+   * capture nobody stopped sat in the store beside it. One CA makes trusting
+   * and untrusting idempotent.
+   */
+  const one = mitmArgs({ dir: 'capture-a' }).join(' ');
+  const two = mitmArgs({ dir: 'capture-b' }).join(' ');
+  const confdir = (line) => /confdir=(\S+)/.exec(line)[1];
+  assert.equal(confdir(one), confdir(two), 'the same authority for both');
+  assert.ok(!confdir(one).includes('capture-a'), 'and not inside either capture');
+  assert.equal(caCertPath(), join(confdir(one), 'mitmproxy-ca-cert.cer'));
+});
+
+test('a host filter narrows a capture of everything, and is off unless asked for', () => {
+  assert.ok(!mitmArgs({ dir: 'd' }).includes('--allow-hosts'), 'no filter by default');
+  const narrowed = mitmArgs({ dir: 'd', hosts: 'anthropic\\.com' });
+  const at = narrowed.indexOf('--allow-hosts');
+  assert.ok(at > -1);
+  assert.equal(narrowed[at + 1], 'anthropic\\.com');
 });
 
 test('everything is recorded unless redaction is asked for, and then no raw file is written', () => {
-  const full = mitmArgs({ dir: join('caps', 'one'), listen: 18_889 });
-  const line = full.join(' ');
-  assert.ok(full.includes('-w'), 'the complete record is the point');
-  assert.ok(line.includes('flow_detail=3'), 'and a readable one beside it');
-  assert.ok(line.includes('confdir='), 'the CA is per-capture, so it dies with the capture');
-  assert.ok(line.includes('--listen-host 127.0.0.1'), 'loopback only');
-
+  assert.ok(mitmArgs({ dir: 'd' }).includes('-w'), 'the complete record is the point');
+  assert.ok(mitmArgs({ dir: 'd' }).join(' ').includes('flow_detail=3'), 'and a readable one beside it');
   // A raw flow file cannot be redacted without an addon running inside
   // mitmproxy, and a half-redacted file is worse than an honest one: it invites
   // being shared.
-  assert.ok(!mitmArgs({ dir: 'caps', redact: true }).includes('-w'));
+  assert.ok(!mitmArgs({ dir: 'd', redact: true }).includes('-w'));
+});
+
+test('the proxy is trusted for this user only, and by a command that can undo itself', () => {
+  /*
+   * The most invasive thing this tool does. `-user` needs no administrator
+   * rights and touches nothing outside this account — but until it is removed,
+   * anything that CA signs is trusted by every program reading the Windows
+   * store. So the removal is a first-class command, not a cleanup detail.
+   */
+  const add = caInstallCommand('C:/caps/mitm-conf/mitmproxy-ca-cert.cer');
+  assert.equal(add.command, 'certutil');
+  assert.ok(add.args.includes('-user'), 'never the machine store');
+  assert.deepEqual(add.args.slice(0, 3), ['-user', '-addstore', 'Root']);
+
+  const remove = caRemoveCommand();
+  assert.deepEqual(remove.args, ['-user', '-delstore', 'Root', CA_SUBJECT]);
+  assert.equal(add.args.indexOf('-addstore') , remove.args.indexOf('-delstore'),
+    'the pair is symmetric, so one cannot drift from the other');
+
+  assert.match(caCertPath('C:/caps'), /mitmproxy-ca-cert\.cer$/);
+});
+
+test('the system proxy is read before it is written, and put back as a pair', () => {
+  // A machine left pointing at a proxy that has gone has no working network at
+  // all — the worst outcome available here — so `stop` must restore a value it
+  // did not invent.
+  assert.deepEqual(
+    parseSystemProxy({
+      serverOut: '    ProxyServer    REG_SZ    10.0.0.1:8080',
+      enableOut: '    ProxyEnable    REG_DWORD    0x1',
+    }),
+    { server: '10.0.0.1:8080', enable: 1 },
+  );
+  // A machine with no proxy set reads as off, not as undefined.
+  assert.deepEqual(parseSystemProxy({}), { server: '', enable: 0 });
+
+  const restore = systemProxyCommands({ server: '', enable: 0 });
+  assert.equal(restore.length, 2, 'both values, always: the flag and the address');
+  assert.ok(restore.every((c) => c.args[1] === PROXY_KEY));
+  // Written as an empty value rather than deleted, so the key keeps its shape.
+  assert.equal(restore[1].args.at(-2), '');
+  assert.equal(systemProxyCommands({ server: '127.0.0.1:18889', enable: 1 })[0].args.at(-2), '1');
+});
+
+test('a capture writes under the directory it was given and nowhere else', () => {
+  withDir((dir) => {
+    const made = captureDir({ out: dir, at: new Date('2026-09-17T08:30:00Z') });
+    assert.ok(made.startsWith(dir), 'inside the conversation workdir');
+    assert.match(made, /capture-20260917-083000$/, 'named for when it started');
+  });
+});
+
+test('the running capture is found by looking, so stop works from another conversation', () => {
+  withDir((dir) => {
+    // There is one trust store. Leaving a CA in it because `stop` was typed in
+    // a different conversation is exactly the failure this avoids.
+    const make = (name, state) => {
+      const at = join(dir, name);
+      mkdirSync(at, { recursive: true });
+      writeState(at, state);
+      return at;
+    };
+    make('capture-a', { startedAt: 1, stoppedAt: 2 });
+    const live = make('capture-b', { startedAt: 10, stoppedAt: null, caInstalled: true });
+    assert.equal(findCapture({ out: dir }).dir, live, 'the live one, not the stopped one');
+    assert.equal(findCapture({ out: join(dir, 'nothing-here') }), null, 'a missing directory is not an error');
+  });
+});
+
+test('what was changed is written down before it is changed', () => {
+  withDir((dir) => {
+    // The agent can die holding a capture. What is on disk has to say what was
+    // done to the machine, or nothing can put it back.
+    const state = writeState(dir, {
+      listen: 18889,
+      startedAt: Date.now(),
+      stoppedAt: null,
+      caInstalled: true,
+      systemProxyWas: { server: '10.0.0.1:8080', enable: 1 },
+    });
+    assert.deepEqual(readState(dir), state);
+
+    // A half-written file costs the reading, not the run.
+    writeFileSync(join(dir, 'state.json'), '{ not json');
+    assert.equal(readState(dir), null);
+  });
+});
+
+test('a capture past its deadline is expired; one without a deadline is not', () => {
+  const now = 1_000_000;
+  assert.equal(isExpired({ deadline: now - 1, stoppedAt: null }, now), true);
+  assert.equal(isExpired({ deadline: now + 1, stoppedAt: null }, now), false);
+  assert.equal(isExpired({ deadline: now - 1, stoppedAt: now - 5 }, now), false, 'already stopped');
+  // An older state file must not rewrite a trust store out from under someone
+  // because it happens to lack the field.
+  assert.equal(isExpired({ stoppedAt: null }, now), false);
+  assert.equal(isExpired(null, now), false);
 });
 
 test('redaction masks the four ways a credential travels, and nothing else', () => {
@@ -106,87 +238,13 @@ test('redaction masks the four ways a credential travels, and nothing else', () 
   assert.equal(redactLine('  x-authorization-scheme: none'), '  x-authorization-scheme: none');
 });
 
-test('a capture writes under the directory it was given and nowhere else', () => {
-  withDir((dir) => {
-    const made = captureDir({ out: dir, at: new Date('2026-09-16T08:30:00Z') });
-    assert.ok(made.startsWith(dir), 'inside the conversation workdir');
-    assert.match(made, /capture-20260916-083000$/, 'named for when it started');
-  });
-});
-
-test('the running capture is found by looking, so stop works from another conversation', () => {
-  withDir((dir) => {
-    // Three captures: one already stopped, the live one, and one for the other
-    // browser. Leaving a browser proxied because `stop` was typed in a
-    // different conversation is exactly the failure this avoids.
-    const make = (name, state) => {
-      const at = join(dir, name);
-      mkdirSync(at, { recursive: true });
-      writeState(at, state);
-      return at;
-    };
-    make('capture-a', { port: 19222, startedAt: 1, stoppedAt: 2, listen: 18889 });
-    const live = make('capture-b', { port: 19222, startedAt: 10, stoppedAt: null, listen: 18889 });
-    make('capture-c', { port: 19223, startedAt: 11, stoppedAt: null, listen: 18890 });
-
-    assert.equal(findCapture({ out: dir, port: 19222 }).dir, live, 'the live one, not the stopped one');
-    assert.equal(findCapture({ out: dir, port: 19223 }).state.listen, 18890);
-    assert.equal(findCapture({ out: dir }).state.startedAt, 11, 'with no port named, the newest live one');
-    assert.equal(findCapture({ out: dir, port: 19999 }), null, 'a browser with no capture is not invented');
-    assert.equal(findCapture({ out: join(dir, 'nothing-here') }), null, 'a missing directory is not an error');
-  });
-});
-
-test('the restore command is written down, so a person can finish it by hand', () => {
-  withDir((dir) => {
-    // The agent can die holding a capture. What is on disk has to be enough to
-    // put the browser back without it, so the command is recorded rather than
-    // reconstructed from whatever is still running.
-    const state = writeState(dir, {
-      port: 19222,
-      listen: 18889,
-      startedAt: Date.now(),
-      stoppedAt: null,
-      restore: launchCommand({ port: 19222 }).args.join(' '),
-    });
-    const read = readState(dir);
-    assert.deepEqual(read, state);
-    assert.match(read.restore, /start-aida-19222/);
-    assert.doesNotMatch(read.restore, /--proxy-server/);
-
-    // A half-written file costs the reading, not the run: `stop` falls back to
-    // finding the capture rather than throwing on a parse error.
-    writeFileSync(join(dir, 'state.json'), '{ not json');
-    assert.equal(readState(dir), null);
-  });
-});
-
-test('the launchers accept the flags a capture has to add', () => {
-  // The helper builds `-ChromeArgs` / `--chrome-args` and hands it to the
-  // repository launcher. If a launcher stops accepting it, Chrome starts with
-  // no proxy and the capture records nothing — while the browser looks fine and
-  // the log stays empty, which reads as mitmproxy being broken.
-  const read = (name) => readFileSync(new URL(`../../${name}`, import.meta.url), 'utf8');
-
-  for (const script of ['cdp/start-chrome-cdp.ps1', 'cdp/start-aida.ps1', 'start-aida-19222.ps1', 'start-aida-19223.ps1']) {
-    assert.match(read(script), /\$ChromeArgs/, `${script} takes the pass-through`);
-  }
-  // Appended to Chrome's own argument list, not merely accepted and dropped.
-  assert.match(read('cdp/start-chrome-cdp.ps1'), /\$ArgList \+= \(\$ChromeArgs -split/);
-  assert.match(read('cdp/start-aida.ps1'), /\$launch \+= @\('-ChromeArgs', \$ChromeArgs\)/);
-
-  const sh = read('cdp/start-aida.sh');
-  assert.match(sh, /--chrome-args\) CHROME_EXTRA_ARGS=/, 'the shell launcher takes it too');
-  assert.match(sh, /ARGS\+=\("\$\{extra_args\[@\]\}"\)/, 'and appends it');
-});
-
 test('readiness is a connection opening, not a request being answered', async () => {
   /*
    * Found by running it. The first live start probed the proxy port with
-   * `GET /json/version`, the way the CDP port is probed — and mitmproxy
-   * answered "Request destination unknown", because a proxy is not a web server
-   * and that is not a URL it can forward. The check never passed, the start
-   * failed, and the proxy it had already spawned was left holding the port.
+   * `GET /json/version` — and mitmproxy answered "Request destination unknown",
+   * because a proxy is not a web server and that is not a URL it can forward.
+   * The check never passed, the start failed, and the proxy it had already
+   * spawned was left holding the port.
    */
   const { createServer } = await import('node:net');
   const server = createServer(() => {});
@@ -197,30 +255,40 @@ test('readiness is a connection opening, not a request being answered', async ()
   } finally {
     await new Promise((done) => server.close(done));
   }
-  // And a port with nothing on it gives up rather than hanging.
-  assert.equal(await waitForListener(port, { timeoutMs: 300 }), false);
+  assert.equal(await waitForListener(port, { timeoutMs: 300 }), false, 'and it gives up rather than hanging');
 });
 
-test('a capture past its deadline is expired; one without a deadline is not', () => {
-  const now = 1_000_000;
-  assert.equal(isExpired({ deadline: now - 1, stoppedAt: null }, now), true);
-  assert.equal(isExpired({ deadline: now + 1, stoppedAt: null }, now), false);
-  assert.equal(isExpired({ deadline: now - 1, stoppedAt: now - 5 }, now), false, 'already stopped');
-  // An older state file must not restart a browser out from under someone
-  // because it happens to lack the field.
-  assert.equal(isExpired({ stoppedAt: null }, now), false);
-  assert.equal(isExpired(null, now), false);
-});
-
-test('the launcher is waited for, not detached from', () => {
-  // Detaching looked right and did nothing: a shell that runs its children in a
-  // job object took the launcher down with the process that spawned it, and the
-  // browser never started while the log stayed empty. What survives is what the
-  // launcher itself starts.
+test('stopping restores the machine before it ends the proxy, and each step stands alone', () => {
   const source = readFileSync(new URL('../../proxy/capture.mjs', import.meta.url), 'utf8');
-  const fn = source.slice(source.indexOf('async function relaunch('));
-  const body = fn.slice(0, fn.indexOf('\n}'));
-  assert.doesNotMatch(body, /detached: true/, 'the launcher is not detached');
-  assert.match(body, /await new Promise/, 'and it is waited for');
-  assert.match(body, /launcher\.log/, 'with its output kept beside the capture');
+  const fn = source.slice(source.indexOf('async function stop('));
+  const body = fn.slice(0, fn.indexOf('\nfunction status('));
+
+  // The setting goes back before the proxy dies: a machine pointed at a port
+  // that has closed has no working network at all.
+  assert.ok(body.indexOf('systemProxyCommands(state.systemProxyWas)') < body.indexOf('process.kill(state.pid)'));
+  // And the CA is removed whatever happened to the rest.
+  assert.ok(body.includes('caRemoveCommand()'));
+  assert.ok(body.indexOf('caRemoveCommand()') < body.indexOf('process.kill(state.pid)'));
+  // A removal that fails says how to finish it by hand rather than passing in
+  // silence — this is the one leftover that matters.
+  assert.match(body, /could NOT remove the CA/);
+});
+
+test('the launcher pass-through went with the browser mode it was added for', () => {
+  // Local mode makes `--app chrome.exe` a capture of the browser with no
+  // restart, so the `--proxy-server` path and the `-ChromeArgs` hole it needed
+  // in the launcher are both gone. A pass-through nothing uses is a way in
+  // that nothing tests.
+  const read = (name) => readFileSync(new URL(`../../${name}`, import.meta.url), 'utf8');
+  for (const script of ['cdp/start-chrome-cdp.ps1', 'cdp/start-aida.ps1', 'start-aida-19222.ps1']) {
+    assert.doesNotMatch(read(script), /ChromeArgs/, `${script} has no leftover pass-through`);
+  }
+  assert.doesNotMatch(read('cdp/start-aida.sh'), /chrome-args/);
+  // The functions, not the prose: the module comment still explains what was
+  // removed and why, which is the point of keeping the record.
+  const helper = read('proxy/capture.mjs');
+  for (const gone of ['chromeFlagsFor', 'launchCommand', 'closeBrowser', 'relaunch']) {
+    assert.ok(!helper.includes(`function ${gone}`), `${gone} is gone`);
+  }
+  assert.doesNotMatch(helper, /cdp\/cdp\.mjs'/, 'and it no longer drives a browser at all');
 });

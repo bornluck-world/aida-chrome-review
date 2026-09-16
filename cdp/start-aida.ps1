@@ -90,12 +90,7 @@ param(
     [switch]$NoAgent,
     [switch]$EnableRelay,
     [switch]$Headless,
-    [string]$Instance = "",
-    # Passed straight through to Chrome's command line, space separated. A
-    # pass-through rather than a named feature: proxy/capture.mjs uses it for
-    # --proxy-server and --ignore-certificate-errors, and the launcher does not
-    # need to know what either of those means.
-    [string]$ChromeArgs = ""
+    [string]$Instance = ""
 )
 
 $ErrorActionPreference = 'Stop'
@@ -285,7 +280,6 @@ if (Test-Endpoint "http://127.0.0.1:$Port/json/version" 1 0) {
     if ($ProfileName) { $launch += @('-Profile', $ProfileName) }
     if ($Slot)        { $launch += @('-Slot', $Slot) }
     if ($NoKill)      { $launch += '-NoKill' }
-    if ($ChromeArgs)  { $launch += @('-ChromeArgs', $ChromeArgs) }
     if ($Headless)    { $launch += '-Headless' }
     & powershell @launch
     if (-not (Test-Endpoint "http://127.0.0.1:$Port/json/version")) {

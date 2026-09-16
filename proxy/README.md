@@ -1,66 +1,70 @@
 # proxy/
 
-`capture.mjs` records the HTTP and HTTPS traffic of one of AIDA's browsers,
-through [mitmproxy](https://mitmproxy.org). It is the counterpart of `cdp/` —
-machinery the repository ships so that a skill can be a page of instructions
+`capture.mjs` records the HTTP and HTTPS traffic of anything running on this
+machine, through [mitmproxy](https://mitmproxy.org). It is the counterpart of
+`cdp/` — machinery the repository ships so a skill can be a page of instructions
 rather than a program. The skill that drives it is `skills/traffic-capture`.
 
 ```
-node proxy/capture.mjs start [--port 19222] [--listen 18889] [--for 10m] [--redact]
+node proxy/capture.mjs start [--app NAME] [--hosts RE] [--system] [--for 10m] [--redact]
 node proxy/capture.mjs status
 node proxy/capture.mjs show [--lines 40] [--grep S]
-node proxy/capture.mjs stop [--port 19222]
+node proxy/capture.mjs stop
 ```
 
-## What it does
+## How it captures
 
-Routing traffic through a proxy means starting Chrome with `--proxy-server`,
-which is a launch flag — a running browser cannot be moved onto one. So `start`:
+**Local redirect mode** (`--mode local`) takes traffic out of the socket layer,
+so a program that is already running is recorded as it stands: nothing is
+restarted, no proxy setting written, no environment variable set. `--app` narrows
+it to named processes; with none, it is every process on the machine. Verified
+here without administrator rights.
 
-1. finds `mitmdump` (PATH first, then `.aida/proxy-venv`, creating that only if
-   neither exists — and saying so before it downloads anything);
-2. starts it on loopback, writing `capture.log` (readable) and `flows.mitm`
-   (complete) into the current directory, which under the agent is the
-   conversation's own workdir;
-3. closes the named browser with `Browser.close` — not a kill, because that
-   profile is mid-write — and starts it again through the repository's own
-   launcher with `--proxy-server` and `--ignore-certificate-errors`;
-4. writes `state.json`, including **the exact command that puts the browser
-   back**, and spawns a watchdog that runs `stop` when `--for` expires.
+An earlier version could only capture AIDA's own browsers, by restarting one with
+`--proxy-server`. Local mode makes that `--app chrome.exe` with none of the cost,
+so the browser path and the launcher pass-through it needed are both gone.
 
-`stop` reverses it: end the proxy, close the browser, relaunch it through the
-same launcher with no extra flags. It is deliberately not conditional on the
-proxy still being alive — the restore must not depend on the thing that failed.
+`--system` additionally points the Windows proxy setting at the capture and adds
+a `regular` proxy for it to reach — a redirector listens nowhere, so there would
+otherwise be no address to name. It is put back by `stop`.
 
-## The two costs, stated plainly
+## What it changes, and what undoes it
 
-**A captured browser accepts any certificate.** `--ignore-certificate-errors` is
-blunt: for as long as that browser runs it will accept a forged certificate from
-anyone, not only from this proxy, on a profile holding real logins. The deadline
-and `stop` are the whole mitigation. The narrow alternative is
-`--ignore-certificate-errors-spki-list` pinned to the generated CA; if this needs
-tightening, `chromeFlagsFor` is the entire change.
+| change | undone by |
+| --- | --- |
+| mitmproxy's CA added to the **current user's** trust store | `stop`, the deadline, or any later command once expired |
+| the Windows proxy setting (`--system` only) | the same, restored to the value read before it changed |
+| a `mitmdump` process | the same |
 
-**The files hold credentials.** Bodies are recorded in full, by decision, so
-`Authorization` headers, cookies and tokens are in them. Nothing sweeps them.
+The CA is the invasive one: until it is removed, anything it signs is trusted by
+every program reading the Windows store. It is one authority, shared by every
+capture and kept in `.aida/proxy-ca` — per-capture authorities collide, because
+the store is keyed by subject and they are all called `mitmproxy`.
+
+**The files hold credentials.** Bodies are recorded in full by decision, so
+`Authorization` headers and cookies are in them, and nothing sweeps them.
 `--redact` masks the four credential headers in `capture.log` and writes no
-`flows.mitm` at all — a raw flow file cannot be redacted without an addon, and a
-half-redacted file is worse than an honest one.
+`flows.mitm` — a flow file cannot be redacted without an addon, and a
+half-redacted file invites being shared.
 
-## Restoring a browser by hand
+## Notes from running it
 
-If the agent dies mid-capture, `state.json` in the capture directory carries the
-`restore` command. Run it, and the browser comes back without the capture flags.
-`node proxy/capture.mjs stop` does the same thing and works from any directory:
-it finds the running capture by looking, not by being told where it is.
-
-## Notes
-
-- Only ports **19222** and **19223** — the browsers the repository launches.
-  There is deliberately no support for proxying another application, editing
-  another program's settings, setting a system-wide proxy, or installing the CA
-  into the OS trust store.
-- The launchers take a `-ChromeArgs` / `--chrome-args` pass-through for this.
-  It appends to Chrome's own argument list and the launcher knows nothing about
-  proxies — that logic belongs here, where it can be tested.
+- **Readiness is the certificate, not a port.** A local redirector has no
+  listener, so probing one reported failure while mitmproxy ran perfectly. Every
+  mode writes its CA at startup, which is the signal used. The log cannot be:
+  writing to a file, mitmdump block buffers, so its first lines take seconds to
+  reach disk.
+- **The proxy is spawned detached and the deadline is checked by every command.**
+  Spawned plainly it dies with the shell that started the capture — measured —
+  and a watchdog spawned the same way can die too. A trusted CA left in the store
+  is not something to leave to one process.
+- Some clients carry their own trust store and ignore Windows': Node, Python
+  `requests`, MSYS curl. They fail TLS while captured rather than being recorded.
 - Tests: `agent/test/traffic-capture.test.js`.
+
+## Restoring by hand
+
+`state.json` in the capture directory records what was changed. If everything
+else has gone, `certutil -user -delstore Root mitmproxy` removes the authority,
+and the proxy setting is under
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`.
