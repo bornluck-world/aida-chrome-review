@@ -9646,3 +9646,57 @@ reselect in real pages, which inject into open tabs and wait for a restart of
 measurement: a page that rebuilds an element *and* changes its text and
 attributes will lose the tag, which is the intended side to err on.
 
+
+## D194
+
+### A dropped socket was being reported as a finished turn
+
+Switching conversations and coming back showed *"This turn ended before the
+reply was written."* The turn had not ended. It was running on the agent the
+whole time — found live: `n-a47a1fbc`, session `c-mu34zsnp-crct`, still running
+thirty-five minutes later with **0 subscribers**, while its conversation drew
+the empty line for it.
+
+Two panel-side faults, one cause each.
+
+**A cut socket ran the wrong ending.** `port.onDisconnect` distinguishes a clean
+`closed` from a channel that went away underneath a turn, and the second branch
+recorded the message and then wrote a note saying *the turn was cut, not
+completed*. That sentence stopped being true on 2026-08-25, when a turn became
+something the agent owns ([D173](#d173)): a disconnect is a reader leaving. The
+note was the visible half. The damaging half was `finish()`, which deletes the
+conversation's entry in `liveTurns` — so the one record saying "this
+conversation has work in it" was thrown away for a turn that was still working.
+
+**And the map is panel memory, which `openSession` trusted.** `attachLiveTurn`
+reads `liveTurns` and nothing else, and the only thing that fills it from the
+agent is `refreshLiveTurns`, called when the Chat tab opens. After the delete
+above there was no path back: every swap into that conversation found no mark,
+attached nothing, and rendered the stored assistant message — which is `''`
+until the turn writes a word, and renders as the line at the top of this record.
+The transcript was accurate about the record and wrong about the world.
+
+**So the agent is asked, every time.** `reattachLiveTurn()` is
+`refreshLiveTurns()` then `attachLiveTurn()`, and `openSession` ends with it
+rather than with a map lookup. One `GET /chat/turns`, the same call the tab
+already makes, against the only thing that knows.
+
+**And a cut asks before it concludes.** The record is written first, unchanged —
+whatever ran and whatever was said is on disk whichever way the answer goes.
+Then the agent is asked. If it still has the turn: pick it up again when that
+conversation is the one on screen, and leave the mark for the swap back when it
+is not. The note claiming the turn was cut is now only reached when the turn
+really is gone.
+
+**Proven:** two tests, both failing on the previous source — that
+`reattachLiveTurn` asks before it attaches and that `openSession` awaits it, and
+that the cut branch records, then re-asks, then re-attaches for the current
+conversation, with the retry note after the question rather than instead of it.
+Root `npm test`: 1,020 total, 998 passing, 15 failing, 7 cancelled — the same
+set by name as a clean checkout.
+
+**Panel-side only.** The agent needed no change; it had been doing the right
+thing throughout, which is why the turn was still there to find. A live turn
+stranded by the old behaviour is recovered by reloading the extension and
+opening its conversation.
+

@@ -1531,10 +1531,44 @@ test('switching conversations leaves a turn running rather than ending it', () =
   // And pick the incoming conversation's turn back up, after the transcript is
   // drawn — its snapshot rebuilds the bubble, and doing that first would put
   // the reply above the question.
-  assert.match(body, /attachLiveTurn\(\);/);
-  assert.ok(body.indexOf('renderTranscript()') < body.indexOf('attachLiveTurn()'), 'history first');
+  assert.match(body, /await reattachLiveTurn\(\);/);
+  assert.ok(body.indexOf('renderTranscript()') < body.indexOf('reattachLiveTurn()'), 'history first');
   assert.match(panelJs, /const running = liveTurns\.get\(session\.id\);/);
   assert.match(panelJs, /if \(running\) runTurn\(\{ followId: running\.id \}\);/);
+
+  // The map is panel memory, and panel memory is wrong in the one case that
+  // matters: a turn whose socket was cut has had its mark deleted already. So
+  // the agent is asked first, every time a conversation is opened.
+  const re = panelJs.slice(panelJs.indexOf('async function reattachLiveTurn()'));
+  const reBody = re.slice(0, re.indexOf('\n}'));
+  // The call, not the name: `reattachLiveTurn` itself contains `attachLiveTurn`.
+  assert.ok(reBody.indexOf('await refreshLiveTurns();') < reBody.indexOf('\n  attachLiveTurn();'),
+    'asked, then attached');
+});
+
+test('a dropped socket does not end a turn the agent is still running', () => {
+  /*
+   * Measured live: a turn at round 42 lost its socket, the panel declared it
+   * cut and deleted its mark, and the agent was still running it half an hour
+   * later with no subscriber. Every way back was closed — the conversation
+   * drew the stored assistant message, which has no words yet, so it read as
+   * "This turn ended before the reply was written."
+   *
+   * A disconnect is a reader leaving. Whether the turn is over is a question
+   * only the agent can answer, so it is asked.
+   */
+  const cut = panelJs.slice(panelJs.indexOf('port.onDisconnect.addListener(async () => {'));
+  const body = cut.slice(0, cut.indexOf('\n  });'));
+
+  // Written down first, whichever way the answer goes.
+  assert.ok(body.indexOf('recordTurn()') < body.indexOf('await refreshLiveTurns()'));
+  assert.match(body, /if \(liveTurns\.get\(own\.session\?\.id\)\?\.working\)/);
+  // Picked up again when this is the conversation on screen; the mark is left
+  // for the swap back when it is not.
+  assert.match(body, /if \(own\.session\?\.id === session\?\.id\) attachLiveTurn\(\);/);
+  // And the note claiming the turn was cut is only for a turn that really is.
+  assert.ok(body.indexOf('await refreshLiveTurns()') < body.indexOf('offerRetry('),
+    'the note comes after the question, not instead of it');
 });
 
 test('a conversation that is working says so, and cannot be deleted', () => {

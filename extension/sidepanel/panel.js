@@ -2622,25 +2622,47 @@ function runTurn({ followId = null } = {}) {
    * `finish()` nulls `port`, and a clean end always arrives as `closed` first,
    * so a port still set here means the turn never got to say goodbye.
    */
-  port.onDisconnect.addListener(() => {
+  port.onDisconnect.addListener(async () => {
     const cut = port !== null;
     finish();
-    if (cut) {
-      // Drawn whole before the note, for the same reason it is recorded here:
-      // this is the turn most likely to be read back, and the least likely to
-      // have had a repaint since its last sentence.
-      if (answer) paint(target().bubble, answer, { now: true });
-      // The case this record exists for. Whatever ran and whatever was said is
-      // written down before the note explaining that the rest never arrived.
-      recordTurn();
-      // Offered here too, and refused by `offerRetry` itself on the turns
-      // where it would be wrong: a drop before the model said anything leaves
-      // the question at the end of the conversation and is a clean re-ask,
-      // while one that cut a reply in half leaves that half and is not.
-      offerRetry(turn('note', 'The connection to the agent dropped before the reply finished — '
-        + 'the turn was cut, not completed. Check the agent window; a command it had '
-        + 'already started is still running there.').wrap);
+    if (!cut) return;
+
+    // Drawn whole before anything else, for the same reason it is recorded
+    // here: this is the turn most likely to be read back, and the least likely
+    // to have had a repaint since its last sentence.
+    if (answer) paint(target().bubble, answer, { now: true });
+    // Whatever ran and whatever was said is written down first, whichever way
+    // the next two lines go.
+    recordTurn();
+
+    /*
+     * A dropped socket is a reader leaving, and the turn is the agent's.
+     *
+     * This used to go straight to the note below, which says the turn was cut
+     * — and since 2026-08-25 that is simply untrue: the agent keeps running a
+     * turn nobody is attached to, on purpose. Measured live, the wrong half of
+     * this was doing real damage: a turn at round 42 lost its socket, was
+     * declared over, had its mark deleted, and was still running on the agent
+     * thirty minutes later with no subscriber — while the panel showed the
+     * empty line for it and switching conversations could never get it back.
+     *
+     * So: ask the agent. If it still has this turn, pick it up again when this
+     * is the conversation on screen, and leave the mark for the swap back when
+     * it is not. The note is for the case where the turn really is gone.
+     */
+    await refreshLiveTurns();
+    if (liveTurns.get(own.session?.id)?.working) {
+      if (own.session?.id === session?.id) attachLiveTurn();
+      return;
     }
+
+    // Refused by `offerRetry` itself on the turns where it would be wrong: a
+    // drop before the model said anything leaves the question at the end of
+    // the conversation and is a clean re-ask, while one that cut a reply in
+    // half leaves that half and is not.
+    offerRetry(turn('note', 'The connection to the agent dropped before the reply finished — '
+      + 'the turn was cut, not completed. Check the agent window; a command it had '
+      + 'already started is still running there.').wrap);
   });
   // Following a turn the agent already has, rather than starting one.
   //
@@ -4973,7 +4995,27 @@ async function openSession(id) {
    * `resumeLiveRuns` above catches up commands from *finished* turns. A live
    * turn's runs come through this instead, and the two must not both drive one
    * card — hence the check there against `liveTurns`.
+   *
+   * **Asked of the agent first, never read from the map alone.** The map is
+   * panel memory, and panel memory is wrong in exactly the case that matters:
+   * a turn whose socket was cut has already had its mark deleted by `finish`,
+   * so coming back to that conversation found nothing to attach to and drew
+   * the stored line — an assistant message with no words yet, which renders as
+   * *"This turn ended before the reply was written."* The turn was running on
+   * the agent the whole time. The agent is the only thing that knows.
    */
+  await reattachLiveTurn();
+}
+
+/**
+ * Ask the agent what is still running, then pick this conversation's turn up.
+ *
+ * One `GET /chat/turns` — the same call the Chat tab makes when it opens. It is
+ * cheap, it is the source of truth, and every path that arrives at a
+ * conversation with work possibly still in it goes through here.
+ */
+async function reattachLiveTurn() {
+  await refreshLiveTurns();
   attachLiveTurn();
 }
 
