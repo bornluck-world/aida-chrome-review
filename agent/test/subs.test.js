@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { startTestAgent } from './helpers.js';
-import { saveSub, readSub, subStatus, deleteSub, isSubId, subSelection, setSubModels, setSubLimits, subLimits } from '../src/subs/store.js';
+import { saveSub, readSub, subStatus, deleteSub, isSubId, subSelection, setSubModels, setSubLimits, subLimits, hasSubSelection, clearSubSelection } from '../src/subs/store.js';
 import { createSubs } from '../src/subs/index.js';
 import { subsExpanded, setSubExpanded } from '../src/panel-state.js';
 import { normaliseModels, normaliseQuota, normaliseLimits } from '../src/subs/antigravity/api.js';
@@ -36,16 +36,39 @@ import { createAntigravityProvider, vendorOf } from '../src/providers/antigravit
  */
 async function withHome(fn) {
   const home = mkdtempSync(join(tmpdir(), 'aida-subs-'));
+  /*
+   * A throwaway `.aida` **and** a throwaway user home.
+   *
+   * The second half is not optional, and this file went without it. `readSub`
+   * re-syncs a record from the CLI credential files under `os.homedir()` on
+   * every call, whatever `home` it was handed — so a test that saved
+   * `refreshToken: 'r'` and read it back got the developer's **live Anthropic
+   * refresh token**, and printed it to stdout as an assertion diff. Seen twice
+   * now; `subs-codex-claude.test.js` was fixed for it and this one was not.
+   *
+   * `os.homedir()` reads these per call, so swapping them is enough.
+   */
+  const prior = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
+  const userHome = mkdtempSync(join(tmpdir(), 'aida-subs-user-'));
+  process.env.USERPROFILE = userHome;
+  process.env.HOME = userHome;
   try {
     return await fn(home);
   } finally {
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     rmSync(home, { recursive: true, force: true });
+    rmSync(userHome, { recursive: true, force: true });
   }
 }
 
 /* ---------- the credential store ---------- */
 
 test('an id that becomes a file name is constrained to a safe shape', () => {
+  // Any well-shaped id, whether or not the registry has one: this is the path
+  // guard, and it runs before the registry is consulted.
   for (const good of ['antigravity', 'copilot', 'x', 'a-b-c']) assert.equal(isSubId(good), true);
   for (const bad of ['..', 'a/b', 'A', '', '-lead', null, 'x'.repeat(60)]) {
     assert.equal(isSubId(bad), false, `${bad} must not be a subscription id`);
@@ -541,7 +564,10 @@ test('the subs list says which cards are folded, and null for the ones nobody ha
     // `null`, never `false`. The panel reads `false` as "deliberately folded",
     // so defaulting to it here would fold every connected card on first sight.
     assert.equal(by.claude.expanded, null);
-    assert.equal(by.copilot.expanded, null, 'a placeholder is a card too');
+    assert.equal(by.codex.expanded, null);
+    // Only the subscriptions that are built. The GitHub Copilot and Cursor
+    // placeholders were rows that could be folded and never signed into.
+    assert.deepEqual(listed.map((s) => s.id), ['antigravity', 'codex', 'claude']);
   });
 });
 
@@ -563,8 +589,8 @@ test('the callback is public and the panel routes need a token', async (t) => {
 
   const list = await (await agent.fetch('/subs', { headers: { authorization: `Bearer ${agent.token}` } })).json();
   const ids = list.subs.map((s) => s.id);
-  assert.ok(ids.includes('antigravity'), 'the built subscription is listed');
-  assert.ok(list.subs.find((s) => s.id === 'copilot')?.built === false, 'and the placeholders, disabled');
+  assert.deepEqual(ids, ['antigravity', 'codex', 'claude'], 'the built subscriptions, and nothing that is not');
+  assert.ok(list.subs.every((s) => s.built), 'no placeholder rows');
   assert.match(list.redirectUri, /\/subs\/antigravity\/callback$/);
 });
 
@@ -587,14 +613,14 @@ test('the fold is saved for any card, signed in or not, and only for a real subs
   const put = (id, body) => agent.fetch(`/subs/${id}/expanded`, { method: 'PUT', headers: auth, body: JSON.stringify(body) });
 
   // Not gated on `connected`, unlike models and quota below: a signed-out card
-  // and a placeholder both fold, and refusing them would leave exactly those
-  // two springing open on every paint.
+  // folds too, and refusing it would leave exactly that card springing open on
+  // every paint.
   assert.equal((await put('antigravity', { expanded: false })).status, 200);
-  assert.equal((await (await put('copilot', { expanded: true })).json()).expanded, true);
+  assert.equal((await (await put('claude', { expanded: true })).json()).expanded, true);
 
   const listed = await (await agent.fetch('/subs', { headers: auth })).json();
   assert.equal(listed.subs.find((s) => s.id === 'antigravity').expanded, false);
-  assert.equal(listed.subs.find((s) => s.id === 'copilot').expanded, true);
+  assert.equal(listed.subs.find((s) => s.id === 'claude').expanded, true);
 
   // A boolean, because this becomes a value the panel reads back as one —
   // "yes" the string would round-trip as something that is not a fold.
@@ -1392,3 +1418,68 @@ test('effort rungs come from the model, and a model with none disables the contr
   assert.equal(local.disabled, true);
   assert.equal(effortOptionsFor(providers, 'gone', 'x').disabled, true);
 });
+
+/* ---------- a selection belongs to the account that made it ---------- */
+
+test('clearing a selection puts a connection back to having never chosen', async () => {
+  await withHome((home) => {
+    saveSub('claude', { refreshToken: 'r', email: 'someone@example.com' }, { home });
+    setSubModels('claude', ['claude-opus-5'], { home });
+    setSubLimits('claude', { 'claude-opus-5': { contextTokens: 200_000 } }, { home });
+
+    assert.equal(hasSubSelection('claude', { home }), true);
+    assert.equal(clearSubSelection('claude', { home }), true);
+
+    // Absent, not empty. `[]` is a person saying "show me nothing" and would
+    // still count as a choice, which is what stops the defaults being seeded.
+    assert.equal(hasSubSelection('claude', { home }), false);
+    assert.deepEqual(subSelection('claude', { home }), []);
+    assert.equal(subLimits('claude', { home }), null, 'and what the account could hold goes with them');
+
+    // The credential and the address are not collateral: this is about which
+    // boxes are ticked, not about who is signed in.
+    const stored = readSub('claude', { home });
+    assert.equal(stored.refreshToken, 'r');
+    assert.equal(stored.email, 'someone@example.com');
+
+    // Nothing to clear is not a failure, and a subscription nobody has signed
+    // into is not given a record by being asked about.
+    assert.equal(clearSubSelection('claude', { home }), false);
+    assert.equal(clearSubSelection('codex', { home }), false);
+    assert.equal(readSub('codex', { home }), null);
+  });
+});
+
+test('signing in clears the ticks before it seeds them, and signing out clears them too', async (t) => {
+  /*
+   * The bug this closes: `ensureDefaultSelection` only seeds a connection that
+   * has *never* chosen, so a tick list left by a previous account is not
+   * corrected by it — it is the thing that stops it running. Signing in as
+   * someone else kept the old account's models in the dropdown, where they do
+   * not answer. On a fresh install the boxes had to be cleared by hand first,
+   * which is exactly what was reported.
+   */
+  const source = readFileSync(new URL('../src/routes/subs.js', import.meta.url), 'utf8');
+  const callback = source.slice(source.indexOf('const { email } = await sub.auth.exchangeCode('));
+  const body = callback.slice(0, callback.indexOf('log.info(' + String.fromCharCode(39) + 'sub_connected'));
+  assert.ok(body.includes('clearSubSelection(subId'), 'the sign-in clears what was ticked');
+  assert.ok(body.indexOf('clearSubSelection(subId') < body.indexOf('ensureDefaultSelection('),
+    'and clears it *before* seeding, or the seeding is skipped');
+
+  // And the way out. Driven through the real route, because the store rebuilds
+  // a record from a CLI credential file when it finds one — a signed-out
+  // subscription must not come back wearing the last account's ticks.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const home = agent.ctx.config.home;
+  const auth = { authorization: `Bearer ${agent.token}` };
+
+  saveSub('antigravity', { refreshToken: 'r', email: 'someone@example.com' }, { home });
+  setSubModels('antigravity', ['gemini-3.8-flash-high'], { home });
+  assert.equal(hasSubSelection('antigravity', { home }), true);
+
+  const out = await agent.fetch('/subs/antigravity/logout', { method: 'POST', headers: auth });
+  assert.equal(out.status, 200);
+  assert.equal(hasSubSelection('antigravity', { home }), false, 'the ticks went with the sign-out');
+});
+

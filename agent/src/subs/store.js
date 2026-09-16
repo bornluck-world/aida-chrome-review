@@ -293,6 +293,31 @@ export function hasSubSelection(id, { home = aidaHome() } = {}) {
   return Array.isArray(readSub(id, { home })?.models);
 }
 
+/**
+ * Forget which models were ticked, and what the account could hold.
+ *
+ * Not the same as ticking none: `models: []` is a person saying "show me
+ * nothing", and this removes the field entirely, which is how a connection says
+ * it has never chosen. `ensureDefaultSelection` then seeds it again from what
+ * the account actually serves.
+ *
+ * Called on both edges of a sign-in, because a selection belongs to the account
+ * that made it. A tick list left over from another account names models this one
+ * may not have, and the seeding that would have fixed it is skipped precisely
+ * because a list is there — so the dropdown fills with models that do not
+ * answer, which is what "the model did not apply" looked like on a fresh
+ * install. `limits` goes with it for the same reason: it describes that
+ * account's models, not these.
+ */
+export function clearSubSelection(id, { home = aidaHome() } = {}) {
+  const stored = readSub(id, { home });
+  if (!stored) return false;
+  const { models, limits, ...kept } = stored;
+  if (models === undefined && limits === undefined) return false;
+  write(id, kept, home);
+  return true;
+}
+
 export function setSubModels(id, models, { home = aidaHome() } = {}) {
   const stored = readSub(id, { home });
   if (!stored) return [];

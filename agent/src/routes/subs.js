@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-import { subStatus, deleteSub, subSelection, setSubModels, setSubLimits, hasSubSelection, subEffort, setSubEffort, reconnectSub } from '../subs/store.js';
+import { subStatus, deleteSub, subSelection, setSubModels, setSubLimits, hasSubSelection, subEffort, setSubEffort, reconnectSub, clearSubSelection } from '../subs/store.js';
 import { setSubExpanded } from '../panel-state.js';
 import { recordSubUserAgents } from '../subs/user-agent.js';
 import { log } from '../logger.js';
@@ -129,9 +129,20 @@ export function subsCallbackRoutes(ctx) {
         config: ctx.config,
         home: ctx.config.home,
       });
-      // Default the Chat dropdown to every model on this first connection, so
-      // it is populated the moment the panel refreshes rather than empty until
-      // a box is ticked. The access token was just cached by the exchange.
+      /*
+       * Whatever was ticked belonged to whoever was signed in before.
+       *
+       * Cleared here rather than trusted, because the seeding below only runs
+       * for a connection that has *never* chosen — so a leftover list is not
+       * corrected by it, it is what stops it running. Signing in as a different
+       * account then kept the previous account's models in the dropdown, where
+       * they do not answer.
+       */
+      clearSubSelection(subId, { home: ctx.config.home });
+
+      // Default the Chat dropdown to this account's models, so it is populated
+      // the moment the panel refreshes rather than empty until a box is ticked.
+      // The access token was just cached by the exchange.
       try {
         const token = await sub.auth.accessToken({ config: ctx.config, home: ctx.config.home });
         await ensureDefaultSelection(ctx, subId, sub, token);
@@ -205,6 +216,11 @@ export function subsRoutes(ctx) {
     const sub = ctx.subs.get(req.params.id);
     if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
     sub.auth.forgetAccess?.({ home: ctx.config.home });
+    // Before the record goes, and not only as part of it going: the store
+    // rebuilds a record from a CLI credential file when it finds one, and a
+    // signed-out subscription must not come back wearing the last account's
+    // ticks. Harmless when the delete below removes the file outright.
+    clearSubSelection(req.params.id, { home: ctx.config.home });
     const had = deleteSub(req.params.id, { home: ctx.config.home });
     log.info('sub_disconnected', { id: req.params.id, had });
     res.json({ connected: false });

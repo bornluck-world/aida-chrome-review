@@ -54,8 +54,6 @@ const DESCRIPTORS = [
     defaultEffort: CLAUDE_EFFORT,
     efforts: CLAUDE_EFFORTS,
   },
-  { id: 'copilot', label: 'GitHub Copilot', built: false },
-  { id: 'cursor', label: 'Cursor', built: false },
 ];
 
 const byId = new Map(DESCRIPTORS.map((d) => [d.id, d]));

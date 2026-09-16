@@ -9853,3 +9853,55 @@ does, and `disabled` still wins.
 **Not covered:** `--system` end to end (the registry pair is unit-tested and the
 second mode is asserted, but no live run moved the machine's proxy setting), and
 the watchdog surviving in a shell that does not kill it.
+
+
+## D197
+
+### A tick list belongs to the account that made it
+
+Reported from a fresh install: sign in, and the model does not apply — the boxes
+have to be cleared by hand first. The cause is one line of policy meeting one
+line of state. `ensureDefaultSelection` seeds a connection's models **only when
+it has never chosen**, and "has chosen" is `Array.isArray(record.models)`. So a
+tick list left behind by a previous account is not corrected by the seeding; it
+is the thing that stops the seeding running. The dropdown then fills with the
+models of whoever was signed in last, which on this account do not answer.
+
+Absence is told apart from `[]` on purpose — an emptied list is a person saying
+"show me nothing" and must survive a refresh ([D162](#d162)) — so the fix is not
+to seed more eagerly. It is to clear the selection at the two moments it stops
+being true: **signing in and signing out.**
+
+`clearSubSelection` removes `models` and `limits` and keeps everything else, so
+a connection goes back to having never chosen without losing its credential or
+its address. `limits` goes with the ticks because it describes that account's
+models rather than these. The sign-in clears **before** it seeds, which is the
+whole point: clearing after would be a no-op against a seeding that had already
+been skipped. The sign-out clears before the record is deleted rather than
+relying on the delete, because the store rebuilds a record from a CLI credential
+file when it finds one, and a signed-out subscription must not come back wearing
+the last account's ticks.
+
+**GitHub Copilot and Cursor are gone from the Subs list.** They were descriptor
+rows with `built: false` — cards you could fold and never sign into. Two rows
+that do nothing are two rows to explain.
+
+**A live credential was printed again, and the fixture is fixed this time.**
+`withHome` in `subs.test.js` made a throwaway `.aida` and left `USERPROFILE` and
+`HOME` pointing at the real ones — so `readSub`, which re-syncs from the CLI
+credential files under `os.homedir()` on every call whatever home it is handed,
+answered with the machine's **live Anthropic refresh token**, and an assertion
+diff put it on stdout. This is the same trap as [D191](#d191)'s: it was fixed in
+`subs-codex-claude.test.js` and never applied here, which is the second time
+that row has cost something. Both homes are now swapped for the length of a
+test. **The exposed token needs rotating.**
+
+**Proven:** two tests. The store one asserts that clearing removes the ticks and
+the limits, leaves the credential and the address alone, and is idempotent. The
+route one asserts the ordering inside the callback — cleared before seeded, or
+the seeding never runs — and drives a real sign-out through `POST
+/subs/:id/logout` to assert the ticks are gone afterwards. Three placeholder
+assertions in `subs.test.js` were rewritten to say the list is exactly the three
+built subscriptions. Root `npm test`: 1,040 total, 1,018 passing, 15 failing, 7
+cancelled — the same set by name as a clean checkout, in both directions.
+
