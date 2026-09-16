@@ -9964,8 +9964,16 @@ with no home reads the real `.aida/subs/antigravity.json`, stale rung and all.
 It was counted among the standing failures rather than read. A test that fails
 only where the bug is reachable is the test doing its job.
 
-**Proven:** 21 tests in `model-ticks.test.js`; with the changed files stashed,
-13 of them fail. Root `npm test`: 1,061 total, 1,040 passing, 14 failing, 7
+**A row that carries a tick is a `<label>`.** Both provider rows were `div`s —
+one of them with a variable already named `label`, which is the tell — so the
+only thing you could click was the 13px box beside 200px of dead model name.
+The subscription list and the tab picker had been labels all along. The key chip
+inside one needs `preventDefault`, not just `stopPropagation`: activating the
+label is the click's *default action*, so stopping the bubble leaves it happening
+anyway and pressing "no key" also toggled the model.
+
+**Proven:** 22 tests in `model-ticks.test.js`; with the changed files stashed,
+13 of them fail. Root `npm test`: 1,062 total, 1,041 passing, 14 failing, 7
 cancelled — no name fails that did not fail on a clean checkout, and one that
 did now passes, which is the one above.
 

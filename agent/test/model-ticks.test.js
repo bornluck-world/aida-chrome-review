@@ -365,6 +365,31 @@ test('the tick box is drawn on both shapes of provider row', () => {
   assert.match(panelCss, /\.model-tick \{/);
 });
 
+test('a provider row is a label, so the model name is part of the tick target', () => {
+  // A row whose only control is a checkbox, where only the checkbox can be
+  // clicked, is a 13px target beside 200px of dead text. The subscription list
+  // and the tab picker were already labels; these two were the odd ones out.
+  const rows = [...panelJs.matchAll(/(\w+)\.className = 'popover-item';/g)].map((m) => m[1]);
+  assert.equal(rows.length, 3, 'every popover row is accounted for');
+  for (const name of rows) {
+    // The `createElement` that made this variable, looking backwards from where
+    // it is classed — the class is what makes it one of these rows.
+    const made = new RegExp(
+      `const ${name} = document\\.createElement\\('(\\w+)'\\);[\\s\\S]{0,400}?${name}\\.className = 'popover-item';`,
+    );
+    const found = panelJs.match(made);
+    assert.ok(found, `${name} is created near where it is classed`);
+    assert.equal(found[1], 'label', `${name} is a label, not a ${found[1]}`);
+  }
+  // A button inside a label activates it unless the *default action* is
+  // stopped, so the key chip would toggle the tick on its way past —
+  // `stopPropagation` alone does not cover it.
+  assert.ok(
+    panelJs.includes('event.preventDefault();\n    event.stopPropagation();\n    openKeyDialog(name, item);'),
+    'the key chip stops the label activating',
+  );
+});
+
 test('the extension carries the tick and the tab through its own message layer', () => {
   const messages = readFileSync(join(root, 'extension/lib/messages.js'), 'utf8');
   const background = readFileSync(join(root, 'extension/background.js'), 'utf8');

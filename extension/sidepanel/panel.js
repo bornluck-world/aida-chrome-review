@@ -4118,7 +4118,11 @@ function providerRow(listEl, item) {
       // dropdown used to answer by being set.
       if (id === item.model) block.classList.add('is-active');
 
-      const row = document.createElement('div');
+      // A `<label>`, so the model's name is part of the tick's hit target —
+      // the same shape the subscription list and the tab picker already use.
+      // A row whose only control is a checkbox, where only the checkbox can be
+      // clicked, is a 13px target next to 200px of dead text.
+      const row = document.createElement('label');
       row.className = 'popover-item';
       const text = document.createElement('span');
       text.textContent = `${name} · ${id}`;
@@ -4140,7 +4144,10 @@ function providerRow(listEl, item) {
   const block = document.createElement('div');
   block.className = 'provider-block';
 
-  const label = document.createElement('div');
+  // A `<label>` here too. A broken provider has no tick to carry, and a label
+  // with no control in it is inert — one shape for the row is worth more than
+  // splitting it on whether this particular provider happens to work.
+  const label = document.createElement('label');
   label.className = 'popover-item';
 
   const span = document.createElement('span');
@@ -6121,8 +6128,11 @@ function keyChip(item, name) {
       : 'Stored in .aida/keys/. Click to change.';
   chip.setAttribute('aria-label', chip.title);
   chip.addEventListener('click', (event) => {
-    // The row around it may carry its own click one day; this one is the
-    // chip's alone.
+    // The row around it is a `<label>` now, so a click here would otherwise
+    // toggle the model's tick on its way past. `preventDefault` is what stops
+    // that — the label's activation is the click's *default action*, not
+    // something further up the tree that `stopPropagation` alone would catch.
+    event.preventDefault();
     event.stopPropagation();
     openKeyDialog(name, item);
   });
