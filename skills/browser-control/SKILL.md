@@ -61,22 +61,42 @@ expression, an IIFE, or a promise; a promise is awaited for you. It runs as a
 
 ### A page is not one document
 
-It runs in the page's **top frame**. An `<iframe>` is a separate document, and
-nothing in the top frame can see into it: `document.querySelector` will not find
-an element inside a frame, and a null from one of these commands may mean the
-element is in a frame rather than that it is missing.
+An `<iframe>` is a separate document and the top frame cannot see into it. You
+do not have to think about that for a read: the expression runs in the top
+frame, and **if it comes back `null` or throws, it is run again in each frame of
+the page — nested frames included — until one answers**. The frame that answered
+is named on the error stream, so say which one it was.
 
-List them, then name one:
+```
+CDP eval "shop.example/cart" "document.querySelector('#pay').textContent"
+[cdp] found in frame 2 — https://checkout.stripe.com/embedded/c1
+"Pay £40.00"
+```
+
+List them when you want to know what is there:
 
 ```
 CDP frames "shop.example/cart"
-CDP eval "shop.example/cart" --frame 2 "document.querySelector('#pay').textContent"
 ```
 
 `frames` prints an index, what kind of frame it is, its name and its URL.
-`--frame` takes that index or any fragment of the frame's URL (`--frame
+
+**Pin the frame with `--frame` when the command changes something.** The
+fall-through is safe for a read and cannot be safe for every write: it treats
+`null` and a thrown error as "not in this document", and `undefined` as done —
+which is why `el.click()` is *not* retried elsewhere, since that is what a
+completed click evaluates to. An expression that does something and *then*
+throws is the case nothing can protect, so name the frame for those.
+
+```
+CDP eval "shop.example/cart" --frame 2 "document.querySelector('#pay').click()"
+```
+
+`--frame` takes the index or any fragment of the frame's URL (`--frame
 checkout.stripe.com`), may appear anywhere in the command, and **fails with the
 listing if it matches nothing** rather than quietly running in the top frame.
+It is also the cheaper form: falling through attaches to each frame, while a hit
+in the top frame costs nothing extra.
 
 Reading:
 
@@ -217,10 +237,10 @@ URL: https://shop.example/cart
 Frame 2: https://checkout.stripe.com/embedded/c1 — reach it with CDP eval --frame 2
 ```
 
-**Pass that `--frame` on every command about this element.** Without it the
-evaluation runs in the top frame, where the mark does not exist — you get `null`
-and it looks exactly like the element having gone, which sends you off
-re-stamping something in the wrong document.
+A read finds it without the flag — a `null` in the top frame falls through to
+the frames — but **pass `--frame` anyway when you are about to change
+something**, and to save the search. Without it a write is aimed at the top
+frame, where the mark does not exist.
 
 ```
 CDP eval "shop.example/cart" --frame 2 "document.querySelector('[data-aida-selector=\"3\"]').textContent"

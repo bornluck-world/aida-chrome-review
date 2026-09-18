@@ -251,15 +251,61 @@ export async function pickTarget(session, match, { types = ['page'] } = {}) {
 /**
  * Attach to a page target and evaluate an expression in it.
  *
- * `frame` names one frame of that page — an index or a substring of its url —
- * because a page is not one document and the top frame cannot see into the
- * others. Without it this is the top frame and costs exactly what it always
- * did: no frame enumeration, no `Runtime.enable`, one attach and one
- * evaluation. A `frame` that matches nothing is a **named failure listing the
- * frames**, never a quiet fall back to the top one.
+ * **A page is not one document, and this does not make the caller say so.** The
+ * expression runs in the top frame; when the top frame answers `null` or throws
+ * — the two shapes "that element is not here" takes — it is run again in each
+ * frame of the page, nested ones included, until one answers. The frame that
+ * answered is named on stderr, so stdout stays the value and nothing has to
+ * parse a note out of it.
+ *
+ * `frame` pins it to one frame instead, named by index or by a substring of its
+ * url, and then there is no fall-through at all. Two reasons to pin:
+ *
+ *   - **a side effect that must happen once.** The fall-through is safe for a
+ *     read and cannot be safe for every write, which is why `undefined` is not
+ *     a miss: `el.click()` evaluates to `undefined`, and treating that as "not
+ *     here" would click in every frame of the page. An expression that throws
+ *     *after* doing something is the case this cannot protect — pin it.
+ *   - **cost.** Falling through enumerates the frames, which is an attach and a
+ *     `Runtime.enable` per out-of-process frame. A hit in the top frame pays
+ *     none of that and costs exactly what it always did.
+ *
+ * A `frame` that matches nothing is a **named failure listing the frames**,
+ * never a quiet fall back to the top one — that would evaluate somewhere the
+ * caller did not ask for and report it as though it had.
  */
-export async function evaluateIn(match, expression, { frame = null } = {}) {
-  const session = await CdpSession.connect(await browserSocketUrl());
+export async function evaluateIn(match, expression, { frame = null, connect = null } = {}) {
+  // `connect` is the seam a test drives this through, the same one
+  // `createBrowserTabs` takes — the alternative is a suite that only runs where
+  // a browser happens to be listening on 19222.
+  const session = connect ? await connect() : await CdpSession.connect(await browserSocketUrl());
+  const params = {
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+    // Chrome gates a handful of extension APIs on a user gesture, and
+    // `chrome.sidePanel.open()` is one of them. Reloading the extension
+    // closes the side panel, and without this there is no way to put it
+    // back from a script — the only route is a human clicking the icon,
+    // which makes every reload a manual step in the middle of automated
+    // verification. `Runtime.evaluate` can supply the gesture; it costs
+    // nothing for the ordinary read-only evaluation.
+    userGesture: true,
+  };
+
+  /**
+   * Did this document not have what the expression was looking for?
+   *
+   * `null` and a thrown error, and deliberately **not** `undefined`. Those two
+   * are what a miss looks like — `querySelector` returns `null`, and reading a
+   * property off that `null` throws — while `undefined` is what a completed
+   * statement looks like. `subtype` rather than the value, because a returned
+   * `undefined` and a returned `null` arrive as the same `value` over the wire
+   * and only the type tells them apart.
+   */
+  const missed = (result) => Boolean(result.exceptionDetails) || result.result?.subtype === 'null';
+  const threw = (result) => new Error(result.exceptionDetails.exception?.description ?? 'evaluation failed');
+
   try {
     const target = await pickTarget(session, match);
 
@@ -270,15 +316,8 @@ export async function evaluateIn(match, expression, { frame = null } = {}) {
         if (!wanted) {
           throw new Error(`no frame matching "${frame}" in ${shortUrl(target.url)}\n${framesReport(frames)}`);
         }
-        const result = await evaluateInFrame(session, wanted, {
-          expression,
-          returnByValue: true,
-          awaitPromise: true,
-          userGesture: true,
-        });
-        if (result.exceptionDetails) {
-          throw new Error(result.exceptionDetails.exception?.description ?? 'evaluation failed');
-        }
+        const result = await evaluateInFrame(session, wanted, params);
+        if (result.exceptionDetails) throw threw(result);
         return result.result.value;
       } finally {
         await detach();
@@ -289,27 +328,45 @@ export async function evaluateIn(match, expression, { frame = null } = {}) {
       targetId: target.targetId,
       flatten: true,
     });
-    const result = await session.send(
-      'Runtime.evaluate',
-      {
-        expression,
-        returnByValue: true,
-        awaitPromise: true,
-        // Chrome gates a handful of extension APIs on a user gesture, and
-        // `chrome.sidePanel.open()` is one of them. Reloading the extension
-        // closes the side panel, and without this there is no way to put it
-        // back from a script — the only route is a human clicking the icon,
-        // which makes every reload a manual step in the middle of automated
-        // verification. `Runtime.evaluate` can supply the gesture; it costs
-        // nothing for the ordinary read-only evaluation.
-        userGesture: true,
-      },
-      sessionId,
-    );
-    if (result.exceptionDetails) {
-      throw new Error(result.exceptionDetails.exception?.description ?? 'evaluation failed');
+    const top = await session.send('Runtime.evaluate', params, sessionId);
+    if (!missed(top)) {
+      if (top.exceptionDetails) throw threw(top);
+      return top.result.value;
     }
-    return result.result.value;
+
+    // The top frame did not have it. Try the rest, in enumeration order.
+    const { frames, detach } = await frameTargets(session, target.targetId);
+    try {
+      for (const candidate of frames) {
+        if (candidate.index === 0 || !candidate.sessionId) continue;
+        let result;
+        try {
+          result = await evaluateInFrame(session, candidate, params);
+        } catch {
+          // A frame that went away between the listing and the evaluation is
+          // not the answer and is not a failure either.
+          continue;
+        }
+        if (missed(result)) continue;
+        // Which document answered, on stderr: a caller redirecting stdout to a
+        // file gets the value and nothing else, the same split `storage` uses
+        // for its warning.
+        console.error(`[cdp] found in frame ${candidate.index} — ${shortUrl(candidate.url)}`);
+        return result.result.value;
+      }
+      const tried = frames.filter((f) => f.index > 0 && f.sessionId).length;
+      if (tried > 0) {
+        console.error(`[cdp] not found in the top frame or any of its ${tried} frame${tried === 1 ? '' : 's'}`);
+      }
+    } finally {
+      await detach();
+    }
+
+    // Nothing anywhere: the top frame's own answer, because that is the document
+    // the caller named. A thrown error from a frame would point at a document
+    // they never asked about.
+    if (top.exceptionDetails) throw threw(top);
+    return top.result.value;
   } finally {
     session.close();
   }
@@ -1316,7 +1373,8 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
       '  cdp.mjs targets [--active]           list targets, optionally marking the frontmost',
       '  cdp.mjs active                       the active tab of each browser window',
       '  cdp.mjs eval <url-substring> "<js>"  evaluate in a page (prefers the active match)',
-      '      --frame F     evaluate in one frame: its index from `frames`, or a url fragment',
+      '                    a null or a throw falls through to the frames, nested included',
+      '      --frame F     pin it to one frame instead: its index from `frames`, or a url fragment',
       '  cdp.mjs frames <url-substring>       list a page\'s frames, with the index --frame takes',
       '  cdp.mjs network <url-substring>      watch a target\'s requests, streams and failures',
       '      --seconds N   how long to watch; 0 waits for Ctrl-C (default 30)',

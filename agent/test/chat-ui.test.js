@@ -362,9 +362,14 @@ test('the model is told that a page is not one document', () => {
   // misspelled one prints usage and exits successfully, so the count is load-bearing.
   assert.equal((skill.match(/one of the six|six subcommands/g) ?? []).length, 2);
   assert.ok(!/five subcommands|one of the five/.test(skill), 'no stale count left behind');
-  // The failure this exists to prevent: a null read as a missing element.
-  assert.match(flat, /looks exactly like the element having gone/);
-  // And that a miss is loud rather than a quiet fall back to the top frame.
+  // The default the model relies on: it does not have to know the element is in
+  // a frame, because a null or a throw is retried in the frames.
+  assert.match(flat, /run again in each frame of the page . nested frames included/);
+  // And the guard that keeps that safe, which it must not undo by passing a
+  // flag it thinks is equivalent.
+  assert.match(flat, /Pin the frame with `--frame` when the command changes something/);
+  assert.match(flat, /`undefined` as done/);
+  // A named frame that matches nothing is loud, not a quiet top-frame run.
   assert.match(flat, /fails with the listing if it matches nothing/);
 });
 

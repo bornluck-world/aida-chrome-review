@@ -200,6 +200,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D191](#d191) | `mode: 0o600` was documentation, and NTFS was not reading it | 2026-09-11 |
 | [D192](#d192) | A compaction is not saved until its summary reaches memory | 2026-09-11 |
 | [D203](#d203) | A page is not one document, and the picker only ever saw one of them | 2026-09-18 |
+| [D204](#d204) | A miss falls through to the frames, and `undefined` is not a miss | 2026-09-19 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -10287,3 +10288,54 @@ in any frame.
 Root `npm test`: 1,089 total, 1,078 passing, 11 failing — the same eleven
 user-agent assertions that were failing before this work, in `subs.test.js` and
 `sub-user-agent.test.js`, neither of which this touched.
+
+
+## D204
+
+### A miss falls through to the frames, and `undefined` is not a miss
+
+[D203](#d203) made every frame reachable and left `--frame` as the way to reach
+one. That is a flag the caller has to know to pass, which means knowing the
+element is in a frame before looking — and the whole fault D203 describes is
+that you cannot tell from the answer. `null` is what a missing element and a
+framed element both return.
+
+So the flag is no longer required. `CDP eval` runs the expression in the top
+frame; when the top frame answers **`null`** or **throws**, it runs it again in
+each frame of the page, nested ones included, until one answers. The frame that
+answered is named on **stderr**, keeping stdout the value alone — the split
+`storage` already uses for its warning.
+
+**`undefined` is deliberately not a miss, and that is what makes this safe.**
+The two shapes a miss takes are `null` (`querySelector` found nothing) and a
+throw (reading a property off that `null`). `undefined` is what a *completed
+statement* looks like: `el.click()` evaluates to `undefined`, and treating that
+as "not in this document" would run the click again in every frame of the page.
+Over the wire a returned `null` and a returned `undefined` carry the same
+`value`, so this is decided on `subtype`/`type` rather than on the value — the
+one place where reading the value would have been wrong in a way nothing would
+report. Measured live: a statement incrementing a counter ran exactly once and
+only in the top frame, while a click on an element that exists only in a frame
+nested two deep fell through and fired exactly once there.
+
+The case this cannot protect is an expression that does something and *then*
+throws — the effect has happened and the fall-through will try elsewhere. That
+is what `--frame` remains for, along with cost: falling through attaches to
+each frame, while a hit in the top frame pays nothing and costs exactly what it
+did before. A `--frame` that matches nothing still fails with the listing.
+
+Found nowhere, the **top frame's** own answer is returned or re-thrown, not the
+last frame's: the caller named a page, and a stack trace from a document they
+never asked about describes the wrong thing.
+
+`evaluateIn` takes a `connect` seam now, the one `createBrowserTabs` already
+uses, so the eight tests covering this run without a browser listening on
+19222 — including the two that matter most: `undefined` ending the search, and
+`false`/`0`/`''` counting as answers.
+
+**Proven live** on the same six-frame page: a read of an element in the
+same-origin frame, in the cross-site frame and in the frame nested inside it,
+each with no flag, each naming the frame it was found in; a throw in the top
+frame falling through the same way; an element that exists nowhere reporting
+that it tried all five frames and returning `null`; and the two side-effect
+measurements above.

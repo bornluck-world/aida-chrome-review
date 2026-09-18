@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { frameTargets, evaluateInFrame, findFrame, framesReport } from '../../cdp/cdp.mjs';
+import { frameTargets, evaluateInFrame, findFrame, framesReport, evaluateIn } from '../../cdp/cdp.mjs';
 
 /**
  * Every frame of a page, and how to evaluate in each one.
@@ -37,6 +37,10 @@ function fakeSession({ targets = [], trees = {}, noContextFor = [], refuseAttach
     attached,
     detached,
     evaluated,
+    // `evaluateIn` owns its socket and closes it; the fake notes that rather
+    // than throwing, so a test can assert it was released.
+    closed: false,
+    close() { this.closed = true; },
     on(method, fn) {
       if (!handlers.has(method)) handlers.set(method, []);
       handlers.get(method).push(fn);
@@ -263,4 +267,160 @@ test('the listing says what each frame is, and when it could not be reached', ()
   assert.match(lines[1], /oopif/);
   assert.match(lines[1], /"pay"/);
   assert.match(lines[1], /unreachable: Target closed/);
+});
+
+/* ---------- eval falls through to the frames ---------- */
+
+/**
+ * The shapes a `Runtime.evaluate` reply really takes.
+ *
+ * `null` and `undefined` arrive with the same `value` over the wire and are
+ * told apart only by `subtype`/`type` — which is the whole basis of the rule
+ * below, so the fake has to be exact about it.
+ */
+const answer = (value) => ({ result: { type: typeof value, value } });
+const nothing = () => ({ result: { type: 'object', subtype: 'null', value: null } });
+const didIt = () => ({ result: { type: 'undefined' } });
+const blew = (message) => ({
+  result: { type: 'object', subtype: 'error' },
+  exceptionDetails: { exception: { description: message } },
+});
+
+/** A page with a frame, a nested frame, and a record of what was asked where. */
+function evalSession({ reply }) {
+  const asked = [];
+  const targets = [
+    { targetId: 't1', type: 'page', url: 'https://shop.test/cart', title: 'Cart' },
+    iframe('if-pay', 'https://pay.test/embed', 'f-top'),
+    iframe('if-deep', 'https://risk.test/probe', 'if-pay'),
+  ];
+  const trees = {
+    t1: node('f-top', 'https://shop.test/cart', '', [node('f-a', 'https://shop.test/a.html', 'a')]),
+    'if-pay': node('if-pay', 'https://pay.test/embed', 'pay'),
+    'if-deep': node('if-deep', 'https://risk.test/probe', 'probe'),
+  };
+  const session = fakeSession({ targets, trees });
+  const send = session.send.bind(session);
+  session.send = async (method, params, sessionId) => {
+    if (method === 'Runtime.evaluate') {
+      const frameId = params.contextId
+        ? String(params.contextId).replace(/^c:/, '')
+        : String(sessionId).replace(/^s-/, '');
+      asked.push(frameId);
+      return reply(frameId);
+    }
+    return send(method, params, sessionId);
+  };
+  session.asked = asked;
+  return session;
+}
+
+const quietly = async (fn) => {
+  const was = console.error;
+  const said = [];
+  console.error = (...args) => said.push(args.join(' '));
+  try {
+    return { value: await fn(), said };
+  } finally {
+    console.error = was;
+  }
+};
+
+test('an answer in the top frame costs nothing extra', async () => {
+  const session = evalSession({ reply: () => answer('Cart') });
+  const { value } = await quietly(() => evaluateIn('shop.test', 'document.title', { connect: async () => session }));
+
+  assert.equal(value, 'Cart');
+  assert.deepEqual(session.asked, ['t1'], 'the top frame, once');
+  // No enumeration at all: frames cost an attach and a `Runtime.enable` each,
+  // and the common case must not pay for them.
+  assert.ok(!session.attached.includes('if-pay'), 'no frame was attached');
+});
+
+test('null in the top frame falls through to the frame that has it', async () => {
+  // The reported fault: a mark inside a frame answers `null` up top, which
+  // reads exactly like the element being gone.
+  const session = evalSession({
+    reply: (frameId) => (frameId === 'if-pay' ? answer('Pay now') : nothing()),
+  });
+  const { value, said } = await quietly(() => evaluateIn(
+    'shop.test',
+    'document.querySelector(\'[data-aida-selector="3"]\')',
+    { connect: async () => session },
+  ));
+
+  assert.equal(value, 'Pay now');
+  assert.deepEqual(session.asked, ['t1', 'f-a', 'if-pay'], 'in enumeration order, stopping at the hit');
+  // On stderr, so a caller redirecting stdout to a file gets the value alone.
+  assert.match(said.join('\n'), /frame 2 — .*pay\.test/);
+});
+
+test('a frame inside a frame is reached by the same fall-through', async () => {
+  const session = evalSession({
+    reply: (frameId) => (frameId === 'if-deep' ? answer('deep') : nothing()),
+  });
+  const { value, said } = await quietly(() => evaluateIn('shop.test', 'x', { connect: async () => session }));
+
+  assert.equal(value, 'deep');
+  assert.deepEqual(session.asked, ['t1', 'f-a', 'if-pay', 'if-deep']);
+  assert.match(said.join('\n'), /frame 3 — .*risk\.test/);
+});
+
+test('a throw in the top frame is a miss too', async () => {
+  // `document.querySelector(...).textContent` on a missing element does not
+  // return null, it throws — and that is the commonest shape of all.
+  const session = evalSession({
+    reply: (frameId) => (frameId === 'if-pay'
+      ? answer('Pay now')
+      : blew("TypeError: Cannot read properties of null (reading 'textContent')")),
+  });
+  const { value } = await quietly(() => evaluateIn('shop.test', 'y', { connect: async () => session }));
+  assert.equal(value, 'Pay now');
+});
+
+test('undefined is not a miss, because a click evaluates to undefined', async () => {
+  // The guard that keeps this safe. `el.click()` returns undefined; treating
+  // that as "not here" would run the click again in every frame of the page.
+  const session = evalSession({ reply: () => didIt() });
+  const { value } = await quietly(() => evaluateIn(
+    'shop.test',
+    'document.querySelector("#buy").click()',
+    { connect: async () => session },
+  ));
+
+  assert.equal(value, undefined);
+  assert.deepEqual(session.asked, ['t1'], 'it ran exactly once');
+});
+
+test('false, zero and the empty string are answers, not misses', async () => {
+  for (const value of [false, 0, '']) {
+    const session = evalSession({ reply: () => answer(value) });
+    const out = await quietly(() => evaluateIn('shop.test', 'z', { connect: async () => session }));
+    assert.equal(out.value, value);
+    assert.deepEqual(session.asked, ['t1'], `${JSON.stringify(value)} ended it`);
+  }
+});
+
+test('found nowhere, the top frame keeps the answer', async () => {
+  // Not the last frame's error: the caller named a page, and a stack from a
+  // document they never asked about would describe the wrong thing.
+  const session = evalSession({ reply: () => blew('TypeError: it is not here either') });
+  const { said } = await quietly(async () => {
+    await assert.rejects(
+      () => evaluateIn('shop.test', 'q', { connect: async () => session }),
+      /it is not here either/,
+    );
+  });
+  assert.deepEqual(session.asked, ['t1', 'f-a', 'if-pay', 'if-deep'], 'every frame was tried');
+  assert.match(said.join('\n'), /not found in the top frame or any of its 3 frames/);
+});
+
+test('a named frame is pinned, and does not fall through', async () => {
+  // Pinning is how a caller says "this one, and nowhere else" — for a side
+  // effect that must happen once, that is the only safe form.
+  const session = evalSession({ reply: (frameId) => (frameId === 'if-pay' ? nothing() : answer('elsewhere')) });
+  const { value } = await quietly(() => evaluateIn('shop.test', 'q', { frame: 2, connect: async () => session }));
+
+  assert.equal(value, null);
+  assert.deepEqual(session.asked, ['if-pay'], 'one frame, once, even though it missed');
 });
