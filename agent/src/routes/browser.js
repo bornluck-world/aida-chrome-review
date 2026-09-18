@@ -157,6 +157,29 @@ export function browserRoutes(ctx) {
     if (!picked || typeof picked !== 'object' || !Number.isInteger(picked.index)) {
       return res.status(400).json({ error: 'invalid_request', detail: 'picked.index must be a whole number' });
     }
+    /*
+     * The frame the element was picked in, when it was not the top one.
+     *
+     * Shape-checked rather than trusted: it comes back from the panel, it is
+     * used to choose which document to look in, and `findFrame` takes either an
+     * index or a url fragment — so a number where a string was meant silently
+     * looks somewhere else.
+     */
+    if (picked.frame !== undefined) {
+      const { frame } = picked;
+      if (!frame || typeof frame !== 'object' || Array.isArray(frame)) {
+        return res.status(400).json({ error: 'invalid_request', detail: 'picked.frame must be an object' });
+      }
+      if (!Number.isInteger(frame.index) || frame.index < 0) {
+        return res.status(400).json({ error: 'invalid_request', detail: 'picked.frame.index must be a whole number' });
+      }
+      for (const field of ['url', 'name', 'kind']) {
+        if (frame[field] === undefined) continue;
+        if (typeof frame[field] !== 'string' || frame[field].length > 2048) {
+          return res.status(400).json({ error: 'invalid_request', detail: `picked.frame.${field} must be a string` });
+        }
+      }
+    }
     try {
       res.json(await ctx.browser.reselect({ port: req.body?.port, id, picked }));
     } catch (err) {

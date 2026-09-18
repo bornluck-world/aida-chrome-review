@@ -3167,9 +3167,26 @@ function elementReference(pick) {
     picked.text ? `text "${picked.text}"` : null,
   ].filter(Boolean);
 
+  /*
+   * Which frame it is in, and only when it is in one.
+   *
+   * A page is not one document, and a selector that does not say which one it
+   * belongs to reads as a selector that has gone: `querySelector` in the top
+   * frame returns null for a mark inside an iframe, and the skill's answer to a
+   * null is to go hunting for the element and re-stamp it — in the wrong
+   * document. So the frame travels with the mark, and the `--frame` is spelled
+   * out because it is the one part the model cannot work out from the rest.
+   *
+   * A top-frame pick is the ordinary case and keeps exactly the three lines it
+   * had, costing nothing extra.
+   */
+  const frame = picked.frame;
   return [
-    `Element ${picked.selector} on tab ${pick.id} — ${picked.describes}`,
+    `Element ${picked.selector} on tab ${pick.id}${frame ? `, frame ${frame.index}` : ''} — ${picked.describes}`,
     `URL: ${pick.url}`,
+    ...(frame
+      ? [`Frame ${frame.index}: ${frame.url} — reach it with CDP eval --frame ${frame.index}`]
+      : []),
     `If that mark is gone (the page re-rendered), find it by: ${clues.join(' · ')}`,
   ].join('\n');
 }
@@ -3489,7 +3506,17 @@ function fillAttachGroup(groupId, tagsId, items) {
     // description of the element — is text the *page* chose.
     const text = document.createElement('span');
     text.textContent = label;
-    text.title = item.element ? `${item.picked.selector}\n${item.url}\nClick to find it in the page` : item.url;
+    // The frame line only when there is one, for the reason
+    // `elementReference` gives: the page and the document the element is in are
+    // not always the same thing, and the tooltip is where you check.
+    text.title = item.element
+      ? [
+        item.picked.selector,
+        item.url,
+        ...(item.picked.frame ? [`frame ${item.picked.frame.index}: ${item.picked.frame.url}`] : []),
+        'Click to find it in the page',
+      ].join('\n')
+      : item.url;
     if (item.element) {
       // Clicking a selector finds it again: its tab to the front, the element
       // scrolled to and outlined, and its reference back in the draft.
@@ -3558,8 +3585,22 @@ async function reselectElement(item) {
   }
 
   const before = elementReference(item);
-  if (Number.isInteger(res.data.index) && res.data.index > 0 && res.data.index !== n) {
-    item.picked = { ...item.picked, index: res.data.index, selector: res.data.selector };
+  const found = Number.isInteger(res.data.index) && res.data.index > 0 ? res.data.index : n;
+  /*
+   * Where it actually turned up, which is not always where it was picked.
+   *
+   * A reload can rebuild the frame as well as the node, and the agent then
+   * finds the element by fingerprint in whichever document is holding it. A
+   * reference that kept naming the old frame would send the model one document
+   * over — and `--frame` would be wrong in a way that reads as the element
+   * being gone.
+   */
+  const movedFrame = (res.data.frame?.index ?? 0) !== (item.picked?.frame?.index ?? 0);
+  if (found !== n || movedFrame) {
+    const next = { ...item.picked, index: found, selector: res.data.selector ?? item.picked.selector };
+    if (res.data.frame) next.frame = res.data.frame;
+    else delete next.frame;
+    item.picked = next;
     updateAttachmentUI();
   }
   const line = elementReference(item);

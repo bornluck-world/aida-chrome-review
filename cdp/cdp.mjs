@@ -83,6 +83,22 @@ export class CdpSession {
   }
 
   /**
+   * Stop listening.
+   *
+   * Handlers used to only ever be added, which is fine for a watcher that runs
+   * for the life of a socket and wrong for one scoped to a single call:
+   * `frameTargets` subscribes to `Runtime.executionContextCreated` and is called
+   * once per tab in a pick, so without this every tab's subscription would still
+   * be live for the next tab's contexts.
+   */
+  off(method, fn) {
+    const list = this.#handlers.get(method);
+    if (!list) return;
+    const at = list.indexOf(fn);
+    if (at !== -1) list.splice(at, 1);
+  }
+
+  /**
    * @param {string} method
    * @param {object} [params]
    * @param {string} [sessionId]
@@ -232,11 +248,42 @@ export async function pickTarget(session, match, { types = ['page'] } = {}) {
     ?? matches[0];
 }
 
-/** Attach to a page target and evaluate an expression in it. */
-export async function evaluateIn(match, expression) {
+/**
+ * Attach to a page target and evaluate an expression in it.
+ *
+ * `frame` names one frame of that page — an index or a substring of its url —
+ * because a page is not one document and the top frame cannot see into the
+ * others. Without it this is the top frame and costs exactly what it always
+ * did: no frame enumeration, no `Runtime.enable`, one attach and one
+ * evaluation. A `frame` that matches nothing is a **named failure listing the
+ * frames**, never a quiet fall back to the top one.
+ */
+export async function evaluateIn(match, expression, { frame = null } = {}) {
   const session = await CdpSession.connect(await browserSocketUrl());
   try {
     const target = await pickTarget(session, match);
+
+    if (frame !== null && frame !== undefined && frame !== '') {
+      const { frames, detach } = await frameTargets(session, target.targetId);
+      try {
+        const wanted = findFrame(frames, frame);
+        if (!wanted) {
+          throw new Error(`no frame matching "${frame}" in ${shortUrl(target.url)}\n${framesReport(frames)}`);
+        }
+        const result = await evaluateInFrame(session, wanted, {
+          expression,
+          returnByValue: true,
+          awaitPromise: true,
+          userGesture: true,
+        });
+        if (result.exceptionDetails) {
+          throw new Error(result.exceptionDetails.exception?.description ?? 'evaluation failed');
+        }
+        return result.result.value;
+      } finally {
+        await detach();
+      }
+    }
 
     const { sessionId } = await session.send('Target.attachToTarget', {
       targetId: target.targetId,
@@ -263,6 +310,279 @@ export async function evaluateIn(match, expression) {
       throw new Error(result.exceptionDetails.exception?.description ?? 'evaluation failed');
     }
     return result.result.value;
+  } finally {
+    session.close();
+  }
+}
+
+/* ---------- frames ---------- */
+
+/**
+ * How many frames one page is allowed to cost.
+ *
+ * Each one is an attach, or an `executionContextCreated` to match up, and the
+ * element picker injects into every one of them. An ad-heavy page can carry
+ * dozens of frames that no pointer will ever enter, so this is a ceiling on the
+ * work rather than a claim about pages — when it is hit, the listing says so
+ * instead of quietly stopping at forty.
+ */
+const MAX_FRAMES = 40;
+
+/**
+ * Every frame of a page, flattened, with how to evaluate in each one.
+ *
+ * A page is not one document, and until this existed AIDA behaved as though it
+ * were: `Runtime.evaluate` on a page target runs in the **top frame's main
+ * world and nowhere else**, so an element inside an iframe could not be marked,
+ * read or clicked, and `querySelector` for a mark that was in a frame came back
+ * `null` — which reads exactly like the element being gone.
+ *
+ * Chrome exposes frames two different ways, and both are needed. Measured on
+ * Chrome 152 against a page holding one same-origin frame, one cross-origin
+ * frame on another port, one cross-*site* frame, and a nested frame inside
+ * that:
+ *
+ *   - **Same-process frames** — same origin, and also cross-origin but
+ *     same-site, because a site is scheme plus registrable domain and a *port*
+ *     is no part of it. They do not get their own target. They appear in
+ *     `Page.getFrameTree`, and `Runtime.enable` on the page's session replays
+ *     one `Runtime.executionContextCreated` per frame carrying
+ *     `auxData.frameId` and `auxData.isDefault` — that context id is the
+ *     frame's main world, and `Runtime.evaluate` with it lands in the right
+ *     document.
+ *   - **Out-of-process frames** — cross-site, so `localhost` and `127.0.0.1`
+ *     count as two sites. These are separate targets of type `iframe`, which
+ *     `isTab`-style filtering drops. They are **absent from the parent's frame
+ *     tree**, so the tree alone cannot find them.
+ *
+ * `Target.setAutoAttach` is the documented way to reach the second kind and is
+ * deliberately **not** used: measured on a browser with nothing attached and no
+ * auto-attach anywhere, `Target.getTargets` already lists every out-of-process
+ * frame, each carrying `parentFrameId`/`parentId` naming its parent — including
+ * a frame nested inside another frame — and attaching to one by id and
+ * evaluating in it just works. So one call gives the whole tree with its parent
+ * links, where auto-attach would need an event subscription per level, and
+ * would have to recover a `sessionId` that only arrives on an event.
+ *
+ * **Main world, not an isolated one.** `Page.createIsolatedWorld` would be
+ * shorter and would work for the picker, because an isolated world shares the
+ * DOM — and it would quietly not work for `eval`, where reaching the page's own
+ * globals is the point. That asymmetry has been paid for here once already; see
+ * the "MUST be the main world" note in `extension/lib/webchat.js`.
+ *
+ * `index` is a deterministic walk — parents before children, same-process
+ * children before out-of-process ones — and `0` is always the top frame. It is
+ * the handle a person and a model can say out loud, and that is all it is: a
+ * `frameId` does not survive a reload, and neither does an `iframe` target id.
+ * The **url** is the durable identity, which is why `--frame` takes either and
+ * why `reselect` prefers the url.
+ *
+ * A frame that cannot be attached, or whose context never arrives, is returned
+ * with a `why` and no way to evaluate — never dropped. A frame that is silently
+ * absent is the mistake `extension/lib/page.js` records at the bottom of the
+ * file, where a swallowed failure made "AIDA cannot read that tab"
+ * indistinguishable from working.
+ *
+ * Returns `{ frames, detach }`. Everything it attached, `detach()` releases;
+ * `frames[0].sessionId` is the page's own session, so a caller that wanted only
+ * that still has it.
+ */
+export async function frameTargets(session, targetId, { contextWaitMs = 500 } = {}) {
+  const opened = [];
+  const frames = [];
+  let truncated = false;
+
+  const detach = async () => {
+    // Children first: detaching a parent drops its children anyway, and doing
+    // it in this order means a failure to release one does not skip the rest.
+    for (const sessionId of [...opened].reverse()) {
+      await session.send('Target.detachFromTarget', { sessionId }).catch(() => {});
+    }
+    opened.length = 0;
+  };
+
+  // Out-of-process frames, grouped by the frame they hang under.
+  const { targetInfos } = await session.send('Target.getTargets');
+  const childFramesOf = new Map();
+  for (const info of targetInfos) {
+    if (info.type !== 'iframe') continue;
+    const parent = info.parentFrameId ?? info.parentId;
+    if (!parent) continue;
+    if (!childFramesOf.has(parent)) childFramesOf.set(parent, []);
+    childFramesOf.get(parent).push(info);
+  }
+
+  /**
+   * Walk one target: its own frame tree, then the out-of-process frames under
+   * each of its frames — which are walked the same way, because an
+   * out-of-process frame is a target with a frame tree of its own.
+   */
+  const walkTarget = async (id, { name = '', kind = 'top' } = {}) => {
+    if (frames.length >= MAX_FRAMES) { truncated = true; return; }
+
+    let sessionId = null;
+    try {
+      ({ sessionId } = await session.send('Target.attachToTarget', { targetId: id, flatten: true }));
+      opened.push(sessionId);
+    } catch (err) {
+      frames.push({
+        index: frames.length, frameId: id, url: '', name, kind,
+        sessionId: null, contextId: null, why: err?.message ?? 'could not attach',
+      });
+      return;
+    }
+
+    // `Runtime.enable` is what makes the per-frame contexts knowable at all:
+    // the events it replays are the only place `frameId` is tied to a context
+    // id. Turned off again on the way out, so the page is left as it was found.
+    const contexts = new Map();
+    const onContext = (params) => {
+      const aux = params?.context?.auxData;
+      if (aux?.isDefault && aux.frameId) contexts.set(aux.frameId, params.context.id);
+    };
+    session.on('Runtime.executionContextCreated', onContext);
+    let tree = null;
+    try {
+      await session.send('Runtime.enable', {}, sessionId);
+      await session.send('Page.enable', {}, sessionId);
+      ({ frameTree: tree } = await session.send('Page.getFrameTree', {}, sessionId));
+    } catch (err) {
+      session.off('Runtime.executionContextCreated', onContext);
+      frames.push({
+        index: frames.length, frameId: id, url: '', name, kind,
+        sessionId, contextId: null, why: err?.message ?? 'the target would not answer',
+      });
+      return;
+    }
+
+    /**
+     * The contexts arrive as notifications, not as the reply to `enable`.
+     *
+     * In practice they land before it resolves, and "in practice" is not a
+     * guarantee worth a frame that silently cannot be evaluated in. So any
+     * frame still missing one is waited for, briefly, and then reported as
+     * missing rather than assumed.
+     */
+    const wanted = [];
+    const collect = (node) => {
+      wanted.push(node.frame);
+      for (const child of node.childFrames ?? []) collect(child);
+    };
+    collect(tree);
+    const deadline = Date.now() + contextWaitMs;
+    while (wanted.some((f) => !contexts.has(f.id)) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    session.off('Runtime.executionContextCreated', onContext);
+
+    const emit = async (node, depth) => {
+      if (frames.length >= MAX_FRAMES) { truncated = true; return; }
+      const frame = node.frame;
+      const contextId = contexts.get(frame.id) ?? null;
+      frames.push({
+        index: frames.length,
+        frameId: frame.id,
+        url: frame.url ?? '',
+        name: frame.name ?? (depth === 0 ? name : ''),
+        // The target's own main frame keeps the kind it was walked as; anything
+        // below it in this tree is same-process by definition.
+        kind: depth === 0 ? kind : 'same-process',
+        sessionId,
+        contextId,
+        // The session's default context *is* the target's main frame, so that
+        // one is evaluable with no context id at all. A subframe is not.
+        ...(contextId || depth === 0 ? {} : { why: 'no execution context' }),
+      });
+      for (const child of node.childFrames ?? []) await emit(child, depth + 1);
+      for (const oopif of childFramesOf.get(frame.id) ?? []) {
+        await walkTarget(oopif.targetId, { name: oopif.title ?? '', kind: 'oopif' });
+      }
+    };
+    await emit(tree, 0);
+
+    await session.send('Runtime.disable', {}, sessionId).catch(() => {});
+  };
+
+  try {
+    await walkTarget(targetId, { kind: 'top' });
+  } catch (err) {
+    await detach();
+    throw err;
+  }
+  if (truncated) frames.truncated = true;
+  return { frames, detach };
+}
+
+/**
+ * Evaluate in one frame, whichever of the two kinds it is.
+ *
+ * The only place that knows the pairing: an out-of-process frame is reached
+ * through its own session with no context id, and a same-process subframe
+ * through the page's session *with* one. Every call site went through here so
+ * that none of them has to remember which.
+ */
+export function evaluateInFrame(session, frame, params, options) {
+  if (!frame?.sessionId) {
+    throw new Error(`frame ${frame?.index ?? '?'} cannot be evaluated in (${frame?.why ?? 'no session'})`);
+  }
+  return session.send(
+    'Runtime.evaluate',
+    { ...params, ...(frame.contextId ? { contextId: frame.contextId } : {}) },
+    frame.sessionId,
+    options,
+  );
+}
+
+/**
+ * Which frame a `--frame` means: an index, or a substring of its url or name.
+ *
+ * Nothing is `null` rather than the top frame. Defaulting to the top frame on a
+ * miss is the one behaviour that must not happen here: the evaluation would
+ * succeed, `querySelector` would return `null`, and that reads as "the element
+ * is gone" — which sends the caller off hunting for an element that is sitting
+ * exactly where it was left, one document over.
+ */
+export function findFrame(frames, wanted) {
+  if (wanted === null || wanted === undefined || wanted === '') return frames[0] ?? null;
+  const asText = String(wanted).trim();
+  // An index first, then the same string as a fragment — because a url fragment
+  // is often all digits. `--frame 8904` means the frame served from that port,
+  // and reading it as an index that does not exist would have refused a request
+  // that names exactly one frame.
+  if (/^[0-9]+$/.test(asText)) {
+    const byIndex = frames.find((f) => f.index === Number(asText));
+    if (byIndex) return byIndex;
+  }
+  const needle = asText.toLowerCase();
+  return frames.find((f) => (f.url ?? '').toLowerCase().includes(needle))
+    ?? frames.find((f) => (f.name ?? '').toLowerCase() === needle)
+    ?? null;
+}
+
+/** The frame listing, one line each — printed by `frames`, and by a failed `--frame`. */
+export function framesReport(frames) {
+  const lines = frames.map((f) => [
+    String(f.index).padStart(3),
+    (f.kind ?? '').padEnd(13),
+    f.name ? `"${f.name.slice(0, 18)}"`.padEnd(20) : ''.padEnd(20),
+    shortUrl(f.url || '(no url)', 70),
+    f.why ? `  — unreachable: ${f.why}` : '',
+  ].join(' '));
+  if (frames.truncated) lines.push(`  (stopped at ${MAX_FRAMES} frames)`);
+  return lines.join('\n');
+}
+
+/** Every frame of the page a substring names. */
+export async function listFrames(match) {
+  const session = await CdpSession.connect(await browserSocketUrl());
+  try {
+    const target = await pickTarget(session, match);
+    const { frames, detach } = await frameTargets(session, target.targetId);
+    try {
+      return { target: { id: target.targetId, url: target.url, title: target.title }, frames };
+    } finally {
+      await detach();
+    }
   } finally {
     session.close();
   }
@@ -914,7 +1234,24 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
       console.log(`window ${p.windowId}${p.focused ? ' (focused)' : ''}\n  ${p.title}\n  ${p.url}\n`);
     }
   } else if (command === 'eval') {
-    console.log(JSON.stringify(await evaluateIn(rest[0], rest.slice(1).join(' ')), null, 2));
+    // Plucked the way `network` and `storage` pluck theirs, and it has to happen
+    // before the join below: anything left in `rest` becomes part of the
+    // expression, so an unplucked `--frame 2` would be pasted into the
+    // JavaScript and come back as a syntax error from inside the page.
+    const at = rest.indexOf('--frame');
+    let frame = null;
+    if (at !== -1) {
+      frame = rest[at + 1];
+      rest.splice(at, 2);
+      if (frame === undefined) throw new Error('--frame needs an index or a url fragment');
+    }
+    console.log(JSON.stringify(await evaluateIn(rest[0], rest.slice(1).join(' '), { frame }), null, 2));
+  } else if (command === 'frames') {
+    const [match] = rest;
+    if (!match) throw new Error('frames needs a url or title substring');
+    const { target, frames } = await listFrames(match);
+    console.log(`${frames.length} frame${frames.length === 1 ? '' : 's'} in ${target.title || target.url}\n`);
+    console.log(framesReport(frames));
   } else if (command === 'network') {
     // Flags pulled out the same way `--port` is, so they can follow the match
     // in any order. `--seconds 0` means until Ctrl-C, which is the right
@@ -979,6 +1316,8 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
       '  cdp.mjs targets [--active]           list targets, optionally marking the frontmost',
       '  cdp.mjs active                       the active tab of each browser window',
       '  cdp.mjs eval <url-substring> "<js>"  evaluate in a page (prefers the active match)',
+      '      --frame F     evaluate in one frame: its index from `frames`, or a url fragment',
+      '  cdp.mjs frames <url-substring>       list a page\'s frames, with the index --frame takes',
       '  cdp.mjs network <url-substring>      watch a target\'s requests, streams and failures',
       '      --seconds N   how long to watch; 0 waits for Ctrl-C (default 30)',
       '      --filter S    only urls containing S',

@@ -327,6 +327,47 @@ test('the model is told what a mark means', () => {
   assert.ok(!skill.includes(String.fromCharCode(7)), 'no control characters in the path examples');
 });
 
+test('a framed element says which frame, and a top-frame one says nothing extra', () => {
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+
+  // The frame number joins the first line, and the frame's own URL gets a line
+  // of its own with the flag spelled out — the one part of this the model
+  // cannot work out from the mark.
+  assert.match(panelJs, /, frame \$\{frame\.index\}/);
+  assert.match(panelJs, /Frame \$\{frame\.index\}: \$\{frame\.url\} — reach it with CDP eval --frame \$\{frame\.index\}/);
+  // Both are conditional on there being a frame at all: a top-frame pick is the
+  // ordinary case and keeps the three lines it had, costing no extra context.
+  assert.match(panelJs, /const frame = picked\.frame;/);
+  assert.match(panelJs, /\$\{frame \? `, frame \$\{frame\.index\}` : ''\}/);
+
+  // The page under "URL:" stays the page. The agent overrides the frame's own
+  // location for exactly this line, so a framed pick cannot report a payment
+  // provider as the page the user was looking at.
+  const tabsJs = readFileSync(new URL('../src/browser/tabs.js', import.meta.url), 'utf8');
+  assert.match(tabsJs, /topUrl\.get\(won\.targetId\)/);
+
+  // And the tooltip on the tag names the frame too, since that is where you
+  // check what a selector actually points at.
+  assert.match(panelJs, /frame \$\{item\.picked\.frame\.index\}: \$\{item\.picked\.frame\.url\}/);
+});
+
+test('the model is told that a page is not one document', () => {
+  const skill = readFileSync(new URL('../../skills/browser-control/SKILL.md', import.meta.url), 'utf8');
+  const flat = skill.replace(/[\s]+/g, ' ');
+
+  // The listing and the flag, because a frame cannot be named without them.
+  assert.match(skill, /CDP frames/);
+  assert.match(skill, /--frame/);
+  // Six subcommands now, in both places that count them — the file warns that a
+  // misspelled one prints usage and exits successfully, so the count is load-bearing.
+  assert.equal((skill.match(/one of the six|six subcommands/g) ?? []).length, 2);
+  assert.ok(!/five subcommands|one of the five/.test(skill), 'no stale count left behind');
+  // The failure this exists to prevent: a null read as a missing element.
+  assert.match(flat, /looks exactly like the element having gone/);
+  // And that a miss is loud rather than a quiet fall back to the top frame.
+  assert.match(flat, /fails with the listing if it matches nothing/);
+});
+
 test('New opens on the conversation, wherever you pressed it from', () => {
   // Starting a conversation is always a prelude to typing in one, and a fresh
   // session opening onto the Skill list or an Overview of a turn nobody has

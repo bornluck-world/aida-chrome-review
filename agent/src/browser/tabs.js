@@ -1,4 +1,9 @@
-import { CdpSession } from '../../../cdp/cdp.mjs';
+import {
+  CdpSession,
+  frameTargets,
+  evaluateInFrame,
+  findFrame,
+} from '../../../cdp/cdp.mjs';
 import { log } from '../logger.js';
 
 /**
@@ -159,17 +164,25 @@ const SHOT_TIMEOUT_MS = 45_000;
  * selector matches, so it cannot match the wrong element and cannot match two.
  *
  * The index is preserved. Picking the same element twice returns the number it
- * already has rather than minting a second one, and a new pick takes the
- * highest in the document plus one — so `3` means the same element for as long
- * as the page lives, and the model can be told about it once.
+ * already has rather than minting a second one, and a new number is the floor
+ * the agent hands in — one above the highest mark in **any** frame of the page,
+ * because a frame cannot see the others' ([D203](../../../SUMMARIZE.md#d203)).
+ * So `3` means the same element for as long as the page lives, and the model
+ * can be told about it once.
  *
- * Everything the overlay adds is removed before this resolves: two elements
- * marked `data-aida-picker`, five capturing listeners and a timer. The one
- * thing deliberately left behind is the attribute.
+ * **One copy of this runs in each frame**, since events do not cross a frame
+ * boundary and the frame under the pointer has to be the frame that draws. The
+ * hint chip is the only part confined to the top frame.
+ *
+ * Everything the overlay adds is removed before this resolves: the box, the
+ * hint where there is one, five capturing listeners and a timer. The one thing
+ * deliberately left behind is the attribute.
  *
  * No backslashes anywhere in here: it travels as a JSON string through
  * `Runtime.evaluate`, and a regex would be one escaping layer away from a
- * syntax error inside the page rather than here.
+ * syntax error inside the page rather than here. **And no backticks**, for a
+ * sharper version of the same reason: the script is one template literal, so
+ * one would end the string and the rest of this file would be parsed as code.
  */
 /**
  * Find a picked element again, show it, and make sure it still carries its mark.
@@ -360,7 +373,7 @@ const DRAG_RECT = `(() => {
   });
 })()`;
 
-const PICK_ELEMENT = `(() => {
+const PICK_ELEMENT = (args) => `((args) => {
   const KEY = 'data-aida-selector';
   const MINE = 'data-aida-picker';
   // A second pick replaces the first rather than stacking two overlays.
@@ -374,7 +387,13 @@ const PICK_ELEMENT = `(() => {
     hint.setAttribute(MINE, '');
     hint.textContent = 'AIDA — click an element to mark it. Esc to cancel.';
     hint.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;left:12px;bottom:12px;padding:6px 10px;border-radius:4px;background:rgba(16,16,16,0.92);color:#fff;font:12px/1.4 system-ui,sans-serif';
-    document.documentElement.append(box, hint);
+    // The box goes in every document that listens; the label only in the one a
+    // person reads. This script runs in each frame of the page separately —
+    // events do not cross a frame boundary, so the frame under the pointer has
+    // to be the frame that draws — and a label per frame would stack four
+    // copies of the same sentence down the left of the window.
+    document.documentElement.append(box);
+    if (window === window.top) document.documentElement.append(hint);
 
     let hovered = null;
     let timer = null;
@@ -451,7 +470,18 @@ const PICK_ELEMENT = `(() => {
         const used = Array.from(document.querySelectorAll('[' + KEY + ']'))
           .map((n) => Number(n.getAttribute(KEY)))
           .filter((n) => Number.isInteger(n) && n > 0);
-        index = used.length ? Math.max.apply(null, used) + 1 : 1;
+        // The floor is handed in, because this document cannot see the others.
+        // A cross-origin frame has no way to read the marks in the top
+        // document, so two frames left to work it out alone would both mint the
+        // same number and one number would name two different elements. The
+        // agent is the only party that can see every frame, so it does the
+        // counting; reuse-before-mint above is untouched.
+        //
+        // No backtick in this comment, and none anywhere else in here: the
+        // whole script is a template literal, so one would end the string and
+        // the rest of the file would be parsed as JavaScript.
+        used.push(Number(args.nextIndex) - 1 || 0);
+        index = Math.max.apply(null, used) + 1;
         el.setAttribute(KEY, String(index));
       }
       return {
@@ -505,17 +535,43 @@ const PICK_ELEMENT = `(() => {
     window.addEventListener('keydown', onKey, true);
     timer = setTimeout(() => done({ cancelled: 'timeout' }), ${PICK_TIMEOUT_MS});
   });
-})()`;
+})(${JSON.stringify(args)})`;
 
 /**
- * The two scripts this module injects, exported so a test can parse them.
+ * What one frame holds, asked before the picker goes into it.
+ *
+ * Two answers in one round trip, because both are needed per frame and the
+ * round trip is the cost:
+ *
+ *   - the marks already in this document, so the agent can hand every frame the
+ *     same floor for a new one;
+ *   - how big the frame is, so a frame nobody could point at is never injected
+ *     into. Measured: a 1×1 tracking iframe reports `clientWidth` **0**, and
+ *     an ad-heavy page carries a dozen of them. Deciding here rather than in
+ *     the page matters — a page script that decided would have to answer
+ *     "not me", and the first answer of any kind ends the pick for every other
+ *     frame.
+ */
+const FRAME_STATE = `(() => ({
+  marks: Array.from(document.querySelectorAll('[data-aida-selector]'))
+    .map((n) => Number(n.getAttribute('data-aida-selector')))
+    .filter((n) => Number.isInteger(n) && n > 0),
+  width: document.documentElement ? document.documentElement.clientWidth : 0,
+  height: document.documentElement ? document.documentElement.clientHeight : 0,
+}))()`;
+
+/** Below this, in either direction, no pointer will ever be inside the frame. */
+const FRAME_MIN_PX = 8;
+
+/**
+ * The scripts this module injects, exported so a test can parse them.
  *
  * Reading the file instead would test the *template* rather than the string
  * that is sent — and an interpolation typo is invisible in the template. One
  * shipped `${SHOT_TIMEOUT_MS}` as literal text and came back as a syntax error
  * from inside somebody else's page.
  */
-export const SCRIPTS = { PICK_ELEMENT, DRAG_RECT, RESELECT };
+export const SCRIPTS = { PICK_ELEMENT, DRAG_RECT, RESELECT, FRAME_STATE };
 
 /**
  * The first of several promises to succeed; rejected only if every one fails.
@@ -720,38 +776,107 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
           const visible = tabs.filter((t) => seen.get(t.targetId)?.visible);
           targets = visible.length ? visible : [await resolve(session, tabs, null, { hint, onStep: noop })];
         }
-        onStep(`Picker open in ${targets.length} tab${targets.length === 1 ? '' : 's'} — click an element`);
+        /*
+         * And into every *frame* of each of those tabs, not just the top one.
+         *
+         * A page is not one document. The overlay's listeners are on `window`,
+         * and events inside an iframe never reach the parent — so the picker
+         * used to ignore the pointer over a frame, draw no box, and let the
+         * click through to the frame's own page. `elementFromPoint` could not
+         * have helped either: it stops at the boundary and returns the
+         * `<iframe>` element, not what is inside it.
+         *
+         * Each document gets its own overlay, which is why nothing here has to
+         * translate coordinates: `position: fixed` inside an iframe is relative
+         * to that iframe's viewport and `getBoundingClientRect` is frame-local,
+         * so a box drawn in the frame that saw the event is already in the
+         * right place.
+         */
+        const released = [];
+        const places = [];
+        const topUrl = new Map();
+        for (const target of targets) {
+          let frames;
+          try {
+            const opened = await frameTargets(session, target.targetId);
+            frames = opened.frames;
+            released.push(opened.detach);
+          } catch (err) {
+            log.warn('pick_frames_failed', { id: target.targetId, detail: err?.message });
+            continue;
+          }
+          topUrl.set(target.targetId, frames[0]?.url || target.url);
 
-        const attached = [];
+          // What each frame holds and how big it is, in one pass: the marks
+          // decide the number a new pick gets, the size decides whether the
+          // frame is worth an overlay at all.
+          const state = new Map();
+          await Promise.all(frames.map(async (frame) => {
+            if (!frame.sessionId) return;
+            try {
+              const answer = await evaluateInFrame(session, frame, {
+                expression: FRAME_STATE,
+                returnByValue: true,
+              }, { timeoutMs: PROBE_TIMEOUT_MS });
+              state.set(frame.index, answer.result?.value ?? null);
+            } catch {
+              // A frame that will not answer gets no overlay, and is not a
+              // failure: it may have navigated away between the listing and
+              // this question.
+              state.set(frame.index, null);
+            }
+          }));
+
+          // One floor for every frame of this tab — see `mark` in the script.
+          const used = [...state.values()].flatMap((s) => s?.marks ?? []);
+          const nextIndex = Math.max(0, ...used) + 1;
+
+          for (const frame of frames) {
+            const held = state.get(frame.index);
+            if (!held) continue;
+            if (held.width < FRAME_MIN_PX || held.height < FRAME_MIN_PX) continue;
+            places.push({ target, frame, nextIndex });
+          }
+        }
+        if (places.length === 0) {
+          for (const detach of released) await detach().catch(() => {});
+          throw fail('page_unreadable', 'No page or frame would take the picker.');
+        }
+        // Counted, not inferred by subtracting the tabs: a tab whose frames
+        // could not be enumerated contributes no places at all, and the
+        // difference would then describe neither.
+        const frameCount = places.filter((p) => p.frame.index > 0).length;
+        onStep(`Picker open in ${targets.length} tab${targets.length === 1 ? '' : 's'}${
+          frameCount > 0 ? ` and ${frameCount} frame${frameCount === 1 ? '' : 's'}` : ''
+        } — click an element`);
+
         let settled = false;
         const cancelOthers = async (why, except = null) => {
-          await Promise.all(attached
-            .filter((a) => a.target !== except)
-            .map((a) => session.send('Runtime.evaluate', {
+          await Promise.all(places
+            .filter((p) => p !== except)
+            .map((p) => evaluateInFrame(session, p.frame, {
               expression: 'window.__aidaPickCancel && window.__aidaPickCancel(' + JSON.stringify(why) + ')',
               returnByValue: true,
-            }, a.sessionId, { timeoutMs: 2_000 }).catch(() => {})));
+            }, { timeoutMs: 2_000 }).catch(() => {})));
         };
 
-        const runs = targets.map(async (target) => {
-          const { sessionId } = await session.send('Target.attachToTarget', {
-            targetId: target.targetId,
-            flatten: true,
-          });
-          attached.push({ target, sessionId });
+        const runs = places.map(async (place) => {
           if (settled) return new Promise(() => {});
-          const answer = await session.send('Runtime.evaluate', {
-            expression: PICK_ELEMENT,
+          const answer = await evaluateInFrame(session, place.frame, {
+            expression: PICK_ELEMENT({ nextIndex: place.nextIndex }),
             returnByValue: true,
             awaitPromise: true,
             // Same as the capture below: the picker waits on a person, and
             // the transport's twenty seconds silently overrode the
             // forty-five this documents.
-          }, sessionId, { timeoutMs: PICK_TIMEOUT_MS + 10_000 });
+          }, { timeoutMs: PICK_TIMEOUT_MS + 10_000 });
           if (answer.exceptionDetails) {
             throw fail('page_unreadable', answer.exceptionDetails.exception?.description ?? 'the page refused the picker');
           }
-          return { target, value: answer.result?.value ?? {} };
+          // The place itself, not a copy of it: `cancelOthers` skips the winner
+          // by identity, and a spread would make that comparison always false —
+          // so the frame that had just answered was told to cancel as well.
+          return { place, value: answer.result?.value ?? {} };
         });
 
         const me = { cancel: (why) => cancelOthers(why) };
@@ -769,22 +894,53 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
           // Whichever page answered, the others are still listening. Told to
           // stop rather than left to time out, or an overlay sits on a page
           // for forty-five seconds after the pick that owned it is over.
-          await cancelOthers('elsewhere', winner.target);
+          await cancelOthers('elsewhere', winner.place);
         } finally {
           settled = true;
           if (activePick === me) activePick = null;
-          await Promise.all(attached.map((a) => session.send('Target.detachFromTarget', { sessionId: a.sessionId }).catch(() => {})));
+          for (const detach of released) await detach().catch(() => {});
         }
 
         const out = winner.value;
+        const { target: won, frame } = winner.place;
         log.info('element_picked', {
           port: resolved,
-          id: winner.target.targetId,
+          id: won.targetId,
           tabs: targets.length,
+          frames: places.length,
+          frame: frame.index,
           index: out.picked?.index ?? null,
           cancelled: out.cancelled ?? null,
         });
-        return { port: resolved, id: winner.target.targetId, ...out };
+        return {
+          port: resolved,
+          id: won.targetId,
+          ...out,
+          /*
+           * The tab's own url, even when the element is in a frame.
+           *
+           * `out.url` is whatever document answered, which for a frame is the
+           * frame's url — and the panel puts this line under "URL:" as the page
+           * the element is on. So the page stays the page, and where in it the
+           * element lives travels on `picked.frame` instead. Without that split
+           * a framed pick reported a checkout provider as the page the user was
+           * looking at.
+           */
+          ...(frame.index === 0 ? {} : { url: topUrl.get(won.targetId) ?? won.url }),
+          ...(out.picked && frame.index > 0
+            ? {
+              picked: {
+                ...out.picked,
+                frame: {
+                  index: frame.index,
+                  url: out.url ?? frame.url ?? '',
+                  name: frame.name ?? '',
+                  kind: frame.kind ?? 'same-process',
+                },
+              },
+            }
+            : {}),
+        };
       }, onStep);
     },
 
@@ -810,6 +966,14 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
      * cancelled pick is: the tab closed or the element left the page, and the
      * panel's response is to drop the tag. A browser with no debug port is
      * still a failure — the element may be fine, and nothing could look.
+     *
+     * **The frame it was picked in is tried first, then every other one.** Its
+     * url is what identifies it, not the frame id or the iframe's target id:
+     * neither survives a reload, and a reload is the ordinary reason the mark
+     * is gone in the first place. And when that frame is not there either, the
+     * fingerprint is run in all of them and the first hit wins — the clues
+     * already exist for "the node was rebuilt", and "the frame was rebuilt" is
+     * the same question one level up.
      */
     async reselect({ port, id, picked } = {}) {
       return withSession(port, async (session, resolved) => {
@@ -821,28 +985,87 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
         // looking — and a background tab is throttled until it is shown.
         await session.send('Target.activateTarget', { targetId: id }).catch(() => {});
 
-        const { sessionId } = await session.send('Target.attachToTarget', { targetId: id, flatten: true });
-        let answer;
+        const expression = RESELECT({
+          index: picked?.index,
+          describes: picked?.describes ?? '',
+          path: picked?.path ?? '',
+          attrs: picked?.attrs ?? {},
+          text: picked?.text ?? '',
+        });
+
+        let frames = [];
+        let detach = async () => {};
         try {
-          answer = await session.send('Runtime.evaluate', {
-            expression: RESELECT({
-              index: picked?.index,
-              describes: picked?.describes ?? '',
-              path: picked?.path ?? '',
-              attrs: picked?.attrs ?? {},
-              text: picked?.text ?? '',
-            }),
-            returnByValue: true,
-          }, sessionId, { timeoutMs: 5_000 });
-        } finally {
-          await session.send('Target.detachFromTarget', { sessionId }).catch(() => {});
-        }
-        if (answer.exceptionDetails) {
+          ({ frames, detach } = await frameTargets(session, target.targetId));
+        } catch {
           return { port: resolved, id, found: false, reason: 'page_unreadable' };
         }
-        const out = answer.result?.value ?? { found: false };
-        log.info('element_reselected', { port: resolved, id, found: Boolean(out.found), how: out.how ?? null });
-        return { port: resolved, id, ...out, ...(out.found ? {} : { reason: out.reason ?? 'not_found' }) };
+
+        const look = async (frame) => {
+          try {
+            const answer = await evaluateInFrame(session, frame, {
+              expression,
+              returnByValue: true,
+            }, { timeoutMs: 5_000 });
+            if (answer.exceptionDetails) return null;
+            return answer.result?.value ?? null;
+          } catch {
+            return null;
+          }
+        };
+
+        try {
+          const wanted = picked?.frame
+            ? findFrame(frames, picked.frame.url || picked.frame.index)
+            : frames[0];
+          const order = [
+            ...(wanted ? [wanted] : []),
+            ...frames.filter((f) => f !== wanted && f.sessionId),
+          ];
+
+          let out = null;
+          let where = null;
+          for (const frame of order) {
+            const answer = await look(frame);
+            if (answer?.found) { out = answer; where = frame; break; }
+            out ??= answer;
+          }
+
+          log.info('element_reselected', {
+            port: resolved,
+            id,
+            frames: frames.length,
+            frame: where?.index ?? null,
+            found: Boolean(out?.found),
+            how: out?.how ?? null,
+          });
+          if (!out?.found) {
+            return { port: resolved, id, found: false, reason: out?.reason ?? 'not_found' };
+          }
+          return {
+            port: resolved,
+            id,
+            ...out,
+            // The page, as the panel labels it. `out.url` and `out.title` are
+            // whichever document answered, which for a framed element is the
+            // frame — so a reselect in a payment frame reported that frame's
+            // title as the page's.
+            url: frames[0]?.url || out.url,
+            title: target.title ?? out.title,
+            ...(where && where.index > 0
+              ? {
+                frame: {
+                  index: where.index,
+                  url: out.url ?? where.url ?? '',
+                  name: where.name ?? '',
+                  kind: where.kind ?? 'same-process',
+                },
+              }
+              : {}),
+          };
+        } finally {
+          await detach().catch(() => {});
+        }
       });
     },
 

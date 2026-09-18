@@ -16,8 +16,8 @@ other one. `--port` may appear anywhere in the command, and only the first one
 counts. If a command reports "CDP not reachable", that browser is not running —
 say so rather than retrying, and try the other port if the user did not name one.
 
-There are five subcommands and no others: `targets`, `active`, `eval`,
-`network`, `storage`.
+There are six subcommands and no others: `targets`, `active`, `eval`,
+`frames`, `network`, `storage`.
 
 ## Listing what is open
 
@@ -58,6 +58,25 @@ site none is in front and the tie-break falls back to the first listed.
 The JavaScript runs in the page and its value comes back as JSON. It may be an
 expression, an IIFE, or a promise; a promise is awaited for you. It runs as a
 **user gesture**, so things that require one work from here.
+
+### A page is not one document
+
+It runs in the page's **top frame**. An `<iframe>` is a separate document, and
+nothing in the top frame can see into it: `document.querySelector` will not find
+an element inside a frame, and a null from one of these commands may mean the
+element is in a frame rather than that it is missing.
+
+List them, then name one:
+
+```
+CDP frames "shop.example/cart"
+CDP eval "shop.example/cart" --frame 2 "document.querySelector('#pay').textContent"
+```
+
+`frames` prints an index, what kind of frame it is, its name and its URL.
+`--frame` takes that index or any fragment of the frame's URL (`--frame
+checkout.stripe.com`), may appear anywhere in the command, and **fails with the
+listing if it matches nothing** rather than quietly running in the top frame.
 
 Reading:
 
@@ -188,6 +207,25 @@ element and no other. Use it verbatim — do not "improve" it into a path of tag
 and `nth-child`. The number is stable for the life of the node, and a second
 pick of the same element reuses it.
 
+### When it is in a frame
+
+A fourth line appears when the element is not in the page's top document:
+
+```
+Element [data-aida-selector="3"] on tab 8ECA227D, frame 2 — button.pay
+URL: https://shop.example/cart
+Frame 2: https://checkout.stripe.com/embedded/c1 — reach it with CDP eval --frame 2
+```
+
+**Pass that `--frame` on every command about this element.** Without it the
+evaluation runs in the top frame, where the mark does not exist — you get `null`
+and it looks exactly like the element having gone, which sends you off
+re-stamping something in the wrong document.
+
+```
+CDP eval "shop.example/cart" --frame 2 "document.querySelector('[data-aida-selector=\"3\"]').textContent"
+```
+
 ### When the mark is gone
 
 The message carries a third line for exactly this case:
@@ -207,6 +245,11 @@ the mark back**, so the number keeps meaning one element:
 CDP eval "example.com" "(() => { const el = document.querySelector('body > p:nth-of-type(1)'); if (!el) return 'not found'; el.setAttribute('data-aida-selector', '3'); return 'remarked'; })()"
 ```
 
+If the reference named a frame, look **in that frame** — `--frame` on both the
+search and the re-stamp. The clues describe a node in that document, and running
+them against the top one is how a page that merely looks similar gets marked
+instead.
+
 Say which clue you matched on. If none find it, say so and ask the user to point
 at it again — a guessed replacement that happens to match something is the worst
 outcome available here.
@@ -216,7 +259,7 @@ outcome available here.
 - **Expand CDP to the absolute path** shown at the top, every time. Your working
   directory is this conversation's own folder, so a relative `cdp/cdp.mjs` will
   not resolve, and `CDP` is not a command that exists.
-- **A misspelled subcommand is silent.** Anything that is not one of the five
+- **A misspelled subcommand is silent.** Anything that is not one of the six
   prints the usage text and exits **successfully**. If you get a usage block
   back, you typed a name that does not exist — do not read it as the command
   refusing to do the work.

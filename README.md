@@ -939,7 +939,10 @@ needs no MCP client and no new tools: `run_shell` already reaches the CDP
 client this repository ships, and the command is `node` either way, so the skill
 declares no `shells` of its own. `cdp.mjs active` answers "which tab am I looking
 at", and `eval` prefers the focused or visible match when several tabs match a
-fragment.
+fragment. A page is not one document, so `cdp.mjs frames` lists a page's frames
+and `eval --frame` runs in one of them — without it the top frame is all the
+model can see, and an element inside an iframe reads as an element that is not
+there ([D203](SUMMARIZE.md#d203)).
 
 Verified on Luna: it listed the open tabs, then rewrote an `<h1>` and filled an
 input on a scratch page — confirmed by reading the DOM back independently

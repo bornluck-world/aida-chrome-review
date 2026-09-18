@@ -11,28 +11,94 @@ import { createBrowserTabs, SCRIPTS } from '../src/browser/tabs.js';
  * to it — because every one of those shapes has been got wrong at least once
  * against the real thing.
  */
-function fakeSession(targets, { evaluate } = {}) {
+function fakeSession(targets, { evaluate, trees = {} } = {}) {
   const detached = [];
-  return {
+  const handlers = new Map();
+  const target = (id) => targets.find((t) => t.targetId === id) ?? null;
+
+  /**
+   * The frame tree a target answers with.
+   *
+   * Defaults to one frame whose id is the target id, which is what Chrome
+   * really reports: measured on Chrome 152, a page's main frame id and its
+   * target id are the same string, and so are an out-of-process iframe's.
+   */
+  const treeFor = (id) => trees[id] ?? { frame: { id, url: target(id)?.url ?? '', name: '' } };
+  const framesIn = (node, out = []) => {
+    out.push(node.frame);
+    for (const child of node.childFrames ?? []) framesIn(child, out);
+    return out;
+  };
+  // A context id that says which frame it belongs to, so an evaluation can be
+  // routed to the document that would really have answered it.
+  const contextFor = (frameId) => `c:${frameId}`;
+
+  const session = {
     detached,
     close() { this.closed = true; },
+    on(method, fn) {
+      if (!handlers.has(method)) handlers.set(method, []);
+      handlers.get(method).push(fn);
+    },
+    off(method, fn) {
+      const list = handlers.get(method) ?? [];
+      const at = list.indexOf(fn);
+      if (at !== -1) list.splice(at, 1);
+    },
     async send(method, params, sessionId) {
+      const id = sessionId === undefined ? null : String(sessionId).replace(/^s-/, '');
       if (method === 'Target.getTargets') return { targetInfos: targets };
-      if (method === 'Target.attachToTarget') return { sessionId: `s-${params.targetId}` };
+      if (method === 'Target.attachToTarget') {
+        if (!target(params.targetId)) throw new Error(`no target ${params.targetId}`);
+        return { sessionId: `s-${params.targetId}` };
+      }
       if (method === 'Target.detachFromTarget') {
         detached.push(sessionId ?? params.sessionId);
         return {};
       }
+      if (method === 'Target.activateTarget') return {};
+      if (method === 'Page.enable' || method === 'Runtime.disable') return {};
+      if (method === 'Runtime.enable') {
+        // Replayed before the call resolves, which is what Chrome does and what
+        // `frameTargets` relies on — with a bounded wait behind it in case a
+        // build ever stops doing so.
+        for (const frame of framesIn(treeFor(id))) {
+          for (const fn of handlers.get('Runtime.executionContextCreated') ?? []) {
+            fn({ context: { id: contextFor(frame.id), auxData: { isDefault: true, frameId: frame.id } } });
+          }
+        }
+        return {};
+      }
+      if (method === 'Page.getFrameTree') return { frameTree: treeFor(id) };
       if (method === 'Runtime.evaluate') {
-        const id = String(sessionId).replace(/^s-/, '');
-        return evaluate ? evaluate(id, params.expression) : { result: { value: {} } };
+        // Which document this landed in: the named context, or the target's own
+        // main frame when no context was given.
+        const frameId = params.contextId ? String(params.contextId).replace(/^c:/, '') : id;
+        return evaluate ? evaluate(id, params.expression, frameId) : { result: { value: {} } };
       }
       throw new Error(`unexpected ${method}`);
     },
   };
+  return session;
 }
 
 const page = (id, url, title = id) => ({ targetId: id, type: 'page', url, title });
+/** An out-of-process frame: its own target, named by the frame it hangs under. */
+const frameTarget = (id, url, parentFrameId) => ({
+  targetId: id, type: 'iframe', url, title: url, parentFrameId,
+});
+/** A frame tree node, in the shape `Page.getFrameTree` returns. */
+const node = (id, url, name, children = []) => ({
+  frame: { id, url, name }, childFrames: children.map((c) => c),
+});
+
+/**
+ * What a frame answers when the picker asks whether it is worth an overlay.
+ *
+ * Every pick now asks each frame for its marks and its size before injecting,
+ * so a fake that does not answer this question gets no picker at all.
+ */
+const frameState = (marks = [], width = 800, height = 600) => ({ result: { value: { marks, width, height } } });
 
 test('tabs are listed with their ids, and the one in front is marked', async () => {
   const session = fakeSession(
@@ -248,6 +314,7 @@ test('a pick listens in every visible tab, and the one clicked in answers', asyn
           if (id === 't1') releaseT1();
           return { result: { value: null } };
         }
+        if (expression.includes('marks:')) return frameState();
         if (expression.includes('data-aida-picker')) {
           injected.push(id);
           // t1 waits for a click that never comes; t2 is where the click lands.
@@ -287,9 +354,13 @@ test('a pick listens in every visible tab, and the one clicked in answers', asyn
 
 test('a cancelled pick is an answer, not an error', async () => {
   const session = fakeSession([page('t1', 'https://example.com/a')], {
-    evaluate: (id, expression) => (expression.includes('data-aida-selector')
-      ? { result: { value: { url: 'https://example.com/a', title: 'A', cancelled: 'escape' } } }
-      : { result: { value: { visible: true, focused: true } } }),
+    evaluate: (id, expression) => {
+      if (expression.includes('marks:')) return frameState();
+      if (expression.includes('data-aida-picker')) {
+        return { result: { value: { url: 'https://example.com/a', title: 'A', cancelled: 'escape' } } };
+      }
+      return { result: { value: { visible: true, focused: true } } };
+    },
   });
 
   const tabs = createBrowserTabs({}, { connect: async () => session });
@@ -304,7 +375,8 @@ test('a named tab is picked from without a focus check', async () => {
     [page('t1', 'https://example.com/a'), page('t2', 'https://example.com/b')],
     {
       evaluate: (id, expression) => {
-        if (!expression.includes('data-aida-selector')) {
+        if (expression.includes('marks:')) return frameState();
+        if (!expression.includes('data-aida-picker')) {
           probed.push(id);
           return { result: { value: { visible: true, focused: true } } };
         }
@@ -406,14 +478,23 @@ test('both injected scripts are valid JavaScript once built', () => {
     assert.doesNotThrow(() => new Function(`return ${src};`), `${src.slice(0, 40)}… does not parse`);
   };
   // Reached through the module's own exports rather than by re-reading the
-  // file, so what is tested is what is sent.
+  // file, so what is tested is what is sent. The picker is built with its
+  // argument, the way the reselect test builds its clues: it carries the mark
+  // number the agent assigned, because a frame cannot see the other frames'
+  // marks and two of them would otherwise mint the same one.
   const shot = SCRIPTS.DRAG_RECT;
-  const pick = SCRIPTS.PICK_ELEMENT;
-  for (const script of [shot, pick]) {
+  const pick = SCRIPTS.PICK_ELEMENT({ nextIndex: 4 });
+  const state = SCRIPTS.FRAME_STATE;
+  for (const script of [shot, pick, state]) {
     assert.equal(typeof script, 'string');
     assert.ok(!script.includes('${'), 'nothing was left uninterpolated');
     build(script);
   }
+  assert.match(pick, /"nextIndex":4/, 'the floor travels as JSON, not as interpolated code');
+  // The whole picker is one template literal, so a stray backtick anywhere in
+  // it — a comment included — would end the string and the rest of the file
+  // would be parsed as JavaScript. It has happened.
+  assert.ok(!String(SCRIPTS.PICK_ELEMENT).includes('`' + '`'), 'no empty backtick pair crept in');
 });
 
 
@@ -483,6 +564,7 @@ test('a second press ends a waiting pick the way Escape would', async () => {
         release(JSON.parse(expression.match(/\((".*")\)$/)[1]));
         return { result: { value: null } };
       }
+      if (expression.includes('marks:')) return frameState();
       if (expression.includes('data-aida-picker')) {
         return new Promise((resolve) => {
           release = (why) => resolve({ result: { value: { cancelled: why } } });
@@ -595,4 +677,281 @@ test('page and tabs stream their steps, then one result', async (t) => {
 
   const bad = await agent.fetch('/browser/reselect', { method: 'POST', headers: auth, body: JSON.stringify({ id: 't1' }) });
   assert.equal(bad.status, 400);
+
+  // The frame is shape-checked too. It chooses which document to look in, and
+  // `findFrame` takes either an index or a url fragment — so a number where a
+  // string was meant does not fail, it looks somewhere else.
+  for (const frame of [3, 'top', { index: -1 }, { index: 'two' }, { index: 1, url: 7 }]) {
+    const res = await agent.fetch('/browser/reselect', {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({ id: 't1', picked: { index: 4, frame } }),
+    });
+    assert.equal(res.status, 400, `picked.frame ${JSON.stringify(frame)} should be refused`);
+    assert.match((await res.json()).detail, /picked\.frame/);
+  }
+});
+
+/* ---------- frames ---------- */
+
+/**
+ * A page shaped like the ones this was broken on: a top document, a frame it
+ * can see into, a 1×1 tracking frame, and a payment frame in its own process.
+ *
+ * The frame ids deliberately differ from the target id, because the code groups
+ * out-of-process frames by the *frame* they hang under — `parentFrameId` — and
+ * keying that off the target id instead happens to work on a one-level page and
+ * silently loses a nested frame.
+ */
+const framedPage = () => ({
+  targets: [
+    page('t1', 'https://shop.test/cart', 'Cart'),
+    frameTarget('if-pay', 'https://pay.test/embed', 'f-top'),
+  ],
+  trees: {
+    t1: node('f-top', 'https://shop.test/cart', '', [
+      node('f-same', 'https://shop.test/widget.html', 'widget'),
+      node('f-px', 'https://ads.test/px', 'px'),
+    ]),
+    'if-pay': node('if-pay', 'https://pay.test/embed', 'pay'),
+  },
+});
+
+/**
+ * What each frame of that page answers when asked whether it is pointable.
+ *
+ * Described once, because the shape is the point: the tracking pixel measures
+ * 1x1, so it must never be injected into, and every other frame must be.
+ */
+const stateFor = (frameId, marks = []) => (frameId === 'f-px' ? frameState([], 1, 1) : frameState(marks));
+
+/** The number the agent handed this frame, read back out of the built script. */
+const floorIn = (expression) => JSON.parse(expression.slice(expression.lastIndexOf('})(') + 3, -1)).nextIndex;
+
+test('a pick reaches into a frame, and the reference says which one', async () => {
+  const { targets, trees } = framedPage();
+  const injected = [];
+  const session = fakeSession(targets, {
+    trees,
+    evaluate: (id, expression, frameId) => {
+      if (expression.includes('marks:')) return stateFor(frameId);
+      if (expression.startsWith('window.__aidaPickCancel')) return { result: { value: null } };
+      if (expression.includes('data-aida-picker')) {
+        injected.push(frameId);
+        // The click lands in the payment frame — the one in its own process,
+        // which is the case the top-frame-only picker could not see at all.
+        if (frameId !== 'if-pay') return new Promise(() => {});
+        return {
+          result: {
+            value: {
+              // What the *frame* reports about itself, which is not the page.
+              url: 'https://pay.test/embed',
+              title: 'pay',
+              picked: { index: 1, selector: '[data-aida-selector="1"]', describes: 'button.pay' },
+            },
+          },
+        };
+      }
+      return { result: { value: { visible: true, focused: true } } };
+    },
+  });
+
+  const tabs = createBrowserTabs({}, { connect: async () => session });
+  const out = await tabs.pick({});
+
+  assert.deepEqual(injected.sort(), ['f-same', 'f-top', 'if-pay'],
+    'every frame worth pointing at, and the 1x1 one left alone');
+  assert.equal(out.picked.selector, '[data-aida-selector="1"]');
+  assert.deepEqual(out.picked.frame, {
+    index: 3, url: 'https://pay.test/embed', name: 'pay', kind: 'oopif',
+  });
+  // The page stays the page. `out.url` used to be whatever document answered,
+  // so a framed pick reported the payment provider as the page the user was
+  // looking at — and that line is what the panel labels "URL:".
+  assert.equal(out.url, 'https://shop.test/cart');
+  assert.equal(out.id, 't1', 'the tab, not the frame target');
+});
+
+test('a top-frame pick is unchanged: no frame on the reference', async () => {
+  const { targets, trees } = framedPage();
+  const session = fakeSession(targets, {
+    trees,
+    evaluate: (id, expression, frameId) => {
+      if (expression.includes('marks:')) return stateFor(frameId);
+      if (expression.startsWith('window.__aidaPickCancel')) return { result: { value: null } };
+      if (expression.includes('data-aida-picker')) {
+        if (frameId !== 'f-top') return new Promise(() => {});
+        return {
+          result: {
+            value: {
+              url: 'https://shop.test/cart',
+              title: 'Cart',
+              picked: { index: 1, selector: '[data-aida-selector="1"]', describes: 'h1' },
+            },
+          },
+        };
+      }
+      return { result: { value: { visible: true, focused: true } } };
+    },
+  });
+
+  const out = await createBrowserTabs({}, { connect: async () => session }).pick({});
+  assert.equal(out.picked.frame, undefined, 'nothing extra for the ordinary case');
+  assert.equal(out.url, 'https://shop.test/cart');
+});
+
+test('the pick is cancelled in every frame, not just every tab', async () => {
+  const { targets, trees } = framedPage();
+  const cancelled = [];
+  const session = fakeSession(targets, {
+    trees,
+    evaluate: (id, expression, frameId) => {
+      if (expression.includes('marks:')) return stateFor(frameId);
+      if (expression.startsWith('window.__aidaPickCancel')) {
+        cancelled.push(frameId);
+        return { result: { value: null } };
+      }
+      if (expression.includes('data-aida-picker')) {
+        if (frameId !== 'f-same') return new Promise(() => {});
+        return { result: { value: { url: 'x', title: 'x', cancelled: 'escape' } } };
+      }
+      return { result: { value: { visible: true, focused: true } } };
+    },
+  });
+
+  await createBrowserTabs({}, { connect: async () => session }).pick({});
+  // Every frame that was listening, and not the one that answered: an overlay
+  // left in a frame sits there for forty-five seconds after the pick is over.
+  assert.deepEqual(cancelled.sort(), ['f-top', 'if-pay']);
+});
+
+test('a frame nobody could point at is never injected into, so it cannot win the race', async () => {
+  // The 1x1 frame answers instantly if it is asked. `firstAnswer` resolves on
+  // the first answer of any kind, so an injected tracking pixel would end the
+  // pick before the user had moved the mouse — which is why the decision is
+  // made out here, from its size, rather than by a script inside the page.
+  const { targets, trees } = framedPage();
+  const session = fakeSession(targets, {
+    trees,
+    evaluate: (id, expression, frameId) => {
+      if (expression.includes('marks:')) return stateFor(frameId);
+      if (expression.startsWith('window.__aidaPickCancel')) return { result: { value: null } };
+      if (expression.includes('data-aida-picker')) {
+        if (frameId === 'f-px') return { result: { value: { cancelled: 'nothing' } } };
+        if (frameId !== 'f-same') return new Promise(() => {});
+        return {
+          result: {
+            value: { url: 'x', title: 'x', picked: { index: 1, selector: '[data-aida-selector="1"]', describes: 'b' } },
+          },
+        };
+      }
+      return { result: { value: { visible: true, focused: true } } };
+    },
+  });
+
+  const out = await createBrowserTabs({}, { connect: async () => session }).pick({});
+  assert.equal(out.picked?.index, 1, 'the pick waited for a real click');
+});
+
+test('the mark number is the highest across every frame of the tab', async () => {
+  // Per document it would not be. A cross-origin frame cannot read the top
+  // document's marks, so each frame left to itself would mint the same number
+  // and one selector would name two different elements.
+  const { targets, trees } = framedPage();
+  const handed = [];
+  // The cancel hook resolves that frame's waiting picker, which is what a real
+  // page does — and what lets this finish rather than sit on the pick's own
+  // forty-five second deadline.
+  const waitingIn = new Map();
+  const session = fakeSession(targets, {
+    trees,
+    evaluate: (id, expression, frameId) => {
+      if (expression.includes('marks:')) {
+        if (frameId === 'f-top') return stateFor(frameId, [1, 3]);
+        if (frameId === 'if-pay') return stateFor(frameId, [7]);
+        return stateFor(frameId);
+      }
+      if (expression.startsWith('window.__aidaPickCancel')) {
+        waitingIn.get(frameId)?.({ result: { value: { cancelled: 'button' } } });
+        return { result: { value: null } };
+      }
+      if (expression.includes('data-aida-picker')) {
+        handed.push(floorIn(expression));
+        return new Promise((resolve) => waitingIn.set(frameId, resolve));
+      }
+      return { result: { value: { visible: true, focused: true } } };
+    },
+  });
+
+  const tabs = createBrowserTabs({}, { connect: async () => session });
+  const waiting = tabs.pick({});
+  await new Promise((r) => setTimeout(r, 20));
+  await tabs.cancelPick();
+  const out = await waiting;
+
+  assert.equal(out.cancelled, 'button');
+  assert.deepEqual(handed, [8, 8, 8], 'every frame gets the same floor, one above the highest anywhere');
+});
+
+test('reselect looks in the frame it was picked in, identified by url', async () => {
+  // Not by frame id: it does not survive a reload, and a reload is the ordinary
+  // reason the mark is gone in the first place.
+  const { targets, trees } = framedPage();
+  const asked = [];
+  const session = fakeSession(targets, {
+    trees,
+    evaluate: (id, expression, frameId) => {
+      if (!expression.includes('data-aida-selector')) return { result: { value: {} } };
+      asked.push(frameId);
+      return {
+        result: {
+          value: frameId === 'if-pay'
+            ? {
+              found: true, how: 'fingerprint', index: 4,
+              selector: '[data-aida-selector="4"]', url: 'https://pay.test/embed',
+            }
+            : { found: false },
+        },
+      };
+    },
+  });
+
+  const out = await createBrowserTabs({}, { connect: async () => session }).reselect({
+    id: 't1',
+    picked: { index: 4, frame: { index: 3, url: 'https://pay.test/embed', name: 'pay', kind: 'oopif' } },
+  });
+
+  assert.deepEqual(asked, ['if-pay'], 'the frame it was picked in, first and only');
+  assert.equal(out.found, true);
+  assert.equal(out.frame.index, 3);
+  assert.equal(out.url, 'https://shop.test/cart', 'the page, as the panel labels it');
+});
+
+test('a frame that is gone falls back to the fingerprint in every frame', async () => {
+  const { targets, trees } = framedPage();
+  const asked = [];
+  const session = fakeSession(targets, {
+    trees,
+    evaluate: (id, expression, frameId) => {
+      if (!expression.includes('data-aida-selector')) return { result: { value: {} } };
+      asked.push(frameId);
+      return {
+        result: {
+          value: frameId === 'f-same'
+            ? { found: true, how: 'fingerprint', index: 4, selector: '[data-aida-selector="4"]' }
+            : { found: false },
+        },
+      };
+    },
+  });
+
+  const out = await createBrowserTabs({}, { connect: async () => session }).reselect({
+    id: 't1',
+    // A frame served from somewhere that is no longer on the page at all.
+    picked: { index: 4, frame: { index: 3, url: 'https://gone.test/embed' } },
+  });
+
+  assert.ok(asked.includes('f-same'), 'it kept looking after the named frame was not there');
+  assert.equal(out.found, true);
+  assert.equal(out.frame.index, 1, 'and reports where it actually turned up');
 });

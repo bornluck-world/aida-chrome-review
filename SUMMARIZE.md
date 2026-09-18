@@ -199,6 +199,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D190](#d190) | The compaction budget was a fallback chain with no live link in it | 2026-09-11 |
 | [D191](#d191) | `mode: 0o600` was documentation, and NTFS was not reading it | 2026-09-11 |
 | [D192](#d192) | A compaction is not saved until its summary reaches memory | 2026-09-11 |
+| [D203](#d203) | A page is not one document, and the picker only ever saw one of them | 2026-09-18 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -10183,3 +10184,106 @@ an unknown window, an unticked model sized by name, and an adapter that ignores
 the name. Root `npm test`: 1,072 total, 1,051 passing, 14 failing, 7 cancelled —
 no new failing name.
 
+
+## D203
+
+### A page is not one document, and the picker only ever saw one of them
+
+The Selector button could not mark anything inside an iframe, and a mark inside
+one would have been useless anyway.
+
+`pick()` sent its overlay through a single `Runtime.evaluate` on the page
+target, which runs in the **top frame's main world and nowhere else**. Three
+independent consequences, each sufficient on its own:
+
+- the overlay's listeners are on `window` in the top document, and events inside
+  an iframe never reach it — so no hover box was drawn and the click went
+  through to the frame's own page, which is exactly the reported symptom of the
+  picker ignoring the pointer;
+- `document.elementFromPoint()` stops at the frame boundary, so the best it
+  could have returned is the `<iframe>` element rather than what is inside it;
+- a cross-site iframe is a **separate CDP target** of type `iframe`, and `isTab`
+  keeps only `page` targets, so that frame was never enumerated at all.
+
+And `evaluateIn` had no frame selection either, so `CDP eval` — the model's only
+route to a picked element — always ran in the top frame. **A selector that does
+not say which document it belongs to reads as a selector that is gone**:
+`querySelector` returns `null`, and the skill's instruction for a null mark is
+to hunt for the element by its clues and re-stamp it, which it would then do in
+the wrong document.
+
+**Measured first, because the mechanism decides the shape.** Chrome 152, against
+a page carrying a same-origin frame, a cross-origin frame on another port, a
+cross-*site* frame and a frame nested inside that one:
+
+- **Same-process frames** — same origin, *and* cross-origin but same-site,
+  because a site is scheme plus registrable domain and a port is no part of one.
+  `127.0.0.1:8901` and `127.0.0.1:8902` share a renderer; `localhost` and
+  `127.0.0.1` do not. They appear in `Page.getFrameTree`, and `Runtime.enable`
+  replays one `executionContextCreated` per frame carrying `auxData.frameId` —
+  that context id is the frame's main world.
+- **Out-of-process frames** are their own targets and are **absent from the
+  parent's frame tree**, so the tree alone cannot find them.
+
+`Target.setAutoAttach` is the documented way to reach the second kind and is
+**not** used. On a browser with nothing attached and no auto-attach anywhere,
+`Target.getTargets` already lists every out-of-process frame carrying
+`parentFrameId`, including one nested inside another, and attaching by id and
+evaluating in it works. One call gives the whole tree with its parent links,
+where auto-attach needs a subscription per level and a `sessionId` that only
+arrives on an event — which this `CdpSession` drops, because its dispatcher
+passes `params` and not the envelope.
+
+**Main world, not an isolated one.** `Page.createIsolatedWorld` is shorter and
+would have worked for the picker, since an isolated world shares the DOM — and
+would have quietly not worked for `eval`, where the page's own globals are the
+point. That asymmetry has been paid for here once already ([D4](#d4)'s
+"MUST be the main world").
+
+**The overlay goes in the document that will receive the events**, one per
+frame, which is why nothing translates coordinates: `position: fixed` inside an
+iframe is relative to that iframe's viewport and `getBoundingClientRect` is
+frame-local, so a box drawn by the frame that saw the event is already in the
+right place. The hint chip is drawn only where `window === window.top`, or four
+frames stack four copies of the same sentence.
+
+**The agent hands out the mark number.** `mark()` minted "highest in this
+document plus one", and a cross-origin frame cannot read the top document's
+marks — so two frames left alone would both mint `3` and one selector would name
+two elements. The agent is the only party that can see every frame, so it scans
+them all and gives each the same floor. Reuse-before-mint ([D112](#d112)) is
+untouched.
+
+**And the agent decides which frames are worth an overlay**, from their size, in
+the same pass. A 1×1 tracking iframe reports `clientWidth: 0` and an ad-heavy
+page carries a dozen of them. This could not be a check inside the page script:
+`firstAnswer` resolves on the first answer of any kind, so a frame answering
+"not me" instantly would end the pick before the user had moved the mouse.
+
+**The frame travels with the mark**, as `picked.frame = { index, url, name,
+kind }` and a fourth reference line naming `--frame N` — and **only** when the
+element is not in the top frame, so the ordinary pick is unchanged and costs no
+extra context. The index is a deterministic walk, not a promise about document
+order; the **url** is the durable identity, which is why `reselect` prefers it
+and why `--frame` takes either. A `--frame` that matches nothing fails with the
+frame listing rather than falling back to the top frame, for the reason above.
+
+**Proven live** on Chrome 19222, with the click dispatched through
+`Input.dispatchMouseEvent` on the page target so the browser routed it as it
+routes a mouse, rather than with a scripted `element.click()` that would have
+proved none of the routing. All six frames of the local page were marked in
+turn: same-origin (frame 1), cross-origin same-site (2), cross-site (4) and a
+frame nested inside that cross-site frame (5), with numbers 1–5 unique across
+every document and the tracking pixel (3) never injected into. A top-frame pick
+came back with no frame on it. Then two real third-party embeds: YouTube's
+player and OpenStreetMap's export frame, both marked inside their own process —
+and the video was **not playing afterwards**, which is the capture-phase swallow
+proven inside somebody else's frame. `CDP eval --frame 5` read the element back
+after a reload that had destroyed the attribute, `reselect` having re-stamped it
+by fingerprint in that frame; the same command with no `--frame` returned
+`null`, which is the fault this entry is about. No overlay node was left behind
+in any frame.
+
+Root `npm test`: 1,089 total, 1,078 passing, 11 failing — the same eleven
+user-agent assertions that were failing before this work, in `subs.test.js` and
+`sub-user-agent.test.js`, neither of which this touched.
