@@ -3205,34 +3205,24 @@ function elementReference(pick) {
  * cannot see the number will try the same thing either way.
  */
 function fileReference(file) {
-  return [
-    `File on this machine: ${file.path}`,
-    `${file.name} · ${formatBytes(file.bytes)}${file.ext ? ` · .${file.ext}` : ''}`,
-    'Read it with Get-Content when you need it — in parts if it is large.',
-  ].join('\n');
+  return `File on this machine: ${file.path} · ${formatBytes(file.bytes)}${file.ext ? ` · .${file.ext}` : ''}`
+    + ' — read it with Get-Content, in parts if it is large.';
 }
 
 /**
- * Several files, as one block rather than as one reference each.
+ * Several files, one line each.
  *
- * The dialog takes four files in one gesture, and four copies of the
- * three-line form is twelve lines of mostly-repeated instruction landing on
- * top of the question you came to ask. One block says the same thing once and
- * reads as what it was: one act of attaching.
+ * A line is the unit because a line is what can be re-added, removed or edited
+ * on its own. The block this replaced could not be: a tag pressed a second time
+ * had nowhere to put its file back that was not inside somebody else's list,
+ * and deleting one path from the middle of an indented column left a heading
+ * describing files that were no longer under it.
  *
- * A single file still gets `fileReference` — the singular wording is better
- * English, and it is the form every existing conversation already contains.
+ * The size stays on the line because it changes what the model should do —
+ * "read this for me" means something different at 4KB and at 400MB.
  */
 function fileReferences(files) {
-  if (files.length === 1) return fileReference(files[0]);
-  // Padded so the paths line up, because the eye is scanning the column of
-  // sizes to decide which of these to read first.
-  const width = Math.max(...files.map((file) => file.path.length));
-  return [
-    'Files on this machine:',
-    ...files.map((file) => `  ${file.path.padEnd(width)}  ${formatBytes(file.bytes)}`),
-    'Read them with Get-Content when you need them — in parts if they are large.',
-  ].join('\n');
+  return files.map(fileReference).join('\n');
 }
 
 /** Bytes, in the unit a person would use out loud. */
@@ -3539,18 +3529,34 @@ function fillAttachGroup(groupId, tagsId, items) {
         ...(item.picked.frame ? [`frame ${item.picked.frame.index}: ${item.picked.frame.url}`] : []),
         'Click to find it in the page',
       ].join('\n')
-      : item.url;
-    if (item.element) {
-      // Clicking a selector finds it again: its tab to the front, the element
-      // scrolled to and outlined, and its reference back in the draft.
+      : item.file
+        // The full path lives here rather than on the badge, which is named by
+        // the file name for the reason above.
+        ? [item.path, 'Click to check it and put its line back in the draft'].join('\n')
+        : item.url;
+
+    /*
+     * A tag that can be pressed again, and what pressing it does.
+     *
+     * The same gesture for a selector and for a file, because they are the same
+     * promise: this thing is still there, and here is its line back. Both are
+     * references to something outside the conversation that can stop being
+     * true while the tag sits in the bar — a page re-renders, a file is moved —
+     * and the tag is where you find that out.
+     *
+     * A tab is not in this list on purpose: it is attached as the line already
+     * in your draft, so there is nothing to put back and nothing to check.
+     */
+    const again = item.element ? () => reselectElement(item) : item.file ? () => recheckFile(item) : null;
+    if (again) {
       text.className = 'tag-reselect';
       text.setAttribute('role', 'button');
       text.tabIndex = 0;
-      text.addEventListener('click', () => reselectElement(item));
+      text.addEventListener('click', again);
       text.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
-          reselectElement(item);
+          again();
         }
       });
     }
@@ -3627,6 +3633,67 @@ async function reselectElement(item) {
     updateAttachmentUI();
   }
   const line = elementReference(item);
+
+  if (input.value.includes(before)) {
+    input.value = input.value.replace(before, line);
+  } else if (!input.value.includes(line)) {
+    const rest = input.value.replace(/^[\s]+/, '');
+    input.value = `${line}\n\n${rest}`;
+  }
+  input.dispatchEvent(new Event('input'));
+  input.focus();
+}
+
+/**
+ * Check a file is still there, and put its line back in the draft.
+ *
+ * The same gesture `reselectElement` is, and the same three answers. Still
+ * there: its line goes back — replaced in place if the size changed, so the
+ * draft never carries two lines about one file. **Gone: the tag is removed**,
+ * because a path that points at nothing is worse than no path at all — the
+ * model would act on it, and find out a turn later at the cost of a request
+ * and an approval.
+ *
+ * Only *gone* removes it. A file that exists but cannot be read is a
+ * permission to fix, not an attachment to drop, and a request that failed
+ * before it reached the agent learned nothing about the file either way.
+ *
+ * The size is re-read rather than trusted: a log is a file that grows, and
+ * attaching it at 4KB does not mean the model should still be told 4KB an hour
+ * later.
+ */
+async function recheckFile(item) {
+  const res = await send(MSG.FILE_STAT, { path: item.path });
+
+  if (!res.ok) {
+    if (res.error !== 'not_found') {
+      notice(`Could not check ${item.name}: ${explainReply(res)}`);
+      return;
+    }
+    const at = attachedTabsContext.indexOf(item);
+    if (at !== -1) attachedTabsContext.splice(at, 1);
+    const gone = fileReference(item);
+    // The line goes with the tag. Leaving it in the draft would send the model
+    // after a file the panel has just established is not there.
+    //
+    // Longest first, so removing the only attachment takes the blank line that
+    // separated it from the question with it rather than leaving the draft
+    // starting on an empty line.
+    if (input.value.includes(gone)) {
+      input.value = input.value.includes(`${gone}\n\n`)
+        ? input.value.replace(`${gone}\n\n`, '')
+        : input.value.replace(`${gone}\n`, '').replace(gone, '');
+      input.dispatchEvent(new Event('input'));
+    }
+    updateAttachmentUI();
+    notice(`${item.name} removed — nothing at that path any more.`);
+    return;
+  }
+
+  const before = fileReference(item);
+  Object.assign(item, res.data);
+  const line = fileReference(item);
+  if (line !== before) updateAttachmentUI();
 
   if (input.value.includes(before)) {
     input.value = input.value.replace(before, line);

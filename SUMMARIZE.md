@@ -10392,13 +10392,33 @@ the panel told the agent is unreachable. The handler ticks
 `chrome.runtime.getPlatformInfo` every 15s while the call is out, the same
 two-fold margin the keepalive comment settles on.
 
-**Several files are one block, not one reference each.** Four copies of the
-three-line form is twelve lines of mostly-repeated instruction landing on top of
-the question you came to ask. One file keeps the singular wording, which is
-better English and is what every existing conversation already contains. A path
-already in the bar is dropped rather than doubled — the bar is a set of things
-attached, and the same file twice is one badge you have to press the cross on
-twice.
+**Several files are one line each, and the line is the unit.** The three-line
+form repeated four times is twelve lines of mostly-repeated instruction landing
+on top of the question you came to ask; the block that first replaced it could
+not be edited a file at a time. A line can be: put back, removed, or deleted
+from the middle without leaving a heading describing files no longer under it.
+So each line carries the path, the size and how to read it, and stands alone —
+there is no plural special case, and one file is one line too.
+
+A path already in the bar is dropped rather than doubled — the bar is a set of
+things attached, and the same file twice is one badge you have to press the
+cross on twice.
+
+**Pressing a file tag again checks it, exactly as pressing a selector does.**
+Both are references to something outside the conversation that can stop being
+true while the tag sits in the bar — a page re-renders, a file is moved — and
+the tag is where you find that out. Still there: the line goes back, replaced in
+place if the size changed rather than doubled, and the size is re-read because a
+log is a file that grows. **Gone: the tag is removed and its line goes with it**,
+because a path pointing at nothing is worse than no path — the model would act
+on it and find out a turn later, at the cost of a request and an approval.
+
+Only *gone* removes it. A file that exists but cannot be read is a permission to
+fix, not an attachment to drop, and a request that failed before it reached the
+agent learned nothing about the file either way — the same three-way split
+`reselectElement` makes, for the same reason. A tab tag stays unclickable on
+purpose: a tab is attached as the line already in the draft, so there is nothing
+to put back and nothing to check.
 
 Dismissing is a **200 with `cancelled`**, like a cancelled capture and a
 cancelled element pick, and it leaves the popover open: you pressed Escape on
@@ -10420,12 +10440,16 @@ rendering as `C:\Developmentida-chrome`. Fixed.
 with metadata and no contents; the second dialog opened in the folder the first
 was left in; Escape answered `200 {"files":[],"cancelled":"dismissed"}`; and
 `panel.json` kept its `subsExpanded` and `modelsTab` across the write. Eleven
-new tests in `file-pick.test.js` and four in `chat-ui.test.js`, all failing with
+new tests in `file-pick.test.js` and five in `chat-ui.test.js`, all failing with
 the source stashed — including the one-element-array trap, which is the
 commonest pick and the one that would have broken first. One existing test
 changed on purpose: `a mistyped path is caught before it costs a turn` looked
 for the attach as a literal assignment to `attachedTabsContext`, which is now
 `attachFiles()`; it still asserts the ordering it exists for. Root `npm test`:
-1,113 total, 1,092 passing, 14 failing, 7 cancelled — the failing set identical
+1,114 total, 1,093 passing, 14 failing, 7 cancelled — the failing set identical
 by name to a clean checkout, diffed both ways.
+
+**Not yet exercised live:** the tag re-click is panel-side, and the extension
+has not been reloaded since it was written. The agent half of it — `/files/stat`
+answering `not_found` for a path that has gone — is covered where it always was.
 

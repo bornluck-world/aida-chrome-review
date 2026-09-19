@@ -699,15 +699,53 @@ test('Browse opens the machine dialog, because a file input cannot name a path',
   assert.match(background, /setInterval/);
 });
 
-test('four files are one block in the draft, not four references', () => {
-  // Four copies of the three-line form is twelve lines of mostly-repeated
-  // instruction landing on top of the question you came to ask.
+test('four files are four lines, one each, with the size on it', () => {
+  // A line is the unit because a line is what can be put back, removed or
+  // edited on its own - which is what pressing a tag a second time needs.
   const fn = panelJs.slice(panelJs.indexOf('function fileReferences'));
   const body = fn.slice(0, fn.indexOf('\n}'));
-  assert.match(body, /Files on this machine:/);
-  assert.match(body, /Get-Content/, 'and how to read them when needed');
-  // One file keeps the singular wording every existing conversation contains.
-  assert.match(body, /if \(files\.length === 1\) return fileReference\(files\[0\]\)/);
+  assert.match(body, /files\.map\(fileReference\)\.join\('\\n'\)/);
+  assert.doesNotMatch(body, /files\.length === 1/, 'no special case: one file is one line too');
+
+  // Each line stands alone - the path, the size, and how to read it - because
+  // a line put back on its own cannot rely on a heading above it.
+  const one = panelJs.slice(panelJs.indexOf('function fileReference('));
+  const line = one.slice(0, one.indexOf('\n}'));
+  assert.match(line, /File on this machine: \$\{file\.path\}/);
+  assert.match(line, /formatBytes\(file\.bytes\)/);
+  assert.match(line, /Get-Content/);
+  assert.doesNotMatch(line, /\\n/, 'one line, so it carries no newline of its own');
+});
+
+test('a file tag pressed again checks the file, and a file that is gone loses its tag', () => {
+  // The same promise a selector makes: this thing is still there, and here is
+  // its line back. Both are references to something outside the conversation
+  // that can stop being true while the tag sits in the bar.
+  const fn = panelJs.slice(panelJs.indexOf('async function recheckFile'));
+  const body = fn.slice(0, fn.indexOf('\n}'));
+  assert.match(body, /send\(MSG\.FILE_STAT, \{ path: item\.path \}\)/);
+
+  // A path that points at nothing is worse than no path: the model would act
+  // on it and find out a turn later, at the cost of a request and an approval.
+  assert.match(body, /attachedTabsContext\.splice\(at, 1\)/);
+  // Only *gone* removes it. A file that exists but cannot be read is a
+  // permission to fix, and a request that never reached the agent learned
+  // nothing about the file either way.
+  assert.ok(body.indexOf("res.error !== 'not_found'") < body.indexOf('splice(at, 1)'),
+    'the other failures return before the removal');
+  // The line goes with the tag, or the draft sends the model after a file the
+  // panel has just established is not there.
+  assert.match(body, /input\.value\.replace\(/);
+
+  // Still there: the line goes back, replaced in place rather than doubled,
+  // and the size is re-read because a log is a file that grows.
+  assert.match(body, /Object\.assign\(item, res\.data\)/);
+  assert.ok(body.indexOf('input.value.includes(before)') < body.indexOf('input.value.includes(line)'),
+    'an existing line is replaced before a new one is prepended');
+
+  // And the tag is a button for both kinds, by the same route.
+  assert.match(panelJs, /item\.file \? \(\) => recheckFile\(item\) : null/);
+  assert.match(panelJs, /text\.className = 'tag-reselect'/);
 });
 
 test('a dismissed dialog closes nothing and says nothing', () => {
