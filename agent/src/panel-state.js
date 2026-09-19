@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, isAbsolute } from 'node:path';
 
 import { aidaHome } from './config.js';
 import { isSubId } from './subs/store.js';
@@ -38,6 +38,23 @@ function read(home) {
   }
 }
 
+/**
+ * Merge one field in and write the file back.
+ *
+ * Read-modify-write rather than a write of the field alone: this file is
+ * shared by everything the panel remembers, and a setter that wrote only its
+ * own key would throw away the others every time it ran.
+ */
+function write(home, patch) {
+  const state = read(home);
+  mkdirSync(home, { recursive: true });
+  writeFileSync(
+    file(home),
+    `${JSON.stringify({ ...state, ...patch }, null, 2)}\n`,
+    { mode: 0o600, flag: 'w' },
+  );
+}
+
 /** Only the entries that are actually a fold: `{ id: boolean }`. */
 function folds(state) {
   const val = state.subsExpanded;
@@ -71,14 +88,36 @@ export function modelsTab({ home = aidaHome() } = {}) {
 /** Remember which Models tab is open. Returns what was stored. */
 export function setModelsTab(tab, { home = aidaHome() } = {}) {
   if (!MODELS_TABS.includes(tab)) throw new Error(`invalid models tab: ${tab}`);
-  const state = read(home);
-  mkdirSync(home, { recursive: true });
-  writeFileSync(
-    file(home),
-    `${JSON.stringify({ ...state, modelsTab: tab }, null, 2)}\n`,
-    { mode: 0o600, flag: 'w' },
-  );
+  write(home, { modelsTab: tab });
   return tab;
+}
+
+/**
+ * The folder the file dialog should open in — where it was left last time.
+ *
+ * Attaching a second file from the same folder is the common case by some
+ * distance: the log beside the log, the two configs being compared. A dialog
+ * that starts at the home folder every time makes you walk back down the same
+ * tree on every attach.
+ *
+ * Only a path, never a file, and nothing about the file that was chosen. It is
+ * `null` until somebody picks something, which is the panel's signal to let
+ * Windows choose its own starting point.
+ */
+export function lastFileDir({ home = aidaHome() } = {}) {
+  const val = read(home).lastFileDir;
+  // Absolute or nothing. A relative path here would be resolved against the
+  // agent's working directory, which is not anywhere the user was.
+  return typeof val === 'string' && val && isAbsolute(val) ? val : null;
+}
+
+/** Remember where the dialog was left. Returns what was stored. */
+export function setLastFileDir(dir, { home = aidaHome() } = {}) {
+  if (typeof dir !== 'string' || !dir || !isAbsolute(dir)) {
+    throw new Error(`not an absolute directory: ${dir}`);
+  }
+  write(home, { lastFileDir: dir });
+  return dir;
 }
 
 /**
@@ -95,13 +134,7 @@ export function subsExpanded({ home = aidaHome() } = {}) {
 /** Remember whether one card is open. Returns what was stored. */
 export function setSubExpanded(id, expanded, { home = aidaHome() } = {}) {
   if (!isSubId(id)) throw new Error(`invalid subscription id: ${id}`);
-  const state = read(home);
   const open = Boolean(expanded);
-  mkdirSync(home, { recursive: true });
-  writeFileSync(
-    file(home),
-    `${JSON.stringify({ ...state, subsExpanded: { ...folds(state), [id]: open } }, null, 2)}\n`,
-    { mode: 0o600, flag: 'w' },
-  );
+  write(home, { subsExpanded: { ...folds(read(home)), [id]: open } });
   return open;
 }

@@ -444,6 +444,20 @@ export async function statFile({ path }) {
   return request('/files/stat', { method: 'POST', body: { path } });
 }
 
+/**
+ * Open the machine's file dialog and get back what was chosen, as paths.
+ *
+ * Not `<input type="file">`: that hands back a `File` with a name and no
+ * directory, deliberately, and a name is not something the shell can read. The
+ * agent is the side of AIDA that lives on the machine, so the dialog is its.
+ *
+ * No timeout, like every other call that waits on a person. It resolves when
+ * the dialog is answered or dismissed; the agent closes one left standing.
+ */
+export async function pickFiles() {
+  return request('/files/pick', { method: 'POST', body: {} });
+}
+
 /** What a turn would send to this provider, composed by the agent. */
 export async function previewChat({ provider, model, system, sessionId }) {
   return request('/chat/preview', { method: 'POST', body: { provider, model, system, sessionId } });

@@ -10339,3 +10339,93 @@ each with no flag, each naming the frame it was found in; a throw in the top
 frame falling through the same way; an element that exists nowhere reporting
 that it tried all five frames and returning `null`; and the two side-effect
 measurements above.
+
+
+## D205
+
+### Attach opens the machine's own file dialog, because a browser cannot name a path
+
+Attaching a file meant typing its full path. The obvious fix is not available:
+`<input type="file">` hands back a `File` with a **name and no directory**, and
+the File System Access API withholds the path just as firmly. That is the thing
+those APIs exist to prevent, so no amount of panel code gets around it — and a
+name with no directory is not something `Get-Content` can read.
+
+So the dialog belongs to the **agent**, which is already the half of AIDA that
+lives on the machine and is already trusted with its disk. `POST /files/pick`
+opens a WinForms `OpenFileDialog` with `Multiselect`, and answers with exactly
+what `POST /files/stat` answers for a typed path — same four fields, same
+metadata-only rule. Picking a file in a dialog does not relax
+[D131](#d131): the *path* is attached, and the contents are read by the model
+through the shell, behind the approval card.
+
+**The typed box stays.** Asked for directly, and right for two reasons beyond
+preference: a path already in hand is quicker pasted than navigated to, and the
+dialog is Windows-only for now — `picker_unsupported` is a first-class answer
+with a reason attached, exactly as `capture_unsupported` is, and the box is what
+that answer sends you to. Browse *attaches* rather than filling the box, which
+is the one place the shape differs from what was asked: the box holds one path
+and a pick holds six, and pressing Open only to then press Attach is confirming
+the same act twice.
+
+**A single-threaded apartment, or a named failure — never a hang.** A WinForms
+dialog on an MTA thread is unsupported, and what it does is hang; from the panel
+a hang is indistinguishable from somebody leaving the dialog open, so no timeout
+can tell those apart. Checked rather than assumed: `pwsh` 7.6 on this machine is
+STA already and takes `-STA`, which is passed as a host switch before `-File`,
+and the script refuses with `picker_no_sta` if it ever arrives multi-threaded
+anyway.
+
+**The dialog needs something to be in front of.** The agent is not the
+foreground process — Chrome is — and Windows will not let a background process
+steal the foreground, so an unowned dialog opens *behind* the browser that asked
+for it. It is given an owner: a one-pixel, transparent, topmost form that exists
+for its z-order and nothing else. No P/Invoke anywhere, for the reason
+[D135](#d135) sets out at length.
+
+**The worker had to be held open, and this is the case that proves it.** MV3
+kills the service worker after ~30s with no extension-API activity, and **a
+pending `fetch` is not activity** — the fact `agent-client.js` keeps the chat
+stream alive against. Browsing to a folder passes 30s often; the worker going
+down takes the socket with it, so the dialog would be answered into nothing and
+the panel told the agent is unreachable. The handler ticks
+`chrome.runtime.getPlatformInfo` every 15s while the call is out, the same
+two-fold margin the keepalive comment settles on.
+
+**Several files are one block, not one reference each.** Four copies of the
+three-line form is twelve lines of mostly-repeated instruction landing on top of
+the question you came to ask. One file keeps the singular wording, which is
+better English and is what every existing conversation already contains. A path
+already in the bar is dropped rather than doubled — the bar is a set of things
+attached, and the same file twice is one badge you have to press the cross on
+twice.
+
+Dismissing is a **200 with `cancelled`**, like a cancelled capture and a
+cancelled element pick, and it leaves the popover open: you pressed Escape on
+the dialog, not on attaching. One unreadable file out of six does not lose the
+other five — it is named in `failed`, because silently attaching five of the six
+you chose is something you find out about a turn later.
+
+**Where the dialog opens is remembered** in `panel.json` as `lastFileDir`, taken
+from a file that actually resolved, and never moved by a dismissal. That needed
+the three setters in `panel-state.js` to stop each writing their own key: one
+file holds everything the panel remembers, so a setter that wrote only its own
+field would drop the models tab every time somebody attached a file.
+
+**Found on the way past:** the path placeholder held a literal `0x07` where the
+`\a` of `\aida-chrome` was meant — a heredoc escape from an earlier session,
+rendering as `C:\Developmentida-chrome`. Fixed.
+
+**Proven live**, against the restarted agent: six files in one pick came back
+with metadata and no contents; the second dialog opened in the folder the first
+was left in; Escape answered `200 {"files":[],"cancelled":"dismissed"}`; and
+`panel.json` kept its `subsExpanded` and `modelsTab` across the write. Eleven
+new tests in `file-pick.test.js` and four in `chat-ui.test.js`, all failing with
+the source stashed — including the one-element-array trap, which is the
+commonest pick and the one that would have broken first. One existing test
+changed on purpose: `a mistyped path is caught before it costs a turn` looked
+for the attach as a literal assignment to `attachedTabsContext`, which is now
+`attachFiles()`; it still asserts the ordering it exists for. Root `npm test`:
+1,113 total, 1,092 passing, 14 failing, 7 cancelled — the failing set identical
+by name to a clean checkout, diffed both ways.
+

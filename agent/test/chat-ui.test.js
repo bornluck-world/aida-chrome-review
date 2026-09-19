@@ -666,8 +666,66 @@ test('a mistyped path is caught before it costs a turn', () => {
   assert.match(panelJs, /const res = await send\(MSG\.FILE_STAT, \{ path \}\);/);
   const add = panelJs.slice(panelJs.indexOf("el('filePathAdd')?.addEventListener"));
   const body = add.slice(0, add.indexOf('\n});'));
-  assert.ok(body.indexOf('showError(note') < body.indexOf('attachedTabsContext = ['),
+  assert.ok(body.indexOf('showError(note') < body.indexOf('attachFiles('),
     'the check happens before the attach, not after');
+});
+
+test('Browse opens the machine dialog, because a file input cannot name a path', () => {
+  /*
+   * `<input type="file">` hands back a File with a name and no directory -
+   * deliberately, and the File System Access API is no different - while what
+   * Attach sends is a path the model reads with Get-Content. So the dialog has
+   * to be opened by the agent, which is the half of AIDA on the machine.
+   */
+  assert.match(panelHtml, /id="filePathBrowse"/);
+  assert.match(panelJs, /const res = await send\(MSG\.FILE_PICK, \{\}\);/);
+  // The box stays: a path already in hand is quicker pasted, and not every
+  // machine the agent runs on has a dialog to offer.
+  assert.match(panelHtml, /id="filePathInput"/);
+  assert.match(panelJs, /el\('filePathAdd'\)\?\.addEventListener/);
+
+  // The trap `flow-ui.test.js` exists for: the worker forwards by name, so a
+  // message added in the panel alone is dropped in transit without a word.
+  const background = readFileSync(new URL('../../extension/background.js', import.meta.url), 'utf8');
+  const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
+  const messages = readFileSync(new URL('../../extension/lib/messages.js', import.meta.url), 'utf8');
+  assert.match(messages, /FILE_PICK:/);
+  assert.match(background, /\[MSG\.FILE_PICK\]/);
+  assert.match(client, /'\/files\/pick'/);
+  // An MV3 worker is killed after ~30s with no extension-API activity and a
+  // pending fetch is not activity - and browsing to a folder takes longer than
+  // 30s often enough that the socket would be lost under the dialog.
+  assert.match(background, /whileWaiting\(\(\) => agent\.pickFiles\(\)\)/);
+  assert.match(background, /setInterval/);
+});
+
+test('four files are one block in the draft, not four references', () => {
+  // Four copies of the three-line form is twelve lines of mostly-repeated
+  // instruction landing on top of the question you came to ask.
+  const fn = panelJs.slice(panelJs.indexOf('function fileReferences'));
+  const body = fn.slice(0, fn.indexOf('\n}'));
+  assert.match(body, /Files on this machine:/);
+  assert.match(body, /Get-Content/, 'and how to read them when needed');
+  // One file keeps the singular wording every existing conversation contains.
+  assert.match(body, /if \(files\.length === 1\) return fileReference\(files\[0\]\)/);
+});
+
+test('a dismissed dialog closes nothing and says nothing', () => {
+  // Pressing Escape on the dialog is not pressing Escape on attaching: the
+  // popover stays up, with the box still there for a path you would paste.
+  const handler = panelJs.slice(panelJs.indexOf("el('filePathBrowse')?.addEventListener"));
+  const body = handler.slice(0, handler.indexOf('\n});'));
+  assert.ok(body.indexOf('if (files.length === 0)') < body.indexOf("el('filePathModal').hidden = true"),
+    'the empty answer returns before the popover is closed');
+});
+
+test('the same file twice is one attachment', () => {
+  // The bar is a set of things attached. The same file twice is not two
+  // attachments, it is one badge you have to press the cross on twice.
+  const fn = panelJs.slice(panelJs.indexOf('function attachFiles'));
+  const body = fn.slice(0, fn.indexOf('\n}'));
+  assert.match(body, /const already = new Set\(/);
+  assert.match(body, /files\.filter\(\(file\) => !already\.has\(file\.path\)\)/);
 });
 
 test('files are their own section, and tabs do not evict them', () => {

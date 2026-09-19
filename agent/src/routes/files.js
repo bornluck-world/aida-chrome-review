@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { stat } from 'node:fs/promises';
-import { isAbsolute, basename, extname } from 'node:path';
+import { isAbsolute, basename, extname, dirname } from 'node:path';
 import { log } from '../logger.js';
+import { lastFileDir, setLastFileDir } from '../panel-state.js';
 
 /**
  * Does this path exist, and what is it?
@@ -23,52 +24,137 @@ import { log } from '../logger.js';
  * directory is its own, not the panel's and not the conversation's — so
  * resolving one would produce a confident answer about the wrong file.
  */
+
+/**
+ * One file, as the panel gets to know it. Throws with a `code` and nothing else.
+ *
+ * Shared by the two routes on purpose: a file that arrives from the dialog and
+ * a file that arrives typed must be the same object by the time the panel sees
+ * it, or the composer line and the badge would quietly differ depending on how
+ * it was attached.
+ */
+async function describe(target) {
+  if (!isAbsolute(target)) {
+    throw Object.assign(
+      new Error('Give the full path — a relative one would be resolved against the agent, not against you.'),
+      { code: 'not_absolute', status: 400 },
+    );
+  }
+
+  let info;
+  try {
+    info = await stat(target);
+  } catch (err) {
+    // Not found and not permitted are different problems with different
+    // fixes, and "could not attach" covers up which one you have.
+    const known = { ENOENT: 'not_found', EACCES: 'not_permitted', EPERM: 'not_permitted' };
+    const code = known[err?.code] ?? 'stat_failed';
+    log.warn('file_stat_failed', { code, errno: err?.code });
+    throw Object.assign(
+      new Error(code === 'not_found'
+        ? `Nothing at ${target}.`
+        : code === 'not_permitted'
+          ? `${target} exists but this agent may not read it.`
+          : `Could not read ${target}: ${err?.message ?? 'unknown error'}`),
+      { code, status: code === 'not_found' ? 404 : 502 },
+    );
+  }
+
+  if (info.isDirectory()) {
+    throw Object.assign(
+      new Error(`${target} is a folder, not a file.`),
+      { code: 'is_directory', status: 400 },
+    );
+  }
+
+  log.info('file_stat', { bytes: info.size, ext: extname(target) || null });
+  return {
+    path: target,
+    name: basename(target),
+    bytes: info.size,
+    // The extension, not a guess at the type from the bytes: the panel uses
+    // it for a label, and claiming to know a format without reading the
+    // file would be a claim this route is deliberately unable to make.
+    ext: extname(target).replace(/^\./, '').toLowerCase() || null,
+  };
+}
+
 export function fileRoutes(ctx) {
   const router = Router();
+  const home = ctx?.config?.home;
+  const at = home ? { home } : {};
 
   router.post('/files/stat', async (req, res) => {
     const path = req.body?.path;
     if (typeof path !== 'string' || !path.trim()) {
       return res.status(400).json({ error: 'invalid_request', detail: 'path must be a non-empty string' });
     }
-    const target = path.trim();
-    if (!isAbsolute(target)) {
-      return res.status(400).json({
-        error: 'not_absolute',
-        detail: 'Give the full path — a relative one would be resolved against the agent, not against you.',
+    try {
+      return res.json(await describe(path.trim()));
+    } catch (err) {
+      return res.status(err.status ?? 502).json({ error: err.code ?? 'stat_failed', detail: err.message });
+    }
+  });
+
+  /**
+   * Open the machine's file dialog and attach whatever comes back.
+   *
+   * The panel cannot do this itself and never could: a browser file input
+   * hands back a name with no directory, on purpose, and a name is not
+   * something the shell can read. So the dialog belongs to the agent, which is
+   * already the party trusted with the disk.
+   *
+   * **Still metadata only.** Picking a file in a dialog attaches its path,
+   * exactly as typing that path does — the route above's rule is not relaxed
+   * because the route below put the dialog up.
+   *
+   * A dismissed dialog is a **200 with `cancelled`**, like a cancelled screen
+   * capture and a cancelled element pick: pressing Escape is an answer.
+   */
+  router.post('/files/pick', async (_req, res) => {
+    let picked;
+    try {
+      picked = await ctx.picker.pick({ startIn: lastFileDir(at) });
+    } catch (err) {
+      log.warn('file_pick_failed', { code: err?.code });
+      // 503 for "this machine cannot", 502 for "it tried and went wrong" —
+      // the panel offers the typed box for the first and a retry for the
+      // second, and collapsing them sends people to fix the wrong thing.
+      const absent = err?.code === 'picker_unsupported' || err?.code === 'no_powershell';
+      return res.status(absent ? 503 : 502).json({
+        error: err?.code ?? 'picker_failed',
+        detail: err?.message ?? 'could not open a file dialog',
       });
     }
 
-    try {
-      const info = await stat(target);
-      if (info.isDirectory()) {
-        return res.status(400).json({ error: 'is_directory', detail: `${target} is a folder, not a file.` });
+    if (picked.cancelled) return res.json({ files: [], cancelled: picked.cancelled });
+
+    const files = [];
+    const failed = [];
+    for (const path of picked.paths) {
+      try {
+        files.push(await describe(path));
+      } catch (err) {
+        // One unreadable file out of four does not lose the other three. It is
+        // named, because silently attaching three of the four you chose is the
+        // kind of thing you notice a turn later.
+        failed.push({ path, error: err.code ?? 'stat_failed', detail: err.message });
       }
-      log.info('file_stat', { bytes: info.size, ext: extname(target) || null });
-      return res.json({
-        path: target,
-        name: basename(target),
-        bytes: info.size,
-        // The extension, not a guess at the type from the bytes: the panel uses
-        // it for a label, and claiming to know a format without reading the
-        // file would be a claim this route is deliberately unable to make.
-        ext: extname(target).replace(/^\./, '').toLowerCase() || null,
-      });
-    } catch (err) {
-      // Not found and not permitted are different problems with different
-      // fixes, and "could not attach" covers up which one you have.
-      const known = { ENOENT: 'not_found', EACCES: 'not_permitted', EPERM: 'not_permitted' };
-      const code = known[err?.code] ?? 'stat_failed';
-      log.warn('file_stat_failed', { code, errno: err?.code });
-      return res.status(code === 'not_found' ? 404 : 502).json({
-        error: code,
-        detail: code === 'not_found'
-          ? `Nothing at ${target}.`
-          : code === 'not_permitted'
-            ? `${target} exists but this agent may not read it.`
-            : `Could not read ${target}: ${err?.message ?? 'unknown error'}`,
-      });
     }
+
+    // Where the dialog was left, taken from a file that actually resolved —
+    // remembering the folder of something unreadable would send the next
+    // dialog somewhere that failed.
+    if (files.length) {
+      try {
+        setLastFileDir(dirname(files[0].path), at);
+      } catch {
+        // A folder that cannot be remembered is not a reason to lose the
+        // attachment: the next dialog just starts where Windows chooses.
+      }
+    }
+
+    return res.json({ files, ...(failed.length ? { failed } : {}) });
   });
 
   return router;

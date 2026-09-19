@@ -56,6 +56,9 @@ export const MSG = {
   TURN_STATUS: 'aida/turnStatus',
   TURN_STOP: 'aida/turnStop',
   FILE_STAT: 'aida/fileStat',
+  // The machine's file dialog, opened by the agent. A browser file input gives
+  // a name and no directory, so the panel cannot do this itself.
+  FILE_PICK: 'aida/filePick',
   BROWSER_SHOT: 'aida/browserShot',
   DESKTOP_SHOT: 'aida/desktopShot',
   DESKTOP_MONITORS: 'aida/desktopMonitors',

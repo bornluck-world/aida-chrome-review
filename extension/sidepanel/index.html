@@ -85,7 +85,7 @@
       accept="image/png,image/jpeg,image/webp,image/gif" />
 
     <div class="attach-menu" id="attachMenu" hidden>
-      <button type="button" class="attach-option" id="attachFile">File…<span>by path, read on demand</span></button>
+      <button type="button" class="attach-option" id="attachFile">Files…<span>pick or type, read on demand</span></button>
       <button type="button" class="attach-option" id="attachImage">Image…<span>from this computer</span></button>
       <button type="button" class="attach-option" id="attachShotRect">Screenshot<span>drag a box on the page</span></button>
       <button type="button" class="attach-option" id="attachShotPage">Full page<span>the whole scrolling page</span></button>
@@ -104,13 +104,20 @@
     <div class="modal-popover confirm-popover" id="filePathModal" hidden>
       <div class="popover-head">
         <div>
-          <strong>Attach a file</strong>
-          <span class="popover-caption">Its full path on this machine</span>
+          <strong>Attach files</strong>
+          <span class="popover-caption">Pick them on this machine, or type a full path</span>
         </div>
       </div>
       <div class="popover-body">
-        <input type="text" id="filePathInput" class="path-input" spellcheck="false"
-          placeholder="C:\Developmentida-chrome\PLAN.md" />
+        <!-- Browse leads: the dialog is how you attach a file you have to look
+             for, and it takes several at once. The box stays because a path you
+             already have is quicker pasted than navigated to, and because the
+             dialog is the agent's - not every machine it runs on has one. -->
+        <div class="path-row">
+          <input type="text" id="filePathInput" class="path-input" spellcheck="false"
+            placeholder="C:\Development\aida-chrome\PLAN.md" />
+          <button type="button" class="secondary" id="filePathBrowse">Browse…</button>
+        </div>
         <p class="section-note" id="filePathNote">
           The path is what gets attached, not the contents — AIDA reads the parts it needs,
           which needs execution enabled.

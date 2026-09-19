@@ -75,6 +75,29 @@ chrome.runtime.onInstalled.addListener(() => {
   ensurePanelOpensOnIconClick();
 });
 
+/**
+ * Hold this worker open while a call waits on a person.
+ *
+ * MV3 kills the worker after ~30s with no extension-API activity, and **a
+ * pending `fetch` is not activity** — the same fact `agent-client.js` keeps
+ * the chat stream alive against. A file dialog is the worst case for it:
+ * browsing to a folder takes longer than 30s often enough, and the worker
+ * going down takes the socket with it, so the dialog is answered into nothing
+ * and the panel is told the agent is unreachable.
+ *
+ * `getPlatformInfo` is an extension API call and therefore resets the idle
+ * timer. 15s against the 30s limit is the same two-fold margin the agent's
+ * keepalive comment settles on.
+ */
+async function whileWaiting(work) {
+  const tick = setInterval(() => { chrome.runtime.getPlatformInfo?.(() => {}); }, 15_000);
+  try {
+    return await work();
+  } finally {
+    clearInterval(tick);
+  }
+}
+
 const handlers = {
   [MSG.HEALTH]: ({ port }) => agent.health(port),
   [MSG.PAIR]: ({ code, port }) => agent.pair({ code, port }),
@@ -107,6 +130,7 @@ const handlers = {
   [MSG.TURN_STATUS]: ({ turnId }) => agent.turnStatus(turnId),
   [MSG.TURN_STOP]: ({ turnId }) => agent.turnStop(turnId),
   [MSG.FILE_STAT]: ({ path }) => agent.statFile({ path }),
+  [MSG.FILE_PICK]: () => whileWaiting(() => agent.pickFiles()),
   [MSG.BROWSER_SHOT]: ({ id, mode }) => agent.shotPage({ id, mode }),
   [MSG.DESKTOP_SHOT]: ({ mode, monitor }) => agent.shotDesktop({ mode, monitor }),
   [MSG.DESKTOP_MONITORS]: () => agent.desktopMonitors(),

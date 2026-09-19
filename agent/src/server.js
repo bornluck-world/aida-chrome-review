@@ -16,6 +16,7 @@ import { createSessionStore } from './sessions/store.js';
 import { sessionRoutes } from './routes/sessions.js';
 import { createBrowserTabs } from './browser/tabs.js';
 import { createDesktopCapture } from './desktop/capture.js';
+import { createFilePicker } from './desktop/pick.js';
 import { browserRoutes } from './routes/browser.js';
 import { fileRoutes } from './routes/files.js';
 import { desktopRoutes } from './routes/desktop.js';
@@ -125,6 +126,10 @@ export function createContext(config, { pairing, shells } = {}) {
     // Screens rather than pages. A panel action only — it is not in
     // `toolsFor`, and no model can reach it.
     desktop: createDesktopCapture({ shells: resolvedShells }),
+    // The machine's own file dialog. A panel action too, and for a stronger
+    // reason than capture's: a browser cannot learn a path at all, so this is
+    // the only way Attach can name a file the shell will be able to read.
+    picker: createFilePicker({ shells: resolvedShells }),
     // What this machine can run. `powershell` is kept beside it because two
     // callers still mean PowerShell specifically rather than "a shell", and
     // collapsing them would make that distinction unsayable.

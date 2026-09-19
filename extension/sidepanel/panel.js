@@ -3212,6 +3212,29 @@ function fileReference(file) {
   ].join('\n');
 }
 
+/**
+ * Several files, as one block rather than as one reference each.
+ *
+ * The dialog takes four files in one gesture, and four copies of the
+ * three-line form is twelve lines of mostly-repeated instruction landing on
+ * top of the question you came to ask. One block says the same thing once and
+ * reads as what it was: one act of attaching.
+ *
+ * A single file still gets `fileReference` — the singular wording is better
+ * English, and it is the form every existing conversation already contains.
+ */
+function fileReferences(files) {
+  if (files.length === 1) return fileReference(files[0]);
+  // Padded so the paths line up, because the eye is scanning the column of
+  // sizes to decide which of these to read first.
+  const width = Math.max(...files.map((file) => file.path.length));
+  return [
+    'Files on this machine:',
+    ...files.map((file) => `  ${file.path.padEnd(width)}  ${formatBytes(file.bytes)}`),
+    'Read them with Get-Content when you need them — in parts if they are large.',
+  ].join('\n');
+}
+
 /** Bytes, in the unit a person would use out loud. */
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes)) return 'unknown size';
@@ -3706,15 +3729,85 @@ el('filePathAdd')?.addEventListener('click', async () => {
     return;
   }
 
-  attachedTabsContext = [...attachedTabsContext, { ...res.data, file: true, url: res.data.path }];
-  updateAttachmentUI();
   el('filePathModal').hidden = true;
+  attachFiles([res.data]);
+});
+
+/**
+ * The machine's own file dialog, opened by the agent.
+ *
+ * It has to be the agent's: `<input type="file">` hands back a name with no
+ * directory — deliberately, and the File System Access API is no different —
+ * and a name is not something the shell can read. The panel already knows
+ * this, because the picture attached by `Image…` travels as bytes for exactly
+ * the same reason a file cannot.
+ *
+ * Dismissing the dialog leaves this popover open rather than closing it. You
+ * pressed Escape on the dialog, not on attaching, and the box is still there
+ * for a path you would rather paste.
+ */
+el('filePathBrowse')?.addEventListener('click', async () => {
+  const note = el('filePathNote');
+  const button = el('filePathBrowse');
+  button.disabled = true;
+  // No spinner and no deadline: the dialog stands until it is answered, and
+  // anything that timed out here would be guessing how fast somebody browses.
+  const res = await send(MSG.FILE_PICK, {});
+  button.disabled = false;
+  if (!res.ok) {
+    // Including "there is no dialog on this platform", which is why the box it
+    // sits beside is still there and still the thing to use.
+    showError(note, explainReply(res));
+    return;
+  }
+
+  const files = res.data?.files ?? [];
+  const failed = res.data?.failed ?? [];
+  if (files.length === 0) {
+    // Dismissed, which is an answer. Nothing is said about it.
+    if (failed.length) showError(note, failed[0].detail ?? 'Could not attach that file.');
+    return;
+  }
+
+  el('filePathModal').hidden = true;
+  attachFiles(files);
+  // Three of the four attached is the kind of thing you notice a turn later.
+  if (failed.length) {
+    notice(`${failed.length} of ${files.length + failed.length} could not be attached: ${failed[0].detail}`);
+  }
+});
+
+/**
+ * Put files in the bar and their block at the top of the draft.
+ *
+ * One path, and one reached through the dialog, land here together: a file
+ * attached by typing and a file attached by picking must be the same thing by
+ * the time it reaches the composer, or what the model reads would depend on
+ * which button was pressed.
+ *
+ * Already-attached paths are dropped rather than doubled. The bar is a set of
+ * things attached, and the same file twice is not two attachments — it is one
+ * badge you now have to press × on twice.
+ */
+function attachFiles(files) {
+  const already = new Set(attachedTabsContext.filter((item) => item.file).map((item) => item.path));
+  const fresh = files.filter((file) => !already.has(file.path));
+  if (fresh.length === 0) {
+    notice(files.length === 1 ? 'That file is already attached.' : 'Those files are already attached.');
+    return;
+  }
+
+  attachedTabsContext = [
+    ...attachedTabsContext,
+    ...fresh.map((file) => ({ ...file, file: true, url: file.path })),
+  ];
+  updateAttachmentUI();
 
   const box = el('input');
-  box.value = [fileReference(res.data), '', box.value].join('\n');
+  box.value = [fileReferences(fresh), '', box.value].join('\n');
   box.dispatchEvent(new Event('input'));
   box.focus();
-});
+}
 
 /**
  * The longest edge an image is allowed to arrive at.
