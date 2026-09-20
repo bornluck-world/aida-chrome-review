@@ -1,4 +1,8 @@
 import { StringDecoder } from 'node:string_decoder';
+import { statSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { isAbsolute, resolve as resolvePath, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * Minimal Chrome DevTools Protocol client.
@@ -249,6 +253,38 @@ export async function pickTarget(session, match, { types = ['page'] } = {}) {
 }
 
 /**
+ * Attach to a target, with the native file dialog switched off for the life of
+ * the connection.
+ *
+ * **A file dialog is an OS window, and CDP cannot close one.** Clicking an
+ * `<input type="file">` — directly, or by clicking the styled button in front
+ * of one — makes Chrome open a Windows dialog that no protocol command can
+ * dismiss. The script that clicked is then finished and gone, and what is left
+ * on screen is a modal dialog waiting for a person who did not ask for it.
+ * `cdp.mjs eval "…#attach').click()"` is enough to cause it.
+ *
+ * `Page.setInterceptFileChooserDialog` is the way out, and it is prevention
+ * rather than a cure: with it on, Chrome fires `Page.fileChooserOpened` and
+ * **shows nothing**. So every attach turns it on, not only `upload` — the
+ * command that hits this is usually the one that did not know it would.
+ *
+ * It is **per connection**, which is what makes this safe to do everywhere:
+ * when the command exits its socket closes and Chrome goes back to showing
+ * dialogs, so a person using that browser by hand still gets one. Nothing has
+ * to remember to put it back, and a crash cannot leave it off.
+ *
+ * Failure is swallowed on purpose. A target that has no `Page` domain — a
+ * service worker, which `watchNetwork` attaches to — cannot have a file dialog
+ * either, and refusing to attach to it over a dialog it cannot open would break
+ * network watching to fix nothing.
+ */
+export async function attachToPage(session, targetId) {
+  const { sessionId } = await session.send('Target.attachToTarget', { targetId, flatten: true });
+  await session.send('Page.setInterceptFileChooserDialog', { enabled: true }, sessionId).catch(() => {});
+  return sessionId;
+}
+
+/**
  * Attach to a page target and evaluate an expression in it.
  *
  * **A page is not one document, and this does not make the caller say so.** The
@@ -324,10 +360,7 @@ export async function evaluateIn(match, expression, { frame = null, connect = nu
       }
     }
 
-    const { sessionId } = await session.send('Target.attachToTarget', {
-      targetId: target.targetId,
-      flatten: true,
-    });
+    const sessionId = await attachToPage(session, target.targetId);
     const top = await session.send('Runtime.evaluate', params, sessionId);
     if (!missed(top)) {
       if (top.exceptionDetails) throw threw(top);
@@ -370,6 +403,163 @@ export async function evaluateIn(match, expression, { frame = null, connect = nu
   } finally {
     session.close();
   }
+}
+
+/**
+ * Every path, absolute and confirmed to exist, or a named failure.
+ *
+ * Chrome takes `DOM.setFileInputFiles` paths as given and **does not check
+ * them**: a typo attaches a file the page believes in and cannot read, and the
+ * failure surfaces as the site's own upload error a step later, where it looks
+ * like the site is broken. Resolved against the working directory first,
+ * because a relative path is what a person types and an absolute one is the
+ * only thing the browser can use.
+ */
+export function resolveUploads(paths, { stat = statSync } = {}) {
+  if (!paths?.length) throw new Error('upload needs at least one file path');
+  return paths.map((given) => {
+    const path = isAbsolute(given) ? given : resolvePath(given);
+    let info;
+    try {
+      info = stat(path);
+    } catch {
+      throw new Error(`no file at ${path}`);
+    }
+    if (info.isDirectory()) throw new Error(`${path} is a folder, and an upload takes files`);
+    return path;
+  });
+}
+
+/**
+ * Attach files to a page without a dialog ever opening.
+ *
+ * **The obvious way does not exist.** `input.value = 'C:\\x.txt'` is forbidden
+ * by the HTML spec — a page may not state a path it was not given, which is the
+ * same wall [D205] hit from the other side — so no expression passed to `eval`
+ * can do this. `DOM.setFileInputFiles` is the way: it hands the browser real
+ * paths beneath the page, and the `change` event the site listens for fires as
+ * though a person had picked them.
+ *
+ * Two ways in, because sites are built two ways:
+ *
+ *   - **`selector`** names the `<input type="file">` itself. Cheapest, and it
+ *     works on an input that is hidden, which most of them are.
+ *   - **`click`** names whatever the person would press. Interception is
+ *     already on from the attach, so the click opens no dialog: Chrome fires
+ *     `Page.fileChooserOpened` naming the input's `backendNodeId`, and the
+ *     files go to that. This is the only route for an input built on demand by
+ *     the click, one inside a closed shadow root, or a site using
+ *     `showOpenFilePicker()`, which has no input element at all.
+ *
+ * The wait is short and named. `fileChooserOpened` not arriving means the click
+ * landed on something that does not open a chooser — a selector that matched
+ * the wrong element — and saying so beats hanging until the socket times out.
+ */
+export async function uploadFiles(match, paths, {
+  selector = null,
+  click = null,
+  connect = null,
+  chooserWaitMs = 5_000,
+} = {}) {
+  if (!selector && !click) throw new Error('upload needs --selector <css> or --click <css>');
+  if (selector && click) throw new Error('--selector and --click are two ways in; name one');
+  const files = resolveUploads(paths);
+
+  const session = connect ? await connect() : await CdpSession.connect(await browserSocketUrl());
+  try {
+    const target = await pickTarget(session, match);
+    const sessionId = await attachToPage(session, target.targetId);
+    await session.send('DOM.enable', {}, sessionId).catch(() => {});
+    await session.send('Page.enable', {}, sessionId).catch(() => {});
+
+    if (selector) {
+      const { root } = await session.send('DOM.getDocument', { depth: 0 }, sessionId);
+      const { nodeId } = await session.send('DOM.querySelector', { nodeId: root.nodeId, selector }, sessionId);
+      if (!nodeId) throw new Error(`no element matching "${selector}" in ${shortUrl(target.url)}`);
+      await session.send('DOM.setFileInputFiles', { files, nodeId }, sessionId);
+      return { files, via: 'selector', target: target.url };
+    }
+
+    // The event can arrive before `Runtime.evaluate` returns, so the listener
+    // goes on first. Waiting for the click to resolve and *then* subscribing
+    // is the race that makes this work nine times in ten.
+    let resolveChooser;
+    const chooser = new Promise((done) => { resolveChooser = done; });
+    const onOpened = (params) => resolveChooser(params);
+    session.on('Page.fileChooserOpened', onOpened);
+    try {
+      const clicked = await session.send('Runtime.evaluate', {
+        expression: `(() => { const el = document.querySelector(${JSON.stringify(click)});
+          if (!el) return 'missing'; el.click(); return 'clicked'; })()`,
+        returnByValue: true,
+        awaitPromise: true,
+        userGesture: true,
+      }, sessionId);
+      if (clicked.result?.value === 'missing') {
+        throw new Error(`no element matching "${click}" in ${shortUrl(target.url)}`);
+      }
+
+      // Deliberately not `unref`ed. An unreferenced timer does not hold the
+      // event loop open, so with nothing else pending the process exits before
+      // the rejection can fire and the failure becomes a silent success — it
+      // only looked right here because a live socket was holding the loop up.
+      let timer = null;
+      const deadline = new Promise((_, fail) => {
+        timer = setTimeout(
+          () => fail(new Error(`"${click}" was clicked and no file chooser opened — is that the right element?`)),
+          chooserWaitMs,
+        );
+      });
+      let opened;
+      try {
+        opened = await Promise.race([chooser, deadline]);
+      } finally {
+        clearTimeout(timer);
+      }
+      const backendNodeId = opened?.backendNodeId;
+      if (!backendNodeId) throw new Error('the file chooser named no input to attach to');
+      await session.send('DOM.setFileInputFiles', { files, backendNodeId }, sessionId);
+      return { files, via: 'click', target: target.url };
+    } finally {
+      session.off('Page.fileChooserOpened', onOpened);
+    }
+  } finally {
+    session.close();
+  }
+}
+
+/**
+ * Close a native file dialog that is already on screen.
+ *
+ * The one thing `uploadFiles` cannot do for itself. Interception stops the
+ * *next* dialog; a dialog already open belongs to Windows, and every CDP
+ * command will go on working around it while it sits there. Delegated to
+ * PowerShell because UI Automation is where the ability lives; see the header
+ * of `dismiss-dialog.ps1` for why it is not SendKeys.
+ */
+export async function dismissDialogs({ run = null, platform = process.platform } = {}) {
+  if (platform !== 'win32') {
+    throw Object.assign(new Error(`no dialog to close on ${platform} — this is a Windows dialog`), {
+      code: 'dismiss_unsupported',
+    });
+  }
+  const script = join(dirname(fileURLToPath(import.meta.url)), 'dismiss-dialog.ps1');
+  const exec = run ?? ((args) => new Promise((done, fail) => {
+    execFile('powershell', args, { windowsHide: true }, (err, stdout) => (err ? fail(err) : done(stdout)));
+  }));
+  const out = await exec([
+    '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script,
+  ]);
+  let answer;
+  try {
+    answer = JSON.parse(String(out).trim());
+  } catch {
+    throw Object.assign(new Error(`could not read the dismisser's answer: ${String(out).trim().slice(0, 200)}`), {
+      code: 'dismiss_unreadable',
+    });
+  }
+  if (!answer.ok) throw Object.assign(new Error(answer.detail ?? answer.error), { code: answer.error });
+  return answer;
 }
 
 /* ---------- frames ---------- */
@@ -479,7 +669,7 @@ export async function frameTargets(session, targetId, { contextWaitMs = 500 } = 
 
     let sessionId = null;
     try {
-      ({ sessionId } = await session.send('Target.attachToTarget', { targetId: id, flatten: true }));
+      sessionId = await attachToPage(session, id);
       opened.push(sessionId);
     } catch (err) {
       frames.push({
@@ -1049,10 +1239,7 @@ export async function watchNetwork(match, {
 } = {}) {
   const session = await CdpSession.connect(await browserSocketUrl());
   const target = await pickTarget(session, match, { types: ['page', 'service_worker', 'worker', 'other'] });
-  const { sessionId } = await session.send('Target.attachToTarget', {
-    targetId: target.targetId,
-    flatten: true,
-  });
+  const sessionId = await attachToPage(session, target.targetId);
 
   const log = createNetworkLog({
     filter,
@@ -1203,10 +1390,7 @@ export async function readStorage(match, { domain = null, all = false, cookiesOn
     }
 
     const target = await pickTarget(session, match);
-    const { sessionId } = await session.send('Target.attachToTarget', {
-      targetId: target.targetId,
-      flatten: true,
-    });
+    const sessionId = await attachToPage(session, target.targetId);
     const origin = new URL(target.url).origin;
     const host = new URL(target.url).hostname;
     const picked = all ? cookies : cookiesForDomain(cookies, domain ?? host);
@@ -1303,6 +1487,27 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
       if (frame === undefined) throw new Error('--frame needs an index or a url fragment');
     }
     console.log(JSON.stringify(await evaluateIn(rest[0], rest.slice(1).join(' '), { frame }), null, 2));
+  } else if (command === 'upload') {
+    // Same flag-plucking as `network` and `storage`, so the flags can sit
+    // anywhere; what is left over is the match and then the paths.
+    const flag = (name) => {
+      const i = rest.indexOf(name);
+      if (i === -1) return null;
+      const value = rest[i + 1];
+      rest.splice(i, 2);
+      return value;
+    };
+    const selector = flag('--selector');
+    const click = flag('--click');
+    const [match, ...paths] = rest;
+    if (!match) throw new Error('upload needs a url or title substring');
+    const done = await uploadFiles(match, paths, { selector, click });
+    console.log(`attached ${done.files.length} file${done.files.length === 1 ? '' : 's'} to ${shortUrl(done.target)}`);
+    for (const f of done.files) console.log(`  ${f}`);
+  } else if (command === 'dismiss') {
+    const answer = await dismissDialogs();
+    if (answer.closed === 0) console.log(answer.detail ?? 'no file dialog is open');
+    else console.log(`closed ${answer.closed} dialog${answer.closed === 1 ? '' : 's'}: ${answer.titles.join(', ')}`);
   } else if (command === 'frames') {
     const [match] = rest;
     if (!match) throw new Error('frames needs a url or title substring');
@@ -1375,6 +1580,10 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
       '  cdp.mjs eval <url-substring> "<js>"  evaluate in a page (prefers the active match)',
       '                    a null or a throw falls through to the frames, nested included',
       '      --frame F     pin it to one frame instead: its index from `frames`, or a url fragment',
+      '  cdp.mjs upload <url-substring> <path...>  attach files WITHOUT opening a dialog',
+      '      --selector S  the <input type="file"> itself, hidden or not',
+      '      --click S     what a person would press; the chooser is intercepted, never shown',
+      '  cdp.mjs dismiss                      close a file dialog already on screen',
       '  cdp.mjs frames <url-substring>       list a page\'s frames, with the index --frame takes',
       '  cdp.mjs network <url-substring>      watch a target\'s requests, streams and failures',
       '      --seconds N   how long to watch; 0 waits for Ctrl-C (default 30)',

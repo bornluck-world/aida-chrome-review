@@ -10453,3 +10453,97 @@ by name to a clean checkout, diffed both ways.
 has not been reloaded since it was written. The agent half of it — `/files/stat`
 answering `not_found` for a path that has gone — is covered where it always was.
 
+
+## D206
+
+### A file dialog is prevented at every attach, because nothing can close one afterwards
+
+Driving a page into `<input type="file">` opened a **Windows** dialog. The
+script that clicked was then finished and gone, and what was left on screen was
+a modal window waiting for a person who had not asked for it. No CDP command
+closes an OS window, so by the time it is up, every tool here is already out of
+moves.
+
+**The obvious fix does not exist.** Assigning a path to `input.value` is
+forbidden by the HTML spec — a page may not state a path it was not handed — so
+no expression passed to `eval` can do this, and the failure is silent: the
+assignment is ignored and the input stays empty. This is [D205](#d205)'s wall
+from the other side. That one was *a browser cannot tell you a path*; this one
+is *a browser will not let you tell it one*. The same rule, and both times the
+way through was to go underneath the page rather than through it —
+`DOM.setFileInputFiles` here, the agent's own dialog there.
+
+**Prevention, not a cure, and at every attach rather than at upload.**
+`Page.setInterceptFileChooserDialog` makes Chrome fire `Page.fileChooserOpened`
+and **show nothing**. `attachToPage()` turns it on for every target this client
+attaches to, not only for `upload`, because the command that hits this is
+usually the one that did not know it would — an `eval` that clicks an attach
+button is enough. It is **per connection**, which is what makes that safe to do
+everywhere: the socket closes when the command exits and Chrome goes back to
+showing dialogs, so a person using that browser by hand still gets one, nothing
+has to remember to put it back, and a crash cannot leave it off.
+
+**Two ways in, because sites are built two ways.** `--selector` names the input
+and is cheapest, and works on a hidden input, which most are. `--click` names
+what a person would press and answers the intercepted event — the only route for
+an input built on demand by the click, one in a closed shadow root, or a site
+calling `showOpenFilePicker()`, which has no input element at all. All three
+were built as a page and driven for real, not reasoned about.
+
+**Measured, after reasoning got it wrong twice.** The first read of the evidence
+was that a CDP click could not open a dialog at all: `Runtime.evaluate` with
+`userGesture: true` reports `navigator.userActivation.isActive === false`, and
+no dialog appeared. Both halves of that were wrong in an instructive way — a
+dispatched `Input.dispatchMouseEvent` click *does* carry activation and *did*
+open a dialog, and the reason it looked otherwise is the same bug that made the
+dismisser find nothing:
+
+  - **A file dialog is not a top-level window.** It is *owned* by the window
+    that opened it, and an owned window is a descendant of its owner in the UIA
+    tree, never a child of the desktop. Enumerating the desktop's children finds
+    every ordinary window and misses the dialog completely — which read exactly
+    like no dialog existing. A real one had been sitting open, unseen, for
+    several steps.
+  - **There is no Cancel button to press.** The modern common item dialog
+    exposes Help, Organize, New folder, a view slider, filter dropdowns and
+    search; neither `Cancel` by name nor `IDCANCEL` (`AutomationId` 2) is among
+    them. `WindowPattern.Close()` is what works, and it is better than what was
+    planned: it is the title bar's cross, so the dialog cancels through its own
+    code path, and Chrome reports it as an ordinary dismissal.
+
+**`dismiss` is UI Automation, not SendKeys**, which is a change from what was
+asked for and a better answer to it. Sending `{ESC}` means dragging a window to
+the foreground and then hoping; if activation misses, Escape lands in whatever
+the person was actually typing in, and a tool whose failure mode is "cancelled
+your unsaved work somewhere else" is worse than one that does nothing. Closing
+the dialog in place needs no focus change at all. It is filtered to Chrome's own
+processes — another application's "New version available" is a `#32770` too, and
+one was open on the machine this was built on, which is how that filter earned
+its place. No P/Invoke, per [D135](#d135).
+
+**A timer that does not hold the loop open is a silent pass.** The wait for
+`fileChooserOpened` was `setTimeout(...).unref()`, copied from the codebase's
+other timers where it is right. Here it meant the process could exit before the
+rejection fired, so "the click opened no chooser" became a success — invisible
+live, because a socket was holding the loop up, and caught immediately by a test
+with no socket in it.
+
+**Eleven tests** in `browser-upload.test.js`, all failing with `cdp.mjs`
+stashed. One of them had to be fixed the same way twice: a "this file must not
+contain X" assertion and a header explaining *why* X is absent cannot both read
+the whole file. D205 narrowed the pattern instead and that only moved the
+problem, because the next explanation quoted the narrowed form too — so the
+header is now stripped before the code is searched, and the prose is free to say
+what the code may not contain. The skill needed the same correction from the
+other direction: its first examples carried drive-lettered paths, which
+`skills.test.js` forbids for the reason [D191](#d191) records.
+
+**Proven live** against Chrome 152: files attached to a plain input, to a hidden
+one behind a styled button, and to an input built only on click; the page read
+back real names and byte counts; a dispatched click with interception off opened
+a real "Open" dialog which `dismiss` then closed; the same click with
+interception on opened none and delivered `fileChooserOpened` instead; and an
+unrelated `#32770` belonging to another application was left alone throughout.
+Root `npm test`: 1,125 total, 1,104 passing, 14 failing, 7 cancelled — the
+failing set identical by name to a clean checkout, diffed both ways.
+

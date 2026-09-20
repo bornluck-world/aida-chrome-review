@@ -358,10 +358,12 @@ test('the model is told that a page is not one document', () => {
   // The listing and the flag, because a frame cannot be named without them.
   assert.match(skill, /CDP frames/);
   assert.match(skill, /--frame/);
-  // Six subcommands now, in both places that count them — the file warns that a
-  // misspelled one prints usage and exits successfully, so the count is load-bearing.
-  assert.equal((skill.match(/one of the six|six subcommands/g) ?? []).length, 2);
-  assert.ok(!/five subcommands|one of the five/.test(skill), 'no stale count left behind');
+  // Eight subcommands now — `upload` and `dismiss` joined them — in both places
+  // that count them. The file warns that a misspelled one prints usage and
+  // exits successfully, so the count is load-bearing: a model that believes
+  // there are six will read the usage block as a refusal rather than a typo.
+  assert.equal((skill.match(/one of the eight|eight subcommands/g) ?? []).length, 2);
+  assert.ok(!/(five|six|seven) subcommands|one of the (five|six|seven)/.test(skill), 'no stale count left behind');
   // The default the model relies on: it does not have to know the element is in
   // a frame, because a null or a throw is retried in the frames.
   assert.match(flat, /run again in each frame of the page . nested frames included/);

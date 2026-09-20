@@ -1,5 +1,6 @@
-You can read the user's Chrome, change what is on a page, watch the traffic a
-page or an extension makes, and export a site's stored state. Chrome runs with
+You can read the user's Chrome, change what is on a page, attach files to it,
+watch the traffic a page or an extension makes, and export a site's stored
+state. Chrome runs with
 the DevTools Protocol enabled and this repository ships a client for it, so each
 of those is one shell command.
 
@@ -16,8 +17,8 @@ other one. `--port` may appear anywhere in the command, and only the first one
 counts. If a command reports "CDP not reachable", that browser is not running —
 say so rather than retrying, and try the other port if the user did not name one.
 
-There are six subcommands and no others: `targets`, `active`, `eval`,
-`frames`, `network`, `storage`.
+There are eight subcommands and no others: `targets`, `active`, `eval`,
+`upload`, `dismiss`, `frames`, `network`, `storage`.
 
 ## Listing what is open
 
@@ -122,6 +123,57 @@ Anything slower belongs in a promise you poll, not in one call.
 
 `eval` reaches **pages only**. To watch an extension's service worker, use
 `network` below.
+
+## Attaching a file to a page
+
+```
+CDP upload "<url-or-title-fragment>" --selector "<css>" <path> [<path>...]
+CDP upload "<url-or-title-fragment>" --click "<css>"    <path> [<path>...]
+```
+
+**Never try to do this with `eval`.** Assigning a path to `input.value` is
+forbidden by the HTML spec — a page may not state a path it was not handed — so
+the expression either throws or silently does nothing, and the input stays
+empty. There is no JavaScript that works.
+
+**And never click a file input and then wait.** Clicking one opens a *Windows*
+dialog, which no command here can close and which the user must then deal with
+by hand. `upload` is the whole answer: the files are handed to the browser
+underneath the page, the site's `change` handler fires, and the site cannot tell
+this from a person picking them.
+
+Which flag:
+
+- **`--selector`** names the `<input type="file">` itself. Use this whenever you
+  can find one — it works even when the input is hidden, which most are.
+- **`--click`** names what a *person* would press. Use it when there is no input
+  to select: one built only when the button is clicked, one inside a closed
+  shadow root, or a site using `showOpenFilePicker()`. The chooser is
+  intercepted, so no dialog appears.
+
+```
+CDP upload "gmail.com" --selector "input[type=file]" report.pdf
+CDP upload "chatgpt.com" --click "[aria-label='Attach files']" chart.png notes.txt
+```
+
+**The file must exist**, and a path with nothing behind it is refused before the
+browser is touched — Chrome does not check these, so a typo would otherwise
+attach a file the page believes in and cannot read, surfacing a step later as
+the site's own upload error. A relative path is resolved against this
+conversation's folder, which is where a file you just downloaded already is.
+Several paths attach several files, if the input takes them.
+
+Afterwards, **confirm it landed** before saying it worked, and note that
+attaching is not sending:
+
+```
+CDP eval "gmail.com" "[...document.querySelectorAll('[aria-label*=Attachment]')].map(e => e.textContent)"
+```
+
+If a dialog is already on screen — the user clicked something by hand, or an
+older build opened one — `CDP dismiss` closes it. It only touches dialogs
+belonging to Chrome, and it cancels rather than confirming, so nothing gets
+picked by accident.
 
 ## Watching the traffic
 
@@ -279,7 +331,7 @@ outcome available here.
 - **Expand CDP to the absolute path** shown at the top, every time. Your working
   directory is this conversation's own folder, so a relative `cdp/cdp.mjs` will
   not resolve, and `CDP` is not a command that exists.
-- **A misspelled subcommand is silent.** Anything that is not one of the six
+- **A misspelled subcommand is silent.** Anything that is not one of the eight
   prints the usage text and exits **successfully**. If you get a usage block
   back, you typed a name that does not exist — do not read it as the command
   refusing to do the work.
