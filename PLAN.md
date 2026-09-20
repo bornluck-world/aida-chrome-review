@@ -8,7 +8,7 @@ AI assistant that lives in Chrome and can reach the local machine.
 >
 > **Picking this up cold?** Read in this order: §0 (state of play), §0.1 (what is written but unproven) and §0.2 (everything open, as one index), §15 (how to get a working environment — this is the part that costs a day if you improvise), §14.2 (what's left, per phase), §10 (open questions), then §16 (traps that have already bitten, with symptoms).
 >
-> **Just want it running?** [INSTRUCTION.md](INSTRUCTION.md) is the five-minute path and assumes nothing. This file is why each of those steps exists.
+> **Just want it running?** [docs/user-instructions.md](docs/user-instructions.md) is the five-minute path and assumes nothing. This file is why each of those steps exists.
 >
 > **§ references point at numbered items too.** `§10.1` is item 1 of §10, not a heading — sections that are plain numbered lists are referred to the same way as ones with subheadings.
 
@@ -418,7 +418,7 @@ The shape, not the contents — §11 is every file.
 
 ```
 aida-chrome/
-├── PLAN.md · SUMMARIZE.md · README.md · INSTRUCTION.md
+├── PLAN.md · SUMMARIZE.md · README.md · docs/
 ├── config.json                # committed; shell policy, relay routing, providers, no secrets
 ├── skills/                    # instructions a surface may hand a model
 ├── agent/                     # ── Node + Express, the privileged half
@@ -817,7 +817,11 @@ aida-chrome/
 ├── PLAN.md                         # this file — open questions, unbuilt work
 ├── SUMMARIZE.md                    # decisions already made, with rationale
 ├── README.md                       # setup: npm install, load unpacked, pair
-├── INSTRUCTION.md                  # the five-minute path, assumes nothing
+├── docs/
+│   ├── user-instructions.md        # the five-minute path, assumes nothing
+│   ├── user-agent-findings.md      # official clients' User-Agents, as measured
+│   ├── security.md○                # threat model, why approve-mode exists
+│   └── providers.md○               # how to add an adapter
 ├── .gitignore                      # node_modules, .env, *.log, cdp/profiles/, models/
 ├── config.json                     # committed: shell policy, relay routing, providers (no secrets)
 ├── package.json                    # workspace root; scripts: start, test, chrome:*
@@ -975,10 +979,7 @@ aida-chrome/
 │   ├── grant-site.mjs · inspect-page.mjs · open-options.mjs · set-instance.mjs
 │   └── profiles/†                  # copied Chrome profiles — gitignored, credential-bearing
 │
-├── models/†                        # local weights — hundreds of MB, reproducible from a URL
-└── docs/○
-    ├── security.md○                # threat model, why approve-mode exists
-    └── providers.md○               # how to add an adapter
+└── models/†                        # local weights — hundreds of MB, reproducible from a URL
 ```
 
 **Runtime state** — gitignored, never committed:
@@ -1680,7 +1681,7 @@ has never used the repo: a fresh Windows install refuses to run an unsigned
 `.ps1` at all, and "change your machine's execution policy" is a poor first
 instruction for a tool whose whole purpose is running local commands. They also
 `pause` on failure, because from Explorer the window closes before an error can
-be read. **[INSTRUCTION.md](INSTRUCTION.md)** is the five-minute path for a new
+be read. **[docs/user-instructions.md](docs/user-instructions.md)** is the five-minute path for a new
 user; this section is the one that explains why each step is there.
 
 The launcher finishes on the extension's **Setup** page rather than a blank tab.

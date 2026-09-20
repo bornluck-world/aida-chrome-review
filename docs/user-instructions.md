@@ -129,5 +129,5 @@ dangerous otherwise. The panel turns the policy line red while it is on.
   output beside it. Nothing is hidden from you.
 - **Settings** — `config.json`. Execution is off by default and the agent only
   ever listens on `127.0.0.1`.
-- **The full design and every trap already hit** — `PLAN.md`, and `SUMMARIZE.md`
+- **The full design and every trap already hit** — `../PLAN.md`, and `../SUMMARIZE.md`
   for why each decision went the way it did.

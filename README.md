@@ -4,7 +4,7 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 A local Node/Express **agent** holds the provider keys and runs shell commands — PowerShell on Windows, bash elsewhere; a Chrome MV3 **extension** is the UI and the page-context surface. The extension can't spawn processes, which is why the agent exists.
 
-- **[INSTRUCTION.md](INSTRUCTION.md) — start here if you have never run AIDA.** Pin, pair, and get one command running in about five minutes.
+- **[docs/user-instructions.md](docs/user-instructions.md) — start here if you have never run AIDA.** Pin, pair, and get one command running in about five minutes.
 - [PLAN.md](PLAN.md) — architecture, the 15 supported cases, build order. Open questions and unbuilt work.
 - [SUMMARIZE.md](SUMMARIZE.md) — decisions already made, with rationale.
 
@@ -39,7 +39,7 @@ Handover notes, including the environment setup that is easy to get wrong, are i
 ## Run it
 
 **First time, or if you just want it working:** double-click
-**`start-aida-19222.bat`** and follow [INSTRUCTION.md](INSTRUCTION.md). It
+**`start-aida-19222.bat`** and follow [docs/user-instructions.md](docs/user-instructions.md). It
 starts the agent, launches Chrome with CDP, loads the extension, and lands on
 the Setup page. The `.bat` exists so a fresh Windows install does not have to
 change its PowerShell execution policy to try AIDA out.
@@ -1192,7 +1192,7 @@ aida-temp-script/         every approved Flow command, as a .ps1 with its output
 models/                   local GGUF weights — gitignored, downloaded on demand
 start-aida-19222.bat      double-clickable start — the main browser
 start-aida-19223.bat      the same for a second browser (relay only)
-INSTRUCTION.md            first run, start to finish
+docs/                     user-instructions.md, first run start to finish; user-agent-findings.md, measured client traffic
 ```
 
 ## Provider client versions

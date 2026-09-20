@@ -1900,8 +1900,9 @@ proven live under the old pre-splitting behaviour in [D59](#d59).
 
 **Chosen:** `start-aida-19222.bat` and `start-aida-19223.bat` wrap the existing
 `.ps1` launchers with `-ExecutionPolicy Bypass`; the launcher finishes on the
-extension's Setup page instead of a blank tab; and `INSTRUCTION.md` is the
-five-minute path from nothing to one command running.
+extension's Setup page instead of a blank tab; and `INSTRUCTION.md` (since
+renamed to `docs/user-instructions.md`) is the five-minute path from nothing to
+one command running.
 
 **Why a `.bat` at all.** A fresh Windows install refuses to run an unsigned
 `.ps1`, and the usual answer is to tell someone to change their machine's
