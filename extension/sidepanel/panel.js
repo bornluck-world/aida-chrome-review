@@ -146,13 +146,64 @@ function roundsLabel(n) {
  * Empty for a turn with no elapsed time reported, so the caller can append it
  * unconditionally.
  */
-function elapsed(ms) {
-  if (!Number.isFinite(ms) || ms < 1_000) return '';
+function duration(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  // Said rather than rounded away. A turn that answered instantly is a fact
+  // about that turn — a cached reply, a local model, a one-word question — and
+  // rounding it to `0s` reads as a measurement that failed.
+  if (ms < 1_000) return '<1s';
   const s = Math.round(ms / 1000);
-  if (s < 60) return ` · ${s}s`;
+  if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
-  if (m < 60) return ` · ${m}m ${s % 60}s`;
-  return ` · ${Math.floor(m / 60)}h ${m % 60}m`;
+  if (m < 60) return `${m}m ${s % 60}s`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+function elapsed(ms) {
+  // The hint keeps its floor where `duration` has none: this one ticks while
+  // the turn runs, and `<1s` turning into `1s` in the first second is a
+  // counter drawing attention to itself before it has anything to report.
+  if (!Number.isFinite(ms) || ms < 1_000) return '';
+  return ` · ${duration(ms)}`;
+}
+
+/**
+ * How long a reply took: its own stamp, less the stamp on the question.
+ *
+ * Both halves are already on the record — every message carries when it was
+ * said ([D148](../../SUMMARIZE.md#d148)) — so this is derived rather than
+ * timed, and a reread reports the same number a week later as the turn did
+ * while it ran. Nothing new is stored.
+ *
+ * It walks *back* to the nearest question rather than taking `index - 1`,
+ * because the line before a reply is not always the question: a compaction
+ * summary, a note, or a branch can sit between them. A reply with no question
+ * behind it at all — the first line of a branched conversation — has no
+ * duration to report, and says nothing rather than counting from the epoch.
+ *
+ * `list` is passed in rather than read from the module: a turn that finishes
+ * after you have switched conversations must measure against the transcript it
+ * belongs to, and `messages` by then is the other one.
+ */
+function turnTook(list, index) {
+  const answered = list?.[index];
+  if (answered?.role !== 'assistant' || !Number.isFinite(answered.at)) return null;
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const asked = list[i];
+    if (asked?.role !== 'user') continue;
+    if (!Number.isFinite(asked.at)) return null;
+    const ms = answered.at - asked.at;
+    // Two machines' clocks, or one machine's clock moved: a negative duration
+    // is not a fast reply, it is an unusable measurement.
+    return ms >= 0 ? ms : null;
+  }
+  return null;
+}
+
+/** Empty for a turn that cannot be measured, so the caller can set it blind. */
+function tookLabel(ms) {
+  const said = duration(ms);
+  return said ? `Took ${said}` : '';
 }
 
 /**
@@ -259,6 +310,12 @@ function turn(role, text = '', modelName = '', index = null, at = null) {
   rounds.className = 'who-rounds';
   who.append(label, provider, model, effort, rounds, when);
 
+  // How long the answer took. Its own element and filled later, for the reason
+  // `rounds` and `when` are: a turn is drawn the instant it starts, and it has
+  // no duration until it ends.
+  const took = document.createElement('div');
+  took.className = 'turn-took';
+
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
   // `content` may be parts rather than a string. The pictures are drawn above
@@ -296,6 +353,11 @@ function turn(role, text = '', modelName = '', index = null, at = null) {
   // Errors and notes are the panel talking, not the conversation: there is
   // nothing to quote, nothing to branch from, and a Copy on "Compacted 6
   // messages" is a control that exists because it was easy rather than useful.
+  // Above the actions row: it is a fact about the message, and putting it in
+  // that row would make it read as a fourth control. Only on the reply — the
+  // number is the distance from the question to the answer, so under the
+  // question it would be a duration for something that had not happened yet.
+  if (role === 'assistant') wrap.append(took);
   if (role === 'user' || role === 'assistant') wrap.append(turnActions(wrap, bubble));
   if (index !== null) markTurn(wrap, index);
   log.append(wrap);
@@ -304,7 +366,7 @@ function turn(role, text = '', modelName = '', index = null, at = null) {
   // the other; anything else can still shift the ones already there, so both
   // are redrawn either way.
   renderRails();
-  return { wrap, bubble, who, provider, model, effort, when, rounds };
+  return { wrap, bubble, who, provider, model, effort, when, rounds, took };
 }
 
 /**
@@ -2567,6 +2629,10 @@ function runTurn({ followId = null } = {}) {
           t.when.textContent = stamp(at);
           t.when.title = new Date(at).toLocaleString();
           t.rounds.textContent = roundsLabel(rounds);
+          // `own.messages`, not `messages`: this turn may be finishing into a
+          // conversation you have since switched away from, and the module's
+          // array is the other one by then.
+          t.took.textContent = tookLabel(turnTook(own.messages, turnIndex));
           // Now, not at creation: the reply had no place in `messages` while it
           // was still being written, and Branch needs somewhere to cut.
           markTurn(t.wrap, turnIndex);
@@ -5780,6 +5846,9 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
     // the message, so a reread says "4 rounds" a week later exactly as the
     // composer hint said it while the turn was running.
     t.rounds.textContent = roundsLabel(m.rounds);
+    // Derived from the two stamps rather than stored, so a conversation
+    // recorded before this existed reports its durations too.
+    t.took.textContent = tookLabel(turnTook(messages, i));
     // A turn that was cut before it said anything: the commands survived and
     // the words never existed. Said, rather than left as an empty bubble under
     // two tool cards, which reads as a reply that failed to render.

@@ -868,10 +868,16 @@ test('a long run says how long it has been, not only which round', () => {
   assert.match(chat, /type: 'tool_round', round: seen\.round, ms: Date\.now\(\) - started/);
   assert.match(panelJs, /`Round \$\{event\.round\}\$\{elapsed\(event\.ms\)\} — Stop ends it`/);
 
-  // Coarsest unit that is still true: seconds, then minutes, then hours.
-  assert.match(panelJs, /if \(s < 60\) return ` · \$\{s\}s`;/);
-  assert.match(panelJs, /if \(m < 60\) return ` · \$\{m\}m \$\{s % 60\}s`;/);
-  assert.match(panelJs, /return ` · \$\{Math\.floor\(m \/ 60\)\}h \$\{m % 60\}m`;/);
+  // Coarsest unit that is still true: seconds, then minutes, then hours. The
+  // ladder moved into `duration()` when the per-turn line came to need the
+  // same one, so it is asserted where it went rather than dropped — and what
+  // stays here is this line's own shape, the separator `elapsed` puts in front
+  // of it. `turn-duration.test.js` runs both, including the 59.6s case that
+  // rounds up a rung and which no source match can see.
+  assert.match(panelJs, /if \(s < 60\) return `\$\{s\}s`;/);
+  assert.match(panelJs, /if \(m < 60\) return `\$\{m\}m \$\{s % 60\}s`;/);
+  assert.match(panelJs, /return `\$\{Math\.floor\(m \/ 60\)\}h \$\{m % 60\}m`;/);
+  assert.match(panelJs, /return ` · \$\{duration\(ms\)\}`;/);
 });
 
 test('a chat tool card renders shell colour instead of printing the escapes', () => {
