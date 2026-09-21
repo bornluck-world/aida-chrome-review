@@ -238,7 +238,8 @@ test('the session id survives every hop between panel and agent', () => {
   // against no conversation at all. Measured once for real: the Overview kept
   // showing a skill that had just been unticked, because `sessionId` reached
   // the worker and stopped there.
-  const backgroundJs = readFileSync(new URL('../../extension/background.js', import.meta.url), 'utf8');
+  // The worker's handler table, shared with the web panel (D210).
+  const backgroundJs = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
   const clientJs = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
 
   // panel → worker
@@ -265,7 +266,7 @@ test('the model and the rung survive every hop too', () => {
   // answered by whatever the shared provider last pointed at — which is the
   // behaviour the binding exists to end ([D188](../../SUMMARIZE.md#d188)).
   const clientJs = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
-  const backgroundJs = readFileSync(new URL('../../extension/background.js', import.meta.url), 'utf8');
+  const backgroundJs = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
 
   for (const field of ['model', 'effort']) {
     assert.match(panelJs, new RegExp(`^      ${field}: `, 'm'), `panel → worker: ${field}`);

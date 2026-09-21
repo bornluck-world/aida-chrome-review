@@ -28,7 +28,8 @@ import { createAudit } from './shell/audit.js';
 import { createJobs } from './shell/jobs.js';
 import { createTurns } from './chat/turns.js';
 import { createKeepAwake } from './desktop/awake.js';
-import { createPortal } from './portal/routes.js';
+import { createWeb } from './web/routes.js';
+import { remoteGuard } from './middleware/remote.js';
 import { bridgeRoutes } from './routes/bridge.js';
 import { createBridge } from './mcp/bridge.js';
 import { mcpHttpRoutes } from './mcp/http.js';
@@ -52,11 +53,12 @@ export const VERSION = '0.0.1';
  *   run on one — a suite that only passes where PowerShell happens to be
  *   installed is a suite that tests the developer's laptop.
  */
-export function createContext(config, { pairing, shells } = {}) {
+export function createContext(config, { pairing, shells, peerAddress } = {}) {
   let paired = readPairedOrigins(config.home);
-  // The portal is served from the agent's own origin, so it is same-origin by
-  // construction. Listing it keeps the allowlist explicit rather than relying
-  // on browsers omitting `Origin` for same-origin requests.
+  // The web panel is served from the agent's own origin, so it is same-origin
+  // by construction — and `originGuard` now says so for any address it is
+  // opened at. These two stay listed so the allowlist still names the
+  // loopback forms explicitly rather than leaning on that rule alone.
   const portalOrigins = [`http://127.0.0.1:${config.port}`, `http://localhost:${config.port}`];
 
   // Probing for a shell costs a process spawn, so skip it when execution is
@@ -164,7 +166,10 @@ export function createContext(config, { pairing, shells } = {}) {
   ctx.relayTransport = relayTransport;
   ctx.relay = createRelay({ bridge: relayTransport, config, skills: ctx.skills });
   ctx.flow = createFlow({ transport: ctx.bridge, jobs: ctx.jobs, config, skills: ctx.skills, shells: resolvedShells });
-  ctx.portal = createPortal(ctx);
+  ctx.web = createWeb(ctx);
+  // Tests connect over loopback and describe a network caller through this;
+  // production never passes it and the socket decides.
+  ctx.peerAddress = peerAddress;
   return ctx;
 }
 
@@ -184,10 +189,22 @@ export function createApp(ctx) {
   // arbitrarily large body. That is a memory-exhaustion foot-gun on a loopback
   // port. It is tolerable here because the port is single-user and loopback-only
   // (§6.1), and it is the price of not truncating the thing Flow exists to move.
+  // A network caller (with `host: "0.0.0.0"`) reaches the web panel and nothing
+  // else. First, so nothing below — not even body parsing — runs for a request
+  // it refuses.
+  app.use(remoteGuard(ctx, ctx.peerAddress ? { peerAddress: ctx.peerAddress } : {}));
+  // Nothing served here is meant to be framed: the panel is a page of buttons
+  // that approve commands, which is the exact target clickjacking is for.
+  app.use((req, res, next) => {
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
   app.use(express.json({ limit: Infinity }));
 
   // Public: no token yet by definition.
-  app.use(ctx.portal.router);
+  app.use(ctx.web.router);
   app.use(healthRoutes(ctx));
   app.use(pairRoutes(ctx));
   // The OAuth callback carries no bearer token — it is Google's browser
@@ -199,6 +216,7 @@ export function createApp(ctx) {
   app.use(originGuard(ctx));
   app.use(requireAuth(ctx));
   app.use(gatewayRoutes(ctx));
+  app.use(ctx.web.tokenRouter);
 
   app.get('/whoami', (req, res) => {
     res.json({

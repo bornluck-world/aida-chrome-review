@@ -8000,6 +8000,9 @@ async function refresh() {
     unpaired: 'Not paired with the agent yet.',
     token_rejected: 'The stored token was rejected — pair again.',
     agent_unreachable: 'The agent is not running.',
+    // The web panel only (D210): the session ended — the password was changed
+    // from the extension, or twelve hours passed. Its Setup button signs in.
+    signed_out: 'Signed out of the web panel.',
   };
   notice(messagesByState[state] ?? state, {
     label: 'Setup',

@@ -2945,3 +2945,26 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 .quota-fill[data-tone='out'] { background: var(--bad); }
 .quota-value { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
 .quota-reset { font-size: 9.5px; color: var(--muted); margin: -1px 0 3px 0; }
+
+/*
+ * The web panel (D210): this same page, served by the agent to a browser with
+ * no extension. `data-web` is set by `extension/web/shim.js`, which only the
+ * served copy loads, so none of this applies inside the extension.
+ *
+ * Hidden: what acts on "the page you are looking at" or on this machine's
+ * screen. From a phone there is no such page, and a screenshot of the host's
+ * desktop is not what anyone opening the panel remotely means.
+ */
+html[data-web] #page,
+html[data-web] #multiTabBtn,
+html[data-web] #pickElement,
+html[data-web] #openSidePanelBtn,
+html[data-web] #attachShotRect,
+html[data-web] #attachShotPage,
+html[data-web] #attachMenu .attach-divider,
+html[data-web] #attachShotRegion,
+html[data-web] #attachShotWindow,
+html[data-web] #attachShotDesktop,
+html[data-web] #attachMonitors {
+  display: none !important;
+}

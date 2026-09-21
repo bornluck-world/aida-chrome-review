@@ -441,14 +441,16 @@ aida-chrome/
 │   │   ├── browser/ desktop/  # the machine and the browser, behind routes
 │   │   ├── sessions/ skills/  # chat state and the instructions it may carry
 │   │   ├── mcp/               # AIDA as an MCP server
-│   │   └── portal/            # the local web UI
+│   │   └── web/               # the side panel served on the port, its password (D210)
 │   └── test/                  # node:test, 45 files
 ├── extension/                 # ── Chrome MV3, the unprivileged half
 │   ├── background.js          # service worker: all agent traffic
+│   ├── lib/worker-handlers.js # the message table, shared with the web panel (D210)
 │   ├── lib/sites/index.js     # ⚠ all third-party DOM coupling, in one file
 │   ├── content/               # the one content script, chatgpt.com only
 │   ├── sidepanel/             # Chat, Flow, Relay, Models
-│   └── options/               # pairing, browser name, per-site grants
+│   ├── web/shim.js            # chrome.* for the panel when the agent serves it
+│   └── options/               # pairing, browser name, per-site grants, web password
 └── cdp/                       # live verification harness — adapters are not mocked (D14)
 ```
 
@@ -582,9 +584,11 @@ Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` i
 | `GET` | `/health` | version, `shells` (every shell that resolved) and `defaultShell`, provider count, `browsers` (attached extensions, by name) and `frontends` (paired origins — **not** a liveness signal) |
 | `POST` | `/pair` | one-time token handshake (see §6) |
 | `GET` | `/whoami` | which caller the request authenticated as — mounted on the app itself, after the auth guard |
-| `GET` | `/` | web portal UI, same origin as the API (§14 Phase 3) |
-| `POST` | `/portal/login` | pairing token → session cookie |
-| `POST` | `/portal/logout` | drop the session |
+| `GET` | `/` | the side panel itself, served — or the login page, or, with no password set, a warning ([D210](SUMMARIZE.md#d210)) |
+| `GET` | `/ext/*` | the panel's files (`sidepanel/`, `lib/`, `vendor/`, `web/`, `ui.css`), session only |
+| `POST` | `/web/login` | password → session cookie; five failures lock it, doubling from a minute to fifteen |
+| `POST` | `/web/logout` | drop the session |
+| `GET` `POST` `DELETE` | `/web/password` | status (never the hash), set, remove — **bearer token only**; set and remove end every web session |
 | **Providers** | | |
 | `GET` | `/providers` | configured providers, **asserted never to return key material** ([D51](SUMMARIZE.md#d51)) |
 | `POST` | `/providers/:name/test` | round-trip check |
@@ -645,7 +649,7 @@ Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` i
 | `GET` | `/relay/:id/stream` | SSE: turns, progress, state changes; replays the transcript |
 | `POST` | `/relay/:id/{pause,resume,stop,end}` | the §13.7 controls — 404 unless `relay.enabled` |
 
-Everything except `/health` and `/pair` requires `Authorization: Bearer <token>` (or a portal session cookie plus its CSRF header).
+Everything except `/health`, `/pair` and the web panel's own pages and login requires `Authorization: Bearer <token>` (or a web-panel session cookie plus its CSRF header). With `host: "0.0.0.0"`, a caller from another address is held to much less — see §6.1.
 
 All shell entry points share `visiblePowerShell` (default `true`). On Windows,
 the visible runner opens a separate normal PowerShell console for each job,
@@ -746,14 +750,18 @@ The relay controls are deliberately **out-of-band from the peers themselves**: y
 
 A localhost port that runs PowerShell is a real attack surface. Any page in any browser can issue requests to `127.0.0.1`. These are requirements, not hardening niceties:
 
-1. **Bind to `127.0.0.1` explicitly.** Never `0.0.0.0` — that exposes the shell endpoint to the local network.
+1. **Bind to `127.0.0.1` by default.** `0.0.0.0` is an opt-in (`"host": "0.0.0.0"` in `config.json`), changed from "never" on request so the web panel can be reached over Tailscale ([D210](SUMMARIZE.md#d210)). Nothing in between: a single LAN address would look narrower and is not.
+   - With every interface bound, **a caller whose socket is not loopback gets the web panel and nothing else** — the pages, the login, and the API on a session. It is refused the bearer token even when correct, and refused `/pair`, `/web/password`, MCP and the bridge even with a session. Decided on `req.socket.remoteAddress`, never on a header (`middleware/remote.js`).
+   - This exposes the login page to the LAN and Wi-Fi as well as Tailscale. On Windows the first bind raises the firewall prompt for `node.exe`: allow **Private** only.
 2. **Bearer token on every meaningful route.** Generated at first launch, stored in the repository-local `.aida/token`, exchanged via a short pairing code. Compare with `crypto.timingSafeEqual` over hashes, so neither value nor length leaks.
    - ✅ **Closed 2026-09-11.** The file was written `0600` and landed as `644` on NTFS, and so did `panel.json` and every subscription credential beside it — a refresh token readable by every account on the machine. `restrictToOwner` now grants the whole `.aida` directory to its owner and `S-1-5-18` and blocks inheritance, from `loadConfig`, which is the one thing that runs before anything reads the store; children already there are repaired in the same pass and later ones inherit. Owner plus SYSTEM is what `0600` means — another *user* is locked out, another process of the same user is not. Best effort: it logs and returns rather than throwing, because an agent that will not start over a permission has turned hardening into an outage ([D191](SUMMARIZE.md#d191)).
 3. **Pairing flow.** For an origin the agent has **not** seen, `POST /pair` is accepted only within a short window after startup, only from a `chrome-extension://` origin, and only with the printed single-use code. The successful origin is pinned. After pairing, the token lives in `chrome.storage.local`.
    - An origin **already pinned** re-pairs with no code and no window ([D49](SUMMARIZE.md#d49)). The token is one value shared by every client, so a second Chrome profile running the same extension is a missing copy rather than a new trust decision. A different extension cannot present a pinned origin — Chrome sets it — and a local process that forges the header can already read the token off disk.
    - A request with **no code at all** from an unknown origin is refused with `code_required` and logged at no level: it is the extension's own auto-attempt, repeating on every bridge reconnect, and warning about it would bury the real rejections.
-4. **CORS locked to two known origins** — `chrome-extension://<id>` and the portal's own loopback origin. Explicit allowlist; no wildcard, no reflected `Origin`. The portal is same-origin with the API, so it needs no CORS grant of its own; the entry exists only to make the allowlist explicit.
-   - The portal's session cookie introduces **CSRF**, which a bearer-only API did not have. Require a CSRF token on state-changing routes, `SameSite=Strict` on the cookie, and keep the `Origin` check (§6.5) in front of both.
+4. **CORS locked to known origins** — `chrome-extension://<id>` and the loopback forms of the agent's own origin. Explicit allowlist; no wildcard, no reflected `Origin`.
+   - **Plus same-origin, at any address** ([D210](SUMMARIZE.md#d210)): an `Origin` whose host equals the request's own `Host` passes, so the web panel works at a Tailscale IP. No CORS grant is sent for it. It lets a DNS-rebinding page through this check, which is safe only because what follows still needs the token or a session cookie — host-only and `SameSite=Strict`, so never sent to the rebinding name.
+   - The web panel's session cookie introduces **CSRF**, which a bearer-only API did not have. A CSRF token on state-changing routes, `SameSite=Strict` on the cookie, and the `Origin` check (§6.5) in front of both.
+   - The session is only as good as the **password** behind it: scrypt in `.aida/web-password`, set from the paired Options page and never from the port, locked for good while unset.
 5. **Reject cross-site requests.** Check `Origin` / `Sec-Fetch-Site` on every state-changing route so a random web page can't drive the agent even if it guesses the port. Non-simple `Content-Type: application/json` + a required auth header already blocks the simple-request path; this closes the rest.
 6. **Keys never leave the agent.** The extension holds the pairing token and nothing else.
 7. **Execution off by default**, `approve` as the recommended mode (§4).
@@ -855,8 +863,9 @@ aida-chrome/
 │   │   ├── sse.js                  # shared SSE writer: heartbeat, flush, client cleanup
 │   │   │
 │   │   ├── middleware/
-│   │   │   ├── auth.js             # bearer token OR portal session + CSRF
-│   │   │   ├── origin.js           # paired-origin allowlist (§6.4–6.5)
+│   │   │   ├── auth.js             # bearer token OR web-panel session + CSRF
+│   │   │   ├── origin.js           # paired-origin allowlist, plus same-origin (§6.4–6.5)
+│   │   │   ├── remote.js           # a network caller gets the web panel only (§6.1)
 │   │   │   └── errors.js           # error → JSON, never leaks stack or key material
 │   │   │
 │   │   ├── routes/                 # ── one file per group in §5
@@ -931,9 +940,11 @@ aida-chrome/
 │   │   │   ├── transport.js        # per-site routing: extension vs CDP (D12)
 │   │   │   └── cdp-transport.js    # CDP backend; injects the extension's page functions
 │   │   │
-│   │   └── portal/                 # ── local web UI (Phase 3)
-│   │       ├── routes.js           # static serve, session login, CSRF
-│   │       └── public/             # index.html, app.js, app.css, vendor/vue.min.js
+│   │   └── web/                    # ── the side panel, served (D210)
+│   │       ├── routes.js           # serves sidepanel/index.html + shim, login, lockout, CSRF
+│   │       ├── password.js         # scrypt hash in .aida/web-password; status never carries it
+│   │       ├── urls.js             # every address the banner can name, Tailscale labelled
+│   │       └── public/             # login.html, unset.html
 │   │
 │   └── test/                       # node:test — 45 files, 553 passing
 │       ├── helpers.js              # app fixture; closes keep-alive sockets
@@ -942,7 +953,7 @@ aida-chrome/
 │       ├── chat · chat-ui · chat-keepalive · openai-tools · api-catalog
 │       ├── content · rate-limit · loop-guard
 │       ├── providers · local-provider · config · sessions · files-route
-│       ├── skills · skill-surfaces · portal · mcp · supervisor
+│       ├── skills · skill-surfaces · web-panel · worker-handlers · mcp · supervisor
 │       ├── flow · flow-routes · flow-protocol · flow-ui
 │       ├── relay · relay-routes · transport-routing · cdp-transport · message-skew
 │       ├── shells                                    # the descriptor layer + both routes
@@ -951,15 +962,16 @@ aida-chrome/
 │
 ├── extension/                      # ── Chrome MV3 (unprivileged half)
 │   ├── manifest.json               # MV3; host_permissions per chat site (D49)
-│   ├── background.js               # service worker + chrome.alarms keepalive
-│   ├── ui.css                      # shared with the portal — one approval card, two shells
+│   ├── background.js               # service worker + chrome.alarms keepalive; adds chrome-only handlers
+│   ├── ui.css                      # the panel's shared styles
 │   ├── vendor/                     # third-party CSS, pinned and committed
 │   │   ├── balloon.min.css         # balloon.css 1.2.0 (MIT) — pure-CSS tooltips
 │   │   └── balloon.LICENSE.txt     # MIT notice, kept with the file it covers
 │   ├── content/
 │   │   └── chatgpt-paste.js        # keeps a large paste text, on chatgpt.com only (D136)
 │   ├── lib/
-│   │   ├── agent-client.js         # fetch + SSE against 127.0.0.1, attaches bearer token
+│   │   ├── agent-client.js         # fetch + SSE: bearer in the extension, session + CSRF in the web panel
+│   │   ├── worker-handlers.js      # the message table and port loop, run by the worker and the shim
 │   │   ├── bridge.js               # long-lived channel to the agent; reconnects
 │   │   ├── messages.js             # typed message contract: panel/content ↔ worker
 │   │   ├── storage.js              # chrome.storage.local (token, port, browser name)
@@ -970,7 +982,9 @@ aida-chrome/
 │   │       └── index.js            # ⚠ ALL third-party DOM coupling lives here
 │   ├── sidepanel/                  # Chat, Flow, Relay, Models — panel.js, panel.css
 │   │   └── markdown.js             # the transcript's renderer: parse, then build nodes (D166)
-│   └── options/                    # pairing, browser name, per-site grants
+│   ├── web/
+│   │   └── shim.js                 # chrome.runtime/storage for the served panel; never loaded by the extension
+│   └── options/                    # pairing, browser name, per-site grants, web password
 │
 ├── cdp/                            # ── live verification harness (D14)
 │   ├── start-aida.sh               # macOS/Linux launcher: agent → chrome → extension (D161)
@@ -1258,12 +1272,12 @@ One Chrome, one profile, one cookie jar — so browser tools carry the user's fu
 | | Shell | Browser | Delegate |
 | --- | --- | --- | --- |
 | Side panel (human) | ✅ | ✅ | ✅ |
-| Web portal (human) | ✅ | ❌ no page access | ✅ |
+| Web panel, served (human) | ✅ | ❌ no page access | ✅ |
 | Claude via MCP | ✅ policy | ✅ | ✅ |
 | Codex / GPT via MCP | ✅ stricter | ❌ | ❌ |
 | Web bridge peer | ✅ approve-only | ❌ | ✅ |
 
-The portal is a second *shell* for the human, not a new case — A1–A3 are reachable from either front-end, so the case count stays at 15. It simply has no page access, because it isn't running inside a browser it controls.
+The served panel is a second *shell* for the human, not a new case — A1–A3 are reachable from either front-end, so the case count stays at 15. It is the side panel itself, served by the agent behind a password ([D210](SUMMARIZE.md#d210)), with its page controls hidden, because it isn't running inside a browser it controls.
 
 Codex having no browser tools is a decision, not an oversight — [D7](SUMMARIZE.md#d7), which also lists the supporting measures (dedicated profile, origin allowlist, read-only default, never expose cookies, strip credential-shaped material before it enters a transcript).
 
@@ -1374,6 +1388,8 @@ Two front-ends from here on. The extension is the privileged one (it can see pag
 - [x] CSRF token on state-changing routes — a cookie session is forgeable in ways a bearer header is not
 - [x] Portal UI: chat, approval prompts, live job output — the same components the panel uses
 - [x] `/health` reports connected front-ends
+
+> **Since [D210](SUMMARIZE.md#d210)** the portal described here is gone: the agent serves the side panel itself at `/`, behind a password set from Options, and `/portal/login` no longer exists.
 
 Rationale and consequences: [D3](SUMMARIZE.md#d3). Two build notes that follow from it — share the UI components rather than forking the approval prompt, and do not relax the origin check to make the portal work.
 
@@ -1818,6 +1834,9 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 
 | Symptom | Cause | Where |
 | --- | --- | --- |
+| The web panel at a Tailscale or LAN address empties the composer on Send and nothing reaches the agent | A page on plain http at a non-loopback host is **not a secure context** (`http://127.0.0.1` is), and the browser withholds `crypto.randomUUID` there — the message id threw before any request. `navigator.clipboard` is withheld too | `extension/web/shim.js` — both filled in only where absent ([D210](SUMMARIZE.md#d210)) |
+| A test that sets `Host` to prove same-origin at another address sees the real one | Node's `fetch` replaces `Host` with the address it connected to, silently | `agent/test/web-panel.test.js` — `rawPost` uses `http.request`, which honours it |
+| The served panel goes on showing its buttons after the password is changed | The panel re-checks its status only while it is *not* ready, so a revoked session surfaces as every action failing | `agent-client.js` `endedSession` — in the web panel a 401 sends the page to sign-in, once |
 | A modal file dialog is left on screen by a command that has already exited | Clicking a file input opens an OS window, and no CDP command can close one; assigning a path to `input.value` is forbidden by the spec, so there is no way through the page either | `cdp/cdp.mjs` `attachToPage` — interception at every attach, and `uploadFiles` |
 | Enumerating windows finds every window except the dialog | A dialog is *owned* by the window that opened it, so it is a descendant of its owner in the UIA tree and never a child of the desktop | `cdp/dismiss-dialog.ps1` — `TreeScope::Descendants` from each top-level window |
 | A file dialog has no Cancel button to press | The modern common item dialog exposes Help, Organize, New folder and search; neither `Cancel` nor `IDCANCEL` is present | `cdp/dismiss-dialog.ps1` — `WindowPattern.Close()` |

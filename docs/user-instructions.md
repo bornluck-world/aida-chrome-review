@@ -111,12 +111,32 @@ dangerous otherwise. The panel turns the policy line red while it is on.
 
 ---
 
+## Use it from another device
+
+The same panel, in any browser — a phone over Tailscale, say.
+
+1. Open the extension's **Options** and, under **Web access**, set a password.
+   Until you do, the web panel stays locked and says so.
+2. In `config.json` add `"host": "0.0.0.0"`, then restart AIDA. The terminal
+   lists every address it can be opened at; the Tailscale one is labelled.
+   Windows asks whether to allow `node.exe` through the firewall — allow
+   **Private** networks only.
+3. On the other device open `http://<that address>:8787/` and sign in.
+
+From another device you get the panel only — Page, Tabs, Selector and
+screenshots are hidden, because there is no page there for them to act on.
+Pairing, the password and the token can only ever be used from this computer.
+
+---
+
 ## When it does not work
 
 | What you see | What it is |
 | --- | --- |
 | Panel says the agent is unreachable | The terminal from step 1 was closed. Run the `.bat` again. |
 | "That code was not accepted" | The pairing code expired — ten minutes. Restart the agent for a new one. |
+| The web panel says "No password is set" | Step 1 of *Use it from another device*: set one in Options → Web access. |
+| "Too many wrong passwords" | Five wrong tries lock sign-in for a minute, longer each time. Wait, or change the password from Options. |
 | Start refuses: "conversation with a conversation ID" | Step 6. The chat has no `/c/<id>` yet — send one message in it. |
 | Start refuses: "Make a ChatGPT conversation the active tab" | The ChatGPT tab was not in front when you clicked. Click the tab, then Refresh. |
 | Extension is off, worker "Inactive" | Chrome is showing a **Keep / Remove** review prompt for the unpacked extension. Open `chrome://extensions`, click **Keep**, then re-run the `.bat`. |
@@ -127,7 +147,7 @@ dangerous otherwise. The panel turns the policy line red while it is on.
 
 - **Commands that ran** — `aida-temp-script/`, one `.ps1` per call, with its
   output beside it. Nothing is hidden from you.
-- **Settings** — `config.json`. Execution is off by default and the agent only
-  ever listens on `127.0.0.1`.
+- **Settings** — `config.json`. Execution is off by default and the agent
+  listens on `127.0.0.1` unless you set `"host": "0.0.0.0"`.
 - **The full design and every trap already hit** — `../PLAN.md`, and `../SUMMARIZE.md`
   for why each decision went the way it did.

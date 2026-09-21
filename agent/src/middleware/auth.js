@@ -6,8 +6,8 @@ import { safeEqual } from '../token.js';
  * Two credentials, one gate:
  *   - `Authorization: Bearer <token>` — the extension and any non-browser
  *     client (curl, MCP over HTTP).
- *   - a portal session cookie — the agent's own web UI, which additionally
- *     has to clear CSRF (see portal/routes.js).
+ *   - a web-panel session cookie — the side panel served by the agent, which
+ *     additionally has to clear CSRF (see web/routes.js).
  *
  * The token remains the primary control: a localhost port that runs
  * PowerShell must be unusable by anything that hasn't been paired.
@@ -25,7 +25,7 @@ export function requireAuth(ctx) {
       return next();
     }
 
-    const session = ctx.portal?.authenticate(req);
+    const session = ctx.web?.authenticate(req);
     if (session?.rejected) {
       // A valid session with a missing or wrong CSRF token is the shape a
       // cross-site attempt takes — refuse loudly rather than falling through

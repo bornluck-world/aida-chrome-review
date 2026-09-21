@@ -42,6 +42,10 @@ async function refresh() {
   const paired = state === 'ready';
   el('pair-row').hidden = paired;
   el('unpair-row').hidden = !paired;
+  // Asked again on every refresh: pairing, or pointing this page at another
+  // port, changes which agent answers — and the first answer, from before,
+  // said "pair first" or described a different agent entirely.
+  renderWebAccess();
   return res.data;
 }
 
@@ -153,6 +157,52 @@ function explain(code) {
     default: return code;
   }
 }
+
+/* ---------- web access password ---------- */
+
+function sayWeb(text, kind = '') {
+  el('web-msg').textContent = text;
+  el('web-msg').className = `msg ${kind}`;
+}
+
+async function renderWebAccess() {
+  const res = await send(MSG.WEB_PASSWORD_STATUS);
+  if (!res.ok) {
+    el('web-state').textContent = res.error === 'not_found'
+      ? 'This agent is older than web access. Restart it.'
+      : 'Pair with the agent first.';
+    el('web-clear').hidden = true;
+    return;
+  }
+  const { set, setAt } = res.data;
+  el('web-state').textContent = set
+    ? `Password set ${setAt ? new Date(setAt).toLocaleString() : ''}. Open http://127.0.0.1:${el('port').value}/ or this computer's Tailscale address.`
+    : 'No password: the web panel is locked.';
+  el('web-set').textContent = set ? 'Change password' : 'Set password';
+  el('web-clear').hidden = !set;
+}
+
+el('web-set').addEventListener('click', async () => {
+  const password = el('web-password').value;
+  if (password.length < 8) return sayWeb('At least 8 characters.', 'bad');
+  if (password !== el('web-confirm').value) return sayWeb('The two passwords are different.', 'bad');
+
+  el('web-set').disabled = true;
+  const res = await send(MSG.WEB_PASSWORD_SET, { password });
+  el('web-set').disabled = false;
+  el('web-password').value = '';
+  el('web-confirm').value = '';
+  if (res.ok) sayWeb('Saved. Anyone signed in to the web panel has to sign in again.', 'ok');
+  else sayWeb(res.detail ?? res.error, 'bad');
+  await renderWebAccess();
+});
+
+el('web-clear').addEventListener('click', async () => {
+  const res = await send(MSG.WEB_PASSWORD_CLEAR);
+  if (res.ok) sayWeb('Removed. The web panel is locked, and everyone signed in was signed out.', 'ok');
+  else sayWeb(res.error, 'bad');
+  await renderWebAccess();
+});
 
 /* ---------- web relay site permissions ---------- */
 

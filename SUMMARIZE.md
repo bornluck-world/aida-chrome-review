@@ -8,7 +8,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | --- | --- | --- |
 | [D1](#d1) | Local HTTP agent, not Chrome Native Messaging | 2026-07-28 |
 | [D2](#d2) | Agent-with-approval, not propose-only chat | 2026-07-28 |
-| [D3](#d3) | Two front-ends: Chrome extension + local web portal | 2026-07-28 |
+| [D3](#d3) | Two front-ends: Chrome extension + local web portal (portal superseded by [D210](#d210)) | 2026-07-28 |
 | [D4](#d4) | Execution off by default; `approve` is the working mode | 2026-07-28 |
 | [D5](#d5) | Baton-passed duplex, not free-running | 2026-07-28 |
 | [D6](#d6) | Stateless workers — spawn per turn | 2026-07-28 |
@@ -206,6 +206,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D207](#d207) | The macOS arm of the file dialog, which is `choose file` and almost nothing else | 2026-09-21 |
 | [D208](#d208) | A running command follows a clock, because the position test measures what it was just given | 2026-09-21 |
 | [D209](#d209) | How long a reply took, derived from two stamps already on the record | 2026-09-21 |
+| [D210](#d210) | The side panel itself, served on the agent's port, behind a password you set | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -238,6 +239,10 @@ A Chrome extension can't spawn a process, so something local has to. Two ways to
 
 ## D3
 ### Two front-ends: Chrome extension + local web portal
+
+> **Superseded in part by [D210](#d210)** (2026-09-22): the second front-end is
+> now the side panel itself, served by the agent behind a password; the Vue
+> portal is gone. The reasoning below for having two front-ends still holds.
 
 **Chosen:** the agent serves a web UI on its own port *in addition to* the extension side panel. Shared UI components, two shells.
 
@@ -10808,3 +10813,87 @@ happened yet.
 The `elapsed()` ladder that `chat-ui.test.js` pinned as three literals moved
 into `duration()`; the guard follows it there and keeps, on the old line, the
 one thing still true of it — the ` · ` separator `elapsed` puts in front.
+
+## D210
+### The side panel itself, served on the agent's port, behind a password you set
+
+Supersedes [D3](#d3)'s portal. The request was to use AIDA from a phone over
+Tailscale, and the portal could not be that: a second UI, written early in Vue,
+that had fallen behind the panel on everything since — no sessions, no model
+picker, the default provider only. The agent now serves the **real**
+`extension/sidepanel/index.html` at `/`, and the portal is deleted.
+
+**Served, not copied.** The page is the extension's own file, rewritten on the
+way out with three injections: a `<base href="/ext/sidepanel/">` so its
+relative paths resolve, the session's CSRF token in a `<meta>`, and
+`extension/web/shim.js` ahead of `panel.js`. If the markup ever stops matching,
+serving fails loudly rather than handing out a panel with no shim. `/ext/*`
+serves the four directories the panel needs and nothing else — not the
+manifest, not the worker, not the options page.
+
+**The panel never talked to the agent; the worker did.** Sixty-four
+`send(MSG.…)` calls and four streaming ports all went to `background.js`, which
+held the token. So the handler table and the port loop moved into
+`extension/lib/worker-handlers.js`, and two hosts run it: the worker, which adds
+only what needs `chrome.*` (the side panel, the bridge restart, holding itself
+awake through a file dialog), and the shim, which stands in for
+`chrome.runtime` and `chrome.storage` in a page that has neither. One table, so
+the two cannot drift; a test fails if a message is answered by one host only.
+
+**A password, not the token.** The token is 43 characters in a file on the host
+— the wrong thing to type on a phone, and the wrong thing to put in a page. The
+password is an scrypt hash in `.aida/web-password` (N=2^15, per-record
+parameters so the cost can be raised later), never in `config.json`. Signing in
+issues the same HttpOnly, `SameSite=Strict` cookie session and CSRF pairing the
+portal had; the web panel never holds the bearer token at all. Five wrong
+passwords lock the login for a minute, doubling to fifteen — globally, not per
+address, since every tunnelled request arrives from the same place.
+
+**Until one is set, the panel is locked**, and says so on the page and in the
+banner. **It is set from the extension's Options page**, which is paired, and
+the routes refuse anything but the bearer token — a signed-in browser cannot
+change the lock it came through. A "choose a password" page on the port itself
+would belong to whoever reached it first. Setting or removing the password ends
+every web session, and the page, on its next 401, goes to sign-in by itself.
+
+**`host: "0.0.0.0"` is allowed now, and it is an opt-in.** This changes the
+§6.1 rule "never 0.0.0.0", on request. The default stays loopback. With every
+interface bound, a caller whose **socket** is not loopback gets the web panel
+and nothing else: the pages, the login, and the API on a session. It is refused
+the bearer token even when correct, and refused pairing, the password routes,
+MCP and the bridge even with a session. Pairing matters most: an eight-character
+code is about 40 bits with no rate limit of its own, open for ten minutes, and a
+right guess is the token. Decided on the socket address, never on a header —
+`Host`, `Origin` and `X-Forwarded-For` are the caller's to write.
+
+**Any address works because origin is now also checked as same-origin.** The
+allowlist named `127.0.0.1` and `localhost`; a page opened at a Tailscale IP
+posts with that IP as its `Origin`, and was refused. `originGuard` now accepts
+an `Origin` whose host equals the request's own `Host`. That lets a
+DNS-rebinding page through *that* check, and it is safe only because of what
+follows it: the token, or a cookie that is host-only and `SameSite=Strict` and
+so never sent to the rebinding name. There is no Host allowlist, by request.
+
+**Measured, not assumed: a page at a non-loopback http address is not a secure
+context.** `http://127.0.0.1` is one; `http://100.x.y.z` and a LAN address are
+not, and the browser withholds `crypto.randomUUID` there. The first Send over
+the LAN address threw on the message id before anything reached the agent, and
+the composer simply emptied. The shim fills `randomUUID` from
+`getRandomValues`, and `navigator.clipboard` from `execCommand('copy')`, only
+where absent.
+
+Shell permission is unchanged and worth saying: a chat turn's mode follows the
+provider (`shellOrigin`), not the front-end, so the web panel runs commands
+exactly as the extension does. The password is the whole of the gate.
+
+**Proven live** with a second agent on this machine bound to `0.0.0.0`, opened
+in Chrome at the Wi-Fi address — a socket the agent sees as another machine.
+Over that address `/health` and `/whoami` without a session were 401, `/pair`
+and a correct bearer token 403; the login page, then the real panel with a green
+status, Page, Selector and Dock hidden, no token in storage and no readable
+cookie; a turn from the composer answered `pong`, "Took <1s". The refactored
+worker, loaded into a throwaway profile, paired itself with the real agent and
+streamed a turn. From Options: changing the password signed the open panel out,
+the old password was refused and the new one accepted, and removing it locked
+the page on its next request. Not proven: a second physical device — there is
+no Tailscale adapter on this machine.

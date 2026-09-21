@@ -3,6 +3,8 @@ import { createApp, createContext, VERSION } from './server.js';
 import { reportAccelerators } from './providers/accelerators.js';
 import { refreshApiCatalog } from './providers/api-catalog.js';
 import { log } from './logger.js';
+import { hasPassword } from './web/password.js';
+import { webPanelUrls } from './web/urls.js';
 
 function banner(ctx) {
   const { host, port, home, shellMode } = ctx.config;
@@ -12,6 +14,14 @@ function banner(ctx) {
   log.print(`  AIDA agent ${VERSION}`);
   log.print(`  http://${host}:${port}   state: ${home}`);
   log.print(`  shell: ${shellMode}${shellMode === 'off' ? '  (set AIDA_SHELL_MODE=approve to enable)' : ''}`);
+  log.print('');
+  const passwordSet = hasPassword(home);
+  log.print(`  Web panel${passwordSet ? '' : ' (locked: NO PASSWORD SET, set one in the extension Options > Web access)'}:`);
+  for (const { url, label } of webPanelUrls(ctx.config)) log.print(`      ${url}   ${label}`);
+  if (host === '0.0.0.0') {
+    log.print('  Listening on every interface. Network callers reach the web panel only.');
+    if (!passwordSet) log.print('  WARNING: NO WEB PASSWORD. The panel is locked until one is set.');
+  }
   log.print('');
   // Must be pairedOrigins, not allowedOrigins — the latter always contains
   // the portal's own loopback aliases, so using it makes a fresh install look

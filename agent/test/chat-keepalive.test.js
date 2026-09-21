@@ -84,12 +84,15 @@ test('the ping is forwarded over the port, because the post is the keepalive', (
   // Its value is entirely in reaching `port.postMessage` — an extension API
   // call is what resets the idle timer, so a ping filtered out in the worker
   // would parse correctly and keep nothing alive.
-  const bg = readFileSync(new URL('../../extension/background.js', import.meta.url), 'utf8');
-  const loop = bg.slice(bg.indexOf('for await (const event of agent.chat('));
+  // One loop serves every port now, in the table the worker shares with the
+  // web panel (D210); the chat port is the one whose stream is `agent.chat`.
+  const shared = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
+  assert.match(shared, /\[PORT_CHAT\]: \{[^}]*agent\.chat\(/);
+  const loop = shared.slice(shared.indexOf('for await (const event of spec.stream('));
   const post = loop.indexOf('port.postMessage(event)');
-  const pingCheck = loop.indexOf("event.type !== 'ping'");
+  const pingCheck = loop.indexOf("event.type === 'ping'");
 
-  assert.ok(post > -1, 'the chat loop still forwards events');
+  assert.ok(post > -1, 'the loop still forwards events');
   assert.ok(pingCheck > post, 'every event is posted before the ping is singled out, so pings are never filtered');
 });
 

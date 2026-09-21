@@ -14,7 +14,7 @@ A local Node/Express **agent** holds the provider keys and runs shell commands �
 | --- | --- |
 | ✅ **Agent** | auth, pairing, streaming chat through a pluggable provider layer |
 | ✅ **Shell** | PowerShell and bash, probed at startup; job model, four policy modes, approval gate, audit log — **off by default** |
-| ✅ **Two front-ends** | extension side panel (page context) + local web portal |
+| ✅ **Two front-ends** | extension side panel (page context) + the same panel served by the agent, behind a password ([D210](SUMMARIZE.md#d210)) |
 | ✅ **MCP server** | stdio + Streamable HTTP, per-peer tool scoping, fail-closed approval |
 | ✅ **Web relay (D4)** | `chatgpt web ⇄ aida ⇄ claude web`, across two Chrome instances, with relay controls in the side panel |
 | ✅ **Flow** | a chat site emits strict `aida_call` JSON → AIDA runs the command → returns `aida_result`. Proven end to end on **ChatGPT, DeepSeek and Gemini**, on PowerShell |
@@ -1153,7 +1153,7 @@ outright, so a hosted link renders nothing and reports nothing.
 There is one copy, at `extension/vendor/balloon.min.css`. That location is forced
 by the extension — an extension page can only load resources inside its own
 package — and the agent, which has no such limit, serves the same file at
-`/portal/vendor/`. Copying it twice would only create something to drift.
+`/ext/vendor/` to the web panel. Copying it twice would only create something to drift.
 
 Tooltip text comes from `aria-label`, with `data-balloon-pos` choosing the side:
 
@@ -1169,8 +1169,9 @@ derived from `--fg`/`--bg` in `ui.css`, so the bubble inverts with the theme.
 
 This is a localhost port that will eventually run shell commands, so a few things are load-bearing rather than incidental:
 
-- Binds **`127.0.0.1`**, never `0.0.0.0`. Config rejects a non-loopback host at startup.
-- Every route except `/health` and `/pair` needs a bearer token (or a portal session plus its CSRF header).
+- Binds **`127.0.0.1`** by default. `"host": "0.0.0.0"` is an opt-in for reaching the web panel over Tailscale, and then a caller from another address gets **the web panel and nothing else** — refused the bearer token even when correct, and refused pairing, the password routes, MCP and the bridge ([D210](SUMMARIZE.md#d210)). Config rejects any other host at startup.
+- Every route except `/health`, `/pair` and the web panel's pages and login needs a bearer token (or a web-panel session plus its CSRF header).
+- **The web panel is locked until you set a password**, from the extension's Options page and never from the port. It is stored as an scrypt hash in `.aida/web-password`; five wrong tries lock the login; changing or removing it signs everyone out.
 - Requests carrying an `Origin` must match a paired origin. Pairing **pins** one extension rather than opening the door to all. A pinned origin re-pairs without the code ([D49](SUMMARIZE.md#d49)) — the decision was made once, and a second profile is a missing token copy, not a new extension.
 - **Site access is granted at install** ([D49](SUMMARIZE.md#d49)). Installing AIDA carries consent to read and modify pages on all seven chat origins with your logged-in sessions. This was opt-in until the click-per-site cost outweighed it; it is a deliberate widening, not an oversight.
 - **Shell execution defaults to `off`.** `approve` shows the exact command and runs nothing until you click Run; `allowlist` runs matching patterns unattended; `auto` runs every valid command unattended. There is no blocklist — on a language with `Invoke-Expression`, a blocklist is decoration ([D4](SUMMARIZE.md#d4)).

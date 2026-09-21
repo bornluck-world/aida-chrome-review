@@ -16,7 +16,9 @@ const read = (...parts) => readFileSync(join(REPOSITORY_ROOT, 'extension', ...pa
 
 test('every MSG type has a handler in the service worker', () => {
   const messages = read('lib', 'messages.js');
-  const background = read('background.js');
+  // The worker's table is the shared one plus the few handlers that need
+  // `chrome.*`, which it adds itself (D210).
+  const background = read('lib', 'worker-handlers.js') + read('background.js');
 
   // `MSG.FOO: 'aida/foo'` — the constant names, which is what the handler
   // table is keyed by.
@@ -34,7 +36,8 @@ test('every MSG type has a handler in the service worker', () => {
 
 test('the worker names the type it did not recognise', () => {
   // Without the name, a stale worker and a typo look identical from the panel.
-  const background = read('background.js');
+  // Said by `dispatch`, which both the worker and the web panel answer through.
+  const background = read('lib', 'worker-handlers.js');
   assert.match(background, /error: 'unknown_message_type', detail: message\?\.type/);
 });
 

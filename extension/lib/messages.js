@@ -112,6 +112,11 @@ export const MSG = {
   // The bridge still uses `page.js` directly — Flow and the relay *want* the
   // extension's access, because it is what drives a chat site.
   OPEN_SIDE_PANEL: 'aida/openSidePanel',
+  // The web panel's password (D210), set from the Options page. Status never
+  // carries the password or its hash.
+  WEB_PASSWORD_STATUS: 'aida/webPasswordStatus',
+  WEB_PASSWORD_SET: 'aida/webPasswordSet',
+  WEB_PASSWORD_CLEAR: 'aida/webPasswordClear',
   // The bridge sends this browser's name when it connects, so renaming has to
   // drop the stream and reconnect — otherwise the agent keeps the old name
   // until something else happens to break the connection.

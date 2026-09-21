@@ -15,8 +15,11 @@ export { REPOSITORY_ROOT };
 
 const DEFAULTS = {
   port: 8787,
-  // §6.1 — loopback only. Binding 0.0.0.0 exposes the shell endpoint to the
-  // local network, which the entire threat model assumes is impossible.
+  // §6.1 — loopback by default. `0.0.0.0` is an opt-in, set by hand in
+  // config.json, that makes the web panel reachable over Tailscale or the LAN
+  // (D210). A caller from another address then reaches the password-gated web
+  // panel and nothing else — `remoteGuard` refuses the token, pairing and
+  // every other route — so the shell endpoint is still not network-facing.
   host: '127.0.0.1',
   // §4 / D4 — execution is off until the user opts in.
   shellMode: 'off',
@@ -141,6 +144,7 @@ const DEFAULTS = {
 };
 
 const SHELL_MODES = new Set(['off', 'approve', 'allowlist', 'auto']);
+const LISTEN_HOSTS = new Set(['127.0.0.1', 'localhost', '0.0.0.0']);
 
 export const CONFIG_FILE = 'config.json';
 
@@ -202,8 +206,12 @@ function validate(config) {
   if (!Array.isArray(config.allowlist)) {
     problems.push('allowlist must be an array');
   }
-  if (config.host !== '127.0.0.1' && config.host !== 'localhost') {
-    problems.push(`host must be loopback (127.0.0.1), got ${JSON.stringify(config.host)} — see PLAN.md §6.1`);
+  // Loopback, or every interface — nothing in between. A single LAN address
+  // would look narrower than 0.0.0.0 and is not: the remote guard is what
+  // limits a network caller, and it applies the same whichever address let the
+  // connection in.
+  if (!LISTEN_HOSTS.has(config.host)) {
+    problems.push(`host must be one of ${[...LISTEN_HOSTS].join(' | ')}, got ${JSON.stringify(config.host)} — see PLAN.md §6.1`);
   }
   if (typeof config.providers !== 'object' || config.providers === null) {
     problems.push('providers must be an object');
@@ -465,4 +473,4 @@ export function loadConfig({ home = aidaHome(), configFile = configPath() } = {}
   return config;
 }
 
-export { DEFAULTS, SHELL_MODES };
+export { DEFAULTS, SHELL_MODES, LISTEN_HOSTS };

@@ -119,6 +119,35 @@
       <div class="msg" id="msg"></div>
     </div>
 
+    <!--
+      Set here, and only here: this page is paired, so it proves it is on this
+      computer. A "choose a password" page on the agent's own port would belong
+      to whoever reached it first.
+    -->
+    <div class="card" id="web-card">
+      <div class="row" style="margin-top:0">
+        <div style="flex:1">
+          <strong style="font-size:13px">Web access</strong>
+          <div class="detail" style="margin-top:4px">
+            Open this panel in any browser at the agent's address — from a phone over
+            Tailscale, for one. Locked until you set a password.
+          </div>
+          <div class="detail" id="web-state" style="margin-top:6px">Checking…</div>
+        </div>
+      </div>
+      <div class="row">
+        <input id="web-password" type="password" placeholder="New password (8+ characters)" autocomplete="new-password" />
+      </div>
+      <div class="row">
+        <input id="web-confirm" type="password" placeholder="Type it again" autocomplete="new-password" />
+      </div>
+      <div class="row">
+        <button id="web-set">Set password</button>
+        <button class="secondary" id="web-clear" hidden>Remove password</button>
+      </div>
+      <div class="msg" id="web-msg"></div>
+    </div>
+
     <div class="card">
       <div class="row" style="margin-top:0">
         <div style="flex:1">

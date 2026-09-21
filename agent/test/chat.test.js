@@ -560,7 +560,9 @@ test('a skill floor is measured against the conversation\'s model, not the one t
 
   // The panel sends the model it is bound to, and the worker passes it on.
   const panel = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
-  const background = readFileSync(new URL('../../extension/background.js', import.meta.url), 'utf8');
+  // The handler table lives in `worker-handlers.js`, shared by the worker and
+  // the web panel (D210).
+  const background = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
   assert.match(panel, /model: selectedProvider && provider === selectedProvider \? selectedModel \?\? undefined : undefined,/);
   assert.match(background, /\[MSG\.CHAT_PREVIEW\]: \(\{ provider, model, system, sessionId \}\) => agent\.previewChat\(\{ provider, model, system, sessionId \}\)/);
 });

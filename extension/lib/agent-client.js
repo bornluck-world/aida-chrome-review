@@ -16,12 +16,52 @@ class AgentError extends Error {
   }
 }
 
+/**
+ * The web panel (D210): this same client, running in a page the agent served
+ * rather than in the worker. `extension/web/shim.js` sets this before anything
+ * else loads. Null everywhere else.
+ */
+function webPanel() {
+  return globalThis.__AIDA_WEB__ ?? null;
+}
+
+/**
+ * Where the agent is, and how to prove who is asking.
+ *
+ * In the extension that is 127.0.0.1 and the bearer token. In the web panel it
+ * is **the page's own origin** — whatever address it was opened at, a
+ * Tailscale IP included — and the session cookie, which the browser attaches
+ * and no script can read, plus the CSRF token the page was served with. The
+ * web panel never holds the bearer token at all.
+ *
+ * `required` throws `not_paired` when there is no credential to send, for the
+ * streams that have always refused to start without one.
+ */
+function connection(settings, { port, token, required = false } = {}) {
+  const web = webPanel();
+  if (web) {
+    return { base: '', headers: { 'x-aida-csrf': web.csrf }, credentials: 'same-origin' };
+  }
+  const auth = token ?? settings.token;
+  if (required && !auth) throw new AgentError('not_paired', 0);
+  const headers = {};
+  if (auth) headers.authorization = `Bearer ${auth}`;
+  return { base: agentBase({ port: port ?? settings.port }), headers, credentials: undefined };
+}
+
+/**
+ * In the web panel, a 401 means the session is over: the password was changed
+ * or removed from the extension, or twelve hours passed. The page would
+ * otherwise go on showing a panel whose every button fails, since it only
+ * re-checks its status while it is *not* ready. The shim sends it to sign-in.
+ */
+function endedSession(res) {
+  if (res.status === 401) webPanel()?.signedOut?.();
+}
+
 async function request(path, { method = 'GET', body, token, port } = {}) {
   const settings = await getSettings();
-  const base = agentBase({ port: port ?? settings.port });
-  const headers = {};
-  const auth = token ?? settings.token;
-  if (auth) headers.authorization = `Bearer ${auth}`;
+  const { base, headers, credentials } = connection(settings, { port, token });
   if (body !== undefined) headers['content-type'] = 'application/json';
 
   let res;
@@ -29,6 +69,7 @@ async function request(path, { method = 'GET', body, token, port } = {}) {
     res = await fetch(`${base}${path}`, {
       method,
       headers,
+      credentials,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -40,6 +81,7 @@ async function request(path, { method = 'GET', body, token, port } = {}) {
   const data = text ? safeParse(text) : null;
 
   if (!res.ok) {
+    endedSession(res);
     throw new AgentError(data?.error ?? `http_${res.status}`, res.status, data?.detail);
   }
   return data;
@@ -116,6 +158,19 @@ export async function unpair() {
 
 export async function whoami() {
   return request('/whoami');
+}
+
+/** Whether the web panel has a password. Never the password, never a hash. */
+export async function webPasswordStatus() {
+  return request('/web/password');
+}
+
+export async function setWebPassword(password) {
+  return request('/web/password', { method: 'POST', body: { password } });
+}
+
+export async function clearWebPassword() {
+  return request('/web/password', { method: 'DELETE' });
 }
 
 export async function providers() {
@@ -326,13 +381,12 @@ export async function jobStatus(jobId) {
  */
 export async function* jobStream(jobId, { signal } = {}) {
   const settings = await getSettings();
-  if (!settings.token) throw new AgentError('not_paired', 0);
-
-  const base = agentBase({ port: settings.port });
+  const { base, headers, credentials } = connection(settings, { required: true });
   let res;
   try {
     res = await fetch(`${base}/exec/${encodeURIComponent(jobId)}/stream`, {
-      headers: { authorization: `Bearer ${settings.token}`, accept: 'text/event-stream' },
+      headers: { ...headers, accept: 'text/event-stream' },
+      credentials,
       signal,
     });
   } catch (err) {
@@ -344,6 +398,7 @@ export async function* jobStream(jobId, { signal } = {}) {
   // it finished, or whenever it last restarted — and the caller says so on the
   // card rather than treating it as a failure.
   if (!res.ok) {
+    endedSession(res);
     const data = safeParse(await res.text());
     throw new AgentError(data?.error ?? `http_${res.status}`, res.status);
   }
@@ -364,13 +419,12 @@ export async function* jobStream(jobId, { signal } = {}) {
  */
 export async function* turnStream(turnId, { signal } = {}) {
   const settings = await getSettings();
-  if (!settings.token) throw new AgentError('not_paired', 0);
-
-  const base = agentBase({ port: settings.port });
+  const { base, headers, credentials } = connection(settings, { required: true });
   let res;
   try {
     res = await fetch(`${base}/chat/turns/${encodeURIComponent(turnId)}/stream`, {
-      headers: { authorization: `Bearer ${settings.token}`, accept: 'text/event-stream' },
+      headers: { ...headers, accept: 'text/event-stream' },
+      credentials,
       signal,
     });
   } catch (err) {
@@ -378,6 +432,7 @@ export async function* turnStream(turnId, { signal } = {}) {
     throw new AgentError('agent_unreachable', 0);
   }
   if (!res.ok) {
+    endedSession(res);
     const data = safeParse(await res.text());
     throw new AgentError(data?.error ?? `http_${res.status}`, res.status);
   }
@@ -577,18 +632,17 @@ export async function browserReselect({ id, picked, port } = {}) {
 export async function* browserStream(kind, body = {}, { signal } = {}) {
   if (kind !== 'page' && kind !== 'tabs') throw new AgentError('invalid_request', 0);
   const settings = await getSettings();
-  if (!settings.token) throw new AgentError('not_paired', 0);
-
-  const base = agentBase({ port: settings.port });
+  const { base, headers, credentials } = connection(settings, { required: true });
   let res;
   try {
     res = await fetch(`${base}/browser/${kind}/stream`, {
       method: 'POST',
       headers: {
-        authorization: `Bearer ${settings.token}`,
+        ...headers,
         accept: 'text/event-stream',
         'content-type': 'application/json',
       },
+      credentials,
       body: JSON.stringify({ ...body, port: await ownPort(body.port) }),
       signal,
     });
@@ -597,6 +651,7 @@ export async function* browserStream(kind, body = {}, { signal } = {}) {
     throw new AgentError('agent_unreachable', 0);
   }
   if (!res.ok) {
+    endedSession(res);
     const data = safeParse(await res.text());
     throw new AgentError(data?.error ?? `http_${res.status}`, res.status);
   }
@@ -699,18 +754,17 @@ async function* sseEvents(res) {
  */
 export async function* chat({ messages, system, provider, model, effort, sessionId, messageId, signal }) {
   const settings = await getSettings();
-  if (!settings.token) throw new AgentError('not_paired', 0);
-
-  const base = agentBase({ port: settings.port });
+  const { base, headers, credentials } = connection(settings, { required: true });
   let res;
   try {
     res = await fetch(`${base}/chat`, {
       method: 'POST',
       headers: {
-        authorization: `Bearer ${settings.token}`,
+        ...headers,
         'content-type': 'application/json',
         accept: 'text/event-stream',
       },
+      credentials,
       // `sessionId` is named explicitly rather than spread from the caller:
       // the agent reads this conversation's memory, skills, tools and working
       // directory from it, and a field silently dropped in transit is a turn
@@ -728,6 +782,7 @@ export async function* chat({ messages, system, provider, model, effort, session
   }
 
   if (!res.ok) {
+    endedSession(res);
     const data = safeParse(await res.text());
     throw new AgentError(data?.error ?? `http_${res.status}`, res.status);
   }
@@ -737,6 +792,18 @@ export async function* chat({ messages, system, provider, model, effort, session
 
 /** Connection state for the UI, without throwing. */
 export async function status() {
+  if (webPanel()) {
+    // Signed in is the only state the web panel has: the page is not served
+    // at all without a session, so what can go wrong is the session ending —
+    // a password changed from the extension, or the 12 hours running out.
+    try {
+      const info = await health();
+      await whoami();
+      return { state: 'ready', agent: info, port: null };
+    } catch (err) {
+      return { state: 'signed_out', error: err.code };
+    }
+  }
   let settings = await getSettings();
   try {
     const info = await health(settings.port);

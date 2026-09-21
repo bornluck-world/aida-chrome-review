@@ -1,0 +1,197 @@
+import { MSG, PORT_BROWSER, PORT_CHAT, PORT_JOB, PORT_TURN } from './messages.js';
+import * as agent from './agent-client.js';
+
+/**
+ * What the UI asks for, and how each ask becomes a call to the agent.
+ *
+ * Two hosts run this. The service worker, for the side panel inside the
+ * extension; and the web panel's shim (`extension/web/shim.js`), for the same
+ * panel served by the agent to a browser that has no extension at all (D210).
+ * One table rather than two, so the served panel cannot drift from the real
+ * one: a message added here reaches both, and a message missing here is
+ * missing from both, which a test can see.
+ *
+ * Nothing here touches `chrome.*`. What does — opening the side panel,
+ * restarting the bridge, holding the worker awake through a file dialog — is
+ * the worker's, and it adds those as `extras`.
+ */
+export function createHandlers(extras = {}) {
+  const table = {
+    [MSG.HEALTH]: ({ port }) => agent.health(port),
+    [MSG.PAIR]: ({ code, port }) => agent.pair({ code, port }),
+    [MSG.UNPAIR]: () => agent.unpair().then(() => ({ unpaired: true })),
+    [MSG.STATUS]: () => agent.status(),
+    [MSG.WHOAMI]: () => agent.whoami(),
+    [MSG.PROVIDERS]: () => agent.providers(),
+    [MSG.SUBS]: () => agent.subs(),
+    [MSG.SUB_LOGIN]: ({ id }) => agent.subLogin(id),
+    [MSG.SUB_LOGOUT]: ({ id }) => agent.subLogout(id),
+    [MSG.SUB_MODELS]: ({ id }) => agent.subModels(id),
+    [MSG.SUB_QUOTA]: ({ id }) => agent.subQuota(id),
+    [MSG.SUB_SET_MODELS]: ({ id, models }) => agent.subSetModels(id, models),
+    [MSG.SUB_SET_EFFORT]: ({ id, effort }) => agent.subSetEffort(id, effort),
+    [MSG.SUB_SET_EXPANDED]: ({ id, expanded }) => agent.subSetExpanded(id, expanded),
+    [MSG.TEST_PROVIDER]: ({ name }) => agent.testProvider(name),
+    [MSG.DOWNLOAD_MODEL]: ({ name }) => agent.downloadProviderModel(name),
+    [MSG.LOAD_MODEL]: ({ name }) => agent.loadProviderModel(name),
+    [MSG.UNLOAD_MODEL]: ({ name }) => agent.unloadProviderModel(name),
+    [MSG.SET_DEVICE]: ({ name, device }) => agent.setProviderDevice({ name, device }),
+    [MSG.DELETE_MODEL]: ({ name }) => agent.deleteProviderModel(name),
+    [MSG.SET_PROVIDER_MODEL]: ({ name, model }) => agent.setProviderModel({ name, model }),
+    [MSG.CHAT_PREVIEW]: ({ provider, model, system, sessionId }) => agent.previewChat({ provider, model, system, sessionId }),
+    [MSG.CHAT_COUNT]: ({ provider, text }) => agent.countChat({ provider, text }),
+    [MSG.CHAT_COMPACT]: ({ provider, model, messages, summary, id }) => agent.compactChat({ provider, model, messages, summary, id }),
+    [MSG.CHAT_COMPACT_STOP]: ({ id }) => agent.stopCompact({ id }),
+    [MSG.CHAT_DESCRIBE_RUN]: (body) => agent.describeRun(body),
+    [MSG.EXEC_STATUS]: ({ jobId }) => agent.jobStatus(jobId),
+    [MSG.TURNS]: () => agent.turnList(),
+    [MSG.TURN_STATUS]: ({ turnId }) => agent.turnStatus(turnId),
+    [MSG.TURN_STOP]: ({ turnId }) => agent.turnStop(turnId),
+    [MSG.FILE_STAT]: ({ path }) => agent.statFile({ path }),
+    [MSG.FILE_PICK]: () => agent.pickFiles(),
+    [MSG.BROWSER_SHOT]: ({ id, mode }) => agent.shotPage({ id, mode }),
+    [MSG.DESKTOP_SHOT]: ({ mode, monitor }) => agent.shotDesktop({ mode, monitor }),
+    [MSG.DESKTOP_MONITORS]: () => agent.desktopMonitors(),
+    [MSG.SESSIONS]: () => agent.listSessions(),
+    [MSG.SESSION_NEW]: ({ title } = {}) => agent.createSession(title),
+    [MSG.SESSION_GET]: ({ id }) => agent.getSession(id),
+    [MSG.SESSION_PATCH]: ({ id, ...fields }) => agent.patchSession(id, fields),
+    [MSG.SESSION_DELETE]: ({ id }) => agent.deleteSession(id),
+    [MSG.SAVE_MEMORY]: ({ long }) => agent.saveLongMemory(long),
+    [MSG.SKILLS]: () => agent.listSkills(),
+    [MSG.BROWSER_TABS]: ({ port } = {}) => agent.browserTabs({ port }),
+    [MSG.BROWSER_PAGE]: ({ id, port, text } = {}) => agent.browserPage({ id, port, text }),
+    [MSG.BROWSER_PICK]: ({ id, port, hint } = {}) => agent.browserPick({ id, port, hint }),
+    [MSG.BROWSER_PICK_CANCEL]: () => agent.browserPickCancel(),
+    [MSG.BROWSER_RESELECT]: ({ id, picked, port } = {}) => agent.browserReselect({ id, picked, port }),
+    [MSG.SHELL_POLICY]: () => agent.shellPolicy(),
+    [MSG.SET_SHELL_MODE]: ({ origin, mode }) => agent.setShellMode({ origin, mode }),
+    [MSG.TEST_KEY]: ({ name, key }) => agent.testProviderKey({ name, key }),
+    [MSG.SAVE_KEY]: ({ name, key }) => agent.saveProviderKey({ name, key }),
+    [MSG.CLEAR_KEY]: ({ name }) => agent.clearProviderKey(name),
+    [MSG.SET_PROVIDER_OPTIONS]: ({ name, ...options }) => agent.setProviderOptions({ name, options }),
+    [MSG.SET_PROVIDER_MODELS]: ({ name, models }) => agent.setProviderModels({ name, models }),
+    [MSG.PANEL_STATE]: () => agent.panelState(),
+    [MSG.SET_MODELS_TAB]: ({ tab }) => agent.setModelsTab(tab),
+    [MSG.EXEC_DECISION]: ({ jobId, approved }) => agent.execDecision({ jobId, approved }),
+    [MSG.EXEC_KILL]: ({ jobId }) => agent.execKill({ jobId }),
+    [MSG.RELAY]: ({ path = '', method = 'GET', body }) => agent.relay({ path, method, body }),
+    [MSG.FLOW]: ({ path = '', method = 'GET', body }) => agent.flow({ path, method, body }),
+    // The web panel's password. Set from the Options page, which is paired;
+    // the agent refuses these to anything but the bearer token.
+    [MSG.WEB_PASSWORD_STATUS]: () => agent.webPasswordStatus(),
+    [MSG.WEB_PASSWORD_SET]: ({ password }) => agent.setWebPassword(password),
+    [MSG.WEB_PASSWORD_CLEAR]: () => agent.clearWebPassword(),
+  };
+  return { ...table, ...extras };
+}
+
+/**
+ * Answer one message with the reply shape `send()` expects.
+ *
+ * Never throws: the caller is either a `sendResponse` callback or a promise the
+ * panel awaits, and both want a `{ ok }` object, not a rejection.
+ */
+export async function dispatch(handlers, message) {
+  const handler = handlers[message?.type];
+  if (!handler) {
+    // Name the type. "unknown_message_type" alone leaves the panel showing an
+    // error with no way to tell a typo from a worker running an older build —
+    // which is the usual cause, because a reloaded extension page picks up new
+    // code while the service worker keeps the old one.
+    console.warn('[aida] unknown message type', message?.type);
+    return { ok: false, error: 'unknown_message_type', detail: message?.type ?? null };
+  }
+  try {
+    return { ok: true, data: await handler(message.payload ?? {}) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err?.code ?? err?.message ?? 'failed',
+      detail: err?.detail ?? err?.message ?? null,
+    };
+  }
+}
+
+/**
+ * The four streaming ports, and the one thing each differs in.
+ *
+ * - **chat**: the port disconnecting — panel closed, user hit stop — aborts the
+ *   fetch, which closes the socket, which the agent uses to abort the provider
+ *   stream. That chain is the reason this isn't sendMessage.
+ * - **turn**: following a turn that is already the agent's. Disconnecting
+ *   aborts only *this fetch*; the turn carries on, because the turn was never
+ *   this port's to end.
+ * - **browser**: Page and Tabs, step by step. Short-lived: one request, a
+ *   handful of lines, one answer — and closing the port only stops the
+ *   forwarding.
+ * - **job**: watching a command that outlived the panel that started it.
+ *   `GET /exec/:id/stream` replays the job's buffer before it forwards
+ *   anything new, so attaching late still shows the whole run.
+ */
+const PORTS = {
+  [PORT_CHAT]: {
+    stop: 'abort',
+    stream: (msg, signal) => agent.chat({ ...msg.payload, signal }),
+  },
+  [PORT_TURN]: {
+    stop: 'detach',
+    stream: (msg, signal) => agent.turnStream(msg.turnId, { signal }),
+  },
+  [PORT_BROWSER]: {
+    stop: null,
+    stream: (msg, signal) => agent.browserStream(msg.kind, msg.body ?? {}, { signal }),
+    // The browser port has always reported failures as `error`/`detail`, and
+    // the panel reads them that way.
+    failure: (err) => ({ type: 'error', error: err?.code ?? 'failed', detail: err?.message ?? String(err) }),
+  },
+  [PORT_JOB]: {
+    stop: 'abort',
+    stream: (msg, signal) => agent.jobStream(msg.jobId, { signal }),
+  },
+};
+
+const failed = (err) => ({ type: 'error', code: err?.code ?? 'failed', message: err?.message ?? String(err) });
+
+/**
+ * Drive one port to its end. Returns false for a port name that is not ours,
+ * so a host can let another listener have it.
+ *
+ * `onPing` runs on every `ping` event, after it is forwarded. The worker uses it
+ * to hold the machine awake through a long turn; the web panel passes nothing.
+ * Everything is forwarded, `ping` included: in the worker a port message is an
+ * extension API call, which is what resets its ~30 s idle timer, and a turn
+ * that shells out has no other traffic for as long as the command runs.
+ */
+export function servePort(port, { onPing = null } = {}) {
+  const spec = PORTS[port.name];
+  if (!spec) return false;
+
+  const controller = new AbortController();
+  let active = false;
+  port.onDisconnect.addListener(() => controller.abort());
+
+  port.onMessage.addListener(async (msg) => {
+    if (spec.stop && msg?.type === spec.stop) return controller.abort();
+    if (msg?.type !== 'start' || active) return;
+    active = true;
+
+    try {
+      for await (const event of spec.stream(msg, controller.signal)) {
+        if (controller.signal.aborted) break;
+        port.postMessage(event);
+        if (event.type === 'ping') onPing?.();
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) port.postMessage((spec.failure ?? failed)(err));
+    } finally {
+      // The panel may already be gone; posting into a dead port throws.
+      try {
+        port.postMessage({ type: 'closed' });
+      } catch {
+        /* port already disconnected */
+      }
+    }
+  });
+  return true;
+}

@@ -392,7 +392,8 @@ test('a provider row is a label, so the model name is part of the tick target', 
 
 test('the extension carries the tick and the tab through its own message layer', () => {
   const messages = readFileSync(join(root, 'extension/lib/messages.js'), 'utf8');
-  const background = readFileSync(join(root, 'extension/background.js'), 'utf8');
+  // The worker's handler table, shared with the web panel (D210).
+  const background = readFileSync(join(root, 'extension/lib/worker-handlers.js'), 'utf8');
   const client = readFileSync(join(root, 'extension/lib/agent-client.js'), 'utf8');
   for (const name of ['SET_PROVIDER_MODELS', 'SET_MODELS_TAB', 'PANEL_STATE']) {
     assert.ok(messages.includes(`${name}:`), `${name} is declared`);
