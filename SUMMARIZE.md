@@ -205,6 +205,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D206](#d206) | A file dialog is prevented at every attach, because nothing can close one afterwards | 2026-09-20 |
 | [D207](#d207) | The macOS arm of the file dialog, which is `choose file` and almost nothing else | 2026-09-21 |
 | [D208](#d208) | A running command follows a clock, because the position test measures what it was just given | 2026-09-21 |
+| [D209](#d209) | How long a reply took, derived from two stamps already on the record | 2026-09-21 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -10730,3 +10731,50 @@ where it went. `flow-ui.test.js` enforces a house rule — every `scrollTop =`
 states its condition on its own line, so a polled list cannot scroll itself out
 from under a reader — and `readerIsAway()` joins `grew` and `nearBottom` as a
 third named guard rather than the rule gaining an exception.
+
+## D209
+### How long a reply took, derived from two stamps already on the record
+
+Every turn carries the time it was said ([D148](#d148)), and the reply carries
+how many tool rounds it took ([D149](#d149)) — but not how long it took, which
+is the number you actually want when rereading a transcript to work out where
+an afternoon went. It is now on the reply, above the actions row.
+
+**Derived, not timed.** The two stamps are already stored, so this is
+`answer.at - question.at` computed at render and nothing new is written to
+disk. A conversation recorded before this existed reports its durations on the
+next reread, and nothing has to migrate.
+
+**It walks back to the question rather than taking `index - 1`.** The line
+above a reply is not reliably the question: a compaction summary sits between
+the lines it covers, and a note is a line too. Two replies against one question
+— a turn rewritten in place, a continued one — each measure from that question
+rather than from each other.
+
+**What cannot be measured says nothing.** A reply with no question behind it is
+the first line of a branched conversation, and counting from the epoch would
+report fifty-four years; a line written before messages carried a time has no
+stamp to subtract; a negative difference is a clock that moved, not a fast
+reply. All four answer `null`, and `.turn-took:empty` collapses the element so
+`.turn`'s 3px gap does not leave a hole where the answer was "nothing".
+
+**Sub-second says `<1s`**, where the running hint says nothing below a second.
+The ladder is shared — `duration()` — but the floors differ on purpose: the
+hint ticks while the turn runs, and `<1s` becoming `1s` in the first second is
+a counter reporting on itself. A finished turn that answered instantly is a
+fact about that turn, and `0s` would read as a measurement that failed.
+
+**It is measured from Send, so it includes everything.** The user message is
+stamped in `ask()` at the moment it is pushed, so an approval left unanswered
+for five minutes, a retry ladder's backoff and forty tool rounds are all inside
+the number. That is the reading the request asked for — time consumed by the
+exchange, not model time — but it means a long duration is not on its own
+evidence of a slow model.
+
+Only on the reply. The number is the distance from the question to the answer,
+so under the question it would be a duration for something that had not
+happened yet.
+
+The `elapsed()` ladder that `chat-ui.test.js` pinned as three literals moved
+into `duration()`; the guard follows it there and keeps, on the old line, the
+one thing still true of it — the ` · ` separator `elapsed` puts in front.
