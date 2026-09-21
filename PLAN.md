@@ -35,7 +35,7 @@ no directory, so the dialog is the agent's: `POST /files/pick` opens a WinForms
 `/files/stat` does. **macOS too, since [D207](SUMMARIZE.md#d207)**: `pick.sh`
 and `pick.applescript` beside `pick.ps1`, where the whole dialog is `choose
 file` and the interesting part is building JSON in AppleScript so a filename
-containing a newline, a quote or a backslash arrives whole. Verified live on macOS 2026-09-21: the panel in front, and a picked path back through the whole chain. Linux has no arm
+containing a newline, a quote or a backslash arrives whole. Verified live on macOS 2026-09-21: the panel in front, one path and five ⌘-clicked paths back through the whole chain in order, and Cancel answering in 4.9s as `cancelled: dismissed` — the time is the assertion, since a cancel that was not re-raised would have opened a second panel instead of returning. Linux has no arm
 and `picker_unsupported` is a first class answer — the typed box stays for it,
 and for a path already in hand.
 Several files land as one line each, and pressing a file tag again checks the

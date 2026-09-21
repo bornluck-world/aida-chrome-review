@@ -10633,6 +10633,13 @@ that way and then asked to do the choosing: the panel is the Finder's, and the
 Finder raises it. Measured `before=Code → during=Finder`, and a live pick
 answered in 50 seconds where the two before it ran the full five minutes out.
 
+**Verified live on macOS, 2026-09-21**, and the three that needed a person all
+needed one: the panel in front and one file back through the whole chain; five
+files ⌘-clicked, back in order, logged as `count:5` and never as paths; and
+Cancel answering in 4.9 seconds with `{ paths: [], cancelled: 'dismissed' }` —
+the time being the assertion, because a cancel that was *not* re-raised would
+have fallen through and opened a second panel rather than returning.
+
 That costs an **Automation permission** — *… wants to control Finder* —
 prompted once by macOS. So it is *tried*, not required: a refusal falls through
 to asking directly, which still works and still opens behind. Worse, and much
