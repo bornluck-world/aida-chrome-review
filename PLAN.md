@@ -750,7 +750,7 @@ The relay controls are deliberately **out-of-band from the peers themselves**: y
 
 A localhost port that runs PowerShell is a real attack surface. Any page in any browser can issue requests to `127.0.0.1`. These are requirements, not hardening niceties:
 
-1. **Bind to `127.0.0.1` by default.** `0.0.0.0` is an opt-in (`"host": "0.0.0.0"` in `config.json`), changed from "never" on request so the web panel can be reached over Tailscale ([D210](SUMMARIZE.md#d210)). Nothing in between: a single LAN address would look narrower and is not.
+1. **Bind to `127.0.0.1` by default.** `0.0.0.0` is an opt-in (`"host": "0.0.0.0"` in `config.json`), changed from "never" on request so the web panel can be reached over Tailscale ([D210](SUMMARIZE.md#d210)). Nothing in between: a single LAN address would look narrower and is not. **This repository's own `config.json` sets it** (2026-09-22, on request), so a checkout run as-is listens on every interface; the code default is still loopback.
    - With every interface bound, **a caller whose socket is not loopback gets the web panel and nothing else** — the pages, the login, and the API on a session. It is refused the bearer token even when correct, and refused `/pair`, `/web/password`, MCP and the bridge even with a session. Decided on `req.socket.remoteAddress`, never on a header (`middleware/remote.js`).
    - This exposes the login page to the LAN and Wi-Fi as well as Tailscale. On Windows the first bind raises the firewall prompt for `node.exe`: allow **Private** only.
 2. **Bearer token on every meaningful route.** Generated at first launch, stored in the repository-local `.aida/token`, exchanged via a short pairing code. Compare with `crypto.timingSafeEqual` over hashes, so neither value nor length leaks.
