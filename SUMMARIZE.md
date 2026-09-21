@@ -204,6 +204,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D205](#d205) | Attach opens the machine's own file dialog, because a browser cannot name a path | 2026-09-20 |
 | [D206](#d206) | A file dialog is prevented at every attach, because nothing can close one afterwards | 2026-09-20 |
 | [D207](#d207) | The macOS arm of the file dialog, which is `choose file` and almost nothing else | 2026-09-21 |
+| [D208](#d208) | A running command follows a clock, because the position test measures what it was just given | 2026-09-21 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -10669,3 +10670,63 @@ That second one also retires a claim this file used to make on the Windows
 side's behalf — *killing the process closes the window with it, which is the
 whole cleanup*. True where the dialog **is** the process. Not true wherever the
 script merely starts one.
+
+## D208
+### A running command follows a clock, because the position test measures what it was just given
+
+The transcript has two automatic scrolls and they ask different questions.
+`scroll()` asks about **position** — move only while the view is already
+within 120px of the bottom — and `catchUp()` asks about the **clock**: has the
+reader touched anything in the last ten seconds ([D123](#d123)). Tool output
+was wired to the first one, and the first one cannot answer for it.
+
+Every caller appends before it asks. `scroll()` runs after `paint()`, after
+`log.append(card)`, after the `<pre>` is rewritten — so the content that just
+arrived is on screen when the slack is measured, and its own height counts
+against that slack. Lifted out of `panel.js` and driven against a scroller
+clamped the way a real one is, reader pinned to the bottom, ten writes:
+
+```
++ 20px per write  ->  followed 10/10, ended 0px below the fold
++ 60px per write  ->  followed 10/10, ended 0px below the fold
++119px per write  ->  followed 10/10, ended 0px below the fold
++120px per write  ->  followed  0/10, ended 1200px below the fold
++300px per write  ->  followed  0/10, ended 3000px below the fold
+```
+
+A cliff, exactly at the slack. And `scroll()` holds no state, so nothing ever
+re-arms it: one write over the line and the rest of the command plays out off
+screen until the round ends. Prose mostly stays under it — `PAINT_MS` is 120ms,
+so a paint is a line or two in a 345px panel — but `tool_output` is not
+throttled at all, and a chunk of build log clears 120px on its first line.
+
+So output that is still arriving asks the clock instead. `readerIsAway()` is
+that question, in one place, and both scrolls now go through it — `catchUp()`
+at a boundary, `follow()` on every chunk. The bargain is the one [D123](#d123)
+already struck and is unchanged: a scroll of your own buys ten seconds, every
+wheel, drag or key restarts them, and after that the view goes back to the end.
+
+**`follow()` is instant where `catchUp()` is smooth**, which is not a style
+choice. A smooth scroll is an animation of a few hundred milliseconds towards a
+target the next chunk has already invalidated; output arriving faster than the
+animation never reaches the bottom at all, it slides along behind itself. A
+boundary is a single jump and keeps the animation. A stream is not a jump.
+
+`tool_started` takes it too. The card going up is the start of the result, and
+`approvalCard` appends it with `scroll()` — so a card taller than 120px, or a
+command that prints nothing until it finishes, would sit off screen for the
+whole run.
+
+**What this does not touch.** Streamed prose, thinking, and the approval card
+still call `scroll()` and still have the cliff. That is deliberate scope, not an
+oversight: the ask was about running tools. The cliff is real on those paths and
+the fix there is the same shape — read the slack *before* the mutation, or hold
+a follow flag that only reader input clears.
+
+Two pinned guards moved rather than loosened. `chat-ui.test.js` pinned
+`catchUp`'s condition as a literal; the comparison moved into `readerIsAway()`,
+so the guard now asserts `catchUp` defers to it **and** asserts the comparison
+where it went. `flow-ui.test.js` enforces a house rule — every `scrollTop =`
+states its condition on its own line, so a polled list cannot scroll itself out
+from under a reader — and `readerIsAway()` joins `grew` and `nearBottom` as a
+third named guard rather than the rule gaining an exception.
