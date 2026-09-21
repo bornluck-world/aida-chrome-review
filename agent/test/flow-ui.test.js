@@ -190,7 +190,12 @@ test('no polled list scrolls itself on every render', () => {
   const scrolls = [...panelJs.matchAll(/^.*scrollTop = .*$/gm)].map((m) => m[0].trim());
   assert.ok(scrolls.length >= 3, 'expected the chat log and both histories');
   for (const line of scrolls) {
-    assert.match(line, /^if \((grew|nearBottom)\)/,
+    // `readerIsAway()` is the third: a command still printing goes to the end
+    // of its own output unless the reader has touched the transcript in the
+    // last ten seconds. It is the same rule — the condition is on the line —
+    // and not the same test as `nearBottom`, which asks about position and
+    // cannot answer for content it has already been given.
+    assert.match(line, /^if \((grew|nearBottom|readerIsAway\(\))\)/,
       `an unguarded auto-scroll would fight the poll: ${line}`);
   }
 });

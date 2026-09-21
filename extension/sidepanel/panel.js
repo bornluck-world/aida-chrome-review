@@ -1014,11 +1014,51 @@ for (const type of READER_INPUT) {
   );
 }
 
+/**
+ * Whether the reader has left the transcript alone long enough to move it.
+ *
+ * The one condition both automatic scrolls answer to, in one place so they
+ * cannot drift: `catchUp()` asks it at a boundary, `follow()` asks it on every
+ * chunk of a command that is still running. Asking the *clock* rather than the
+ * *position* is the whole point — see `follow()`.
+ */
+function readerIsAway() {
+  return performance.now() - lastReaderMove >= READER_GRACE_MS;
+}
+
 function catchUp() {
-  if (performance.now() - lastReaderMove < READER_GRACE_MS) return;
+  if (!readerIsAway()) return;
   // Smooth, so it reads as the transcript following you rather than as a jump
   // with no cause.
   log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' });
+}
+
+/**
+ * Stay at the end of output that is still arriving.
+ *
+ * `scroll()` follows by *position* — it moves only while the view is already
+ * within 120px of the bottom — and that is the wrong question to ask about a
+ * running command, because the thing being measured is the thing just
+ * appended. Measured, with `scroll()` lifted out of this file and driven
+ * against a scroller pinned to the bottom: at 119px of new content per write
+ * it followed 10 times out of 10, and at 120px it followed **zero** times out
+ * of 10 and finished 1,200px below the fold. A single chunk of build log
+ * clears that on its first line, and nothing re-arms it — `scroll()` holds no
+ * state, so the rest of the command plays out off screen.
+ *
+ * So this asks what `catchUp()` asks: has the reader touched anything in the
+ * last ten seconds. Scrolling up buys ten seconds of being left alone and the
+ * clock restarts on every wheel, drag or key; after that the view goes back to
+ * the end, which is where a command that is still printing actually is.
+ *
+ * **Instant, where `catchUp()` is smooth**, and that is not a style choice. A
+ * smooth scroll is an animation of a few hundred milliseconds towards a target
+ * the next chunk has already invalidated, so output arriving faster than the
+ * animation never reaches the bottom at all — it slides forever behind itself.
+ * A boundary is a single jump and deserves the animation; a stream is not.
+ */
+function follow() {
+  if (readerIsAway()) log.scrollTop = log.scrollHeight;
 }
 
 /* ---------- the rails beside the transcript ---------- */
@@ -2315,6 +2355,12 @@ function runTurn({ followId = null } = {}) {
         // or deny it is meaningless.
         card.querySelector('.tool-actions')?.remove();
         setToolStatus(card, 'Running…');
+        // A card going up is the start of the result, so it comes into view on
+        // the same clock the output will. `approvalCard` appended it with
+        // `scroll()`, which is a position test and drops out on a card taller
+        // than 120px — and a command that prints nothing until it finishes
+        // would then sit off screen for its whole run.
+        follow();
         // In `auto` mode this is the first event about the call, so it is also
         // where the record learns what ran — and the command and its purpose
         // are kept whole, because they are short and they *are* the record of
@@ -2363,7 +2409,10 @@ function runTurn({ followId = null } = {}) {
           // pane shows everything the job produced, and only what goes to disk
           // is bounded.
           runFor(event.jobId).output = raw;
-          scroll();
+          // The end of a running command, not "the end if we happen to still
+          // be near it". `follow()` says why the position test cannot answer
+          // this one.
+          follow();
         }
         break;
       }

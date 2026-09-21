@@ -478,8 +478,17 @@ test('a finished reply comes back to the reader, unless the reader is reading', 
   assert.match(panelJs, /const READER_GRACE_MS = 10_000;/);
   const fn = panelJs.slice(panelJs.indexOf('function catchUp()'));
   const body = fn.slice(0, fn.indexOf('\n}'));
-  assert.match(body, /if \(performance\.now\(\) - lastReaderMove < READER_GRACE_MS\) return;/);
+  assert.match(body, /if \(!readerIsAway\(\)\) return;/);
   assert.match(body, /log\.scrollTo\(\{ top: log\.scrollHeight, behavior: 'smooth' \}\)/);
+  // The comparison itself moved out when `follow()` came to need the same
+  // question on every chunk of a running command. Asserted where it went
+  // rather than dropped: two scrolls sharing one clock is the point, and a
+  // guard that stopped checking the clock would be no guard.
+  const asks = panelJs.slice(panelJs.indexOf('function readerIsAway()'));
+  assert.match(
+    asks.slice(0, asks.indexOf('\n}')),
+    /return performance\.now\(\) - lastReaderMove >= READER_GRACE_MS;/,
+  );
   // A panel just opened has no reader to defer to, and `performance.now()`
   // starts near zero — so 0 would read as "scrolled a moment ago" and the
   // first reply of a session would be the one that never caught up.
