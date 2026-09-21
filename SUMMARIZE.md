@@ -10740,13 +10740,23 @@ how many tool rounds it took ([D149](#d149)) — but not how long it took, which
 is the number you actually want when rereading a transcript to work out where
 an afternoon went. It is now on the reply, above the actions row.
 
-**Derived, not timed.** The two stamps are already stored, so this is
-`answer.at - question.at` computed at render and nothing new is written to
-disk. A conversation recorded before this existed reports its durations on the
-next reread, and nothing has to migrate.
+**The turn measures itself, and the stamps are the fallback.** `done` now
+carries `ms`, taken end to end on the agent's own clock from `turn.startedAt`
+— the moment the turn was *registered*, not the moment anyone attached — and
+the panel stores it on the reply as `took`. That is what a resumed turn needs:
+it began before the panel now watching it ever connected, so every stamp the
+panel holds starts at the reattach. It is also one clock rather than two, where
+`answer.at - question.at` is the panel's stamp minus the panel's stamp with the
+agent's work in between.
 
-**Turns are not reliably paired, so it measures from the previous *line*, not
-from the previous *question*.** In a paired exchange those are the same line
+Where `took` is absent the duration is still derived from the stamps, and that
+is not a transitional path: a turn that was **cut** never sends `done`, and a
+transcript recorded before this has only its stamps. Both keep working, and a
+nonsense `took` on the record — negative, `NaN`, a string — falls back rather
+than being believed.
+
+**The fallback measures from the previous *line*, not the previous *question*,
+because turns are not reliably paired.** In a paired exchange those are the same line
 and the number is identical; where they differ, the previous line is the one
 that stays honest. Three shapes, and the first is not hypothetical — it is in
 this repo's own transcripts:

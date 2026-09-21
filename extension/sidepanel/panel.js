@@ -204,7 +204,15 @@ function elapsed(ms) {
  */
 function turnTook(list, index) {
   const answered = list?.[index];
-  if (answered?.role !== 'assistant' || !Number.isFinite(answered.at)) return null;
+  if (answered?.role !== 'assistant') return null;
+  // What the turn measured of itself, end to end on the agent's one clock and
+  // from the moment the turn was *registered* — which is the answer for a
+  // resumed turn, where every stamp the panel holds begins at the reattach.
+  if (Number.isFinite(answered.took) && answered.took >= 0) return answered.took;
+  // Derived, for every line written before the turn reported its own: a turn
+  // that was cut never sent `done`, and a transcript recorded before this
+  // existed has only its stamps.
+  if (!Number.isFinite(answered.at)) return null;
   const before = list[index - 1];
   if (!Number.isFinite(before?.at)) return null;
   const ms = answered.at - before.at;
@@ -2070,6 +2078,10 @@ function runTurn({ followId = null } = {}) {
    * compaction without anything having to be kept in step.
    */
   let turnSpend = null;
+  // How long the turn took, as the agent measured it. Null until `done`, and
+  // null for good on a turn that was cut — `turnTook` falls back to the stamps
+  // rather than inventing one.
+  let turnMs = null;
   let thinkingKept = '';
   /**
    * Reasoning from the rounds that are over, one entry per round.
@@ -2244,6 +2256,10 @@ function runTurn({ followId = null } = {}) {
       effort: turnEffort ?? undefined,
       at,
       ...(rounds ? { rounds } : {}),
+      // Bookkeeping like `at` and `rounds`: stored on disk, stripped before
+      // the wire, and what makes a reopened transcript report the same
+      // duration a week later that the turn reported while it ran.
+      ...(Number.isFinite(turnMs) ? { took: turnMs } : {}),
       // The reasoning and the commands that produced this reply, so a reopened
       // conversation is the same conversation. Panel bookkeeping like `model`
       // and `at` — stored on disk, stripped before the wire.
@@ -2311,6 +2327,12 @@ function runTurn({ followId = null } = {}) {
         if (snap.model) turnModel = snap.model;
         if (snap.provider) turnProvider = snap.provider;
         if (snap.effort !== undefined) turnEffort = snap.effort;
+        // A turn that finished while nobody was watching reports no `done` to
+        // this panel — the snapshot is what it gets instead. Both stamps are
+        // the agent's, so the subtraction stays on one clock.
+        if (Number.isFinite(snap.startedAt) && Number.isFinite(snap.finishedAt)) {
+          turnMs = snap.finishedAt - snap.startedAt;
+        }
         // Onto the bubble this turn is writing into, not the first one: a
         // reattach mid-run happens after any number of round boundaries.
         stampWho(target(), { provider: turnProvider, model: turnModel, effort: turnEffort });
@@ -2624,6 +2646,8 @@ function runTurn({ followId = null } = {}) {
         // composed there, and a field set after it lands on the previous
         // version of a record that is rewritten in place.
         if (event.spend) turnSpend = event.spend;
+        // Before `recordTurn`, which is what writes it down.
+        if (Number.isFinite(event.ms)) turnMs = event.ms;
         const t = target();
         // The last of many writes rather than the only one, and the one that
         // knows the reply is finished. `model` rides with the message so the
@@ -5342,6 +5366,10 @@ async function openSession(id) {
       role: m.role,
       content: m.content,
       ...(m.model ? { model: m.model } : {}),
+      // Named here for the reason the comment below gives about `rounds`: a
+      // field the store keeps and this list forgets is written to disk,
+      // returned by the route, and dropped on the way back in.
+      ...(Number.isFinite(m.took) ? { took: m.took } : {}),
       // Beside the model, and named here for exactly the reason the comment
       // below gives about `rounds`: a field the store keeps and this list
       // forgets is written to disk, returned by the route, and dropped on the

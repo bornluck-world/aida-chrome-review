@@ -120,6 +120,14 @@ function invalidPatch(body) {
       // before the wire, kept on disk — so a reopened transcript can still put
       // a time against each turn instead of only against the session.
       if (m.at !== undefined && !Number.isFinite(m.at)) return 'message at must be a timestamp in milliseconds';
+      // How long the turn took to produce it, in milliseconds, measured end to
+      // end on the agent's own clock. A duration, not a timestamp — the panel
+      // can derive one from two stamps and does for every line written before
+      // this, but a resumed turn began before the panel now watching it ever
+      // connected, and only this side knows when.
+      if (m.took !== undefined) {
+        if (!Number.isFinite(m.took) || m.took < 0) return 'message took must be a duration in milliseconds';
+      }
       // How many tool rounds the reply took, shown beside the model name. A
       // count, not a duration: three rounds is what makes an answer that took
       // four minutes explicable when you read it back a week later.

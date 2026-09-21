@@ -94,6 +94,41 @@ test('turns are not reliably paired, and the measurement holds when they are not
   assert.equal(turnTook(twice, 2), 20_000, 'the second reply reports its own time, not the pair');
 });
 
+test('the turn\'s own measurement wins over anything the stamps imply', () => {
+  const t = (n) => 1_700_000_000_000 + n * 1_000;
+
+  // A resumed turn is the case the stamps cannot answer. It began before this
+  // panel connected, so the question it is answering may be minutes older than
+  // the reattach — or, after a reload, the panel's stamps may not describe the
+  // same run at all. `took` is measured end to end on the agent's clock from
+  // the moment the turn was registered, so it is believed over the arithmetic.
+  const resumed = [
+    { role: 'user', at: t(0) },
+    { role: 'assistant', at: t(30), took: 95_000 },
+  ];
+  assert.equal(turnTook(resumed, 1), 95_000, 'not the 30s the two stamps imply');
+
+  // Zero is a measurement, not a missing one.
+  assert.equal(turnTook([{ role: 'user', at: t(0) }, { role: 'assistant', at: t(9), took: 0 }], 1), 0);
+
+  // And a turn that was cut never sent `done`, so there is nothing to believe
+  // and the stamps are all there is.
+  const cut = [
+    { role: 'user', at: t(0) },
+    { role: 'assistant', at: t(14) },
+  ];
+  assert.equal(turnTook(cut, 1), 14_000);
+
+  // A nonsense value on the record is not preferred to arithmetic that works.
+  for (const took of [-1, NaN, 'soon', null]) {
+    assert.equal(
+      turnTook([{ role: 'user', at: t(0) }, { role: 'assistant', at: t(14), took }], 1),
+      14_000,
+      `took=${String(took)} falls back to the stamps`,
+    );
+  }
+});
+
 test('what cannot be measured is not guessed', () => {
   const t = (n) => 1_700_000_000_000 + n * 1_000;
 
@@ -175,4 +210,76 @@ test('the transcript holds only questions and replies, which is what makes the p
       await agent.close();
     }
   })();
+});
+
+test('the agent reports the duration it measured, and the store keeps it', async (t) => {
+  // The other half, end to end: the route has to *send* the number and the
+  // store has to accept it, and neither is visible from `panel.js`. A turn
+  // that is slow on purpose, so a duration of zero would prove nothing.
+  const { startTestAgent } = await import('./helpers.js');
+  const { ProviderError } = await import('../src/providers/base.js');
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const provider = {
+    name: 'stub',
+    type: 'stub',
+    model: 'stub-1',
+    supportsTools: false,
+    async *stream() {
+      yield { type: 'text', text: 'hello' };
+      await new Promise((r) => setTimeout(r, 120));
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  };
+  agent.ctx.providers = {
+    size: 1,
+    default: provider,
+    resolve: (name) => {
+      if (name && name !== provider.name) throw new ProviderError('unknown_provider', 'no');
+      return provider;
+    },
+    list: () => [{ name: 'stub', type: 'stub', model: 'stub-1', ok: true, isDefault: true }],
+  };
+
+  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+  const res = await agent.fetch('/chat', {
+    method: 'POST',
+    headers: auth,
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'go' }] }),
+  });
+  const body = await new Response(res.body).text();
+  const done = body
+    .split('\n')
+    .filter((line) => line.startsWith('data: '))
+    .map((line) => JSON.parse(line.slice(6)))
+    .findLast((event) => event.type === 'done');
+
+  assert.ok(done, 'the turn ended');
+  assert.ok(Number.isFinite(done.ms), 'done carries how long the turn took');
+  assert.ok(done.ms >= 100, `measured across the stream, not at its start (${done.ms}ms)`);
+  assert.ok(done.ms < 60_000, `and is a duration, not a timestamp (${done.ms})`);
+
+  // And it survives the trip to disk and back, because a number the panel
+  // shows live and forgets on reload is the wrong half of a transcript's life.
+  const created = await (await agent.fetch('/sessions', { method: 'POST', headers: auth, body: '{}' })).json();
+  const reply = { role: 'assistant', content: 'hello', at: 1_700_000_000_000, took: done.ms };
+  const patched = await (await agent.fetch(`/sessions/${created.id}`, {
+    method: 'PATCH', headers: auth,
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'go' }, reply] }),
+  })).json();
+  assert.equal(patched.messages[1].took, done.ms, 'stored as given');
+
+  const read = await (await agent.fetch(`/sessions/${created.id}`, { headers: auth })).json();
+  assert.equal(read.messages[1].took, done.ms, 'and read back the same');
+
+  // Checked like anything else written to disk.
+  for (const took of [-1, 'soon', null, Infinity]) {
+    const status = (await agent.fetch(`/sessions/${created.id}`, {
+      method: 'PATCH', headers: auth,
+      body: JSON.stringify({ messages: [{ role: 'assistant', content: 'x', took }] }),
+    })).status;
+    assert.equal(status, 400, `took=${String(took)} must not reach the file`);
+  }
 });

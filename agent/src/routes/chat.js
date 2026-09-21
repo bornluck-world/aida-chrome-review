@@ -1176,12 +1176,26 @@ export function chatRoutes(ctx) {
             // Withhold `done` until the loop actually ends, so the client
             // doesn't mark the turn complete midway through a tool call.
             if (toolCalls.length === 0) {
-              // Named fields rather than a spread: `reported` is bookkeeping
-              // for this loop, and a flag that rode out to the client would be
-              // stored on the message and validated forever.
+              /*
+               * How long the whole turn took, on **one** clock.
+               *
+               * The panel could subtract the question's stamp from the reply's
+               * and mostly be right, and that is still the fallback for every
+               * line recorded before this — but mostly is the problem. Those
+               * two stamps are the panel's, this turn's start is the agent's,
+               * and a turn that was *resumed* began before the panel that is
+               * now watching it ever connected. Measuring both ends here
+               * answers all three: `started` is `turn.startedAt`, stamped when
+               * the turn was registered rather than when anyone attached.
+               *
+               * It rides out on `done` and is stored against the message, so
+               * — per the note this replaces — it is validated in
+               * `routes/sessions.js` like anything else written to disk.
+               */
+              const finished = { ...event, ms: Date.now() - started };
               turn.emit(spend.reported
-                ? { ...event, spend: { in: spend.in, out: spend.out, moved: spend.moved, rounds: spend.rounds } }
-                : event);
+                ? { ...finished, spend: { in: spend.in, out: spend.out, moved: spend.moved, rounds: spend.rounds } }
+                : finished);
             }
             continue;
           }
