@@ -201,6 +201,9 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D192](#d192) | A compaction is not saved until its summary reaches memory | 2026-09-11 |
 | [D203](#d203) | A page is not one document, and the picker only ever saw one of them | 2026-09-18 |
 | [D204](#d204) | A miss falls through to the frames, and `undefined` is not a miss | 2026-09-19 |
+| [D205](#d205) | Attach opens the machine's own file dialog, because a browser cannot name a path | 2026-09-20 |
+| [D206](#d206) | A file dialog is prevented at every attach, because nothing can close one afterwards | 2026-09-20 |
+| [D207](#d207) | The macOS arm of the file dialog, which is `choose file` and almost nothing else | 2026-09-21 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -10548,3 +10551,61 @@ unrelated `#32770` belonging to another application was left alone throughout.
 Root `npm test`: 1,125 total, 1,104 passing, 14 failing, 7 cancelled — the
 failing set identical by name to a clean checkout, diffed both ways.
 
+
+## D207
+### The macOS arm of the file dialog, which is `choose file` and almost nothing else
+
+[D205](#d205) built Attach's dialog and said it was Windows-only, with
+`picker_unsupported` as the honest answer everywhere else and the typed box as
+the place that answer sends you. `pick.js` also said what filling the gap would
+take: an entry in `PLATFORMS` and a script beside `pick.ps1`, the way
+`capture.js` is built. That is what this is.
+
+**It is not a port.** `choose file` is an AppleScript verb that already does
+what the Windows file assembles out of WinForms, so three of that file's four
+hard parts have no counterpart: no single-threaded apartment to demand, no
+`Add-Type`, no invisible topmost owner form. What is left is passing two
+arguments in and getting valid JSON out. The contract is unchanged — one line
+of JSON on stdout, a dismissed dialog as `ok:true, cancelled:'dismissed'` — so
+`pick.js` parses both and cannot tell which one answered.
+
+**The JSON is built in AppleScript, not in bash.** The obvious shape is to
+print one path per line and split them, and it loses on the one input that
+matters: a macOS filename may contain a newline, and a path is exactly the
+string that has to arrive whole. A quote and a backslash are legal in a name
+too. So the answer is assembled where the strings still have their edges, by an
+`esc` handler that is tested by compiling the real file and calling it —
+`/Users/x/we"ird⏎na\me⇥tab.txt` goes out and comes back byte for byte.
+
+**Two arguments, through `argv`.** `osascript` takes the script as a file and
+the rest as arguments, so nothing is interpolated into the source. A folder
+called `" & do shell script "` is a name somebody is allowed to give a folder;
+built into the script text it would be a command.
+
+**The AppleScript is its own file** because bash 3.2 — what macOS ships at
+`/bin/bash`, and what `capture.sh` is written against — cannot parse a
+here-document inside `$( )`. Found by writing it the other way first.
+
+**`on error number -128` is not AppleScript.** There is one error clause and
+the number is a parameter on it. -128 is `userCanceledErr`: Escape, or Cancel,
+and an answer rather than a failure — the same rule the Windows side follows
+for `DialogResult` that is not `OK`.
+
+Two differences are stated rather than smoothed over. A symlink stays a
+symlink: `DereferenceLinks` exists on Windows because a `.lnk` is a few hundred
+bytes of link data the model would read instead of the file, while a Finder
+alias is resolved by `choose file` itself and a POSIX symlink is followed by
+every later read. And bringing the dialog forward is a request — `tell me to
+activate`, which needs no Accessibility permission — where Windows needs an
+owner window; if it does not take, the dialog is still real and still
+answerable from the Dock.
+
+**The route stopped enumerating.** It decided "this machine cannot" (503) from
+a list of two codes, which is a trap: the next arm adds a code, nobody updates
+the list, and a missing capability starts reporting as a failure worth
+retrying. The picker marks those errors `absent` now and the route reads the
+mark. The codes stay apart — `picker_unsupported` for no arm at all,
+`no_powershell` and `no_bash` for an arm whose shell is not installed — because
+they send you somewhere different.
+
+Linux still has no arm, and still says so.

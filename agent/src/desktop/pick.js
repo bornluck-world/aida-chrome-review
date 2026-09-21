@@ -16,11 +16,17 @@ import { log } from '../logger.js';
  * not something anything can read. So the dialog is opened here, by the half
  * of AIDA that is already on the machine and already trusted with it.
  *
- * **Windows only, and it says so.** There is no macOS or Linux arm yet;
+ * **Windows and macOS, and it says which.** There is no Linux arm yet;
  * `picker_unsupported` is a first-class answer with a reason attached, and the
  * panel keeps its typed path box for exactly this case. Adding an arm is
  * adding an entry to `PLATFORMS` and a script beside `pick.ps1`, which is how
- * `capture.js` is built and for the same reason.
+ * `capture.js` is built and for the same reason — `pick.sh` was added that way.
+ *
+ * What differs between the two arms is genuinely platform rather than style,
+ * and each script says so in its own head: Windows builds the dialog out of
+ * WinForms on a single-threaded apartment behind an invisible owner window,
+ * macOS says `choose file` and is done. Everything below this comment is
+ * written once, because both answer with the same line of JSON.
  *
  * **Nothing here is a tool.** No model can open a dialog on somebody's screen
  * and read back where they keep their files. It happens because a person
@@ -28,9 +34,24 @@ import { log } from '../logger.js';
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
 
+/**
+ * Which script, which shell, and how it is invoked.
+ *
+ * Keyed by platform rather than by shell, exactly as `capture.js` is: this is
+ * one of the few places where the shell is not a choice. `pick.ps1` is
+ * PowerShell and can be nothing else, and `pick.sh` needs what macOS ships. A
+ * machine with both shells still gets the script written for its own
+ * operating system.
+ *
+ * `missing` is the code for "this platform has a dialog and the shell it needs
+ * is not installed", which is a different thing from having no arm at all —
+ * they send you somewhere different, so they stay apart.
+ */
 const PLATFORMS = {
   win32: {
     shell: 'powershell',
+    missing: 'no_powershell',
+    missingDetail: 'No PowerShell on this machine, so the file dialog cannot be opened.',
     script: join(HERE, 'pick.ps1'),
     args: (script, opts) => [
       '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
@@ -41,6 +62,17 @@ const PLATFORMS = {
       '-File', script,
       ...(opts.startIn ? ['-StartIn', opts.startIn] : []),
       '-Title', opts.title,
+    ],
+  },
+  darwin: {
+    shell: 'bash',
+    missing: 'no_bash',
+    missingDetail: 'No bash on this machine, so the file dialog cannot be opened.',
+    script: join(HERE, 'pick.sh'),
+    args: (script, opts) => [
+      '--noprofile', '--norc', script,
+      ...(opts.startIn ? ['--start-in', opts.startIn] : []),
+      '--title', opts.title,
     ],
   },
 };
@@ -94,25 +126,30 @@ export function createFilePicker({ shells, platform = process.platform }) {
   /**
    * One dialog at a time.
    *
-   * Browse pressed twice puts two modal windows on the screen, each owned by a
-   * different invisible topmost form, and the one you answer is not
-   * necessarily the one whose request is still waiting. Refusing the second is
-   * both simpler and what the screen already implies.
+   * Browse pressed twice puts two modal windows on the screen — on Windows two
+   * dialogs behind two different invisible owners, on macOS two `choose file`
+   * prompts — and the one you answer is not necessarily the one whose request
+   * is still waiting. Refusing the second is both simpler and what the screen
+   * already implies.
    */
   let open = false;
 
   const bin = () => {
+    // `absent` on both, so the route can answer 503 for "this machine cannot"
+    // without keeping a list of codes that means the same thing. A list is the
+    // trap: the next platform arm adds a code, nobody updates the list, and a
+    // missing capability starts reporting as a failure to retry.
     if (!target) {
       throw Object.assign(
         new Error(`There is no file dialog for ${platform} yet — type the path instead.`),
-        { code: 'picker_unsupported' },
+        { code: 'picker_unsupported', absent: true },
       );
     }
     const found = shells?.found?.[target.shell];
     if (!found?.bin) {
       throw Object.assign(
-        new Error('No PowerShell on this machine, so the file dialog cannot be opened.'),
-        { code: 'no_powershell' },
+        new Error(target.missingDetail),
+        { code: target.missing, absent: true },
       );
     }
     return found.bin;

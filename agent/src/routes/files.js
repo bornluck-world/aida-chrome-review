@@ -120,7 +120,11 @@ export function fileRoutes(ctx) {
       // 503 for "this machine cannot", 502 for "it tried and went wrong" —
       // the panel offers the typed box for the first and a retry for the
       // second, and collapsing them sends people to fix the wrong thing.
-      const absent = err?.code === 'picker_unsupported' || err?.code === 'no_powershell';
+      // The picker marks a missing capability rather than the route keeping a
+      // list of codes that mean one. The two named codes stay for a caller —
+      // a test stub — that throws the code without the flag.
+      const absent = err?.absent === true
+        || err?.code === 'picker_unsupported' || err?.code === 'no_powershell';
       return res.status(absent ? 503 : 502).json({
         error: err?.code ?? 'picker_failed',
         detail: err?.message ?? 'could not open a file dialog',

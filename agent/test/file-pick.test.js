@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -217,4 +218,162 @@ test('remembering the folder does not throw away the rest of panel.json', async 
   assert.equal(modelsTab({ home }), 'local');
   assert.deepEqual(subsExpanded({ home }), { codex: true });
   assert.equal(lastFileDir({ home }), tmpdir());
+});
+
+/* ---------- the macOS arm ---------- */
+
+const pickSh = readFileSync(join(HERE, '../src/desktop/pick.sh'), 'utf8');
+const pickApple = readFileSync(join(HERE, '../src/desktop/pick.applescript'), 'utf8');
+/**
+ * `osascript` is the whole of the macOS dialog, so a machine without it cannot
+ * run these — and they say which machine they need rather than passing
+ * vacuously on a Linux runner.
+ */
+const notMac = { skip: process.platform === 'darwin' ? false : 'the macOS file dialog needs osascript' };
+
+test('macOS has an arm of its own, and it names bash rather than PowerShell', () => {
+  // The gap this fills was stated in `pick.js`: an entry in PLATFORMS and a
+  // script beside pick.ps1. Both failures stay distinct — no arm at all, or an
+  // arm whose shell is not installed — because they send you somewhere
+  // different, and "could not open a dialog" covers up which you have.
+  const ready = createFilePicker({ shells: { found: { bash: { bin: '/bin/bash' } } }, platform: 'darwin' });
+  assert.equal(ready.available(), true);
+
+  const noBash = createFilePicker({ shells: { found: {} }, platform: 'darwin' });
+  assert.equal(noBash.available(), false);
+  assert.rejects(noBash.pick(), (err) => err.code === 'no_bash' && /No bash/.test(err.message));
+
+  // PowerShell missing on a Mac is not the reason a Mac has no dialog.
+  assert.rejects(
+    createFilePicker({ shells: { found: { powershell: { bin: 'pwsh' } } }, platform: 'darwin' }).pick(),
+    (err) => err.code === 'no_bash',
+  );
+});
+
+test('a missing capability is marked, not enumerated by the route', async (t) => {
+  // The route used to name the two codes that mean "this machine cannot". A
+  // list is the trap: the next arm adds a code, nobody updates the list, and a
+  // missing capability starts reporting as a failure worth retrying.
+  for (const [platform, code] of [['linux', 'picker_unsupported'], ['darwin', 'no_bash'], ['win32', 'no_powershell']]) {
+    const picker = createFilePicker({ shells: { found: {} }, platform });
+    await assert.rejects(picker.pick(), (err) => {
+      assert.equal(err.code, code, platform);
+      assert.equal(err.absent, true, `${platform} marks the capability absent`);
+      return true;
+    });
+  }
+
+  // And the route reads the mark: 503, the status that leaves the typed box as
+  // the thing to use.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const { status, body } = await pickVia(agent, {
+    pick: async () => { throw Object.assign(new Error('nope'), { code: 'no_bash', absent: true }); },
+  });
+  assert.equal(status, 503);
+  assert.equal(body.error, 'no_bash');
+});
+
+/**
+ * A stand-in for bash that answers with its own argv.
+ *
+ * The command line is the thing under test, so it is read back from the
+ * process that was actually started rather than matched in `pick.js`'s source
+ * — a regex over the source would have been satisfied by the code written to
+ * satisfy it, and the first attempt at one matched the word `script` in the
+ * parameter list and asserted nothing.
+ */
+function argvEcho(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'aida-pick-argv-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, 'fake-shell');
+  writeFileSync(bin, [
+    '#!/bin/bash',
+    "printf '{\"ok\":true,\"paths\":['",
+    'sep=',
+    'for a in "$@"; do printf \'%s"%s"\' "$sep" "$a"; sep=,; done',
+    "printf ']}'",
+    '',
+  ].join('\n'), { mode: 0o755 });
+  return bin;
+}
+
+const noBash = { skip: process.platform === 'win32' ? 'bash is the thing being stood in for' : false };
+
+test('the macOS dialog is invoked as bash running pick.sh, switches before the script', noBash, async (t) => {
+  const bin = argvEcho(t);
+  const picker = createFilePicker({ shells: { found: { bash: { bin } } }, platform: 'darwin' });
+
+  const { paths } = await picker.pick({ startIn: '/Users/x/docs', title: 'Attach files' });
+
+  // `--noprofile --norc` before the script, the way capture.js runs capture.sh:
+  // a dialog that depended on somebody's dotfiles would work on the machine it
+  // was written on and nowhere else.
+  assert.deepEqual(paths.slice(0, 2), ['--noprofile', '--norc']);
+  assert.match(paths[2], /pick\.sh$/, 'and then the script itself');
+  assert.deepEqual(paths.slice(3), ['--start-in', '/Users/x/docs', '--title', 'Attach files']);
+
+  // Omitted when there is none, rather than passed empty — a bare `--start-in`
+  // would swallow `--title` as its value and the dialog would lose its name.
+  const plain = await picker.pick({ title: 'Attach files' });
+  assert.deepEqual(plain.paths.slice(3), ['--title', 'Attach files']);
+});
+
+test('the dialog takes its arguments through argv, never through the script text', () => {
+  // A folder called `" & do shell script "` is a name somebody is allowed to
+  // give a folder. Built into the AppleScript's source it would be a command;
+  // passed as an argument it is a string.
+  assert.match(pickSh, /osascript "\$HERE\/pick\.applescript" "\$TITLE" "\$START_IN"/);
+  assert.match(pickApple, /on run argv/);
+  assert.doesNotMatch(pickSh, /osascript -e/, 'no source assembled around a variable');
+
+  // A start folder that has gone is dropped rather than failing the open, the
+  // same check pick.ps1 makes with Test-Path.
+  assert.match(pickSh, /! -d "\$START_IN"/);
+});
+
+test('the dialog script answers, never throws, and says when it has nothing to run', notMac, () => {
+  // The contract pick.js parses: one line of JSON, and a failure reported
+  // rather than signalled by an exit code. Driven for real — `pick.sh` without
+  // its AppleScript beside it is the one failure reachable without a person.
+  const alone = mkdtempSync(join(tmpdir(), 'aida-pick-sh-'));
+  try {
+    writeFileSync(join(alone, 'pick.sh'), pickSh);
+    const out = execFileSync('/bin/bash', ['--noprofile', '--norc', join(alone, 'pick.sh'), '--title', 'x'], {
+      encoding: 'utf8',
+      timeout: 15_000,
+    });
+    const answer = JSON.parse(out);
+    assert.equal(answer.ok, false);
+    assert.equal(answer.error, 'picker_script_missing');
+    // And `pick.js` turns that into a named error rather than a shrug.
+    assert.throws(() => parseAnswer(out), (err) => err.code === 'picker_script_missing');
+  } finally {
+    rmSync(alone, { recursive: true, force: true });
+  }
+});
+
+test('a hostile filename survives the trip out of AppleScript intact', notMac, () => {
+  // The reason the JSON is built in AppleScript rather than by splitting lines
+  // in bash: a macOS filename may contain a newline, and a path is exactly the
+  // string that has to arrive whole. A quote and a backslash are legal too.
+  //
+  // The real handler, compiled from the real file — a copy of `esc` in here
+  // would keep passing after that file changed its mind.
+  const out = mkdtempSync(join(tmpdir(), 'aida-pick-osa-'));
+  try {
+    const compiled = join(out, 'pick.scpt');
+    execFileSync('/usr/bin/osacompile', ['-o', compiled, join(HERE, '../src/desktop/pick.applescript')]);
+
+    const hostile = '/Users/x/we"ird\nna\\me\ttab.txt';
+    const json = execFileSync('/usr/bin/osascript', [
+      '-e', `set s to load script POSIX file ${JSON.stringify(compiled)}`,
+      '-e', 'on encode(s, p)\nreturn "{\\"ok\\":true,\\"paths\\":[\\"" & (s\'s esc(p)) & "\\"]}"\nend encode',
+      '-e', `encode(s, ${JSON.stringify(hostile)})`,
+    ], { encoding: 'utf8' }).trim();
+
+    assert.deepEqual(parseAnswer(json).paths, [hostile], 'out and back with every byte of the name');
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
 });
