@@ -10612,14 +10612,41 @@ Linux still has no arm, and still says so.
 
 **Live testing found two things the suite could not.**
 
-*The dialog does not come to the front, and may not be drawn at all.* From the
-agent's process tree, `osascript -e 'choose file'` — no AIDA code in it —
-leaves the frontmost application unchanged, while `display dialog` from the
-same tree comes to front and is plainly visible. `osascript` registers with the
-window server as `type="UIElement"`, which can present an alert but not,
-apparently, an open panel. Two five-minute runs went unanswered. `tell me to
-activate` is not enough, and neither is hosting the panel in Finder or System
-Events. **Unresolved**, and the arm is not usable until it is.
+*The dialog was drawn every time, and nobody could see it.* Two five-minute
+runs went unanswered before the cause was found, and it was never that the
+panel failed to open — `lsappinfo` shows macOS starting the **Open and Save
+Panel Service** on cue. The panel belongs to whoever dispatches `choose file`,
+and dispatched by `osascript` that is a process the window server registers as
+`type="UIElement"`: no Dock icon, never frontmost. A real dialog, behind
+whatever you were looking at, with nothing to click to raise it.
+
+**Every activation AppleScript can perform was tried and measured, and none of
+them moved it**: `tell me to activate`, bare `activate`, either with a delay
+after, and the panel hosted in Finder or in System Events. The frontmost
+application was read for each; it never changed. A `UIElement` process is not
+permitted to take the front, and `activate` from one is ignored rather than
+refused.
+
+**`open -a` is honoured where `activate` is not**, because it goes through
+LaunchServices rather than through an Apple event. So Finder is brought forward
+that way and then asked to do the choosing: the panel is the Finder's, and the
+Finder raises it. Measured `before=Code → during=Finder`, and a live pick
+answered in 50 seconds where the two before it ran the full five minutes out.
+
+That costs an **Automation permission** — *… wants to control Finder* —
+prompted once by macOS. So it is *tried*, not required: a refusal falls through
+to asking directly, which still works and still opens behind. Worse, and much
+better than nothing. The one case that must not fall through is a cancel, which
+is re-raised — without that, changing your mind in the Finder's panel would
+open a second one behind it.
+
+**A caution this cost an hour to learn.** The permission is granted per pair of
+applications and the prompt appears *in the middle of whatever is running*. One
+probe fronted Finder and the next appeared to work, which read as "hosting in
+Finder is enough" — it was the prompt being answered, not the hosting. Any
+measurement of this taken while a TCC prompt may have fired is worth nothing;
+the ones above were retaken from a stated baseline, `open -a` on a known app
+first and the frontmost application read before and during.
 
 *`execFile` drops `detached`, in silence.* It builds the options it hands to
 `spawn` from a fixed list — cwd, env, uid, gid, shell, windowsHide — and

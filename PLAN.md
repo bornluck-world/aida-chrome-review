@@ -35,7 +35,7 @@ no directory, so the dialog is the agent's: `POST /files/pick` opens a WinForms
 `/files/stat` does. **macOS too, since [D207](SUMMARIZE.md#d207)**: `pick.sh`
 and `pick.applescript` beside `pick.ps1`, where the whole dialog is `choose
 file` and the interesting part is building JSON in AppleScript so a filename
-containing a newline, a quote or a backslash arrives whole. Linux has no arm
+containing a newline, a quote or a backslash arrives whole. Verified live on macOS 2026-09-21: the panel in front, and a picked path back through the whole chain. Linux has no arm
 and `picker_unsupported` is a first class answer — the typed box stays for it,
 and for a path already in hand.
 Several files land as one line each, and pressing a file tag again checks the
@@ -1821,7 +1821,7 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | A timeout that should fail passes silently | `setTimeout(...).unref()` does not hold the event loop open, so with nothing else pending the process exits before the rejection fires | `cdp/cdp.mjs` `uploadFiles` — the chooser deadline is referenced and cleared |
 | A dialog opens behind Chrome, or opens and never returns | The agent is not the foreground process, so an unowned window cannot come to the front; and a WinForms dialog on an MTA thread hangs, which is indistinguishable from a person leaving it open | `agent/src/desktop/pick.ps1` — a topmost owner form, and `-STA` before `-File` |
 | A picked file's name arrives mangled, or the answer will not parse | A macOS filename may contain a newline, a quote or a backslash, so printing one path per line and splitting them loses on exactly the names that need care | `agent/src/desktop/pick.applescript` — the JSON is built where the strings still have their edges |
-| A dialog is opened and nobody ever sees it | `osascript` registers as a `UIElement`, and from the agent's process tree an open panel never becomes frontmost — `display dialog` does, `choose file` does not | **Open.** `agent/src/desktop/pick.applescript` — `tell me to activate` is not enough; Finder and System Events hosting are no better |
+| A dialog is opened and nobody ever sees it | The panel belongs to whoever dispatches `choose file`, and `osascript` is a `UIElement` — no Dock icon, never frontmost. Every AppleScript activation is *ignored* from such a process | `agent/src/desktop/pick.applescript` — `open -a Finder` through LaunchServices, then the Finder does the choosing; falls back to asking directly if Automation is refused |
 | A timeout leaves the dialog on screen and two processes behind | `execFile` builds its `spawn` options from a fixed list and **drops `detached`** in silence, so the child leads no process group and a negative-pid kill names the agent's own | `agent/src/desktop/pick.js` — `spawn` with `detached`, then `killTree` |
 | A platform arm is added and its missing shell reports as a failure to retry | The route decided "this machine cannot" from a list of error codes, so a code the list does not know becomes a 502 | `agent/src/desktop/pick.js` — `absent: true` on the error, read by `routes/files.js` |
 | The panel is told the agent is unreachable while a dialog is still on screen | An MV3 worker dies after ~30s with no extension-API activity and **a pending `fetch` is not activity**, so the socket goes down under any call that waits on a person | `extension/background.js` `whileWaiting` |

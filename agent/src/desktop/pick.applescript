@@ -36,23 +36,58 @@ on esc(s)
   return out
 end esc
 
+-- Put the panel up, and put it in front.
+--
+-- **Whoever dispatches `choose file` owns the panel**, and that decides whether
+-- anybody ever sees it. Measured: run by `osascript`, the owner is `osascript`,
+-- which the window server registers as a `UIElement` — no Dock icon, never
+-- frontmost — so the panel is drawn *behind* whatever the person is looking at,
+-- with nothing to click to bring it forward. It is a real dialog nobody can
+-- find. Every activation this script can perform was tried and none of them
+-- moved it: `tell me to activate`, bare `activate`, either with a delay after.
+-- The window belongs to a separate process (`Open and Save Panel Service`), so
+-- fronting this one does not front that one.
+--
+-- Handed to the Finder it is the Finder's panel, and the Finder is an ordinary
+-- application that comes to the front. That costs an **Automation permission**,
+-- prompted once by macOS.
+--
+-- So it is tried, not required. A refusal falls through to asking directly,
+-- which still works and still opens behind — worse, and much better than
+-- nothing. The one thing that must not fall through is a *cancel*: without
+-- re-raising it, changing your mind in the Finder's panel would open a second
+-- one behind it.
+on chooseFiles(thePrompt, startIn)
+  try
+    -- Through LaunchServices, not through AppleScript's `activate`. Measured:
+    -- `activate` inside the tell is *ignored* — a `UIElement` process is not
+    -- allowed to take the front — while `open -a` is honoured. Without this the
+    -- Finder owns the panel and still never raises it.
+    do shell script "open -a Finder"
+    delay 0.4
+    if startIn is "" then
+      tell application "Finder" to set chosen to choose file with prompt thePrompt with multiple selections allowed
+    else
+      tell application "Finder" to set chosen to choose file with prompt thePrompt default location (POSIX file startIn) with multiple selections allowed
+    end if
+    return chosen
+  on error errText number errNum
+    if errNum is -128 then error errText number -128
+  end try
+
+  if startIn is "" then
+    return choose file with prompt thePrompt with multiple selections allowed
+  else
+    return choose file with prompt thePrompt default location (POSIX file startIn) with multiple selections allowed
+  end if
+end chooseFiles
+
 on run argv
   set thePrompt to item 1 of argv
   set startIn to item 2 of argv
 
-  -- Asking to come forward. The agent is not the foreground app — Chrome is —
-  -- so without this the dialog can open behind the browser that asked for it,
-  -- which is the complaint pick.ps1's invisible owner window answers. This
-  -- needs no Accessibility permission; if it does not take, the dialog is
-  -- still a real dialog and still answerable from the Dock.
-  tell me to activate
-
   try
-    if startIn is "" then
-      set chosen to choose file with prompt thePrompt with multiple selections allowed
-    else
-      set chosen to choose file with prompt thePrompt default location (POSIX file startIn) with multiple selections allowed
-    end if
+    set chosen to my chooseFiles(thePrompt, startIn)
   on error errText number errNum
     -- One clause, and the number is a parameter on it: AppleScript has no
     -- `on error number -128` to catch the cancel separately with.
