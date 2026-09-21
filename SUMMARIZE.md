@@ -10609,3 +10609,29 @@ mark. The codes stay apart — `picker_unsupported` for no arm at all,
 they send you somewhere different.
 
 Linux still has no arm, and still says so.
+
+**Live testing found two things the suite could not.**
+
+*The dialog does not come to the front, and may not be drawn at all.* From the
+agent's process tree, `osascript -e 'choose file'` — no AIDA code in it —
+leaves the frontmost application unchanged, while `display dialog` from the
+same tree comes to front and is plainly visible. `osascript` registers with the
+window server as `type="UIElement"`, which can present an alert but not,
+apparently, an open panel. Two five-minute runs went unanswered. `tell me to
+activate` is not enough, and neither is hosting the panel in Finder or System
+Events. **Unresolved**, and the arm is not usable until it is.
+
+*`execFile` drops `detached`, in silence.* It builds the options it hands to
+`spawn` from a fixed list — cwd, env, uid, gid, shell, windowsHide — and
+`detached` is not on it. So the child never led a process group, and
+`killTree`'s negative pid named the group the *agent itself* is in: the kill
+failed `ESRCH` and the grandchild ran on. Measured — the child's `pgid` was the
+agent's. Every timeout therefore left a `bash` and an `osascript` reparented to
+init, holding whatever they were holding. `pick.js` spawns now, and a test
+watches for a marker file a surviving grandchild would leave; it fails without
+the change.
+
+That second one also retires a claim this file used to make on the Windows
+side's behalf — *killing the process closes the window with it, which is the
+whole cleanup*. True where the dialog **is** the process. Not true wherever the
+script merely starts one.

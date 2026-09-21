@@ -1,7 +1,8 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { killTree } from '../shell/runner.js';
 import { log } from '../logger.js';
 
 /**
@@ -83,8 +84,28 @@ const PLATFORMS = {
  * Long, because the deadline is not a guess at how fast somebody picks a file
  * — it is there so a dialog nobody ever answers cannot hold a process open
  * until the agent restarts. Five minutes is well past browsing to a folder and
- * well short of forever. Killing the process closes the window with it, which
- * is the whole cleanup.
+ * well short of forever.
+ *
+ * **Closing it is a tree kill, not a `kill`.** On Windows the dialog *is* the
+ * PowerShell process, so signalling the child was the whole cleanup. Off
+ * Windows it is a grandchild — bash spawns `osascript` and waits on it — and
+ * signalling bash left both of them running, reparented to init, with whatever
+ * they were holding still on screen. Measured after every timeout, which is
+ * why this no longer uses `execFile`'s own `timeout`: that one signals the
+ * child and nothing below it.
+ *
+ * A seam rather than a constant reached for directly, the same way `platform`
+ * is: a test that had to wait five real minutes to watch the cleanup would not
+ * be written, and the one thing worth asserting about the number itself — that
+ * it is still five minutes — is asserted separately.
+ *
+ * **`spawn`, not `execFile`, and that is the whole reason.** `execFile` builds
+ * its own options for `spawn` out of a fixed list — cwd, env, uid, gid, shell,
+ * windowsHide — and **`detached` is not on it**. Passing it there is accepted
+ * in silence and dropped, the child stays in the agent's own process group,
+ * and `killTree`'s negative pid then names a group this process is *in*: the
+ * kill fails `ESRCH` and the grandchild runs on. Measured — `pgid` was the
+ * agent's, not the child's.
  */
 const PICK_TIMEOUT_MS = 5 * 60_000;
 
@@ -121,7 +142,7 @@ export function parseAnswer(out) {
   return { paths };
 }
 
-export function createFilePicker({ shells, platform = process.platform }) {
+export function createFilePicker({ shells, platform = process.platform, timeoutMs = PICK_TIMEOUT_MS }) {
   const target = PLATFORMS[platform] ?? null;
   /**
    * One dialog at a time.
@@ -185,29 +206,62 @@ export function createFilePicker({ shells, platform = process.platform }) {
       let out;
       try {
         out = await new Promise((resolve, reject) => {
-          execFile(
+          let timer = null;
+          let timedOut = false;
+          const child = spawn(
             command,
             target.args(target.script, { startIn, title }),
-            // `windowsHide` is about the *console*, not about the dialog: it
-            // stops a PowerShell window flashing up behind it. The dialog is a
-            // window this process creates itself and is unaffected.
-            { timeout: PICK_TIMEOUT_MS, windowsHide: true, maxBuffer: 1024 * 1024 },
-            (err, stdout, stderr) => {
-              if (err?.killed) {
-                return reject(Object.assign(
-                  new Error('The file dialog was left open too long and has been closed.'),
-                  { code: 'picker_timeout' },
-                ));
-              }
-              if (err && !stdout) {
-                return reject(Object.assign(
-                  new Error(String(stderr || err.message || '').trim() || 'the file dialog failed'),
-                  { code: 'picker_failed' },
-                ));
-              }
-              resolve(String(stdout).trim());
+            {
+              // `windowsHide` is about the *console*, not about the dialog: it
+              // stops a PowerShell window flashing up behind it. The dialog is a
+              // window this process creates itself and is unaffected.
+              windowsHide: true,
+              // So the child leads a process group of its own and the tree kill
+              // has something to signal. `killTree` says why the negative pid
+              // only means the group when this is set.
+              detached: process.platform !== 'win32',
+              stdio: ['ignore', 'pipe', 'pipe'],
             },
           );
+
+          // One line of JSON is the whole contract, so a script that decides to
+          // print a megabyte is a script that has gone wrong. Capped rather
+          // than trusted, the way `execFile`'s `maxBuffer` was.
+          let stdout = '';
+          let stderr = '';
+          const cap = 1024 * 1024;
+          child.stdout.on('data', (d) => { if (stdout.length < cap) stdout += d; });
+          child.stderr.on('data', (d) => { if (stderr.length < cap) stderr += d; });
+
+          child.on('error', (err) => {
+            if (timer) clearTimeout(timer);
+            reject(Object.assign(
+              new Error(err.message || 'the file dialog failed'),
+              { code: 'picker_failed' },
+            ));
+          });
+
+          child.on('close', (code) => {
+            if (timer) clearTimeout(timer);
+            if (timedOut) {
+              return reject(Object.assign(
+                new Error('The file dialog was left open too long and has been closed.'),
+                { code: 'picker_timeout' },
+              ));
+            }
+            // A script that answered is believed even when it exited badly:
+            // both scripts report their own failures as JSON and exit 0, so a
+            // non-zero code with output is a host complaining on the way past.
+            if (code !== 0 && !stdout) {
+              return reject(Object.assign(
+                new Error(stderr.trim() || `the file dialog failed (exit ${code})`),
+                { code: 'picker_failed' },
+              ));
+            }
+            resolve(String(stdout).trim());
+          });
+
+          timer = setTimeout(() => { timedOut = true; killTree(child.pid); }, timeoutMs);
         });
       } finally {
         open = false;

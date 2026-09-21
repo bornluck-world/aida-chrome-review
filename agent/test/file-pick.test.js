@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -376,4 +376,40 @@ test('a hostile filename survives the trip out of AppleScript intact', notMac, (
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
+});
+
+test('a dialog nobody answers is closed with everything it spawned', notMac, async (t) => {
+  // The comment this replaces said killing the process closed the window with
+  // it. True on Windows, where the dialog *is* the PowerShell process. Off
+  // Windows it is a grandchild — bash spawns osascript and waits on it — so
+  // signalling bash left both running, reparented to init, with whatever they
+  // held still on screen. Measured after a real five-minute timeout, twice.
+  const dir = mkdtempSync(join(tmpdir(), 'aida-pick-tree-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  // A shell that spawns a grandchild and waits forever, the shape `pick.sh`
+  // has. The grandchild leaves a mark, so the test can see whether it outlived
+  // the kill rather than trusting that it did not.
+  const marker = join(dir, 'grandchild-was-still-running');
+  const bin = join(dir, 'slow-shell');
+  writeFileSync(bin, [
+    '#!/bin/bash',
+    `( sleep 3; touch ${JSON.stringify(marker)} ) &`,
+    'while true; do sleep 1; done',
+    '',
+  ].join('\n'), { mode: 0o755 });
+
+  const picker = createFilePicker({
+    shells: { found: { bash: { bin } } },
+    platform: 'darwin',
+    // The same code path with the clock moved. Five real minutes is not a test.
+    timeoutMs: 700,
+  });
+
+  await assert.rejects(picker.pick(), (err) => err.code === 'picker_timeout');
+  await new Promise((r) => setTimeout(r, 3500));
+  assert.equal(existsSync(marker), false, 'the grandchild went with the shell it was under');
+
+  // And the shipped deadline is still the one the comment describes.
+  assert.match(pickJs, /const PICK_TIMEOUT_MS = 5 \* 60_000;/);
 });
