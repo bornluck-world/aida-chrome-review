@@ -168,18 +168,35 @@ function elapsed(ms) {
 }
 
 /**
- * How long a reply took: its own stamp, less the stamp on the question.
+ * How long a reply took: its own stamp, less the one before it.
  *
- * Both halves are already on the record — every message carries when it was
+ * Both stamps are already on the record — every message carries when it was
  * said ([D148](../../SUMMARIZE.md#d148)) — so this is derived rather than
  * timed, and a reread reports the same number a week later as the turn did
  * while it ran. Nothing new is stored.
  *
- * It walks *back* to the nearest question rather than taking `index - 1`,
- * because the line before a reply is not always the question: a compaction
- * summary, a note, or a branch can sit between them. A reply with no question
- * behind it at all — the first line of a branched conversation — has no
- * duration to report, and says nothing rather than counting from the epoch.
+ * **Turns are not reliably paired, so this measures from the previous line
+ * rather than from the previous *question*.** In a paired exchange the two are
+ * the same line and the answer is identical. Where they differ, measuring from
+ * the previous line is the one that stays honest:
+ *
+ * - `u u a` — a question that got no answer, then another. Measured from the
+ *   question that actually got this reply. Real: it is in this repo's own
+ *   transcripts, where a turn ended before it wrote anything and `recordTurn`
+ *   had nothing to record.
+ * - `u a a` — two replies against one question, which a resumed turn can leave
+ *   behind when the id it was minted with no longer matches. From the previous
+ *   *question* the second reply would report the first one's time as well as
+ *   its own.
+ * - `a` first — the opening line of a branched conversation. Nothing before
+ *   it, so nothing to say; counting from the epoch would report fifty-four
+ *   years.
+ *
+ * An earlier version walked back to the nearest `role === 'user'`, on the
+ * reasoning that a compaction summary or a note could sit between. It cannot:
+ * `routes/sessions.js` refuses any role but `user` and `assistant`, and the
+ * summaries are drawn from `compactions`, which is a different array. So the
+ * walk defended against a shape that cannot occur and mismeasured one that can.
  *
  * `list` is passed in rather than read from the module: a turn that finishes
  * after you have switched conversations must measure against the transcript it
@@ -188,16 +205,12 @@ function elapsed(ms) {
 function turnTook(list, index) {
   const answered = list?.[index];
   if (answered?.role !== 'assistant' || !Number.isFinite(answered.at)) return null;
-  for (let i = index - 1; i >= 0; i -= 1) {
-    const asked = list[i];
-    if (asked?.role !== 'user') continue;
-    if (!Number.isFinite(asked.at)) return null;
-    const ms = answered.at - asked.at;
-    // Two machines' clocks, or one machine's clock moved: a negative duration
-    // is not a fast reply, it is an unusable measurement.
-    return ms >= 0 ? ms : null;
-  }
-  return null;
+  const before = list[index - 1];
+  if (!Number.isFinite(before?.at)) return null;
+  const ms = answered.at - before.at;
+  // Two machines' clocks, or one machine's clock moved: a negative duration is
+  // not a fast reply, it is an unusable measurement.
+  return ms >= 0 ? ms : null;
 }
 
 /** Empty for a turn that cannot be measured, so the caller can set it blind. */

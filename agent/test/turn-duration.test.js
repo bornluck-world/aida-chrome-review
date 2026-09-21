@@ -60,41 +60,45 @@ test('the running hint keeps its floor while the ladder is shared', () => {
   }
 });
 
-test('a reply is measured from the question, not from the line above it', () => {
+test('turns are not reliably paired, and the measurement holds when they are not', () => {
   const t = (n) => 1_700_000_000_000 + n * 1_000;
 
-  const plain = [
+  const paired = [
     { role: 'user', at: t(0) },
     { role: 'assistant', at: t(12) },
   ];
-  assert.equal(turnTook(plain, 1), 12_000);
-  assert.equal(turnTook(plain, 0), null, 'a question has no duration of its own');
+  assert.equal(turnTook(paired, 1), 12_000);
+  assert.equal(turnTook(paired, 0), null, 'a question has no duration of its own');
 
-  // What `index - 1` would get wrong: the panel draws a compaction summary
-  // between the lines it covers, and a note is a line in the transcript too.
-  const interrupted = [
+  // `u u a` — a question that ended before anything was written, then another.
+  // This shape is in the repo's own transcripts; it is not hypothetical.
+  const unanswered = [
     { role: 'user', at: t(0) },
-    { role: 'note', at: t(1) },
-    { role: 'assistant', at: t(95) },
+    { role: 'user', at: t(40) },
+    { role: 'assistant', at: t(55) },
   ];
-  assert.equal(turnTook(interrupted, 2), 95_000);
+  assert.equal(
+    turnTook(unanswered, 2), 15_000,
+    'measured from the question that actually got this reply, not from the abandoned one',
+  );
+  assert.equal(turnTook(unanswered, 0), null, 'and the abandoned question still says nothing');
 
-  // Two replies to one question — a turn rewritten in place, or a continued
-  // one — both measure from that question rather than from each other.
+  // `u a a` — two replies against one question. Measuring both from the
+  // question would report the first reply's time inside the second.
   const twice = [
     { role: 'user', at: t(0) },
     { role: 'assistant', at: t(10) },
     { role: 'assistant', at: t(30) },
   ];
   assert.equal(turnTook(twice, 1), 10_000);
-  assert.equal(turnTook(twice, 2), 30_000);
+  assert.equal(turnTook(twice, 2), 20_000, 'the second reply reports its own time, not the pair');
 });
 
 test('what cannot be measured is not guessed', () => {
   const t = (n) => 1_700_000_000_000 + n * 1_000;
 
-  // The first line of a branched conversation can be a reply. Counting from
-  // the epoch would report 54 years.
+  // The first line of a branched conversation can be a reply, with nothing
+  // before it. Counting from the epoch would report 54 years.
   assert.equal(turnTook([{ role: 'assistant', at: t(5) }], 0), null);
 
   // A line written before messages carried a time at all.
@@ -134,4 +138,41 @@ test('the line sits above the actions row, and only under a reply', () => {
   // Collapsed rather than left as an empty 3px row in `.turn`'s gap.
   const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
   assert.match(css, /\.turn-took:empty \{ display: none; \}/);
+});
+
+test('the transcript holds only questions and replies, which is what makes the previous line the right one', () => {
+  // The premise the measurement rests on, asserted rather than assumed. An
+  // earlier version of `turnTook` walked back to the nearest `role === 'user'`
+  // because a compaction summary or a note might sit between — they cannot.
+  // Summaries live in `compactions`, notes are drawn and never stored, and the
+  // store refuses anything else outright. If that ever changes, the previous
+  // line stops being the question and this test is where it is noticed.
+  return (async () => {
+    const { startTestAgent } = await import('./helpers.js');
+    const agent = await startTestAgent();
+    try {
+      const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+      const created = await (await agent.fetch('/sessions', {
+        method: 'POST', headers: auth, body: '{}',
+      })).json();
+
+      const patch = async (messages) => (await agent.fetch(`/sessions/${created.id}`, {
+        method: 'PATCH', headers: auth, body: JSON.stringify({ messages }),
+      })).status;
+
+      assert.equal(
+        await patch([{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }]),
+        200,
+        'the two roles a transcript is made of',
+      );
+      for (const role of ['note', 'system', 'tool', 'compaction', '', null]) {
+        assert.equal(
+          await patch([{ role, content: 'x' }]), 400,
+          `a ${role ?? 'missing'} role must not reach the transcript`,
+        );
+      }
+    } finally {
+      await agent.close();
+    }
+  })();
 });

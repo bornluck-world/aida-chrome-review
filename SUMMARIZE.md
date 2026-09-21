@@ -10745,18 +10745,38 @@ an afternoon went. It is now on the reply, above the actions row.
 disk. A conversation recorded before this existed reports its durations on the
 next reread, and nothing has to migrate.
 
-**It walks back to the question rather than taking `index - 1`.** The line
-above a reply is not reliably the question: a compaction summary sits between
-the lines it covers, and a note is a line too. Two replies against one question
-— a turn rewritten in place, a continued one — each measure from that question
-rather than from each other.
+**Turns are not reliably paired, so it measures from the previous *line*, not
+from the previous *question*.** In a paired exchange those are the same line
+and the number is identical; where they differ, the previous line is the one
+that stays honest. Three shapes, and the first is not hypothetical — it is in
+this repo's own transcripts:
 
-**What cannot be measured says nothing.** A reply with no question behind it is
-the first line of a branched conversation, and counting from the epoch would
-report fifty-four years; a line written before messages carried a time has no
-stamp to subtract; a negative difference is a clock that moved, not a fast
-reply. All four answer `null`, and `.turn-took:empty` collapses the element so
-`.turn`'s 3px gap does not leave a hole where the answer was "nothing".
+```
+u a u a u a u a u a u a u u a u a u a u a u a u a
+                        └┴─ asked, never answered
+```
+
+- `u u a` — a turn ended before it wrote anything, so `recordTurn` had nothing
+  to record and the question stands alone. The reply measures from the question
+  that actually got it, and the abandoned one reports nothing.
+- `u a a` — two replies against one question, which a resumed turn can leave
+  when the id it was minted with no longer matches. Measured from the previous
+  question, the second reply would report the first one's time inside its own.
+- `a` first — the opening line of a branched conversation, with nothing before
+  it.
+
+**The first version walked back to the nearest `role === 'user'`, and the
+reason given for it was wrong.** It said a compaction summary or a note could
+sit between the question and the reply. Neither can: `routes/sessions.js`
+refuses any role but `user` and `assistant`, summaries are drawn from
+`compactions`, and notes are never stored at all. So the walk defended a shape
+that cannot occur while mismeasuring one that does. The premise now has a test
+of its own, driven through the real route, because the whole rule rests on it.
+
+**What cannot be measured says nothing.** Nothing before the reply, either
+stamp missing, or a negative difference — a clock that moved, not a fast reply
+— all answer `null`, and `.turn-took:empty` collapses the element so `.turn`'s
+3px gap does not leave a hole where the answer was "nothing".
 
 **Sub-second says `<1s`**, where the running hint says nothing below a second.
 The ladder is shared — `duration()` — but the floors differ on purpose: the
