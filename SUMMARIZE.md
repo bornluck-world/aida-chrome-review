@@ -220,6 +220,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D221](#d221) | A running turn always has a line that moves | 2026-09-22 |
 | [D222](#d222) | A finished turn always says how long it took, on every device | 2026-09-22 |
 | [D223](#d223) | After Send the transcript follows the turn, and pauses ten seconds while you use the panel | 2026-09-22 |
+| [D224](#d224) | What another device says is scrolled to, smoothly, on the reader clock | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -11800,3 +11801,47 @@ document listener, the capture phase and `readerSent` before `runTurn` in
 `ask()` (and fails when `capture: true` is taken out), and `flow-ui.test.js`
 exempts the send jump by name and holds it to one caller. Full suite 1,280
 total, 1,276 passing, 0 failing, 4 skipped.
+
+## D224
+### What another device says is scrolled to, smoothly, on the reader clock
+
+Asked for: when a sync brings in what another device said, scroll to it,
+smoothly.
+
+The in-place redraw ([D216](#d216)'s sync, drawn without clearing since
+`redrawTranscript`) ended on `scroll()`, the near-bottom test, so the other
+device's message landed below the fold whenever this one had scrolled at all.
+It now ends on `catchUpSoon()`, which uses the same rule as a turn of your own
+([D223](#d223)): glide to the end if you have left the panel alone for ten
+seconds.
+
+**And when you have not, it waits the grace out and asks again**, and waits
+again if you moved in the meantime. A sync is very often *caused* by input on
+this panel: a tap, a key or a wheel wakes it and asks the agent what it
+missed. That same input starts the grace, so a catch-up that asked only at
+the moment of the draw would say "not idle" for exactly the sync you had just
+prompted, and never ask again.
+
+**A second road to the same screen was found by tracing.** Instrumenting the
+log's `scrollTop` setter and `scrollTo` on the following device showed one
+jump to the bottom 8.6 seconds after a wheel, inside the grace, from
+`renderTranscript` called by `mergeFromAgent`. The follower saves the turn
+too, and when the sender's save lands first the follower's is refused as
+stale, merged, and **rebuilt**, and the rebuild scrolls to the end
+unconditionally. It is a sync by another road, so it now redraws in place
+from a copy of what was on screen, and goes through the same catch-up.
+
+A turn picked up from another device arrives as one snapshot. That frame
+glides too; the stream after it follows instantly, because a smooth scroll
+cannot keep up with text that is still arriving.
+
+**Verification:** two browser contexts, B scrolled to the top, A sending.
+Idle B glided to the end the moment the message landed (sampled mid-flight at
+2,482, 1,016, 607 and 285px). Active B (a real wheel) stayed put and glided at
+exactly ten seconds after the wheel, 28.1s against 18.1s on its own clock,
+with no instant jump anywhere in the trace. Three new tests in
+`transcript-append.test.js`: the redraw asks the catch-up after it draws, a
+stale merge redraws in place from a copy taken before the merge (fails with
+`renderTranscript()` put back), and the deferred catch-up waits out the grace,
+waits again after a move, and then goes. Full suite 1,282 total, 1,278
+passing, 0 failing, 4 skipped.

@@ -1319,6 +1319,29 @@ function keepUp() {
 }
 
 /**
+ * Go to what another device just said: now if you are idle, or once you are.
+ *
+ * A sync is very often *caused* by you: a tap, a key or a wheel on this panel
+ * is what wakes it and asks the agent what it missed. That same input starts
+ * the ten-second grace, so a catch-up that only asked "are you idle?" at the
+ * moment of the draw would answer no for the very sync you just prompted, and
+ * never ask again. So it waits the rest of the grace out and asks then, and
+ * waits again if you moved in the meantime.
+ */
+let catchUpTimer = null;
+
+function catchUpSoon() {
+  clearTimeout(catchUpTimer);
+  catchUpTimer = null;
+  const left = READER_GRACE_MS - (performance.now() - lastReaderMove);
+  if (left <= 0) {
+    keepUp();
+    return;
+  }
+  catchUpTimer = setTimeout(catchUpSoon, left + 50);
+}
+
+/**
  * Whether the reader has left the transcript alone long enough to move it.
  *
  * The one condition both automatic scrolls answer to, in one place so they
@@ -3108,7 +3131,13 @@ function runTurn({ followId = null } = {}) {
     // And the latest of it is where the view goes, unless you are using the
     // panel. `scroll()` inside `turn()` and the cards asks about position,
     // which a tall card fails on its own height.
-    if (port === myPort && (own.session?.id ?? null) === (session?.id ?? null)) follow();
+    if (port === myPort && (own.session?.id ?? null) === (session?.id ?? null)) {
+      // A turn picked up from another device arrives as one snapshot, which
+      // is a sync like any other and glides there; the stream after it jumps,
+      // because a smooth scroll cannot keep up with text still arriving.
+      if (event.type === 'snapshot') catchUpSoon();
+      else follow();
+    }
   });
 
   /*
@@ -6662,9 +6691,13 @@ function redrawTranscript(previous, previousGroups) {
   drawTurns(messages.slice(from), from, { trailing: true });
   renderEarlierControl();
   renderRails();
-  // Follows only from the bottom, like every other draw in this file: a reply
-  // arriving from elsewhere must not pull you off what you are reading.
-  scroll();
+  /*
+   * To the latest, smoothly, on the same rule as a turn of your own: now if
+   * you have left the panel alone for ten seconds, and when you have if not.
+   * It used to follow only from the bottom, so a message from the other
+   * device landed below the fold whenever you had scrolled at all.
+   */
+  catchUpSoon();
   return undefined;
 }
 
@@ -6937,6 +6970,9 @@ async function mergeFromAgent(target) {
   const id = target.session.id;
   const res = await send(MSG.SESSION_GET, { id });
   if (!res.ok) return false;
+  // What is on screen now, so the redraw below changes only what differs.
+  const shown = [...target.messages];
+  const shownGroups = [...target.compactions];
   const lines = mergeById(res.data?.messages ?? [], target.messages);
   target.messages.splice(0, target.messages.length, ...lines);
   const groups = mergeById(res.data?.compactions ?? [], target.compactions);
@@ -6944,7 +6980,14 @@ async function mergeFromAgent(target) {
   noteRev(id, res.data?.rev ?? 0);
   if (id === session?.id && target.messages === messages) {
     if (port) staleScreens.add(id);
-    else renderTranscript();
+    /*
+     * In place, like a sync, and not rebuilt. A save refused as stale is a
+     * sync by another road, the other device having written first, and the
+     * rebuild jumped to the bottom unconditionally: measured live, a reader
+     * who had scrolled up 8.6 seconds earlier was taken to the end, inside
+     * the ten seconds a sync is meant to leave them alone for.
+     */
+    else redrawTranscript(shown, shownGroups);
   }
   return true;
 }

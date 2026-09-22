@@ -55,12 +55,12 @@ function panel({ messages, compactions = [], renderedFrom = 0, children = [] }) 
     drawTurns: (list, from, opts) => calls.push(['drawTurns', list.length, from, opts]),
     renderEarlierControl: () => calls.push(['renderEarlierControl']),
     renderRails: () => calls.push(['renderRails']),
-    scroll: () => calls.push(['scroll']),
+    catchUpSoon: () => calls.push(['catchUpSoon']),
   };
 
   const redraw = new Function(
     'messages', 'compactions', 'renderedFrom', 'log', 'stubs',
-    `const { renderTranscript, drawTurns, renderEarlierControl, renderRails, scroll } = stubs;
+    `const { renderTranscript, drawTurns, renderEarlierControl, renderRails, catchUpSoon } = stubs;
      ${LIFTED}
      return redrawTranscript;`,
   )(messages, compactions, renderedFrom, log, stubs);
@@ -160,17 +160,70 @@ test('a compaction that moved rebuilds, because it moves every summary', () => {
   assert.deepEqual(did(calls, 'drawTurns'), []);
 });
 
-test('the redraw follows the conversation only from the bottom', () => {
-  // `scroll()` is the file's own near-bottom rule. A line arriving from
-  // another device must not pull the view off what is being read here.
+test('the redraw goes to the latest, on the reader clock', () => {
+  // A line arriving from another device is the latest thing in the
+  // conversation, so the view goes there, smoothly, once the reader has left
+  // the panel alone for ten seconds. It used to follow only from the bottom,
+  // which left the message below the fold whenever you had scrolled at all.
   const before = [said('m-1', 'hello')];
   const after = [...before, said('m-2', 'and more')];
   const { redraw, calls } = panel({ messages: after, children: [node(0)] });
 
   redraw(before, []);
 
-  assert.deepEqual(did(calls, 'scroll'), [['scroll']]);
-  assert.equal(calls.at(-1)[0], 'scroll', 'after the drawing, not before it');
+  assert.deepEqual(did(calls, 'catchUpSoon'), [['catchUpSoon']]);
+  assert.equal(calls.at(-1)[0], 'catchUpSoon', 'after the drawing, not before it');
+});
+
+test('a save refused as stale redraws in place, not from scratch', () => {
+  // The other device wrote first and this one merged: a sync by another road.
+  // `renderTranscript` rebuilt the log and jumped to the bottom whatever the
+  // reader was doing, measured live 8.6s after a scroll.
+  const merge = source('mergeFromAgent');
+  assert.match(merge, /redrawTranscript\(shown, shownGroups\)/);
+  assert.doesNotMatch(merge, /renderTranscript\(/);
+  assert.ok(merge.indexOf('const shown = [...target.messages]') < merge.indexOf('target.messages.splice('),
+    'what was on screen is copied before the merge rewrites it');
+});
+
+test('the deferred catch-up waits out the grace and asks again', () => {
+  // A sync is usually *caused* by input on this panel, so asking only at the
+  // draw would say "not idle" for the very sync you prompted, and never ask
+  // again.
+  const body = source('catchUpSoon');
+  const grace = Number(panelJs.match(/^const READER_GRACE_MS = ([\d_]+);$/m)[1].replace(/_/g, ''));
+  let clock = 0;
+  const timers = [];
+  const kept = [];
+  const run = new Function('performance', 'setTimeout', 'clearTimeout', 'keepUp', 'state', `
+    const READER_GRACE_MS = ${grace};
+    let catchUpTimer = null;
+    let lastReaderMove;
+    Object.defineProperty(state, 'move', { set(v) { lastReaderMove = v; } });
+    ${body}
+    return catchUpSoon;`);
+  const state = {};
+  const catchUpSoon = run(
+    { now: () => clock },
+    (fn, ms) => { timers.push({ fn, at: clock + ms }); return timers.length; },
+    () => {},
+    () => kept.push(clock),
+    state,
+  );
+  state.move = 0;
+  clock = 3_000;
+  catchUpSoon();
+  assert.deepEqual(kept, [], 'three seconds after a scroll is too soon');
+  assert.equal(timers.length, 1);
+  assert.ok(timers[0].at >= grace && timers[0].at < grace + 1_000, 'it asks again when the grace is up');
+  // Moved again before then: it waits again rather than giving up.
+  state.move = 8_000;
+  clock = timers[0].at;
+  timers.shift().fn();
+  assert.deepEqual(kept, []);
+  clock = timers[0].at;
+  timers.shift().fn();
+  assert.deepEqual(kept, [clock], 'and goes to the end once you have been idle');
 });
 
 test('a line removed elsewhere takes its node with it', () => {
