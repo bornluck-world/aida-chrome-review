@@ -213,3 +213,130 @@ test('a no-op save does not wake the other devices', async (t) => {
   assert.equal(announced.length, 2, 'and a real change still does');
   assert.equal(announced.at(-1).rev, 2);
 });
+
+/**
+ * The cheap question is about the end of the transcript, not the counter.
+ *
+ * Reported as the chat still refreshing. The revision answers "has this been
+ * written since?", and re-opening throws the log away and rebuilds it — so a
+ * write that added nothing visible cost a redraw, the scroll position and any
+ * expanded "Show earlier".
+ */
+test('the revision route says what the end of the transcript looks like', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const headers = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+  const made = await (await agent.fetch('/sessions', { method: 'POST', headers, body: '{}' })).json();
+
+  const head = () => agent.fetch(`/sessions/${made.id}/rev`, { headers }).then((r) => r.json());
+  const save = (messages) => agent.fetch(`/sessions/${made.id}`, {
+    method: 'PATCH', headers, body: JSON.stringify({ messages }),
+  }).then((r) => r.json());
+
+  const empty = await head();
+  assert.equal(empty.count, 0);
+  assert.equal(empty.lastId, null);
+  assert.equal(empty.lastLen, 0);
+
+  await save([
+    { id: 'm-1', role: 'user', content: 'hello' },
+    { id: 'm-2', role: 'assistant', content: 'hi there' },
+  ]);
+  const after = await head();
+  assert.equal(after.count, 2);
+  assert.equal(after.lastId, 'm-2');
+  assert.equal(after.lastLen, 'hi there'.length);
+
+  // The three catch each way the end of a conversation changes.
+  await save([
+    { id: 'm-1', role: 'user', content: 'hello' },
+    { id: 'm-2', role: 'assistant', content: 'hi there, and more' },
+  ]);
+  assert.equal((await head()).lastLen, 'hi there, and more'.length, 'the last line rewritten');
+
+  await save([
+    { id: 'm-1', role: 'user', content: 'hello' },
+    { id: 'm-2', role: 'assistant', content: 'hi there, and more' },
+    { id: 'm-3', role: 'user', content: 'again' },
+  ]);
+  const grown = await head();
+  assert.equal(grown.count, 3, 'a line appended');
+  assert.equal(grown.lastId, 'm-3');
+
+  // And it never carries the transcript, whatever is in it: this is asked on
+  // a timer, and a reply travelling in it would make the cheap question dear.
+  assert.equal(grown.messages, undefined);
+  assert.deepEqual(
+    Object.keys(grown).sort(),
+    ['count', 'id', 'lastId', 'lastLen', 'rev', 'updatedAt'],
+  );
+});
+
+test('the panel redraws only when the end of the transcript is not the one on screen', () => {
+  // `screenMatches` reads the module-level `messages`, so it is lifted with one
+  // supplied — which is also the only thing it needs from the panel.
+  const from = panelJs.indexOf('function screenMatches(');
+  const body = panelJs.slice(from, panelJs.indexOf('\n}\n', from) + 2);
+  const build = (messages) => new Function('messages', `${body}\nreturn screenMatches;`)(messages);
+
+  const onScreen = [
+    { id: 'm-1', role: 'user', content: 'hello' },
+    { id: 'm-2', role: 'assistant', content: 'hi there' },
+  ];
+  const matches = build(onScreen);
+  const head = { count: 2, lastId: 'm-2', lastLen: 8 };
+
+  assert.equal(matches(head), true, 'the same three: nothing to redraw for');
+  assert.equal(matches({ ...head, lastId: 'm-3' }), false, 'a new turn');
+  assert.equal(matches({ ...head, count: 3 }), false, 'a line appended or dropped');
+  assert.equal(matches({ ...head, lastLen: 40 }), false, 'the last line rewritten elsewhere');
+
+  // An agent that does not send the three at all — an older one — must fall
+  // back to redrawing rather than to assuming the screen is right.
+  assert.equal(matches({ rev: 4 }), false);
+  assert.equal(matches(null), false);
+
+  // An empty conversation on screen, and an empty one on the agent.
+  assert.equal(build([])({ count: 0, lastId: null, lastLen: 0 }), true);
+  assert.equal(build([])({ count: 1, lastId: 'm-1', lastLen: 3 }), false);
+
+  /*
+   * And the sync actually asks it, before re-opening.
+   *
+   * Asserted on the call site and not only on the function, because a correct
+   * `screenMatches` that nothing calls is exactly the state this test was in
+   * when it was first written: every case above passed while the panel went
+   * on redrawing.
+   */
+  const sync = panelJs.slice(panelJs.indexOf('async function syncOpenSession()'));
+  const guard = sync.slice(0, sync.indexOf('\n}\n'));
+  assert.match(guard, /if \(!staleScreens\.has\(id\) && screenMatches\(res\.data\)\) \{/);
+  assert.ok(
+    guard.indexOf('screenMatches(res.data)') < guard.indexOf('await openSession(id)'),
+    'the screen is compared before the log is thrown away',
+  );
+  // The revision is still recorded on the quiet path, or the same question is
+  // asked and answered the same way on every tick.
+  assert.match(guard, /screenMatches\(res\.data\)\) \{\n\s+noteRev\(id, res\.data\.rev\);/);
+});
+
+test('the panel stops polling while the socket is being heard from', () => {
+  // The heartbeat is the proof, and it expires: a worker collected mid-session
+  // or a slept laptop leaves a socket that reports itself open and is not.
+  assert.match(panelJs, /const socketAlive = \(\) => Date\.now\(\) - lastLiveSignal < LIVE_TRUSTED_MS;/);
+  assert.match(panelJs, /const LIVE_TRUSTED_MS = 45_000;/,
+    'three missed heartbeats, against the agent\'s 15s');
+
+  // The poll is skipped entirely while that holds — not merely slowed.
+  const from = panelJs.indexOf('setInterval(() => {\n  if (socketAlive()) return;');
+  assert.ok(from !== -1, 'the sync interval returns early on a live socket');
+
+  // And the standing subscription must not carry a `watch`: that is an
+  // instruction, and re-opening it would revoke the one the panel had given.
+  const live = readFileSync(new URL('../../extension/lib/live.js', import.meta.url), 'utf8');
+  assert.match(live, /listen\(\{ signal \} = \{\} \) ?=?>?|listen\(\{ signal \} = \{\}\) \{/);
+  const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
+  const events = client.slice(client.indexOf('export async function* liveEvents('));
+  assert.match(events.slice(0, events.indexOf('\n}\n')), /conn\.listen\(\{ signal \}\)/);
+  assert.doesNotMatch(events.slice(0, events.indexOf('\n}\n')), /type: 'watch'/);
+});

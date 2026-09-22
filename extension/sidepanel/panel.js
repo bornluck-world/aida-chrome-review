@@ -6457,6 +6457,29 @@ async function mergeFromAgent(target) {
  * opened again — which also attaches to a reply the other device is still
  * getting, so it streams here too.
  */
+/**
+ * Whether the agent's end of the transcript is the one already on screen.
+ *
+ * The revision answers a different question — "has this been written since?"
+ * — and a panel writes the whole transcript for reasons that change nothing
+ * visible. Re-opening throws the log away and rebuilds it, losing the scroll
+ * position and any expanded "Show earlier", so doing that for a write with
+ * nothing in it is a cost the reader pays and gets nothing for.
+ *
+ * So the last line is compared instead: its id, the number of lines before
+ * it, and its length. A different id is a new turn; a different count is a
+ * line added or dropped; a different length is the last line rewritten, which
+ * is what a reply still being written elsewhere looks like. All three the same
+ * and there is nothing to redraw for.
+ */
+function screenMatches(head) {
+  if (!head || head.lastId === undefined) return false;
+  const last = messages.at(-1) ?? null;
+  return head.count === messages.length
+    && head.lastId === (last?.id ?? null)
+    && head.lastLen === (typeof last?.content === 'string' ? last.content.length : 0);
+}
+
 async function syncOpenSession() {
   if (syncing || document.hidden || activeView !== 'chat' || !session?.id) return;
   if (port || transcriptTimer || savesInFlight) return;
@@ -6468,6 +6491,17 @@ async function syncOpenSession() {
     if (!res.ok || session?.id !== id || port || transcriptTimer || savesInFlight) return;
     const known = transcriptRevs.get(id);
     if (res.data?.rev === known && !staleScreens.has(id)) return;
+    /*
+     * The revision moved, and the screen is already right.
+     *
+     * The revision is recorded anyway — this panel has now seen it, and
+     * leaving it unrecorded would ask the same question again on every tick
+     * and get the same answer. Nothing is redrawn.
+     */
+    if (!staleScreens.has(id) && screenMatches(res.data)) {
+      noteRev(id, res.data.rev);
+      return;
+    }
     staleScreens.delete(id);
     await openSession(id);
   } finally {
@@ -6488,7 +6522,19 @@ async function syncOpenSession() {
  * poll below goes on being the whole mechanism.
  */
 let livePort = null;
-let liveConnected = false;
+/**
+ * When the connection last proved it was there.
+ *
+ * A timestamp rather than a flag, because "connected" is not something a
+ * panel can know — a socket held open by a worker that has been collected,
+ * or across a laptop sleep, reports itself open and is not. The agent sends a
+ * heartbeat every 15 seconds, so having heard anything recently *is* the
+ * proof, and it expires on its own.
+ */
+let lastLiveSignal = 0;
+/** Three missed heartbeats before the panel stops believing the socket. */
+const LIVE_TRUSTED_MS = 45_000;
+const socketAlive = () => Date.now() - lastLiveSignal < LIVE_TRUSTED_MS;
 
 function startLive() {
   if (livePort) return;
@@ -6500,20 +6546,23 @@ function startLive() {
     return;
   }
   livePort.onMessage.addListener((event) => {
+    if (event?.type === 'closed' || event?.type === 'error') {
+      // Nothing is arriving any more, so the poll has to start again.
+      lastLiveSignal = 0;
+      return;
+    }
+    // Anything at all is proof. The heartbeat is what usually provides it.
+    lastLiveSignal = Date.now();
     if (event?.type === 'session_changed') {
-      liveConnected = true;
       // Only the conversation on the screen. A change to one this panel is not
       // looking at is somebody else's business, and re-opening for it would
       // take the screen away from whoever is reading this one.
       if (event.id && event.id === session?.id) syncOpenSession();
-      return;
     }
-    if (event?.type === 'ping') liveConnected = true;
-    if (event?.type === 'closed' || event?.type === 'error') liveConnected = false;
   });
   livePort.onDisconnect.addListener(() => {
     livePort = null;
-    liveConnected = false;
+    lastLiveSignal = 0;
     // Back to the wire that has always worked, until the next attempt.
   });
   livePort.postMessage({ type: 'start' });
@@ -6521,22 +6570,21 @@ function startLive() {
 startLive();
 
 /**
- * The poll, which stays — as the whole mechanism on SSE, and as a backstop on
- * the socket.
+ * The poll, which is the whole mechanism on SSE and silent on the socket.
  *
- * A dropped connection must degrade to what works now rather than to nothing,
- * and the panel cannot always tell a quiet socket from a dead one. So the
- * question is still asked on the socket, just rarely.
+ * A connection that is being heard from does not need to be asked: the agent
+ * says when the conversation moves, and anything else this would do is a
+ * request every few seconds that can only answer "no". So while the heartbeat
+ * is arriving, nothing here runs at all.
+ *
+ * It is not deleted, and the fallback is not a formality. The panel cannot
+ * see the socket — the worker holds it — and a worker collected mid-session,
+ * a sleeping laptop or a dropped connection all look exactly like a quiet
+ * one. `socketAlive` expires on its own after three missed heartbeats, and
+ * the poll resumes without anything having to notice.
  */
-const BACKSTOP_EVERY_MS = 30_000;
-let lastBackstop = 0;
-
 setInterval(() => {
-  if (liveConnected) {
-    const now = Date.now();
-    if (now - lastBackstop < BACKSTOP_EVERY_MS) return;
-    lastBackstop = now;
-  }
+  if (socketAlive()) return;
   syncOpenSession();
 }, SYNC_EVERY_MS);
 

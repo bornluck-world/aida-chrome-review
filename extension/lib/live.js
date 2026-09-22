@@ -115,6 +115,19 @@ function connect({ base, token, csrf }) {
         socket.send(JSON.stringify(frame));
         return true;
       },
+      /**
+       * Receive what the connection says, without asking it for anything.
+       *
+       * The standing subscription the panel keeps open is *only* a reader —
+       * the heartbeat, and another device changing the conversation. It used
+       * to be opened with a `watch` frame naming no conversation, which was a
+       * real instruction: on a reconnect it would have cleared the room the
+       * panel had just joined, and the device would have gone quiet for
+       * exactly the changes it was waiting for.
+       */
+      listen({ signal } = {}) {
+        return conn.subscribe(null, { signal });
+      },
       subscribe(frame, { signal } = {}) {
         const sub = (nextSub += 1);
         const reader = createReader(() => {
@@ -128,7 +141,8 @@ function connect({ base, token, csrf }) {
           if (signal.aborted) reader.end();
           else signal.addEventListener('abort', () => reader.end(), { once: true });
         }
-        conn.send({ ...frame, sub });
+        // A null frame is a reader with nothing to ask for — see `listen`.
+        if (frame) conn.send({ ...frame, sub });
         return reader.events;
       },
       close() {

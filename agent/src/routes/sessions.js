@@ -415,10 +415,22 @@ export function sessionRoutes(ctx) {
   /**
    * How far a conversation's transcript has got, and nothing else (D216).
    *
-   * Asked every few seconds by a panel that has the conversation open and is
-   * idle, so a message sent from another device appears here. The whole
-   * session is what `GET /sessions/:id` is for; this is the cheap question
-   * of whether to ask it. Read from memory, not from disk.
+   * Asked by a panel that has the conversation open and is idle, so a message
+   * sent from another device appears here. The whole session is what
+   * `GET /sessions/:id` is for; this is the cheap question of whether to ask
+   * it. Read from memory, not from disk.
+   *
+   * **It says what the end of the transcript looks like, not only that it
+   * moved.** The revision answers "has this been written since?", which is
+   * not the question the panel needs — re-opening a conversation throws the
+   * log away and rebuilds it, so doing that for a write that added nothing
+   * visible is a redraw the reader pays for and gets nothing from.
+   *
+   * Three fields, none of them the transcript itself: how many lines there
+   * are, the id of the last one, and how long its content is. Together they
+   * catch a line appended, a line removed, and the last line being rewritten —
+   * which is every way the end of a conversation changes. A panel holding the
+   * same three is looking at what the agent has.
    */
   router.get('/sessions/:id/rev', (req, res) => {
     if (!isSessionId(req.params.id)) {
@@ -426,7 +438,18 @@ export function sessionRoutes(ctx) {
     }
     const session = ctx.sessions.get(req.params.id);
     if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
-    res.json({ id: session.id, rev: Number.isInteger(session.rev) ? session.rev : 0, updatedAt: session.updatedAt });
+    const messages = session.messages ?? [];
+    const last = messages.at(-1) ?? null;
+    res.json({
+      id: session.id,
+      rev: Number.isInteger(session.rev) ? session.rev : 0,
+      updatedAt: session.updatedAt,
+      count: messages.length,
+      lastId: last?.id ?? null,
+      // The length rather than the content: this route is asked on a timer and
+      // must not carry a reply. It is only ever compared with itself.
+      lastLen: typeof last?.content === 'string' ? last.content.length : 0,
+    });
   });
 
   /**

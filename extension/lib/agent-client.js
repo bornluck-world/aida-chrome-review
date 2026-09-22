@@ -778,9 +778,11 @@ export async function* liveEvents({ signal } = {}) {
   const settings = await getSettings();
   const conn = await liveOrNull(settings);
   if (!conn) return;
-  // A subscription with no `start` and no `follow`: it is only ever sent the
-  // frames that are addressed to the whole connection.
-  yield* conn.subscribe({ type: 'watch', sessionId: null }, { signal });
+  // A reader and nothing else: it is only ever sent the frames addressed to
+  // the whole connection. It must not carry a `watch` — that is an
+  // instruction, and this subscription opening again would revoke the one the
+  // panel had already given.
+  yield* conn.listen({ signal });
 }
 
 /**

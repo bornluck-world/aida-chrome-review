@@ -11273,6 +11273,43 @@ leaving the revision where it was, a real change still moving it, a stale save
 still refused, and a counter on `announce` proving the quiet saves push
 nothing while a real one does.
 
+**Corrected again 2026-09-22: the cheap question is about the end of the
+transcript, not the counter — and a live socket is not polled at all.**
+Reported as the chat still refreshing.
+
+Two things were wrong with asking for the revision. The first is that the
+revision answers *"has this been written since?"*, which is not what the panel
+needs to know: re-opening a conversation throws the log away
+(`renderTranscript` does `host.innerHTML = ''`) and rebuilds it, taking the
+scroll position and any expanded "Show earlier" with it. Doing that for a
+write that added nothing visible is a cost the reader pays and gets nothing
+for. `GET /sessions/:id/rev` now also says how many lines there are, the id of
+the last one, and how long its content is — which between them catch a line
+appended, a line removed, and the last line being rewritten, and are every way
+the end of a conversation changes. Matching all three, the panel records the
+revision and redraws nothing.
+
+The second is that a connection being heard from does not need to be asked at
+all. The poll is now skipped entirely while the socket is alive, rather than
+slowed to a backstop. "Alive" is a timestamp and not a flag, because the panel
+cannot see the socket — the worker holds it — and a collected worker, a slept
+laptop or a dropped connection all look exactly like a quiet one. The agent's
+15-second heartbeat is the proof, three missed ones expire it, and the poll
+resumes on its own without anything having to notice.
+
+**And the standing subscription stopped carrying an instruction.** It was
+opened with a `watch` frame naming no conversation, which is not a neutral
+thing to send: on any re-open it would have revoked the room the panel had
+just joined, leaving the device silent for exactly the changes it was waiting
+for. It is a reader now (`conn.listen()`), and asks for nothing.
+
+Tests: three more in `session-sync.test.js` — the route's three fields against
+a line appended, dropped and rewritten and never carrying the transcript
+itself; `screenMatches` lifted and run, including an older agent that sends
+none of the three falling back to redrawing; and the wiring, which is the part
+that matters — the first version of that test passed with a correct
+`screenMatches` that nothing called.
+
 ## D217
 ### The transcript is written off the event loop, atomically, behind a queue
 
