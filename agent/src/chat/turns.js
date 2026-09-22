@@ -166,6 +166,10 @@ export function createTurns({ jobs = null, awake = null } = {}) {
       effort: turn.effort,
       startedAt: turn.startedAt,
       finishedAt: turn.finishedAt,
+      // The agent's clock at the moment of the snapshot. A phone's clock is
+      // not this machine's, so `startedAt` alone cannot say how long the turn
+      // has run; the difference between the two stamps can.
+      now: Date.now(),
       rounds: turn.rounds,
       // Joined rather than kept as segments: a reply is one string to whoever
       // reads it, and the segments only exist because `continueTurn` starts a

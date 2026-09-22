@@ -667,6 +667,89 @@ function thinkingBlock(wrap) {
 }
 
 /**
+ * The line under a running turn that says it is still running.
+ *
+ * Thinking is not something every model shows on every round. Gemini sends a
+ * thought on some rounds and nothing on the rest, measured on a real 24-round
+ * turn at under 4,000 characters of thinking across the whole of it, so for
+ * most of a long run the screen had nothing on it changing while the model
+ * worked. That read as stuck, and it was not.
+ *
+ * So there is always one line at the end of the transcript while a turn is
+ * attached: what it is doing now and for how long, and how long the whole
+ * turn has run. It ticks every second whether or not anything arrives, which
+ * is the entire point: a clock that moves is the proof the panel is alive
+ * even when the model is quiet.
+ *
+ * It removes itself when the turn stops being this panel's to draw: the turn
+ * ended, Stop was pressed, or the reader moved to another conversation. The
+ * last one does not go through the turn's `finish()` at all, so the row checks
+ * for itself rather than trusting to be told.
+ */
+const WORKING_TICK_MS = 1_000;
+
+function workingRow({ owns, onScreen }) {
+  const row = document.createElement('div');
+  row.className = 'turn-working';
+  row.setAttribute('role', 'status');
+  const dot = document.createElement('span');
+  dot.className = 'turn-working-dot';
+  const text = document.createElement('span');
+  text.className = 'turn-working-text';
+  // The clock apart from the words, so a long command is what gets cut and
+  // the time is always on screen.
+  const clock = document.createElement('span');
+  clock.className = 'turn-working-clock';
+  row.append(dot, text, clock);
+
+  let startedAt = Date.now();
+  let phase = 'Waiting for the model';
+  let phaseAt = startedAt;
+  let timer = null;
+
+  const stop = () => {
+    clearInterval(timer);
+    timer = null;
+    row.remove();
+  };
+  const draw = () => {
+    if (!owns()) { stop(); return; }
+    // Kept last in the log, where the next thing will appear, and off the
+    // screen of a conversation that is not this turn's.
+    if (!onScreen()) row.remove();
+    else if (log.lastElementChild !== row) log.append(row);
+    const now = Date.now();
+    const total = now - startedAt;
+    const inPhase = now - phaseAt;
+    // The whole turn only once it says something the phase does not.
+    const whole = total - inPhase >= 1_000 ? ` · turn ${duration(total)}` : '';
+    text.textContent = phase;
+    clock.textContent = `${elapsed(inPhase)}${whole}`.replace(/^ · /, '');
+  };
+
+  timer = setInterval(draw, WORKING_TICK_MS);
+  draw();
+  return {
+    /** A new phase restarts its own clock; the same phase keeps counting. */
+    set(next) {
+      if (!timer || next === phase) return;
+      phase = next;
+      phaseAt = Date.now();
+      draw();
+    },
+    /** A turn picked up mid-run started before this panel saw it. */
+    since(at) {
+      if (!Number.isFinite(at)) return;
+      startedAt = Math.min(at, Date.now());
+      phaseAt = Math.max(phaseAt, startedAt);
+      if (timer) draw();
+    },
+    pin() { if (timer) draw(); },
+    stop,
+  };
+}
+
+/**
  * The one line a folded tool card shows.
  *
  * A card used to be a plain block with its whole output in it, so a turn that
@@ -2236,6 +2319,13 @@ function runTurn({ followId = null } = {}) {
   setBusy(true);
 
   port = chrome.runtime.connect({ name: followId ? PORT_TURN : PORT_CHAT });
+  const myPort = port;
+  // The "still going" line. Its own clock, so a model that is quiet between
+  // rounds still has something moving under it.
+  const working = workingRow({
+    owns: () => port === myPort && turnInFlight,
+    onScreen: () => (own.session?.id ?? null) === (session?.id ?? null),
+  });
 
   /**
    * How often a reply being written is re-rendered as markdown.
@@ -2279,6 +2369,7 @@ function runTurn({ followId = null } = {}) {
    */
   const finish = () => {
     clearTimeout(paintTimer);
+    working.stop();
     bubble.classList.remove('cursor');
     live?.bubble.classList.remove('cursor');
     if (think) think.summary.textContent = 'Thinking';
@@ -2449,6 +2540,18 @@ function runTurn({ followId = null } = {}) {
         if (Number.isFinite(snap.startedAt) && Number.isFinite(snap.finishedAt)) {
           turnMs = snap.finishedAt - snap.startedAt;
         }
+        // How long it has been running, on this panel's clock: the agent's own
+        // difference, carried across rather than its stamp, which a phone's
+        // clock would read wrong.
+        if (Number.isFinite(snap.startedAt) && Number.isFinite(snap.now)) {
+          working.since(Date.now() - Math.max(0, snap.now - snap.startedAt));
+        }
+        {
+          const running = (snap.runs ?? []).find((r) => r.state === 'running');
+          const asking = (snap.runs ?? []).find((r) => r.state === 'awaiting_approval');
+          if (running) working.set(`Running ${oneLine(running.command)}`);
+          else if (asking) working.set('Waiting for your approval');
+        }
         // Onto the bubble this turn is writing into, not the first one: a
         // reattach mid-run happens after any number of round boundaries.
         stampWho(target(), { provider: turnProvider, model: turnModel, effort: turnEffort });
@@ -2532,6 +2635,7 @@ function runTurn({ followId = null } = {}) {
         }
         answer += event.text;
         paint(t.bubble, answer);
+        working.set('Writing');
         scroll();
         break;
       }
@@ -2542,6 +2646,7 @@ function runTurn({ followId = null } = {}) {
         // block during that time is indistinguishable from a hung request.
         think ??= thinkingBlock(target().wrap);
         think.body.textContent += event.text;
+        working.set('Thinking');
         scroll();
         break;
 
@@ -2549,6 +2654,7 @@ function runTurn({ followId = null } = {}) {
         target().bubble.classList.remove('cursor');
         cards.set(event.jobId, approvalCard(event));
         Object.assign(runFor(event.jobId), { command: event.command, purpose: event.purpose ?? '' });
+        working.set('Waiting for your approval');
         break;
 
       case 'tool_denied': {
@@ -2558,6 +2664,7 @@ function runTurn({ followId = null } = {}) {
           ? 'Not run — execution is disabled.'
           : 'Denied.';
         setToolStatus(card, why, 'bad');
+        working.set('Waiting for the model');
         Object.assign(runFor(event.jobId), {
           command: event.command ?? runFor(event.jobId).command,
           status: why,
@@ -2581,6 +2688,7 @@ function runTurn({ followId = null } = {}) {
         // or deny it is meaningless.
         card.querySelector('.tool-actions')?.remove();
         setToolStatus(card, 'Running…');
+        working.set(`Running ${oneLine(event.command)}`);
         // A card going up is the start of the result, so it comes into view on
         // the same clock the output will. `approvalCard` appended it with
         // `scroll()`, which is a position test and drops out on a card taller
@@ -2672,6 +2780,7 @@ function runTurn({ followId = null } = {}) {
        */
       case 'rate_limited': {
         showWait(target().wrap, event.waitMs);
+        working.set('Waiting to retry');
         break;
       }
 
@@ -2689,6 +2798,7 @@ function runTurn({ followId = null } = {}) {
        * being broken, and only the second is worth worrying about.
        */
       case 'retrying': {
+        working.set('Waiting to retry');
         showWait(target().wrap, event.waitMs, {
           lead: event.status ? `Provider error ${event.status}` : 'Could not reach the provider',
           tail: ` (attempt ${event.attempt})`,
@@ -2749,6 +2859,7 @@ function runTurn({ followId = null } = {}) {
         }
         const run = runFor(event.jobId);
         Object.assign(run, { status, tone });
+        working.set('Waiting for the model');
         /*
          * The output is condensed here, where the command exits.
          *
@@ -2927,6 +3038,8 @@ function runTurn({ followId = null } = {}) {
         finish();
         break;
     }
+    // Whatever just went into the log went in above the working line.
+    working.pin();
   });
 
   /*

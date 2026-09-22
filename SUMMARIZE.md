@@ -217,6 +217,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D218](#d218) | Chat over a WebSocket: one turn loop, two wires, and a room per conversation | 2026-09-22 |
 | [D219](#d219) | A turn says how long it took and what you can do with it, always; a finished command folds | 2026-09-22 |
 | [D220](#d220) | The socket outlives its connections: what a client watches is the client's, not the socket's | 2026-09-22 |
+| [D221](#d221) | A running turn always has a line that moves | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -11685,3 +11686,45 @@ and the bindings. One added to `ws-rooms.test.js` for the ack.
 deleting the re-send on `ready` and deleting the reconnect on close. The first
 failed seven of them and the second failed the one that matters, which is the
 evidence that they are testing the fix rather than agreeing with it.
+
+## D221
+### A running turn always has a line that moves
+
+Reported on a long Gemini run: after a few rounds the thinking stopped showing
+and the panel looked stuck, while the turn was in fact still working.
+
+**The thinking had not gone missing; the model had stopped sending it.** The
+conversation that was reported holds a 24-round turn with under 4,000
+characters of thinking across the whole of it. Gemini sends a thought on some
+rounds and nothing on the rest, so for most of a long run the screen had
+nothing on it that changed: the command had folded, the next bubble was
+empty, and the only moving thing was the round counter in the composer hint.
+
+**So a turn now always ends in one working line** (`workingRow` in
+`panel.js`): what the turn is doing and for how long, and how long the whole
+turn has run. `Waiting for the model`, `Thinking`, `Writing`, `Running <the
+command>`, `Waiting for your approval`, `Waiting to retry`. It ticks every
+second whether or not an event arrives, and it is kept as the last child of
+the log, so it is always where the next thing will appear. The words
+ellipsise and the clock does not, so a long command cannot push the time off
+a phone's screen.
+
+**It ends itself rather than waiting to be told.** A turn's `finish()` stops
+it, but switching conversations and Stop both leave a turn without going
+through `finish()`, so every tick checks that this panel still holds the turn
+(`port` is still the turn's own and a turn is in flight) and removes the line
+the first time it does not.
+
+**A device that picks the turn up mid-run counts from the turn's start, not
+from its own attach.** The snapshot now carries the agent's `now` beside
+`startedAt`, and the follower takes the *difference* between the two, because
+a phone's clock is not this machine's and `startedAt` alone would be read on
+the wrong one. Verified live: the following device showed the same total as
+the sender within a second of attaching.
+
+**Verification:** live, on the web panel through two browser contexts
+against a Codex model running two sleeping commands. The line went `Waiting
+for the model → Thinking → Running … → Waiting for the model → Running … →
+Writing` and was gone the moment the turn ended, always the last child of the
+log, with the clock inside a 412px viewport. Full suite 1,280 total, 1,276
+passing, 0 failing, 4 skipped.
