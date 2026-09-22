@@ -212,6 +212,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D213](#d213) | Files and images from the web panel are uploaded (1 GB each, stored as time-hash), then attached by the path they land at | 2026-09-22 |
 | [D214](#d214) | The user-agent tests read the captured headers from config.json | 2026-09-22 |
 | [D215](#d215) | The web panel fits a phone, and is a centered column on a wide screen | 2026-09-22 |
+| [D216](#d216) | One conversation on two devices: a revision, a merge, and an idle sync | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -11175,3 +11176,73 @@ touch and a mobile user agent:
 raise, so the iOS `--aida-vh` path and Android's resize are reasoned from how
 each browser documents them, not watched. On a real phone, opening the
 composer should keep it above the keys.
+
+## D216
+### One conversation on two devices: a revision, a merge, and an idle sync
+
+With the web panel ([D210](#d210)) on a phone and the side panel on the PC,
+the same conversation could be open in both, and a message sent from one never
+appeared in the other. The panel reads a conversation from the agent only when
+it is opened.
+
+Looking closer found a worse problem. **Each panel saves the whole message
+list**, so a panel that had not seen the other device's new messages would
+write its older list over them on its next save, and nothing would say so.
+
+**The agent counts a revision.** `session.rev` starts at 0 and rises on every
+write of messages or compactions. A rename or a model pick does not raise it:
+settings do not overwrite each other the way a transcript does, and counting
+them would make the other device's next save look stale for nothing. A save
+may name `baseRev`, the revision it was built on. If the transcript has moved
+on, the save is refused with `409 stale_session` and the current revision. A
+save without `baseRev` is accepted as before. `GET /sessions/:id/rev` answers
+the cheap question, `{ id, rev, updatedAt }`, from memory.
+
+**The panel saves against it, and merges when refused.** Every transcript save
+goes through `patchTranscript`, which sends `baseRev`. On a 409,
+`mergeFromAgent` fetches the conversation and lays this panel's lines over the
+agent's by id (`mergeById`). The agent's order is kept, since it holds lines
+this panel has not seen. A line both have is taken from this panel, which is
+saving because it changed something, most often a reply still being written.
+Lines only this panel has go on the end. The merge is done in place, because a
+running turn holds those arrays, and then the save is sent again, once. The
+cost, stated: a line deleted here but still on the agent comes back.
+
+The revision is kept in a map by conversation id, not on `session`. `session`
+is replaced on every save while a running turn keeps the object it started
+with, so a revision on the object would go stale in one of them and the panel
+would refuse its own saves.
+
+**An idle panel syncs.** Every 3 seconds, if the tab is visible, Chat is open,
+no turn is drawing, no save is waiting or in flight, and no rename is being
+typed, the panel asks for the revision. If it is past the last one it saw, it
+opens the conversation again. That also attaches to a reply the other device is
+still getting, so the reply streams on both.
+
+Attaching drew the reply twice. `openSession` drew the stored line, and then
+the picked-up turn drew its own bubble. The stored data was already right,
+because the snapshot names the message the turn writes (`messageId`); the
+screen was not. Now, when the snapshot names that message, the stored bubble
+for the same id drawn before the turn's own is removed.
+
+**Proven live**, with two separate browser contexts on the web panel over the
+Wi-Fi address, the same conversation open in both:
+- **Sync:** a message sent from A appeared in the idle B after about 2
+  seconds, reply included. Both showed the same turns, with no duplicate
+  bubbles once the snapshot fix was in. Before it, both showed the reply
+  twice while the file held it once.
+- **Conflict:** B was frozen (`Page.setWebLifecycleState`) while A sent and got
+  its reply. B was then woken and sent at once, still holding the old list. The
+  saved transcript had A's question and reply, then B's, and both screens
+  matched. Without the merge, A's pair would have been overwritten.
+
+**Found on the way, not fixed:** two local-model turns started at the same
+moment crashed the agent. The first conflict attempt had both tabs send
+together, and the Vulkan backend reported `ErrorDeviceLost` and the process
+died. Local generation is not serialized.
+
+Tests: `session-sync.test.js`, 10 of them. They cover the revision through the
+real routes (starts at 0, rises on transcript writes only, 409 on a stale
+save, accepted without `baseRev`, `baseRev` validated, the rev route refusing
+unknown and malformed ids). `mergeById` is lifted from `panel.js` and run. The
+wiring is checked per function body.

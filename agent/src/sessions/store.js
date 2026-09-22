@@ -80,6 +80,8 @@ function emptySession(id, now) {
     title: 'New session',
     createdAt: now,
     updatedAt: now,
+    /** The transcript's revision: raised by every write of messages or compactions (D216). */
+    rev: 0,
     /** Null means "whatever the panel's default instruction is" — not "no instruction". */
     instruction: null,
     /** Null means the config default. An array is an explicit choice, and can only narrow. */
@@ -263,6 +265,13 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       }
       if (typeof patch.shortMemory === 'string') session.shortMemory = patch.shortMemory;
       if (typeof patch.useLongMemory === 'boolean') session.useLongMemory = patch.useLongMemory;
+      // The transcript's revision (D216). Counted only when what was said
+      // changes — messages or compactions — because that is what two devices
+      // can overwrite each other on; a rename or a model pick on one device
+      // should not make the other's next save look stale.
+      if (Array.isArray(patch.messages) || Array.isArray(patch.compactions)) {
+        session.rev = (Number.isInteger(session.rev) ? session.rev : 0) + 1;
+      }
       if (Array.isArray(patch.compactions)) {
         session.compactions = patch.compactions.slice(-MAX_COMPACTIONS);
       }

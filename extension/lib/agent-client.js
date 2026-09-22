@@ -565,6 +565,11 @@ export async function patchSession(id, fields) {
   return request(`/sessions/${encodeURIComponent(id)}`, { method: 'PATCH', body: fields });
 }
 
+/** The conversation's transcript revision, without the transcript (D216). */
+export async function sessionRev(id) {
+  return request(`/sessions/${encodeURIComponent(id)}/rev`);
+}
+
 export async function deleteSession(id) {
   return request(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

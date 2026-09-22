@@ -2352,6 +2352,19 @@ function runTurn({ followId = null } = {}) {
           messageId = snap.messageId;
           const at = own.messages.findIndex((m) => m.id === messageId);
           if (at >= 0) turnIndex = at;
+          /*
+           * And the same line on screen. The transcript was drawn before this
+           * turn was picked up, so a reply already written down — a turn that
+           * finished moments ago, or one another device is getting (D216) —
+           * is on screen once from the record and again in this turn's own
+           * bubble. The record's copy goes; this bubble is the one that keeps
+           * being written.
+           */
+          for (const drawn of log.querySelectorAll(`.turn[data-msg="${CSS.escape(messageId)}"]`)) {
+            if (drawn !== first.wrap && (drawn.compareDocumentPosition(first.wrap) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+              drawn.remove();
+            }
+          }
         }
         if (snap.text) {
           // Into `answer` only. `recordTurn` joins `[...segments, answer]`, so
@@ -5416,6 +5429,8 @@ async function openSession(id) {
   }
 
   session = res.data;
+  // What this panel has now seen; a sync reloads only when the agent is past it.
+  noteRev(session.id, Number.isInteger(session.rev) ? session.rev : 0);
   // The model comes with the conversation. This is the whole of "switch session,
   // switch model": everything downstream reads these two, and the picker is
   // redrawn from them below ([D188](../../SUMMARIZE.md#d188)).
@@ -6149,6 +6164,7 @@ async function newSession() {
     return;
   }
   session = res.data;
+  noteRev(session.id, Number.isInteger(session.rev) ? session.rev : 0);
   // A new conversation starts on what you were last using — the one part of a
   // model choice that is still panel-wide. Written to the session as a real
   // binding rather than left implicit, so it reads back the same as any other
@@ -6295,15 +6311,21 @@ function saveTranscript(own = null) {
   if (!target.session) return;
   if (transcriptTimer) clearTimeout(transcriptTimer);
   transcriptTimer = setTimeout(async () => {
-    const res = await send(MSG.SESSION_PATCH, {
-      id: target.session.id,
-      messages: [...target.messages],
-      // Saved together, because they are one fact in two halves: an archive
-      // without its compactions is a transcript whose summary stands for
-      // nothing, and compactions without the archive are provenance pointing at
-      // lines that are not there.
-      compactions: [...target.compactions],
-    });
+    transcriptTimer = null;
+    savesInFlight += 1;
+    let res;
+    try {
+      res = await patchTranscript(target);
+      // Written elsewhere since this panel last read it (D216): take what is on
+      // the agent, lay this panel's lines over it, and save once more. Once —
+      // a second refusal means another device is writing right now, and the
+      // next save or the next sync settles it.
+      if (!res.ok && res.error === 'stale_session' && await mergeFromAgent(target)) {
+        res = await patchTranscript(target);
+      }
+    } finally {
+      savesInFlight -= 1;
+    }
     if (!res.ok) {
       /*
        * A rejected save is said out loud, always.
@@ -6323,6 +6345,7 @@ function saveTranscript(own = null) {
     // Only the conversation on screen has its own `session` replaced — a
     // background turn's save must not swap the object the panel is drawing.
     if (target.session.id === session?.id) session = { ...session, ...res.data };
+    noteRev(target.session.id, res.data?.rev);
     const row = sessionList.find((s) => s.id === target.session.id);
     if (row) {
       row.title = res.data?.title ?? row.title;
@@ -6331,6 +6354,117 @@ function saveTranscript(own = null) {
     renderSessionPicker();
   }, 600);
 }
+
+/* ---------- Chat: the same conversation on two devices (D216) ---------- */
+
+/**
+ * The transcript revision each conversation was last read or written at.
+ *
+ * Keyed by id rather than kept on `session`, because `session` is replaced on
+ * every save while a running turn goes on holding the object it started with:
+ * a revision stored on the object would be stale in one of the two, and the
+ * panel would refuse its own saves.
+ */
+const transcriptRevs = new Map();
+/** Saves sent and not yet answered. A sync never reloads under one. */
+let savesInFlight = 0;
+/** Conversations merged while a turn was drawing, to be redrawn once it is not. */
+const staleScreens = new Set();
+let syncing = false;
+/** How often an idle panel asks whether its conversation moved elsewhere. */
+const SYNC_EVERY_MS = 3_000;
+
+function noteRev(id, rev) {
+  if (id && Number.isInteger(rev)) transcriptRevs.set(id, rev);
+}
+
+/** One save of the whole transcript, naming the revision it was built on. */
+function patchTranscript(target) {
+  const id = target.session.id;
+  return send(MSG.SESSION_PATCH, {
+    id,
+    messages: [...target.messages],
+    // Saved together, because they are one fact in two halves: an archive
+    // without its compactions is a transcript whose summary stands for
+    // nothing, and compactions without the archive are provenance pointing at
+    // lines that are not there.
+    compactions: [...target.compactions],
+    baseRev: transcriptRevs.get(id) ?? (Number.isInteger(target.session.rev) ? target.session.rev : 0),
+  });
+}
+
+/**
+ * The agent's list with this panel's laid over it, by id.
+ *
+ * The agent's order is kept, since it holds lines this panel has not seen. A
+ * line both have is taken from this panel, which is saving because it changed
+ * something — a reply still being written, most often. A line only this panel
+ * has goes on the end: it is what was said here while the other device was
+ * saying something there.
+ *
+ * What this cannot do is delete: a line removed here and still on the agent
+ * comes back. Deleting a message is rare; losing one to a stale save was not.
+ */
+function mergeById(theirs = [], mine = []) {
+  const ours = new Map(mine.filter((x) => x?.id).map((x) => [x.id, x]));
+  const seen = new Set(theirs.map((x) => x?.id).filter(Boolean));
+  return [
+    ...theirs.map((x) => ours.get(x?.id) ?? x),
+    ...mine.filter((x) => !x?.id || !seen.has(x.id)),
+  ];
+}
+
+/**
+ * Bring a refused save up to date with the agent, in place.
+ *
+ * In place because a running turn holds these very arrays; replacing them
+ * would leave it writing into a list nobody saves. Redrawn now only when no
+ * turn is drawing, since redrawing the transcript would take the live reply
+ * off the screen; otherwise the next idle sync redraws it.
+ */
+async function mergeFromAgent(target) {
+  const id = target.session.id;
+  const res = await send(MSG.SESSION_GET, { id });
+  if (!res.ok) return false;
+  const lines = mergeById(res.data?.messages ?? [], target.messages);
+  target.messages.splice(0, target.messages.length, ...lines);
+  const groups = mergeById(res.data?.compactions ?? [], target.compactions);
+  target.compactions.splice(0, target.compactions.length, ...groups);
+  noteRev(id, res.data?.rev ?? 0);
+  if (id === session?.id && target.messages === messages) {
+    if (port) staleScreens.add(id);
+    else renderTranscript();
+  }
+  return true;
+}
+
+/**
+ * Pick up what another device said in the conversation that is open here.
+ *
+ * Only when this panel is doing nothing with it: no turn drawing, no save
+ * waiting or in flight, no rename being typed. Then a revision other than the
+ * one this panel last saw means someone else wrote, and the conversation is
+ * opened again — which also attaches to a reply the other device is still
+ * getting, so it streams here too.
+ */
+async function syncOpenSession() {
+  if (syncing || document.hidden || activeView !== 'chat' || !session?.id) return;
+  if (port || transcriptTimer || savesInFlight) return;
+  if (document.activeElement === el('sessionName')) return;
+  syncing = true;
+  try {
+    const id = session.id;
+    const res = await send(MSG.SESSION_REV, { id });
+    if (!res.ok || session?.id !== id || port || transcriptTimer || savesInFlight) return;
+    const known = transcriptRevs.get(id);
+    if (res.data?.rev === known && !staleScreens.has(id)) return;
+    staleScreens.delete(id);
+    await openSession(id);
+  } finally {
+    syncing = false;
+  }
+}
+setInterval(syncOpenSession, SYNC_EVERY_MS);
 
 el('chatSession')?.addEventListener('mousedown', () => setPickerOpen(true));
 /*

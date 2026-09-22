@@ -72,6 +72,9 @@ export const MSG = {
   SESSION_NEW: 'aida/sessionNew',
   SESSION_GET: 'aida/sessionGet',
   SESSION_PATCH: 'aida/sessionPatch',
+  // How far a conversation's transcript has got, polled by an idle panel so a
+  // message sent from another device shows up (D216).
+  SESSION_REV: 'aida/sessionRev',
   SESSION_DELETE: 'aida/sessionDelete',
   // The long-term store, shared by every session.
   SAVE_MEMORY: 'aida/saveMemory',

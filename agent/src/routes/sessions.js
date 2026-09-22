@@ -51,6 +51,9 @@ function invalidPatch(body) {
   if (!body || typeof body !== 'object') return 'body must be an object';
 
   if (body.title !== undefined && typeof body.title !== 'string') return 'title must be a string';
+  if (body.baseRev !== undefined && (!Number.isInteger(body.baseRev) || body.baseRev < 0)) {
+    return 'baseRev must be a non-negative integer';
+  }
   // `null` is how a conversation is unbound again, so it passes; anything that
   // is neither a string nor null is a caller inventing a shape.
   for (const field of ['instruction', 'provider', 'model', 'effort']) {
@@ -349,9 +352,50 @@ export function sessionRoutes(ctx) {
     const invalid = invalidPatch(req.body);
     if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });
 
+    /*
+     * A transcript written against the revision it was read at (D216).
+     *
+     * Each panel saves the *whole* message list. With the web panel open on a
+     * phone and the side panel open here, one that has not seen the other's
+     * new messages would write its older list over them — and nothing would
+     * say so. So a save of messages or compactions may name `baseRev`, the
+     * revision it started from; if the conversation has moved on since, it is
+     * refused with 409 and the panel merges and saves again. A save without
+     * `baseRev` is still accepted, as before.
+     */
+    const writesTranscript = Array.isArray(req.body.messages) || Array.isArray(req.body.compactions);
+    if (writesTranscript && req.body.baseRev !== undefined) {
+      const current = ctx.sessions.get(req.params.id);
+      const rev = Number.isInteger(current?.rev) ? current.rev : 0;
+      if (current && req.body.baseRev !== rev) {
+        return res.status(409).json({
+          error: 'stale_session',
+          detail: `This conversation changed elsewhere (revision ${rev}, not ${req.body.baseRev}).`,
+          rev,
+        });
+      }
+    }
+
     const session = ctx.sessions.update(req.params.id, req.body);
     if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
     res.json(withWorkdir(ctx, session));
+  });
+
+  /**
+   * How far a conversation's transcript has got, and nothing else (D216).
+   *
+   * Asked every few seconds by a panel that has the conversation open and is
+   * idle, so a message sent from another device appears here. The whole
+   * session is what `GET /sessions/:id` is for; this is the cheap question
+   * of whether to ask it. Read from memory, not from disk.
+   */
+  router.get('/sessions/:id/rev', (req, res) => {
+    if (!isSessionId(req.params.id)) {
+      return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    }
+    const session = ctx.sessions.get(req.params.id);
+    if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
+    res.json({ id: session.id, rev: Number.isInteger(session.rev) ? session.rev : 0, updatedAt: session.updatedAt });
   });
 
   /**
