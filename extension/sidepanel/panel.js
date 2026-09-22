@@ -5681,7 +5681,9 @@ function sendRefusal() {
    */
   if (compacting || conversationLocked()) {
     return {
-      prompt: compacting ? 'Wait, or press Stop' : 'Wait for it to finish',
+      // The same instruction either way, because Stop works either way now
+      // (D237) — the button is this conversation's, not this device's.
+      prompt: 'Wait, or press Stop',
       detail: compacting
         ? 'This conversation is being compacted here.'
         : 'This conversation is being compacted on another device.',
@@ -5757,9 +5759,28 @@ function syncChatBar() {
   // While a compaction is running the button is Stop, and Stop is the one thing
   // that must stay pressable — a redraw landing mid-compaction would otherwise
   // disable the only way out of it.
-  // And not while another device is already doing it: two summaries of one
-  // conversation, written at once, end with the loser's work thrown away.
-  if (compact) compact.disabled = compacting ? false : (turnInFlight || empty || conversationLocked());
+  /*
+   * Stop, from wherever you are sitting (D237).
+   *
+   * A compaction held by another device used to grey this out — which left
+   * the only control over a run going nowhere on the one screen that might
+   * have been closed. It is the same button and the same word as the one on
+   * the device that started it, because it does the same thing.
+   *
+   * Two summaries of one conversation at once is still prevented: while it is
+   * locked this button *is* the stop, so there is nothing here that starts a
+   * second one.
+   */
+  if (compact) {
+    const locked = conversationLocked();
+    compact.disabled = compacting || locked ? false : (turnInFlight || empty);
+    // Not while this panel is the one compacting: that label is a clock, and
+    // it is written every second by the compaction itself.
+    if (!compacting) {
+      compact.textContent = locked ? 'Stop' : 'Compact';
+      compact.title = locked ? 'Stop the compaction running on another device' : '';
+    }
+  }
   // Switching conversation mid-reply would leave the stream writing into a
   // transcript that is no longer on screen, so the picker follows the same
   // rule the two buttons do.
@@ -5790,6 +5811,9 @@ function syncChatBar() {
 // event object destructured for a property it does not have.
 el('chatCompact')?.addEventListener('click', () => {
   if (compacting) return stopCompacting();
+  // Held by another device: the button is that compaction's Stop, and the
+  // conversation is the only name for it this panel has (D237).
+  if (conversationLocked()) return stopCompacting({ sessionId: session?.id });
   compactChat();
 });
 
@@ -5800,13 +5824,15 @@ el('chatCompact')?.addEventListener('click', () => {
  * is what puts the button back — so this does not restore it here, and the two
  * cannot disagree about whether anything is still running.
  */
-async function stopCompacting() {
+async function stopCompacting({ sessionId = null } = {}) {
   const id = compacting;
-  if (!id) return;
+  if (!id && !sessionId) return;
   const button = el('chatCompact');
   button.textContent = 'Stopping…';
   button.disabled = true;
-  const res = await send(MSG.CHAT_COMPACT_STOP, { id });
+  // By name where this panel started it, by conversation where another did:
+  // the agent takes either, and only the first is a name this panel has.
+  const res = await send(MSG.CHAT_COMPACT_STOP, id ? { id } : { sessionId });
   if (!res.ok) {
     // The compaction is still running, so the button goes back to being its
     // stop rather than to saying Compact.

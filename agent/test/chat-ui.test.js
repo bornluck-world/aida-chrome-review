@@ -2076,15 +2076,22 @@ test('the compact button stays pressable while it is the stop', () => {
   const body = panelJs.slice(from, panelJs.indexOf('\n}\n', from));
   assert.match(
     body,
-    /compact\.disabled = compacting \? false : \(turnInFlight \|\| empty \|\| conversationLocked\(\)\)/,
-    'its own compaction keeps the button enabled; another device\'s locks it (D236)',
+    /compact\.disabled = compacting \|\| locked \? false : \(turnInFlight \|\| empty\)/,
+    'a compaction anywhere keeps the button pressable, because it is the stop (D237)',
   );
 });
 
 test('one click means compact or stop, decided by what is running', () => {
   const from = panelJs.indexOf("el('chatCompact')?.addEventListener('click'");
-  const handler = panelJs.slice(from, panelJs.indexOf('});', from));
+  // To the closing line, not to the first `});` — one of the calls inside
+  // the handler now ends in exactly that, and slicing there cut the body in
+  // half while the assertions below went on passing.
+  const handler = panelJs.slice(from, panelJs.indexOf('\n});', from));
   assert.match(handler, /if \(compacting\) return stopCompacting\(\)/, 'a running compaction is stopped');
+  // And one running on another device is stopped from here too, named by the
+  // conversation it is holding, which is the only name this panel has for it
+  // (D237).
+  assert.match(handler, /if \(conversationLocked\(\)\) return stopCompacting\(\{ sessionId: session\?\.id \}\)/);
   assert.match(handler, /compactChat\(\)/, 'and otherwise one is started');
 
   // The id is what makes a stop end *this* compaction rather than whichever is

@@ -346,9 +346,10 @@ test('a compaction refuses Send first, and says whose it is (D236)', () => {
   // Another device is compacting this conversation. The live transcript is
   // about to be replaced by a summary of itself, so a turn started now
   // answers lines that are about to stop existing.
+  // The same instruction either way, because Stop works either way (D237).
   assert.equal(
     liftPicker({ ...bound, locked: true }).whyCannotSend(),
-    'This conversation is being compacted on another device. Wait for it to finish.',
+    'This conversation is being compacted on another device. Wait, or press Stop.',
   );
   // This device is doing it, which is the case with a Stop button.
   assert.equal(

@@ -1268,17 +1268,26 @@ export function chatRoutes(ctx) {
    * finished, one that was never started, and one that was stopped a moment ago
    * are indistinguishable from here, so this answers `stopped: false` for all
    * three rather than inventing a failure for a button that arrived late.
+   *
+   * **By name or by conversation** (D237). The name is what the device that
+   * started it holds; the conversation is what every other device holds, and
+   * a compaction going nowhere has to be stoppable from wherever somebody is
+   * sitting — not only from the screen that began it, which may be shut.
    */
   router.post('/chat/compact/stop', (req, res) => {
     const id = req.body?.id;
-    if (typeof id !== 'string' || !id) {
-      return res.status(400).json({ error: 'invalid_request', detail: 'id must be a non-empty string' });
+    const sessionId = req.body?.sessionId;
+    const named = typeof id === 'string' && id;
+    if (!named && !isSessionId(sessionId)) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'name the compaction, or the conversation it is holding' });
     }
-    const control = ctx.compactions.control(id);
-    if (!control) return res.json({ stopped: false });
-    control.abort();
-    ctx.compactions.done(id);
-    log.info('compact_stopped', { id });
+    const found = named
+      ? { id, control: ctx.compactions.control(id) }
+      : ctx.compactions.forSession(sessionId);
+    if (!found?.control) return res.json({ stopped: false });
+    found.control.abort();
+    ctx.compactions.done(found.id);
+    log.info('compact_stopped', { id: found.id, by: named ? 'name' : 'conversation' });
     res.json({ stopped: true });
   });
 

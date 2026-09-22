@@ -395,8 +395,11 @@ export async function compactChat({ provider, model, messages, summary, id, sess
  * the caller gave when it started, so a stop ends the compaction that button
  * started rather than whichever is running.
  */
-export async function stopCompact({ id }) {
-  return request('/chat/compact/stop', { method: 'POST', body: { id } });
+export async function stopCompact({ id, sessionId }) {
+  // Either name. `sessionId` is what a device that did not start the
+  // compaction has, and it is named explicitly for the reason `chat()` gives:
+  // a field dropped here is a Stop button that answers nothing (D237).
+  return request('/chat/compact/stop', { method: 'POST', body: { id, sessionId } });
 }
 
 /**

@@ -197,3 +197,67 @@ test('the panel takes the lock from the agent and will not send under it', () =>
   assert.match(client, /export async function compactChat\(\{[^}]*\bsessionId\b/);
   assert.match(client, /body: \{ provider, model, messages, summary, id, sessionId \}/);
 });
+
+test('a compaction can be stopped from any device, by the conversation it holds (D237)', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const { provider } = heldProvider();
+  withProvider(agent, provider);
+  const session = agent.ctx.sessions.create({ title: 'stoppable' });
+  const sync = () => agent.fetch(`/sessions/${session.id}/sync`, { headers: auth(agent) }).then((r) => r.json());
+
+  const compaction = agent.fetch('/chat/compact', {
+    method: 'POST',
+    headers: auth(agent),
+    // Named, as the device that starts one always does — the point is that
+    // the stop below does not need that name.
+    body: JSON.stringify({ id: 'c-known-only-here', sessionId: session.id, messages: [{ role: 'user', content: 'x' }] }),
+  });
+  for (let i = 0; i < 100 && !(await sync()).compacting; i += 1) await new Promise((r) => setTimeout(r, 20));
+
+  // Another device: it knows which conversation it is looking at and nothing
+  // else. That used to be the end of it — the only control over a run going
+  // nowhere sat on the screen that started it, which may be shut.
+  const stopped = await (await agent.fetch('/chat/compact/stop', {
+    method: 'POST', headers: auth(agent), body: JSON.stringify({ sessionId: session.id }),
+  })).json();
+  assert.equal(stopped.stopped, true);
+  await (await compaction).json().catch(() => {});
+
+  for (let i = 0; i < 100 && (await sync()).compacting; i += 1) await new Promise((r) => setTimeout(r, 20));
+  assert.equal((await sync()).compacting, false, 'and the lock goes with it');
+
+  // Asking again is not a failure: a button that arrived late is answered
+  // honestly rather than with an invented error.
+  const again = await (await agent.fetch('/chat/compact/stop', {
+    method: 'POST', headers: auth(agent), body: JSON.stringify({ sessionId: session.id }),
+  })).json();
+  assert.equal(again.stopped, false);
+
+  // And a stop that names neither is refused.
+  const neither = await agent.fetch('/chat/compact/stop', {
+    method: 'POST', headers: auth(agent), body: JSON.stringify({ sessionId: 'not-an-id' }),
+  });
+  assert.equal(neither.status, 400);
+  await neither.json();
+});
+
+test('the panel offers that stop, and the client carries the conversation (D237)', () => {
+  // The button is the conversation's, not the device's: it says Stop wherever
+  // the compaction is running from, and pressing it names the conversation.
+  const bar = panelJs.slice(panelJs.indexOf('function syncChatBar('));
+  const body = bar.slice(0, bar.indexOf('\n}\n'));
+  assert.match(body, /compact\.textContent = locked \? 'Stop' : 'Compact';/);
+  assert.match(body, /compact\.disabled = compacting \|\| locked \? false : \(turnInFlight \|\| empty\)/);
+
+  const stop = panelJs.slice(panelJs.indexOf('async function stopCompacting('));
+  const how = stop.slice(0, stop.indexOf('\n}\n'));
+  assert.match(how, /send\(MSG\.CHAT_COMPACT_STOP, id \? \{ id \} : \{ sessionId \}\)/,
+    'by name where this panel started it, by conversation where another did');
+
+  const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
+  assert.match(client, /export async function stopCompact\(\{ id, sessionId \}\)/);
+  assert.match(client, /body: \{ id, sessionId \}/);
+  const handlers = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
+  assert.match(handlers, /CHAT_COMPACT_STOP\]: \(\{ id, sessionId \}\) => agent\.stopCompact\(\{ id, sessionId \}\)/);
+});

@@ -59,6 +59,24 @@ export function createCompactions() {
     /** The controller to abort, for a stop that names one. */
     control: (id) => running.get(id)?.control ?? null,
 
+    /**
+     * The compaction running against this conversation, whoever started it.
+     *
+     * A stop used to need the compaction's own name, which only the device
+     * that started it has — so the one control over a run going nowhere was
+     * on the one screen that might have been closed. Every device knows which
+     * conversation it is looking at, and that is enough to stop what is
+     * holding it (D237).
+     */
+    forSession(sessionId) {
+      if (!sessionId) return null;
+      sweep();
+      for (const [id, entry] of running) {
+        if (entry.sessionId === sessionId) return { id, control: entry.control };
+      }
+      return null;
+    },
+
     /** Whether this conversation is being compacted right now. */
     busy(sessionId) {
       if (!sessionId) return false;

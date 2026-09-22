@@ -233,6 +233,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D234](#d234) | The agent writes the turn down; no panel has to be open | 2026-09-23 |
 | [D235](#d235) | A conversation’s settings reach every device, and a pane reads them when you open it | 2026-09-23 |
 | [D236](#d236) | A conversation being compacted is locked, on every device | 2026-09-23 |
+| [D237](#d237) | A compaction can be stopped from any device | 2026-09-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12479,3 +12480,51 @@ release — and each failed one. The lifted picker harness in
 `chat-model-binding.test.js` gained the two bindings the refusal now reads,
 with a case for each, and the sync answer's pinned key list gained
 `compacting`. Full suite 1,321 total, 1,317 passing, 0 failing, 4 skipped.
+
+## D237
+### A compaction can be stopped from any device
+
+[D236](#d236) locked a conversation while it is being compacted, and left one
+thing out: the Stop. A compaction is stopped by name — the id the device that
+started it minted and sent — so every other device could see that the
+conversation was held and had no way to release it. The control over a run
+going nowhere sat on the one screen that might have been shut, which is the
+same reasoning that put the stop there in the first place ([D219](#d219)
+replaced a two-minute deadline with a person deciding, and a person who cannot
+reach the button is not deciding anything).
+
+**`POST /chat/compact/stop` takes either name now:** the compaction's, which
+the device that started it holds, or the conversation's, which every device
+holds. The registry answers `forSession`, so a stop finds whatever is holding
+that conversation without anyone having to know what it is called.
+
+**The button is the conversation's, not the device's.** A panel whose
+conversation is locked by another device shows Stop, in the same word and the
+same place as the device that started it, and pressing it names the
+conversation. When the lock clears the label goes back to Compact — which
+also puts it back after "Stopping…", where before only the starting device
+had anything to restore it.
+
+**Both refusals now end the same way**, "Wait, or press Stop", because Stop
+works either way. The detail still says whose compaction it is, since that is
+the difference between watching your own and finding somebody else's.
+
+**Two summaries at once is still impossible:** while a conversation is locked
+that button *is* the stop, so there is nothing on any screen that starts a
+second one.
+
+**A test that was passing on half a function.** The click-handler test sliced
+`panel.js` from the listener to the first `});` — and the new line ends in
+exactly that, so the slice cut the body in half while its assertions went on
+passing against what was left. It slices to the closing line now.
+
+**Verification:** live on the web panel with two devices on one conversation.
+The second offered Stop 64 ms after the first pressed Compact, with Send
+refused on both saying whose compaction it was. Pressing Stop on the second
+ended the first's compaction: both went back to Compact, no summary landed,
+and the first showed no error — a stop is an outcome, not a failure. Two new
+tests in `compact-lock.test.js`: a stop by conversation through the real
+route, idempotent when it arrives late and refused when it names neither; and
+the panel's button, its stop call and the two client legs that carry the
+conversation. Three pinned guards followed. Full suite 1,323 total, 1,319
+passing, 0 failing, 4 skipped.
