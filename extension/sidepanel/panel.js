@@ -1,7 +1,7 @@
 import { MSG, PORT_BROWSER, PORT_CHAT, PORT_JOB, PORT_LIVE, PORT_TURN, send } from '../lib/messages.js';
 import { getSettings, setSettings } from '../lib/storage.js';
 import { SITES } from '../lib/sites/index.js';
-import { renderMarkdown } from './markdown.js';
+import { copyText, renderMarkdown } from './markdown.js';
 
 const el = (id) => document.getElementById(id);
 const log = el('log');
@@ -1003,7 +1003,9 @@ function turnActions(wrap, bubble) {
         // The markdown, not the rendering. What is on screen is one reading of
         // the message; the source is the message, and it is what pastes back
         // into an editor, a commit, or this composer as something legible.
-        await navigator.clipboard.writeText(bubbleText(bubble));
+        // Through `copyText`, which falls back where the clipboard API is not
+        // allowed: the web panel from another device is plain http.
+        if (!(await copyText(bubbleText(bubble)))) throw new Error('blocked');
         flash(button, 'Copied');
       } catch {
         // Clipboard permission can be refused, and a button that silently does

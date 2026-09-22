@@ -226,6 +226,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D227](#d227) | The launchers check for `ws` before deciding npm install has already run | 2026-09-22 |
 | [D228](#d228) | The command box folds: open while the turn runs, shut after, with a line saying how it went | 2026-09-22 |
 | [D229](#d229) | Send is the signal: the question is saved at once, and the room is told the turn has begun | 2026-09-22 |
+| [D230](#d230) | Every code block has a Copy at its bottom right, and copying works on the web panel over plain http | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12054,3 +12055,38 @@ not another conversation (`ws-rooms.test.js`); and the panel saving before
 (`session-sync.test.js`). Three pinned checks followed the save into
 `flushTranscript`. Full suite 1,295 total, 1,291 passing, 0 failing,
 4 skipped.
+
+## D230
+### Every code block has a Copy at its bottom right, and copying works on the web panel over plain http
+
+Asked for: a copy button at the bottom right of every `.md-pre`.
+
+`markdown.js` gives each code block a `button.md-copy`, copying the block's
+own text (`block.text`), not whatever is on screen. Its label comes from
+`data-label` through CSS, so it adds nothing to the block's `textContent`,
+which the rails, a quoted reply and anything else reading a bubble's words
+see. It is quiet until the block is hovered or focused, always shown where
+there is no hover, and the block keeps room under its last line so the button
+never covers code. It says `Copied` or `Blocked` for a moment after a click.
+`markdown.js` still never calls `setAttribute`, as its guard test requires,
+so the two attributes it needed are set as properties.
+
+**Copying on the web panel from another device did not work at all.** That
+page is `http://<address>:8787`, which is not a secure context, so the
+clipboard API is missing or refused, and the message's own Copy button had
+been answering "Blocked" there. `copyText` (exported from `markdown.js`) uses
+the clipboard API where it is allowed and otherwise selects an off-screen
+textarea and runs `execCommand('copy')`, which works in a click outside a
+secure context. The code blocks and the message's Copy both use it.
+
+**Verification:** live on the web panel at the Wi-Fi address
+(`isSecureContext` false). The button sat 7px from the right and 6px from the
+bottom of the block, the bubble's text did not contain "Copy", and a real
+mouse click copied exactly `Get-Date\nWrite-Output "copy-ok"` and showed
+`Copied`. The message's Copy on the same page then said `Copied` and copied
+the markdown source. Two new tests in `markdown.test.js`: the button is on
+every block, copies the block's text and writes no text of its own; and
+`copyText` falls back outside a secure context and reports a refusal rather
+than claiming a copy. Two pinned checks in `chat-ui.test.js` followed the
+import and the Copy handler. Full suite 1,297 total, 1,293 passing,
+0 failing, 4 skipped.

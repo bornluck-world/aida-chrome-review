@@ -446,6 +446,64 @@ function inlineInto(host, spans) {
   return host;
 }
 
+/**
+ * Put text on the clipboard, in a page that may not be allowed the clipboard.
+ *
+ * `navigator.clipboard` exists only in a secure context, and the web panel
+ * reached from another device is `http://<address>:8787`, which is not one:
+ * there it is undefined and every copy failed. The old `execCommand('copy')`
+ * on a selected, off-screen textarea still works outside a secure context,
+ * during a click, so it is the fallback. Resolves true when the text went.
+ */
+export async function copyText(text) {
+  try {
+    if (globalThis.navigator?.clipboard && globalThis.isSecureContext !== false) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Refused, or not allowed here; the fallback below may still work.
+  }
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.readOnly = true;
+    area.style.cssText = 'position:fixed;top:0;left:-9999px;opacity:0;';
+    document.body.append(area);
+    area.select();
+    const done = document.execCommand('copy');
+    area.remove();
+    return done;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Copy for one code block, at its bottom right.
+ *
+ * The label is drawn by CSS from `data-label` rather than written as text, so
+ * the button adds nothing to the block's `textContent` — which is what the
+ * rails, the quoted reply and anything else reading a bubble's words see.
+ * The code copied is the block's own text, not whatever is on screen.
+ */
+function copyButton(text) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'md-copy';
+  button.dataset.label = 'Copy';
+  button.ariaLabel = 'Copy this code';
+  let timer = null;
+  button.addEventListener('click', async (event) => {
+    event.preventDefault();
+    const ok = await copyText(text);
+    button.dataset.label = ok ? 'Copied' : 'Blocked';
+    clearTimeout(timer);
+    timer = setTimeout(() => { button.dataset.label = 'Copy'; }, 1_500);
+  });
+  return button;
+}
+
 function blockNode(block) {
   switch (block.type) {
     case 'heading': {
@@ -460,7 +518,7 @@ function blockNode(block) {
       // Named, when the model said what it was. A reader scanning a long
       // answer for the powershell block is scanning for the word.
       if (block.lang) pre.dataset.lang = block.lang;
-      pre.append(code);
+      pre.append(code, copyButton(block.text));
       return pre;
     }
 

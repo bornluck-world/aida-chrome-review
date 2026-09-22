@@ -1242,7 +1242,7 @@ test('the transcript renders the markdown a model actually answers in', () => {
   // Wired to the renderer rather than reimplementing one here: the grammar is
   // tested in markdown.test.js, and what this file cares about is that the
   // panel puts a message through it.
-  assert.match(panelJs, /import \{ renderMarkdown \} from '\.\/markdown\.js'/);
+  assert.match(panelJs, /import \{ copyText, renderMarkdown \} from '\.\/markdown\.js'/);
   const setBubble = panelJs.slice(panelJs.indexOf('function setBubble('));
   assert.match(setBubble.slice(0, 500), /renderMarkdown\(bubble, text\)/);
   // And the styles the rendered blocks need, sized for the panel.
@@ -1266,7 +1266,9 @@ test('what a message was written as is what Copy and Reply hand back', () => {
   // that instead of the source is how a paste stops being usable.
   const actions = panelJs.slice(panelJs.indexOf('function turnActions('));
   assert.match(actions.slice(0, 2_500), /quoteInComposer\(bubbleText\(bubble\)\)/);
-  assert.match(actions.slice(0, 2_500), /clipboard\.writeText\(bubbleText\(bubble\)\)/);
+  // Through the helper with the fallback, since the web panel from another
+  // device is plain http and has no clipboard API to call.
+  assert.match(actions.slice(0, 2_500), /copyText\(bubbleText\(bubble\)\)/);
   // And the source can be read on screen, not only pasted elsewhere.
   assert.match(actions.slice(0, 2_500), /act\('Source'/);
 });

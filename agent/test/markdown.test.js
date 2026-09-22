@@ -198,3 +198,38 @@ test('an empty message parses to nothing', () => {
   assert.deepEqual(parseMarkdown(''), []);
   assert.deepEqual(parseMarkdown(null), []);
 });
+
+test('a code block carries a copy button that adds no words to it', () => {
+  const code = source.slice(source.indexOf("case 'code': {"));
+  assert.match(code.slice(0, code.indexOf('return pre;')), /pre\.append\(code, copyButton\(block\.text\)\)/,
+    'the block copies its own text, not what is on screen');
+  const button = source.slice(source.indexOf('function copyButton('));
+  const body = button.slice(0, button.indexOf('\n}\n'));
+  // The label is CSS from a data attribute, so the rails and a quoted reply,
+  // which read a bubble's text, do not pick up "Copy".
+  assert.match(body, /dataset\.label = 'Copy'/);
+  assert.doesNotMatch(body, /textContent\s*=/);
+});
+
+test('copying falls back where the clipboard API is not allowed', async () => {
+  // The web panel from another device is plain http, which is not a secure
+  // context: there `navigator.clipboard` is missing or refused.
+  const { copyText } = await import('../../extension/sidepanel/markdown.js');
+  const selected = [];
+  const saved = { document: globalThis.document, isSecureContext: globalThis.isSecureContext };
+  globalThis.isSecureContext = false;
+  globalThis.document = {
+    createElement: () => ({ style: {}, value: '', select() { selected.push(this.value); }, remove() {} }),
+    body: { append() {} },
+    execCommand: (cmd) => cmd === 'copy',
+  };
+  try {
+    assert.equal(await copyText('Get-Date'), true);
+    assert.deepEqual(selected, ['Get-Date'], 'the text went through the selection copy');
+    globalThis.document.execCommand = () => false;
+    assert.equal(await copyText('x'), false, 'and a refusal is reported, not claimed as a copy');
+  } finally {
+    globalThis.document = saved.document;
+    globalThis.isSecureContext = saved.isSecureContext;
+  }
+});
