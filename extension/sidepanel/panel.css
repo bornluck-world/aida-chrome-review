@@ -1410,31 +1410,41 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   rather than out of anything that says what it is.
 */
 /*
-  Every command of a turn, in one bordered box above the reply.
+  Every command of a turn, in one bordered box above the reply, folded.
 
-  The cards inside lose their own frame and are divided by a rule instead:
-  a box of boxes reads as nested structure, and there is none — it is one list
-  of what the turn ran. The full width of the turn, because a `.turn` lays its
-  children out from the start and a list of commands squeezed to its widest
-  line looks like a different element on every turn.
+  A fold of its own: open while the turn runs, shut once it is over, with a
+  line saying how many commands and how they went. The cards keep their own
+  frame inside it — each is still a thing you open on its own — so it is a box
+  of boxes, a list of what the turn ran with a lid on it.
+
+  The full width of the turn, because a `.turn` lays its children out from
+  the start and a box squeezed to its widest line looks like a different
+  element on every turn.
 */
 .tool-group {
   align-self: stretch;
-  display: flex;
-  flex-direction: column;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: var(--field);
+}
+.tool-group:not(:has(> .tool-group-body > *)) { display: none; }
+.tool-group-sum {
+  cursor: pointer;
+  padding: 6px 9px;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  color: var(--muted);
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.tool-group:empty { display: none; }
-.tool-group > .tool {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+.tool-group[open] > .tool-group-sum { border-bottom: 1px solid var(--line); }
+.tool-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
 }
-.tool-group > * + * { border-top: 1px solid var(--line); }
-.tool-group > .show-runs { padding: 6px 9px; text-align: left; }
+.tool-group-body > .show-runs { text-align: left; }
 
 /* A round that has only run a command: its command is in the box above, so
    an empty header per round is all it would add. Shown once it has words,

@@ -224,6 +224,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D225](#d225) | A rename or a model pick reaches every device at once | 2026-09-22 |
 | [D226](#d226) | A turn's commands are one bordered box, and a finished turn is drawn once from its record | 2026-09-22 |
 | [D227](#d227) | The launchers check for `ws` before deciding npm install has already run | 2026-09-22 |
+| [D228](#d228) | The command box folds: open while the turn runs, shut after, with a line saying how it went | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -11967,3 +11968,47 @@ moved aside. The PowerShell list answered not ready. The shell block ran the
 script's real `npm install`, which put `ws` back, and the check then passed,
 with the working tree unchanged. Full suite 1,289 total, 1,285 passing,
 0 failing, 4 skipped.
+
+## D228
+### The command box folds: open while the turn runs, shut after, with a line saying how it went
+
+Asked for: the one box of a turn's commands ([D226](#d226)) collapsible and
+shut by default, with the cards inside keeping their own borders; open while
+the turn is running; the shut line giving the count and the status.
+
+**`toolGroup` makes a `<details>` now**, with a `summary.tool-group-sum` and a
+`div.tool-group-body` holding the cards, which keep their own frame (a box of
+boxes, each card still something you open on its own). It is opened only when
+it is made: open for a live turn and for one picked up while still running,
+shut for a finished one. `finish()` shuts it, so a box you close mid-turn
+stays closed and every box ends closed.
+
+**The line** (`refreshGroupSummary`) is counted from the cards, so it is
+right whichever road the turn came by: `3 commands · running: npm test` while
+one is going or waiting on approval, `3 commands · 1 failed` when any failed
+or was denied, otherwise `3 commands · all exit 0`. A summarised batch counts
+as the commands it covers and "show earlier" as the cards it holds back. It
+is refreshed from `refreshToolSummary`, which every change to a card already
+calls.
+
+**Getting the line right on a reload found data loss.** Reopening a
+conversation shortly after a turn finished picks that turn up to reconcile it
+([D226](#d226)), and the snapshot keeps a run's command, state and exit code
+but not its output, tone or id. The pick-up rebuilt every run from the
+snapshot and **wrote that over the record**: every output gone, and `exit 3`
+saved as a bare `exit` that read as a success. Seen on disk after a reload:
+`{"status":"exit","out":0}` for all three runs of a turn with a failure. Now
+a run the record already holds is kept as it is, and one it does not is
+given its real `Exit N` and tone from the snapshot's exit code. Records
+already damaged this way cannot be recovered.
+
+**Verification:** live on the web panel, with a turn of `"ok-one"`, `exit 3`
+and a six-second sleep. The box was open throughout, its line going `running:
+"ok-one"` → `all exit 0` → `running: exit 3` → `1 failed` → `running:
+Start-Sleep…` → `1 failed`. It shut when the turn ended, and after a reload
+it was still shut with `3 commands · 1 failed`. On disk the three runs kept
+`Exit 0/ok/8 chars`, `Exit 3/bad`, and `Exit 0/ok/10 chars`. Three new tests
+in `tool-fold.test.js`: the line run against fake cards (all ok, failures and
+a denial, running, awaiting approval, a batch and "show earlier" counted),
+open-when-made and shut-at-finish, and the pick-up keeping the record's runs.
+Full suite 1,292 total, 1,288 passing, 0 failing, 4 skipped.

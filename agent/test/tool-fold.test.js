@@ -54,6 +54,8 @@ function fakeCard({ tagName = 'DETAILS', status = '', output = null } = {}) {
   };
   const card = make('div');
   card.tagName = tagName;
+  // Not in a turn's box; the box has its own test below.
+  card.closest = () => null;
   card.querySelector = (sel) => {
     const want = sel.replace(':scope > ', '').replace('.', '');
     return nodes.find((n) => n.className === want) ?? null;
@@ -74,7 +76,9 @@ function fakeCard({ tagName = 'DETAILS', status = '', output = null } = {}) {
   return card;
 }
 
-const { refreshToolSummary, oneLine } = lift(['toolSummaryEl', 'oneLine', 'refreshToolSummary']);
+const { refreshToolSummary, oneLine, refreshGroupSummary } = lift([
+  'toolSummaryEl', 'oneLine', 'refreshToolSummary', 'refreshGroupSummary',
+]);
 
 test('the folded line says what ran, how it ended, and how much it said', () => {
   const card = fakeCard({ status: 'Exit 0', output: 'a\nb\nc\n' });
@@ -170,4 +174,77 @@ test('the folded line is laid out to stay one line', () => {
   assert.match(rule, /text-overflow: ellipsis/);
   // The marker is the only thing that says this card opens.
   assert.match(panelCss, /\.tool-sum \{[^}]*cursor: pointer/s);
+});
+
+/** A turn's box: a summary line and a body of cards, as `toolGroup` makes it. */
+function fakeGroup(cards) {
+  const cls = (names) => ({ contains: (n) => names.split(' ').includes(n) });
+  const card = ({ command, status = null, kind = '', collapsed = 0, more = 0 }) => {
+    if (more) return { classList: cls('show-runs'), dataset: { count: String(more) } };
+    return {
+      classList: cls(collapsed ? 'tool tool-collapsed' : 'tool'),
+      dataset: collapsed ? { count: String(collapsed) } : {},
+      querySelector(sel) {
+        if (sel === '.tool-status') return status === null ? null : { textContent: status, dataset: { kind } };
+        if (sel === '.tool-cmd') return { textContent: command ?? '' };
+        return null;
+      },
+    };
+  };
+  const sum = { textContent: '', title: '' };
+  const body = { children: cards.map(card) };
+  const group = {
+    classList: cls('tool-group'),
+    querySelector: (sel) => (sel.includes('sum') ? sum : body),
+  };
+  refreshGroupSummary(group);
+  return sum.textContent;
+}
+
+test('the box says how many commands and how they went', () => {
+  assert.equal(fakeGroup([
+    { command: 'ls', status: 'Exit 0', kind: 'ok' },
+    { command: 'npm test', status: 'Exit 0', kind: 'ok' },
+  ]), '2 commands · all exit 0');
+  // One failure among many is the reason to open it.
+  assert.equal(fakeGroup([
+    { command: 'ls', status: 'Exit 0', kind: 'ok' },
+    { command: 'exit 3', status: 'Exit 3', kind: 'bad' },
+    { command: 'rm x', status: 'Denied.', kind: 'bad' },
+  ]), '3 commands · 2 failed');
+  // A command still going is what the turn is waiting on, and is named.
+  assert.equal(fakeGroup([
+    { command: 'exit 3', status: 'Exit 3', kind: 'bad' },
+    { command: 'npm run build\n--watch', status: 'Running…' },
+  ]), '2 commands · running: npm run build');
+  // Awaiting approval has no status yet, and is waited on all the same.
+  assert.equal(fakeGroup([{ command: 'git push' }]), '1 command · running: git push');
+  // A summarised batch counts as what it covers, "show earlier" as what it holds back.
+  assert.equal(fakeGroup([
+    { collapsed: 4 },
+    { more: 10 },
+    { command: 'ls', status: 'Exit 0', kind: 'ok' },
+  ]), '15 commands · all exit 0');
+});
+
+test('the box opens while the turn runs and shuts when it ends', () => {
+  const group = panelJs.slice(panelJs.indexOf('function toolGroup('));
+  const body = group.slice(0, group.indexOf('\n}\n'));
+  assert.match(body, /createElement\('details'\)/, 'a fold of its own');
+  assert.match(body, /group\.open = open;/, 'opened only when it is made');
+  assert.match(panelJs, /addToGroup\(first\.wrap, card, \{ open: true \}\)/, 'live: open');
+  assert.match(panelJs, /open: snap\.state === 'running' \|\| snap\.state === 'paused'/, 'picked up: open only if still going');
+  const finish = panelJs.slice(panelJs.indexOf('  const finish = () => {'));
+  assert.match(finish.slice(0, finish.indexOf('\n  };\n')), /\.tool-group'\)\?\.removeAttribute\('open'\)/, 'shut at the end');
+});
+
+test('picking up a finished turn keeps the runs the record already has', () => {
+  // The snapshot has no output and no tone; writing its runs over the record
+  // saved `exit 3` as a bare "exit" and every output as nothing.
+  const snap = panelJs.slice(panelJs.indexOf("case 'snapshot': {"));
+  const body = snap.slice(0, snap.indexOf("case 'text': {"));
+  assert.match(body, /\.find\(\(r\) => r\.jobId === run\.jobId\)/);
+  assert.match(body, /kept \? \{ \.\.\.kept \}/);
+  assert.ok(body.includes("status: `Exit ${run.exitCode ?? 'none'}`"), 'a real exit status otherwise');
+  assert.doesNotMatch(body, /status: run\.state === 'finished' \? 'exit'/, 'the bare "exit" is gone');
 });

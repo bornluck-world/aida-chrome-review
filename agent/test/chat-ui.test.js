@@ -1591,8 +1591,8 @@ test('the working is tighter than the finding, and set apart from it', () => {
   // Every block that can stand at that join is named. The runs and their
   // "show earlier" button go in the turn's one box of commands (D226), which
   // sits before the bubble, and the Summarise control goes in beside it.
-  assert.match(panelJs, /toolGroup\(t\.wrap\)\.append\(more\)/);
-  assert.match(panelJs, /for \(const block of shown\) toolGroup\(t\.wrap\)\.append\(block\);/);
+  assert.ok(panelJs.includes('addToGroup(t.wrap, more)'));
+  assert.ok(panelJs.includes('for (const block of shown) addToGroup(t.wrap, block);'));
   assert.match(panelJs, /t\.bubble\.before\(collapseTurnControl\(/);
   const group = panelJs.slice(panelJs.indexOf('function toolGroup('));
   assert.match(group.slice(0, group.indexOf('\n}\n')), /querySelector\(':scope > \.bubble'\)\.before\(group\)/,
@@ -1602,12 +1602,12 @@ test('the working is tighter than the finding, and set apart from it', () => {
 test('a turn keeps its commands in one bordered box, live, picked up and read back', () => {
   // Three roads to the screen and one shape: the live cards, the snapshot's
   // replayed cards and the reread's cards all go through `toolGroup`.
-  assert.match(panelJs, /toolGroup\(first\.wrap\)\.append\(card\)/, 'live, into the first bubble\'s box');
+  assert.ok(panelJs.includes('addToGroup(first.wrap, card, { open: true })'), "live, into the first bubble's box");
   assert.equal([...panelJs.matchAll(/placeCard\(approvalCard\(/g)].length, 3, 'every live card is placed');
   assert.doesNotMatch(panelJs, /target\(\)\.wrap\.append\(card\)/, 'the snapshot no longer appends after the actions');
   const rule = panelCss.match(/\n\.tool-group \{[^}]*\}/s)?.[0] ?? '';
   assert.match(rule, /border: 1px solid var\(--line\)/);
-  assert.match(panelCss, /\.tool-group:empty \{ display: none; \}/);
+  assert.ok(panelCss.includes('.tool-group:not(:has(> .tool-group-body > *)) { display: none; }'));
   // A finished turn is drawn again from its record, so the next sync has
   // indexed nodes to replace rather than drawing the record under them.
   const finish = panelJs.slice(panelJs.indexOf('  const finish = () => {'));

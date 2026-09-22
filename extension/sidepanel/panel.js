@@ -678,14 +678,84 @@ function thinkingBlock(wrap) {
  * the bubble — so the live turn, a turn picked up from another device and a
  * turn read back from disk all put their cards in the same box.
  */
-function toolGroup(wrap) {
+function toolGroup(wrap, { open = false } = {}) {
   let group = wrap.querySelector(':scope > .tool-group');
   if (!group) {
-    group = document.createElement('div');
+    /*
+     * A fold of its own, shut unless told otherwise.
+     *
+     * Open while the turn is running, so you can watch the commands work, and
+     * shut once it is over: by then the box is working rather than news, and
+     * the reply under it is what you came for. Opened here only when it is
+     * made, never again, so a box you shut mid-turn stays shut.
+     */
+    group = document.createElement('details');
     group.className = 'tool-group';
+    group.open = open;
+    const sum = document.createElement('summary');
+    sum.className = 'tool-group-sum';
+    const body = document.createElement('div');
+    body.className = 'tool-group-body';
+    group.append(sum, body);
     wrap.querySelector(':scope > .bubble').before(group);
   }
-  return group;
+  return group.querySelector(':scope > .tool-group-body');
+}
+
+/** Put a card, or the "show earlier" button, in a turn's box and say so on its line. */
+function addToGroup(wrap, node, options) {
+  const body = toolGroup(wrap, options);
+  body.append(node);
+  refreshGroupSummary(body.parentElement);
+  return node;
+}
+
+/**
+ * The line a shut box shows: how many commands, and how they went.
+ *
+ * Three answers, in the order they matter. A command still running is named,
+ * because that is what the turn is waiting on. Otherwise a failure is counted,
+ * because one red card among thirty is the reason to open the box. Otherwise
+ * "all exit 0", which is what makes it safe not to.
+ *
+ * Counted from the cards, so it is right whichever road the turn came by. A
+ * card standing for a summarised batch counts as the commands it covers, and
+ * the "show earlier" button as the cards it is holding back.
+ */
+function refreshGroupSummary(group) {
+  if (!group?.classList?.contains('tool-group')) return;
+  const body = group.querySelector(':scope > .tool-group-body');
+  const sum = group.querySelector(':scope > .tool-group-sum');
+  if (!body || !sum) return;
+  let count = 0;
+  let failed = 0;
+  let running = null;
+  for (const node of body.children) {
+    if (node.classList.contains('show-runs')) {
+      count += Number(node.dataset.count) || 0;
+      continue;
+    }
+    if (!node.classList.contains('tool')) continue;
+    if (node.classList.contains('tool-collapsed')) {
+      count += Number(node.dataset.count) || 1;
+      continue;
+    }
+    count += 1;
+    const status = node.querySelector('.tool-status');
+    const kind = status?.dataset.kind ?? '';
+    if (kind === 'bad' || kind === 'error' || kind === 'denied') failed += 1;
+    // No status yet is a command waiting on approval or just started; either
+    // way it is what the turn is waiting on.
+    else if (!status || /^Running/.test(status.textContent ?? '')) {
+      running ??= oneLine(node.querySelector('.tool-cmd')?.textContent ?? '');
+    }
+  }
+  const what = `${count.toLocaleString()} command${count === 1 ? '' : 's'}`;
+  const how = running !== null
+    ? `running: ${running}`
+    : failed ? `${failed.toLocaleString()} failed` : 'all exit 0';
+  sum.textContent = `${what} · ${how}`;
+  sum.title = sum.textContent;
 }
 
 /**
@@ -827,6 +897,8 @@ function refreshToolSummary(card, { command } = {}) {
   const said = card.querySelector('.tool-status')?.textContent?.trim() ?? '';
   const size = lines ? `${lines.toLocaleString()} line${lines === 1 ? '' : 's'}` : '';
   sum.querySelector('.tool-sum-meta').textContent = [said, size].filter(Boolean).join(' · ');
+  // And the box it is in, whose line counts how its cards went.
+  refreshGroupSummary(card.closest('.tool-group'));
 }
 
 /**
@@ -2460,6 +2532,9 @@ function runTurn({ followId = null } = {}) {
     clearTimeout(paintTimer);
     working.stop();
     stampTook();
+    // Shut once the turn is over, whether or not `settle` redraws it — a
+    // redraw draws it shut anyway, and a turn it cannot redraw shuts here.
+    first.wrap.querySelector(':scope > .tool-group')?.removeAttribute('open');
     settle();
     bubble.classList.remove('cursor');
     live?.bubble.classList.remove('cursor');
@@ -2501,8 +2576,8 @@ function runTurn({ followId = null } = {}) {
    * round's card stood on its own between the round's bubbles.
    */
   const placeCard = (card) => {
-    toolGroup(first.wrap).append(card);
-    return card;
+    // Open: the turn is running, and these are what it is doing.
+    return addToGroup(first.wrap, card, { open: true });
   };
 
   /**
@@ -2753,15 +2828,32 @@ function runTurn({ followId = null } = {}) {
         }
         for (const run of snap.runs ?? []) {
           if (!run.jobId) continue;
-          // Into the turn's own run map as well as onto the screen, or
-          // `recordTurn` below writes a reply with no evidence under it.
-          Object.assign(runFor(run.jobId), {
-            command: run.command ?? '',
-            status: run.state === 'finished' ? 'exit' : '',
-          });
+          /*
+           * Into the turn's own run map as well as onto the screen, or
+           * `recordTurn` below writes a reply with no evidence under it.
+           *
+           * **What the record already holds wins.** The snapshot keeps a run's
+           * command, state and exit code, and not its output, its tone or its
+           * id; the session file keeps all of them. Picking up a turn that had
+           * already finished — which every reopen shortly after one does, to
+           * reconcile — used to rebuild each run from the snapshot and then
+           * *write that over the record*: every output gone, and `exit 3`
+           * saved as a bare "exit" that read as a success. Found live, on disk.
+           */
+          const kept = turnIndex !== null
+            ? (own.messages[turnIndex]?.tools ?? []).find((r) => r.jobId === run.jobId) ?? null
+            : null;
+          const ended = run.state === 'finished'
+            ? { status: `Exit ${run.exitCode ?? 'none'}`, tone: run.exitCode === 0 ? 'ok' : 'bad' }
+            : run.state === 'denied' ? { status: 'Denied.', tone: 'bad' } : { status: '', tone: '' };
+          Object.assign(runFor(run.jobId), kept ? { ...kept } : { command: run.command ?? '', ...ended });
           if (cards.has(run.jobId)) continue;
-          const card = replayToolCard({ ...run, status: run.state === 'finished' ? 'exit' : undefined });
-          if (card) { toolGroup(first.wrap).append(card); cards.set(run.jobId, card); }
+          const card = replayToolCard(kept ?? { ...run, ...ended, status: ended.status || undefined });
+          // Open only if the turn is still going; a finished one is history.
+          if (card) {
+            addToGroup(first.wrap, card, { open: snap.state === 'running' || snap.state === 'paused' });
+            cards.set(run.jobId, card);
+          }
         }
         if (Number.isInteger(snap.rounds) && snap.rounds > rounds) rounds = snap.rounds;
         /*
@@ -6183,6 +6275,8 @@ function collapsedToolCard(runs, said) {
   const list = [].concat(runs);
   const details = document.createElement('details');
   details.className = 'tool tool-collapsed';
+  // How many commands it stands for, for the line on the box it sits in.
+  details.dataset.count = String(list.length);
   const head = document.createElement('summary');
   // What it stands for, when it stands for more than one thing. Eight hundred
   // commands behind one line is the case this exists for, and a fold that did
@@ -6507,12 +6601,15 @@ function drawRuns(t, runs) {
     // — the cards stayed hidden and nothing offered them.
     more.className = 'show-runs linky';
     more.textContent = `Show ${hidden.toLocaleString()} earlier command${hidden === 1 ? '' : 's'} in this turn`;
+    more.dataset.count = String(hidden);
     more.addEventListener('click', () => {
+      const group = more.closest('.tool-group');
       more.replaceWith(...blocks.slice(0, hidden));
+      refreshGroupSummary(group);
     });
-    toolGroup(t.wrap).append(more);
+    addToGroup(t.wrap, more);
   }
-  for (const block of shown) toolGroup(t.wrap).append(block);
+  for (const block of shown) addToGroup(t.wrap, block);
 
   // Whatever is still carried whole, offered as one gesture.
   const whole = runs.filter((run) => run.id && run.status && !groupCovering(run));
