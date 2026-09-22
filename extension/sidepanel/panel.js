@@ -2196,6 +2196,9 @@ function runTurn({ followId = null } = {}) {
   // destructured element each of them would have needed one of.
   const { wrap, bubble } = first;
   bubble.classList.add('cursor');
+  // Every bubble this turn writes into, in order, so the duration can find
+  // the last one still on screen.
+  const bubbles = [first];
 
   let answer = '';
   let think = null;
@@ -2370,6 +2373,7 @@ function runTurn({ followId = null } = {}) {
   const finish = () => {
     clearTimeout(paintTimer);
     working.stop();
+    stampTook();
     bubble.classList.remove('cursor');
     live?.bubble.classList.remove('cursor');
     if (think) think.summary.textContent = 'Thinking';
@@ -2382,6 +2386,25 @@ function runTurn({ followId = null } = {}) {
     // in it, and the bubble it was written into was created empty — every
     // other redraw in this turn happened before the reply existed.
     renderRails();
+  };
+
+  /**
+   * Say how long the turn took, under the last of its bubbles still on screen.
+   *
+   * From `finish()`, which every ending passes through, and not only from
+   * `done` and `ended`. A panel that picks a turn up after it has already
+   * finished gets a snapshot and a close and neither of those, and a reply
+   * that ends on a command removes its empty last bubble, taking the row the
+   * duration was going to be written into with it. Both left a finished reply
+   * with no time under it until something redrew the transcript.
+   */
+  const stampTook = () => {
+    const t = [...bubbles].reverse().find((b) => b.wrap.isConnected && b.took);
+    if (!t) return;
+    const recorded = turnIndex !== null && own.messages[turnIndex]?.id === messageId;
+    t.took.textContent = recorded
+      ? tookLabel(turnTook(own.messages, turnIndex), turnEnding(own.messages, turnIndex))
+      : tookLabel(turnMs, turnEnded);
   };
 
   /** After a tool runs the model keeps talking, so start a fresh bubble. */
@@ -2408,6 +2431,7 @@ function runTurn({ followId = null } = {}) {
     }
     rounds += 1;
     live = turn('assistant');
+    bubbles.push(live);
     // A later bubble names its model and its round for the same reason the
     // first one names its model: this is the transcript from here on, and a
     // turn that says "AIDA" and nothing else in its fourth round is a turn you

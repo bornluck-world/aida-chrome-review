@@ -218,6 +218,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D219](#d219) | A turn says how long it took and what you can do with it, always; a finished command folds | 2026-09-22 |
 | [D220](#d220) | The socket outlives its connections: what a client watches is the client's, not the socket's | 2026-09-22 |
 | [D221](#d221) | A running turn always has a line that moves | 2026-09-22 |
+| [D222](#d222) | A finished turn always says how long it took, on every device | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -11728,3 +11729,32 @@ for the model → Thinking → Running … → Waiting for the model → Running
 Writing` and was gone the moment the turn ended, always the last child of the
 log, with the clock inside a 412px viewport. Full suite 1,280 total, 1,276
 passing, 0 failing, 4 skipped.
+
+## D222
+### A finished turn always says how long it took, on every device
+
+Reported: the duration was missing under a reply once the job finished, on
+the other device especially, and appeared only after a later turn redrew the
+transcript.
+
+The row was filled from exactly two events, `done` and `ended`, and there are
+two ways to finish a turn without the row hearing either:
+
+- **A panel that attaches after the turn has finished.** Another device picks
+  the turn up on the room's `session_changed`, and when it lands a moment late
+  the agent answers with a snapshot of a finished turn and a close. The
+  snapshot set `turnMs` and recorded it, but nothing wrote the row. Reproduced
+  live against the previous panel: one run in four left the follower with an
+  empty row under a finished reply.
+- **A reply that ends on a command.** The empty last bubble is removed, and
+  the row the duration was going to be written into went with it, so no
+  bubble of that turn carried one.
+
+**`finish()` now stamps it**, because every ending passes through there: the
+last bubble of the turn that is still on screen gets `tookLabel` from the
+recorded message when there is one, and from the turn's own `turnMs` and
+ending when there is not.
+
+**Verification:** the same two-context probe, seven runs with the fix, and
+every reply carried its duration on both the sender and the follower. Full
+suite 1,280 total, 1,276 passing, 0 failing, 4 skipped.
