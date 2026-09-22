@@ -1334,7 +1334,13 @@ test('collapsing runs is a compaction of runs', () => {
 test('a turn of hundreds of rounds collapses in one gesture, and draws in one screen', () => {
   // Eight hundred rounds is a real turn here. Per-card collapse is not a
   // control at that scale, and eight hundred cards is not a rendering.
-  assert.match(panelJs, /button\.textContent = `Collapse \$\{whole\.length\} commands`/);
+  // "Summarise", not "Collapse". A card folds now, and folding is what a
+  // reader means by collapse — reversible, nothing lost. This asks a model
+  // what the runs established and puts that in place of the output, which
+  // does not come back. Two controls named the same thing, one reversible and
+  // one not, is a mistake waiting for somebody in a hurry.
+  assert.match(panelJs, /button\.textContent = `Summarise \$\{whole\.length\} commands`/);
+  assert.doesNotMatch(panelJs, /textContent = 'Collapse'/, 'and not on the per-card control either');
   assert.match(panelJs, /const RUNS_DRAWN = \d+/);
   const draw = panelJs.slice(panelJs.indexOf('function drawRuns('));
   const body = draw.slice(0, draw.indexOf('\n}\n'));

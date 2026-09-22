@@ -667,6 +667,64 @@ function thinkingBlock(wrap) {
 }
 
 /**
+ * The one line a folded tool card shows.
+ *
+ * A card used to be a plain block with its whole output in it, so a turn that
+ * ran six commands put six screenfuls of build log between you and the reply
+ * they were for. Folding keeps the transcript readable **without throwing
+ * anything away** — which is the difference between this and the Summarise
+ * control further down, where the output really does go and a sentence stands
+ * in its place. Here it is one click behind the line.
+ *
+ * Three things on that line, because a fold you cannot judge from the outside
+ * just moves the problem: what ran, how it ended, and how much it said. The
+ * last is what tells you whether opening it costs you a glance or a scroll.
+ */
+function toolSummaryEl(card) {
+  let sum = card.querySelector(':scope > .tool-sum');
+  if (!sum) {
+    sum = document.createElement('summary');
+    sum.className = 'tool-sum';
+    const cmd = document.createElement('span');
+    cmd.className = 'tool-sum-cmd';
+    const meta = document.createElement('span');
+    meta.className = 'tool-sum-meta';
+    sum.append(cmd, meta);
+    // First child, which is where `<details>` requires it.
+    card.prepend(sum);
+  }
+  return sum;
+}
+
+/** The command as one line, since the summary is one line. */
+function oneLine(command) {
+  const first = String(command ?? '').split('\n').find((line) => line.trim()) ?? '';
+  return first.trim().replace(/\s+/g, ' ');
+}
+
+/**
+ * Keep the folded line true as the run goes on.
+ *
+ * Called from wherever the card changes rather than built once: the status
+ * arrives after the command, and the size goes on growing for as long as the
+ * command does. A line that said "Running…" under a finished command would be
+ * worse than no line.
+ */
+function refreshToolSummary(card, { command } = {}) {
+  if (!card || card.tagName !== 'DETAILS') return;
+  const sum = toolSummaryEl(card);
+  if (command !== undefined) sum.querySelector('.tool-sum-cmd').textContent = oneLine(command);
+  const out = card.querySelector('.tool-out');
+  const text = out?.textContent ?? '';
+  // Trailing newline is not a line. A command that printed nothing says so by
+  // saying nothing, rather than by claiming one empty line.
+  const lines = text ? text.replace(/\n$/, '').split('\n').length : 0;
+  const said = card.querySelector('.tool-status')?.textContent?.trim() ?? '';
+  const size = lines ? `${lines.toLocaleString()} line${lines === 1 ? '' : 's'}` : '';
+  sum.querySelector('.tool-sum-meta').textContent = [said, size].filter(Boolean).join(' · ');
+}
+
+/**
  * The approval gate. The command is shown **verbatim** in a monospace block —
  * never summarized, never paraphrased. What the user reads is exactly what
  * will run, because this prompt is the only thing standing between page
@@ -674,9 +732,12 @@ function thinkingBlock(wrap) {
  */
 function approvalCard({ jobId, command, purpose, mode }) {
   el('empty')?.remove();
-  const card = document.createElement('div');
+  const card = document.createElement('details');
   card.className = 'tool';
   card.dataset.jobId = jobId;
+  // Open, and open for as long as it is running: you are being asked to
+  // approve this, and then you are watching it. It folds itself when it ends.
+  card.open = true;
 
   const head = document.createElement('div');
   head.className = 'tool-head';
@@ -687,6 +748,7 @@ function approvalCard({ jobId, command, purpose, mode }) {
   pre.textContent = command;
 
   card.append(head, pre);
+  refreshToolSummary(card, { command });
 
   if (purpose) {
     const why = document.createElement('div');
@@ -1092,6 +1154,8 @@ function setToolStatus(card, text, kind = '') {
   // and are not errors to dismiss.
   if (kind === 'error' || kind === 'denied') showError(node, text);
   else node.textContent = text;
+  // The folded line carries the status, so it has to hear about it.
+  refreshToolSummary(card);
 }
 
 function scroll() {
@@ -2571,6 +2635,8 @@ function runTurn({ followId = null } = {}) {
           // pane shows everything the job produced, and only what goes to disk
           // is bounded.
           runFor(event.jobId).output = raw;
+          // The folded line says how much it has said, and it is still saying.
+          refreshToolSummary(card);
           // The end of a running command, not "the end if we happen to still
           // be near it". `follow()` says why the position test cannot answer
           // this one.
@@ -2665,7 +2731,22 @@ function runTurn({ followId = null } = {}) {
         const card = cards.get(event.jobId);
         const status = `Exit ${event.exitCode ?? 'none'}${event.truncated ? ' · output truncated' : ''}`;
         const tone = event.exitCode === 0 ? 'ok' : 'bad';
-        if (card) setToolStatus(card, status, tone);
+        if (card) {
+          setToolStatus(card, status, tone);
+          /*
+           * It has ended, so it folds itself.
+           *
+           * Here and not at the start: a command you are watching is one you
+           * chose to watch, and folding it out from under you mid-stream takes
+           * away the thing you were looking at. The moment it exits, what was
+           * a live pane becomes a record — and a record belongs behind its own
+           * one-line summary.
+           *
+           * Nothing is lost by it. The output stays in the card and in the
+           * transcript; only the height goes.
+           */
+          card.open = false;
+        }
         const run = runFor(event.jobId);
         Object.assign(run, { status, tone });
         /*
@@ -5869,8 +5950,18 @@ function collapseControl(run, card) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'linky';
-  button.textContent = 'Collapse';
-  button.setAttribute('aria-label', 'Replace this output with one line saying what it established');
+  /*
+   * "Summarise", not "Collapse".
+   *
+   * A card folds now, and folding is what a reader means by collapse — the
+   * output goes behind one line and comes straight back. This does something
+   * else entirely and cannot be undone: it asks a model what the run
+   * established and puts that sentence in place of the output, which stops
+   * being part of the conversation. Two controls named the same thing, one
+   * reversible and one not, is a mistake waiting for somebody in a hurry.
+   */
+  button.textContent = 'Summarise';
+  button.setAttribute('aria-label', 'Replace this output with one line saying what it established — the output is not kept');
   button.addEventListener('click', () => collapseRuns([run], button, {
     onDone: (said) => card.replaceWith(collapsedToolCard(run, said)),
   }));
@@ -5882,8 +5973,13 @@ function replayToolCard(run, { collapsible = true } = {}) {
   const said = collapsible ? collapsedAs(run) : null;
   if (said) return collapsedToolCard(run, said);
 
-  const card = document.createElement('div');
+  const card = document.createElement('details');
   card.className = 'tool';
+  // Folded if it has finished, open if it is still going. A reopened
+  // conversation is almost all the first kind, which is the whole point: six
+  // commands in a turn used to put six screenfuls of log between you and the
+  // reply they were for.
+  card.open = !run.status;
   // How a re-attached job finds the card that draws it, and how a reader with
   // the session file open matches what is on screen to what is on disk.
   if (run.id) card.dataset.run = run.id;
@@ -5923,6 +6019,7 @@ function replayToolCard(run, { collapsible = true } = {}) {
     card.append(cut);
   }
   if (run.status) setToolStatus(card, run.status, run.tone || '');
+  refreshToolSummary(card, { command: run.command });
   // Only a run that has finished, and only one the record can name: there is
   // nothing to describe about a command still going, and a description of a
   // run with no id would cover nothing.
@@ -6075,7 +6172,7 @@ function drawRuns(t, runs) {
 }
 
 /**
- * Collapse everything this turn still carries whole, in one call.
+ * Summarise everything this turn still carries whole, in one call.
  *
  * One record covering all of them, so the wire carries one description of
  * what the turn established rather than one per command. At eight hundred
@@ -6087,7 +6184,9 @@ function collapseTurnControl(whole, { redraw }) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'linky';
-  button.textContent = `Collapse ${whole.length} commands`;
+  // The same word as the per-card control, and for the same reason: folding
+  // is reversible and this is not.
+  button.textContent = `Summarise ${whole.length} commands`;
   button.setAttribute('aria-label', 'Replace these outputs with a few notes on what they established');
   button.addEventListener('click', () => collapseRuns(whole, button, { onDone: redraw }));
   row.append(button);

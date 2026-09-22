@@ -57,11 +57,24 @@ test('the Flow cards fold instead of vanishing, and the poll leaves them folded'
   // and Resume hand the settings to the run; Pause and Stop give them back.
   // Between clicks the fold belongs to the user.
   //
-  // Scoped to `card.open`, which only `setPolicyOpen` uses. It used to count
-  // every `.open =` in the file, which quietly made this a test about the
-  // whole panel: the chat transcript's thinking block folds itself when the
-  // answer starts, and that tripped a Flow assertion it has nothing to do with.
-  assert.equal((panelJs.match(/\bcard\.open = /g) ?? []).length, 1, 'one place writes the policy card\'s `open`');
+  /*
+   * Scoped to the policy card itself, which is the only thing this is about.
+   *
+   * It has been narrowed twice now, and both times for the same reason: it was
+   * counting a *spelling* rather than a fact. First it counted every `.open =`
+   * in the file and the transcript's thinking block tripped it. Then it counted
+   * every `card.open =` and the tool cards tripped it, which fold themselves
+   * when their command exits and have nothing to do with Flow.
+   *
+   * So the question is asked the way it is meant: `flowPolicyCard` is reached
+   * in exactly one place, and that place is the one writer of its fold.
+   */
+  const reaches = (panelJs.match(/el\('flowPolicyCard'\)/g) ?? []).length;
+  assert.equal(reaches, 1, 'only one function reaches the policy card at all');
+  const setter = panelJs.slice(panelJs.indexOf('function setPolicyOpen('));
+  const setterBody = setter.slice(0, setter.indexOf('\n}\n'));
+  assert.match(setterBody, /el\('flowPolicyCard'\)/, 'and that function is this one');
+  assert.equal((setterBody.match(/\bcard\.open = /g) ?? []).length, 1, 'which writes the fold once');
   assert.match(panelJs, /function setPolicyOpen\(/);
   assert.match(panelJs, /setPolicyOpen\(false\);\s+renderFlow\(run\)/, 'Start collapses');
   assert.match(panelJs, /setPolicyOpen\(action !== 'resume'\)/, 'Resume collapses, pause\/stop open');

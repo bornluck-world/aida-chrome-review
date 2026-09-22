@@ -215,6 +215,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D216](#d216) | One conversation on two devices: a revision, a merge, and an idle sync | 2026-09-22 |
 | [D217](#d217) | The transcript is written off the event loop, atomically, behind a queue | 2026-09-22 |
 | [D218](#d218) | Chat over a WebSocket: one turn loop, two wires, and a room per conversation | 2026-09-22 |
+| [D219](#d219) | A turn says how long it took and what you can do with it, always; a finished command folds | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -11485,3 +11486,79 @@ a `host_permissions` match pattern, so one was not added — and a WebSocket is
 not subject to CORS, which is the reason to expect none is needed. If that is
 wrong the symptom is not a broken panel but a quiet one: every turn falls back
 to SSE and works, once per minute paying a handshake that fails.
+
+## D219
+### A turn says how long it took and what you can do with it, always; a finished command folds
+
+Three things asked for together, and the first two had different causes that
+looked like one symptom: *"sometimes time consumption and turn-action doesn't
+show up"*.
+
+**The actions row was hidden until its turn was hovered.** The original
+reasoning was that a transcript of forty messages with three visible buttons on
+each is a control panel with some prose in it, and that is true. It was still
+wrong, because it was wrong about who pays: a control you have to already know
+about before you can find it is one most readers never find — and **there is no
+pointer to hover with on a touch screen**, which is what the web panel
+([D210](#d210)) runs on, so on a phone the row was not quiet but unreachable.
+It is kept out of the way by being small and muted instead, which costs the
+reading far less than a discoverability cliff does.
+
+**The duration row removed itself whenever it had nothing to say.** A
+`:empty` rule meant the line appeared under some replies and not others with
+nothing to distinguish the cases. It now always says something, and the four
+things it can say are four different facts rather than one fact and three
+absences: `Took 4s`; `Took 12s · stopped`, because twelve seconds of a reply
+that finished and twelve of one you cut are the same number about different
+things; `Not timed` for a transcript written before any of this existed; and
+`Never finished` for a turn the agent lost before anything stamped an ending.
+
+**And a cut turn had no duration to show at all.** `finish()` has always
+stamped `finishedAt` for every ending — stopped and failed as much as clean —
+and it was reaching nobody. A clean turn reports itself on `done`; a stopped
+turn never sends `done`, so the one side that knew how long it had run kept it
+to itself. It is an `ended` event now, emitted on the `event` channel both
+transports forward, before the stream is told to close.
+
+Which meant **Stop had to stop hanging up first**. It asked the agent and
+disconnected in the same breath, so the answer could never arrive. The reader
+stays attached until the turn closes its own stream — immediate, once the loop
+unwinds — with a five-second fallback for a provider that does not honour an
+abort. The button still answers instantly; only the listening outlives it.
+
+**A finished command folds itself.** A turn that ran six commands put six
+screenfuls of build log between you and the reply they were for. The card is a
+`<details>` now: open while it runs, because a command you are watching is one
+you chose to watch and folding it out from under you takes away the thing you
+were looking at — and folded the moment it exits, which is where a live pane
+becomes a record. A reopened conversation is almost all records, so they come
+back folded.
+
+The folded line carries three things, because a fold you cannot judge from the
+outside only moves the problem: what ran, how it ended, and **how much it
+said**. The last is what tells you whether opening it costs a glance or a
+scroll.
+
+**Folding is not compaction, and the control that does compaction was
+renamed.** "Collapse" now meant two things: a fold, which is one click and
+reversible and keeps every byte, and the existing control that asks a model
+what a run established and puts that sentence *in place of* the output, which
+cannot be undone. Two controls named the same thing, one reversible and one
+not, is a mistake waiting for somebody in a hurry — so the destructive one is
+`Summarise`, and its label says the output is not kept.
+
+Tests: new `tool-fold.test.js` (8), lifting `refreshToolSummary` and running it
+against a fake card — the size on the line, a trailing newline not counting as
+a line, "1 line" rather than "1 lines", a still-running card keeping count, and
+a non-`<details>` card left alone. Two in `turn-duration.test.js` drive a real
+turn and stop it mid-flight, asserting `ended` arrives with a duration of at
+least 40ms and no `done` ever sent. Nine existing tests updated for the new
+frame and the new visibility.
+
+**A guard narrowed for the second time, and the reason is worth keeping.**
+`flow-ui.test.js` asserted that exactly one place in `panel.js` writes
+`card.open`. It had already been narrowed once, from every `.open =` in the
+file, when the transcript's thinking block tripped it; the tool cards tripped
+it again. Both times it was counting a *spelling* rather than a fact. It now
+asserts that `flowPolicyCard` is reached in exactly one place and that that
+place writes the fold once — which is the thing it always meant.

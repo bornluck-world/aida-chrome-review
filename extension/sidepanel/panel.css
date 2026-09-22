@@ -1349,6 +1349,47 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   gap: 6px;
 }
 
+/*
+  The folded line: what ran, how it ended, how much it said.
+
+  `<details>` laid out as a column, which Chrome is happy with and this panel
+  is Chrome-only. The summary stays a flex item and goes on toggling; the rest
+  of the card is hidden when it is shut.
+
+  The three parts earn their place separately. The command is what you are
+  looking for when you scan back. The status is whether it worked. The size is
+  the one that stops the fold being a nuisance — it is how you tell whether
+  opening this costs you a glance or a scroll, and without it every folded
+  card is a question you can only answer by clicking.
+*/
+.tool-sum {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  /* The marker is the affordance: this is the one card in the transcript that
+     opens, and nothing else about it says so. */
+  list-style: revert;
+}
+.tool-sum::-webkit-details-marker { display: revert; }
+.tool-sum-cmd {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  /* One line, whatever the command. A folded card that wraps to four lines is
+     not folded. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-sum-meta {
+  flex: none;
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+}
 .tool-head { font-size: 12px; font-weight: 650; }
 
 /* The command runs exactly as shown — never summarize it. */
