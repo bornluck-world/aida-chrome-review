@@ -123,8 +123,10 @@ The same panel, in any browser — a phone over Tailscale, say.
    **Private** networks only.
 3. On the other device open `http://<that address>:8787/` and sign in.
 
-From another device you get the panel only — Page, Tabs, Selector and
-screenshots are hidden, because there is no page there for them to act on.
+From another device you get Chat only, plus Models to choose what answers.
+Flow, Relay, Page, Tabs, Selector and screenshots are hidden, because they all
+drive this computer's browser, and a page opened on another device shouldn't
+start that.
 Pairing, the password and the token can only ever be used from this computer.
 
 ---

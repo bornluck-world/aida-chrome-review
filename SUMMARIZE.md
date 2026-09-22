@@ -10882,6 +10882,20 @@ the composer simply emptied. The shim fills `randomUUID` from
 `getRandomValues`, and `navigator.clipboard` from `execCommand('copy')`, only
 where absent.
 
+**Chat, and nothing that drives this machine.** The served copy hides what acts
+on the host's own browser or screen: Page, Tabs, Selector, the screenshots,
+Dock — and, on request the same day, **Flow, Relay and the Models view's Web
+source** (relay sites). All three start or probe tabs on the host, which a page
+opened from a phone should not set off. What is left is Chat, plus Models to
+choose what answers. `data-web` on `<html>`, set only by the shim, drives the
+CSS; `panel.js` also opens on Chat there rather than Flow, turns a switch to
+Flow or Relay into Chat, and a remembered Web source into Subs, so the hidden
+views stay shut even when their buttons are clicked by script. The agent's
+`/relay` and `/flow` routes are still answered to a session — this is the
+panel's shape, not a new gate. Measured over the Wi-Fi address: only Chat and
+Models showed, and forced clicks on Flow and on Web landed on Chat and Subs;
+the extension itself, loaded unpacked, still opened on Flow with all five tabs.
+
 Shell permission is unchanged and worth saying: a chat turn's mode follows the
 provider (`shellOrigin`), not the front-end, so the web panel runs commands
 exactly as the extension does. The password is the whole of the gate.

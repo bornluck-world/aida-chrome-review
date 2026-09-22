@@ -1277,7 +1277,7 @@ One Chrome, one profile, one cookie jar — so browser tools carry the user's fu
 | Codex / GPT via MCP | ✅ stricter | ❌ | ❌ |
 | Web bridge peer | ✅ approve-only | ❌ | ✅ |
 
-The served panel is a second *shell* for the human, not a new case — A1–A3 are reachable from either front-end, so the case count stays at 15. It is the side panel itself, served by the agent behind a password ([D210](SUMMARIZE.md#d210)), with its page controls hidden, because it isn't running inside a browser it controls.
+The served panel is a second *shell* for the human, not a new case — A1–A3 are reachable from either front-end, so the case count stays at 15. It is the side panel itself, served by the agent behind a password ([D210](SUMMARIZE.md#d210)), with its page controls hidden, because it isn't running inside a browser it controls. **It is Chat only** (plus Models, to choose what answers): Flow, Relay and the Web model source are hidden too, since each drives the host's browser tabs. `panel.js` opens on Chat there and refuses to switch to either view (`WEB_PANEL`), so this is the panel's shape and not only CSS. The agent's `/relay` and `/flow` routes are still answered to a session.
 
 Codex having no browser tools is a decision, not an oversight — [D7](SUMMARIZE.md#d7), which also lists the supporting measures (dedicated profile, origin allowlist, read-only default, never expose cookies, strip credential-shaped material before it enters a transcript).
 

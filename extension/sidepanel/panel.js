@@ -8089,7 +8089,15 @@ let relayTranscriptRunId = null;
 // on the tab strip there. `modelsSource` does the same for the Models view's
 // own strip, where Subs now leads; the agent remembers which was last open and
 // `loadModelsTab` moves it as soon as that read lands.
-let activeView = 'flow';
+//
+// The web panel (D210) is Chat alone: Flow and Relay drive this machine's
+// browser tabs, which a page opened on another device has no business
+// starting. `data-web` is set by `extension/web/shim.js` before this script
+// runs, and only there; the CSS hides the tabs, and this keeps a hidden view
+// from being the one that opens.
+const WEB_PANEL = document.documentElement.dataset.web === '1';
+const WEB_PANEL_VIEWS = new Set(['chat', 'models']);
+let activeView = WEB_PANEL ? 'chat' : 'flow';
 let modelsSource = 'subs';
 let currentRelayRun = null;
 let selectedRelaySource = null;
@@ -9312,6 +9320,7 @@ for (const [id, approved] of [
 }
 
 async function setView(view) {
+  if (WEB_PANEL && !WEB_PANEL_VIEWS.has(view)) view = 'chat';
   await flushSubModels();
   activeView = view;
   el('relayPanel').hidden = view !== 'relay';
@@ -9352,7 +9361,9 @@ async function setView(view) {
   // relay view still needs them even though the list itself now lives under
   // Models. Fetch once rather than on every switch.
   if (view === 'relay' && !relaySites.length) await refreshRelaySites();
-  if (view === 'models') await Promise.all([refreshRelaySites(), loadProviders(), loadModelsTab()]);
+  // The web panel has no Web source to fill, and the probe injects into this
+  // machine's tabs — not something a page on another device should set off.
+  if (view === 'models') await Promise.all([WEB_PANEL ? null : refreshRelaySites(), loadProviders(), loadModelsTab()]);
   if (view === 'chat') {
     // Which conversations are still working, before one is opened — a turn
     // outlives this page, so a panel that has just been opened has no memory of
@@ -9977,6 +9988,9 @@ async function loadSubs() {
  * which would otherwise write back the value it just read.
  */
 function setModelsSource(source, { remember = true } = {}) {
+  // The Web source is relay sites, hidden in the web panel; a remembered 'web'
+  // from the extension lands on Subs rather than on an empty view.
+  if (WEB_PANEL && source === 'web') source = 'subs';
   modelsSource = source;
   if (remember) send(MSG.SET_MODELS_TAB, { tab: source });
   for (const [id, name] of [
@@ -10021,7 +10035,7 @@ el('flowBtn')?.addEventListener('click', () => setView('flow'));
 el('modelsBtn')?.addEventListener('click', () => setView('models'));
 el('chatBtn')?.addEventListener('click', () => setView('chat'));
 el('modelsRefresh')?.addEventListener('click', () => {
-  refreshRelaySites();
+  if (!WEB_PANEL) refreshRelaySites();
   if (modelsSource === 'subs') loadSubs();
   loadProviders();
 });
