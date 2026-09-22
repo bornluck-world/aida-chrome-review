@@ -798,8 +798,8 @@ export async function status() {
     // a password changed from the extension, or the 12 hours running out.
     try {
       const info = await health();
-      await whoami();
-      return { state: 'ready', agent: info, port: null };
+      const me = await whoami();
+      return { state: 'ready', agent: info, machine: me?.machine ?? null, port: null };
     } catch (err) {
       return { state: 'signed_out', error: err.code };
     }
@@ -816,8 +816,8 @@ export async function status() {
     }
     if (!settings.token) return { state: 'unpaired', agent: info, port: settings.port };
     try {
-      await whoami();
-      return { state: 'ready', agent: info, port: settings.port };
+      const me = await whoami();
+      return { state: 'ready', agent: info, machine: me?.machine ?? null, port: settings.port };
     } catch (err) {
       // A stored token the agent no longer accepts — home wiped, or re-paired
       // elsewhere. Surface it rather than silently failing later.

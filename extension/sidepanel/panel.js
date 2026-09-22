@@ -3530,20 +3530,20 @@ function flowInstance() {
   return el('flowInstance')?.value || localInstance;
 }
 
-function renderProviderLabel() {
-  // The wordmark is the only place the choice is shown now that Chat has no
-  // picker of its own — it is visible from every tab, which the picker was not.
-  //
-  // It names the *model*, not the provider. "openrouter" said nothing about
-  // which of four models was about to answer, and the provider is the least
-  // interesting half of the answer once more than one model sits behind it.
-  // Unbound is a state worth naming: the wordmark is visible from every tab, and
-  // "No model" is the standing answer to "what would answer if I typed now".
-  if (!selectedProvider || !selectedModel) {
-    el('model').textContent = 'No model';
-    return;
-  }
-  el('model').textContent = displayModelName(selectedProvider, selectedModel) ?? selectedModel;
+/**
+ * The wordmark names the computer the agent runs on, as the agent reports it.
+ *
+ * It named the chosen model, from when Chat had no picker of its own; Chat's
+ * model row says that now. What the wordmark can say that nothing else does is
+ * *which machine* is answering — the question the web panel raises the moment
+ * it is opened from another device. An agent too old to report a name — or a
+ * worker still running the build before this — gets "Connected", not the
+ * "Connecting" the page started with, which beside a green dot is a lie.
+ */
+function renderMachineName(machine) {
+  const named = typeof machine === 'string' && machine !== '';
+  el('model').textContent = named ? machine : 'Connected';
+  el('model').title = named ? `The agent is running on ${machine}` : '';
 }
 
 /**
@@ -5405,7 +5405,6 @@ async function openSession(id) {
   // The model bar too — it is drawn from this conversation's binding, so
   // without this it would keep naming the model of the one just left.
   renderChatModels(providerCache);
-  renderProviderLabel();
   syncChatBar();
   // Both lists are drawn from the session's own choices, and both can be on
   // screen before it has loaded — opening Chat fetches the session and the
@@ -6089,7 +6088,6 @@ async function newSession() {
   renderSessionPicker();
   renderContextUsage(null);
   renderChatModels(providerCache);
-  renderProviderLabel();
   syncChatBar();
   // Show the conversation, whichever pane you pressed New from. Starting one
   // is always a prelude to typing in it, and the alternative — a fresh
@@ -6537,9 +6535,6 @@ async function loadProviders() {
   const configured = res.data.providers;
   defaultProvider = configured.find((p) => p.isDefault)?.name ?? defaultProvider;
   providerCache = configured;
-  // The wordmark was painted before this list existed, so it is showing a
-  // provider id. Now that the labels are known, say the model's real name.
-  renderProviderLabel();
 
   for (const list of lists) {
     list.el.innerHTML = '';
@@ -6788,7 +6783,6 @@ async function applyChatModel() {
   lastModelChoice = { provider, model, effort };
   await setSettings({ lastModelChoice });
   appliedChoice = select.value;
-  renderProviderLabel();
   renderContextLimit(provider, model);
   syncChatModelButtons();
   // Whether an attachment can be used is a property of the model, so changing
@@ -7976,19 +7970,19 @@ async function refresh() {
     return notice(`Extension error: ${res.error}`);
   }
 
-  const { state, agent } = res.data;
+  const { state, agent, machine } = res.data;
   clearNotice();
   scheduleStatusRecheck(state === 'ready');
 
   if (state === 'ready') {
     dot.className = 'dot ok';
+    renderMachineName(machine);
     defaultProvider = agent.defaultProvider ?? null;
     // Older agents report `browsers` only. Fall back rather than emptying the
     // dropdown, which would look like nothing is attached.
     attachedBrowsers = agent.browserDetails
       ?? (agent.browsers ?? []).map((instance) => ({ instance, headless: false }));
     renderFlowInstances();
-    renderProviderLabel();
     if (!agent.providers) {
       notice('No AI provider configured. Set ANTHROPIC_API_KEY and restart the agent.');
     }
@@ -8026,7 +8020,6 @@ getSettings().then((settings) => {
     if (input.offsetHeight) applyComposerHeight();
   }
   renderInstructions();
-  renderProviderLabel();
   refresh();
   setView(activeView);
 });

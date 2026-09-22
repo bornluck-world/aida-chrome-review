@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startTestAgent } from './helpers.js';
 import { loadConfig } from '../src/config.js';
@@ -55,6 +55,16 @@ test('protected route accepts the real token', async (t) => {
   });
   assert.equal(res.status, 200);
   assert.equal((await res.json()).ok, true);
+});
+
+test('whoami names the machine, and health, which answers anyone, does not', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const me = await (await agent.fetch('/whoami', { headers: { authorization: `Bearer ${agent.token}` } })).json();
+  assert.equal(me.machine, hostname());
+  const health = await (await agent.fetch('/health')).json();
+  assert.equal(health.machine, undefined);
 });
 
 test('token survives a restart against the same home', (t) => {

@@ -207,6 +207,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D208](#d208) | A running command follows a clock, because the position test measures what it was just given | 2026-09-21 |
 | [D209](#d209) | How long a reply took, derived from two stamps already on the record | 2026-09-21 |
 | [D210](#d210) | The side panel itself, served on the agent's port, behind a password you set | 2026-09-22 |
+| [D211](#d211) | The wordmark names the machine, not the model | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -10911,3 +10912,27 @@ streamed a turn. From Options: changing the password signed the open panel out,
 the old password was refused and the new one accepted, and removing it locked
 the page on its next request. Not proven: a second physical device — there is
 no Tailscale adapter on this machine.
+
+## D211
+### The wordmark names the machine, not the model
+
+The span beside **AIDA** in the panel's bar named the chosen model, from when
+Chat had no picker of its own. Chat's model row says that now, and the web panel
+([D210](#d210)) raised a question nothing on screen answered: opened on a phone,
+*which computer* is this? So the wordmark shows the agent's hostname.
+
+**Loaded from the agent, not guessed by the page.** `GET /whoami` returns
+`machine: os.hostname()`; `status()` in `agent-client.js` already calls it to
+prove the token or session, and now passes the name on. It is on `/whoami`
+rather than `/health` because `/health` answers anyone on the machine without a
+token, and a hostname is a small thing but not nothing. An agent too old to send
+one, or a worker still on the previous build, shows "Connected" rather than
+leaving "Connecting" beside a green dot. `renderProviderLabel` and its six
+calls are gone; `displayModelName` stays, for the places that still name a model.
+
+**Proven live** against a second agent: over the Wi-Fi address the web panel's
+wordmark read `MSI` (this machine's hostname), and the extension, loaded
+unpacked into a fresh profile and pointed at the same agent, read `MSI` with a
+green dot. A profile that had loaded the extension before kept its old worker
+and said "Connecting" until reloaded — the stale-worker trap PLAN.md already
+lists, and the reason for the fallback.

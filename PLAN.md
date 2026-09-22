@@ -583,7 +583,7 @@ Never a blocklist — see [D4](SUMMARIZE.md#d4) for why, and for why `approve` i
 | --- | --- | --- |
 | `GET` | `/health` | version, `shells` (every shell that resolved) and `defaultShell`, provider count, `browsers` (attached extensions, by name) and `frontends` (paired origins — **not** a liveness signal) |
 | `POST` | `/pair` | one-time token handshake (see §6) |
-| `GET` | `/whoami` | which caller the request authenticated as — mounted on the app itself, after the auth guard |
+| `GET` | `/whoami` | which caller the request authenticated as, and `machine` — the agent's hostname, which the panel's wordmark shows ([D211](SUMMARIZE.md#d211)); here, not on `/health`, because `/health` answers anyone — mounted on the app itself, after the auth guard |
 | `GET` | `/` | the side panel itself, served — or the login page, or, with no password set, a warning ([D210](SUMMARIZE.md#d210)) |
 | `GET` | `/ext/*` | the panel's files (`sidepanel/`, `lib/`, `vendor/`, `web/`, `ui.css`), session only |
 | `POST` | `/web/login` | password → session cookie; five failures lock it, doubling from a minute to fifteen |

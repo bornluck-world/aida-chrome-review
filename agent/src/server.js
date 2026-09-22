@@ -1,5 +1,6 @@
 import { gatewayRoutes } from './routes/gateway.js';
 import express from 'express';
+import { hostname } from 'node:os';
 import { healthRoutes } from './routes/health.js';
 import { pairRoutes } from './routes/pair.js';
 import { chatRoutes } from './routes/chat.js';
@@ -222,6 +223,10 @@ export function createApp(ctx) {
     res.json({
       ok: true,
       origin: req.aidaOrigin,
+      // The computer the agent runs on, for the panel's wordmark: with the
+      // web panel open on a phone, which PC is answering is the first thing
+      // worth knowing. Here rather than on `/health`, which answers anyone.
+      machine: hostname(),
       shellMode: ctx.config.shellMode,
       webShellMode: ctx.config.webShellMode,
       visiblePowerShell: ctx.config.visiblePowerShell,
