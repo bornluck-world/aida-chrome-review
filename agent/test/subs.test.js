@@ -12,6 +12,10 @@ import { normaliseModels, normaliseQuota, normaliseLimits } from '../src/subs/an
 import { authUrl, accessToken, exchangeCode, forgetAccess } from '../src/subs/antigravity/auth.js';
 import { ideVersion, userAgent, resetUserAgentCache, idePaths, goPlatform, goArch, claimedVersion, MIN_VERSION } from '../src/subs/antigravity/constants.js';
 import { createAntigravityProvider, vendorOf } from '../src/providers/antigravity.js';
+import { configUserAgent, shapeOf, withVersion } from './config-user-agents.js';
+
+/** The captured Antigravity header from config.json, for another version and platform. */
+const ag = (version, os, arch) => withVersion(configUserAgent('antigravity'), version, { os_type: os, arch });
 
 /**
  * The Subs source: a subscription you sign into rather than configure.
@@ -294,12 +298,12 @@ test('the User-Agent names the running platform, not the one it was written on',
     return userAgent({ platform, arch, paths: [plist] });
   };
 
-  assert.equal(ua('win32', 'x64'), 'antigravity/9.9.9 windows/amd64', 'win32 is Node\u2019s word; the wire says windows');
-  assert.equal(ua('win32', 'arm64'), 'antigravity/9.9.9 windows/arm64');
-  assert.equal(ua('darwin', 'x64'), 'antigravity/9.9.9 darwin/amd64', 'x64 is Node\u2019s word; the wire says amd64');
-  assert.equal(ua('darwin', 'arm64'), 'antigravity/9.9.9 darwin/arm64', 'the one row the old table got right');
-  assert.equal(ua('linux', 'x64'), 'antigravity/9.9.9 linux/amd64');
-  assert.equal(ua('linux', 'arm64'), 'antigravity/9.9.9 linux/arm64');
+  assert.equal(ua('win32', 'x64'), ag('9.9.9', 'windows', 'amd64'), 'win32 is Node\u2019s word; the wire says windows');
+  assert.equal(ua('win32', 'arm64'), ag('9.9.9', 'windows', 'arm64'));
+  assert.equal(ua('darwin', 'x64'), ag('9.9.9', 'darwin', 'amd64'), 'x64 is Node\u2019s word; the wire says amd64');
+  assert.equal(ua('darwin', 'arm64'), ag('9.9.9', 'darwin', 'arm64'), 'the one row the old table got right');
+  assert.equal(ua('linux', 'x64'), ag('9.9.9', 'linux', 'amd64'));
+  assert.equal(ua('linux', 'arm64'), ag('9.9.9', 'linux', 'arm64'));
   resetUserAgentCache();
 });
 
@@ -352,10 +356,10 @@ test('a version lookup that fails cannot fail the request', () => {
   resetUserAgentCache();
   assert.equal(
     userAgent({ platform: 'win32', arch: 'x64', paths: [torn] }),
-    `antigravity/${MIN_VERSION} windows/amd64`,
+    ag(MIN_VERSION, 'windows', 'amd64'),
   );
   resetUserAgentCache();
-  assert.match(userAgent({ platform: 'linux', arch: 'x64', paths: [] }), /^antigravity\/\d[\d.]* linux\/amd64$/);
+  assert.match(userAgent({ platform: 'linux', arch: 'x64', paths: [] }), shapeOf(ag('0.0.0', 'linux', 'amd64')));
   resetUserAgentCache();
 });
 
@@ -389,11 +393,11 @@ test('the floor reaches the header a real install builds', () => {
   const old = installAt('package.json', JSON.stringify({ name: 'Antigravity IDE', version: '1.107.0' }));
   resetUserAgentCache();
   // The platform half is still detected; only the version is floored.
-  assert.equal(userAgent({ platform: 'win32', arch: 'x64', paths: [old] }), `antigravity/${MIN_VERSION} windows/amd64`);
+  assert.equal(userAgent({ platform: 'win32', arch: 'x64', paths: [old] }), ag(MIN_VERSION, 'windows', 'amd64'));
 
   const fresh = installAt('package.json', JSON.stringify({ name: 'Antigravity IDE', version: '2.9.0' }));
   resetUserAgentCache();
-  assert.equal(userAgent({ platform: 'darwin', arch: 'arm64', paths: [fresh] }), 'antigravity/2.9.0 darwin/arm64');
+  assert.equal(userAgent({ platform: 'darwin', arch: 'arm64', paths: [fresh] }), ag('2.9.0', 'darwin', 'arm64'));
   resetUserAgentCache();
 });
 
@@ -426,12 +430,12 @@ test('config can pin the header for the day the backend stops accepting it', () 
   // shadowed by whatever was computed first.
   resetUserAgentCache();
   userAgent({ platform: 'linux', arch: 'x64', paths: [] });
-  assert.equal(userAgent({ userAgent: 'antigravity/3.0.0 windows/amd64' }), 'antigravity/3.0.0 windows/amd64');
+  assert.equal(userAgent({ userAgent: ag('3.0.0', 'windows', 'amd64') }), ag('3.0.0', 'windows', 'amd64'));
 
   resetUserAgentCache();
   assert.equal(
     userAgent({ platform: 'win32', arch: 'arm64', ideVersion: '1.104.0', paths: [] }),
-    'antigravity/1.104.0 windows/arm64',
+    ag('1.104.0', 'windows', 'arm64'),
     'a pinned version still gets a detected platform',
   );
   resetUserAgentCache();

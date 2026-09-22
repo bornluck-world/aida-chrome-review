@@ -210,6 +210,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D211](#d211) | The wordmark names the machine, not the model | 2026-09-22 |
 | [D212](#d212) | A capture passes through what refuses it, and decrypts what is relaunched to trust it | 2026-09-22 |
 | [D213](#d213) | Files and images from the web panel are uploaded (1 GB each, stored as time-hash), then attached by the path they land at | 2026-09-22 |
+| [D214](#d214) | The user-agent tests read the captured headers from config.json | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -11083,3 +11084,40 @@ panel:
 
 No turn was sent with the uploads, and paste was not driven (it shares
 `keepImage` with Image…).
+
+## D214
+### The user-agent tests read the captured headers from config.json
+
+Eleven tests had failed on every run since 0905f28, which aligned the
+subscription User-Agents with traffic captured from the real clients
+(`captured-user-agents.test.js`). The code was right and the tests were stale:
+they spelled the headers out by hand in the shape from before. They expected
+`codex/…`, `claude-cli/… (external, sdk-cli)` and `antigravity/2.5.5
+windows/amd64`, where the code now sends `codex_vscode/…`, `claude-cli/…
+(external, claude-vscode, agent-sdk/…)` and `antigravity/ide/2.5.5
+(aidev_client; os_type=windows; arch=amd64)`. Eleven known failures is also
+where a twelfth hides.
+
+**The expected shape now comes from the repository's `config.json`**, whose
+`subs.<id>.userAgent` (and Claude's `authUserAgent`) hold the captures.
+`agent/test/config-user-agents.js` reads them and offers four ways to use one:
+- `clientPattern` — the client's name and a version (`^codex_vscode/\d`).
+- `wellFormedPattern` — a whole header of that client.
+- `withVersion` — the capture with its version swapped, and `key=value` pairs
+  such as `os_type` and `arch` replaced, so one capture stands for every
+  platform.
+- `shapeOf` — the capture with every version a pattern, for headers built from
+  whatever is installed on the machine running the suite. A part the code
+  leaves out rather than invent, like Claude's `agent-sdk`, can be optional.
+
+When a client changes its header, updating `config.json` to the new capture
+moves these tests with it. `captured-user-agents.test.js` stays literal on
+purpose: it is the record of what was captured, and the code is checked
+against that.
+
+Tests that feed in a made-up header to test precedence (`codex/9.9.9
+(from-the-record)`) are untouched. They test which source wins, not the shape.
+
+**Proven:** the four user-agent files pass, 80 of 80, and the full suite is 1,188 total, 1,184 passing, **0 failing**, 4 skipped. The helpers reject the
+old shapes (`codex/0.154.0 (x)`, `claude-cli/… (external, sdk-cli)`), so the
+tests can still fail.

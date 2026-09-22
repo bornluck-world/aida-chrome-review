@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { extensionVersion, codexUserAgent, claudeUserAgent } from '../src/subs/extension-version.js';
+import { configUserAgent, clientOf, shapeOf, withVersion } from './config-user-agents.js';
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'aida-ext-'));
@@ -52,7 +53,10 @@ test('Codex uses bundled client, never marketplace package version', t => {
     return 'codex-cli 0.154.0\n';
   };
   assert.equal(extensionVersion('codex', { ...opts, run }), '0.154.0');
-  assert.match(codexUserAgent('0.154.0'), /^codex\/0\.154\.0 /);
+  assert.ok(
+    codexUserAgent('0.154.0').startsWith(`${clientOf(configUserAgent('codex'))}/0.154.0 `),
+    'the resolved version, under the client name the captured header uses',
+  );
   assert.equal(extensionVersion('codex', { ...opts, run: () => { throw new Error('timeout'); } }), '0.153.0');
   assert.equal(extensionVersion('codex', { ...opts, run: () => 'invalid\r\nheader' }), '0.153.0');
 });
@@ -66,8 +70,14 @@ test('missing extensions retain safe fallback versions', t => {
 
 test('Claude API and profile headers share the resolved version', () => {
   const version = extensionVersion('claude');
-  assert.equal(claudeUserAgent(), `claude-cli/${version} (external, sdk-cli)`);
-  assert.equal(claudeUserAgent({ auth: true }), `claude-code/${version}`);
+  const captured = configUserAgent('claude');
+  const api = claudeUserAgent();
+  assert.ok(api.startsWith(`${clientOf(captured)}/${version} `), `${api} carries the resolved version`);
+  // Shaped like the capture, with the agent-sdk part optional: it is read from
+  // the installed extension, and the code leaves it out rather than invent one.
+  const sdk = captured.match(/, agent-sdk\/\d+\.\d+\.\d+/)?.[0];
+  assert.match(api, shapeOf(captured, { optional: sdk ? [sdk] : [] }));
+  assert.equal(claudeUserAgent({ auth: true }), withVersion(configUserAgent('claude', 'authUserAgent'), version));
 });
 
 /* ---------- the OAuth client, read off the same installs ---------- */
