@@ -1468,16 +1468,38 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   border-radius: 6px;
 }
 .tool-group:not(:has(> .tool-group-body > *)) { display: none; }
+/*
+  A row, so a shut box can carry its Summarise control on the right. A flex
+  summary loses the native marker, so the caret is drawn — the same one the
+  subscription cards use.
+*/
 .tool-group-sum {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   cursor: pointer;
+  list-style: none;
   padding: 6px 9px;
   font-size: 11px;
   letter-spacing: 0.03em;
   color: var(--muted);
+}
+.tool-group-sum::-webkit-details-marker { display: none; }
+.tool-group-sum::before {
+  content: '▸';
+  flex: none;
+  font-size: 9px;
+  transition: transform 0.12s ease;
+}
+.tool-group[open] > .tool-group-sum::before { transform: rotate(90deg); }
+.tool-group-said {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.tool-group-sum > .tool-summarize { flex: none; }
 .tool-group[open] > .tool-group-sum { border-bottom: 1px solid var(--line); }
 .tool-group-body {
   display: flex;
@@ -1643,8 +1665,10 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 .turn > :is(.tool-group, .tool, .tool-collapsed, .show-runs, .tool-actions) + .bubble { margin-top: 9px; }
 
 /* Quiet until the run is worth shrinking, like the turn controls are. */
-.tool-collapse { justify-content: flex-end; }
-.tool-collapse button { padding: 0; font-size: 11px; }
+.tool-summarize { justify-content: flex-end; }
+/* Two classes, or `.tool-actions button` below wins on order and makes it a
+   full-size button — which is what it was, until it had to fit on a line. */
+.tool-actions.tool-summarize button { padding: 0; font-size: 11px; }
 .tool-actions { display: flex; gap: 8px; }
 .tool-actions button { padding: 6px 14px; font-size: 12.5px; }
 

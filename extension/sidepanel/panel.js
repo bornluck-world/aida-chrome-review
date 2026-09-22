@@ -694,9 +694,15 @@ function toolGroup(wrap, { open = false } = {}) {
     group.open = open;
     const sum = document.createElement('summary');
     sum.className = 'tool-group-sum';
+    // The words in a span of their own, so the line can carry the Summarise
+    // control beside them without writing the text over it.
+    const said = document.createElement('span');
+    said.className = 'tool-group-said';
+    sum.append(said);
     const body = document.createElement('div');
     body.className = 'tool-group-body';
     group.append(sum, body);
+    group.addEventListener('toggle', () => placeGroupSummarize(group));
     wrap.querySelector(':scope > .bubble').before(group);
   }
   return group.querySelector(':scope > .tool-group-body');
@@ -705,9 +711,34 @@ function toolGroup(wrap, { open = false } = {}) {
 /** Put a card, or the "show earlier" button, in a turn's box and say so on its line. */
 function addToGroup(wrap, node, options) {
   const body = toolGroup(wrap, options);
-  body.append(node);
+  // Above the Summarise control, which is always the last thing in an open box.
+  body.insertBefore(node, body.querySelector(':scope > .tool-summarize'));
   refreshGroupSummary(body.parentElement);
   return node;
+}
+
+/**
+ * Give a turn's box its "Summarise N commands" control.
+ *
+ * It lives in the box because it is about the box's contents, and where in
+ * the box follows the fold: at the bottom of an open box, under the commands
+ * it would replace, and on the right of a shut box's line, because a shut box
+ * shows nothing else and the control would otherwise be out of reach.
+ */
+function setGroupSummarize(wrap, control) {
+  const group = toolGroup(wrap).parentElement;
+  for (const old of group.querySelectorAll(':scope > .tool-group-sum > .tool-summarize, :scope > .tool-group-body > .tool-summarize')) old.remove();
+  group.querySelector(':scope > .tool-group-body').append(control);
+  placeGroupSummarize(group);
+  return control;
+}
+
+/** Move the box's own Summarise to where the fold says it goes. */
+function placeGroupSummarize(group) {
+  const control = group.querySelector(':scope > .tool-group-sum > .tool-summarize, :scope > .tool-group-body > .tool-summarize');
+  if (!control) return;
+  const home = group.querySelector(group.open ? ':scope > .tool-group-body' : ':scope > .tool-group-sum');
+  if (home && home.lastElementChild !== control) home.append(control);
 }
 
 /**
@@ -727,6 +758,7 @@ function refreshGroupSummary(group) {
   const body = group.querySelector(':scope > .tool-group-body');
   const sum = group.querySelector(':scope > .tool-group-sum');
   if (!body || !sum) return;
+  const said = group.querySelector(':scope > .tool-group-sum > .tool-group-said') ?? sum;
   let count = 0;
   let failed = 0;
   let running = null;
@@ -754,8 +786,8 @@ function refreshGroupSummary(group) {
   const how = running !== null
     ? `running: ${running}`
     : failed ? `${failed.toLocaleString()} failed` : 'all exit 0';
-  sum.textContent = `${what} · ${how}`;
-  sum.title = sum.textContent;
+  said.textContent = `${what} · ${how}`;
+  said.title = said.textContent;
 }
 
 /**
@@ -3225,20 +3257,22 @@ function runTurn({ followId = null } = {}) {
         if (stored.length > 1) {
           const control = collapseTurnControl(stored, { redraw: renderTranscript });
           /*
-           * Above the answer, with the commands it collapses.
+           * In the box, with the commands it collapses — the place `drawRuns`
+           * puts it on a reread, so the live path agrees with it.
            *
-           * It was appended to the log, which put it *below* the reply - so a
-           * turn that ran two commands ended with a control about the working
-           * rather than with the finding, and the last thing in the transcript
-           * was not the thing you asked for. `drawRuns` has always placed it
-           * before the bubble on a reread; this is the live path agreeing.
+           * It was once appended to the log, which put it *below* the reply -
+           * so a turn that ran two commands ended with a control about the
+           * working rather than with the finding.
            *
+           * The other two branches are for a turn with no box, which should
+           * not happen with stored runs but costs nothing to cover.
            * `isConnected` because the branch above removes a trailing bubble
            * with nothing in it - a turn that ran commands and said nothing has
            * no answer for this to sit above, and the log's end is then the
            * right place after all.
            */
-          if (t.wrap.isConnected) t.wrap.before(control);
+          if (first.wrap.querySelector(':scope > .tool-group')) setGroupSummarize(first.wrap, control);
+          else if (t.wrap.isConnected) t.wrap.before(control);
           else log.append(control);
         }
         // Said as a note rather than an error, because nothing failed: the
@@ -6415,7 +6449,7 @@ async function collapseRuns(runs, button, { onDone = null } = {}) {
 /** The control that offers the trade, on a run that has finished making one. */
 function collapseControl(run, card) {
   const row = document.createElement('div');
-  row.className = 'tool-actions tool-collapse';
+  row.className = 'tool-actions tool-summarize';
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'linky';
@@ -6632,11 +6666,11 @@ function drawRuns(t, runs) {
   // Whatever is still carried whole, offered as one gesture.
   const whole = runs.filter((run) => run.id && run.status && !groupCovering(run));
   if (whole.length > 1) {
-    t.bubble.before(collapseTurnControl(whole, {
+    setGroupSummarize(t.wrap, collapseTurnControl(whole, {
       // Redrawn rather than patched in place: what was several cards is now
       // one block, and there is no single node to swap.
       redraw: () => {
-        for (const node of t.wrap.querySelectorAll('.tool, .tool-collapse, .show-runs')) node.remove();
+        for (const node of t.wrap.querySelectorAll('.tool, .tool-summarize, .show-runs')) node.remove();
         drawRuns(t, runs);
       },
     }));
@@ -6652,7 +6686,7 @@ function drawRuns(t, runs) {
  */
 function collapseTurnControl(whole, { redraw }) {
   const row = document.createElement('div');
-  row.className = 'tool-actions tool-collapse';
+  row.className = 'tool-actions tool-summarize';
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'linky';

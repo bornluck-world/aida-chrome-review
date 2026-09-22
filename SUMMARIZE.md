@@ -228,6 +228,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D229](#d229) | Send is the signal: the question is saved at once, and the room is told the turn has begun | 2026-09-22 |
 | [D230](#d230) | Every code block has a Copy at its bottom right, and copying works on the web panel over plain http | 2026-09-22 |
 | [D231](#d231) | The live mark’s balloon is a log of what the connection did | 2026-09-23 |
+| [D232](#d232) | Summarise lives in the command box: at the bottom when open, on the line when shut | 2026-09-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12137,3 +12138,54 @@ reconnecting". The balloon measured 258px wide inside a 412px viewport with
 no horizontal scroll. New file `live-log.test.js` (3): the cap lifted from
 the source and run (fails when the cap changes), the balloon and not a title,
 and each step writing a line with heartbeats excluded.
+
+## D232
+### Summarise lives in the command box: at the bottom when open, on the line when shut
+
+The turn-level "Summarise N commands" control sat under the command box,
+between it and the reply, as a row of its own. It is about the box's
+contents, so it now goes in the box, and where in the box follows the fold:
+
+- **Open:** the last thing in `.tool-group-body`, under the commands it would
+  replace. `addToGroup` inserts new cards above it, so it stays last.
+- **Shut:** on the right of the box's summary line. A shut box shows nothing
+  but that line, so anywhere else would put the control out of reach.
+
+`setGroupSummarize` places it and `placeGroupSummarize` moves it on the box's
+`toggle` event, so it follows the fold whether the reader opened the box,
+the turn's end shut it, or it was read back shut from disk. Both the live
+path at `done` and `drawRuns` on a reread use it. A click on the control in
+the summary line does not toggle the box: a button is interactive content,
+and the summary's activation does not run for it.
+
+The summary line became a flex row to hold it: the words moved into
+`span.tool-group-said` (ellipsised, so the control is never pushed off), and
+since a flex summary loses the native marker, the caret is drawn the way
+the subscription cards draw theirs.
+
+**The class is `tool-summarize` now**, on the per-card control too, which
+stays inside its card. `tool-collapse` was a leftover from before
+[D219](#d219) renamed the control from "Collapse" to "Summarise", and it read
+like `tool-collapsed`, the class of the card a summary produces.
+
+**A size bug under the old name, found by moving it:** `.tool-collapse
+button { padding: 0; font-size: 11px }` came before `.tool-actions button {
+padding: 6px 14px; font-size: 12.5px }` at the same specificity, so the
+later rule won and the "quiet" control was always full size. On the
+summary line that pushed the words to "2 commands · a…". The rule is
+`.tool-actions.tool-summarize button` now, and it applies to the per-card
+control as well, which is therefore smaller than it was.
+
+**Verification:** live on the web panel with a real two-command turn. While
+running: open, no control. After: shut, the control last in the summary
+line, the line reading "2 commands · all exit 0" in full at 28px tall.
+Opened by a real click on the words: the control moved to the bottom of the
+body, 8px in from the right and bottom, 11px text. Shut again: back on the
+line. After a reload: on the line. A real click on it started the summary
+without opening the box, and 15 s later the box held one compacted card and
+no control. No `.tool-collapse` in the DOM. New test in `tool-fold.test.js`:
+`placeGroupSummarize` lifted and run through open → shut → open (fails when
+the two homes are swapped), plus the toggle listener, the insert-above, and
+the old class gone from JS and CSS. Two pinned checks in `chat-ui.test.js`
+followed the control into the box. Full suite 1,301 total, 1,297 passing,
+0 failing, 4 skipped.

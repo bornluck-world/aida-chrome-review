@@ -248,3 +248,49 @@ test('picking up a finished turn keeps the runs the record already has', () => {
   assert.ok(body.includes("status: `Exit ${run.exitCode ?? 'none'}`"), 'a real exit status otherwise');
   assert.doesNotMatch(body, /status: run\.state === 'finished' \? 'exit'/, 'the bare "exit" is gone');
 });
+
+test('the box\'s Summarise sits at the bottom when open and on its line when shut', () => {
+  const { placeGroupSummarize } = lift(['placeGroupSummarize']);
+  // Two homes and a control, with just enough DOM to move a node between them.
+  const home = (name) => ({
+    name,
+    kids: [],
+    get lastElementChild() { return this.kids.at(-1) ?? null; },
+    append(node) {
+      node.parentElement?.kids.splice(node.parentElement.kids.indexOf(node), 1);
+      this.kids.push(node);
+      node.parentElement = this;
+    },
+  });
+  const sum = home('sum');
+  const body = home('body');
+  body.append({ card: 1 });
+  const control = { control: true };
+  body.append(control);
+  const group = {
+    open: true,
+    querySelector(sel) {
+      if (sel.includes('.tool-summarize')) return control;
+      return sel.includes('tool-group-sum') ? sum : body;
+    },
+  };
+  placeGroupSummarize(group);
+  assert.equal(body.lastElementChild, control, 'open: under the commands');
+  group.open = false;
+  placeGroupSummarize(group);
+  assert.equal(control.parentElement, sum, 'shut: on the line, the only thing a shut box shows');
+  assert.equal(body.kids.length, 1);
+  group.open = true;
+  placeGroupSummarize(group);
+  assert.equal(body.lastElementChild, control);
+
+  // It moves on every fold, and a card added later still goes above it.
+  const make = panelJs.slice(panelJs.indexOf('function toolGroup('));
+  assert.match(make.slice(0, make.indexOf('\n}\n')), /addEventListener\('toggle', \(\) => placeGroupSummarize\(group\)\)/);
+  const add = panelJs.slice(panelJs.indexOf('function addToGroup('));
+  assert.match(add.slice(0, add.indexOf('\n}\n')), /insertBefore\(node, body\.querySelector\(':scope > \.tool-summarize'\)\)/);
+  // The old name is gone, per-card control included.
+  assert.doesNotMatch(panelJs, /tool-collapse['\s,]/);
+  assert.doesNotMatch(panelCss, /\.tool-collapse[\s{]/);
+  assert.match(panelCss, /\.tool-group-sum > \.tool-summarize \{ flex: none; \}/);
+});

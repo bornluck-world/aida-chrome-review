@@ -1596,7 +1596,8 @@ test('the working is tighter than the finding, and set apart from it', () => {
   // sits before the bubble, and the Summarise control goes in beside it.
   assert.ok(panelJs.includes('addToGroup(t.wrap, more)'));
   assert.ok(panelJs.includes('for (const block of shown) addToGroup(t.wrap, block);'));
-  assert.match(panelJs, /t\.bubble\.before\(collapseTurnControl\(/);
+  // The Summarise control goes in the box too, not beside it (D232).
+  assert.match(panelJs, /setGroupSummarize\(t\.wrap, collapseTurnControl\(/);
   const group = panelJs.slice(panelJs.indexOf('function toolGroup('));
   assert.match(group.slice(0, group.indexOf('\n}\n')), /querySelector\(':scope > \.bubble'\)\.before\(group\)/,
     'the box stands before the reply, whichever way the turn reached the screen');
@@ -2051,13 +2052,15 @@ test('the last thing in a turn is the answer, not a control about the working', 
     !panelJs.includes('log.append(collapseTurnControl(stored'),
     'the offer is no longer appended past the answer',
   );
-  assert.match(panelJs, /if \(t\.wrap\.isConnected\) t\.wrap\.before\(control\);/);
+  // In the box when there is one, which there is whenever runs were stored.
+  assert.ok(panelJs.includes("if (first.wrap.querySelector(':scope > .tool-group')) setGroupSummarize(first.wrap, control);"));
+  assert.match(panelJs, /else if \(t\.wrap\.isConnected\) t\.wrap\.before\(control\);/);
   // A turn that ran commands and said nothing has its empty bubble removed, so
   // there is no answer for the control to sit above and the log's end is right.
   assert.match(panelJs, /else log\.append\(control\);/);
-  // A reread has always drawn it before the bubble; this is the live path
-  // agreeing with the replayed one rather than a second rule.
-  assert.match(panelJs, /t\.bubble\.before\(collapseTurnControl\(whole, \{/);
+  // A reread puts it in the box as well; this is the live path agreeing with
+  // the replayed one rather than a second rule.
+  assert.match(panelJs, /setGroupSummarize\(t\.wrap, collapseTurnControl\(whole, \{/);
 });
 
 test('the compact button stays pressable while it is the stop', () => {
