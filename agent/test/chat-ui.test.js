@@ -508,14 +508,23 @@ test('the catch-up watches for a reader, not for a scroll', () => {
   // Keeping the clock on the `scroll` event is the trap: the panel's own
   // scrolls raise it too, so the grace period would be reset by the very
   // movement it exists to permit, and the feature would never once fire. It
-  // watches input instead — and on the wrapper, so a rail dot counts, because
-  // clicking one is a deliberate move to somewhere that is not the bottom.
+  // watches input instead — anywhere in the panel, because somebody scrolling,
+  // clicking or typing anywhere is somebody using it — and in the capture
+  // phase, so the Enter or click that sends is heard *before* send clears the
+  // clock rather than after, which would hold the reply off for ten seconds.
   const list = panelJs.match(/const READER_INPUT = \[([^\]]*)\]/)?.[1] ?? '';
   assert.ok(!list.includes("'scroll'"), 'a scroll would reset its own grace period');
   for (const type of ['wheel', 'pointerdown', 'keydown']) {
     assert.ok(list.includes(`'${type}'`), `${type} is the reader saying no`);
   }
-  assert.match(panelJs, /\(log\.parentElement \?\? log\)\.addEventListener\(\s*\n?\s*type,/);
+  const hook = panelJs.slice(panelJs.indexOf('for (const type of READER_INPUT)')).slice(0, 300);
+  assert.match(hook, /document\.addEventListener\(/, 'the whole panel, not the transcript');
+  assert.match(hook, /capture: true/, 'heard before the handlers that act on it');
+  // Send clears it and goes to the end: what you just wrote is the latest.
+  const sent = panelJs.slice(panelJs.indexOf('function readerSent('));
+  assert.match(sent.slice(0, sent.indexOf('\n}\n')), /lastReaderMove = -Infinity;/);
+  const ask = panelJs.slice(panelJs.indexOf('function ask('));
+  assert.match(ask.slice(0, ask.indexOf('\n}\n')), /readerSent\(\);\s*\n\s*runTurn\(\);/);
 });
 
 test('the chat bar is two groups, and the right one stays together', () => {

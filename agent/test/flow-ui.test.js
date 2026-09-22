@@ -200,7 +200,14 @@ test('no polled list scrolls itself on every render', () => {
   // relay's every two. An unconditional scroll-to-bottom there is not a style
   // choice, it makes the list unreadable: you scroll up and are returned to the
   // end before you can finish a line. Every auto-scroll must be behind a guard.
-  const scrolls = [...panelJs.matchAll(/^.*scrollTop = .*$/gm)].map((m) => m[0].trim());
+  // One jump is exempt, and by name: `readerSent`, the move to the end when
+  // you press Send. It is on no render path, and it is held there — called
+  // from `ask()` alone — so the exemption cannot spread to a poll.
+  const sent = panelJs.indexOf('function readerSent(');
+  const sentBody = panelJs.slice(sent, panelJs.indexOf('\n}\n', sent));
+  assert.match(sentBody, /^\s*log\.scrollTop = log\.scrollHeight;$/m);
+  assert.equal([...panelJs.matchAll(/readerSent\(\);/g)].length, 1, 'send is the only caller');
+  const scrolls = [...panelJs.replace(sentBody, '').matchAll(/^.*scrollTop = .*$/gm)].map((m) => m[0].trim());
   assert.ok(scrolls.length >= 3, 'expected the chat log and both histories');
   for (const line of scrolls) {
     // `readerIsAway()` is the third: a command still printing goes to the end

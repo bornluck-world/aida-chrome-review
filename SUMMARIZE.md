@@ -219,6 +219,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D220](#d220) | The socket outlives its connections: what a client watches is the client's, not the socket's | 2026-09-22 |
 | [D221](#d221) | A running turn always has a line that moves | 2026-09-22 |
 | [D222](#d222) | A finished turn always says how long it took, on every device | 2026-09-22 |
+| [D223](#d223) | After Send the transcript follows the turn, and pauses ten seconds while you use the panel | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -11758,3 +11759,44 @@ ending when there is not.
 **Verification:** the same two-context probe, seven runs with the fix, and
 every reply carried its duration on both the sender and the follower. Full
 suite 1,280 total, 1,276 passing, 0 failing, 4 skipped.
+
+## D223
+### After Send the transcript follows the turn to its end, and leaves you alone for ten seconds when you use the panel
+
+Asked for: after sending, always scroll to the latest, commands and their
+blocks included. When the user is scrolling, clicking or typing, stop for
+ten seconds, then go to the latest.
+
+[D208](#d208) had the clock (`readerIsAway`, ten seconds since the last
+input) but only two call sites answered to it: a command's output and the
+boundaries. The prose and the thinking were still on `scroll()`, the position
+test that gives up once the view is 120px behind — and a paint of a throttled
+bubble grows it by more than that after the event has already asked. And
+nothing moved a view that had been left alone while no event arrived, so a
+reader who scrolled up during a long quiet command stayed up there until the
+next one. Four changes:
+
+- **Activity is heard anywhere in the panel.** The input listeners moved from
+  the transcript's wrapper to the document. Somebody using the model picker or
+  the message box is somebody using the panel.
+- **In the capture phase, and Send clears the clock.** `readerSent()` sets it
+  back to `-Infinity` and jumps to the end. Send is itself a click or an Enter,
+  and a bubble-phase listener would have heard it *after* the clear and held
+  the reply off for ten seconds.
+- **Every event of the turn follows, and so does every paint.** After each
+  event the turn calls `follow()`, and the throttled `paint` calls it after it
+  draws, which is when the bubble is actually taller.
+- **The working line's one-second tick glides back** (`keepUp`): once the
+  grace is over and the view is behind, it scrolls smoothly to the end whether
+  or not anything arrived.
+
+**Verification:** live, on the web panel with a command that prints for five
+seconds and then sleeps for twenty-two. Sent from 4,791px above the bottom:
+0px straight after. At the bottom throughout thinking and output. A real
+mouse wheel up mid-run: left alone for 10.7s, then back to 0px during the
+silent sleep, with no event to trigger it. Two guard tests were **followed to
+the new rules** rather than loosened: `chat-ui.test.js` now asserts the
+document listener, the capture phase and `readerSent` before `runTurn` in
+`ask()` (and fails when `capture: true` is taken out), and `flow-ui.test.js`
+exempts the send jump by name and holds it to one caller. Full suite 1,280
+total, 1,276 passing, 0 failing, 4 skipped.

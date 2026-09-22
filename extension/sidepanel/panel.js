@@ -688,7 +688,7 @@ function thinkingBlock(wrap) {
  */
 const WORKING_TICK_MS = 1_000;
 
-function workingRow({ owns, onScreen }) {
+function workingRow({ owns, onScreen, onTick = null }) {
   const row = document.createElement('div');
   row.className = 'turn-working';
   row.setAttribute('role', 'status');
@@ -727,7 +727,7 @@ function workingRow({ owns, onScreen }) {
     clock.textContent = `${elapsed(inPhase)}${whole}`.replace(/^ · /, '');
   };
 
-  timer = setInterval(draw, WORKING_TICK_MS);
+  timer = setInterval(() => { draw(); if (timer) onTick?.(); }, WORKING_TICK_MS);
   draw();
   return {
     /** A new phase restarts its own clock; the same phase keeps counting. */
@@ -1265,9 +1265,18 @@ function scroll() {
  *
  * It watches for *input*, not for `scroll`: the panel's own scrolling raises
  * `scroll` too, so a clock kept that way would be reset by the very movement it
- * is meant to allow, and the catch-up would never once fire. The listeners sit
- * on the wrapper rather than the scroller so the rails count as well — clicking
- * a dot is a deliberate move to somewhere that is not the bottom.
+ * is meant to allow, and the catch-up would never once fire.
+ *
+ * **Anywhere in the panel, not only the transcript.** Somebody scrolling,
+ * clicking or typing is somebody using the panel, and moving the transcript
+ * under them while they do is the thing this exists to prevent, whether their
+ * hand is on the log, the rails, the model picker or the message box. It used
+ * to listen on the transcript's wrapper alone.
+ *
+ * Capture phase, so the clock is set *before* any handler runs. Send is itself
+ * a click or an Enter, and it clears the clock (`readerSent`) so the reply is
+ * followed from its first word; heard in the bubble phase, the same keystroke
+ * would set the clock again afterwards and hold the reply off for ten seconds.
  */
 const READER_GRACE_MS = 10_000;
 const READER_INPUT = ['wheel', 'pointerdown', 'touchstart', 'keydown'];
@@ -1276,11 +1285,37 @@ const READER_INPUT = ['wheel', 'pointerdown', 'touchstart', 'keydown'];
 let lastReaderMove = -Infinity;
 
 for (const type of READER_INPUT) {
-  (log.parentElement ?? log).addEventListener(
+  document.addEventListener(
     type,
     () => { lastReaderMove = performance.now(); },
-    { passive: true },
+    { passive: true, capture: true },
   );
+}
+
+/**
+ * You sent something, so you are waiting for the answer and not reading.
+ *
+ * Clears the clock and goes to the end at once: the message you just wrote is
+ * the latest thing, and what follows it is what you asked for.
+ */
+function readerSent() {
+  lastReaderMove = -Infinity;
+  log.scrollTop = log.scrollHeight;
+}
+
+/**
+ * Where a running turn is, once you have left it alone for ten seconds.
+ *
+ * Every event of a turn already follows it, but an idle reader who scrolled
+ * up during a long command would otherwise stay up there until the next event
+ * arrived, which for a quiet model can be a minute. So the working line's
+ * one-second tick asks as well, and once the grace is over and the view is
+ * behind, it glides to the end.
+ */
+function keepUp() {
+  if (!readerIsAway()) return;
+  if (log.scrollHeight - log.scrollTop - log.clientHeight <= 2) return;
+  log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' });
 }
 
 /**
@@ -2137,6 +2172,7 @@ function ask(text) {
     updateAttachmentUI();
   }
   syncChatBar();
+  readerSent();
 
   runTurn();
 }
@@ -2328,6 +2364,8 @@ function runTurn({ followId = null } = {}) {
   const working = workingRow({
     owns: () => port === myPort && turnInFlight,
     onScreen: () => (own.session?.id ?? null) === (session?.id ?? null),
+    // Back to the end once you have left it alone, even when nothing arrives.
+    onTick: () => { if ((own.session?.id ?? null) === (session?.id ?? null)) keepUp(); },
   });
 
   /**
@@ -2358,6 +2396,9 @@ function runTurn({ followId = null } = {}) {
     if (now || since >= PAINT_MS) {
       paintedAt = Date.now();
       setBubble(bubble, text);
+      // After the draw, which is when the bubble is actually taller. Asking
+      // at the event instead measured a bubble the throttle had not grown yet.
+      if (bubble.isConnected) follow();
       return;
     }
     paintTimer = setTimeout(() => paint(bubble, text, { now: true }), PAINT_MS - since);
@@ -2660,7 +2701,7 @@ function runTurn({ followId = null } = {}) {
         answer += event.text;
         paint(t.bubble, answer);
         working.set('Writing');
-        scroll();
+        follow();
         break;
       }
 
@@ -2671,7 +2712,7 @@ function runTurn({ followId = null } = {}) {
         think ??= thinkingBlock(target().wrap);
         think.body.textContent += event.text;
         working.set('Thinking');
-        scroll();
+        follow();
         break;
 
       case 'approval_required':
@@ -3064,6 +3105,10 @@ function runTurn({ followId = null } = {}) {
     }
     // Whatever just went into the log went in above the working line.
     working.pin();
+    // And the latest of it is where the view goes, unless you are using the
+    // panel. `scroll()` inside `turn()` and the cards asks about position,
+    // which a tall card fails on its own height.
+    if (port === myPort && (own.session?.id ?? null) === (session?.id ?? null)) follow();
   });
 
   /*
