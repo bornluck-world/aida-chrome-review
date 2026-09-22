@@ -524,7 +524,8 @@ test('the catch-up watches for a reader, not for a scroll', () => {
   const sent = panelJs.slice(panelJs.indexOf('function readerSent('));
   assert.match(sent.slice(0, sent.indexOf('\n}\n')), /lastReaderMove = -Infinity;/);
   const ask = panelJs.slice(panelJs.indexOf('function ask('));
-  assert.match(ask.slice(0, ask.indexOf('\n}\n')), /readerSent\(\);\s*\n\s*runTurn\(\);/);
+  // Before the turn starts, with only the Send save (D229) in between.
+  assert.match(ask.slice(0, ask.indexOf('\n}\n')), /readerSent\(\);[\s\S]*await saveTranscriptNow\(\);\s*\n\s*runTurn\(\);/);
 });
 
 test('the chat bar is two groups, and the right one stays together', () => {
@@ -1365,7 +1366,7 @@ test('a rejected save is said out loud', () => {
   // The failure that made this necessary: past the hundredth tool call the
   // route refused the patch, `saveTranscript` returned quietly, and the
   // transcript on disk stopped mid-turn while the panel kept showing the rest.
-  const fn = panelJs.slice(panelJs.indexOf('function saveTranscript('));
+  const fn = panelJs.slice(panelJs.indexOf('async function flushTranscript('));
   const body = fn.slice(0, fn.indexOf('\n}\n'));
   assert.ok(!/if \(!res\.ok\) return;/.test(body), 'a save that failed must not be swallowed');
   assert.match(body, /This conversation is not being saved/);

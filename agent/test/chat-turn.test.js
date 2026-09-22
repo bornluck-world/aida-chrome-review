@@ -504,3 +504,30 @@ test('a model with no rungs records no rung, rather than recording "none"', asyn
   const one = await (await agent.fetch(`/chat/turns/${start.turnId}`, { headers: auth(agent) })).json();
   assert.equal(one.effort, null);
 });
+
+test('a turn that belongs to a conversation tells its room it has begun', async (t) => {
+  // Send is the signal: the question is saved first, and the turn starting is
+  // what lets another device pick the reply up while it is being written.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  withProvider(agent, slowProvider());
+  const session = agent.ctx.sessions.create({ title: 'shared' });
+  const told = [];
+  const real = agent.ctx.live.announceTurn;
+  agent.ctx.live.announceTurn = (id, turnId) => {
+    told.push({ id, turnId });
+    return real.call(agent.ctx.live, id, turnId);
+  };
+
+  const { reader, start } = await beginTurn(agent, {
+    messages: [{ role: 'user', content: 'go' }],
+    sessionId: session.id,
+  });
+  t.after(() => reader.cancel().catch(() => {}));
+  assert.deepEqual(told, [{ id: session.id, turnId: start.turnId }]);
+
+  // A turn with no conversation — the gateway, a curl — has no room to tell.
+  const second = await beginTurn(agent);
+  t.after(() => second.reader.cancel().catch(() => {}));
+  assert.equal(told.length, 1);
+});

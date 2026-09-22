@@ -589,6 +589,9 @@ export async function runChatTurn(ctx, { body, provider, stream }) {
   // Every event the loop produces goes to the turn, which records it and
   // fans it out. The response is one subscriber among however many attach.
   ctx.turns.attach(turn);
+  // And the other devices on this conversation are told it has begun, so they
+  // can pick it up now rather than at its first save.
+  if (turn.sessionId) ctx.live?.announceTurn?.(turn.sessionId, turn.id);
   const onEvent = (event) => stream.send(event);
   turn.events.on('event', onEvent);
   /**

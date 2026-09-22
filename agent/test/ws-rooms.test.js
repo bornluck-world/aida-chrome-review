@@ -355,3 +355,26 @@ test('the revision answer carries the title and the model, for a panel on the po
   );
   assert.equal(rev.messages, undefined, 'still nothing of the transcript');
 });
+
+test('a turn starting reaches everyone watching that conversation, and nobody else', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  await pair(agent);
+  const shared = agent.ctx.sessions.create({ title: 'shared' });
+  const other = agent.ctx.sessions.create({ title: 'other' });
+  const phone = await open(agent);
+  const laptop = await open(agent);
+  t.after(() => {
+    phone.close();
+    laptop.close();
+  });
+  phone.send({ type: 'watch', sessionId: shared.id });
+  laptop.send({ type: 'watch', sessionId: other.id });
+  await phone.until((f) => f.type === 'watching' && f.id === shared.id);
+  await laptop.until((f) => f.type === 'watching' && f.id === other.id);
+
+  assert.equal(agent.ctx.live.announceTurn(shared.id, 'n-1'), 1);
+  const heard = await phone.until((f) => f.type === 'turn_started');
+  assert.deepEqual({ id: heard.id, turnId: heard.turnId }, { id: shared.id, turnId: 'n-1' });
+  assert.deepEqual(laptop.frames.filter((f) => f.type === 'turn_started'), [], 'another conversation is not told');
+});

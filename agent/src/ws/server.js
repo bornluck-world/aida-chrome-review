@@ -389,6 +389,28 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
     },
 
     /**
+     * Tell the room a turn has begun in its conversation.
+     *
+     * The question was saved before the turn started, so a device that hears
+     * this catches up to show it and then picks the turn up, streaming the
+     * reply as it is written rather than finding it at the first command or
+     * at the end. Everyone in the room is told, the device that started it
+     * included: that one is already drawing the turn and does nothing with it.
+     */
+    announceTurn(sessionId, turnId) {
+      if (!sessionId) return 0;
+      const frame = JSON.stringify({ type: 'turn_started', id: sessionId, turnId });
+      let told = 0;
+      for (const member of rooms.others(sessionId)) {
+        if (member.readyState !== 1) continue;
+        member.send(frame);
+        told += 1;
+      }
+      if (told) log.info('turn_announced', { id: sessionId, turnId, told });
+      return told;
+    },
+
+    /**
      * Tell every device what a conversation is now called and which model it
      * is on.
      *

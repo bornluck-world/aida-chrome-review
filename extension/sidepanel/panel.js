@@ -2277,7 +2277,7 @@ function composeUserContent(text) {
   ];
 }
 
-function ask(text) {
+async function ask(text) {
   const content = composeUserContent(text);
   messages.push({ id: newId('m'), role: 'user', content, at: Date.now() });
   turn('user', content, '', messages.length - 1, messages.at(-1).at);
@@ -2291,6 +2291,22 @@ function ask(text) {
   syncChatBar();
   readerSent();
 
+  /*
+   * Send is the signal that there is something new.
+   *
+   * Written down now rather than at the turn's first boundary, which is the
+   * first command or, for a reply with none, the end of it: until then the
+   * other devices had no way to know a question had been asked. The save is
+   * what the agent announces, so they show the question at once.
+   *
+   * Awaited before the turn starts, so the order they hear it in is the order
+   * it happened in: the agent tells the room when the turn begins, a device
+   * picks it up and streams the reply, and a reply picked up before the
+   * question behind it was saved would have nowhere to go. Busy from here, so
+   * a second Send cannot land in the gap.
+   */
+  setBusy(true);
+  await saveTranscriptNow();
   runTurn();
 }
 
@@ -7074,49 +7090,69 @@ function saveTranscript(own = null) {
   const target = own ?? { session, messages, compactions };
   if (!target.session) return;
   if (transcriptTimer) clearTimeout(transcriptTimer);
-  transcriptTimer = setTimeout(async () => {
+  transcriptTimer = setTimeout(() => {
     transcriptTimer = null;
-    savesInFlight += 1;
-    let res;
-    try {
-      res = await patchTranscript(target);
-      // Written elsewhere since this panel last read it (D216): take what is on
-      // the agent, lay this panel's lines over it, and save once more. Once —
-      // a second refusal means another device is writing right now, and the
-      // next save or the next sync settles it.
-      if (!res.ok && res.error === 'stale_session' && await mergeFromAgent(target)) {
-        res = await patchTranscript(target);
-      }
-    } finally {
-      savesInFlight -= 1;
-    }
-    if (!res.ok) {
-      /*
-       * A rejected save is said out loud, always.
-       *
-       * This used to return quietly, and the one thing that made it fail was
-       * the thing you would least want to lose: a turn past the hundredth tool
-       * call was refused by the route, so every save after it was refused too
-       * and the transcript on disk stopped at round 100 while the panel kept
-       * showing the rest. Silence is the whole failure — a conversation you
-       * believe is being written down and is not.
-       */
-      showError(el('notice'), `This conversation is not being saved: ${explainReply(res)}`, { toggleHidden: true });
-      return;
-    }
-    // The agent may have named the conversation from its first line, so the
-    // picker is re-rendered from what came back rather than from what was sent.
-    // Only the conversation on screen has its own `session` replaced — a
-    // background turn's save must not swap the object the panel is drawing.
-    if (target.session.id === session?.id) session = { ...session, ...res.data };
-    noteRev(target.session.id, res.data?.rev);
-    const row = sessionList.find((s) => s.id === target.session.id);
-    if (row) {
-      row.title = res.data?.title ?? row.title;
-      row.messageCount = target.messages.length;
-    }
-    renderSessionPicker();
+    flushTranscript(target);
   }, 600);
+}
+
+/**
+ * Save now, without the debounce, and say when it has landed.
+ *
+ * For Send: the question is news to the other devices the moment it is asked,
+ * and the turn is started only once they can be told about it.
+ */
+async function saveTranscriptNow(own = null) {
+  const target = own ?? { session, messages, compactions };
+  if (!target.session) return;
+  if (transcriptTimer) {
+    clearTimeout(transcriptTimer);
+    transcriptTimer = null;
+  }
+  await flushTranscript(target);
+}
+
+async function flushTranscript(target) {
+  savesInFlight += 1;
+  let res;
+  try {
+    res = await patchTranscript(target);
+    // Written elsewhere since this panel last read it (D216): take what is on
+    // the agent, lay this panel's lines over it, and save once more. Once —
+    // a second refusal means another device is writing right now, and the
+    // next save or the next sync settles it.
+    if (!res.ok && res.error === 'stale_session' && await mergeFromAgent(target)) {
+      res = await patchTranscript(target);
+    }
+  } finally {
+    savesInFlight -= 1;
+  }
+  if (!res.ok) {
+    /*
+     * A rejected save is said out loud, always.
+     *
+     * This used to return quietly, and the one thing that made it fail was
+     * the thing you would least want to lose: a turn past the hundredth tool
+     * call was refused by the route, so every save after it was refused too
+     * and the transcript on disk stopped at round 100 while the panel kept
+     * showing the rest. Silence is the whole failure — a conversation you
+     * believe is being written down and is not.
+     */
+    showError(el('notice'), `This conversation is not being saved: ${explainReply(res)}`, { toggleHidden: true });
+    return;
+  }
+  // The agent may have named the conversation from its first line, so the
+  // picker is re-rendered from what came back rather than from what was sent.
+  // Only the conversation on screen has its own `session` replaced — a
+  // background turn's save must not swap the object the panel is drawing.
+  if (target.session.id === session?.id) session = { ...session, ...res.data };
+  noteRev(target.session.id, res.data?.rev);
+  const row = sessionList.find((s) => s.id === target.session.id);
+  if (row) {
+    row.title = res.data?.title ?? row.title;
+    row.messageCount = target.messages.length;
+  }
+  renderSessionPicker();
 }
 
 /* ---------- Chat: the same conversation on two devices (D216) ---------- */
@@ -7428,6 +7464,19 @@ function startLive() {
       return;
     }
     renderLiveMark(socketAlive() ? 'live' : 'connecting');
+    /*
+     * Another device has started a turn in the conversation on screen. Its
+     * question was saved before the turn began, so catching up shows it, and
+     * picking the turn up streams the reply here as it is written.
+     */
+    if (event?.type === 'turn_started') {
+      if (event.id && event.id === session?.id && !port) {
+        syncOpenSession({ now: true }).then(() => {
+          if (!port && session?.id === event.id) reattachLiveTurn();
+        });
+      }
+      return;
+    }
     if (event?.type === 'session_meta') {
       applySessionMeta(event);
       return;

@@ -225,6 +225,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D226](#d226) | A turn's commands are one bordered box, and a finished turn is drawn once from its record | 2026-09-22 |
 | [D227](#d227) | The launchers check for `ws` before deciding npm install has already run | 2026-09-22 |
 | [D228](#d228) | The command box folds: open while the turn runs, shut after, with a line saying how it went | 2026-09-22 |
+| [D229](#d229) | Send is the signal: the question is saved at once, and the room is told the turn has begun | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12012,3 +12013,44 @@ in `tool-fold.test.js`: the line run against fake cards (all ok, failures and
 a denial, running, awaiting approval, a batch and "show earlier" counted),
 open-when-made and shut-at-finish, and the pick-up keeping the record's runs.
 Full suite 1,292 total, 1,288 passing, 0 failing, 4 skipped.
+
+## D229
+### Send is the signal: the question is saved at once, and the room is told the turn has begun
+
+Asked for: pressing Send should let the other devices know there is
+something new.
+
+**Until now the other devices heard nothing for the first part of a turn.**
+The panel writes a turn down at its boundaries, and the first boundary is the
+first command, or, for a reply with none, the end of it. The question sat on
+this device alone until then, and a device showing the conversation found the
+question and the whole answer at once, when the reply was already finished.
+
+**Two signals now, in order.**
+
+1. **Send saves the question immediately** (`saveTranscriptNow`, no debounce,
+   through the same `flushTranscript` as every other save), and the agent's
+   usual `session_changed` makes the other devices catch up and show it.
+2. **Then the turn starts, and the agent tells the room**
+   (`announceTurn` → `{ type: 'turn_started', id, turnId }`, sent from
+   `runChatTurn` as the turn is registered). A device with that conversation
+   open and no turn of its own catches up and picks the turn up, so the reply
+   streams there as it is written, with its working line.
+
+**The save is awaited before the turn starts.** If "a turn began" could
+arrive before the question was saved, a device would pick up a reply whose
+question it had never drawn. Busy is set first, so a second Send cannot land
+in the gap. The cost is one save round trip before the turn begins.
+
+**Verification:** live, on the web panel with two browser contexts and a
+Codex reply of sixty lines with no commands. The question was on the second
+device 141ms after Send, and that device was streaming the reply from 143ms,
+while the first was still receiving it (the turn took 5.8s). Both ended with
+the whole reply and no duplicates. Previously the first save for such a turn
+came at its end. New tests: the route announcing a conversation's turn and
+not a sessionless one (`chat-turn.test.js`); the frame reaching the room and
+not another conversation (`ws-rooms.test.js`); and the panel saving before
+`runTurn`, with a device already drawing a turn ignoring the signal
+(`session-sync.test.js`). Three pinned checks followed the save into
+`flushTranscript`. Full suite 1,295 total, 1,291 passing, 0 failing,
+4 skipped.

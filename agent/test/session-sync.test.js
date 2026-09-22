@@ -118,9 +118,14 @@ test('the panel sends the revision with every transcript save, and polls only wh
     return panelJs.slice(from, panelJs.indexOf('\n}\n', from));
   };
   assert.match(body('patchTranscript'), /baseRev:/);
-  assert.match(body('saveTranscript'), /stale_session/);
-  assert.match(body('saveTranscript'), /patchTranscript\(target\)/);
-  assert.doesNotMatch(body('saveTranscript'), /send\(MSG\.SESSION_PATCH/, 'no save that skips the revision');
+  // One writer, reached by the debounced save and by the one Send makes now.
+  assert.match(body('flushTranscript'), /stale_session/);
+  assert.match(body('flushTranscript'), /patchTranscript\(target\)/);
+  assert.match(body('saveTranscript'), /flushTranscript\(target\)/);
+  assert.match(body('saveTranscriptNow'), /flushTranscript\(target\)/);
+  for (const name of ['saveTranscript', 'saveTranscriptNow', 'flushTranscript']) {
+    assert.doesNotMatch(body(name), /send\(MSG\.SESSION_PATCH/, 'no save that skips the revision');
+  }
   const sync = body('syncOpenSession');
   for (const guard of ['port', 'transcriptTimer', 'savesInFlight', 'document.hidden']) {
     assert.ok(sync.includes(guard), `sync waits on ${guard}`);
@@ -358,4 +363,17 @@ test('the panel stops polling while the socket is being heard from', () => {
   const events = client.slice(client.indexOf('export async function* liveEvents('));
   assert.match(events.slice(0, events.indexOf('\n}\n')), /conn\.listen\(\{ signal \}\)/);
   assert.doesNotMatch(events.slice(0, events.indexOf('\n}\n')), /type: 'watch'/);
+});
+
+test('Send saves the question before it starts the turn, and a started turn is picked up', () => {
+  // The order the other devices hear it in is the order it happened in: a
+  // reply picked up before its question was saved would have nowhere to go.
+  const ask = panelJs.slice(panelJs.indexOf('async function ask('));
+  const body = ask.slice(0, ask.indexOf('\n}\n'));
+  assert.match(body, /setBusy\(true\);\s*\n\s*await saveTranscriptNow\(\);\s*\n\s*runTurn\(\);/);
+  const now = panelJs.slice(panelJs.indexOf('async function saveTranscriptNow('));
+  assert.match(now.slice(0, now.indexOf('\n}\n')), /await flushTranscript\(target\);/, 'no debounce on this one');
+  const live = panelJs.slice(panelJs.indexOf("if (event?.type === 'turn_started') {"));
+  assert.match(live.slice(0, 400), /!port/, 'a device already drawing a turn leaves it alone');
+  assert.match(live.slice(0, 400), /reattachLiveTurn\(\)/);
 });
