@@ -221,6 +221,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D222](#d222) | A finished turn always says how long it took, on every device | 2026-09-22 |
 | [D223](#d223) | After Send the transcript follows the turn, and pauses ten seconds while you use the panel | 2026-09-22 |
 | [D224](#d224) | What another device says is scrolled to, smoothly, on the reader clock | 2026-09-22 |
+| [D225](#d225) | A rename or a model pick reaches every device at once | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -11844,4 +11845,54 @@ with no instant jump anywhere in the trace. Three new tests in
 stale merge redraws in place from a copy taken before the merge (fails with
 `renderTranscript()` put back), and the deferred catch-up waits out the grace,
 waits again after a move, and then goes. Full suite 1,282 total, 1,278
+passing, 0 failing, 4 skipped.
+
+## D225
+### A rename or a model pick reaches every device at once
+
+Asked for: when the title or the model changes, switch the other connected
+devices instantly — the device with that conversation open in its name box
+and model picker, and every device's list of conversations.
+
+Settings have never moved the revision ([D216](#d216)), and on purpose: two
+devices renaming a conversation do not overwrite each other's work the way two
+transcripts do, so they need no conflict check. But the revision was also the
+only thing that told another device anything, so a rename or a model pick
+reached it only when something else made it re-open the conversation, which
+could be never.
+
+**The agent compares and tells.** `PATCH /sessions/:id` reads the title,
+provider, model and effort before the write and compares after it. When they
+differ it sends `{ type: 'session_meta', id, title, provider, model, effort }`
+to **every ready socket**, not only the room, because a title is in every
+device's list of conversations. It skips the device that made the change
+(`x-aida-client`, as `announce` does) and any connection that has not proved
+itself yet. It carries the values rather than a "go and look", since four
+short strings are cheaper than a round trip from every device at once.
+Compared rather than read from the body, so a save naming the same model is
+silent, and the title a conversation gives itself from its first line is told
+though nobody sent one.
+
+**The panel applies it** (`applySessionMeta`). The list entry always; the
+name box and the model picker only on the device with that conversation open,
+setting the same state `applyChatModel` does after its PATCH, so the next
+turn is sent with the new model and Apply does not light up as if a change
+were pending. The name box is left alone while it is being typed in. It
+redraws only when something changed, because the poll brings the same fields
+every three seconds and a redraw would close a picker that is open.
+
+**A panel on the poll gets it too.** `GET /sessions/:id/rev` now carries the
+same four fields, and the sync hands them to the same function.
+
+**Verification:** three browser contexts on the web panel — A and B on one
+conversation, C on another. A's rename was in B's name box and list after
+55ms, and in C's list after 55ms with C's name box untouched. A's model pick
+was in B's picker after 60ms with Apply still disabled; C's picker was
+untouched. A fourth context on the poll (`chatTransport: 'sse'`) saw a rename
+after 2.0s. Four new tests in `ws-rooms.test.js` — every device in any room
+but the writer, the values themselves and no `session_changed`, silence for
+an unchanged title or an instruction, the store's own first-line title, and
+the four fields on the revision answer; three of them fail with the
+announcement removed from the route. The pinned key list in
+`session-sync.test.js` gained the four fields. Full suite 1,286 total, 1,282
 passing, 0 failing, 4 skipped.

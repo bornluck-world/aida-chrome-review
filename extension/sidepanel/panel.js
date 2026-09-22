@@ -5648,6 +5648,54 @@ function setPickerOpen(open) {
   el('chatSessionRow')?.classList.toggle('is-picking', open);
 }
 
+/**
+ * Another device renamed a conversation or picked its model.
+ *
+ * Every device keeps the name in its list of conversations, so that is always
+ * updated; only the device with that conversation open also changes its name
+ * box and its model picker, exactly as if the choice had been made here. The
+ * name box is left alone while it is being typed in, for the reason
+ * `renderSessionPicker` gives, and the rename lands when it loses focus.
+ *
+ * Arrives on the socket as `session_meta` and, on the poll, as the same four
+ * fields on the revision answer; both come here.
+ */
+function applySessionMeta(meta) {
+  if (!meta?.id) return;
+  // Only when something moved: the poll brings these every few seconds, and
+  // redrawing the picker while its list is open would close it under you.
+  const listed = sessionList.find((s) => s.id === meta.id);
+  const renamed = typeof meta.title === 'string' && listed && listed.title !== meta.title;
+  if (renamed) listed.title = meta.title;
+  if (meta.id !== session?.id) {
+    if (renamed) renderSessionPicker();
+    return;
+  }
+  const next = {
+    title: typeof meta.title === 'string' ? meta.title : session.title,
+    provider: meta.provider ?? null,
+    model: meta.model ?? null,
+    effort: meta.effort ?? null,
+  };
+  const modelMoved = next.provider !== (session.provider ?? null)
+    || next.model !== (session.model ?? null)
+    || next.effort !== (session.effort ?? null);
+  const titleMoved = next.title !== session.title;
+  if (!titleMoved && !modelMoved && !renamed) return;
+  session = { ...session, ...next };
+  renderSessionPicker();
+  if (!modelMoved) return;
+  // The same state `applyChatModel` sets after its PATCH, and the same
+  // redraws after it — only without sending anything, since the agent already
+  // has it.
+  selectedProvider = next.provider;
+  selectedModel = next.model;
+  appliedEffort = next.effort;
+  renderChatModels(providerCache);
+  updateAttachmentUI();
+  if (overviewOpen()) refreshSentBody();
+}
+
 /** Rename the conversation in view. The id never moves — it names a directory. */
 async function renameSession() {
   if (!session) return;
@@ -7042,6 +7090,9 @@ async function syncOpenSession({ now = false } = {}) {
     const id = session.id;
     const res = await send(MSG.SESSION_REV, { id });
     if (!res.ok || session?.id !== id || port || transcriptTimer || savesInFlight) return;
+    // The name and the model ride on the same answer, for a panel that is on
+    // the poll rather than the socket.
+    if (typeof res.data?.title === 'string') applySessionMeta(res.data);
     const known = transcriptRevs.get(id);
     if (res.data?.rev === known && !staleScreens.has(id)) return;
     /*
@@ -7205,6 +7256,10 @@ function startLive() {
       return;
     }
     renderLiveMark(socketAlive() ? 'live' : 'connecting');
+    if (event?.type === 'session_meta') {
+      applySessionMeta(event);
+      return;
+    }
     if (event?.type === 'session_changed') {
       // Only the conversation on the screen. A change to one this panel is not
       // looking at is somebody else's business, and re-opening for it would

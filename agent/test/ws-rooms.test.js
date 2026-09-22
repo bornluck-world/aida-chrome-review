@@ -235,3 +235,123 @@ test('a member is in one room at a time, and leaving is idempotent', () => {
   assert.equal(rooms.size, 0, 'empty rooms are not kept');
   assert.deepEqual(rooms.others('c-1'), []);
 });
+
+/** A settings change the way a panel sends one: a rename or a model pick. */
+async function patch(agent, id, body, { client = null } = {}) {
+  return agent.fetch(`/sessions/${id}`, {
+    method: 'PATCH',
+    headers: {
+      authorization: `Bearer ${agent.token}`,
+      'content-type': 'application/json',
+      ...(client ? { 'x-aida-client': client } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+test('a rename or a model pick reaches every device, in any room, but the one that made it', async (t) => {
+  /*
+   * A title is in every device's list of conversations, so a device looking
+   * at a different conversation needs it as much as one looking at this one.
+   * Settings never moved the revision, so before this they reached another
+   * device only when something else made it re-open the conversation.
+   */
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  await pair(agent);
+  const shared = agent.ctx.sessions.create({ title: 'shared' });
+  const elsewhere = agent.ctx.sessions.create({ title: 'elsewhere' });
+
+  const desk = await open(agent);
+  const phone = await open(agent);
+  const laptop = await open(agent);
+  t.after(() => {
+    desk.close();
+    phone.close();
+    laptop.close();
+  });
+  desk.send({ type: 'watch', sessionId: shared.id });
+  phone.send({ type: 'watch', sessionId: shared.id });
+  laptop.send({ type: 'watch', sessionId: elsewhere.id });
+  await laptop.until((f) => f.type === 'watching' && f.id === elsewhere.id);
+  await phone.until((f) => f.type === 'watching' && f.id === shared.id);
+  await desk.until((f) => f.type === 'watching' && f.id === shared.id);
+
+  const meta = (c) => c.frames.filter((f) => f.type === 'session_meta');
+
+  assert.equal((await patch(agent, shared.id, { title: 'Renamed' }, { client: desk.clientId })).status, 200);
+  const renamed = await phone.until((f) => f.type === 'session_meta');
+  assert.equal(renamed.id, shared.id);
+  assert.equal(renamed.title, 'Renamed');
+  const heard = await laptop.until((f) => f.type === 'session_meta');
+  assert.equal(heard.title, 'Renamed', 'a device on another conversation still keeps the list');
+
+  assert.equal((await patch(agent, shared.id, {
+    provider: 'codex', model: 'gpt-5.6-sol', effort: 'high',
+  }, { client: desk.clientId })).status, 200);
+  const picked = await phone.until((f) => f.type === 'session_meta' && f.model === 'gpt-5.6-sol');
+  assert.deepEqual(
+    { provider: picked.provider, model: picked.model, effort: picked.effort, title: picked.title },
+    { provider: 'codex', model: 'gpt-5.6-sol', effort: 'high', title: 'Renamed' },
+    'the values themselves, so nobody has to ask',
+  );
+  assert.deepEqual(meta(desk), [], 'the device that made the change already has it');
+  assert.equal(picked.rev, undefined, 'and it is not a transcript change');
+  assert.deepEqual(phone.changes(), [], 'so nobody is told to re-open anything');
+});
+
+test('a save that names the same settings says nothing', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  await pair(agent);
+  const session = agent.ctx.sessions.create({ title: 'same' });
+  const phone = await open(agent);
+  t.after(() => phone.close());
+
+  await patch(agent, session.id, { title: 'same', model: null });
+  await patch(agent, session.id, { instruction: 'be brief' });
+  // Something that does move, so there is a frame to wait on and the silence
+  // before it is a measured silence rather than a short wait.
+  await patch(agent, session.id, { title: 'moved' });
+  await phone.until((f) => f.type === 'session_meta');
+  assert.deepEqual(
+    phone.frames.filter((f) => f.type === 'session_meta').map((f) => f.title),
+    ['moved'],
+    'an unchanged title and an instruction are not news to the lists',
+  );
+});
+
+test('a title the store gives from the first line is told like a rename', async (t) => {
+  // Nobody sent a title; the conversation named itself. It is still a new
+  // name in every list.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  await pair(agent);
+  const made = await (await agent.fetch('/sessions', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+    body: '{}',
+  })).json();
+  const phone = await open(agent);
+  t.after(() => phone.close());
+
+  await save(agent, made.id, [{ id: 'm-1', role: 'user', content: 'Plan the garden beds' }]);
+  const named = await phone.until((f) => f.type === 'session_meta');
+  assert.equal(named.id, made.id);
+  assert.match(named.title, /garden/i);
+});
+
+test('the revision answer carries the title and the model, for a panel on the poll', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const session = agent.ctx.sessions.create({ title: 'polled' });
+  await patch(agent, session.id, { title: 'Polled', provider: 'codex', model: 'gpt-5.6-luna', effort: null });
+  const rev = await (await agent.fetch(`/sessions/${session.id}/rev`, {
+    headers: { authorization: `Bearer ${agent.token}` },
+  })).json();
+  assert.deepEqual(
+    { title: rev.title, provider: rev.provider, model: rev.model, effort: rev.effort },
+    { title: 'Polled', provider: 'codex', model: 'gpt-5.6-luna', effort: null },
+  );
+  assert.equal(rev.messages, undefined, 'still nothing of the transcript');
+});

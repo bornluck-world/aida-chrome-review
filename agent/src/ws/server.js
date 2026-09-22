@@ -161,6 +161,9 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
      * with. Anything else, or nothing at all, and the socket is closed.
      */
     let ready = auth === 'token';
+    // On the socket as well, so a broadcast can skip a connection that has
+    // not proved itself yet.
+    socket.aidaReady = ready;
     const readyFrame = () => JSON.stringify({ type: 'ready', clientId: socket.aidaClientId });
     // A token connection proved itself in the handshake, so it is usable now
     // and is told its name without having to ask.
@@ -201,6 +204,7 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
           return socket.close(1008, 'hello expected');
         }
         ready = true;
+        socket.aidaReady = true;
         clearTimeout(hello);
         return socket.send(readyFrame());
       }
@@ -381,6 +385,33 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
         told += 1;
       }
       if (told) log.info('session_announced', { id: sessionId, rev, told });
+      return told;
+    },
+
+    /**
+     * Tell every device what a conversation is now called and which model it
+     * is on.
+     *
+     * Everyone, not only the room: a title is in every device's list of
+     * conversations, so a rename is news to a device looking at some other
+     * conversation too. The one that open it also puts it in its title field
+     * and its model picker. It carries the values rather than a "go and look",
+     * because four short strings are cheaper to send than the round trip they
+     * would cause on every device at once.
+     *
+     * Not a transcript change, so it moves no revision and wakes no redraw.
+     */
+    announceMeta(sessionId, meta, writer = null) {
+      if (!sessionId) return 0;
+      const frame = JSON.stringify({ type: 'session_meta', id: sessionId, ...meta });
+      let told = 0;
+      for (const client of wss.clients) {
+        if (client.readyState !== 1 || !client.aidaReady) continue;
+        if (writer && client.aidaClientId === writer) continue;
+        client.send(frame);
+        told += 1;
+      }
+      if (told) log.info('session_meta_announced', { id: sessionId, told });
       return told;
     },
 

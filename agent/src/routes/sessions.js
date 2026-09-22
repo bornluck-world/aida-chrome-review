@@ -276,6 +276,19 @@ function invalidPatch(body) {
 }
 
 /** What the panel gets back: the session, plus where its commands will run. */
+/**
+ * What another device shows of a conversation without opening it: its name in
+ * the list, and the model its picker is set to.
+ */
+function sessionMeta(session) {
+  return {
+    title: session.title ?? '',
+    provider: session.provider ?? null,
+    model: session.model ?? null,
+    effort: session.effort ?? null,
+  };
+}
+
 function withWorkdir(ctx, session) {
   return { ...session, workdir: sessionWorkdir(ctx.config, session.id) };
 }
@@ -393,7 +406,11 @@ export function sessionRoutes(ctx) {
     // answered afterwards. A panel saves the whole transcript for reasons that
     // often change nothing in it, and announcing those is what made the other
     // device redraw for nothing.
-    const before = ctx.sessions.get(req.params.id)?.rev;
+    const was = ctx.sessions.get(req.params.id);
+    const before = was?.rev;
+    // What the lists and the model pickers show, read before the write for the
+    // same reason as the revision: to tell afterwards whether it changed.
+    const metaBefore = was ? JSON.stringify(sessionMeta(was)) : null;
     const session = ctx.sessions.update(req.params.id, req.body);
     if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
     /*
@@ -416,6 +433,20 @@ export function sessionRoutes(ctx) {
      */
     if (session.rev !== before) {
       ctx.live?.announce(req.params.id, session.rev, req.get('x-aida-client') ?? null);
+    }
+    /*
+     * A rename or a model pick, told to every device at once.
+     *
+     * Settings never moved the revision, on purpose — they do not overwrite
+     * each other the way a transcript does — so they reached another device
+     * only when something else made it re-open the conversation. Compared
+     * rather than inferred from the body, so a save that names the same model
+     * says nothing, and a title the store gives a conversation from its first
+     * line says something although nobody sent one.
+     */
+    const metaAfter = sessionMeta(session);
+    if (metaBefore !== JSON.stringify(metaAfter)) {
+      ctx.live?.announceMeta?.(req.params.id, metaAfter, req.get('x-aida-client') ?? null);
     }
     res.json(withWorkdir(ctx, session));
   });
@@ -441,6 +472,8 @@ export function sessionRoutes(ctx) {
    * same three is looking at what the agent has.
    */
   router.get('/sessions/:id/rev', (req, res) => {
+    // Carries the title and the model as well, so a panel on the poll rather
+    // than the socket picks up a rename on the same tick as a message.
     if (!isSessionId(req.params.id)) {
       return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
     }
@@ -457,6 +490,7 @@ export function sessionRoutes(ctx) {
       // The length rather than the content: this route is asked on a timer and
       // must not carry a reply. It is only ever compared with itself.
       lastLen: typeof last?.content === 'string' ? last.content.length : 0,
+      ...sessionMeta(session),
     });
   });
 

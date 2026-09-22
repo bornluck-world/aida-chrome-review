@@ -266,9 +266,11 @@ test('the revision route says what the end of the transcript looks like', async 
   // And it never carries the transcript, whatever is in it: this is asked on
   // a timer, and a reply travelling in it would make the cheap question dear.
   assert.equal(grown.messages, undefined);
+  // Plus the name and the model (D225), four short strings a panel on the poll
+  // needs to follow a rename; still nothing that grows with the conversation.
   assert.deepEqual(
     Object.keys(grown).sort(),
-    ['count', 'id', 'lastId', 'lastLen', 'rev', 'updatedAt'],
+    ['count', 'effort', 'id', 'lastId', 'lastLen', 'model', 'provider', 'rev', 'title', 'updatedAt'],
   );
 });
 
