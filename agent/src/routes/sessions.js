@@ -381,6 +381,11 @@ export function sessionRoutes(ctx) {
       }
     }
 
+    // Read before the write, so "did this save change anything?" can be
+    // answered afterwards. A panel saves the whole transcript for reasons that
+    // often change nothing in it, and announcing those is what made the other
+    // device redraw for nothing.
+    const before = ctx.sessions.get(req.params.id)?.rev;
     const session = ctx.sessions.update(req.params.id, req.body);
     if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
     /*
@@ -401,7 +406,7 @@ export function sessionRoutes(ctx) {
      * skipped: it already has the change, and telling it would have it re-open
      * what it has just written.
      */
-    if (writesTranscript) {
+    if (session.rev !== before) {
       ctx.live?.announce(req.params.id, session.rev, req.get('x-aida-client') ?? null);
     }
     res.json(withWorkdir(ctx, session));

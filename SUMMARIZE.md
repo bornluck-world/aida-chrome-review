@@ -11249,6 +11249,30 @@ save, accepted without `baseRev`, `baseRev` validated, the rev route refusing
 unknown and malformed ids). `mergeById` is lifted from `panel.js` and run. The
 wiring is checked per function body.
 
+**Corrected 2026-09-22: the revision counts changes, not writes.** Reported as
+*"the chat is reloading after a few seconds"*. `rev` rose on any save carrying
+a `messages` array, whether or not it differed from the array already stored —
+and a panel saves the *whole* transcript for reasons that often change nothing
+in it (a run's status settled, a compaction folded, a turn ending). Every one
+of those looked to every other device exactly like somebody else having said
+something: the revision had moved, so the conversation was re-opened and the
+whole transcript redrawn, a few seconds after nothing had happened.
+
+The comparison is now made before anything is assigned — length first, then an
+exact compare — and `rev` rises only if the transcript really differs. A rename
+and a model pick still do not count, for the original reason above.
+
+This mattered more the moment there was a socket ([D218](#d218)): the same
+condition drives `announce`, so what had been a redraw within three seconds
+would have become a redraw the instant nothing happened. The route now
+announces on the revision having moved rather than on a transcript having been
+written.
+
+Tests: two more in `session-sync.test.js` — five identical saves in a row
+leaving the revision where it was, a real change still moving it, a stale save
+still refused, and a counter on `announce` proving the quiet saves push
+nothing while a real one does.
+
 ## D217
 ### The transcript is written off the event loop, atomically, behind a queue
 

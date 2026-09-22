@@ -75,6 +75,21 @@ export function isSessionId(id) {
   return typeof id === 'string' && /^c-[a-z0-9]{1,12}-[a-z0-9]{1,8}$/.test(id);
 }
 
+/**
+ * Whether two transcripts say the same thing.
+ *
+ * Length first because it settles almost every real call without serialising
+ * anything: a save that added a line is the common case. The stringify is the
+ * exact comparison for everything else, and it costs a fraction of the write
+ * it is deciding whether to make.
+ */
+function sameLines(before, after) {
+  if (!Array.isArray(before)) return false;
+  if (before.length !== after.length) return false;
+  if (before === after) return true;
+  return JSON.stringify(before) === JSON.stringify(after);
+}
+
 function emptySession(id, now) {
   return {
     id,
@@ -281,17 +296,36 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       }
       if (typeof patch.shortMemory === 'string') session.shortMemory = patch.shortMemory;
       if (typeof patch.useLongMemory === 'boolean') session.useLongMemory = patch.useLongMemory;
-      // The transcript's revision (D216). Counted only when what was said
-      // changes — messages or compactions — because that is what two devices
-      // can overwrite each other on; a rename or a model pick on one device
-      // should not make the other's next save look stale.
-      if (Array.isArray(patch.messages) || Array.isArray(patch.compactions)) {
+      /*
+       * The transcript's revision (D216), which counts **changes and not
+       * writes**.
+       *
+       * It used to rise on any save carrying a `messages` array, whether or
+       * not the array differed from the one already stored — and a panel
+       * saves the whole transcript for reasons that often change nothing in
+       * it. Every one of those looked, to every other device, exactly like
+       * "somebody else has said something": the revision had moved, so the
+       * conversation was re-opened and the whole transcript redrawn. The
+       * screen visibly reloaded a few seconds after nothing had happened, and
+       * with a socket it would reload the instant nothing had happened.
+       *
+       * So the comparison is made before anything is assigned. A rename or a
+       * model pick still does not count, for the original reason: settings do
+       * not overwrite each other the way a transcript does.
+       */
+      const nextMessages = Array.isArray(patch.messages) ? patch.messages.slice(-MAX_MESSAGES) : null;
+      const nextCompactions = Array.isArray(patch.compactions)
+        ? patch.compactions.slice(-MAX_COMPACTIONS)
+        : null;
+      const moved = (nextMessages !== null && !sameLines(session.messages, nextMessages))
+        || (nextCompactions !== null && !sameLines(session.compactions, nextCompactions));
+      if (moved) {
         session.rev = (Number.isInteger(session.rev) ? session.rev : 0) + 1;
       }
-      if (Array.isArray(patch.compactions)) {
-        session.compactions = patch.compactions.slice(-MAX_COMPACTIONS);
+      if (nextCompactions !== null) {
+        session.compactions = nextCompactions;
       }
-      if (Array.isArray(patch.messages)) {
+      if (nextMessages !== null) {
         // Trimmed from the front: the recent end of a conversation is the part
         // still in play, and the front is the part a compaction has already
         // summarised.
@@ -301,7 +335,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
         // the whole point of recording the group. So `covers` is a record of
         // what was summarised, not a set of live references, and nothing here
         // tries to keep the two in step.
-        session.messages = patch.messages.slice(-MAX_MESSAGES);
+        session.messages = nextMessages;
         // A conversation names itself from its first line, once, so a title
         // someone typed is never overwritten by a later edit of the history.
         if (session.title === 'New session') {

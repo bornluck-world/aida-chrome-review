@@ -126,3 +126,90 @@ test('the panel sends the revision with every transcript save, and polls only wh
     assert.ok(sync.includes(guard), `sync waits on ${guard}`);
   }
 });
+
+/**
+ * The revision counts changes, not writes.
+ *
+ * Reported as "the chat is reloading after a few seconds". A panel saves the
+ * whole transcript for reasons that often change nothing in it, and every one
+ * of those used to raise `rev` — which is precisely the signal every other
+ * device reads as "somebody else has said something". It re-opened the
+ * conversation and redrew the whole transcript for nothing, a few seconds
+ * after nothing had happened. On the socket it would do it instantly.
+ */
+test('saving a transcript that has not changed does not move the revision', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const headers = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+
+  const made = await (await agent.fetch('/sessions', { method: 'POST', headers, body: '{}' })).json();
+  const lines = [
+    { id: 'm-1', role: 'user', content: 'hello' },
+    { id: 'm-2', role: 'assistant', content: 'hi', took: 120 },
+  ];
+
+  const save = (messages, baseRev) => agent.fetch(`/sessions/${made.id}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({ messages, ...(baseRev === undefined ? {} : { baseRev }) }),
+  }).then((r) => r.json());
+
+  const first = await save(lines);
+  assert.equal(first.rev, 1, 'saying something moves it');
+
+  // The same list again, and again. This is the shape that made the other
+  // device redraw: a save that wrote the transcript without changing it.
+  for (let i = 0; i < 5; i += 1) {
+    const quiet = await save(lines.map((m) => ({ ...m })));
+    assert.equal(quiet.rev, 1, `re-saving an identical transcript must not move the revision (${i})`);
+  }
+
+  // And a real change still counts, so nothing was traded away for the quiet.
+  const next = await save([...lines, { id: 'm-3', role: 'user', content: 'and another thing' }]);
+  assert.equal(next.rev, 2);
+
+  // A stale save is still refused against the revision that is really there.
+  const stale = await agent.fetch(`/sessions/${made.id}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({ messages: lines, baseRev: 1 }),
+  });
+  assert.equal(stale.status, 409);
+});
+
+test('a no-op save does not wake the other devices', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const headers = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+  const made = await (await agent.fetch('/sessions', { method: 'POST', headers, body: '{}' })).json();
+
+  // Stand in for a watching device, so what would have been pushed is counted
+  // without needing a second socket.
+  const announced = [];
+  const real = agent.ctx.live.announce;
+  agent.ctx.live.announce = (id, rev, writer) => {
+    announced.push({ id, rev, writer });
+    return real.call(agent.ctx.live, id, rev, writer);
+  };
+
+  const lines = [{ id: 'm-1', role: 'user', content: 'hello' }];
+  const save = (messages) => agent.fetch(`/sessions/${made.id}`, {
+    method: 'PATCH', headers, body: JSON.stringify({ messages }),
+  });
+
+  await save(lines);
+  assert.equal(announced.length, 1, 'the first save said something');
+  await save([{ ...lines[0] }]);
+  await save([{ ...lines[0] }]);
+  assert.equal(announced.length, 1, 'the ones that changed nothing said nothing');
+
+  // A rename never counted, and still does not.
+  await agent.fetch(`/sessions/${made.id}`, {
+    method: 'PATCH', headers, body: JSON.stringify({ title: 'renamed' }),
+  });
+  assert.equal(announced.length, 1);
+
+  await save([...lines, { id: 'm-2', role: 'assistant', content: 'hi' }]);
+  assert.equal(announced.length, 2, 'and a real change still does');
+  assert.equal(announced.at(-1).rev, 2);
+});
