@@ -3,6 +3,8 @@ import { stat } from 'node:fs/promises';
 import { isAbsolute, basename, extname, dirname } from 'node:path';
 import { log } from '../logger.js';
 import { lastFileDir, setLastFileDir } from '../panel-state.js';
+import { isSessionId } from '../sessions/store.js';
+import { saveUpload, UPLOAD_MAX_BYTES } from '../uploads.js';
 
 /**
  * Does this path exist, and what is it?
@@ -83,6 +85,61 @@ export function fileRoutes(ctx) {
   const router = Router();
   const home = ctx?.config?.home;
   const at = home ? { home } : {};
+
+  /**
+   * Take a file from another computer and attach it by the path it lands at.
+   *
+   * For the web panel, whose files are on the computer it is open on: a path
+   * there means nothing here. The bytes are written under
+   * `.aida/uploads/<session>/` and the reply is the same description `stat`
+   * gives, so the panel attaches the result exactly as it attaches a file
+   * picked on this machine — and the model reads it the same way, through the
+   * shell and its approval.
+   *
+   * **Writes, never reads.** Nothing here returns contents, so the rule the
+   * route above keeps is kept: the bytes go in, only metadata comes back.
+   *
+   * **The body is the file**, streamed to disk: `?session=…&name=…` says where
+   * and what it was called. Not JSON with base64 in it — a gigabyte would have
+   * to be one string on both sides, and V8 refuses a string that long.
+   */
+  router.post('/files/upload', async (req, res) => {
+    const refuse = (status, error, detail) => {
+      // The body may still be arriving; closing is cheaper than reading a
+      // gigabyte to throw it away.
+      res.set('Connection', 'close');
+      return res.status(status).json({ error, detail });
+    };
+    const sessionId = req.query.session;
+    const name = typeof req.query.name === 'string' ? req.query.name : '';
+    // Only an id the store issued: this is what stops it naming a directory.
+    if (!isSessionId(sessionId) || !ctx.sessions?.get(sessionId)) {
+      return refuse(400, 'invalid_session_id', 'Upload into a conversation that exists.');
+    }
+    // A JSON body has already been consumed by the parser, so there is no
+    // stream left to save.
+    if (req.is('application/json')) {
+      return refuse(415, 'invalid_request', 'Send the file itself as the body, not JSON.');
+    }
+    const tooLarge = `The most an upload can be is ${UPLOAD_MAX_BYTES / 1073741824} GB.`;
+    const declared = Number(req.get('content-length'));
+    if (Number.isFinite(declared) && declared > UPLOAD_MAX_BYTES) {
+      return refuse(413, 'too_large', tooLarge);
+    }
+
+    try {
+      const saved = await saveUpload({ ...at, sessionId, name, stream: req });
+      log.info('file_upload', { bytes: saved.bytes, ext: extname(saved.path) || null });
+      // Described like any file here, but *named* as it was sent: the stored
+      // name is for the shell, the original is for the person reading the tag.
+      return res.json({ ...(await describe(saved.path)), name: saved.name, stored: saved.stored });
+    } catch (err) {
+      if (err?.code === 'too_large') return refuse(413, 'too_large', tooLarge);
+      log.warn('file_upload_failed', { code: err?.code });
+      if (err?.code === 'aborted') return undefined;
+      return refuse(502, 'upload_failed', `Could not save the upload: ${err?.message ?? 'unknown error'}`);
+    }
+  });
 
   router.post('/files/stat', async (req, res) => {
     const path = req.body?.path;

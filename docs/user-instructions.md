@@ -127,6 +127,15 @@ From another device you get Chat only, plus Models to choose what answers.
 Flow, Relay, Page, Tabs, Selector and screenshots are hidden, because they all
 drive this computer's browser, and a page opened on another device shouldn't
 start that.
+
+Files and images you attach there come from the device you're on. They're
+uploaded into `.aida/uploads/<conversation>/` on this computer, and the chat
+refers to them by that path, the same way it refers to any file here. Each is
+saved under a name like `20260922-091002-46e7f0e8bf58109b.pdf` (when it arrived,
+plus a hash of its contents); `.aida/uploads/index.json` lists what each one was
+called. A path you type is still a path on this computer. Uploads are capped at
+1 GB each.
+
 Pairing, the password and the token can only ever be used from this computer.
 
 ---

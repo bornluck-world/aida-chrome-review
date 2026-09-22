@@ -49,6 +49,7 @@ export function createHandlers(extras = {}) {
     [MSG.TURN_STOP]: ({ turnId }) => agent.turnStop(turnId),
     [MSG.FILE_STAT]: ({ path }) => agent.statFile({ path }),
     [MSG.FILE_PICK]: () => agent.pickFiles(),
+    [MSG.FILE_UPLOAD]: ({ sessionId, name, blob }) => agent.uploadFile({ sessionId, name, blob }),
     [MSG.BROWSER_SHOT]: ({ id, mode }) => agent.shotPage({ id, mode }),
     [MSG.DESKTOP_SHOT]: ({ mode, monitor }) => agent.shotDesktop({ mode, monitor }),
     [MSG.DESKTOP_MONITORS]: () => agent.desktopMonitors(),

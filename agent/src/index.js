@@ -73,6 +73,11 @@ function main() {
     // The measured values in the catalogue answer until this comes back.
     refreshApiCatalog({ log }).catch(() => {});
   });
+  // Node gives a whole request five minutes by default, body included, and an
+  // upload from the web panel may be a gigabyte over a slow link. An hour for
+  // the body; the headers keep their own shorter limit, which is the part a
+  // connection held open on purpose would abuse.
+  server.requestTimeout = 60 * 60 * 1000;
 
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {

@@ -83,6 +83,9 @@
          gets bytes from disk, and the browser owns the dialog. -->
     <input type="file" id="imageFileInput" class="hidden-input" multiple
       accept="image/png,image/jpeg,image/webp,image/gif" />
+    <!-- The web panel only: its files are on the computer it is open on, so
+         Browse… uploads them instead of opening the agent's dialog. -->
+    <input type="file" id="uploadFileInput" class="hidden-input" multiple />
 
     <div class="attach-menu" id="attachMenu" hidden>
       <button type="button" class="attach-option" id="attachFile">Files…<span>pick or type, read on demand</span></button>

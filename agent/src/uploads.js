@@ -1,0 +1,184 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { extname, join } from 'node:path';
+import { aidaHome } from './config.js';
+
+/**
+ * Bytes from another computer, put where the shell can read them.
+ *
+ * A file attached in Chat is attached as its *path*, and the model reads it
+ * through `run_shell` on this machine. From the web panel on another computer
+ * there is no path to give: the file is over there. So the web panel uploads
+ * it, it lands in `.aida/uploads/<session>/`, and from then on it is attached
+ * exactly like a file picked here — by the path it now has.
+ *
+ * **Stored under a name this agent makes, not the one it arrived with:**
+ * `yyyyMMdd-HHmmss-<hash>.<ext>`, the time it arrived and the start of its
+ * SHA-256. A name from another computer's browser is text nobody here chose —
+ * it can be long, collide, or carry characters a shell has to be careful
+ * with — and a path the model types into a command is better for having none
+ * of that. What it was called is kept in `uploads/index.json` as
+ * `{ stored: uploaded }`, and is what the panel shows.
+ *
+ * Per conversation, so what one chat was given does not appear in another's
+ * folder. Inside `.aida`, so the owner-only ACL on the store ([D191]) covers
+ * them by inheritance with no call of its own.
+ */
+
+export const UPLOADS_DIR = 'uploads';
+export const INDEX_FILE = 'index.json';
+
+/**
+ * The largest upload accepted.
+ *
+ * The body is streamed to disk rather than buffered, so this is a limit on
+ * what is worth putting in a conversation's folder, not on memory.
+ */
+export const UPLOAD_MAX_BYTES = 1024 * 1024 * 1024;
+
+/** How much of the SHA-256 goes in the name. The full digest is in the index. */
+const HASH_CHARS = 16;
+
+/**
+ * The extension to keep, and nothing else of the name.
+ *
+ * Kept because it is how a person, a tool and the model all tell a PDF from a
+ * log. Letters and digits only, and short: anything else in it is not an
+ * extension.
+ */
+export function uploadExtension(name) {
+  const ext = extname(String(name ?? '').split(/[\\/]/).pop() ?? '').slice(1).toLowerCase();
+  return /^[a-z0-9]{1,10}$/.test(ext) ? `.${ext}` : '';
+}
+
+/** A name for display: the last segment, no control characters, not endless. */
+export function displayName(name) {
+  const base = String(name ?? '').split(/[\\/]/).pop()?.replace(/[\u0000-\u001f]/g, '').trim() ?? '';
+  return base.slice(0, 255) || 'upload';
+}
+
+const pad = (n) => String(n).padStart(2, '0');
+
+/** `20260922-084512`, in this machine's local time, which is the clock its owner reads. */
+export function uploadStamp(at = new Date()) {
+  return `${at.getFullYear()}${pad(at.getMonth() + 1)}${pad(at.getDate())}`
+    + `-${pad(at.getHours())}${pad(at.getMinutes())}${pad(at.getSeconds())}`;
+}
+
+/** The stored name. A second copy in the same second of the same bytes gets `-2`. */
+export function storedName({ at, sha256, ext, taken = () => false }) {
+  const stem = `${uploadStamp(at)}-${sha256.slice(0, HASH_CHARS)}`;
+  if (!taken(`${stem}${ext}`)) return `${stem}${ext}`;
+  for (let n = 2; ; n += 1) {
+    if (!taken(`${stem}-${n}${ext}`)) return `${stem}-${n}${ext}`;
+  }
+}
+
+export const indexPath = (home = aidaHome()) => join(home, UPLOADS_DIR, INDEX_FILE);
+
+/**
+ * `{ "<stored name>": "<name it was uploaded as>" }`, and nothing else.
+ *
+ * Flat, so a person opening it reads it at a glance. The stored name is the
+ * key on its own, without the session, which is why `placeUpload` makes it
+ * unique across every folder rather than within one.
+ */
+export function readIndex(home = aidaHome()) {
+  try {
+    const parsed = JSON.parse(readFileSync(indexPath(home), 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Naming and indexing, one upload at a time.
+ *
+ * Two uploads finishing together would each read the index, add their line and
+ * write it back, and the second would erase the first — and, since the name is
+ * checked against the index, could each pick the same one. So the choice of
+ * name, the rename and the index write happen together, in turn. A chain per
+ * process is enough: there is one agent per `.aida`.
+ */
+let indexChain = Promise.resolve();
+
+function placeUpload({ home, dir, part, at, sha256, name }) {
+  // `catch` first, so one failed upload does not fail every one after it.
+  const step = indexChain.catch(() => {}).then(() => {
+    const index = readIndex(home);
+    const stored = storedName({
+      at, sha256, ext: uploadExtension(name), taken: (n) => Object.hasOwn(index, n) || existsSync(join(dir, n)),
+    });
+    renameSync(part, join(dir, stored));
+    index[stored] = displayName(name);
+    // Written beside and renamed over, so a crash mid-write leaves the old
+    // index rather than half of a new one.
+    const target = indexPath(home);
+    const temp = `${target}.${randomBytes(4).toString('hex')}.tmp`;
+    writeFileSync(temp, `${JSON.stringify(index, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    renameSync(temp, target);
+    return stored;
+  });
+  indexChain = step;
+  return step;
+}
+
+/**
+ * Stream one upload to disk and say where it went.
+ *
+ * Hashed as it is written, since the name depends on the digest and a second
+ * pass over a gigabyte would double the wait. It is written to a `.part` file
+ * first and renamed once the digest is known; a refused or broken upload
+ * leaves nothing behind. The session id is checked by the caller against the
+ * store, which is what keeps it from naming a directory.
+ *
+ * Throws with `code` `too_large` past the cap, or `aborted` if the sender went.
+ */
+export function saveUpload({ home = aidaHome(), sessionId, name, stream, max = UPLOAD_MAX_BYTES, now = () => new Date() }) {
+  const dir = join(home, UPLOADS_DIR, sessionId);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const part = join(dir, `.part-${randomBytes(6).toString('hex')}`);
+  const hash = createHash('sha256');
+  const out = createWriteStream(part, { flags: 'wx', mode: 0o600 });
+  let bytes = 0;
+
+  return new Promise((resolve, reject) => {
+    let failed = false;
+    const fail = (err) => {
+      if (failed) return;
+      failed = true;
+      stream.unpipe?.(out);
+      out.destroy();
+      out.once('close', () => { try { unlinkSync(part); } catch { /* never written */ } });
+      reject(err);
+    };
+
+    stream.on('data', (chunk) => {
+      bytes += chunk.length;
+      if (bytes > max) {
+        fail(Object.assign(new Error('too large'), { code: 'too_large' }));
+        return;
+      }
+      hash.update(chunk);
+    });
+    // A request that closes before its body is complete was cut off: the
+    // sender went, or the network did.
+    stream.once('close', () => {
+      if (stream.complete === false) fail(Object.assign(new Error('the upload was cut off'), { code: 'aborted' }));
+    });
+    stream.once('error', fail);
+    out.once('error', fail);
+    out.once('finish', async () => {
+      if (failed) return;
+      try {
+        const sha256 = hash.digest('hex');
+        const stored = await placeUpload({ home, dir, part, at: now(), sha256, name });
+        resolve({ path: join(dir, stored), stored, name: displayName(name), bytes, sha256 });
+      } catch (err) {
+        fail(err);
+      }
+    });
+    stream.pipe(out);
+  });
+}

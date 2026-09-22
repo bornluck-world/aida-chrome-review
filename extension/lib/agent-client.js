@@ -59,10 +59,13 @@ function endedSession(res) {
   if (res.status === 401) webPanel()?.signedOut?.();
 }
 
-async function request(path, { method = 'GET', body, token, port } = {}) {
+async function request(path, { method = 'GET', body, raw, token, port } = {}) {
   const settings = await getSettings();
   const { base, headers, credentials } = connection(settings, { port, token });
   if (body !== undefined) headers['content-type'] = 'application/json';
+  // A file sent as itself: a Blob streams from disk, where JSON would need the
+  // whole of it as one string first.
+  if (raw !== undefined) headers['content-type'] = 'application/octet-stream';
 
   let res;
   try {
@@ -70,7 +73,7 @@ async function request(path, { method = 'GET', body, token, port } = {}) {
       method,
       headers,
       credentials,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: raw !== undefined ? raw : body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
     // Connection refused is the overwhelmingly common case: agent not running.
@@ -511,6 +514,17 @@ export async function statFile({ path }) {
  */
 export async function pickFiles() {
   return request('/files/pick', { method: 'POST', body: {} });
+}
+
+/**
+ * Save a file from this computer into the conversation's uploads folder on the
+ * agent's, and get back its description there — the same shape `statFile`
+ * gives, named as it was sent. For the web panel, whose files are on another
+ * computer. `blob` is a File or Blob, sent as the body.
+ */
+export async function uploadFile({ sessionId, name, blob }) {
+  const query = new URLSearchParams({ session: sessionId, name: name ?? '' });
+  return request(`/files/upload?${query}`, { method: 'POST', raw: blob });
 }
 
 /** What a turn would send to this provider, composed by the agent. */

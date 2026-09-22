@@ -209,6 +209,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D210](#d210) | The side panel itself, served on the agent's port, behind a password you set | 2026-09-22 |
 | [D211](#d211) | The wordmark names the machine, not the model | 2026-09-22 |
 | [D212](#d212) | A capture passes through what refuses it, and decrypts what is relaunched to trust it | 2026-09-22 |
+| [D213](#d213) | Files and images from the web panel are uploaded (1 GB each, stored as time-hash), then attached by the path they land at | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -10989,3 +10990,96 @@ With `--skip "example\.com"`, its first fetch answered 200 while `iana.org`,
 unskipped and untrusting, failed. After `stop`, `certutil -user -store Root
 mitmproxy` found nothing and no mitmdump ran. Python and Git under `run` were
 not driven.
+
+## D213
+### Files and images from the web panel are uploaded, then attached by the path they land at
+
+A file attached in Chat is attached as its path ([D131](#d131)), and the model
+reads it through `run_shell` on the agent's machine. From the web panel
+([D210](#d210)) on another computer that broke twice. The file was over there,
+so no path the panel could give meant anything here. And **Browse…** opened the
+agent's own dialog ([D205](#d205)) on a screen nobody was in front of, with no
+timeout, so the button simply hung.
+
+**So the web panel uploads.** `POST /files/upload?session=…&name=…` takes the
+file itself as the body and streams it into `.aida/uploads/<session>/`. It
+answers with the same description `/files/stat` gives, named as it was sent.
+The panel then attaches the result through the same `attachFiles` a picked file
+goes through, so the badge, the draft line and what the model does with it are
+the same as for any file on the agent's machine. In the web panel, Browse…
+clicks a browser file input instead of asking for the dialog. A typed path is
+still a path on the agent's machine and still goes through `stat`.
+
+**Up to 1 GB each, so the body is the file, not JSON.** A first version sent
+base64 inside JSON with a 50 MB cap. At a gigabyte that cannot work on either
+side: the browser would have to hold the whole file as one base64 string, and
+V8 refuses a string past about 512 MB. So the page hands the `File` to `fetch`,
+which streams it from disk. The handler runs in the page in the web panel, so
+the object crosses without being copied. On the agent, the request is piped to
+a `.part` file and hashed as it goes, so there is no second pass over a
+gigabyte. A declared `Content-Length` over the cap is refused before a byte is
+read, and a body that grows past it without one is cut off. Either way the
+connection is closed rather than drained. The panel refuses an oversized file
+before sending it. Node's default `requestTimeout` is five minutes for a whole
+request, body included, so it is raised to an hour; the headers keep their own
+shorter limit.
+
+**Stored under a name the agent makes: `yyyyMMdd-HHmmss-<hash>.<ext>`.** That
+is the local time it arrived, the first 16 hex characters of its SHA-256, and
+the extension if it is plain (letters and digits, up to 10). The sent name
+never reaches the disk. A name from another computer's browser can be long,
+collide, or carry characters a shell must be careful with, and the model types
+this path into commands. What each file was called goes in
+**`.aida/uploads/index.json`, flat: `{ "<stored name>": "<uploaded name>" }`**,
+so a person opening it reads it at a glance. Because the key carries no
+session, a stored name must be unique across every folder, not just its own.
+So choosing the name, the rename and the index write happen together, one
+upload at a time through a chain per process, and a name is taken if it is in
+the index or in the folder. The same bytes twice in one second get `-2`. That
+way two uploads finishing together can neither pick the same name nor erase
+each other's line. The index is written beside and renamed over.
+The tag shows the original name; its title and the draft line give the stored
+path.
+
+**Images too.** A picture from Image… or a paste still goes to the model inline,
+resized, as before. In the web panel its original bytes are also uploaded, the
+tag's title becomes the saved path, and an `Image on this machine: …` line goes
+into the draft. That line is what keeps the reference once the picture itself is
+spent after sending, and it tells a model that cannot see that there is a file
+it could open. The original is kept rather than the resized copy because a tool
+reading it wants every pixel.
+
+**What keeps it safe.**
+- **The session id must be one the store issued** (`isSessionId`, then
+  `sessions.get`). That is what stops it naming a directory.
+- **No sent name reaches the disk**, only a plain extension.
+- **A refused or cut-off upload leaves no `.part`** and no index line.
+- **Metadata out, never contents**, the same rule as `/files/stat`.
+- **A JSON body is refused with 415**, since the parser has already consumed
+  it.
+- **The folder is inside `.aida`**, so the owner-only ACL ([D191](#d191))
+  covers it by inheritance.
+- **A cookie session reaches it through the remote guard like any API
+  route**, and a request without a credential is a 401.
+
+Uploads are not removed when a conversation is deleted, because delete only
+hides it ([D180](#d180)) and a hidden conversation can come back. The extension
+is unchanged, since there Browse… opens the dialog on the machine it is
+sitting at. There is no progress bar: `fetch` reports none for a request body,
+so a large upload shows "Uploading…" on the button until it lands.
+
+**Proven live** over the Wi-Fi address, in headless Chrome signed in to the web
+panel:
+- `remote notes.txt`, `red.png` and a 300 MB file were stored as
+  `20260922-091002-46e7f0e8bf58109b.txt`, `…-be21aef17f0baf04.png` and
+  `…-17a88af83717f68b.bin`, with the tags showing the original names.
+- The 300 MB upload took 2.5 s, and its stored digest matched `sha256sum` of the
+  file.
+- `index.json` held all three as `{ stored: uploaded }`; re-checked after flattening, with curl against the running agent.
+- A 1.1 GB file was refused in the page before sending. The same file sent
+  straight to the agent with curl got a 413 in 4 ms, and nothing was written.
+- A real mouse click on Browse… raised `Page.fileChooserOpened`, and the agent
+  logged no `file_pick`.
+
+No turn was sent with the uploads, and paste was not driven (it shares
+`keepImage` with Image…).

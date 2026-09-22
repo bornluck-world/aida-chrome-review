@@ -59,6 +59,9 @@ export const MSG = {
   // The machine's file dialog, opened by the agent. A browser file input gives
   // a name and no directory, so the panel cannot do this itself.
   FILE_PICK: 'aida/filePick',
+  // A file from the computer the web panel is open on, saved into the
+  // conversation's uploads folder so it has a path here.
+  FILE_UPLOAD: 'aida/fileUpload',
   BROWSER_SHOT: 'aida/browserShot',
   DESKTOP_SHOT: 'aida/desktopShot',
   DESKTOP_MONITORS: 'aida/desktopMonitors',
