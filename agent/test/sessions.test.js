@@ -7,10 +7,20 @@ import { join } from 'node:path';
 import { createSessionStore, isSessionId, newSessionId, MAX_MESSAGES } from '../src/sessions/store.js';
 import { sessionWorkdir, flowWorkdir, safeSegment } from '../src/sessions/workdir.js';
 
-function withHome(fn) {
+/**
+ * A throwaway `.aida`, awaited.
+ *
+ * `await` rather than a bare return, and the reason is the whole of this
+ * file's relationship with the store: writes are queued and atomic now
+ * (`sessions/writer.js`), so a test that wants to read the file, hand-edit it,
+ * or restart the store has to wait for the write first. A synchronous
+ * `finally` would delete the directory out from under a test that had only
+ * just started awaiting.
+ */
+async function withHome(fn) {
   const home = mkdtempSync(join(tmpdir(), 'aida-sessions-'));
   try {
-    return fn(home);
+    return await fn(home);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -34,12 +44,14 @@ test('two sessions created in the same millisecond do not collide', () => {
   assert.ok(ids.size > 150, `expected mostly distinct ids, got ${ids.size}`);
 });
 
-test('a session survives a restart, and one bad file costs only itself', () => {
-  withHome((home) => {
+test('a session survives a restart, and one bad file costs only itself', async () => {
+  await withHome(async (home) => {
     const first = createSessionStore({ home });
     const a = first.create({ title: 'First' });
     const b = first.create();
     first.update(b.id, { messages: [{ role: 'user', content: 'what is the date' }] });
+    // Writes are queued now, and a restart reads the disk.
+    await first.flushAll();
 
     // A file that will not parse — a crash mid-write, a hand edit.
     mkdirSync(join(home, 'sessions'), { recursive: true });
@@ -52,8 +64,8 @@ test('a session survives a restart, and one bad file costs only itself', () => {
   });
 });
 
-test('Delete hides the conversation and keeps every word of it', () => {
-  withHome((home) => {
+test('Delete hides the conversation and keeps every word of it', async () => {
+  await withHome(async (home) => {
     const store = createSessionStore({ home });
     const keep = store.create({ title: 'Kept' });
     const gone = store.create({ title: 'Put away' });
@@ -71,6 +83,7 @@ test('Delete hides the conversation and keeps every word of it', () => {
     assert.deepEqual(store.memoryFor(gone.id), { long: '', short: '' });
 
     // Nothing was destroyed, which is the whole point of the change.
+    await store.flushAll();
     const file = join(home, 'sessions', `${gone.id}.json`);
     assert.ok(existsSync(file), 'the record stays on disk');
     const raw = JSON.parse(readFileSync(file, 'utf8'));
@@ -80,8 +93,8 @@ test('Delete hides the conversation and keeps every word of it', () => {
   });
 });
 
-test('clearing hide by hand brings a conversation back, which is the only way back', () => {
-  withHome((home) => {
+test('clearing hide by hand brings a conversation back, which is the only way back', async () => {
+  await withHome(async (home) => {
     const store = createSessionStore({ home });
     const s = store.create({ title: 'Returns' });
     store.update(s.id, { messages: [{ role: 'user', content: 'still here' }] });
@@ -91,6 +104,7 @@ test('clearing hide by hand brings a conversation back, which is the only way ba
     // clear the flag, restart the agent. A restart is required because sessions
     // are read from disk once at startup — so this is two steps, and the test
     // does both of them.
+    await store.flushAll();
     const file = join(home, 'sessions', `${s.id}.json`);
     const raw = JSON.parse(readFileSync(file, 'utf8'));
     raw.hide = false;
@@ -102,14 +116,15 @@ test('clearing hide by hand brings a conversation back, which is the only way ba
   });
 });
 
-test('a session file with the hide line deleted outright is visible', () => {
-  withHome((home) => {
+test('a session file with the hide line deleted outright is visible', async () => {
+  await withHome(async (home) => {
     // Only `true` hides. A hand edit that removes the line is the likeliest way
     // somebody unhides one, and it has to work as well as clearing it does.
     const store = createSessionStore({ home });
     const s = store.create();
     store.hide(s.id);
 
+    await store.flushAll();
     const file = join(home, 'sessions', `${s.id}.json`);
     const { hide, ...without } = JSON.parse(readFileSync(file, 'utf8'));
     assert.equal(hide, true);
@@ -119,8 +134,8 @@ test('a session file with the hide line deleted outright is visible', () => {
   });
 });
 
-test('a conversation names itself from its first line, once', () => {
-  withHome((home) => {
+test('a conversation names itself from its first line, once', async () => {
+  await withHome(async (home) => {
     const store = createSessionStore({ home });
     const s = store.create();
     assert.equal(s.title, 'New session');
@@ -134,11 +149,15 @@ test('a conversation names itself from its first line, once', () => {
     store.update(s.id, { title: 'Renamed by hand' });
     store.update(s.id, { messages: [{ role: 'user', content: 'and again' }] });
     assert.equal(store.get(s.id).title, 'Renamed by hand', 'nor does it overwrite a chosen one');
+
+    // The store writes in the background now; the temporary home is
+    // removed the moment this returns.
+    await store.flushAll();
   });
 });
 
-test('update writes only the fields it knows, whatever the caller sends', () => {
-  withHome((home) => {
+test('update writes only the fields it knows, whatever the caller sends', async () => {
+  await withHome(async (home) => {
     const store = createSessionStore({ home });
     const s = store.create();
     const created = s.createdAt;
@@ -155,11 +174,15 @@ test('update writes only the fields it knows, whatever the caller sends', () => 
     assert.equal(after.createdAt, created, 'createdAt is not writable');
     assert.equal(after.somethingInvented, undefined, 'unknown fields are not stored');
     assert.equal(after.title, 'ok');
+
+    // The store writes in the background now; the temporary home is
+    // removed the moment this returns.
+    await store.flushAll();
   });
 });
 
-test('the transcript is capped from the front', () => {
-  withHome((home) => {
+test('the transcript is capped from the front', async () => {
+  await withHome(async (home) => {
     const store = createSessionStore({ home });
     const s = store.create();
     // Against the exported constant, not a copy of its value. The number was
@@ -172,11 +195,15 @@ test('the transcript is capped from the front', () => {
     const kept = store.get(s.id).messages;
     assert.equal(kept.length, MAX_MESSAGES);
     assert.equal(kept.at(-1).content, `m${over - 1}`, 'the recent end is the part still in play');
+
+    // The store writes in the background now; the temporary home is
+    // removed the moment this returns.
+    await store.flushAll();
   });
 });
 
-test('long-term memory is shared, and a session can opt out of it', () => {
-  withHome((home) => {
+test('long-term memory is shared, and a session can opt out of it', async () => {
+  await withHome(async (home) => {
     const store = createSessionStore({ home });
     const a = store.create();
     const b = store.create();
@@ -192,6 +219,7 @@ test('long-term memory is shared, and a session can opt out of it', () => {
       'the toggle is off, so the shared store does not apply — and nothing was deleted to achieve that');
 
     // And it survives a restart, because it is the one thing meant to.
+    await store.flushAll();
     const reopened = createSessionStore({ home });
     assert.equal(reopened.longMemory, 'the user prefers PowerShell 7');
     assert.equal(reopened.memoryFor(b.id).long, '');
@@ -299,12 +327,16 @@ test('long memory over the old limit is stored without truncation or a limit fie
   assert.equal(createSessionStore({ home: agent.ctx.config.home }).longMemory, long);
 });
 
-test('a session directory is only created when something is written to it', () => {
-  withHome((home) => {
+test('a session directory is only created when something is written to it', async () => {
+  await withHome(async (home) => {
     const store = createSessionStore({ home });
     assert.equal(existsSync(join(home, 'sessions')), false, 'reading changes nothing');
     store.create();
     assert.equal(existsSync(join(home, 'sessions')), true);
+
+    // The store writes in the background now; the temporary home is
+    // removed the moment this returns.
+    await store.flushAll();
   });
 });
 
@@ -516,6 +548,9 @@ test('opening a session reloads a hand edit while list and get remain cached', a
   t.after(() => agent.close());
   const headers = { authorization: 'Bearer ' + agent.token };
   const original = agent.ctx.sessions.create({ title: 'cached' });
+  // `create` queues its write; the hand edit below has to come after it lands,
+  // or the write arrives second and quietly undoes the edit.
+  await agent.ctx.sessions.flushAll();
   const file = join(agent.ctx.config.home, 'sessions', original.id + '.json');
   const edited = { ...original, title: 'edited in IDE', shortMemory: 'hand edited', compactions: null };
   writeFileSync(file, JSON.stringify(edited));
@@ -530,10 +565,13 @@ test('opening a session reloads a hand edit while list and get remain cached', a
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).shortMemory, 'hand edited');
 });
 
-test('reload rejects unsafe or mismatched ids and keeps cached data for unreadable or missing files', () => {
-  withHome(home => {
+test('reload rejects unsafe or mismatched ids and keeps cached data for unreadable or missing files', async () => {
+  await withHome(async (home) => {
     const store = createSessionStore({ home });
     const session = store.create({ title: 'keep' });
+    // The queued write has to land before the file is written over, or it
+    // arrives afterwards and undoes the hand edit this test depends on.
+    await store.flushAll();
     const file = join(home, 'sessions', session.id + '.json');
     assert.equal(store.reload('../escape'), null);
     for (const contents of ['{ broken', '{}', JSON.stringify({ ...session, id: 'c-other-1' })]) {

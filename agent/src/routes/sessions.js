@@ -325,11 +325,16 @@ export function sessionRoutes(ctx) {
     res.json({ sessions: ctx.sessions.list(), longMemory: ctx.sessions.longMemory });
   });
 
-  router.post('/sessions', (req, res) => {
+  router.post('/sessions', async (req, res) => {
     if (req.body?.title !== undefined && typeof req.body.title !== 'string') {
       return res.status(400).json({ error: 'invalid_request', detail: 'title must be a string' });
     }
-    res.status(201).json(withWorkdir(ctx, ctx.sessions.create({ title: req.body?.title })));
+    const created = ctx.sessions.create({ title: req.body?.title });
+    // Awaited for the same reason the PATCH below is: `GET /sessions/:id`
+    // re-reads the file, and answering before it exists would have the very
+    // next request log the new conversation as unreadable.
+    await ctx.sessions.flush(created.id);
+    res.status(201).json(withWorkdir(ctx, created));
   });
 
   router.get('/sessions/:id', (req, res) => {
@@ -345,7 +350,7 @@ export function sessionRoutes(ctx) {
     res.json(withWorkdir(ctx, session));
   });
 
-  router.patch('/sessions/:id', (req, res) => {
+  router.patch('/sessions/:id', async (req, res) => {
     if (!isSessionId(req.params.id)) {
       return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
     }
@@ -378,6 +383,15 @@ export function sessionRoutes(ctx) {
 
     const session = ctx.sessions.update(req.params.id, req.body);
     if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
+    /*
+     * The write is queued rather than synchronous now, so the response waits
+     * for it. Not politeness — `GET /sessions/:id` calls `reload()`, which
+     * re-reads the file over the in-memory conversation, and answering a save
+     * before it landed would let the very next read put the old transcript
+     * back. The event loop is free during the wait, which is the whole point;
+     * the promise a 200 makes is unchanged.
+     */
+    await ctx.sessions.flush(req.params.id);
     res.json(withWorkdir(ctx, session));
   });
 
@@ -407,11 +421,16 @@ export function sessionRoutes(ctx) {
    * decides how thoroughly, and the reply says which it did rather than
    * claiming a deletion that did not happen.
    */
-  router.delete('/sessions/:id', (req, res) => {
+  router.delete('/sessions/:id', async (req, res) => {
     if (!isSessionId(req.params.id)) {
       return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
     }
-    res.json({ id: req.params.id, hidden: ctx.sessions.hide(req.params.id) });
+    const hidden = ctx.sessions.hide(req.params.id);
+    // A hide that is only in memory is undone by the next `reload()`, which
+    // would read `hide: false` back off the stale file and quietly return the
+    // conversation to the list.
+    await ctx.sessions.flush(req.params.id);
+    res.json({ id: req.params.id, hidden });
   });
 
   /**
@@ -425,12 +444,13 @@ export function sessionRoutes(ctx) {
     res.json({ long: ctx.sessions.longMemory });
   });
 
-  router.put('/memory', (req, res) => {
+  router.put('/memory', async (req, res) => {
     const { long } = req.body ?? {};
     if (typeof long !== 'string') {
       return res.status(400).json({ error: 'invalid_request', detail: 'long must be a string' });
     }
     ctx.sessions.setLongMemory(long);
+    await ctx.sessions.flushMemory();
     log.info('memory_saved', { chars: long.length });
     res.json({ long: ctx.sessions.longMemory });
   });

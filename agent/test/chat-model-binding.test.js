@@ -116,17 +116,20 @@ test('a binding that outlives what it names is held, named, and blocked', () => 
 
 /* ---------- the record the binding lives in ---------- */
 
-function withStore(fn) {
+/** Awaited, because the store writes in the background now (`sessions/writer.js`). */
+async function withStore(fn) {
   const home = mkdtempSync(join(tmpdir(), 'aida-binding-'));
+  const store = createSessionStore({ home });
   try {
-    return fn(createSessionStore({ home }), home);
+    return await fn(store, home);
   } finally {
+    await store.flushAll().catch(() => {});
     rmSync(home, { recursive: true, force: true });
   }
 }
 
-test('a conversation stores its own model, and two of them differ', () => {
-  withStore((store) => {
+test('a conversation stores its own model, and two of them differ', async () => {
+  await withStore(async (store) => {
     const a = store.create({ title: 'a' });
     const b = store.create({ title: 'b' });
 
@@ -148,12 +151,14 @@ test('a conversation stores its own model, and two of them differ', () => {
   });
 });
 
-test('a binding survives a restart, and null is how it is undone', () => {
-  withStore((store, home) => {
+test('a binding survives a restart, and null is how it is undone', async () => {
+  await withStore(async (store, home) => {
     const { id } = store.create({ title: 'kept' });
     store.update(id, { provider: 'antigravity', model: 'gemini-3.8-flash-high', effort: 'medium' });
 
-    // Read from disk by a second store, which is what an agent restart is.
+    // Read from disk by a second store, which is what an agent restart is —
+    // so the queued write has to have landed first.
+    await store.flushAll();
     const reopened = createSessionStore({ home }).get(id);
     assert.equal(reopened.provider, 'antigravity');
     assert.equal(reopened.model, 'gemini-3.8-flash-high');
@@ -293,7 +298,7 @@ test('a line says who answered it, not only what model', () => {
   assert.doesNotThrow(() => stampWho(null, { model: 'x' }));
 });
 
-test('who answered survives the trip to disk and back', () => {
+test('who answered survives the trip to disk and back', async () => {
   // Rebuilding each message field by field on the way in is what dropped
   // `rounds`: written to disk, returned by the route, and lost between the two
   // — every step correct on its own. Named here so the same hole is not dug
@@ -309,6 +314,7 @@ test('who answered survives the trip to disk and back', () => {
       ],
     });
 
+    await store.flushAll();
     const reopened = createSessionStore({ home }).get(s.id);
     const reply = reopened.messages.at(-1);
     assert.equal(reply.model, 'gpt-6-astra');

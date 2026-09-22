@@ -1,8 +1,9 @@
-import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
+import { readFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { aidaHome } from '../config.js';
 import { log } from '../logger.js';
+import { createWriter } from './writer.js';
 
 /**
  * Sessions — a conversation and everything chosen for it.
@@ -147,21 +148,44 @@ function summarise(session) {
   return { ...rest, messageCount: messages.length, compactionCount: compactions?.length ?? 0 };
 }
 
-export function createSessionStore({ home = aidaHome() } = {}) {
+/**
+ * @param {object} opts
+ * @param {string} [opts.home] where `.aida` lives
+ * @param {(id: string, rev: number) => void} [opts.onTranscriptChange] called
+ *   after a write that moved the transcript, so a socket can tell the other
+ *   devices looking at this conversation. Settings changes do not call it, for
+ *   the same reason they do not raise `rev`.
+ */
+export function createSessionStore({ home = aidaHome(), onTranscriptChange = null } = {}) {
   const dir = join(home, DIR);
   const sessions = new Map();
+  const writer = createWriter();
   let longMemory = '';
 
   const file = (id) => join(dir, `${id}.json`);
 
+  /**
+   * Queue this conversation to be written.
+   *
+   * Two things changed here and both are deliberate. It no longer blocks the
+   * event loop, which used to stall every open stream on the agent for the
+   * length of a whole-transcript write; and the write is now atomic, so a
+   * crash mid-save leaves the previous conversation rather than half of the
+   * new one. `writer.js` carries the reasoning.
+   *
+   * The state is read **by id at write time**, not captured here: `reload()`
+   * replaces the object in the map, and a queued write holding the old one
+   * would put a stale conversation back on the disk after a re-read.
+   */
   function persist(session) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(file(session.id), JSON.stringify(session, null, 2), 'utf8');
+    const { id } = session;
+    return writer.write(file(id), () => JSON.stringify(sessions.get(id) ?? session, null, 2));
   }
 
   function persistMemory() {
     mkdirSync(home, { recursive: true });
-    writeFileSync(join(home, MEMORY_FILE), JSON.stringify({ long: longMemory }, null, 2), 'utf8');
+    return writer.write(join(home, MEMORY_FILE), () => JSON.stringify({ long: longMemory }, null, 2));
   }
 
   // Read at startup and again when a conversation is opened. A session that
@@ -269,7 +293,8 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       // changes — messages or compactions — because that is what two devices
       // can overwrite each other on; a rename or a model pick on one device
       // should not make the other's next save look stale.
-      if (Array.isArray(patch.messages) || Array.isArray(patch.compactions)) {
+      const movedTranscript = Array.isArray(patch.messages) || Array.isArray(patch.compactions);
+      if (movedTranscript) {
         session.rev = (Number.isInteger(session.rev) ? session.rev : 0) + 1;
       }
       if (Array.isArray(patch.compactions)) {
@@ -296,6 +321,10 @@ export function createSessionStore({ home = aidaHome() } = {}) {
 
       session.updatedAt = Date.now();
       persist(session);
+      // After the write is queued, not before: a listener that turns round and
+      // reads the conversation should find the state this save established.
+      // The disk lags the map here, and the map is what every reader uses.
+      if (movedTranscript) onTranscriptChange?.(session.id, session.rev);
       return session;
     },
 
@@ -356,6 +385,27 @@ export function createSessionStore({ home = aidaHome() } = {}) {
         long: session.useLongMemory ? longMemory : '',
         short: session.shortMemory ?? '',
       };
+    },
+
+    /**
+     * Resolves when this conversation's pending write has landed.
+     *
+     * `PATCH /sessions/:id` awaits it before answering, so a 200 still means
+     * "on the disk" — which it meant for free while the write was synchronous.
+     * What moved off the response is the *stall*, not the guarantee.
+     */
+    flush(id) {
+      return writer.flush(file(id));
+    },
+
+    /** The shared memory file's own pending write. */
+    flushMemory() {
+      return writer.flush(join(home, MEMORY_FILE));
+    },
+
+    /** Every outstanding write, for shutdown. */
+    flushAll() {
+      return writer.flushAll();
     },
 
     get size() {

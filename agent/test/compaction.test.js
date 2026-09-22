@@ -162,7 +162,7 @@ test('a new conversation starts with no compactions of its own', () => {
   }
 });
 
-test('a session keeps its archive and its compactions across a restart', () => {
+test('a session keeps its archive and its compactions across a restart', async () => {
   const home = mkdtempSync(join(tmpdir(), 'aida-compaction-'));
   try {
     const store = createSessionStore({ home });
@@ -173,6 +173,8 @@ test('a session keeps its archive and its compactions across a restart', () => {
       compactions: [{ id: 'k-1', covers: ['m-1', 'm-2'], previous: null, summary: 'notes', at: 1 }],
     });
 
+    await store.flushAll();
+    await store.flushAll();
     const reopened = createSessionStore({ home }).get(session.id);
     assert.equal(reopened.messages.length, 3, 'every line is still there');
     assert.equal(reopened.compactions.length, 1);
@@ -190,7 +192,7 @@ test('a session keeps its archive and its compactions across a restart', () => {
   }
 });
 
-test('a session written before ids and compactions existed still loads', () => {
+test('a session written before ids and compactions existed still loads', async () => {
   const home = mkdtempSync(join(tmpdir(), 'aida-compaction-old-'));
   try {
     const store = createSessionStore({ home });
@@ -198,6 +200,7 @@ test('a session written before ids and compactions existed still loads', () => {
     // The old shape: no ids on the messages, no compactions field at all.
     store.update(session.id, { messages: [{ role: 'user', content: 'hello' }] });
 
+    await store.flushAll();
     const reopened = createSessionStore({ home }).get(session.id);
     assert.deepEqual(reopened.compactions, [], 'given the field rather than left undefined');
     assert.equal(reopened.messages[0].content, 'hello');

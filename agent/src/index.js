@@ -90,6 +90,11 @@ function main() {
 
   const shutdown = (signal) => {
     log.info('shutting_down', { signal });
+    // Conversations are written in the background now, so the last save of a
+    // turn that ended a moment ago may still be queued. Waited on before the
+    // process goes, and not waited on *forever* — the 3s fuse below covers a
+    // disk that is not answering as well as a wedged connection.
+    ctx.sessions.flushAll?.().catch((err) => log.error('shutdown_flush_failed', { message: err?.message }));
     server.close(() => process.exit(0));
     // Don't hang forever on a wedged connection.
     setTimeout(() => process.exit(0), 3000).unref();

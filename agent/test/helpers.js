@@ -101,6 +101,8 @@ export async function startTestAgent(overrides = {}, ctxOptions = {}) {
       // without this the suite hangs instead of finishing.
       server.closeAllConnections?.();
       await new Promise((resolve) => server.close(resolve));
+      // Conversations are written in the background; the home goes next line.
+      await ctx.sessions.flushAll?.().catch(() => {});
       rmSync(home, { recursive: true, force: true });
     },
   };
