@@ -223,6 +223,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D224](#d224) | What another device says is scrolled to, smoothly, on the reader clock | 2026-09-22 |
 | [D225](#d225) | A rename or a model pick reaches every device at once | 2026-09-22 |
 | [D226](#d226) | A turn's commands are one bordered box, and a finished turn is drawn once from its record | 2026-09-22 |
+| [D227](#d227) | The launchers check for `ws` before deciding npm install has already run | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -11946,3 +11947,23 @@ refusals. They were closed, and the helper closes its page and context now.
 One new test in `chat-ui.test.js` for the three roads into the box, its
 border, and `settle()` in `finish()`; the spacing guard now names the box.
 Full suite 1,287 total, 1,283 passing, 0 failing, 4 skipped.
+
+## D227
+### The launchers check for `ws` before deciding npm install has already run
+
+Both start scripts skip `npm install` when a list of packages is already in
+the root `node_modules`. `ws` arrived with the socket work ([D218](#d218)) and
+was added to `agent/package.json` but not to either list. So a machine that
+had installed before that pull saw its four older packages, skipped the
+install, and the agent failed to start on a missing module.
+
+`start-aida.ps1` and `start-aida.sh` both list `ws` now. **A new test,
+`launcher-dependencies.test.js`, holds every dependency in
+`agent/package.json` to both lists**, so the next one added cannot be
+missed the same way; it fails naming `ws` for both scripts without the fix.
+
+**Verification:** each script's own check code, run with `node_modules/ws`
+moved aside. The PowerShell list answered not ready. The shell block ran the
+script's real `npm install`, which put `ws` back, and the check then passed,
+with the working tree unchanged. Full suite 1,289 total, 1,285 passing,
+0 failing, 4 skipped.
