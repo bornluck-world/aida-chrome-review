@@ -5486,6 +5486,9 @@ async function compactChat({ auto = null } = {}) {
   const ticking = setInterval(tick, 1_000);
 
   const res = await send(MSG.CHAT_COMPACT, {
+    // Which conversation this is about: the agent locks it while the summary
+    // is written, on every device (D236).
+    sessionId: session?.id,
     provider,
     // On this conversation's model, not on whatever the shared provider points
     // at: a compaction is a model call made on its behalf.
@@ -5620,6 +5623,32 @@ function maybeAutoCompact(share) {
 
 /** Which compaction is running, by the id it was started with. */
 let compacting = null;
+/**
+ * Conversations a compaction is running against, anywhere (D236).
+ *
+ * Told by the agent, which owns the lock — this panel never decides that a
+ * conversation is locked, it is only ever informed. Keyed by id, because the
+ * one being compacted is often not the one on screen.
+ */
+const compactingElsewhere = new Set();
+
+/** Whether this conversation may be written to at all right now. */
+const conversationLocked = (id = session?.id) => Boolean(id) && compactingElsewhere.has(id);
+
+/**
+ * Take the agent's word for it, and redraw if it is about this conversation.
+ *
+ * Both roads end here: the `session_compacting` frame on the socket, and the
+ * `compacting` field on the sync answer for a panel on the poll or one that
+ * has only just arrived.
+ */
+function noteCompacting(id, on) {
+  if (!id) return;
+  const was = compactingElsewhere.has(id);
+  if (on) compactingElsewhere.add(id);
+  else compactingElsewhere.delete(id);
+  if (was !== Boolean(on) && id === session?.id) syncChatBar();
+}
 
 /**
  * Compact means nothing with nothing to act on — or while a reply is still
@@ -5640,6 +5669,24 @@ let compacting = null;
  * the sentence `whyCannotSend` has always returned.
  */
 function sendRefusal() {
+  /*
+   * A compaction is running against this conversation, here or on another
+   * device (D236).
+   *
+   * The live transcript is about to be replaced by a summary of itself, so a
+   * turn started now answers lines that are about to stop existing — and the
+   * two saves then race over which version survives. First, because it is the
+   * most temporary of the refusals and the most confusing to meet without an
+   * explanation.
+   */
+  if (compacting || conversationLocked()) {
+    return {
+      prompt: compacting ? 'Wait, or press Stop' : 'Wait for it to finish',
+      detail: compacting
+        ? 'This conversation is being compacted here.'
+        : 'This conversation is being compacted on another device.',
+    };
+  }
   if (!selectedProvider || !selectedModel) {
     return { prompt: 'Pick a model first', detail: '' };
   }
@@ -5710,7 +5757,9 @@ function syncChatBar() {
   // While a compaction is running the button is Stop, and Stop is the one thing
   // that must stay pressable — a redraw landing mid-compaction would otherwise
   // disable the only way out of it.
-  if (compact) compact.disabled = compacting ? false : (turnInFlight || empty);
+  // And not while another device is already doing it: two summaries of one
+  // conversation, written at once, end with the loser's work thrown away.
+  if (compact) compact.disabled = compacting ? false : (turnInFlight || empty || conversationLocked());
   // Switching conversation mid-reply would leave the stream writing into a
   // transcript that is no longer on screen, so the picker follows the same
   // rule the two buttons do.
@@ -7449,6 +7498,8 @@ async function syncOpenSession({ now = false } = {}) {
     // The name and the model ride on the same answer, for a panel that is on
     // the poll rather than the socket.
     if (typeof res.data?.title === 'string') applySessionMeta(res.data);
+    // The lock, for a panel on the poll or one that arrived after it started.
+    noteCompacting(id, res.data?.compacting === true);
     const known = transcriptStamps.get(id);
     if (res.data?.at === known && !staleScreens.has(id)) return;
     /*
@@ -7682,6 +7733,11 @@ function startLive() {
           if (!port && session?.id === event.id) reattachLiveTurn();
         });
       }
+      return;
+    }
+    if (event?.type === 'session_compacting') {
+      liveNote(`${event.compacting ? 'Compacting' : 'Finished compacting'} ${liveWhich(event.id)}`);
+      noteCompacting(event.id, event.compacting);
       return;
     }
     if (event?.type === 'session_meta') {

@@ -300,12 +300,15 @@ test('the sync route says what the end of the transcript looks like', async (t) 
   // needs to follow a rename; still nothing that grows with the conversation.
   assert.deepEqual(
     Object.keys(grown).sort(),
-    ['at', 'count', 'effort', 'id', 'lastId', 'lastLen', 'metaAt', 'model', 'provider', 'title', 'updatedAt'],
+    ['at', 'compacting', 'count', 'effort', 'id', 'lastId', 'lastLen', 'metaAt', 'model', 'provider', 'title', 'updatedAt'],
   );
   // Both timecodes, from the one clock, so a panel on the poll orders a
   // transcript change and a rename against what it already has (D233).
   assert.match(grown.at, STAMP);
   assert.match(grown.metaAt, STAMP);
+  // And whether a compaction holds this conversation, which a panel that was
+  // not connected when it started can learn no other way (D236).
+  assert.equal(grown.compacting, false);
 });
 
 test('the panel redraws only when the end of the transcript is not the one on screen', () => {

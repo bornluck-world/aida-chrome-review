@@ -232,6 +232,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D233](#d233) | One clock, not a counter: a conversation syncs on a timecode | 2026-09-23 |
 | [D234](#d234) | The agent writes the turn down; no panel has to be open | 2026-09-23 |
 | [D235](#d235) | A conversation’s settings reach every device, and a pane reads them when you open it | 2026-09-23 |
+| [D236](#d236) | A conversation being compacted is locked, on every device | 2026-09-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12416,3 +12417,65 @@ unchanged — and the test that pinned the old silence was rewritten to the new
 rule, which is that an instruction is news. `session-sync.test.js` gains one
 for the panel's two triggers and for what the refresh reads and leaves alone.
 Full suite 1,315 total, 1,311 passing, 0 failing, 4 skipped.
+
+## D236
+### A conversation being compacted is locked, on every device
+
+A compaction replaces the live part of a transcript with a summary of itself.
+A turn started while one is running answers lines that are about to stop
+existing, and the two saves then race over which version of the conversation
+survives — the reply against the old transcript, and the compaction against
+the one it was built from.
+
+On one device this was impossible by accident: the button that starts a
+compaction is the same button that would have to be free to send. With two
+devices it was simply unguarded, and nothing anywhere said a compaction was
+running.
+
+**The lock is the agent's** (`chat/compactions.js`, on the context beside the
+turns and the jobs). `POST /chat/compact` names its conversation now, holds
+the lock for as long as the summary takes, and tells the room. Both halves of
+the state are reachable: the `session_compacting` frame for a device that is
+connected, and a `compacting` field on `GET /sessions/:id/sync` for one that
+arrives afterwards or is on the poll. A panel never decides for itself that a
+conversation is locked; it is only ever told.
+
+**Everyone in the room hears it, the starter included.** This is a state the
+conversation is in, not news about something that happened — and the frame
+carries the state rather than a "go and look", because there is nothing to
+look at yet: the conversation on disk has not changed.
+
+**What is locked.** Send, everywhere, with the reason said on the row it is
+about — "being compacted here. Wait, or press Stop" on the device doing it,
+and "being compacted on another device. Wait for it to finish" on the others,
+because only one of those has a Stop button. Compact itself is locked on the
+other devices too: two summaries of one conversation, written at once, end
+with the loser's work thrown away. It is reported **before** the model
+refusals, being the most temporary of them and the most confusing to meet
+without an explanation.
+
+**It cannot stick.** The route releases it in a `finally`, so an answer, a
+refusal, a stop and a thrown error all clear it. The only case that cannot
+cover is the process being killed mid-compaction, and a restart clears it
+anyway since none of this is on disk; the ten-minute expiry is the backstop
+for a stuck one within a single run. A conversation nobody can send to,
+because of a compaction nobody is running, is the outcome worth that much
+care.
+
+**Verification:** live on the web panel with two devices on one conversation.
+Starting a compaction on the first locked the second in 62 ms: its Send was
+disabled reading "This conversation is being compacted on another device",
+its Compact was disabled, and a click on Send added nothing to the
+transcript. The first read "being compacted here. Wait, or press Stop", with
+Stop pressable throughout. When the summary landed both were free again, and
+the second's live log read "Compacting this conversation" then "Finished
+compacting this conversation" followed by the transcript's own update. New
+file `compact-lock.test.js` (5): the lock held and released through the real
+route with the summariser held open, a stop releasing it, a bad session id
+refused and a caller with no conversation still compacting, the expiry swept
+on a clock the test owns, and the panel's two roads and its refusal wording.
+Two mutations were run against it — never expiring, and not announcing the
+release — and each failed one. The lifted picker harness in
+`chat-model-binding.test.js` gained the two bindings the refusal now reads,
+with a case for each, and the sync answer's pinned key list gained
+`compacting`. Full suite 1,321 total, 1,317 passing, 0 failing, 4 skipped.

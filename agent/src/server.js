@@ -29,6 +29,7 @@ import { createPolicy } from './shell/policy.js';
 import { createAudit } from './shell/audit.js';
 import { createJobs } from './shell/jobs.js';
 import { createTurns } from './chat/turns.js';
+import { createCompactions } from './chat/compactions.js';
 import { createKeepAwake } from './desktop/awake.js';
 import { createWeb } from './web/routes.js';
 import { remoteGuard } from './middleware/remote.js';
@@ -150,6 +151,11 @@ export function createContext(config, { pairing, shells, peerAddress } = {}) {
     // approval and no reader has to park it — nothing may run unattended that
     // needed a human, whatever else a detached turn is allowed to do.
     turns: createTurns({ jobs, awake }),
+    // Which conversations are being compacted. On the context because two
+    // routes need it: `/chat/compact` holds one while it runs, and the
+    // session sync route answers with it so a device that was not connected
+    // when it started still finds the conversation locked (D236).
+    compactions: createCompactions(),
     // The agent's own hold on the machine. `chrome.power` needs a browser, and
     // a turn that outlives Chrome has none — so a run left going overnight was
     // being slept underneath with nothing on the record to say so.

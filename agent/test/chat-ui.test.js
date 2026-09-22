@@ -926,7 +926,7 @@ test('the message cap is one constant, and the route does not keep its own', () 
   // becomes saveable but unsendable. `contentProblem` was already shared for
   // exactly this reason; the count was not.
   const chat = readFileSync(new URL('../src/routes/chat.js', import.meta.url), 'utf8');
-  assert.match(chat, /import \{ MAX_MESSAGES \} from '\.\.\/sessions\/store\.js';/);
+  assert.match(chat, /import \{ isSessionId, MAX_MESSAGES \} from '\.\.\/sessions\/store\.js';/);
   assert.ok(!/^const MAX_MESSAGES = /m.test(chat), 'the route no longer declares its own');
 
   // And "too large" names what filled it, because it is usually one screenshot
@@ -2076,8 +2076,8 @@ test('the compact button stays pressable while it is the stop', () => {
   const body = panelJs.slice(from, panelJs.indexOf('\n}\n', from));
   assert.match(
     body,
-    /compact\.disabled = compacting \? false : \(turnInFlight \|\| empty\)/,
-    'a running compaction keeps its own button enabled',
+    /compact\.disabled = compacting \? false : \(turnInFlight \|\| empty \|\| conversationLocked\(\)\)/,
+    'its own compaction keeps the button enabled; another device\'s locks it (D236)',
   );
 });
 

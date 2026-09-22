@@ -498,6 +498,11 @@ export function sessionRoutes(ctx) {
       // already has without consulting its own (D233).
       at: session.at ?? null,
       metaAt: session.metaAt ?? null,
+      // Whether a compaction is running against this conversation right now
+      // (D236). On the cheap question because that is what a device asks when
+      // it arrives, and the lock has to hold for a panel that was not
+      // connected when the compaction started.
+      compacting: ctx.compactions?.busy?.(session.id) === true,
       updatedAt: session.updatedAt,
       count: messages.length,
       lastId: last?.id ?? null,

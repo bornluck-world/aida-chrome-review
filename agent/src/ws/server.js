@@ -415,6 +415,29 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
     },
 
     /**
+     * Tell the room a conversation is being compacted, or is not any more.
+     *
+     * A lock rather than news, which is why everyone in the room hears it
+     * including the device that started it: a compaction replaces the live
+     * transcript with a summary of itself, and a turn started against the old
+     * one lands on lines that are about to stop existing. It carries the
+     * state rather than a "go and look", because there is nothing to look at
+     * — the conversation on disk has not changed yet (D236).
+     */
+    announceCompacting(sessionId, compacting) {
+      if (!sessionId) return 0;
+      const frame = JSON.stringify({ type: 'session_compacting', id: sessionId, compacting: Boolean(compacting) });
+      let told = 0;
+      for (const member of rooms.others(sessionId)) {
+        if (member.readyState !== 1) continue;
+        member.send(frame);
+        told += 1;
+      }
+      if (told) log.info('compacting_announced', { id: sessionId, compacting: Boolean(compacting), told });
+      return told;
+    },
+
+    /**
      * Tell every device what a conversation is now called and which model it
      * is on.
      *

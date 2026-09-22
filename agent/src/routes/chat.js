@@ -12,7 +12,7 @@ import { compactHouseTools } from '../chat/compact-tools.js';
 // is shared between these two routes precisely so they cannot disagree about
 // what a message is; the count was left duplicated, and a transcript one
 // accepts and the other rejects is a conversation you can hold and never send.
-import { MAX_MESSAGES } from '../sessions/store.js';
+import { isSessionId, MAX_MESSAGES } from '../sessions/store.js';
 import { lowestEffort } from '../providers/api-catalog.js';
 import { startScribe } from '../chat/scribe.js';
 import { log } from '../logger.js';
@@ -59,11 +59,13 @@ const ROUNDS_WORTH_SAYING = 8;
  * one, and it cut off MiniCPM at 52s with barely any margin while a genuinely
  * hung provider looked identical to a working one for the full two minutes.
  *
- * A person can tell the difference, so a person stops it. The compaction is
- * held here while it runs, `POST /chat/compact/stop` ends it by name, and
- * otherwise it takes as long as it takes.
+ * A person can tell the difference, so a person stops it. A running
+ * compaction is held in `ctx.compactions` — on the context rather than in
+ * this file, because it is also what locks Send on every device while it runs
+ * ([D236](../../../SUMMARIZE.md#d236)) and the session routes answer with it.
+ * `POST /chat/compact/stop` ends it by name, and otherwise it takes as long
+ * as it takes.
  */
-const compactions = new Map();
 
 /**
  * How long a single run's description may be.
@@ -1150,6 +1152,11 @@ export function chatRoutes(ctx) {
     if (req.body.summary !== undefined && typeof req.body.summary !== 'string') {
       return res.status(400).json({ error: 'invalid_request', detail: 'summary must be a string' });
     }
+    // Which conversation is being compacted, so the lock has something to be
+    // about (D236). Optional: a caller that is not a panel has none.
+    if (req.body.sessionId !== undefined && !isSessionId(req.body.sessionId)) {
+      return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    }
 
     let provider;
     try {
@@ -1212,7 +1219,19 @@ export function chatRoutes(ctx) {
     // the clock that used to interrupt it.
     const id = typeof req.body.id === 'string' && req.body.id ? req.body.id : null;
     const control = new AbortController();
-    if (id) compactions.set(id, control);
+    /*
+     * Held for the whole compaction, and every device on this conversation is
+     * told (D236).
+     *
+     * A turn started while this runs answers a transcript that is about to be
+     * replaced by a summary of itself, and the two saves then race over which
+     * version of the conversation survives. One device could not do it — the
+     * button that starts a compaction is the one that would have to be free
+     * to send — but a second device could, and nothing said so.
+     */
+    const sessionId = isSessionId(req.body.sessionId) ? req.body.sessionId : null;
+    const held = ctx.compactions.start(id, { sessionId, control });
+    if (sessionId) ctx.live?.announceCompacting?.(sessionId, true);
 
     let answer;
     try {
@@ -1227,8 +1246,11 @@ export function chatRoutes(ctx) {
     } finally {
       // Whatever happened — answered, stopped, threw — this one is no longer
       // running, and a registry that kept it would let a later stop abort a
-      // controller nothing is listening to.
-      if (id) compactions.delete(id);
+      // controller nothing is listening to. The lock goes with it, in the same
+      // breath: a conversation nobody can send to because of a compaction
+      // nobody is running is worse than the race this prevents.
+      ctx.compactions.done(held);
+      if (sessionId && !ctx.compactions.busy(sessionId)) ctx.live?.announceCompacting?.(sessionId, false);
     }
     if (answer.error) return res.status(answer.status).json({ error: answer.error, detail: answer.detail });
 
@@ -1252,10 +1274,10 @@ export function chatRoutes(ctx) {
     if (typeof id !== 'string' || !id) {
       return res.status(400).json({ error: 'invalid_request', detail: 'id must be a non-empty string' });
     }
-    const control = compactions.get(id);
+    const control = ctx.compactions.control(id);
     if (!control) return res.json({ stopped: false });
     control.abort();
-    compactions.delete(id);
+    ctx.compactions.done(id);
     log.info('compact_stopped', { id });
     res.json({ stopped: true });
   });

@@ -37,9 +37,14 @@ function constLine(name) {
  * `SUB_TYPES` and `choiceKey` are scraped rather than written out here: a copy
  * of either would keep passing after the panel changed its mind.
  */
-function liftPicker({ providerCache, selectedProvider = null, selectedModel = null, el = () => null }) {
+function liftPicker({
+  providerCache, selectedProvider = null, selectedModel = null, el = () => null,
+  // The two the refusal reads about a compaction (D236): one running here,
+  // and one running against this conversation on another device.
+  compacting = null, locked = false,
+}) {
   return new Function(
-    'providerCache', 'selectedProvider', 'selectedModel', 'el',
+    'providerCache', 'selectedProvider', 'selectedModel', 'el', 'compacting', 'conversationLocked',
     [
       constLine('SUB_TYPES'),
       constLine('choiceKey'),
@@ -55,7 +60,7 @@ function liftPicker({ providerCache, selectedProvider = null, selectedModel = nu
       'return { sendRefusal, whyCannotSend, pinModelPrompt, focusChatEntry,'
         + ' boundChoiceKey, boundIsAvailable, chatChoices };',
     ].join('\n'),
-  )(providerCache, selectedProvider, selectedModel, el);
+  )(providerCache, selectedProvider, selectedModel, el, compacting, () => locked);
 }
 
 /** An element that records what was put on it, since there is no DOM here. */
@@ -333,4 +338,29 @@ test('who answered survives the trip to disk and back', async () => {
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test('a compaction refuses Send first, and says whose it is (D236)', () => {
+  const bound = { providerCache: CATALOGUE, selectedProvider: 'antigravity', selectedModel: 'gemini-3.8-flash-high' };
+
+  // Another device is compacting this conversation. The live transcript is
+  // about to be replaced by a summary of itself, so a turn started now
+  // answers lines that are about to stop existing.
+  assert.equal(
+    liftPicker({ ...bound, locked: true }).whyCannotSend(),
+    'This conversation is being compacted on another device. Wait for it to finish.',
+  );
+  // This device is doing it, which is the case with a Stop button.
+  assert.equal(
+    liftPicker({ ...bound, compacting: 'c-1' }).whyCannotSend(),
+    'This conversation is being compacted here. Wait, or press Stop.',
+  );
+  // It outranks the model refusals: it is the most temporary of them, and the
+  // one that makes least sense to meet without an explanation.
+  assert.match(
+    liftPicker({ providerCache: CATALOGUE, locked: true }).whyCannotSend(),
+    /being compacted on another device/,
+  );
+  // And an unlocked conversation is unaffected.
+  assert.equal(liftPicker(bound).whyCannotSend(), null);
 });

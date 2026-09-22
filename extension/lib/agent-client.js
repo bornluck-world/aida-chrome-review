@@ -379,8 +379,11 @@ export async function clearProviderKey(name) {
  * than being appended beside it — a chain of paragraphs, each describing the
  * one before, is how a conversation forgets its own beginning.
  */
-export async function compactChat({ provider, model, messages, summary, id }) {
-  return request('/chat/compact', { method: 'POST', body: { provider, model, messages, summary, id } });
+export async function compactChat({ provider, model, messages, summary, id, sessionId }) {
+  // `sessionId` named like the others, for the reason `chat()` gives: it is
+  // what the agent locks while the compaction runs, and a field dropped in
+  // transit is a lock nobody takes with nothing to say it was not (D236).
+  return request('/chat/compact', { method: 'POST', body: { provider, model, messages, summary, id, sessionId } });
 }
 
 /**
