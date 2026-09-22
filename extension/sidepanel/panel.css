@@ -167,6 +167,32 @@ body.panel {
   padding: 8px 14px 0;
 }
 /*
+  Whether this panel is being told about changes, or asking for them.
+
+  Deliberately small and deliberately present. The bug it was added for was
+  invisible in exactly the way a missing indicator makes things invisible: a
+  connection that was up and in no room delivered heartbeats forever, so the
+  panel believed it was live, silenced its own fallback, and showed a
+  transcript that had stopped moving — with nothing anywhere disagreeing.
+
+  A glyph rather than a coloured dot alone: `live` and `polling` are two
+  working states and one degraded one, and colour on its own says "good" and
+  "bad", which is the wrong distinction and unreadable to a good number of
+  people besides.
+*/
+.live-mark {
+  flex: none;
+  font-size: 11px;
+  line-height: 1;
+  cursor: default;
+  user-select: none;
+  color: var(--muted);
+}
+.live-mark.live-live { color: var(--ok); }
+.live-mark.live-connecting { color: var(--muted); }
+.live-mark.live-off { color: var(--muted); }
+
+/*
   Name and arrow as one control: no gap, one height, one outline around the
   pair. `align-items: stretch` is what keeps the two the same height without
   either being given a pixel value — an `input` and a `select` have different

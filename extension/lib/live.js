@@ -16,6 +16,23 @@
  * the caller uses SSE for that attempt and everything works as it did. Once a
  * turn is streaming on the socket it stays there: falling back halfway would
  * mean replaying a turn whose first half has already been drawn.
+ *
+ * ---
+ *
+ * **What this client is watching is this client's state, not its socket's.**
+ * That is the correction this file exists in its present shape for. `watch`
+ * used to be sent from one place — the panel opening a conversation — and a
+ * socket that was not up at that instant simply lost it. Every connection
+ * opened afterwards was in no room, so the agent had nobody to tell; and
+ * because that connection still delivered heartbeats, the panel believed it
+ * was live and silenced the poll that would otherwise have covered for it.
+ * Live, in the room, and stale are three states, and only the first two used
+ * to be distinguishable.
+ *
+ * So the intent outlives the connection: `setWatch` records it whether or not
+ * there is a socket to send it on, every fresh connection re-sends it without
+ * anybody above being told a reconnect happened, and the agent's `watching`
+ * ack is what turns "connected" into "connected and in the room".
  */
 
 const WS_PATH = '/ws/chat';
@@ -46,25 +63,188 @@ let nextSub = 0;
 let holder = null;
 
 /**
- * How long to stop trying after a failed upgrade.
+ * How long to stop trying after an upgrade that has **never** worked here.
  *
- * This exists because the socket is the *default* now. Falling back is
- * already handled — a null connection means "use SSE this time" — but without
- * a cooldown every single turn would first sit through `OPEN_TIMEOUT_MS`
- * waiting for a handshake that is not going to happen. An agent too old to
- * serve `/ws/chat`, a proxy that eats upgrades, a locked-down network: each
- * would turn into four seconds of nothing before every reply started.
+ * Falling back is already handled — a null connection means "use SSE this
+ * time" — but without a cooldown every single turn would first sit through
+ * `OPEN_TIMEOUT_MS` waiting for a handshake that is not going to happen. An
+ * agent too old to serve `/ws/chat`, a proxy that eats upgrades, a
+ * locked-down network: each would turn into four seconds of nothing before
+ * every reply started.
  *
- * So the first failure is paid once and then remembered. A minute is long
- * enough that a broken setup costs almost nothing, and short enough that
- * starting the agent means the next turn or two picks the socket back up.
+ * It applies only until the first success. A socket that opened once and then
+ * dropped is a different fact entirely — the transport works here, something
+ * interrupted it — and waiting a minute to find that out is how a panel ends
+ * up stale. That case takes the backoff below instead.
  */
 const RETRY_AFTER_MS = 60_000;
+
+/**
+ * Reconnect delays for a connection that was working and went.
+ *
+ * Quick at first because the overwhelmingly common cause is the other end
+ * restarting — an agent being relaunched, an MV3 worker collected — and that
+ * is over in a second or two. Capped at half a minute so a genuinely absent
+ * agent costs one handshake a minute rather than a storm, and the index is
+ * reset by the next success rather than by time.
+ */
+const BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
+
+/**
+ * How long a silent connection is believed.
+ *
+ * The agent sends an application-level heartbeat every 15 seconds, so three
+ * missed ones is evidence rather than suspicion. It is needed because
+ * `readyState === OPEN` is not: a socket across a slept laptop, a dropped
+ * NAT mapping or a collected worker reports itself open and delivers nothing
+ * for as long as anybody is willing to wait.
+ */
+const SILENCE_MS = 45_000;
+
+/** How often that evidence is checked. Also the self-heal tick. */
+const WATCHDOG_EVERY_MS = 20_000;
+
+/**
+ * What this client wants, independently of whether it currently has it.
+ *
+ * `watch` is the conversation the panel has open — one at a time, which is
+ * the whole of "a different device can be on a different topic". `readers` is
+ * how many callers are draining the connection; between them they answer
+ * "should this keep reconnecting?", which is a question a socket cannot
+ * answer about itself.
+ */
+const desired = { watch: null, readers: 0 };
+
+/** What the agent has confirmed this client is in the room for. */
+let joined = null;
+
+/** How to open, remembered so a reconnect needs no caller. */
+let openArgs = null;
+
+/** Whether a socket has ever opened with these args — the two failure kinds. */
+let everOpened = false;
+
+/** Consecutive failures since the last success; indexes `BACKOFF_MS`. */
+let attempts = 0;
+
+/** Not trying again before this, for an upgrade that has never worked. */
 let closedUntil = 0;
+
+/** When any frame last arrived. The watchdog's only evidence. */
+let lastFrameAt = 0;
+
+let reconnectTimer = null;
+let watchdog = null;
+
+/** Told on every state change, so a reader can wait for the next connection. */
+const listeners = new Set();
+
+let clock = () => Date.now();
 
 function socketUrl(base) {
   const origin = base || globalThis.location?.origin || '';
   return `${origin.replace(/^http/, 'ws')}${WS_PATH}`;
+}
+
+/** Whether anything still wants a connection. */
+function wanted() {
+  return desired.readers > 0 || desired.watch !== null;
+}
+
+function announce() {
+  for (const fn of [...listeners]) {
+    try {
+      fn(liveState());
+    } catch { /* a listener's problem, not the connection's */ }
+  }
+}
+
+/**
+ * Where this client stands, in the three states that are actually different.
+ *
+ * `live` means in the room and hearing from it. A connection whose `watch`
+ * has not been acknowledged is deliberately **not** live: that is the exact
+ * state this whole file was rewritten over, and reporting it as live is what
+ * made it invisible.
+ */
+export function liveState() {
+  if (holder?.conn?.open) {
+    if (desired.watch === null || joined === desired.watch) return 'live';
+    return 'connecting';
+  }
+  if (holder?.pending || reconnectTimer) return 'connecting';
+  if (wanted() && everOpened) return 'connecting';
+  return 'off';
+}
+
+/** Watch state changes. Returns the unsubscribe. */
+export function onLive(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+/**
+ * Say which conversation this client has open.
+ *
+ * Recorded first and sent second, which is the point: an id given while there
+ * is no socket is not lost, it is what the next socket joins with.
+ */
+export function setWatch(sessionId) {
+  const id = sessionId ?? null;
+  desired.watch = id;
+  joined = null;
+  holder?.conn?.send({ type: 'watch', sessionId: id });
+  announce();
+  return id;
+}
+
+/** Register or release a caller draining the connection. */
+export function holdLive(delta) {
+  desired.readers = Math.max(0, desired.readers + delta);
+  return desired.readers;
+}
+
+function clearReconnect() {
+  if (!reconnectTimer) return;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+}
+
+function scheduleReconnect() {
+  if (reconnectTimer || !wanted() || !openArgs) return;
+  const wait = BACKOFF_MS[Math.min(attempts, BACKOFF_MS.length - 1)];
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    open().catch(() => {});
+  }, wait);
+  reconnectTimer.unref?.();
+  announce();
+}
+
+/**
+ * The tick that makes every other timer optional.
+ *
+ * Two jobs, both of them recoveries rather than routine: replace a socket that
+ * is open and has gone quiet, and re-attempt a connection nothing else is
+ * going to ask for — a cooldown that has expired with no caller behind it,
+ * or a reconnect whose timer was lost with the page that held it.
+ */
+function startWatchdog() {
+  if (watchdog) return;
+  watchdog = setInterval(() => {
+    const now = clock();
+    if (holder?.conn?.open) {
+      if (now - lastFrameAt > SILENCE_MS) {
+        // Not "close and hope": closing is what triggers the reconnect below,
+        // and a socket this quiet has already stopped being a connection.
+        attempts = 0;
+        holder.conn.close();
+      }
+      return;
+    }
+    if (!holder && wanted() && !reconnectTimer && now >= closedUntil) open().catch(() => {});
+  }, WATCHDOG_EVERY_MS);
+  watchdog.unref?.();
 }
 
 /**
@@ -90,6 +270,24 @@ function connect({ base, token, csrf }) {
 
     /** sub id → the reader waiting on it. */
     const subs = new Map();
+    /**
+     * Frames for the whole connection that arrived before anyone was reading.
+     *
+     * There is a gap, and it is unavoidable rather than careless: the socket
+     * becomes usable when the agent's `ready` lands, and the caller that
+     * attaches a reader learns about that a microtask later, through a
+     * promise. A `session_changed` arriving in between has nowhere to go.
+     *
+     * That is a small window and an expensive loss — the change it carries is
+     * the one saying the conversation moved while this client was away, and a
+     * lost one is silent and permanent. So the connection holds them until
+     * somebody reads, which is all a queue is for anywhere else in this file.
+     *
+     * Heartbeats are not kept: a `ping` is evidence of the moment it arrives
+     * and worth nothing afterwards.
+     */
+    const early = [];
+    const EARLY_MAX = 32;
     let clientId = null;
     let settled = false;
 
@@ -101,6 +299,7 @@ function connect({ base, token, csrf }) {
       } catch { /* never opened */ }
       reject(new LiveError('ws_timeout', `no answer in ${OPEN_TIMEOUT_MS}ms`));
     }, OPEN_TIMEOUT_MS);
+    timer.unref?.();
 
     const conn = {
       socket,
@@ -137,6 +336,11 @@ function connect({ base, token, csrf }) {
           subs.delete(sub);
         });
         subs.set(sub, reader);
+        // Whatever was said before there was anybody to say it to. The first
+        // reader takes them; there is no second delivery.
+        if (early.length) {
+          for (const missed of early.splice(0)) reader.push(missed);
+        }
         if (signal) {
           if (signal.aborted) reader.end();
           else signal.addEventListener('abort', () => reader.end(), { once: true });
@@ -160,14 +364,37 @@ function connect({ base, token, csrf }) {
         return;
       }
 
+      // Anything at all is proof the connection is a connection.
+      lastFrameAt = clock();
+
       if (frame.type === 'ready') {
         clientId = frame.clientId ?? null;
+        /*
+         * Rejoin, every time, without being asked.
+         *
+         * This is the line the stale panel was missing. The caller that first
+         * said which conversation it had open may have said it minutes ago to
+         * a socket that no longer exists; re-sending here is what makes a
+         * reconnect invisible to everything above this file.
+         */
+        if (desired.watch !== null) conn.send({ type: 'watch', sessionId: desired.watch });
         if (!settled) {
           settled = true;
           clearTimeout(timer);
           resolve(conn);
         }
+        announce();
         return;
+      }
+
+      // The room is confirmed, which is a different fact from being connected.
+      // Recorded here *and* passed on: the panel draws the difference, and it
+      // decides whether to keep polling on it — a connection in no room has
+      // to leave the fallback running, which is the failure that started all
+      // of this.
+      if (frame.type === 'watching') {
+        joined = frame.id ?? null;
+        announce();
       }
 
       // Addressed to a subscription, or to the connection as a whole. The
@@ -175,6 +402,10 @@ function connect({ base, token, csrf }) {
       // reader: `ping` because forwarding it is what keeps an MV3 worker
       // alive, and `session_changed` because it is the panel's business.
       if (frame.sub === undefined || frame.sub === null) {
+        if (subs.size === 0 && frame.type !== 'ping') {
+          early.push(frame);
+          if (early.length > EARLY_MAX) early.shift();
+        }
         for (const reader of subs.values()) reader.push(frame);
         conn.onBroadcast?.(frame);
         return;
@@ -202,6 +433,7 @@ function connect({ base, token, csrf }) {
     socket.addEventListener('close', (event) => {
       clearTimeout(timer);
       if (holder?.conn === conn) holder = null;
+      joined = null;
       if (!settled) {
         settled = true;
         return reject(new LiveError('ws_closed', `closed with ${event.code}`));
@@ -213,6 +445,10 @@ function connect({ base, token, csrf }) {
         reader.end();
       }
       subs.clear();
+      // A connection that worked and went is reopened, because this client
+      // still wants one. Nothing above has to know it happened.
+      scheduleReconnect();
+      announce();
     });
   });
 }
@@ -262,15 +498,55 @@ function createReader(onLeave) {
   return { push, end, events: events() };
 }
 
+/** Open, reusing or awaiting whatever this client already has in hand. */
+async function open() {
+  if (holder?.conn?.open) return holder.conn;
+  if (holder?.pending) {
+    try {
+      return await holder.pending;
+    } catch {
+      return null;
+    }
+  }
+  if (!openArgs) return null;
+
+  clearReconnect();
+  const pending = connect(openArgs);
+  holder = { pending, conn: null };
+  announce();
+  try {
+    const conn = await pending;
+    holder = { pending: null, conn };
+    everOpened = true;
+    attempts = 0;
+    closedUntil = 0;
+    lastFrameAt = clock();
+    announce();
+    return conn;
+  } catch {
+    holder = null;
+    attempts += 1;
+    // The two failure kinds. One has never worked here and is not worth
+    // four seconds before every reply; the other worked a moment ago.
+    if (everOpened) scheduleReconnect();
+    else closedUntil = clock() + RETRY_AFTER_MS;
+    announce();
+    return null;
+  }
+}
+
 /**
  * The shared connection, opening it if this client has none.
  *
  * Returns null rather than throwing when the socket cannot be had, because
  * every caller's answer to that is the same: use SSE this time.
  */
-export async function live({ base, token, csrf, enabled = true, now = Date.now }) {
+export async function live({ base, token, csrf, enabled = true, now = null }) {
   if (!enabled) return null;
   if (typeof WebSocket === 'undefined') return null;
+  if (now) clock = now;
+  openArgs = { base, token, csrf };
+  startWatchdog();
   if (holder?.conn?.open) return holder.conn;
   if (holder?.pending) {
     try {
@@ -280,33 +556,108 @@ export async function live({ base, token, csrf, enabled = true, now = Date.now }
     }
   }
   // Not trying again yet. The caller uses SSE, and does not wait to be told.
-  if (now() < closedUntil) return null;
+  if (!everOpened && clock() < closedUntil) return null;
+  return open();
+}
 
-  const pending = connect({ base, token, csrf });
-  holder = { pending, conn: null };
-  try {
-    const conn = await pending;
-    holder = { pending: null, conn };
-    closedUntil = 0;
-    return conn;
-  } catch {
-    holder = null;
-    closedUntil = now() + RETRY_AFTER_MS;
-    return null;
+/**
+ * The user is here — check the connection is real, and hurry it if not.
+ *
+ * Called from whatever says somebody is present: the page becoming visible, a
+ * click, a key, the mouse moving. It exists because the two ways a socket
+ * fails silently are both invisible from the page: one that is open and dead,
+ * and one that is waiting out a backoff nobody is watching.
+ *
+ * An upgrade that has **never** worked here still serves its cooldown. The
+ * user being present is not evidence that a network which eats upgrades has
+ * stopped, and honouring a poke there would mean a four-second handshake on
+ * every wake for as long as the page is open.
+ */
+export function pokeLive() {
+  if (!openArgs) return liveState();
+  if (holder?.conn?.open) {
+    if (clock() - lastFrameAt > SILENCE_MS) {
+      // Closing schedules a reconnect; somebody is here, so it happens now
+      // instead of a second from now.
+      attempts = 0;
+      holder.conn.close();
+      clearReconnect();
+      open().catch(() => {});
+    }
+    return liveState();
   }
+  if (holder?.pending) return liveState();
+  if (!wanted()) return liveState();
+  if (everOpened) {
+    attempts = 0;
+    clearReconnect();
+    open().catch(() => {});
+  }
+  return liveState();
+}
+
+/**
+ * Wait for the next connection, for a reader that means to span reconnects.
+ *
+ * Resolves with the connection, or null when the wait is abandoned — an
+ * aborted caller, or nothing wanting a connection any more.
+ */
+export function waitForLive({ signal } = {}) {
+  if (holder?.conn?.open) return Promise.resolve(holder.conn);
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      off();
+      signal?.removeEventListener?.('abort', onAbort);
+      resolve(value);
+    };
+    const onAbort = () => finish(null);
+    const off = onLive(() => {
+      if (holder?.conn?.open) finish(holder.conn);
+      else if (!wanted()) finish(null);
+    });
+    if (signal) {
+      if (signal.aborted) return finish(null);
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    // Nothing is going to ask on this reader's behalf if the cooldown has
+    // passed with no caller behind it; the watchdog is the other half of this.
+    if (!holder && wanted()) open().catch(() => {});
+  });
 }
 
 /**
  * Drop the connection — a signed-out panel, a changed port, a test.
  *
- * Clears the cooldown too: everything that calls this has changed something
- * about how the agent is reached, so the last failure says nothing about what
- * the next attempt will do.
+ * Everything is cleared, including what was being watched: every caller has
+ * changed something about how the agent is reached, so the last failure says
+ * nothing about what the next attempt will do, and the room this client was
+ * in belonged to a session that is over.
  */
 export function dropLive() {
-  holder?.conn?.close();
+  clearReconnect();
+  if (watchdog) {
+    clearInterval(watchdog);
+    watchdog = null;
+  }
+  const conn = holder?.conn;
   holder = null;
+  desired.watch = null;
+  desired.readers = 0;
+  joined = null;
+  everOpened = false;
+  attempts = 0;
   closedUntil = 0;
+  openArgs = null;
+  lastFrameAt = 0;
+  // Including a clock a caller supplied: `now` belongs to one run of this
+  // connection, and a frozen one outliving it makes every later cooldown and
+  // every silence check answer about a moment that has passed.
+  clock = () => Date.now();
+  conn?.close();
+  announce();
 }
 
 /** The connection this client already holds, without opening one. */

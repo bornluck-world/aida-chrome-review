@@ -265,7 +265,7 @@ test('a panel with nothing stored still opens a conversation', () => {
     'undefined !== undefined is false, so nothing opens',
   );
   assert.ok(
-    panelJs.includes('const target = wanted ?? sessionList[0].id;\n  if (target !== session?.id) await openSession(target);'),
+    panelJs.includes('const target = wanted ?? sessionList[0].id;\n  if (target !== session?.id) {\n    await openSession(target);'),
     'the first conversation opens when nothing is stored',
   );
 });
@@ -1738,7 +1738,7 @@ test('switching conversations leaves a turn running rather than ending it', () =
   assert.match(panelJs, /select\.disabled = false;/);
   assert.ok(!/select\.disabled = turnInFlight;/.test(panelJs), 'the old lock is gone');
 
-  const open = panelJs.slice(panelJs.indexOf('async function openSession(id)'));
+  const open = panelJs.slice(panelJs.indexOf('async function openSession(id, {'));
   const body = open.slice(0, open.indexOf('\nfunction '));
 
   // Detach, not stop. The distinction is the whole feature: `port.disconnect()`
@@ -1750,7 +1750,7 @@ test('switching conversations leaves a turn running rather than ending it', () =
   // drawn — its snapshot rebuilds the bubble, and doing that first would put
   // the reply above the question.
   assert.match(body, /await reattachLiveTurn\(\);/);
-  assert.ok(body.indexOf('renderTranscript()') < body.indexOf('reattachLiveTurn()'), 'history first');
+  assert.ok(body.indexOf('redrawTranscript(') < body.indexOf('reattachLiveTurn()'), 'history first');
   assert.match(panelJs, /const running = liveTurns\.get\(session\.id\);/);
   assert.match(panelJs, /if \(running\) runTurn\(\{ followId: running\.id \}\);/);
 

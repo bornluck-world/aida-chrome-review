@@ -99,6 +99,33 @@ test('a save on one device reaches the other, and not the one that saved', async
   assert.deepEqual(desk.changes(), [], 'the device that wrote it already has it');
 });
 
+test('a watch is answered, so a client can tell connected from in the room', async (t) => {
+  /*
+   * The two states this whole round exists over. A connection whose `watch`
+   * never landed goes on sending heartbeats, so a client that treats
+   * "connected" as "live" silences its own fallback poll and is told about
+   * nothing for the rest of its life — with nothing anywhere to disagree.
+   * The ack is the only thing that separates them.
+   */
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  await pair(agent);
+  const session = agent.ctx.sessions.create({ title: 'shared' });
+
+  const phone = await open(agent);
+  t.after(() => phone.close());
+
+  phone.send({ type: 'watch', sessionId: session.id });
+  const joined = await phone.until((f) => f.type === 'watching');
+  assert.equal(joined.id, session.id, 'and it names the room, not merely that one was asked for');
+
+  // A panel with nothing open says so, and is answered the same way.
+  phone.send({ type: 'watch', sessionId: null });
+  const left = await phone.until((f) => f.type === 'watching' && f.id === null);
+  assert.equal(left.id, null);
+  assert.equal(agent.ctx.live.rooms.size, 0, 'and it really did leave');
+});
+
 test('a device that switches conversation stops hearing about the old one', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());

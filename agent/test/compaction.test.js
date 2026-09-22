@@ -149,7 +149,7 @@ test('a new conversation starts with no compactions of its own', () => {
   // Both are conversation state and both have to go together. A fresh session
   // holding the last one's groups would draw a summary above the first line you
   // write, and chain its next compaction to a session this is not.
-  for (const fn of ['async function newSession()', 'async function openSession(id)']) {
+  for (const fn of ['async function newSession()', 'async function openSession(id, {']) {
     const from = panelJs.indexOf(fn);
     assert.ok(from > 0, `${fn} moved`);
     const body = panelJs.slice(from, panelJs.indexOf('\n}\n', from));

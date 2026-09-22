@@ -80,6 +80,17 @@ export const MSG = {
    * another device changes that one — and only that one.
    */
   SESSION_WATCH: 'aida/sessionWatch',
+  /**
+   * Somebody is at the panel — a click, a key, the mouse moving, the tab
+   * coming back to the front.
+   *
+   * It crosses because the two halves are in different places: the person is
+   * in the page and the socket is in the worker, and neither can see the
+   * other. A worker that has been collected, or a connection across a slept
+   * laptop, is indistinguishable from a quiet one from the page's side, so
+   * presence is forwarded as a fact rather than acted on where it is noticed.
+   */
+  LIVE_POKE: 'aida/livePoke',
   SESSION_DELETE: 'aida/sessionDelete',
   // The long-term store, shared by every session.
   SAVE_MEMORY: 'aida/saveMemory',

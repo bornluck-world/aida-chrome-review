@@ -216,6 +216,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D217](#d217) | The transcript is written off the event loop, atomically, behind a queue | 2026-09-22 |
 | [D218](#d218) | Chat over a WebSocket: one turn loop, two wires, and a room per conversation | 2026-09-22 |
 | [D219](#d219) | A turn says how long it took and what you can do with it, always; a finished command folds | 2026-09-22 |
+| [D220](#d220) | The socket outlives its connections: what a client watches is the client's, not the socket's | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -11562,3 +11563,125 @@ file, when the transcript's thinking block tripped it; the tool cards tripped
 it again. Both times it was counting a *spelling* rather than a fact. It now
 asserts that `flowPolicyCard` is reached in exactly one place and that that
 place writes the fold once — which is the thing it always meant.
+
+## D220
+### The socket outlives its connections: what a client watches is the client's, not the socket's
+
+Two panels — the web panel and the extension side panel — with the same
+conversation open. Send from one and **the other never changed**, not within
+three seconds and not within an hour.
+
+[D218](#d218)'s rooms were built for exactly this and the agent's half was
+correct throughout: `announce` fires on every transcript-changing save and
+posts to everyone in the room except the device that wrote it. Nothing on the
+agent needed fixing. Four faults on the client compounded into the symptom,
+and the first two are the interesting ones because they are the same mistake
+seen from two sides.
+
+**Room membership belonged to one socket, and nothing ever rejoined.** `watch`
+was sent from exactly one place — the panel opening a conversation — and
+`watchSession` answered `{ watching: null }` and *forgot the id* when there was
+no connection at that instant. Every socket opened afterwards, and one is
+opened for every turn, was in no room. The intent was being stored in the
+wrong place: which conversation a client has open is a fact about the client,
+not about whichever connection happened to be up when it was decided. It now
+lives beside the connection and every fresh socket re-sends it on `ready`,
+so a reconnect is invisible to everything above `live.js`.
+
+**And that failure disabled the fallback that would have covered it.** The
+panel stops polling while the heartbeat is arriving — correctly, since a
+connection that is talking does not need to be asked. But a connection in no
+room *still sends heartbeats*. So the panel was live, believed it was live,
+silenced the three-second poll, and was told about nothing for the rest of the
+page's life. **Connected and in-the-room are two different states**, and there
+was no way to tell them apart: the agent now answers a `watch` with
+`{ type: 'watching', id }`, and a connection whose watch is unacknowledged
+deliberately does *not* report itself live.
+
+The panel's poll is held to the same standard, which is the belt to the
+reconnect's braces: it goes quiet only while the heartbeat is arriving **and**
+the agent has confirmed a room for the conversation actually on screen. Either
+mechanism alone would have been enough to fix the report; neither relies on
+the other having worked, which is the property worth having in a failure whose
+whole character was being silent.
+
+**Nothing reconnected, anywhere.** `live.js` dropped its holder on close and
+waited to be asked again; the panel's own live port set itself to null on
+disconnect and never tried again. One MV3 worker collection, one agent
+restart, one slept laptop, and the live feed was gone until the page was
+reloaded. There are now two failure kinds rather than one: an upgrade that has
+**never** worked keeps the minute-long cooldown, because four seconds of
+handshake before every reply is what that cooldown exists to prevent; a socket
+that worked and dropped takes a backoff from one second, because the transport
+demonstrably works here and something merely interrupted it. Treating those
+two as the same fact is what made a restarted agent cost a minute of silence.
+
+**And nothing caught up when you came back to the page.** The sync refused to
+run while `document.hidden`, and Chrome throttles a hidden tab's timers to
+about once a minute — so the "three-second poll" was nothing of the kind in
+the tab you had switched away from, which is precisely the tab that goes
+stale. Presence is now a signal: the page becoming visible, the window taking
+focus, and — throttled to one wake every five seconds — a click, a key, a
+scroll or the mouse moving. Each one revives the port, forwards the fact to
+the worker that holds the socket, and catches the screen up once.
+
+**`readyState === OPEN` is not evidence, so it is no longer treated as any.**
+A socket across a slept laptop or a collected worker reports itself open and
+delivers nothing for as long as anybody is willing to wait. The client records
+when a frame last arrived and replaces a connection that has been open and
+silent for 45 seconds — three missed heartbeats. A poke checks the same thing
+immediately, which is what makes moving the mouse fix a dead connection.
+
+**One gap was found only by writing the test, and it was real.** The socket
+becomes usable when `ready` lands and the caller attaches its reader a
+microtask later, through a promise. A `session_changed` arriving in between
+had nowhere to go — and the change arriving in exactly that window is the one
+saying the conversation moved *while this client was reconnecting*. Two
+corrections: the standing reader is now subscribed before the connection is
+announced, and the connection holds connection-level frames until somebody
+reads. Heartbeats are not held: a `ping` is evidence of the moment it arrives
+and worth nothing afterwards.
+
+**A sync no longer throws the screen away.** It used to end in a full
+`openSession`, which empties the log and rebuilds it — losing the scroll
+position and collapsing any expanded "Show earlier". That was survivable while
+the sync was a poll that mostly found nothing; it stops being survivable the
+moment the socket starts reporting every change as it happens, which is the
+whole point of the socket. The two transcripts are compared and only the part
+that disagrees is redrawn. The interesting case is not an appended line but
+**the last line being rewritten**, which is what a reply still streaming on the
+other device looks like from here.
+
+`openSession` does the comparing rather than a second function beside it: the
+field-by-field rebuild of a stored message is a list that has silently dropped
+fields twice before, and a copy of it would be a third. A disagreement above
+the drawn window, or a compaction that moved, still rebuilds — those change
+where every summary sits and there is nothing to be clever about.
+
+**And a mark in the chat header says which of the three states it is in** —
+live, polling, offline. Its absence is the reason all of this went unnoticed:
+a connection that was up and in no room looked exactly like a working one, and
+nothing on screen disagreed.
+
+One constraint that cannot be engineered away and is worth writing down: the
+extension's socket lives in the MV3 service worker, and Chrome kills that
+worker. "Alive all the time" is true while the panel is open — the heartbeat
+through the port is what holds the worker up — and otherwise has to mean
+*revived instantly*, which is what the presence signals buy.
+
+Tests: new `live-reconnect.test.js` (11), driving `live.js` against a fake
+socket — a drop that reopens and rejoins unasked, an id given with no
+connection, connected-but-not-in-the-room as a distinct state, the two failure
+kinds, an open-and-silent socket replaced, a poke that skips a backoff and a
+poke that respects a cooldown, and the standing reader spanning a reconnect
+with nothing lost across it. New `transcript-append.test.js` (10): an appended
+line that does not clear the log, a rewritten last line redrawn from itself, a
+save that changed nothing redrawing nothing, the same line built in a
+different field order recognised as the same line, and both fallbacks. New
+`live-wake.test.js` (6): the throttle, the deliberate signals that bypass it,
+and the bindings. One added to `ws-rooms.test.js` for the ack.
+
+**Two mutations were run against the new tests before they were believed** —
+deleting the re-send on `ready` and deleting the reconnect on close. The first
+failed seven of them and the second failed the one that matters, which is the
+evidence that they are testing the fix rather than agreeing with it.

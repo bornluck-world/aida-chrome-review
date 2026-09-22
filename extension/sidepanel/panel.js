@@ -5361,7 +5361,21 @@ async function loadSessions({ prefer = null } = {}) {
    * Decide the target first, then compare that.
    */
   const target = wanted ?? sessionList[0].id;
-  if (target !== session?.id) await openSession(target);
+  if (target !== session?.id) {
+    await openSession(target);
+    return;
+  }
+  /*
+   * Already open — and that used to be the end of it, which quietly cost this
+   * panel its room.
+   *
+   * `openSession` is the only place that says what this device has open, and
+   * this branch is reached on every entry to the Chat tab and on every panel
+   * reopen that lands where it left off. A socket opened since then — and one
+   * is opened for every turn — would be in no room, so the agent had nobody
+   * to tell and the other device's messages never arrived.
+   */
+  send(MSG.SESSION_WATCH, { id: target });
 }
 
 function renderSessionPicker() {
@@ -5586,7 +5600,7 @@ function watchResumedRun(run, opened) {
   port.postMessage({ type: 'start', jobId: run.jobId });
 }
 
-async function openSession(id) {
+async function openSession(id, { inPlace = false } = {}) {
   if (!id) return;
   /*
    * Say what this panel now has open, so the agent knows which changes are
@@ -5657,6 +5671,15 @@ async function openSession(id) {
    * that session's file. There is no undo for that, and nothing would report
    * it.
    */
+  /*
+   * What is on screen, kept so the draw below can tell what actually changed.
+   *
+   * Only for a sync — the same conversation, read again because another
+   * device wrote to it. Switching conversations has nothing to compare
+   * against and wants the rebuild.
+   */
+  const shown = inPlace ? messages : null;
+  const shownGroups = inPlace ? compactions : null;
   messages = [];
   compactions = [];
   for (const group of session.compactions ?? []) compactions.push(group);
@@ -5710,7 +5733,7 @@ async function openSession(id) {
   // starting point for a new conversation, not a global override of old ones.
   if (typeof session.instruction === 'string') instructions = session.instruction;
   renderInstructions();
-  renderTranscript();
+  redrawTranscript(shown, shownGroups);
   renderSessionPicker();
   renderContextUsage(null);
   // The model bar too — it is drawn from this conversation's binding, so
@@ -6197,11 +6220,23 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
   const boundaries = compactionBoundaries();
   // `turn()` appends as it goes, so a block has to be appended *before* the
   // message it stands above rather than collected and inserted afterwards.
+  /*
+   * Which message each node stands in front of.
+   *
+   * Written so a sync can find where the screen and the transcript start to
+   * disagree and redraw from there, instead of clearing the log and building
+   * it again — which is what lost the scroll position and collapsed "Show
+   * earlier" every time another device said something. Nothing else reads it.
+   */
+  const at = (node, i) => {
+    node.dataset.from = String(i);
+    return node;
+  };
   const blocksAt = (i) => {
     for (const group of boundaries.get(i) ?? []) {
       const block = compactedBlock(group);
       log.append(block);
-      drawn.push(block);
+      drawn.push(at(block, i));
     }
   };
   list.forEach((m, offset) => {
@@ -6236,7 +6271,7 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
       think.summary.textContent = 'Thinking';
     }
     drawRuns(t, m.tools ?? []);
-    drawn.push(t.wrap);
+    drawn.push(at(t.wrap, i));
   });
   /*
    * A compaction with nothing said since sits after the last line — which is
@@ -6371,6 +6406,84 @@ function renderTranscript() {
   const grew = messages.length > 0;
   if (grew) log.scrollTop = log.scrollHeight;
   renderRails();
+}
+
+/**
+ * Everything about one line that decides how it is drawn.
+ *
+ * Not `JSON.stringify(m)`: the same message built by a live turn and built by
+ * a reopened conversation has the same fields in a different order, and a key
+ * that depends on insertion order would call every line different and throw
+ * the screen away for nothing — which is the exact cost this is here to avoid.
+ */
+function lineKey(m) {
+  if (!m) return '';
+  return JSON.stringify([
+    m.id ?? null,
+    m.role ?? null,
+    m.content ?? '',
+    m.model ?? '',
+    m.provider ?? '',
+    m.effort ?? '',
+    m.at ?? null,
+    m.rounds ?? null,
+    m.took ?? null,
+    m.ending ?? null,
+    m.thinking ?? '',
+    m.tools ?? null,
+  ]);
+}
+
+/** The first line the two transcripts disagree about, or -1 if they do not. */
+function firstDifference(before, after) {
+  const shared = Math.min(before.length, after.length);
+  for (let i = 0; i < shared; i += 1) {
+    if (lineKey(before[i]) !== lineKey(after[i])) return i;
+  }
+  return before.length === after.length ? -1 : shared;
+}
+
+/**
+ * Draw a reopened conversation without taking the screen away.
+ *
+ * `renderTranscript` empties the log and builds it again, which is right when
+ * you switch conversations and wrong every other time it happens. Another
+ * device saying something used to go through it: the scroll position went,
+ * "Show earlier" collapsed, and forty messages were rebuilt to add one. That
+ * was survivable only because the sync was a three-second poll that mostly
+ * found nothing; with the socket telling this panel the moment a transcript
+ * moves, it stops being survivable.
+ *
+ * So the two transcripts are compared and only the part that disagrees is
+ * redrawn. The interesting case is not an appended line — it is the **last
+ * line being rewritten**, which is what a reply still streaming on the other
+ * device looks like, and it lands here as one message replaced and the rest
+ * appended after it.
+ *
+ * A disagreement above the drawn window, or a compaction that moved, falls
+ * back to the rebuild. Correctness first: those change where every summary
+ * sits, and there is nothing to be clever about.
+ */
+function redrawTranscript(previous, previousGroups) {
+  if (!previous) return renderTranscript();
+  if (JSON.stringify(previousGroups ?? []) !== JSON.stringify(compactions)) return renderTranscript();
+  const from = firstDifference(previous, messages);
+  // Saved for reasons that changed nothing visible — the common case, and the
+  // one where a redraw is pure cost. The rails still answer to the session.
+  if (from === -1) return void renderRails();
+  if (from < renderedFrom || renderedFrom > messages.length) return renderTranscript();
+
+  for (const node of [...log.children]) {
+    const at = Number(node.dataset?.from);
+    if (Number.isInteger(at) && at >= from) node.remove();
+  }
+  drawTurns(messages.slice(from), from, { trailing: true });
+  renderEarlierControl();
+  renderRails();
+  // Follows only from the bottom, like every other draw in this file: a reply
+  // arriving from elsewhere must not pull you off what you are reading.
+  scroll();
+  return undefined;
 }
 
 async function newSession() {
@@ -6686,8 +6799,17 @@ function screenMatches(head) {
     && head.lastLen === (typeof last?.content === 'string' ? last.content.length : 0);
 }
 
-async function syncOpenSession() {
-  if (syncing || document.hidden || activeView !== 'chat' || !session?.id) return;
+async function syncOpenSession({ now = false } = {}) {
+  /*
+   * `now` is a sync somebody asked for — the tab came back to the front, a
+   * key was pressed, the mouse moved over the panel. The hidden check is the
+   * poll's, and only the poll's: a hidden tab has nobody to show anything to,
+   * and Chrome throttles its timers to about once a minute anyway, which is
+   * how a backgrounded panel came to sit on a stale transcript for far longer
+   * than the three seconds this was supposed to cost.
+   */
+  if (syncing || activeView !== 'chat' || !session?.id) return;
+  if (!now && document.hidden) return;
   if (port || transcriptTimer || savesInFlight) return;
   if (document.activeElement === el('sessionName')) return;
   syncing = true;
@@ -6709,7 +6831,13 @@ async function syncOpenSession() {
       return;
     }
     staleScreens.delete(id);
-    await openSession(id);
+    /*
+     * The same read and the same field-by-field rebuild a switch does —
+     * duplicating that list is how fields get silently dropped, and this file
+     * has the scars — but drawn against what is already on screen, so the
+     * scroll position and any expanded "Show earlier" survive it.
+     */
+    await openSession(id, { inPlace: true });
   } finally {
     syncing = false;
   }
@@ -6738,42 +6866,186 @@ let livePort = null;
  * proof, and it expires on its own.
  */
 let lastLiveSignal = 0;
+/**
+ * The conversation the agent has confirmed this client is watching.
+ *
+ * The second half of the proof, and the half whose absence caused the bug
+ * this exists after. A connection that is up but in no room delivers
+ * heartbeats forever and `session_changed` never — so believing the heartbeat
+ * alone silenced the poll that was the only thing left covering for it, and
+ * the panel sat on a conversation that had moved on without it. Being
+ * connected is not being told.
+ */
+let liveRoom = null;
 /** Three missed heartbeats before the panel stops believing the socket. */
 const LIVE_TRUSTED_MS = 45_000;
-const socketAlive = () => Date.now() - lastLiveSignal < LIVE_TRUSTED_MS;
+const socketAlive = () => Date.now() - lastLiveSignal < LIVE_TRUSTED_MS
+  && liveRoom !== null && liveRoom === session?.id;
+/** What the mark in the header says: in the room, trying, or on the poll. */
+let liveMark = 'off';
+
+/**
+ * Say which of the three states this panel is actually in.
+ *
+ * It exists because their absence is what let this go unnoticed. A socket
+ * that was connected but in no room looked exactly like a working one from
+ * here — it delivered heartbeats, so the poll stayed quiet — and there was
+ * nothing on screen to disagree with.
+ */
+function renderLiveMark(state = liveMark) {
+  liveMark = state;
+  const mark = el('liveMark');
+  if (!mark) return;
+  const said = {
+    live: ['●', 'live', 'Connected, and this conversation is being watched — another device\u2019s changes arrive at once.'],
+    connecting: ['◐', 'connecting', 'Reconnecting. Changes from another device arrive within a few seconds meanwhile.'],
+    off: ['◐', 'polling', 'No live connection. This conversation is checked every few seconds instead.'],
+  }[state] ?? ['○', 'offline', 'The agent is not answering.'];
+  mark.textContent = said[0];
+  mark.className = `live-mark live-${state}`;
+  mark.title = `Updates: ${said[1]} — ${said[2]}`;
+  mark.setAttribute('aria-label', mark.title);
+  mark.hidden = false;
+}
+
+/**
+ * How long to wait before opening the port again.
+ *
+ * The port is not the socket — it is this page's line to the worker that
+ * holds the socket — and the worker is killed by Chrome as a matter of
+ * routine. Reconnecting had to be added because it was not there at all: a
+ * disconnect set `livePort = null` and nothing ever called this again, so one
+ * collected worker took the live feed for the life of the page.
+ */
+const LIVE_RETRY_MS = [2_000, 4_000, 8_000, 15_000, 30_000];
+let liveRetries = 0;
+let liveRetryTimer = null;
+
+function scheduleLiveRetry() {
+  if (liveRetryTimer) return;
+  const wait = LIVE_RETRY_MS[Math.min(liveRetries, LIVE_RETRY_MS.length - 1)];
+  liveRetries += 1;
+  liveRetryTimer = setTimeout(() => {
+    liveRetryTimer = null;
+    startLive();
+  }, wait);
+}
 
 function startLive() {
   if (livePort) return;
   try {
     livePort = chrome.runtime.connect({ name: PORT_LIVE });
   } catch {
-    // No worker to connect to. The poll is still there.
+    // No worker to connect to. The poll is still there, and so is the retry.
     livePort = null;
+    renderLiveMark('off');
+    scheduleLiveRetry();
     return;
   }
   livePort.onMessage.addListener((event) => {
     if (event?.type === 'closed' || event?.type === 'error') {
       // Nothing is arriving any more, so the poll has to start again.
       lastLiveSignal = 0;
+      liveRoom = null;
+      renderLiveMark('connecting');
       return;
     }
-    // Anything at all is proof. The heartbeat is what usually provides it.
+    /*
+     * The one event that is not the agent's: the worker saying whether it
+     * currently has a socket. Without it, "down" and "quiet" are the same
+     * thing from here, and the panel would go on trusting a connection that
+     * had gone — which is the whole failure this round is about, one level up.
+     */
+    if (event?.type === 'live') {
+      lastLiveSignal = event.up ? Date.now() : 0;
+      // A fresh connection is not in a room until the agent says so, however
+      // many times this panel has asked.
+      liveRoom = null;
+      // Either way it is not live: `up: false` is between connections, and
+      // `up: true` is connected and not yet in a room.
+      renderLiveMark('connecting');
+      // Something may have been said while there was no connection.
+      if (event.up) syncOpenSession({ now: true });
+      return;
+    }
+    // Anything at all is proof the connection is a connection.
     lastLiveSignal = Date.now();
+    liveRetries = 0;
+    // And this is the proof that it is a connection to anything. Until it
+    // arrives the poll keeps running, which is the belt to the reconnect's
+    // braces: one of the two has to notice, and neither relies on the other.
+    if (event?.type === 'watching') {
+      liveRoom = event.id ?? null;
+      renderLiveMark(socketAlive() ? 'live' : 'connecting');
+      return;
+    }
+    renderLiveMark(socketAlive() ? 'live' : 'connecting');
     if (event?.type === 'session_changed') {
       // Only the conversation on the screen. A change to one this panel is not
       // looking at is somebody else's business, and re-opening for it would
       // take the screen away from whoever is reading this one.
-      if (event.id && event.id === session?.id) syncOpenSession();
+      if (event.id && event.id === session?.id) syncOpenSession({ now: true });
     }
   });
   livePort.onDisconnect.addListener(() => {
     livePort = null;
     lastLiveSignal = 0;
-    // Back to the wire that has always worked, until the next attempt.
+    liveRoom = null;
+    renderLiveMark('off');
+    // Back to the wire that has always worked — and back here shortly.
+    scheduleLiveRetry();
   });
+  renderLiveMark('connecting');
   livePort.postMessage({ type: 'start' });
 }
 startLive();
+
+/**
+ * Somebody is at the panel.
+ *
+ * Three things follow from that, and none of them can be worked out from
+ * inside this page: the port to the worker may be gone, the worker's socket
+ * may be open and dead, and this screen may be behind. So presence is treated
+ * as a reason to check all three — revive the port, forward the fact to the
+ * worker that holds the socket, and catch the transcript up once.
+ *
+ * Throttled, because the signals include the mouse moving. One wake every few
+ * seconds is the most any of this is worth, and it is far more often than the
+ * cases it recovers from actually occur.
+ */
+const WAKE_EVERY_MS = 5_000;
+let lastWake = 0;
+
+function wakeLive({ force = false } = {}) {
+  const now = Date.now();
+  if (!force && now - lastWake < WAKE_EVERY_MS) return;
+  lastWake = now;
+  startLive();
+  // Not awaited: the worker decides what to do with it, and this page has
+  // nothing to say about the result. `send` answers a failure rather than
+  // throwing one, so there is nothing here to catch either.
+  send(MSG.LIVE_POKE, {});
+  syncOpenSession({ now: true });
+}
+
+/*
+ * What counts as somebody being there.
+ *
+ * The tab coming forward and the window taking focus are the deliberate ones,
+ * and they are the case that was reported: two panels open, one of them
+ * behind the other, and the one behind never catching up. The rest are the
+ * accidental ones — a stray click, a key, a scroll, the mouse crossing the
+ * panel — which are worth having precisely because they need no intent.
+ *
+ * All passive, all funnelling through one throttle.
+ */
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) wakeLive({ force: true });
+});
+globalThis.addEventListener?.('focus', () => wakeLive({ force: true }));
+for (const kind of ['pointerdown', 'keydown', 'wheel', 'mousemove']) {
+  document.addEventListener(kind, () => wakeLive(), { passive: true });
+}
 
 /**
  * The poll, which is the whole mechanism on SSE and silent on the socket.

@@ -1,5 +1,14 @@
 import { getSettings, setSettings, clearToken, agentBase } from './storage.js';
-import { live, dropLive, currentLive } from './live.js';
+import {
+  live,
+  dropLive,
+  currentLive,
+  setWatch,
+  holdLive,
+  waitForLive,
+  pokeLive as pokeConnection,
+  liveState,
+} from './live.js';
 
 /**
  * HTTP client for the local agent. Lives in the service worker only.
@@ -768,21 +777,71 @@ export async function execKill({ jobId }) {
  *
  * Not a turn and not a job — this is the socket itself: another device
  * changed the conversation being looked at, and the heartbeat between turns.
- * Ends when the socket does, so the port closing is how the panel learns the
- * connection went.
+ *
+ * **It spans reconnects**, which is the difference between a live panel and a
+ * panel that was live once. It used to end when the socket did, so the port
+ * closed and the panel — whose own retry was a `null` and a shrug — went to
+ * the poll and stayed there for the life of the page. Here a dropped
+ * connection is a gap in the stream rather than the end of it: the wait
+ * happens inside this generator and the reader never learns a socket was
+ * replaced.
+ *
+ * The gap is reported rather than hidden. `{ type: 'live', up }` is the one
+ * event that is not the agent's, and the panel needs it: while the connection
+ * is down the three-second poll is the mechanism again, and a panel that
+ * cannot tell silence from absence will not run it.
  *
  * Yields nothing at all on the SSE transport, where the panel keeps asking
  * for the revision every few seconds as it always has.
  */
 export async function* liveEvents({ signal } = {}) {
   const settings = await getSettings();
-  const conn = await liveOrNull(settings);
-  if (!conn) return;
-  // A reader and nothing else: it is only ever sent the frames addressed to
-  // the whole connection. It must not carry a `watch` — that is an
-  // instruction, and this subscription opening again would revoke the one the
-  // panel had already given.
-  yield* conn.listen({ signal });
+  if (settings.chatTransport !== 'ws') return;
+
+  let up = false;
+  holdLive(+1);
+  try {
+    while (!signal?.aborted) {
+      const conn = await liveOrNull(settings);
+      if (!conn) {
+        if (up) {
+          up = false;
+          yield { type: 'live', up: false };
+        }
+        // Waits for the reconnect the supervisor in `live.js` is running.
+        // Null means the wait was abandoned, not that it timed out.
+        if (!(await waitForLive({ signal }))) return;
+        continue;
+      }
+      /*
+       * Subscribed first, and told second.
+       *
+       * `listen` registers the reader synchronously and queues whatever
+       * arrives from that moment; announcing the connection before doing it
+       * leaves a window — however small — in which the generator is suspended
+       * on a `yield` and a `session_changed` arriving has nowhere to go. The
+       * frame that falls into that window is the one saying the conversation
+       * moved while this client was reconnecting, which is the one gap the
+       * whole mechanism is here to close.
+       *
+       * A reader and nothing else: it is only ever sent the frames addressed
+       * to the whole connection. It must not carry a `watch` — that is an
+       * instruction, and this subscription opening again would revoke the one
+       * `setWatch` has already given. The reconnect re-sends it on its own.
+       */
+      const frames = conn.listen({ signal });
+      if (!up) {
+        up = true;
+        yield { type: 'live', up: true };
+      }
+      yield* frames;
+      if (signal?.aborted) return;
+      up = false;
+      yield { type: 'live', up: false };
+    }
+  } finally {
+    holdLive(-1);
+  }
 }
 
 /**
@@ -791,13 +850,35 @@ export async function* liveEvents({ signal } = {}) {
  * One at a time, replacing whatever it had before — which is the whole of
  * "this device can be on a different topic from that one". A null id is a
  * panel with nothing open.
+ *
+ * **Recorded before it is sent, and recorded even when it cannot be.** This
+ * used to answer `{ watching: null }` when there was no socket and drop the
+ * id, which left every connection opened afterwards in no room — and a
+ * connection in no room still sends heartbeats, so the panel went on
+ * believing it was live while it was told about nothing. The intent belongs
+ * to the client; the socket is only how it is delivered.
  */
 export async function watchSession(sessionId) {
   const settings = await getSettings();
-  const conn = await liveOrNull(settings);
-  if (!conn) return { watching: null };
-  conn.send({ type: 'watch', sessionId: sessionId ?? null });
-  return { watching: sessionId ?? null };
+  const watching = setWatch(sessionId ?? null);
+  // Opens one if there is none, which is what makes the id take effect now
+  // rather than whenever something else happens to need a socket.
+  await liveOrNull(settings);
+  return { watching, state: liveState() };
+}
+
+/**
+ * Somebody is looking at the panel — make sure the connection is real.
+ *
+ * The page cannot see the socket: in the extension it lives in the worker,
+ * and a worker that has been collected, or a socket across a slept laptop,
+ * looks exactly like a quiet one from here. So presence is forwarded as a
+ * fact and `live.js` decides what to do with it.
+ */
+export async function pokeLive() {
+  const settings = await getSettings();
+  if (settings.chatTransport !== 'ws') return { state: 'off' };
+  return { state: pokeConnection() };
 }
 
 /**

@@ -59,6 +59,7 @@ export function createHandlers(extras = {}) {
     [MSG.SESSION_PATCH]: ({ id, ...fields }) => agent.patchSession(id, fields),
     [MSG.SESSION_REV]: ({ id }) => agent.sessionRev(id),
     [MSG.SESSION_WATCH]: ({ id }) => agent.watchSession(id ?? null),
+    [MSG.LIVE_POKE]: () => agent.pokeLive(),
     [MSG.SESSION_DELETE]: ({ id }) => agent.deleteSession(id),
     [MSG.SAVE_MEMORY]: ({ long }) => agent.saveLongMemory(long),
     [MSG.SKILLS]: () => agent.listSkills(),

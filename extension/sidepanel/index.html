@@ -710,6 +710,14 @@
           <select id="chatSession" aria-label="Switch conversation"></select>
         </div>
         <!--
+          Whether this panel is being told about changes, or asking for them.
+          Hidden until it knows, so a panel that has not decided yet does not
+          claim anything. Its absence is why a socket that was connected but
+          in no room — heartbeats arriving, nothing else ever — looked exactly
+          like a working one.
+        -->
+        <span id="liveMark" class="live-mark" hidden></span>
+        <!--
           One pair, not two buttons: they act on the same thing and are read as
           a set, so they sit flush and share a width. Equal widths also stop the
           row reflowing when the longer label is the one that changes.

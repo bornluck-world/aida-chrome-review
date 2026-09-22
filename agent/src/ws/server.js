@@ -276,7 +276,17 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
           // is what lets one device follow a conversation while another is
           // somewhere else entirely.
           rooms.watch(socket, frame.sessionId ?? null);
-          return undefined;
+          /*
+           * Answered, and that answer is load-bearing.
+           *
+           * "Connected" and "connected and in the room" are two different
+           * states, and the whole of the stale-panel bug lived in the gap: a
+           * socket whose `watch` never landed goes on sending heartbeats, so
+           * the client believes it is live, silences its own fallback poll and
+           * is told about nothing ever again. Without an ack there is no way
+           * for a client to tell those two states apart, so it cannot notice.
+           */
+          return socket.send(JSON.stringify({ type: 'watching', id: rooms.openIn(socket) }));
 
         case 'pong':
           return undefined;

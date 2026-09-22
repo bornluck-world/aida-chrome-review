@@ -308,12 +308,12 @@ test('the panel redraws only when the end of the transcript is not the one on sc
    * when it was first written: every case above passed while the panel went
    * on redrawing.
    */
-  const sync = panelJs.slice(panelJs.indexOf('async function syncOpenSession()'));
+  const sync = panelJs.slice(panelJs.indexOf('async function syncOpenSession({'));
   const guard = sync.slice(0, sync.indexOf('\n}\n'));
   assert.match(guard, /if \(!staleScreens\.has\(id\) && screenMatches\(res\.data\)\) \{/);
   assert.ok(
-    guard.indexOf('screenMatches(res.data)') < guard.indexOf('await openSession(id)'),
-    'the screen is compared before the log is thrown away',
+    guard.indexOf('screenMatches(res.data)') < guard.indexOf('await openSession(id, { inPlace: true })'),
+    'the screen is compared before it is redrawn at all',
   );
   // The revision is still recorded on the quiet path, or the same question is
   // asked and answered the same way on every tick.
@@ -321,11 +321,28 @@ test('the panel redraws only when the end of the transcript is not the one on sc
 });
 
 test('the panel stops polling while the socket is being heard from', () => {
-  // The heartbeat is the proof, and it expires: a worker collected mid-session
-  // or a slept laptop leaves a socket that reports itself open and is not.
-  assert.match(panelJs, /const socketAlive = \(\) => Date\.now\(\) - lastLiveSignal < LIVE_TRUSTED_MS;/);
+  /*
+   * Two halves of one proof, and the second half was what was missing.
+   *
+   * The heartbeat says the connection is a connection, and it expires: a
+   * worker collected mid-session or a slept laptop leaves a socket that
+   * reports itself open and is not. But a connection the agent has put in no
+   * room sends heartbeats forever and `session_changed` never — so believing
+   * the heartbeat alone silenced the only thing still covering for it, and
+   * the panel sat on a conversation that had moved on. The room the agent
+   * confirmed, for the conversation actually on screen, is the other half.
+   */
+  assert.match(panelJs, /const socketAlive = \(\) => Date\.now\(\) - lastLiveSignal < LIVE_TRUSTED_MS\n\s+&& liveRoom !== null && liveRoom === session\?\.id;/);
   assert.match(panelJs, /const LIVE_TRUSTED_MS = 45_000;/,
     'three missed heartbeats, against the agent\'s 15s');
+  // And the room is only ever claimed on the agent's own word.
+  assert.match(panelJs, /if \(event\?\.type === 'watching'\) \{\n\s+liveRoom = event\.id \?\? null;/);
+  for (const forgets of [
+    /if \(event\?\.type === 'closed' \|\| event\?\.type === 'error'\) \{[\s\S]{0,120}?liveRoom = null;/,
+    /if \(event\?\.type === 'live'\) \{[\s\S]{0,200}?liveRoom = null;/,
+  ]) {
+    assert.match(panelJs, forgets, 'a connection that went takes its room with it');
+  }
 
   // The poll is skipped entirely while that holds — not merely slowed.
   const from = panelJs.indexOf('setInterval(() => {\n  if (socketAlive()) return;');
