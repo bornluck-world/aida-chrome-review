@@ -1,4 +1,4 @@
-import { MSG, PORT_BROWSER, PORT_CHAT, PORT_JOB, PORT_TURN, send } from '../lib/messages.js';
+import { MSG, PORT_BROWSER, PORT_CHAT, PORT_JOB, PORT_LIVE, PORT_TURN, send } from '../lib/messages.js';
 import { getSettings, setSettings } from '../lib/storage.js';
 import { SITES } from '../lib/sites/index.js';
 import { renderMarkdown } from './markdown.js';
@@ -5404,6 +5404,16 @@ function watchResumedRun(run, opened) {
 
 async function openSession(id) {
   if (!id) return;
+  /*
+   * Say what this panel now has open, so the agent knows which changes are
+   * this device's business.
+   *
+   * One conversation at a time, replacing whatever was watched before — which
+   * is what lets the phone follow this conversation while the PC is on
+   * another. Sent before the read rather than after, so a change made between
+   * the two arrives rather than falling into the gap. No-ops on SSE.
+   */
+  send(MSG.SESSION_WATCH, { id });
   const res = await send(MSG.SESSION_GET, { id });
   if (!res.ok) {
     showError(el('notice'), `Could not open that conversation: ${explainReply(res)}`, { toggleHidden: true });
@@ -6464,7 +6474,71 @@ async function syncOpenSession() {
     syncing = false;
   }
 }
-setInterval(syncOpenSession, SYNC_EVERY_MS);
+/**
+ * The socket's standing subscription, and what it is for.
+ *
+ * On the WebSocket transport the agent *tells* this panel when another device
+ * changes the conversation it has open, instead of the panel asking every few
+ * seconds. What happens next is deliberately the same thing the poll does —
+ * `syncOpenSession` re-reads the revision and re-opens — so the merge, the
+ * `messageId` de-duplication and picking up a reply the other device is still
+ * getting are all reused rather than written again. Only the trigger changed.
+ *
+ * The port is empty on SSE, where `liveEvents` yields nothing at all, and the
+ * poll below goes on being the whole mechanism.
+ */
+let livePort = null;
+let liveConnected = false;
+
+function startLive() {
+  if (livePort) return;
+  try {
+    livePort = chrome.runtime.connect({ name: PORT_LIVE });
+  } catch {
+    // No worker to connect to. The poll is still there.
+    livePort = null;
+    return;
+  }
+  livePort.onMessage.addListener((event) => {
+    if (event?.type === 'session_changed') {
+      liveConnected = true;
+      // Only the conversation on the screen. A change to one this panel is not
+      // looking at is somebody else's business, and re-opening for it would
+      // take the screen away from whoever is reading this one.
+      if (event.id && event.id === session?.id) syncOpenSession();
+      return;
+    }
+    if (event?.type === 'ping') liveConnected = true;
+    if (event?.type === 'closed' || event?.type === 'error') liveConnected = false;
+  });
+  livePort.onDisconnect.addListener(() => {
+    livePort = null;
+    liveConnected = false;
+    // Back to the wire that has always worked, until the next attempt.
+  });
+  livePort.postMessage({ type: 'start' });
+}
+startLive();
+
+/**
+ * The poll, which stays — as the whole mechanism on SSE, and as a backstop on
+ * the socket.
+ *
+ * A dropped connection must degrade to what works now rather than to nothing,
+ * and the panel cannot always tell a quiet socket from a dead one. So the
+ * question is still asked on the socket, just rarely.
+ */
+const BACKSTOP_EVERY_MS = 30_000;
+let lastBackstop = 0;
+
+setInterval(() => {
+  if (liveConnected) {
+    const now = Date.now();
+    if (now - lastBackstop < BACKSTOP_EVERY_MS) return;
+    lastBackstop = now;
+  }
+  syncOpenSession();
+}, SYNC_EVERY_MS);
 
 el('chatSession')?.addEventListener('mousedown', () => setPickerOpen(true));
 /*

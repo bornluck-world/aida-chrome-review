@@ -75,6 +75,11 @@ export const MSG = {
   // How far a conversation's transcript has got, polled by an idle panel so a
   // message sent from another device shows up (D216).
   SESSION_REV: 'aida/sessionRev',
+  /**
+   * Say which conversation this panel has open, so the agent can tell it when
+   * another device changes that one — and only that one.
+   */
+  SESSION_WATCH: 'aida/sessionWatch',
   SESSION_DELETE: 'aida/sessionDelete',
   // The long-term store, shared by every session.
   SAVE_MEMORY: 'aida/saveMemory',
@@ -166,6 +171,19 @@ export const PORT_TURN = 'aida/turn';
  * lines are the point: the wait they describe used to look like a hang.
  */
 export const PORT_BROWSER = 'aida/browser';
+
+/**
+ * The connection itself, rather than anything on it.
+ *
+ * The other four ports each follow one thing and end when it does. This one
+ * is open for as long as the panel is, and carries what the *connection* has
+ * to say: that another device changed the conversation being looked at, and
+ * the heartbeat that keeps the worker alive between turns.
+ *
+ * Only live on the WebSocket transport. On SSE the panel keeps asking for the
+ * revision every few seconds, which is what it has always done.
+ */
+export const PORT_LIVE = 'aida/live';
 
 /** Every type this build of the extension knows how to send. */
 const KNOWN_TYPES = new Set(Object.values(MSG));

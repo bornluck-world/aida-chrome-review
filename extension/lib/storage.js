@@ -23,6 +23,17 @@ const DEFAULTS = {
    */
   debugPort: null,
   token: null,
+  /**
+   * Which wire chat runs on: `sse` or `ws`.
+   *
+   * `sse` is the default and is what has always been there. `ws` opts into the
+   * duplex connection — stop and approvals go back up the same socket, and
+   * another device's change arrives when it happens rather than within three
+   * seconds. Falling back is automatic: an upgrade that fails uses SSE for
+   * that attempt, because a transport preference must never be the reason
+   * chat stops working.
+   */
+  chatTransport: 'sse',
   selectedProvider: null,
   /**
    * The last model choice applied, as `{ provider, model, effort }`.

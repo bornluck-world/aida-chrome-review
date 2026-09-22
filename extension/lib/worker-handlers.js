@@ -1,4 +1,4 @@
-import { MSG, PORT_BROWSER, PORT_CHAT, PORT_JOB, PORT_TURN } from './messages.js';
+import { MSG, PORT_BROWSER, PORT_CHAT, PORT_JOB, PORT_LIVE, PORT_TURN } from './messages.js';
 import * as agent from './agent-client.js';
 
 /**
@@ -58,6 +58,7 @@ export function createHandlers(extras = {}) {
     [MSG.SESSION_GET]: ({ id }) => agent.getSession(id),
     [MSG.SESSION_PATCH]: ({ id, ...fields }) => agent.patchSession(id, fields),
     [MSG.SESSION_REV]: ({ id }) => agent.sessionRev(id),
+    [MSG.SESSION_WATCH]: ({ id }) => agent.watchSession(id ?? null),
     [MSG.SESSION_DELETE]: ({ id }) => agent.deleteSession(id),
     [MSG.SAVE_MEMORY]: ({ long }) => agent.saveLongMemory(long),
     [MSG.SKILLS]: () => agent.listSkills(),
@@ -130,6 +131,10 @@ export async function dispatch(handlers, message) {
  * - **job**: watching a command that outlived the panel that started it.
  *   `GET /exec/:id/stream` replays the job's buffer before it forwards
  *   anything new, so attaching late still shows the whole run.
+ * - **live**: the connection rather than anything on it — another device
+ *   changing the conversation being looked at, and the heartbeat between
+ *   turns. Open for as long as the panel is, and empty on SSE, where the
+ *   panel asks for the revision on its own clock instead.
  */
 const PORTS = {
   [PORT_CHAT]: {
@@ -150,6 +155,10 @@ const PORTS = {
   [PORT_JOB]: {
     stop: 'abort',
     stream: (msg, signal) => agent.jobStream(msg.jobId, { signal }),
+  },
+  [PORT_LIVE]: {
+    stop: 'abort',
+    stream: (msg, signal) => agent.liveEvents({ signal }),
   },
 };
 

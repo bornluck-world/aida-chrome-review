@@ -1,4 +1,5 @@
 import { getSettings, setSettings, clearToken, agentBase } from './storage.js';
+import { live, dropLive, currentLive } from './live.js';
 
 /**
  * HTTP client for the local agent. Lives in the service worker only.
@@ -50,6 +51,33 @@ function connection(settings, { port, token, required = false } = {}) {
 }
 
 /**
+ * The connection this client would use for chat, or null for "use SSE".
+ *
+ * One decision, asked by everything that streams or steers a turn, so the two
+ * transports cannot end up half-applied — a turn on the socket whose Stop goes
+ * by POST would work, and would be a second way for them to drift.
+ *
+ * Null is always a usable answer. The socket is opt-in, an upgrade can fail
+ * for reasons a browser will not describe, and a transport preference must
+ * never be the reason chat stops working — so every caller falls back to the
+ * wire that has always been there.
+ */
+async function liveOrNull(settings) {
+  if (settings.chatTransport !== 'ws') return null;
+  const web = webPanel();
+  return live({
+    base: web ? '' : agentBase({ port: settings.port }),
+    token: settings.token,
+    csrf: web?.csrf ?? null,
+  });
+}
+
+/** Drop the socket — a signed-out panel, a re-pair, a changed port. */
+export function closeLive() {
+  dropLive();
+}
+
+/**
  * In the web panel, a 401 means the session is over: the password was changed
  * or removed from the extension, or twelve hours passed. The page would
  * otherwise go on showing a panel whose every button fails, since it only
@@ -62,6 +90,11 @@ function endedSession(res) {
 async function request(path, { method = 'GET', body, raw, token, port } = {}) {
   const settings = await getSettings();
   const { base, headers, credentials } = connection(settings, { port, token });
+  // Which connection is asking. The agent reads it on a transcript save, so
+  // that the device that wrote a change is not told about its own change —
+  // it has it already, and being told would make it re-open what it saved.
+  const clientId = currentLive()?.clientId;
+  if (clientId) headers['x-aida-client'] = clientId;
   if (body !== undefined) headers['content-type'] = 'application/json';
   // A file sent as itself: a Blob streams from disk, where JSON would need the
   // whole of it as one string first.
@@ -422,6 +455,14 @@ export async function* jobStream(jobId, { signal } = {}) {
  */
 export async function* turnStream(turnId, { signal } = {}) {
   const settings = await getSettings();
+
+  // Same choice the turn itself made, and for the same reason.
+  const conn = await liveOrNull(settings);
+  if (conn) {
+    yield* conn.subscribe({ type: 'follow', turnId }, { signal });
+    return;
+  }
+
   const { base, headers, credentials } = connection(settings, { required: true });
   let res;
   try {
@@ -460,7 +501,20 @@ export async function turnStatus(turnId) {
  * stopping and the socket dying were the same event. They are two things now,
  * and this is the one that means "stop".
  */
+/**
+ * Send a control up the connection this client already holds.
+ *
+ * Returns false when there is none, which is every caller's cue to use the
+ * route it always used. The socket is preferred where it exists because it is
+ * the same connection the turn is on — a stop that overtakes the stream it is
+ * stopping is one fewer race than a stop that races a separate request.
+ */
+function steer(frame) {
+  return currentLive()?.send(frame) ?? false;
+}
+
 export async function turnStop(turnId) {
+  if (steer({ type: 'stop', turnId })) return { id: turnId, stopped: true };
   return request(`/chat/turns/${encodeURIComponent(turnId)}/stop`, { method: 'POST' });
 }
 
@@ -697,6 +751,7 @@ export async function testProvider(name) {
 
 /** Answer a pending approval. Sent while the chat stream is still open. */
 export async function execDecision({ jobId, approved }) {
+  if (steer({ type: 'decision', jobId, approved })) return { id: jobId, approved };
   return request(`/exec/${encodeURIComponent(jobId)}/decision`, {
     method: 'POST',
     body: { approved },
@@ -704,7 +759,43 @@ export async function execDecision({ jobId, approved }) {
 }
 
 export async function execKill({ jobId }) {
+  if (steer({ type: 'kill', jobId })) return { id: jobId, killed: true };
   return request(`/exec/${encodeURIComponent(jobId)}/kill`, { method: 'POST' });
+}
+
+/**
+ * What the connection has to say, for as long as the panel is open.
+ *
+ * Not a turn and not a job — this is the socket itself: another device
+ * changed the conversation being looked at, and the heartbeat between turns.
+ * Ends when the socket does, so the port closing is how the panel learns the
+ * connection went.
+ *
+ * Yields nothing at all on the SSE transport, where the panel keeps asking
+ * for the revision every few seconds as it always has.
+ */
+export async function* liveEvents({ signal } = {}) {
+  const settings = await getSettings();
+  const conn = await liveOrNull(settings);
+  if (!conn) return;
+  // A subscription with no `start` and no `follow`: it is only ever sent the
+  // frames that are addressed to the whole connection.
+  yield* conn.subscribe({ type: 'watch', sessionId: null }, { signal });
+}
+
+/**
+ * Say which conversation this panel has open.
+ *
+ * One at a time, replacing whatever it had before — which is the whole of
+ * "this device can be on a different topic from that one". A null id is a
+ * panel with nothing open.
+ */
+export async function watchSession(sessionId) {
+  const settings = await getSettings();
+  const conn = await liveOrNull(settings);
+  if (!conn) return { watching: null };
+  conn.send({ type: 'watch', sessionId: sessionId ?? null });
+  return { watching: sessionId ?? null };
 }
 
 /**
@@ -772,6 +863,20 @@ async function* sseEvents(res) {
  */
 export async function* chat({ messages, system, provider, model, effort, sessionId, messageId, signal }) {
   const settings = await getSettings();
+
+  // The socket, if this client is on it and it can be had. Decided *before*
+  // anything is sent: once a turn is streaming it stays where it started,
+  // because falling back halfway would mean replaying a reply whose first half
+  // is already on the screen.
+  const conn = await liveOrNull(settings);
+  if (conn) {
+    yield* conn.subscribe(
+      { type: 'start', messages, system, provider, model, effort, sessionId, messageId },
+      { signal },
+    );
+    return;
+  }
+
   const { base, headers, credentials } = connection(settings, { required: true });
   let res;
   try {

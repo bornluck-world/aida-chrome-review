@@ -213,6 +213,8 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D214](#d214) | The user-agent tests read the captured headers from config.json | 2026-09-22 |
 | [D215](#d215) | The web panel fits a phone, and is a centered column on a wide screen | 2026-09-22 |
 | [D216](#d216) | One conversation on two devices: a revision, a merge, and an idle sync | 2026-09-22 |
+| [D217](#d217) | The transcript is written off the event loop, atomically, behind a queue | 2026-09-22 |
+| [D218](#d218) | Chat over a WebSocket: one turn loop, two wires, and a room per conversation | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -11246,3 +11248,164 @@ real routes (starts at 0, rises on transcript writes only, 409 on a stale
 save, accepted without `baseRev`, `baseRev` validated, the rev route refusing
 unknown and malformed ids). `mergeById` is lifted from `panel.js` and run. The
 wiring is checked per function body.
+
+## D217
+### The transcript is written off the event loop, atomically, behind a queue
+
+A conversation is one JSON file rewritten whole on every save, and it was
+`writeFileSync`. Two problems, and the obvious fix for the first causes the
+other two.
+
+**It blocked the loop.** There is one event loop and every open stream is on
+it, so writing a long transcript stalled every turn the agent was streaming —
+for as long as the write took. That is the reason to go async.
+
+**But async writes race where synchronous ones could not.** Two saves of one
+conversation arriving together were previously serialized by the fact that
+nothing could interleave. `await writeFile` twice and both are in flight
+against one path; which lands last is the scheduler's opinion. So the queue is
+not an optimisation — it buys back the guarantee being synchronous gave for
+free.
+
+**And a whole-file rewrite is not atomic.** `writeFile` truncates and then
+fills, so a crash in between leaves half a transcript with the old one already
+gone. The write goes to a temporary beside it and is renamed, which makes the
+swap one directory operation: a reader sees the old file or the new one.
+
+**Coalescing, and why it is safe.** A burst of saves for one conversation
+collapses to a single pending write, because every save writes *all* of the
+conversation — the newest state supersedes the ones queued behind it rather
+than being appended to them. `produce` runs at write time, not at enqueue
+time, which is what makes that true. Ten keystrokes of a title become one
+write and the file still holds the tenth.
+
+**What deliberately did not move: the mutation.** The revision check that keeps
+two devices from overwriting each other ([D216](#d216)) is a read-modify-write
+spanning `routes/sessions.js` and `store.js`, and it is atomic only because
+nothing awaits inside it. The disk write left that path; `update()` stays
+synchronous in memory.
+
+**`write` resolves and never rejects; `flush` raises instead.** `create`,
+`update` and `hide` all fire and forget, so a rejecting write promise would be
+an *unhandled* rejection — which Node turns into a process exit. One transient
+`ENOSPC` on a session file would have taken the agent down. The error is kept
+and raised by `flush`, which puts it back where it was: the route that waits
+for the save is the one that learns it failed.
+
+**Every session route now awaits the flush**, and not out of politeness.
+`GET /sessions/:id` calls `reload()`, which re-reads the file over the
+in-memory conversation — so answering a save before it landed would let the
+next read put the old transcript back. `DELETE` has the sharper version: a
+hide that is only in memory is undone by the next reload, and the conversation
+returns to the list.
+
+**Two bugs the tests found rather than the reading.**
+
+Clearing the in-flight marker in a `finally` **deadlocks**. A caller that
+writes again from a failed write's handler runs one microtask too early: it
+finds the marker still set, declines to start a drain, and is orphaned when the
+marker clears with nobody looking at the queue. Clearing, answering `flush` and
+re-checking the queue now happen in one synchronous callback. Reverting the fix
+hangs the suite rather than failing it.
+
+A queued write must serialise the conversation **by id at write time**. Holding
+the object it was handed puts a stale title back over a `reload()`, leaving the
+file and the map disagreeing — and the next reload resurrects it.
+
+Tests: `session-writer.test.js`, 9 of them — 200 saves producing a handful of
+writes with the 200th on disk, every waiter in a coalesced burst answered,
+`flush` meaning the rename, no temporary left behind, a `kill -9` leftover
+invisible to the loader (it does not end in `.json`), and both bugs above.
+Store tests that read the disk or restart now wait for the write first, which
+is the new contract rather than a weakening of them.
+
+## D218
+### Chat over a WebSocket: one turn loop, two wires, and a room per conversation
+
+Asked for as "change chat to websocket mode, possible?" — with three things
+behind it: a duplex channel, a queue for writing to file ([D217](#d217)), and
+every device looking at one conversation seeing the same line, while a
+different device stays free to be on a different topic.
+
+**It was possible cheaply because the hard part was already done.** A turn is
+not owned by its socket ([D173](#d173)): it is an `EventEmitter` any number of
+readers attach to, and the loop runs on the turn's own controller. And both
+ends already funnelled every stream through exactly one function — `openStream`
+on the agent, `sseEvents` in the client. That is the seam.
+
+**One turn loop, two shells.** `runChatTurn` and `followTurn` were lifted out
+of the routes unchanged and are *imported* by the socket, not reimplemented.
+They take anything with `openStream`'s four members — `signal`, `closed`,
+`send`, `close` — which is the whole of what the loop needs from a wire. The
+test that keeps this honest runs one turn down both transports and deep-equals
+the event arrays; a second implementation would pass every other test there is.
+
+**SSE stays the default and stays untouched.** `chatTransport` is `sse` unless
+set to `ws`, the other five `openStream` routes are unchanged, and a failed
+upgrade falls back for that attempt. A transport preference must never be the
+reason chat stops working.
+
+**What the socket buys.** Stop, an approval and a kill were `POST`s sent
+alongside a stream that only ever talked; they are frames now, on the
+connection the turn is already on. And a conversation open on two devices is
+*told* when it moves, where [D216](#d216) had to poll for a revision every
+three seconds. The poll stays as the SSE mechanism and as a backstop at 30s,
+so a dropped socket degrades to what works rather than to nothing.
+
+**Rooms, and what "a different topic" means.** A connection is in at most one
+room, and `watch` replaces rather than adds — which is exactly the ask. A
+transcript save announces to that room and **skips the device that wrote it**:
+it has the change already, and telling it would make it re-open what it just
+saved. That is what `x-aida-client` on the save is for, and why the agent names
+each connection in its `ready` frame. What the panel does on being told is
+deliberately the same thing the poll makes it do, so [D216](#d216)'s merge,
+`messageId` de-duplication and attach-to-a-running-turn are reused rather than
+rewritten.
+
+**The handshake is the new security surface, and it is stricter than HTTP.**
+An `upgrade` never enters Express, so `remoteGuard`, `originGuard` and
+`requireAuth` do not run on it. All three are applied by hand, and two needed
+tightening rather than copying:
+
+- **A missing `Origin` is refused**, where HTTP waves it through. That rule
+  exists because a header-less caller is curl or MCP and is still token-gated;
+  a browser always sends `Origin` on a handshake, so an absent one here is
+  something that chose not to say.
+- **A WebSocket is not subject to CORS.** A hostile page's connection is made
+  by the browser and carries the cookie; nothing refuses it unless the server
+  does. The origin check is the control, not a courtesy — [D3](#d3)'s "do not
+  relax the origin check" applied to the one transport where the browser is not
+  helping.
+- **The token travels as a subprotocol**, not in the query string: `new
+  WebSocket(url)` can set no headers, and a URL reaches logs, process lists and
+  error reports. The server echoes the protocol it accepted, which the browser
+  requires.
+- **A cookie proves a session, not who opened it**, so a cookie connection is
+  unusable until its first frame carries the CSRF token. Anything else first,
+  or nothing within ten seconds, and it is closed with 1008.
+
+**The heartbeat stays an application message, not a protocol ping.** `ws` can
+send a real one and the browser answers it in C++ without waking any
+JavaScript — which is the single thing it must do here. An MV3 worker is
+collected after ~30s with no extension API activity; the panel's port forwards
+whatever arrives, and a port message *is* that activity. A turn that shells out
+sends nothing else for as long as the command runs.
+
+**A fifth port.** The other four each follow one thing and end when it does;
+`PORT_LIVE` is open for as long as the panel is and carries what the
+*connection* has to say. It yields nothing at all on SSE.
+
+Tests: 29 across four files. `ws-auth` (8) drives the handshake and asserts
+`admit` directly, because it *is* the rule; `ws-chat` (9) covers the SSE
+parity, two turns on one socket, following, stop, detach and a frame the agent
+does not know; `ws-rooms` (5) covers being told, not being told about your own
+save, switching topic, and a rename not counting; `ws-client` (7) runs
+`extension/lib/live.js` itself — it has no `chrome.*` in it — including a
+reader slower than the stream. Every load-bearing claim was checked by
+reverting it: telling the writer fails the room test, dropping one event type
+fails the parity test, and breaking the reader queue fails three.
+
+**Not done, and recorded rather than worked around:** the other five
+`openStream` routes and both hand-rolled SSE writers still speak SSE only —
+including `routes/browser.js`, which has no heartbeat and no abort wiring at
+all. None of the panel-side behaviour has been seen live.
