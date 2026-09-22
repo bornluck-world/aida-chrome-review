@@ -112,6 +112,31 @@
         </div>
       </div>
 
+      <div class="row">
+        <div style="flex:1">
+          <label for="chat-transport">Chat connection</label>
+          <select id="chat-transport">
+            <option value="sse">Streaming HTTP (default)</option>
+            <option value="ws">WebSocket</option>
+          </select>
+          <div class="detail">
+            <strong>Streaming HTTP</strong> is how chat has always worked: the
+            reply streams down one request, and Stop, approvals and another
+            device's changes each go their own way.
+            <strong>WebSocket</strong> puts all of it on one connection —
+            Stop and approvals go back up the same socket, and a conversation
+            open on two devices is told the moment the other one changes it
+            rather than noticing within a few seconds.
+            If the connection cannot be opened, chat falls back to streaming
+            HTTP on its own; switching here is never the reason it stops
+            working.
+          </div>
+        </div>
+        <div style="align-self:end">
+          <button class="secondary" id="save-transport">Save</button>
+        </div>
+      </div>
+
       <div class="row" id="unpair-row" hidden>
         <button class="secondary" id="unpair">Forget token</button>
       </div>

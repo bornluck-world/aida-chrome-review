@@ -75,6 +75,16 @@ el('pair').addEventListener('click', async () => {
   await refresh();
 });
 
+el('save-transport').addEventListener('click', async () => {
+  const chatTransport = el('chat-transport').value === 'ws' ? 'ws' : 'sse';
+  await setSettings({ chatTransport });
+  // The panel reads this when it next starts a turn, and the worker holds the
+  // socket — so an open panel keeps whatever it already had until then.
+  say(chatTransport === 'ws'
+    ? 'Chat will use a WebSocket. Reopen the side panel to switch now.'
+    : 'Chat will use streaming HTTP.', 'ok');
+});
+
 el('save-instance').addEventListener('click', async () => {
   const instance = el('instance').value.trim() || '19222c';
   await setSettings({ instance });
@@ -256,9 +266,10 @@ async function renderSites() {
   el('site-msg').className = 'msg';
 }
 
-getSettings().then(({ port, instance }) => {
+getSettings().then(({ port, instance, chatTransport }) => {
   el('port').value = port;
   el('instance').value = instance;
+  el('chat-transport').value = chatTransport === 'ws' ? 'ws' : 'sse';
   refresh();
   renderSites();
 });
