@@ -239,3 +239,48 @@ test('one socket is shared, and dropping it lets the next call open another', as
   assert.notEqual(third, first);
   assert.notEqual(third.clientId, first.clientId);
 });
+
+test('a refused upgrade is not retried on every turn', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => {
+    dropLive();
+    return agent.close();
+  });
+  await pair(agent);
+
+  // A clock the test owns, so a minute passes without one being waited for.
+  let clock = 1_000_000;
+  const now = () => clock;
+  const refused = { base: agent.base, token: 'not-the-token', csrf: null, now };
+
+  let attempts = 0;
+  const Real = globalThis.WebSocket;
+  globalThis.WebSocket = class extends Real {
+    constructor(...args) {
+      attempts += 1;
+      super(...args);
+    }
+  };
+  t.after(() => { globalThis.WebSocket = Real; });
+
+  assert.equal(await live(refused), null);
+  assert.equal(attempts, 1);
+
+  // This is the point of the cooldown: with the socket as the default, every
+  // turn asks, and without it every turn would sit through the open timeout
+  // waiting for a handshake that is not going to happen.
+  for (let i = 0; i < 5; i += 1) assert.equal(await live(refused), null);
+  assert.equal(attempts, 1, 'nothing was dialled again while the cooldown stood');
+
+  // A minute later it is willing to look again — an agent that was not running
+  // when the panel opened should not stay ruled out for the session.
+  clock += 60_001;
+  assert.equal(await live(refused), null);
+  assert.equal(attempts, 2);
+
+  // And a credential that works still connects, rather than being held out by
+  // a cooldown the good attempt had nothing to do with.
+  dropLive();
+  const conn = await live({ ...asExtension(agent), now });
+  assert.ok(conn, 'dropping the connection clears the cooldown');
+});

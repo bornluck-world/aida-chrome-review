@@ -45,6 +45,23 @@ let nextSub = 0;
 /** The one connection this client holds, as a promise, or null. */
 let holder = null;
 
+/**
+ * How long to stop trying after a failed upgrade.
+ *
+ * This exists because the socket is the *default* now. Falling back is
+ * already handled — a null connection means "use SSE this time" — but without
+ * a cooldown every single turn would first sit through `OPEN_TIMEOUT_MS`
+ * waiting for a handshake that is not going to happen. An agent too old to
+ * serve `/ws/chat`, a proxy that eats upgrades, a locked-down network: each
+ * would turn into four seconds of nothing before every reply started.
+ *
+ * So the first failure is paid once and then remembered. A minute is long
+ * enough that a broken setup costs almost nothing, and short enough that
+ * starting the agent means the next turn or two picks the socket back up.
+ */
+const RETRY_AFTER_MS = 60_000;
+let closedUntil = 0;
+
 function socketUrl(base) {
   const origin = base || globalThis.location?.origin || '';
   return `${origin.replace(/^http/, 'ws')}${WS_PATH}`;
@@ -237,7 +254,7 @@ function createReader(onLeave) {
  * Returns null rather than throwing when the socket cannot be had, because
  * every caller's answer to that is the same: use SSE this time.
  */
-export async function live({ base, token, csrf, enabled = true }) {
+export async function live({ base, token, csrf, enabled = true, now = Date.now }) {
   if (!enabled) return null;
   if (typeof WebSocket === 'undefined') return null;
   if (holder?.conn?.open) return holder.conn;
@@ -248,23 +265,34 @@ export async function live({ base, token, csrf, enabled = true }) {
       return null;
     }
   }
+  // Not trying again yet. The caller uses SSE, and does not wait to be told.
+  if (now() < closedUntil) return null;
 
   const pending = connect({ base, token, csrf });
   holder = { pending, conn: null };
   try {
     const conn = await pending;
     holder = { pending: null, conn };
+    closedUntil = 0;
     return conn;
   } catch {
     holder = null;
+    closedUntil = now() + RETRY_AFTER_MS;
     return null;
   }
 }
 
-/** Drop the connection — a signed-out panel, a changed port, a test. */
+/**
+ * Drop the connection — a signed-out panel, a changed port, a test.
+ *
+ * Clears the cooldown too: everything that calls this has changed something
+ * about how the agent is reached, so the last failure says nothing about what
+ * the next attempt will do.
+ */
 export function dropLive() {
   holder?.conn?.close();
   holder = null;
+  closedUntil = 0;
 }
 
 /** The connection this client already holds, without opening one. */

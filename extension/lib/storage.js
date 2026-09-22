@@ -24,16 +24,21 @@ const DEFAULTS = {
   debugPort: null,
   token: null,
   /**
-   * Which wire chat runs on: `sse` or `ws`.
+   * Which wire chat runs on: `ws` or `sse`.
    *
-   * `sse` is the default and is what has always been there. `ws` opts into the
-   * duplex connection — stop and approvals go back up the same socket, and
-   * another device's change arrives when it happens rather than within three
-   * seconds. Falling back is automatic: an upgrade that fails uses SSE for
-   * that attempt, because a transport preference must never be the reason
-   * chat stops working.
+   * `ws` is the default: one duplex connection, so Stop and approvals go back
+   * up the socket the turn is already on, and another device's change arrives
+   * when it happens rather than within three seconds.
+   *
+   * `sse` is the older wire and is kept whole — every route still serves it,
+   * and it is what a fallback falls back *to*. That fallback is not a
+   * formality now that this is the default: an upgrade that fails uses SSE
+   * for that attempt and is not retried for a minute (`live.js`), so an agent
+   * too old to serve `/ws/chat`, or a network that eats upgrades, costs one
+   * handshake rather than one per turn. A transport preference must never be
+   * the reason chat stops working.
    */
-  chatTransport: 'sse',
+  chatTransport: 'ws',
   selectedProvider: null,
   /**
    * The last model choice applied, as `{ provider, model, effort }`.

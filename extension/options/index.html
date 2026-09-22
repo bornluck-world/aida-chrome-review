@@ -116,20 +116,21 @@
         <div style="flex:1">
           <label for="chat-transport">Chat connection</label>
           <select id="chat-transport">
-            <option value="sse">Streaming HTTP (default)</option>
-            <option value="ws">WebSocket</option>
+            <option value="ws">WebSocket (default)</option>
+            <option value="sse">Streaming HTTP</option>
           </select>
           <div class="detail">
-            <strong>Streaming HTTP</strong> is how chat has always worked: the
-            reply streams down one request, and Stop, approvals and another
-            device's changes each go their own way.
-            <strong>WebSocket</strong> puts all of it on one connection —
+            <strong>WebSocket</strong> puts all of chat on one connection —
             Stop and approvals go back up the same socket, and a conversation
             open on two devices is told the moment the other one changes it
             rather than noticing within a few seconds.
-            If the connection cannot be opened, chat falls back to streaming
-            HTTP on its own; switching here is never the reason it stops
-            working.
+            <strong>Streaming HTTP</strong> is the older way: the reply streams
+            down one request, and Stop, approvals and another device's changes
+            each go their own way.
+            You should not need to choose. If the connection cannot be opened
+            — an older agent, a network that blocks it — chat falls back to
+            streaming HTTP by itself and keeps working. This is here for when
+            you want to rule the socket out.
           </div>
         </div>
         <div style="align-self:end">

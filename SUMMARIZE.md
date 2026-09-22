@@ -11364,10 +11364,18 @@ They take anything with `openStream`'s four members — `signal`, `closed`,
 test that keeps this honest runs one turn down both transports and deep-equals
 the event arrays; a second implementation would pass every other test there is.
 
-**SSE stays the default and stays untouched.** `chatTransport` is `sse` unless
-set to `ws`, the other five `openStream` routes are unchanged, and a failed
-upgrade falls back for that attempt. A transport preference must never be the
-reason chat stops working.
+**The socket is the default; SSE stays whole underneath it.**
+`chatTransport` is `ws` unless set to `sse`, the other five `openStream`
+routes are unchanged, and every chat route still serves SSE — it is what the
+fallback falls back *to*.
+
+That fallback stopped being a formality the moment this became the default. A
+null connection means "use SSE this time", and a failed upgrade is now
+remembered for a minute (`RETRY_AFTER_MS` in `live.js`): without that, an
+agent too old to serve `/ws/chat`, a proxy that eats upgrades or a network
+that blocks them would put the four-second open timeout in front of **every
+reply**, rather than in front of one. A transport preference must never be the
+reason chat stops working, and it must not be the reason it is slow either.
 
 **What the socket buys.** Stop, an approval and a kill were `POST`s sent
 alongside a stream that only ever talked; they are frames now, on the
@@ -11432,4 +11440,11 @@ fails the parity test, and breaking the reader queue fails three.
 **Not done, and recorded rather than worked around:** the other five
 `openStream` routes and both hand-rolled SSE writers still speak SSE only —
 including `routes/browser.js`, which has no heartbeat and no abort wiring at
-all. None of the panel-side behaviour has been seen live.
+all. None of the panel-side behaviour has been seen live, which matters more
+now that it is the default: whether an MV3 service worker may open a
+`ws://127.0.0.1` connection without a host permission for the `ws` scheme is
+**assumed, not verified**. `ws` and `wss` are not listed as valid schemes for
+a `host_permissions` match pattern, so one was not added — and a WebSocket is
+not subject to CORS, which is the reason to expect none is needed. If that is
+wrong the symptom is not a broken panel but a quiet one: every turn falls back
+to SSE and works, once per minute paying a handshake that fails.
