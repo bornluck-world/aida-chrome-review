@@ -667,6 +667,28 @@ function thinkingBlock(wrap) {
 }
 
 /**
+ * The one box a turn's commands go in.
+ *
+ * Every command a turn ran, in one bordered group above the reply rather than
+ * one card per round scattered between the round's bubbles. A forty-round run
+ * was forty cards and forty headers interleaved with the prose; as one group
+ * it is one thing to scan past or open, and the answer sits under it.
+ *
+ * Found or made, and always in the same place — after the reasoning, before
+ * the bubble — so the live turn, a turn picked up from another device and a
+ * turn read back from disk all put their cards in the same box.
+ */
+function toolGroup(wrap) {
+  let group = wrap.querySelector(':scope > .tool-group');
+  if (!group) {
+    group = document.createElement('div');
+    group.className = 'tool-group';
+    wrap.querySelector(':scope > .bubble').before(group);
+  }
+  return group;
+}
+
+/**
  * The line under a running turn that says it is still running.
  *
  * Thinking is not something every model shows on every round. Gemini sends a
@@ -2438,6 +2460,7 @@ function runTurn({ followId = null } = {}) {
     clearTimeout(paintTimer);
     working.stop();
     stampTook();
+    settle();
     bubble.classList.remove('cursor');
     live?.bubble.classList.remove('cursor');
     if (think) think.summary.textContent = 'Thinking';
@@ -2471,6 +2494,50 @@ function runTurn({ followId = null } = {}) {
       : tookLabel(turnMs, turnEnded);
   };
 
+  /**
+   * Into this turn's one box of commands, which lives in its first bubble.
+   *
+   * `approvalCard` appends to the log, which is where a card went when each
+   * round's card stood on its own between the round's bubbles.
+   */
+  const placeCard = (card) => {
+    toolGroup(first.wrap).append(card);
+    return card;
+  };
+
+  /**
+   * Draw the finished turn again, from its record, where the live one was.
+   *
+   * A turn reaches the screen three ways — streamed here, picked up from
+   * another device as a snapshot, or read back from disk — and each used to
+   * leave a different shape behind: a bubble per round with the cards
+   * between them, cards after the actions row, cards before the bubble. Once
+   * the turn is over there is one right shape, the reread one, and this puts
+   * it there.
+   *
+   * It is also what makes the finished turn something a sync can redraw. The
+   * in-place redraw removes nodes by the line they stand for, and a live
+   * turn's nodes stand for nothing, so a merge that followed drew the record
+   * *under* them — the whole reply twice.
+   *
+   * Only when the turn wrote its line and that conversation is on screen. The
+   * panel's own notes and errors are kept and put back after it.
+   */
+  const settle = () => {
+    if (turnIndex === null || own.messages[turnIndex]?.id !== messageId) return;
+    if (own.messages !== messages || !first.wrap.isConnected) return;
+    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight <= 2;
+    const ours = [];
+    for (let n = first.wrap; n; n = n.nextElementSibling) ours.push(n);
+    const kept = ours.filter((n) => n.matches('.turn.note, .turn.error'));
+    for (const n of ours) n.remove();
+    drawTurns(messages.slice(turnIndex), turnIndex);
+    for (const n of kept) log.append(n);
+    renderRails();
+    // Where the reader was: at the end stays at the end.
+    if (nearBottom) log.scrollTop = log.scrollHeight;
+  };
+
   /** After a tool runs the model keeps talking, so start a fresh bubble. */
   const continueTurn = () => {
     // The bubble being left behind is finished, so it is painted whole rather
@@ -2496,6 +2563,10 @@ function runTurn({ followId = null } = {}) {
     rounds += 1;
     live = turn('assistant');
     bubbles.push(live);
+    // Hidden until it has something in it. Its commands go in the first
+    // bubble's box, so a round that only ran a command would otherwise leave
+    // an empty header under the box for every round the turn took.
+    live.wrap.classList.add('is-quiet');
     // A later bubble names its model and its round for the same reason the
     // first one names its model: this is the transcript from here on, and a
     // turn that says "AIDA" and nothing else in its fourth round is a turn you
@@ -2690,7 +2761,7 @@ function runTurn({ followId = null } = {}) {
           });
           if (cards.has(run.jobId)) continue;
           const card = replayToolCard({ ...run, status: run.state === 'finished' ? 'exit' : undefined });
-          if (card) { target().wrap.append(card); cards.set(run.jobId, card); }
+          if (card) { toolGroup(first.wrap).append(card); cards.set(run.jobId, card); }
         }
         if (Number.isInteger(snap.rounds) && snap.rounds > rounds) rounds = snap.rounds;
         /*
@@ -2722,6 +2793,7 @@ function runTurn({ followId = null } = {}) {
           keepThinking();
         }
         answer += event.text;
+        t.wrap.classList.remove('is-quiet');
         paint(t.bubble, answer);
         working.set('Writing');
         follow();
@@ -2733,6 +2805,7 @@ function runTurn({ followId = null } = {}) {
         // for twenty seconds before its first visible word, and a collapsed
         // block during that time is indistinguishable from a hung request.
         think ??= thinkingBlock(target().wrap);
+        target().wrap.classList.remove('is-quiet');
         think.body.textContent += event.text;
         working.set('Thinking');
         follow();
@@ -2740,13 +2813,13 @@ function runTurn({ followId = null } = {}) {
 
       case 'approval_required':
         target().bubble.classList.remove('cursor');
-        cards.set(event.jobId, approvalCard(event));
+        cards.set(event.jobId, placeCard(approvalCard(event)));
         Object.assign(runFor(event.jobId), { command: event.command, purpose: event.purpose ?? '' });
         working.set('Waiting for your approval');
         break;
 
       case 'tool_denied': {
-        const card = cards.get(event.jobId) ?? approvalCard({ ...event, mode: 'approve' });
+        const card = cards.get(event.jobId) ?? placeCard(approvalCard({ ...event, mode: 'approve' }));
         card.querySelector('.tool-actions')?.remove();
         const why = event.reason === 'execution_disabled'
           ? 'Not run — execution is disabled.'
@@ -2769,7 +2842,7 @@ function runTurn({ followId = null } = {}) {
         // output and exit events find nothing to write into.
         let card = cards.get(event.jobId);
         if (!card) {
-          card = approvalCard(event);
+          card = placeCard(approvalCard(event));
           cards.set(event.jobId, card);
         }
         // Whatever built it, the command is running now; offering to approve
@@ -2867,6 +2940,7 @@ function runTurn({ followId = null } = {}) {
        * would delete the reply so far.
        */
       case 'rate_limited': {
+        target().wrap.classList.remove('is-quiet');
         showWait(target().wrap, event.waitMs);
         working.set('Waiting to retry');
         break;
@@ -2887,6 +2961,7 @@ function runTurn({ followId = null } = {}) {
        */
       case 'retrying': {
         working.set('Waiting to retry');
+        target().wrap.classList.remove('is-quiet');
         showWait(target().wrap, event.waitMs, {
           lead: event.status ? `Provider error ${event.status}` : 'Could not reach the provider',
           tail: ` (attempt ${event.attempt})`,
@@ -6435,9 +6510,9 @@ function drawRuns(t, runs) {
     more.addEventListener('click', () => {
       more.replaceWith(...blocks.slice(0, hidden));
     });
-    t.bubble.before(more);
+    toolGroup(t.wrap).append(more);
   }
-  for (const block of shown) t.bubble.before(block);
+  for (const block of shown) toolGroup(t.wrap).append(block);
 
   // Whatever is still carried whole, offered as one gesture.
   const whole = runs.filter((run) => run.id && run.status && !groupCovering(run));

@@ -1409,6 +1409,38 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   fill, its command in a box of its own — so the room came out of the padding
   rather than out of anything that says what it is.
 */
+/*
+  Every command of a turn, in one bordered box above the reply.
+
+  The cards inside lose their own frame and are divided by a rule instead:
+  a box of boxes reads as nested structure, and there is none — it is one list
+  of what the turn ran. The full width of the turn, because a `.turn` lays its
+  children out from the start and a list of commands squeezed to its widest
+  line looks like a different element on every turn.
+*/
+.tool-group {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--field);
+  overflow: hidden;
+}
+.tool-group:empty { display: none; }
+.tool-group > .tool {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.tool-group > * + * { border-top: 1px solid var(--line); }
+.tool-group > .show-runs { padding: 6px 9px; text-align: left; }
+
+/* A round that has only run a command: its command is in the box above, so
+   an empty header per round is all it would add. Shown once it has words,
+   reasoning or a wait to report. */
+.turn.is-quiet { display: none; }
+
 .tool {
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -1557,7 +1589,7 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   pixels made the answer look like a seventh card. The rule is on the bubble
   rather than on the cards so it only ever appears once, at the join.
 */
-.turn > :is(.tool, .tool-collapsed, .show-runs, .tool-actions) + .bubble { margin-top: 9px; }
+.turn > :is(.tool-group, .tool, .tool-collapsed, .show-runs, .tool-actions) + .bubble { margin-top: 9px; }
 
 /* Quiet until the run is worth shrinking, like the turn controls are. */
 .tool-collapse { justify-content: flex-end; }

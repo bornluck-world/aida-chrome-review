@@ -222,6 +222,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D223](#d223) | After Send the transcript follows the turn, and pauses ten seconds while you use the panel | 2026-09-22 |
 | [D224](#d224) | What another device says is scrolled to, smoothly, on the reader clock | 2026-09-22 |
 | [D225](#d225) | A rename or a model pick reaches every device at once | 2026-09-22 |
+| [D226](#d226) | A turn's commands are one bordered box, and a finished turn is drawn once from its record | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -11896,3 +11897,52 @@ the four fields on the revision answer; three of them fail with the
 announcement removed from the route. The pinned key list in
 `session-sync.test.js` gained the four fields. Full suite 1,286 total, 1,282
 passing, 0 failing, 4 skipped.
+
+## D226
+### A turn's commands are one bordered box, and a finished turn is drawn once from its record
+
+Asked for: group the tool cards into one div with a border — all the tools of
+a turn in one box, the prose outside it.
+
+**`toolGroup(wrap)`** finds or makes a `div.tool-group` in a turn, after the
+reasoning and before the bubble. The cards inside lose their own frame and are
+divided by a rule, since a box of boxes suggests a nesting that is not there.
+
+**Getting every turn into it meant finding that a turn had three shapes.**
+Which one you saw depended on how the turn reached the screen:
+
+- **Streamed here:** every round's card was appended to the log on its own,
+  between that round's bubbles, with an "AIDA · round N" header per round.
+- **Picked up from another device:** the snapshot's cards were appended to the
+  end of the turn, *after* the actions row, without their run ids. Opening a
+  conversation shortly after a turn finished always took this road, because
+  `refreshLiveTurns` attaches to a lately finished turn to reconcile its
+  answer.
+- **Read back from disk:** `drawRuns` put them before the bubble.
+
+All three now put their cards in the one box: the live cards through
+`placeCard` into the first bubble's box, the snapshot's into the same box, and
+the reread's through `drawRuns`. A round bubble that has only run a command is
+hidden while the turn runs (`.is-quiet`) and appears once it has words,
+reasoning or a wait to report.
+
+**And a finished turn is drawn again from its record** (`settle()`, called
+from `finish()`), so every device ends on the reread shape. That was also a
+bug. The in-place redraw of [D224](#d224) removes nodes by the line they stand
+for, and a live turn's nodes stand for none, so a stale-save merge right after
+a turn drew the record *under* the live nodes. Traced live, it showed the
+whole reply twice; the full rebuild it replaced had hidden this by clearing
+everything. `settle` keeps the panel's own notes and errors, and puts them
+back after.
+
+**Verification:** live on the web panel. A three-command turn showed all three
+commands in one box during the run, with the working line under it and no
+per-round headers. The sender and a following device then ended with the
+identical shape (`who > thinking > tool-group > Summarise > bubble > took >
+actions`), no loose cards, no duplicates and the same duration. After a reload
+the same shape. Probe hygiene: 60 pages left open by earlier probes had been
+saving this conversation concurrently and producing "changed elsewhere"
+refusals. They were closed, and the helper closes its page and context now.
+One new test in `chat-ui.test.js` for the three roads into the box, its
+border, and `settle()` in `finish()`; the spacing guard now names the box.
+Full suite 1,287 total, 1,283 passing, 0 failing, 4 skipped.
