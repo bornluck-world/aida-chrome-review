@@ -11002,8 +11002,8 @@ so no path the panel could give meant anything here. And **Browse…** opened th
 agent's own dialog ([D205](#d205)) on a screen nobody was in front of, with no
 timeout, so the button simply hung.
 
-**So the web panel uploads.** `POST /files/upload?session=…&name=…` takes the
-file itself as the body and streams it into `.aida/uploads/<session>/`. It
+**So the web panel uploads.** `POST /files/upload?name=…` takes the file
+itself as the body and streams it into `.aida/uploads/`, beside `index.json`. It
 answers with the same description `/files/stat` gives, named as it was sent.
 The panel then attaches the result through the same `attachFiles` a picked file
 goes through, so the badge, the draft line and what the model does with it are
@@ -11032,9 +11032,14 @@ never reaches the disk. A name from another computer's browser can be long,
 collide, or carry characters a shell must be careful with, and the model types
 this path into commands. What each file was called goes in
 **`.aida/uploads/index.json`, flat: `{ "<stored name>": "<uploaded name>" }`**,
-so a person opening it reads it at a glance. Because the key carries no
-session, a stored name must be unique across every folder, not just its own.
-So choosing the name, the rename and the index write happen together, one
+so a person opening it reads it at a glance.
+
+**One flat folder, not one per conversation.** The files sit beside
+`index.json`, so a key is the whole address of the file in that folder. An
+earlier version put each conversation's uploads in `uploads/<session>/`, which
+left the flat index naming files it could not locate on its own. With no
+folder to choose, the upload no longer takes a session at all, and the
+session-id check that guarded the folder name went with it. Choosing the name, the rename and the index write happen together, one
 upload at a time through a chain per process, and a name is taken if it is in
 the index or in the folder. The same bytes twice in one second get `-2`. That
 way two uploads finishing together can neither pick the same name nor erase
@@ -11051,9 +11056,8 @@ it could open. The original is kept rather than the resized copy because a tool
 reading it wants every pixel.
 
 **What keeps it safe.**
-- **The session id must be one the store issued** (`isSessionId`, then
-  `sessions.get`). That is what stops it naming a directory.
-- **No sent name reaches the disk**, only a plain extension.
+- **Nothing the sender says reaches the path.** The folder is fixed, and only
+  a plain extension survives from the sent name.
 - **A refused or cut-off upload leaves no `.part`** and no index line.
 - **Metadata out, never contents**, the same rule as `/files/stat`.
 - **A JSON body is refused with 415**, since the parser has already consumed
@@ -11063,8 +11067,7 @@ reading it wants every pixel.
 - **A cookie session reaches it through the remote guard like any API
   route**, and a request without a credential is a 401.
 
-Uploads are not removed when a conversation is deleted, because delete only
-hides it ([D180](#d180)) and a hidden conversation can come back. The extension
+Uploads belong to no conversation, so deleting one removes none. The extension
 is unchanged, since there Browse… opens the dialog on the machine it is
 sitting at. There is no progress bar: `fetch` reports none for a request body,
 so a large upload shows "Uploading…" on the button until it lands.

@@ -11,30 +11,27 @@ import {
   saveUpload, storedName, uploadStamp, uploadExtension, displayName, readIndex, UPLOAD_MAX_BYTES,
 } from '../src/uploads.js';
 
-async function withSession(t) {
+async function withAgent(t) {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const auth = { authorization: `Bearer ${agent.token}` };
-  const session = await (await agent.fetch('/sessions', {
-    method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: '{}',
-  })).json();
-  const upload = (name, body, { sessionId = session.id, headers = {} } = {}) => agent.fetch(
-    `/files/upload?${new URLSearchParams({ session: sessionId ?? '', name })}`,
+  const upload = (name, body, { headers = {} } = {}) => agent.fetch(
+    `/files/upload?${new URLSearchParams({ name })}`,
     { method: 'POST', headers: { ...auth, 'content-type': 'application/octet-stream', ...headers }, body },
   );
-  return { agent, upload, sessionId: session.id, home: agent.ctx.config.home };
+  return { agent, upload, home: agent.ctx.config.home };
 }
 
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 const STORED = /^\d{8}-\d{6}-[0-9a-f]{16}(-\d+)?(\.[a-z0-9]+)?$/;
 
-test('an upload is stored as time-hash under the conversation, and answered with the name it was sent as', async (t) => {
-  const { upload, sessionId, home } = await withSession(t);
+test('an upload is stored as time-hash beside index.json, and answered with the name it was sent as', async (t) => {
+  const { upload, home } = await withAgent(t);
   const res = await upload('remote notes.txt', 'hello');
   assert.equal(res.status, 200);
   const file = await res.json();
 
-  assert.equal(dirname(file.path), join(home, 'uploads', sessionId));
+  assert.equal(dirname(file.path), join(home, 'uploads'), 'the same folder as index.json, no subfolder');
   assert.match(file.stored, STORED);
   assert.equal(basename(file.path), file.stored);
   assert.ok(file.stored.endsWith(`-${sha('hello').slice(0, 16)}.txt`), 'the hash is of the bytes, the extension kept');
@@ -46,7 +43,7 @@ test('an upload is stored as time-hash under the conversation, and answered with
 });
 
 test('the index is { stored name: uploaded name } and nothing else', async (t) => {
-  const { upload, home } = await withSession(t);
+  const { upload, home } = await withAgent(t);
   const a = await (await upload('a.png', 'one')).json();
   const b = await (await upload('C:\\docs\\b.pdf', 'two')).json();
 
@@ -55,7 +52,7 @@ test('the index is { stored name: uploaded name } and nothing else', async (t) =
 });
 
 test('uploads finishing together are all in the index, under names of their own', async (t) => {
-  const { upload, home } = await withSession(t);
+  const { upload, home } = await withAgent(t);
   // The same bytes eight times at once: same second, same hash, so every one
   // of them wants the same name.
   const all = await Promise.all(Array.from({ length: 8 }, (_, i) => upload(`f${i}.txt`, 'same').then((r) => r.json())));
@@ -64,13 +61,15 @@ test('uploads finishing together are all in the index, under names of their own'
   for (const file of all) assert.equal(index[file.stored], file.name);
 });
 
-test('a stored name is unique across conversations, since the index key has no session in it', async (t) => {
-  const { agent, upload } = await withSession(t);
-  const other = await (await agent.fetch('/sessions', {
-    method: 'POST', headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' }, body: '{}',
-  })).json();
-  const [a, b] = await Promise.all([upload('x.txt', 'dup'), upload('x.txt', 'dup', { sessionId: other.id })].map((p) => p.then((r) => r.json())));
-  assert.notEqual(a.stored, b.stored);
+test('the uploads folder is flat: every file beside index.json, and nothing nested', async (t) => {
+  const { upload, home } = await withAgent(t);
+  await upload('a.txt', 'one');
+  await upload('b.png', 'two');
+  const entries = readdirSync(join(home, 'uploads'), { withFileTypes: true });
+  assert.deepEqual(entries.filter((e) => e.isDirectory()), [], 'no folder per conversation');
+  const names = entries.map((e) => e.name).sort();
+  assert.deepEqual(names.filter((n) => n !== 'index.json').sort(), Object.keys(readIndex(home)).sort(),
+    'the folder holds exactly what the index names, and the index');
 });
 
 test('the same bytes sent twice in one second are kept twice, not over each other', () => {
@@ -99,31 +98,22 @@ test('only an extension survives from the sent name, and only a plain one', () =
 });
 
 test('a sent name never reaches the disk, so it cannot leave the folder', async (t) => {
-  const { upload, sessionId } = await withSession(t);
+  const { upload, home } = await withAgent(t);
   for (const name of ['../../token', '..\\..\\token', 'C:\\Windows\\evil.exe', '/etc/passwd', 'CON']) {
     const file = await (await upload(name, 'x')).json();
-    assert.equal(dirname(file.path).endsWith(join('uploads', sessionId)), true, `${name} stayed inside`);
+    assert.equal(dirname(file.path), join(home, 'uploads'), `${name} stayed inside`);
     assert.match(file.stored, STORED);
-  }
-});
-
-test('only a conversation the agent issued can be uploaded into', async (t) => {
-  const { upload } = await withSession(t);
-  for (const sessionId of ['../keys', 'c-nothere-0000', '']) {
-    const res = await upload('a.txt', 'x', { sessionId });
-    assert.equal(res.status, 400);
-    assert.equal((await res.json()).error, 'invalid_session_id');
   }
 });
 
 test('a declared size over 1 GB is refused before the body is read', async (t) => {
   assert.equal(UPLOAD_MAX_BYTES, 1024 * 1024 * 1024);
-  const { agent, sessionId, home } = await withSession(t);
+  const { agent, home } = await withAgent(t);
   // Raw http, because fetch will not send a length it can see is false. The
   // body claims a gigabyte and a byte and carries one: the answer has to come
   // from the header alone, or this would wait for bytes that never arrive.
   const { status, body } = await new Promise((resolve, reject) => {
-    const req = request(`${agent.base}/files/upload?session=${sessionId}&name=big.bin`, {
+    const req = request(`${agent.base}/files/upload?name=big.bin`, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${agent.token}`,
@@ -147,9 +137,9 @@ test('a stream past the cap is refused and leaves nothing behind', async () => {
   const home = mkdtempSync(join(tmpdir(), 'aida-upload-'));
   try {
     const stream = Readable.from([Buffer.alloc(600), Buffer.alloc(600)]);
-    await assert.rejects(saveUpload({ home, sessionId: 'c-abc-1', name: 'a.bin', stream, max: 1000 }), { code: 'too_large' });
+    await assert.rejects(saveUpload({ home, name: 'a.bin', stream, max: 1000 }), { code: 'too_large' });
     await new Promise((r) => setTimeout(r, 50));
-    assert.deepEqual(readdirSync(join(home, 'uploads', 'c-abc-1')), [], 'no .part left');
+    assert.deepEqual(readdirSync(join(home, 'uploads')), [], 'no .part left');
     assert.deepEqual(readIndex(home), {});
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -157,14 +147,14 @@ test('a stream past the cap is refused and leaves nothing behind', async () => {
 });
 
 test('a JSON body is refused, since the parser has already eaten it', async (t) => {
-  const { upload } = await withSession(t);
+  const { upload } = await withAgent(t);
   const res = await upload('a.txt', '{"x":1}', { headers: { 'content-type': 'application/json' } });
   assert.equal(res.status, 415);
 });
 
 test('an upload needs the same credential as every other route', async (t) => {
-  const { agent, sessionId } = await withSession(t);
-  const res = await agent.fetch(`/files/upload?session=${sessionId}&name=a.txt`, {
+  const { agent } = await withAgent(t);
+  const res = await agent.fetch('/files/upload?name=a.txt', {
     method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: 'x',
   });
   assert.equal(res.status, 401);

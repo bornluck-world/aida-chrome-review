@@ -9,7 +9,7 @@ import { aidaHome } from './config.js';
  * A file attached in Chat is attached as its *path*, and the model reads it
  * through `run_shell` on this machine. From the web panel on another computer
  * there is no path to give: the file is over there. So the web panel uploads
- * it, it lands in `.aida/uploads/<session>/`, and from then on it is attached
+ * it, it lands in `.aida/uploads/`, and from then on it is attached
  * exactly like a file picked here — by the path it now has.
  *
  * **Stored under a name this agent makes, not the one it arrived with:**
@@ -20,9 +20,10 @@ import { aidaHome } from './config.js';
  * of that. What it was called is kept in `uploads/index.json` as
  * `{ stored: uploaded }`, and is what the panel shows.
  *
- * Per conversation, so what one chat was given does not appear in another's
- * folder. Inside `.aida`, so the owner-only ACL on the store ([D191]) covers
- * them by inheritance with no call of its own.
+ * **One folder, beside `index.json`**, not one per conversation: the index is
+ * keyed by the stored name alone, and a flat folder is what makes that key the
+ * whole address of the file. Inside `.aida`, so the owner-only ACL on the store
+ * ([D191]) covers them by inheritance with no call of its own.
  */
 
 export const UPLOADS_DIR = 'uploads';
@@ -32,7 +33,7 @@ export const INDEX_FILE = 'index.json';
  * The largest upload accepted.
  *
  * The body is streamed to disk rather than buffered, so this is a limit on
- * what is worth putting in a conversation's folder, not on memory.
+ * what is worth uploading, not on memory.
  */
 export const UPLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
@@ -79,9 +80,9 @@ export const indexPath = (home = aidaHome()) => join(home, UPLOADS_DIR, INDEX_FI
 /**
  * `{ "<stored name>": "<name it was uploaded as>" }`, and nothing else.
  *
- * Flat, so a person opening it reads it at a glance. The stored name is the
- * key on its own, without the session, which is why `placeUpload` makes it
- * unique across every folder rather than within one.
+ * Flat, so a person opening it reads it at a glance, and the files sit beside
+ * it, so a key is the file's whole name in this folder. `placeUpload` checks
+ * both the index and the folder before choosing one.
  */
 export function readIndex(home = aidaHome()) {
   try {
@@ -130,13 +131,13 @@ function placeUpload({ home, dir, part, at, sha256, name }) {
  * Hashed as it is written, since the name depends on the digest and a second
  * pass over a gigabyte would double the wait. It is written to a `.part` file
  * first and renamed once the digest is known; a refused or broken upload
- * leaves nothing behind. The session id is checked by the caller against the
- * store, which is what keeps it from naming a directory.
+ * leaves nothing behind. Nothing the sender says reaches the path: the folder
+ * is fixed and the name is made here.
  *
  * Throws with `code` `too_large` past the cap, or `aborted` if the sender went.
  */
-export function saveUpload({ home = aidaHome(), sessionId, name, stream, max = UPLOAD_MAX_BYTES, now = () => new Date() }) {
-  const dir = join(home, UPLOADS_DIR, sessionId);
+export function saveUpload({ home = aidaHome(), name, stream, max = UPLOAD_MAX_BYTES, now = () => new Date() }) {
+  const dir = join(home, UPLOADS_DIR);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const part = join(dir, `.part-${randomBytes(6).toString('hex')}`);
   const hash = createHash('sha256');

@@ -3,7 +3,6 @@ import { stat } from 'node:fs/promises';
 import { isAbsolute, basename, extname, dirname } from 'node:path';
 import { log } from '../logger.js';
 import { lastFileDir, setLastFileDir } from '../panel-state.js';
-import { isSessionId } from '../sessions/store.js';
 import { saveUpload, UPLOAD_MAX_BYTES } from '../uploads.js';
 
 /**
@@ -90,8 +89,8 @@ export function fileRoutes(ctx) {
    * Take a file from another computer and attach it by the path it lands at.
    *
    * For the web panel, whose files are on the computer it is open on: a path
-   * there means nothing here. The bytes are written under
-   * `.aida/uploads/<session>/` and the reply is the same description `stat`
+   * there means nothing here. The bytes are written into `.aida/uploads/`,
+   * beside its `index.json`, and the reply is the same description `stat`
    * gives, so the panel attaches the result exactly as it attaches a file
    * picked on this machine — and the model reads it the same way, through the
    * shell and its approval.
@@ -99,8 +98,8 @@ export function fileRoutes(ctx) {
    * **Writes, never reads.** Nothing here returns contents, so the rule the
    * route above keeps is kept: the bytes go in, only metadata comes back.
    *
-   * **The body is the file**, streamed to disk: `?session=…&name=…` says where
-   * and what it was called. Not JSON with base64 in it — a gigabyte would have
+   * **The body is the file**, streamed to disk: `?name=…` says what it was
+   * called. Not JSON with base64 in it — a gigabyte would have
    * to be one string on both sides, and V8 refuses a string that long.
    */
   router.post('/files/upload', async (req, res) => {
@@ -110,12 +109,7 @@ export function fileRoutes(ctx) {
       res.set('Connection', 'close');
       return res.status(status).json({ error, detail });
     };
-    const sessionId = req.query.session;
     const name = typeof req.query.name === 'string' ? req.query.name : '';
-    // Only an id the store issued: this is what stops it naming a directory.
-    if (!isSessionId(sessionId) || !ctx.sessions?.get(sessionId)) {
-      return refuse(400, 'invalid_session_id', 'Upload into a conversation that exists.');
-    }
     // A JSON body has already been consumed by the parser, so there is no
     // stream left to save.
     if (req.is('application/json')) {
@@ -128,7 +122,7 @@ export function fileRoutes(ctx) {
     }
 
     try {
-      const saved = await saveUpload({ ...at, sessionId, name, stream: req });
+      const saved = await saveUpload({ ...at, name, stream: req });
       log.info('file_upload', { bytes: saved.bytes, ext: extname(saved.path) || null });
       // Described like any file here, but *named* as it was sent: the stored
       // name is for the shell, the original is for the person reading the tag.

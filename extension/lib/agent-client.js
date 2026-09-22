@@ -517,13 +517,12 @@ export async function pickFiles() {
 }
 
 /**
- * Save a file from this computer into the conversation's uploads folder on the
- * agent's, and get back its description there — the same shape `statFile`
+ * Save a file from this computer into the uploads folder on the agent's, and get back its description there — the same shape `statFile`
  * gives, named as it was sent. For the web panel, whose files are on another
  * computer. `blob` is a File or Blob, sent as the body.
  */
-export async function uploadFile({ sessionId, name, blob }) {
-  const query = new URLSearchParams({ session: sessionId, name: name ?? '' });
+export async function uploadFile({ name, blob }) {
+  const query = new URLSearchParams({ name: name ?? '' });
   return request(`/files/upload?${query}`, { method: 'POST', raw: blob });
 }
 

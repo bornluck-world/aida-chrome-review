@@ -3919,7 +3919,7 @@ el('attachFile')?.addEventListener('click', () => {
   if (!modal || !input) return;
   input.value = '';
   el('filePathNote').textContent = WEB_PANEL
-    ? 'Browse… uploads from this computer into the conversation\'s folder on the agent\'s; a typed path is one on the agent\'s computer. AIDA reads the parts it needs, which needs execution enabled.'
+    ? 'Browse… uploads from this computer into AIDA\'s uploads folder on the agent\'s; a typed path is one on the agent\'s computer. AIDA reads the parts it needs, which needs execution enabled.'
     : 'The path is what gets attached, not the contents — AIDA reads the parts it needs, which needs execution enabled.';
   modal.hidden = false;
   input.focus();
@@ -4037,14 +4037,13 @@ function attachFiles(files) {
 }
 
 /**
- * Send bytes from this computer to the conversation's uploads folder.
+ * Send bytes from this computer to the agent's uploads folder.
  *
  * The web panel's answer to "a file here is not a path there": once it is in
- * `.aida/uploads/<session>/` it has a path the agent's shell can read, and it
- * is attached by that path like anything else. Resolves to the agent's reply.
+ * `.aida/uploads/` it has a path the agent's shell can read, and it is
+ * attached by that path like anything else. Resolves to the agent's reply.
  */
 async function uploadBlob(blob, name) {
-  if (!session?.id) return { ok: false, error: 'no_session', detail: 'Open or start a conversation first.' };
   // Said here rather than after a gigabyte has crossed the network to be
   // refused. The agent checks again; this is only the early answer.
   if (blob.size > UPLOAD_MAX_BYTES) {
@@ -4052,7 +4051,7 @@ async function uploadBlob(blob, name) {
   }
   // The blob itself, not base64: in the web panel the handler runs in this
   // page, so it is handed over as it is and streamed from disk by fetch.
-  return send(MSG.FILE_UPLOAD, { sessionId: session.id, name, blob });
+  return send(MSG.FILE_UPLOAD, { name, blob });
 }
 
 /** The agent's cap on one upload, mirrored for the early answer above. */
