@@ -22,6 +22,29 @@ import { createHandlers, dispatch, servePort } from '../lib/worker-handlers.js';
 const csrf = document.querySelector('meta[name="aida-csrf"]')?.content ?? '';
 document.documentElement.dataset.web = '1';
 
+/*
+ * The height that is actually visible, for the page to fit into (D215).
+ *
+ * iOS Safari does not shrink the page for the on-screen keyboard; it slides
+ * the page up under it, so a panel sized to `100dvh` has its composer covered
+ * by the keys it is being typed with. The visual viewport does shrink, so its
+ * height becomes `--aida-vh` and the panel is sized to that. Android already
+ * resizes for the keyboard (`interactive-widget=resizes-content`), and there
+ * this simply agrees with `dvh`.
+ */
+const viewport = globalThis.visualViewport;
+if (viewport) {
+  const fit = () => {
+    document.documentElement.style.setProperty('--aida-vh', `${Math.round(viewport.height)}px`);
+    // Undo the scroll iOS applies to bring a focused field into view: the page
+    // is now exactly the visible height, so any offset is the keyboard's push.
+    if (window.scrollY !== 0) window.scrollTo(0, 0);
+  };
+  viewport.addEventListener('resize', fit);
+  viewport.addEventListener('scroll', fit);
+  fit();
+}
+
 // The agent serves the login page to a request with no session, so a reload is
 // the whole of "go to sign-in". Once: several requests in flight all fail
 // together, and one reload is the answer to all of them.

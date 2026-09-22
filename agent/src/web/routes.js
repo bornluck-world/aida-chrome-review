@@ -62,7 +62,13 @@ function attr(value) {
  * from what is served.
  */
 export function panelHtml({ csrf, source = readFileSync(join(EXTENSION, 'sidepanel', 'index.html'), 'utf8') }) {
-  const head = `<head>\n    <base href="/ext/sidepanel/" />\n    <meta name="aida-csrf" content="${attr(csrf)}" />`;
+  // The viewport is the web copy's alone: a side panel has no viewport to
+  // declare, and a phone without one lays the page out 980px wide and shrinks
+  // it. Zoom is locked by decision (D215), which also stops iOS zooming in on
+  // a focused field. `resizes-content` has Android shrink the page for the
+  // keyboard, so the composer stays above it; iOS is handled in the shim.
+  const viewport = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content';
+  const head = `<head>\n    <base href="/ext/sidepanel/" />\n    <meta name="viewport" content="${viewport}" />\n    <meta name="aida-csrf" content="${attr(csrf)}" />`;
   const shim = '<script type="module" src="/ext/web/shim.js"></script>\n    <script type="module" src="panel.js"></script>';
   const out = source
     .replace(/<head>/i, head)

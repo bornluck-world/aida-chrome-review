@@ -193,6 +193,18 @@ test('signed in, / is the real side panel with the shim injected', async (t) => 
   assert.match(page, /id="composer"/, 'this is the extension\'s own markup');
 });
 
+test('the served copy declares a phone viewport, and the extension\'s own page does not', async () => {
+  // Without one a phone lays the page out 980px wide and shrinks it (D215).
+  const page = panelHtml({ csrf: 'x' });
+  const viewport = /<meta name="viewport" content="([^"]+)"/.exec(page)?.[1] ?? '';
+  for (const part of ['width=device-width', 'maximum-scale=1', 'user-scalable=no', 'viewport-fit=cover', 'interactive-widget=resizes-content']) {
+    assert.ok(viewport.includes(part), `viewport has ${part}`);
+  }
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /name="viewport"/, 'a side panel has no viewport to declare; only the web copy gets one');
+});
+
 test('the panel markup refuses to be served without its shim', () => {
   assert.throws(() => panelHtml({ csrf: 'x', source: '<html><head></head><body>changed</body></html>' }), /shim could not be injected/);
 });

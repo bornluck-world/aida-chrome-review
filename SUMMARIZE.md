@@ -211,6 +211,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D212](#d212) | A capture passes through what refuses it, and decrypts what is relaunched to trust it | 2026-09-22 |
 | [D213](#d213) | Files and images from the web panel are uploaded (1 GB each, stored as time-hash), then attached by the path they land at | 2026-09-22 |
 | [D214](#d214) | The user-agent tests read the captured headers from config.json | 2026-09-22 |
+| [D215](#d215) | The web panel fits a phone, and is a centered column on a wide screen | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -11124,3 +11125,53 @@ Tests that feed in a made-up header to test precedence (`codex/9.9.9
 **Proven:** the four user-agent files pass, 80 of 80, and the full suite is 1,188 total, 1,184 passing, **0 failing**, 4 skipped. The helpers reject the
 old shapes (`codex/0.154.0 (x)`, `claude-cli/… (external, sdk-cli)`), so the
 tests can still fail.
+
+## D215
+### The web panel fits a phone, and is a centered column on a wide screen
+
+The served panel ([D210](#d210)) is the side panel's own page, and a side panel
+has no viewport to declare. So on a phone, 8787 was laid out 980px wide and
+shrunk: legible only by zooming, and the composer a sliver at the bottom.
+
+**Decided with the user:** fit it and fix what phones get wrong, lock zoom,
+center it on wide screens, and check both iPhone and Android sizes.
+
+- **A viewport tag, in the served copy only.** `panelHtml` injects
+  `width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no,
+  viewport-fit=cover, interactive-widget=resizes-content` beside the
+  `<base>` and CSRF meta. The extension's `index.html` is untouched, and a test
+  holds both halves of that. Locking zoom was the user's call; it also stops
+  iOS zooming in on a focused field.
+- **Sized to what is visible.** `100vh` on a phone includes the browser's bars
+  and, on iOS, the keyboard. Android resizes the page for the keyboard because
+  of `interactive-widget=resizes-content`. iOS does not: it slides the page up
+  under the keys. So the shim writes the visual viewport's height to
+  `--aida-vh` on every resize and scroll, and undoes the scroll iOS applies.
+  The body is `height: var(--aida-vh, 100dvh)`. The page itself never scrolls
+  (`overflow: hidden`, `overscroll-behavior: none`); the transcript does.
+- **Safe-area padding** on the body, so the bar clears a notch and the
+  composer clears the home indicator.
+- **16px typing fields on touch screens** (`pointer: coarse`): the textarea and
+  text, password and search inputs. Selects stay as they were: at 16px the
+  session and model selects towered over their row and cut the model name
+  short, and a select is read, not typed into.
+- **A centered 720px column on wide screens**, with a hairline either side
+  from 760px up. The panel was designed at ~345px, and a chat reads best under
+  ~720px.
+
+All of it is under `html[data-web]` in `panel.css`, which only the served copy
+sets, so the extension is unchanged.
+
+**Proven** in headless Chrome over the Wi-Fi address, with device emulation,
+touch and a mobile user agent:
+- iPhone 390×844 and Android 412×915: the body fills the screen exactly, there
+  is no sideways scroll, the composer ends at 829 and 900, the input is 16px,
+  and `--aida-vh` matches the window.
+- 1440×900: the body is 720px wide at x=360, the input stays at 13.5px.
+- Screenshots of all three were checked, and the select rule was changed after
+  the first iPhone shot.
+
+**Not proven:** the on-screen keyboard itself. Headless Chrome has none to
+raise, so the iOS `--aida-vh` path and Android's resize are reasoned from how
+each browser documents them, not watched. On a real phone, opening the
+composer should keep it above the keys.

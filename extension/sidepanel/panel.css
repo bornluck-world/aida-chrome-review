@@ -2979,3 +2979,48 @@ html[data-web] #attachShotDesktop,
 html[data-web] #attachMonitors {
   display: none !important;
 }
+
+/*
+ * The web panel on a phone, and on a screen much wider than a side panel (D215).
+ *
+ * Sized to what is visible rather than to `100vh`, which on a phone includes
+ * the browser's own bars and, on iOS, the keyboard: `--aida-vh` is the visual
+ * viewport's height, kept by the shim, with `100dvh` before it has run. The
+ * page itself never scrolls — the transcript does — so a flick past the end
+ * does not drag the whole panel and its composer with it.
+ *
+ * Padded by the safe-area insets (the viewport says `viewport-fit=cover`), so
+ * the bar clears a notch and the composer clears the home indicator.
+ *
+ * On a wide screen the panel is a centered column rather than 1,900px lines:
+ * it was designed at ~345px, and a chat reads best under ~720px.
+ */
+html[data-web] {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--bg);
+}
+html[data-web] body.panel {
+  height: var(--aida-vh, 100dvh);
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+@media (min-width: 760px) {
+  html[data-web] body.panel { border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+}
+/*
+ * Readable under a thumb. The panel's fields are 11-12px for a desktop side
+ * panel; on a touch screen that is too small to type into comfortably. Zoom
+ * is locked, so this is the only way a field gets bigger. Fields you type in
+ * only: a select at 16px towered over the row it sits in and cut the model
+ * name short, and a select is read, not typed into.
+ */
+@media (pointer: coarse) {
+  html[data-web] textarea,
+  html[data-web] input[type='text'],
+  html[data-web] input[type='password'],
+  html[data-web] input[type='search'] { font-size: 16px; }
+}
