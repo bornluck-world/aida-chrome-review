@@ -6,9 +6,10 @@ import { startTestAgent } from './helpers.js';
 /**
  * One conversation open on two devices (D216).
  *
- * Each panel saves the whole transcript, so the agent counts a revision and
- * refuses a save built on an old one; the panel merges and saves again, and an
- * idle panel polls the revision to pick up what the other device said.
+ * Each panel saves the whole transcript, so the agent stamps it from one clock
+ * and refuses a save built on an older stamp; the panel merges and saves again,
+ * and an idle panel polls the stamp to pick up what the other device said
+ * ([D233](../../SUMMARIZE.md#d233)).
  */
 
 async function withAgent(t) {
@@ -25,61 +26,82 @@ async function withAgent(t) {
 
 const line = (id, role, content) => ({ id, role, content });
 
-test('a new conversation starts at revision 0, and each transcript write raises it', async (t) => {
+const STAMP = /^\d{14}\.\d{4}$/;
+
+test('a new conversation is stamped, and each transcript write moves the stamp on', async (t) => {
   const { call, id, session } = await withAgent(t);
-  assert.equal(session.rev, 0);
+  assert.match(session.at, STAMP);
 
-  const first = await call('PATCH', `/sessions/${id}`, { messages: [line('m1', 'user', 'hi')], baseRev: 0 });
+  const first = await call('PATCH', `/sessions/${id}`, { messages: [line('m1', 'user', 'hi')], baseAt: session.at });
   assert.equal(first.status, 200);
-  assert.equal(first.body.rev, 1);
+  // Fixed width, so later reads as greater with no parsing at any reader.
+  assert.ok(first.body.at > session.at, `${first.body.at} is after ${session.at}`);
 
-  const rev = await call('GET', `/sessions/${id}/rev`);
-  assert.deepEqual({ id: rev.body.id, rev: rev.body.rev }, { id, rev: 1 });
-  assert.equal(rev.body.messages, undefined, 'the cheap question, not the transcript');
+  const sync = await call('GET', `/sessions/${id}/sync`);
+  assert.deepEqual({ id: sync.body.id, at: sync.body.at }, { id, at: first.body.at });
+  assert.equal(sync.body.messages, undefined, 'the cheap question, not the transcript');
 });
 
-test('a rename or a model pick does not move the revision', async (t) => {
-  const { call, id } = await withAgent(t);
-  await call('PATCH', `/sessions/${id}`, { title: 'Renamed' });
-  await call('PATCH', `/sessions/${id}`, { provider: 'claude', model: 'claude-opus-5' });
-  assert.equal((await call('GET', `/sessions/${id}/rev`)).body.rev, 0,
+test('a rename or a model pick moves the settings stamp, not the transcript stamp', async (t) => {
+  const { call, id, session } = await withAgent(t);
+  const renamed = await call('PATCH', `/sessions/${id}`, { title: 'Renamed' });
+  const picked = await call('PATCH', `/sessions/${id}`, { provider: 'claude', model: 'claude-opus-5' });
+  const sync = await call('GET', `/sessions/${id}/sync`);
+  assert.equal(sync.body.at, session.at,
     'the other device\'s next save must not look stale over a setting');
+  // But settings are ordered among themselves, which is how a device drops one
+  // that a newer one overtook.
+  assert.ok(renamed.body.metaAt > session.metaAt, 'a rename is stamped');
+  assert.ok(picked.body.metaAt > renamed.body.metaAt, 'and so is the model after it');
+  assert.equal(sync.body.metaAt, picked.body.metaAt);
+
+  // A save naming the settings it is already on moves nothing: a panel sends
+  // the model with every rename, and a stamp per save would have every device
+  // re-applying settings nobody touched.
+  const quiet = await call('PATCH', `/sessions/${id}`, { title: 'Renamed', provider: 'claude', model: 'claude-opus-5' });
+  assert.equal(quiet.body.metaAt, picked.body.metaAt, 'a setting nobody changed is not news');
 });
 
-test('a save built on an old revision is refused, and the newer transcript is kept', async (t) => {
-  const { call, id } = await withAgent(t);
+test('a save built on an older stamp is refused, and the newer transcript is kept', async (t) => {
+  const { call, id, session } = await withAgent(t);
   // The phone says something first.
-  await call('PATCH', `/sessions/${id}`, { messages: [line('m1', 'user', 'from the phone')], baseRev: 0 });
-  // The desk, still at revision 0, saves its own list, which lacks that line.
-  const stale = await call('PATCH', `/sessions/${id}`, { messages: [line('m2', 'user', 'from the desk')], baseRev: 0 });
+  const phone = await call('PATCH', `/sessions/${id}`, { messages: [line('m1', 'user', 'from the phone')], baseAt: session.at });
+  // The desk, still on the stamp it read at the start, saves its own list,
+  // which lacks that line.
+  const stale = await call('PATCH', `/sessions/${id}`, { messages: [line('m2', 'user', 'from the desk')], baseAt: session.at });
   assert.equal(stale.status, 409);
   assert.equal(stale.body.error, 'stale_session');
-  assert.equal(stale.body.rev, 1);
+  // The refusal names where the conversation actually is, so the panel merges
+  // against it rather than asking again to find out.
+  assert.equal(stale.body.at, phone.body.at);
 
   const kept = await call('GET', `/sessions/${id}`);
   assert.deepEqual(kept.body.messages.map((m) => m.content), ['from the phone'], 'nothing was overwritten');
 });
 
-test('a save without baseRev is accepted as before', async (t) => {
+test('a save without baseAt is accepted as before', async (t) => {
   const { call, id } = await withAgent(t);
-  await call('PATCH', `/sessions/${id}`, { messages: [line('m1', 'user', 'a')] });
+  const one = await call('PATCH', `/sessions/${id}`, { messages: [line('m1', 'user', 'a')] });
   const res = await call('PATCH', `/sessions/${id}`, { messages: [line('m1', 'user', 'a'), line('m2', 'assistant', 'b')] });
   assert.equal(res.status, 200);
-  assert.equal(res.body.rev, 2);
+  assert.ok(res.body.at > one.body.at);
 });
 
-test('baseRev must be a non-negative integer', async (t) => {
+test('baseAt must be a timecode', async (t) => {
   const { call, id } = await withAgent(t);
-  for (const baseRev of [-1, 1.5, '0', null]) {
-    const res = await call('PATCH', `/sessions/${id}`, { messages: [], baseRev });
-    assert.equal(res.status, 400, `${JSON.stringify(baseRev)} refused`);
+  // A counter, a truncated stamp, a number, a human-readable date and null: a
+  // reader that took any of these would be comparing something that is not a
+  // time against something that is.
+  for (const baseAt of [0, 1, '20260923000000.12', '20260923000000', 20260923000000.1234, '2026-09-23 00:00:00.0000', null]) {
+    const res = await call('PATCH', `/sessions/${id}`, { messages: [], baseAt });
+    assert.equal(res.status, 400, `${JSON.stringify(baseAt)} refused`);
   }
 });
 
-test('the revision route answers only for a conversation that exists', async (t) => {
+test('the sync route answers only for a conversation that exists', async (t) => {
   const { call } = await withAgent(t);
-  assert.equal((await call('GET', '/sessions/c-nothere-0000/rev')).status, 404);
-  assert.equal((await call('GET', '/sessions/..%2Fkeys/rev')).status, 400);
+  assert.equal((await call('GET', '/sessions/c-nothere-0000/sync')).status, 404);
+  assert.equal((await call('GET', '/sessions/..%2Fkeys/sync')).status, 400);
 });
 
 /* ---------- the panel's half, lifted out of panel.js (D139) ---------- */
@@ -110,21 +132,21 @@ test('merging an unchanged list changes nothing', () => {
   assert.deepEqual(mergeById([], []), []);
 });
 
-test('the panel sends the revision with every transcript save, and polls only while idle', () => {
+test('the panel sends the timecode with every transcript save, and polls only while idle', () => {
   // The wiring, per function body: a file-wide search would pass on any
   // mention anywhere.
   const body = (name) => {
     const from = panelJs.indexOf(`function ${name}(`);
     return panelJs.slice(from, panelJs.indexOf('\n}\n', from));
   };
-  assert.match(body('patchTranscript'), /baseRev:/);
+  assert.match(body('patchTranscript'), /baseAt:/);
   // One writer, reached by the debounced save and by the one Send makes now.
   assert.match(body('flushTranscript'), /stale_session/);
   assert.match(body('flushTranscript'), /patchTranscript\(target\)/);
   assert.match(body('saveTranscript'), /flushTranscript\(target\)/);
   assert.match(body('saveTranscriptNow'), /flushTranscript\(target\)/);
   for (const name of ['saveTranscript', 'saveTranscriptNow', 'flushTranscript']) {
-    assert.doesNotMatch(body(name), /send\(MSG\.SESSION_PATCH/, 'no save that skips the revision');
+    assert.doesNotMatch(body(name), /send\(MSG\.SESSION_PATCH/, 'no save that skips the timecode');
   }
   const sync = body('syncOpenSession');
   for (const guard of ['port', 'transcriptTimer', 'savesInFlight', 'document.hidden']) {
@@ -133,16 +155,16 @@ test('the panel sends the revision with every transcript save, and polls only wh
 });
 
 /**
- * The revision counts changes, not writes.
+ * The timecode moves on changes, not on writes.
  *
  * Reported as "the chat is reloading after a few seconds". A panel saves the
  * whole transcript for reasons that often change nothing in it, and every one
- * of those used to raise `rev` — which is precisely the signal every other
+ * of those used to move the marker — which is precisely the signal every other
  * device reads as "somebody else has said something". It re-opened the
  * conversation and redrew the whole transcript for nothing, a few seconds
  * after nothing had happened. On the socket it would do it instantly.
  */
-test('saving a transcript that has not changed does not move the revision', async (t) => {
+test('saving a transcript that has not changed does not move the timecode', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const headers = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
@@ -153,31 +175,31 @@ test('saving a transcript that has not changed does not move the revision', asyn
     { id: 'm-2', role: 'assistant', content: 'hi', took: 120 },
   ];
 
-  const save = (messages, baseRev) => agent.fetch(`/sessions/${made.id}`, {
+  const save = (messages, baseAt) => agent.fetch(`/sessions/${made.id}`, {
     method: 'PATCH',
     headers,
-    body: JSON.stringify({ messages, ...(baseRev === undefined ? {} : { baseRev }) }),
+    body: JSON.stringify({ messages, ...(baseAt === undefined ? {} : { baseAt }) }),
   }).then((r) => r.json());
 
   const first = await save(lines);
-  assert.equal(first.rev, 1, 'saying something moves it');
+  assert.ok(first.at > made.at, 'saying something moves it');
 
   // The same list again, and again. This is the shape that made the other
   // device redraw: a save that wrote the transcript without changing it.
   for (let i = 0; i < 5; i += 1) {
     const quiet = await save(lines.map((m) => ({ ...m })));
-    assert.equal(quiet.rev, 1, `re-saving an identical transcript must not move the revision (${i})`);
+    assert.equal(quiet.at, first.at, `re-saving an identical transcript must not move the timecode (${i})`);
   }
 
   // And a real change still counts, so nothing was traded away for the quiet.
   const next = await save([...lines, { id: 'm-3', role: 'user', content: 'and another thing' }]);
-  assert.equal(next.rev, 2);
+  assert.ok(next.at > first.at);
 
-  // A stale save is still refused against the revision that is really there.
+  // A stale save is still refused against the timecode that is really there.
   const stale = await agent.fetch(`/sessions/${made.id}`, {
     method: 'PATCH',
     headers,
-    body: JSON.stringify({ messages: lines, baseRev: 1 }),
+    body: JSON.stringify({ messages: lines, baseAt: first.at }),
   });
   assert.equal(stale.status, 409);
 });
@@ -192,9 +214,9 @@ test('a no-op save does not wake the other devices', async (t) => {
   // without needing a second socket.
   const announced = [];
   const real = agent.ctx.live.announce;
-  agent.ctx.live.announce = (id, rev, writer) => {
-    announced.push({ id, rev, writer });
-    return real.call(agent.ctx.live, id, rev, writer);
+  agent.ctx.live.announce = (id, at, writer) => {
+    announced.push({ id, at, writer });
+    return real.call(agent.ctx.live, id, at, writer);
   };
 
   const lines = [{ id: 'm-1', role: 'user', content: 'hello' }];
@@ -214,26 +236,28 @@ test('a no-op save does not wake the other devices', async (t) => {
   });
   assert.equal(announced.length, 1);
 
-  await save([...lines, { id: 'm-2', role: 'assistant', content: 'hi' }]);
+  const grown = await save([...lines, { id: 'm-2', role: 'assistant', content: 'hi' }]).then((r) => r.json());
   assert.equal(announced.length, 2, 'and a real change still does');
-  assert.equal(announced.at(-1).rev, 2);
+  // The room is told the timecode the conversation moved to, so a device
+  // already holding it does nothing.
+  assert.equal(announced.at(-1).at, grown.at);
 });
 
 /**
- * The cheap question is about the end of the transcript, not the counter.
+ * The cheap question is about the end of the transcript, not the timecode.
  *
- * Reported as the chat still refreshing. The revision answers "has this been
+ * Reported as the chat still refreshing. The timecode answers "has this been
  * written since?", and re-opening throws the log away and rebuilds it — so a
  * write that added nothing visible cost a redraw, the scroll position and any
  * expanded "Show earlier".
  */
-test('the revision route says what the end of the transcript looks like', async (t) => {
+test('the sync route says what the end of the transcript looks like', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const headers = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
   const made = await (await agent.fetch('/sessions', { method: 'POST', headers, body: '{}' })).json();
 
-  const head = () => agent.fetch(`/sessions/${made.id}/rev`, { headers }).then((r) => r.json());
+  const head = () => agent.fetch(`/sessions/${made.id}/sync`, { headers }).then((r) => r.json());
   const save = (messages) => agent.fetch(`/sessions/${made.id}`, {
     method: 'PATCH', headers, body: JSON.stringify({ messages }),
   }).then((r) => r.json());
@@ -275,8 +299,12 @@ test('the revision route says what the end of the transcript looks like', async 
   // needs to follow a rename; still nothing that grows with the conversation.
   assert.deepEqual(
     Object.keys(grown).sort(),
-    ['count', 'effort', 'id', 'lastId', 'lastLen', 'model', 'provider', 'rev', 'title', 'updatedAt'],
+    ['at', 'count', 'effort', 'id', 'lastId', 'lastLen', 'metaAt', 'model', 'provider', 'title', 'updatedAt'],
   );
+  // Both timecodes, from the one clock, so a panel on the poll orders a
+  // transcript change and a rename against what it already has (D233).
+  assert.match(grown.at, STAMP);
+  assert.match(grown.metaAt, STAMP);
 });
 
 test('the panel redraws only when the end of the transcript is not the one on screen', () => {
@@ -300,7 +328,7 @@ test('the panel redraws only when the end of the transcript is not the one on sc
 
   // An agent that does not send the three at all — an older one — must fall
   // back to redrawing rather than to assuming the screen is right.
-  assert.equal(matches({ rev: 4 }), false);
+  assert.equal(matches({ at: '20260923000000.0000' }), false);
   assert.equal(matches(null), false);
 
   // An empty conversation on screen, and an empty one on the agent.
@@ -322,9 +350,9 @@ test('the panel redraws only when the end of the transcript is not the one on sc
     guard.indexOf('screenMatches(res.data)') < guard.indexOf('await openSession(id, { inPlace: true })'),
     'the screen is compared before it is redrawn at all',
   );
-  // The revision is still recorded on the quiet path, or the same question is
+  // The timecode is still recorded on the quiet path, or the same question is
   // asked and answered the same way on every tick.
-  assert.match(guard, /screenMatches\(res\.data\)\) \{\n\s+noteRev\(id, res\.data\.rev\);/);
+  assert.match(guard, /screenMatches\(res\.data\)\) \{\n\s+noteStamp\(id, res\.data\.at\);/);
 });
 
 test('the panel stops polling while the socket is being heard from', () => {
@@ -376,4 +404,29 @@ test('Send saves the question before it starts the turn, and a started turn is p
   const live = panelJs.slice(panelJs.indexOf("if (event?.type === 'turn_started') {"));
   assert.match(live.slice(0, 400), /!port/, 'a device already drawing a turn leaves it alone');
   assert.match(live.slice(0, 400), /reattachLiveTurn\(\)/);
+});
+
+test('the panel records only timecodes the agent gave it', () => {
+  // Lifted and run, not matched: this was written as a source-level regex
+  // once and the backslashes did not survive the edit, so `isStamp` matched
+  // nothing. Everything downstream still looked fine — saves carried the
+  // session's own stamp — while the poll compared undefined against a real
+  // stamp on every tick and re-opened the conversation each time.
+  const from = panelJs.indexOf('const isStamp = (value)');
+  assert.ok(from > 0, 'panel.js has an isStamp');
+  const isStamp = new Function(`${panelJs.slice(from, panelJs.indexOf('\n', from))}\nreturn isStamp;`)();
+
+  assert.equal(isStamp('20260923224506.7894'), true);
+  for (const junk of [null, undefined, 4, '20260923224506', '20260923224506.789', 'nowish', '']) {
+    assert.equal(isStamp(junk), false, `${JSON.stringify(junk)} is not a timecode`);
+  }
+
+  // A socket event naming a timecode this panel already holds is the
+  // announcement of its own write, or of one it has caught up with since:
+  // nothing to do, and re-opening for it would take the screen away.
+  assert.ok(panelJs.includes("if (isStamp(event.at) && transcriptStamps.get(event.id) === event.at) return;"));
+
+  // And the map is only ever written through it, so nothing else can get in.
+  const note = panelJs.slice(panelJs.indexOf('function noteStamp('));
+  assert.match(note.slice(0, note.indexOf('\n}\n')), /if \(id && isStamp\(at\)\) transcriptStamps\.set\(id, at\);/);
 });

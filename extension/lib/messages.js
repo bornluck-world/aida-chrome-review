@@ -74,7 +74,7 @@ export const MSG = {
   SESSION_PATCH: 'aida/sessionPatch',
   // How far a conversation's transcript has got, polled by an idle panel so a
   // message sent from another device shows up (D216).
-  SESSION_REV: 'aida/sessionRev',
+  SESSION_SYNC: 'aida/sessionSync',
   /**
    * Say which conversation this panel has open, so the agent can tell it when
    * another device changes that one — and only that one.

@@ -56,8 +56,8 @@ test('each step of the connection, and each update, writes a line', () => {
     "'Socket open — joining this conversation'",
     '`Watching ${liveWhich(liveRoom)}`',
     '`Another device started a turn in ${liveWhich(event.id)}`',
-    '`Title or model changed in ${liveWhich(event.id)}`',
-    '`Update to ${liveWhich(event.id)}`',
+    '`Title or model changed in ${liveWhich(event.id)}${liveAt(event.metaAt)}`',
+    '`Update to ${liveWhich(event.id)}${liveAt(event.at)}`',
     "'Line to the worker dropped — polling'",
   ]) assert.ok(body.includes(said), `missing: ${said}`);
   assert.ok(bodyOf('scheduleLiveRetry').includes('liveNote(`Retrying in ${wait / 1000}s`)'));

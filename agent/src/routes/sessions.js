@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { contentProblem } from '../providers/content.js';
 import { isSessionId, MAX_COMPACTIONS, MAX_MESSAGES } from '../sessions/store.js';
+import { isStamp } from '../sessions/stamp.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 import { allToolNames } from './chat.js';
 import { log } from '../logger.js';
@@ -51,8 +52,8 @@ function invalidPatch(body) {
   if (!body || typeof body !== 'object') return 'body must be an object';
 
   if (body.title !== undefined && typeof body.title !== 'string') return 'title must be a string';
-  if (body.baseRev !== undefined && (!Number.isInteger(body.baseRev) || body.baseRev < 0)) {
-    return 'baseRev must be a non-negative integer';
+  if (body.baseAt !== undefined && !isStamp(body.baseAt)) {
+    return 'baseAt must be a yyyyMMddHHmmss.ssss timecode';
   }
   // `null` is how a conversation is unbound again, so it passes; anything that
   // is neither a string nor null is a caller inventing a shape.
@@ -379,25 +380,24 @@ export function sessionRoutes(ctx) {
     if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });
 
     /*
-     * A transcript written against the revision it was read at (D216).
+     * A transcript written against the timecode it was read at (D216, D233).
      *
      * Each panel saves the *whole* message list. With the web panel open on a
      * phone and the side panel open here, one that has not seen the other's
      * new messages would write its older list over them — and nothing would
-     * say so. So a save of messages or compactions may name `baseRev`, the
-     * revision it started from; if the conversation has moved on since, it is
+     * say so. So a save of messages or compactions may name `baseAt`, the
+     * timecode it started from; if the conversation has moved on since, it is
      * refused with 409 and the panel merges and saves again. A save without
-     * `baseRev` is still accepted, as before.
+     * `baseAt` is still accepted, as before.
      */
     const writesTranscript = Array.isArray(req.body.messages) || Array.isArray(req.body.compactions);
-    if (writesTranscript && req.body.baseRev !== undefined) {
+    if (writesTranscript && req.body.baseAt !== undefined) {
       const current = ctx.sessions.get(req.params.id);
-      const rev = Number.isInteger(current?.rev) ? current.rev : 0;
-      if (current && req.body.baseRev !== rev) {
+      if (current && req.body.baseAt !== current.at) {
         return res.status(409).json({
           error: 'stale_session',
-          detail: `This conversation changed elsewhere (revision ${rev}, not ${req.body.baseRev}).`,
-          rev,
+          detail: `This conversation changed elsewhere (${current.at}, not ${req.body.baseAt}).`,
+          at: current.at,
         });
       }
     }
@@ -407,9 +407,9 @@ export function sessionRoutes(ctx) {
     // often change nothing in it, and announcing those is what made the other
     // device redraw for nothing.
     const was = ctx.sessions.get(req.params.id);
-    const before = was?.rev;
+    const before = was?.at;
     // What the lists and the model pickers show, read before the write for the
-    // same reason as the revision: to tell afterwards whether it changed.
+    // same reason as the timecode: to tell afterwards whether it changed.
     const metaBefore = was ? JSON.stringify(sessionMeta(was)) : null;
     const session = ctx.sessions.update(req.params.id, req.body);
     if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
@@ -431,14 +431,17 @@ export function sessionRoutes(ctx) {
      * skipped: it already has the change, and telling it would have it re-open
      * what it has just written.
      */
-    if (session.rev !== before) {
-      ctx.live?.announce(req.params.id, session.rev, req.get('x-aida-client') ?? null);
+    if (session.at !== before) {
+      ctx.live?.announce(req.params.id, session.at, req.get('x-aida-client') ?? null);
     }
     /*
      * A rename or a model pick, told to every device at once.
      *
-     * Settings never moved the revision, on purpose — they do not overwrite
-     * each other the way a transcript does — so they reached another device
+     * Settings never move the transcript's timecode, on purpose — they do not
+     * overwrite each other the way a transcript does; they carry `metaAt`,
+     * their own, so a device can tell an old settings event from a new one
+     * rather than applying whichever arrives last. They used to reach another
+     * device
      * only when something else made it re-open the conversation. Compared
      * rather than inferred from the body, so a save that names the same model
      * says nothing, and a title the store gives a conversation from its first
@@ -446,7 +449,11 @@ export function sessionRoutes(ctx) {
      */
     const metaAfter = sessionMeta(session);
     if (metaBefore !== JSON.stringify(metaAfter)) {
-      ctx.live?.announceMeta?.(req.params.id, metaAfter, req.get('x-aida-client') ?? null);
+      ctx.live?.announceMeta?.(
+        req.params.id,
+        { ...metaAfter, metaAt: session.metaAt },
+        req.get('x-aida-client') ?? null,
+      );
     }
     res.json(withWorkdir(ctx, session));
   });
@@ -460,7 +467,7 @@ export function sessionRoutes(ctx) {
    * it. Read from memory, not from disk.
    *
    * **It says what the end of the transcript looks like, not only that it
-   * moved.** The revision answers "has this been written since?", which is
+   * moved.** The timecode answers "has this been written since?", which is
    * not the question the panel needs — re-opening a conversation throws the
    * log away and rebuilds it, so doing that for a write that added nothing
    * visible is a redraw the reader pays for and gets nothing from.
@@ -471,7 +478,7 @@ export function sessionRoutes(ctx) {
    * which is every way the end of a conversation changes. A panel holding the
    * same three is looking at what the agent has.
    */
-  router.get('/sessions/:id/rev', (req, res) => {
+  router.get('/sessions/:id/sync', (req, res) => {
     // Carries the title and the model as well, so a panel on the poll rather
     // than the socket picks up a rename on the same tick as a message.
     if (!isSessionId(req.params.id)) {
@@ -483,7 +490,11 @@ export function sessionRoutes(ctx) {
     const last = messages.at(-1) ?? null;
     res.json({
       id: session.id,
-      rev: Number.isInteger(session.rev) ? session.rev : 0,
+      // The two timecodes: when the transcript last changed, and when the
+      // settings last did. One clock, so a panel orders both against what it
+      // already has without consulting its own (D233).
+      at: session.at ?? null,
+      metaAt: session.metaAt ?? null,
       updatedAt: session.updatedAt,
       count: messages.length,
       lastId: last?.id ?? null,

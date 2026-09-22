@@ -258,9 +258,9 @@ test('every reader is told when the connection goes, rather than left hanging', 
   const { conn, socket } = await connect();
   const reader = conn.listen();
 
-  socket.deliver({ type: 'session_changed', id: 'conv-8', rev: 4 });
+  socket.deliver({ type: 'session_changed', id: 'conv-8', at: '20260923010203.4567' });
   assert.deepEqual(await reader.next(), {
-    value: { type: 'session_changed', id: 'conv-8', rev: 4 },
+    value: { type: 'session_changed', id: 'conv-8', at: '20260923010203.4567' },
     done: false,
   });
 
@@ -305,11 +305,11 @@ test('the standing reader spans a reconnect instead of ending with one socket', 
    * change arriving right then is precisely the one saying the conversation
    * moved while this client was reconnecting.
    */
-  opened.at(-1).deliver({ type: 'session_changed', id: 'conv-b', rev: 2 });
+  opened.at(-1).deliver({ type: 'session_changed', id: 'conv-b', at: '20260923010203.4567' });
 
   assert.deepEqual((await first).value, { type: 'live', up: true },
     'the connection reports itself, because silence and absence are not the same');
-  assert.deepEqual((await events.next()).value, { type: 'session_changed', id: 'conv-b', rev: 2 },
+  assert.deepEqual((await events.next()).value, { type: 'session_changed', id: 'conv-b', at: '20260923010203.4567' },
     'and nothing said in the meantime was lost');
 
   opened.at(-1).close(1006);

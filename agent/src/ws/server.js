@@ -373,9 +373,11 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
      * proved live is reused rather than rewritten, and only the thing that
      * triggers it has changed.
      */
-    announce(sessionId, rev, writer = null) {
+    announce(sessionId, at, writer = null) {
       if (!sessionId) return 0;
-      const frame = JSON.stringify({ type: 'session_changed', id: sessionId, rev });
+      // The timecode it moved to, so a device that already has that one does
+      // nothing, and one that is behind knows by how much (D233).
+      const frame = JSON.stringify({ type: 'session_changed', id: sessionId, at });
       let told = 0;
       for (const member of rooms.others(sessionId)) {
         if (member.readyState !== 1) continue;
@@ -384,7 +386,7 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
         member.send(frame);
         told += 1;
       }
-      if (told) log.info('session_announced', { id: sessionId, rev, told });
+      if (told) log.info('session_announced', { id: sessionId, at, told });
       return told;
     },
 
@@ -421,7 +423,9 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
      * because four short strings are cheaper to send than the round trip they
      * would cause on every device at once.
      *
-     * Not a transcript change, so it moves no revision and wakes no redraw.
+     * Not a transcript change, so it moves no transcript timecode and wakes
+     * no redraw. It carries `metaAt`, the settings' own timecode, which is how
+     * a device tells this event from an older one that overtook it.
      */
     announceMeta(sessionId, meta, writer = null) {
       if (!sessionId) return 0;

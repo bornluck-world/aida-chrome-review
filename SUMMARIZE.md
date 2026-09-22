@@ -229,6 +229,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D230](#d230) | Every code block has a Copy at its bottom right, and copying works on the web panel over plain http | 2026-09-22 |
 | [D231](#d231) | The live mark’s balloon is a log of what the connection did | 2026-09-23 |
 | [D232](#d232) | Summarise lives in the command box: at the bottom when open, on the line when shut | 2026-09-23 |
+| [D233](#d233) | One clock, not a counter: a conversation syncs on a timecode | 2026-09-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12189,3 +12190,88 @@ the two homes are swapped), plus the toggle listener, the insert-above, and
 the old class gone from JS and CSS. Two pinned checks in `chat-ui.test.js`
 followed the control into the box. Full suite 1,301 total, 1,297 passing,
 0 failing, 4 skipped.
+
+## D233
+### One clock, not a counter: a conversation syncs on a timecode
+
+Two devices on one conversation agreed by counter: the agent raised `rev` on
+every write that changed the transcript, a panel saved against the `rev` it
+had read, and an idle panel polled for a higher one ([D216](#d216)). It
+worked, and it said the wrong thing. A counter records **that** something was
+written, in the agent's own bookkeeping. What a device actually needs to know
+is **when** — so that anything stamped can be ordered against anything else
+stamped, on any road it arrives by.
+
+So the marker is a timecode now, `yyyyMMddHHmmss.ssss` in UTC, from the
+agent's clock only. The agent is the sync generator and every panel locks to
+it; a panel never stamps anything, because a device that merely displays a
+conversation does not get a vote on when it changed.
+
+**Fixed width, so a string comparison is a time comparison.** No parsing at
+any reader, and no reader's timezone can enter into it. `20260923224506.7894`
+sorts before `20260923224506.7895` and before `20270101000000.0000`.
+
+**Strictly increasing, always** (`sessions/stamp.js`). Two writes inside one
+ten-thousandth of a second would tie, and a clock put back — NTP, a laptop
+waking, somebody fixing the date — would make a new write look older than the
+one it replaces, which is the one thing a sync marker must never do. Each
+stamp is at least one tick past the last this process issued. A conversation
+read from disk raises that floor to its own stamp, so a file written by an
+earlier run on a clock since put back is still followed rather than
+overwritten.
+
+**Two timecodes, because they answer different questions.**
+- `at` moves when the transcript changed — still on changes and not on
+  writes, which is what [D216](#d216) fixed and this keeps. It is what the
+  409 is checked against (`baseAt`, replacing `baseRev`), what
+  `session_changed` carries, and what an idle panel polls.
+- `metaAt` moves when the title, provider, model or rung changed. Settings
+  do not overwrite each other the way a transcript does, so they must not
+  make another device's save look stale — but they do need an order of their
+  own. Both roads (the `session_meta` event and the poll's answer) end at
+  `applySessionMeta`, so a poll answer read a moment ago could arrive after
+  the socket event for the rename that followed it, and applying whichever
+  landed last put the old name back. Anything not newer than what is shown is
+  now dropped.
+
+**A conversation written before any of this** has no stamp, and takes the
+file's own modified time when it is loaded — the moment that transcript was
+last written, which is the honest answer. It can be ordered from the first
+tick rather than after somebody next speaks in it.
+
+**Names that moved:** `GET /sessions/:id/rev` → `/sessions/:id/sync` (it
+answers with the two timecodes and the shape of the end of the transcript),
+`MSG.SESSION_REV` → `MSG.SESSION_SYNC`, `sessionRev()` → `sessionSync()`,
+and the panel's `transcriptRevs`/`noteRev` → `transcriptStamps`/`noteStamp`,
+beside a new `metaStamps`. `rev` is gone from the store, the routes, the
+socket and the panel.
+
+**Two things the timecode bought immediately.** A `session_changed` naming a
+stamp this panel already holds is now dropped without a round trip — it is
+the announcement of its own write, or of one it has caught up with since. And
+each live-log line ([D231](#d231)) names the stamp it acted on, so two
+devices' logs can be laid side by side to see which is behind.
+
+**A bug this nearly shipped with.** The panel's `isStamp` was written through
+a script that ate its backslashes, leaving `/^d{14}.d{4}$/`, which matches
+nothing. Every visible thing still worked — saves carried the session's own
+stamp — while the poll compared `undefined` against a real stamp on every
+tick and re-opened the conversation each time. It was caught live, by the log
+lines coming out without the timecodes they were supposed to name. The test
+now **lifts `isStamp` out of `panel.js` and runs it**, rather than matching
+its source.
+
+**Verification:** live on the web panel with two devices on one conversation.
+A message on B showed on A in 206 ms and moved the transcript timecode; a
+rename on A reached B in 66 ms, moved `metaAt` and left `at` exactly where it
+was. A save naming `20000101000000.0000` was refused 409 and the refusal
+named where the conversation really is; a save naming the current stamp and
+changing nothing was taken and moved nothing. The log read
+`Update to this conversation · 212550.3050z`. New file `stamp.test.js` (5):
+the UTC face of a known moment, string order being time order, three stamps
+inside one tick and a clock stepped back an hour, a future stamp on disk
+raising the floor, and an old file taking its mtime — driven through the real
+store. Plus two in `session-sync.test.js` for the panel's own `isStamp` and
+for the settings stamp, with the rest of that file and `ws-rooms.test.js`
+moved from the counter to the timecode. Full suite 1,307 total, 1,303
+passing, 0 failing, 4 skipped.

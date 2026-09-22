@@ -59,7 +59,7 @@ async function open(agent) {
 }
 
 /** Save a transcript the way a panel does, naming the device that saved it. */
-async function save(agent, id, messages, { client = null, baseRev } = {}) {
+async function save(agent, id, messages, { client = null, baseAt } = {}) {
   return agent.fetch(`/sessions/${id}`, {
     method: 'PATCH',
     headers: {
@@ -67,7 +67,7 @@ async function save(agent, id, messages, { client = null, baseRev } = {}) {
       'content-type': 'application/json',
       ...(client ? { 'x-aida-client': client } : {}),
     },
-    body: JSON.stringify({ messages, ...(baseRev === undefined ? {} : { baseRev }) }),
+    body: JSON.stringify({ messages, ...(baseAt === undefined ? {} : { baseAt }) }),
   });
 }
 
@@ -95,7 +95,10 @@ test('a save on one device reaches the other, and not the one that saved', async
 
   const told = await phone.until((f) => f.type === 'session_changed');
   assert.equal(told.id, session.id);
-  assert.equal(told.rev, 1, 'the revision it moved to, so a panel can tell it is behind');
+  // The timecode it moved to, so a panel holding that one does nothing and one
+  // behind it knows by how much (D233).
+  assert.equal(told.at, agent.ctx.sessions.get(session.id).at);
+  assert.match(told.at, /^\d{14}\.\d{4}$/);
   assert.deepEqual(desk.changes(), [], 'the device that wrote it already has it');
 });
 
@@ -166,7 +169,8 @@ test('a rename does not wake the other device; a message does', async (t) => {
   await phone.until(() => agent.ctx.live.rooms.others(session.id).length === 1);
 
   // Settings do not overwrite each other the way a transcript does, so they
-  // do not raise `rev` — and nothing that does not raise `rev` is announced.
+  // do not move the transcript's timecode — and nothing that leaves it where
+  // it was is announced to the room.
   await agent.fetch(`/sessions/${session.id}`, {
     method: 'PATCH',
     headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
@@ -175,7 +179,8 @@ test('a rename does not wake the other device; a message does', async (t) => {
   await save(agent, session.id, [{ id: 'm-1', role: 'user', content: 'said something' }]);
 
   const told = await phone.until((f) => f.type === 'session_changed');
-  assert.equal(told.rev, 1, 'the rename did not count, so the message is revision 1');
+  assert.equal(told.at, agent.ctx.sessions.get(session.id).at,
+    'the rename did not count, so this is the message');
   assert.equal(phone.changes().length, 1);
 });
 
@@ -253,7 +258,7 @@ test('a rename or a model pick reaches every device, in any room, but the one th
   /*
    * A title is in every device's list of conversations, so a device looking
    * at a different conversation needs it as much as one looking at this one.
-   * Settings never moved the revision, so before this they reached another
+   * Settings never move the transcript timecode, so before this they reached another
    * device only when something else made it re-open the conversation.
    */
   const agent = await startTestAgent();
@@ -296,7 +301,10 @@ test('a rename or a model pick reaches every device, in any room, but the one th
     'the values themselves, so nobody has to ask',
   );
   assert.deepEqual(meta(desk), [], 'the device that made the change already has it');
-  assert.equal(picked.rev, undefined, 'and it is not a transcript change');
+  assert.equal(picked.at, undefined, 'and it is not a transcript change');
+  // Its own timecode, which is how a device drops a settings event that a
+  // newer one overtook on the other road (D233).
+  assert.equal(picked.metaAt, agent.ctx.sessions.get(shared.id).metaAt);
   assert.deepEqual(phone.changes(), [], 'so nobody is told to re-open anything');
 });
 
@@ -341,19 +349,22 @@ test('a title the store gives from the first line is told like a rename', async 
   assert.match(named.title, /garden/i);
 });
 
-test('the revision answer carries the title and the model, for a panel on the poll', async (t) => {
+test('the sync answer carries the title and the model, for a panel on the poll', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const session = agent.ctx.sessions.create({ title: 'polled' });
   await patch(agent, session.id, { title: 'Polled', provider: 'codex', model: 'gpt-5.6-luna', effort: null });
-  const rev = await (await agent.fetch(`/sessions/${session.id}/rev`, {
+  const sync = await (await agent.fetch(`/sessions/${session.id}/sync`, {
     headers: { authorization: `Bearer ${agent.token}` },
   })).json();
   assert.deepEqual(
-    { title: rev.title, provider: rev.provider, model: rev.model, effort: rev.effort },
+    { title: sync.title, provider: sync.provider, model: sync.model, effort: sync.effort },
     { title: 'Polled', provider: 'codex', model: 'gpt-5.6-luna', effort: null },
   );
-  assert.equal(rev.messages, undefined, 'still nothing of the transcript');
+  // With the stamp they changed at, so a poll answer that lost a race to the
+  // socket is dropped rather than applied over the newer one.
+  assert.equal(sync.metaAt, agent.ctx.sessions.get(session.id).metaAt);
+  assert.equal(sync.messages, undefined, 'still nothing of the transcript');
 });
 
 test('a turn starting reaches everyone watching that conversation, and nobody else', async (t) => {

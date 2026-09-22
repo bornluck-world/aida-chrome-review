@@ -1,9 +1,10 @@
-import { readFileSync, mkdirSync, readdirSync } from 'node:fs';
+import { readFileSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { aidaHome } from '../config.js';
 import { log } from '../logger.js';
 import { createWriter } from './writer.js';
+import { isStamp, nextStamp, observeStamp, stampAt } from './stamp.js';
 
 /**
  * Sessions — a conversation and everything chosen for it.
@@ -96,8 +97,10 @@ function emptySession(id, now) {
     title: 'New session',
     createdAt: now,
     updatedAt: now,
-    /** The transcript's revision: raised by every write of messages or compactions (D216). */
-    rev: 0,
+    /** The transcript's timecode: a new one on every write that changed what was said (D233). */
+    at: nextStamp(),
+    /** The settings' timecode: a new one on every rename or model pick (D233). */
+    metaAt: nextStamp(),
     /** Null means "whatever the panel's default instruction is" — not "no instruction". */
     instruction: null,
     /** Null means the config default. An array is an explicit choice, and can only narrow. */
@@ -155,6 +158,9 @@ function emptySession(id, now) {
  * A list of twenty sessions should not carry twenty transcripts to draw a
  * dropdown, and the panel asks for the full session the moment one is chosen.
  */
+/** The four fields a device shows outside the transcript, as one string. */
+const metaOf = (s) => JSON.stringify([s.title ?? null, s.provider ?? null, s.model ?? null, s.effort ?? null]);
+
 function summarise(session) {
   const { messages, compactions, ...rest } = session;
   // Compactions go the same way the transcript does, and for the same reason:
@@ -170,6 +176,28 @@ export function createSessionStore({ home = aidaHome() } = {}) {
   let longMemory = '';
 
   const file = (id) => join(dir, `${id}.json`);
+
+  /**
+   * Give a conversation read from disk a timecode it can be compared by.
+   *
+   * One written before this existed has none, and the honest answer for it is
+   * the file's own modified time — the moment that transcript was last
+   * written. Whatever it ends up with, the clock is raised to it, so the next
+   * write of any conversation is stamped above every stamp already on disk
+   * even if this machine's clock has since been put back.
+   */
+  function adopt(session, path) {
+    if (!isStamp(session.at) || !isStamp(session.metaAt)) {
+      let mtime = Date.now();
+      try { mtime = statSync(path).mtimeMs; } catch { /* gone between read and stat */ }
+      const from = stampAt(mtime);
+      if (!isStamp(session.at)) session.at = from;
+      if (!isStamp(session.metaAt)) session.metaAt = from;
+    }
+    observeStamp(session.at);
+    observeStamp(session.metaAt);
+    return session;
+  }
 
   /**
    * Queue this conversation to be written.
@@ -208,6 +236,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
         // for an old conversation as for a new one.
         if (isSessionId(session?.id)) {
           if (!Array.isArray(session.compactions)) session.compactions = [];
+          adopt(session, join(dir, entry));
           sessions.set(session.id, session);
         }
       } catch (err) {
@@ -254,6 +283,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
         const session = JSON.parse(readFileSync(file(id), 'utf8'));
         if (!isSessionId(session?.id) || session.id !== id) throw new Error('session id does not match file');
         if (!Array.isArray(session.compactions)) session.compactions = [];
+        adopt(session, file(id));
         sessions.set(id, session);
       } catch (err) {
         // A bad hand edit must not discard the last readable conversation.
@@ -283,6 +313,11 @@ export function createSessionStore({ home = aidaHome() } = {}) {
     update(id, patch = {}) {
       const session = visible(id);
       if (!session) return null;
+      // Read before anything is assigned, so the settings' timecode moves on
+      // a change rather than on a save: a panel sends the model it is already
+      // on with every rename, and a stamp per save would have every device
+      // re-applying settings nobody touched.
+      const metaBefore = metaOf(session);
 
       if (typeof patch.title === 'string') session.title = patch.title.trim().slice(0, TITLE_LIMIT) || 'New session';
       if (patch.instruction === null || typeof patch.instruction === 'string') session.instruction = patch.instruction;
@@ -297,21 +332,23 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (typeof patch.shortMemory === 'string') session.shortMemory = patch.shortMemory;
       if (typeof patch.useLongMemory === 'boolean') session.useLongMemory = patch.useLongMemory;
       /*
-       * The transcript's revision (D216), which counts **changes and not
-       * writes**.
+       * The transcript's timecode (D216, D233), which moves on **changes and
+       * not on writes**.
        *
-       * It used to rise on any save carrying a `messages` array, whether or
+       * It used to move on any save carrying a `messages` array, whether or
        * not the array differed from the one already stored — and a panel
        * saves the whole transcript for reasons that often change nothing in
        * it. Every one of those looked, to every other device, exactly like
-       * "somebody else has said something": the revision had moved, so the
+       * "somebody else has said something": the timecode had moved, so the
        * conversation was re-opened and the whole transcript redrawn. The
        * screen visibly reloaded a few seconds after nothing had happened, and
        * with a socket it would reload the instant nothing had happened.
        *
        * So the comparison is made before anything is assigned. A rename or a
        * model pick still does not count, for the original reason: settings do
-       * not overwrite each other the way a transcript does.
+       * not overwrite each other the way a transcript does — they carry
+       * `metaAt`, a timecode of their own, set by the route that knows
+       * whether any of them actually changed.
        */
       const nextMessages = Array.isArray(patch.messages) ? patch.messages.slice(-MAX_MESSAGES) : null;
       const nextCompactions = Array.isArray(patch.compactions)
@@ -320,7 +357,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       const moved = (nextMessages !== null && !sameLines(session.messages, nextMessages))
         || (nextCompactions !== null && !sameLines(session.compactions, nextCompactions));
       if (moved) {
-        session.rev = (Number.isInteger(session.rev) ? session.rev : 0) + 1;
+        session.at = nextStamp();
       }
       if (nextCompactions !== null) {
         session.compactions = nextCompactions;
@@ -344,6 +381,9 @@ export function createSessionStore({ home = aidaHome() } = {}) {
         }
       }
 
+      // After the transcript, because a conversation that names itself from
+      // its first line renames itself in there.
+      if (metaOf(session) !== metaBefore) session.metaAt = nextStamp();
       session.updatedAt = Date.now();
       persist(session);
       return session;

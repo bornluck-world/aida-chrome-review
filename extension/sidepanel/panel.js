@@ -5877,10 +5877,20 @@ function setPickerOpen(open) {
  * `renderSessionPicker` gives, and the rename lands when it loses focus.
  *
  * Arrives on the socket as `session_meta` and, on the poll, as the same four
- * fields on the revision answer; both come here.
+ * fields on the sync answer; both come here.
+ *
+ * **Ordered by `metaAt`, the settings' timecode (D233).** Both roads lead
+ * here, so a poll answer read a moment ago can arrive after the socket event
+ * for the rename that followed it — and applying whichever landed last put the
+ * old name back. Anything not newer than what is already shown is dropped.
  */
 function applySessionMeta(meta) {
   if (!meta?.id) return;
+  if (isStamp(meta.metaAt)) {
+    const shown = metaStamps.get(meta.id);
+    if (shown && meta.metaAt <= shown) return;
+    metaStamps.set(meta.id, meta.metaAt);
+  }
   // Only when something moved: the poll brings these every few seconds, and
   // redrawing the picker while its list is open would close it under you.
   const listed = sessionList.find((s) => s.id === meta.id);
@@ -6116,7 +6126,7 @@ async function openSession(id, { inPlace = false } = {}) {
 
   session = res.data;
   // What this panel has now seen; a sync reloads only when the agent is past it.
-  noteRev(session.id, Number.isInteger(session.rev) ? session.rev : 0);
+  noteStamp(session.id, session.at);
   // The model comes with the conversation. This is the whole of "switch session,
   // switch model": everything downstream reads these two, and the picker is
   // redrawn from them below ([D188](../../SUMMARIZE.md#d188)).
@@ -6980,7 +6990,7 @@ async function newSession() {
     return;
   }
   session = res.data;
-  noteRev(session.id, Number.isInteger(session.rev) ? session.rev : 0);
+  noteStamp(session.id, session.at);
   // A new conversation starts on what you were last using — the one part of a
   // model choice that is still panel-wide. Written to the session as a real
   // binding rather than left implicit, so it reads back the same as any other
@@ -7182,7 +7192,7 @@ async function flushTranscript(target) {
   // Only the conversation on screen has its own `session` replaced — a
   // background turn's save must not swap the object the panel is drawing.
   if (target.session.id === session?.id) session = { ...session, ...res.data };
-  noteRev(target.session.id, res.data?.rev);
+  noteStamp(target.session.id, res.data?.at);
   const row = sessionList.find((s) => s.id === target.session.id);
   if (row) {
     row.title = res.data?.title ?? row.title;
@@ -7194,14 +7204,20 @@ async function flushTranscript(target) {
 /* ---------- Chat: the same conversation on two devices (D216) ---------- */
 
 /**
- * The transcript revision each conversation was last read or written at.
+ * The transcript timecode each conversation was last read or written at (D233).
  *
  * Keyed by id rather than kept on `session`, because `session` is replaced on
  * every save while a running turn goes on holding the object it started with:
- * a revision stored on the object would be stale in one of the two, and the
+ * a timecode stored on the object would be stale in one of the two, and the
  * panel would refuse its own saves.
+ *
+ * A string, `yyyyMMddHHmmss.ssss` from the agent's clock, and never one this
+ * panel made up: the device that displays a conversation does not get a vote
+ * on when it changed.
  */
-const transcriptRevs = new Map();
+const transcriptStamps = new Map();
+/** The settings timecode each conversation was last shown at (D233). */
+const metaStamps = new Map();
 /** Saves sent and not yet answered. A sync never reloads under one. */
 let savesInFlight = 0;
 /** Conversations merged while a turn was drawing, to be redrawn once it is not. */
@@ -7210,11 +7226,14 @@ let syncing = false;
 /** How often an idle panel asks whether its conversation moved elsewhere. */
 const SYNC_EVERY_MS = 3_000;
 
-function noteRev(id, rev) {
-  if (id && Number.isInteger(rev)) transcriptRevs.set(id, rev);
+function noteStamp(id, at) {
+  if (id && isStamp(at)) transcriptStamps.set(id, at);
 }
 
-/** One save of the whole transcript, naming the revision it was built on. */
+/** A timecode from the agent, and nothing else. */
+const isStamp = (value) => typeof value === 'string' && /^\d{14}\.\d{4}$/.test(value);
+
+/** One save of the whole transcript, naming the timecode it was built on. */
 function patchTranscript(target) {
   const id = target.session.id;
   return send(MSG.SESSION_PATCH, {
@@ -7225,7 +7244,7 @@ function patchTranscript(target) {
     // nothing, and compactions without the archive are provenance pointing at
     // lines that are not there.
     compactions: [...target.compactions],
-    baseRev: transcriptRevs.get(id) ?? (Number.isInteger(target.session.rev) ? target.session.rev : 0),
+    baseAt: transcriptStamps.get(id) ?? target.session.at,
   });
 }
 
@@ -7269,7 +7288,7 @@ async function mergeFromAgent(target) {
   target.messages.splice(0, target.messages.length, ...lines);
   const groups = mergeById(res.data?.compactions ?? [], target.compactions);
   target.compactions.splice(0, target.compactions.length, ...groups);
-  noteRev(id, res.data?.rev ?? 0);
+  noteStamp(id, res.data?.at);
   if (id === session?.id && target.messages === messages) {
     if (port) staleScreens.add(id);
     /*
@@ -7332,26 +7351,26 @@ async function syncOpenSession({ now = false } = {}) {
   syncing = true;
   try {
     const id = session.id;
-    const res = await send(MSG.SESSION_REV, { id });
+    const res = await send(MSG.SESSION_SYNC, { id });
     if (!res.ok || session?.id !== id || port || transcriptTimer || savesInFlight) return;
     // The name and the model ride on the same answer, for a panel that is on
     // the poll rather than the socket.
     if (typeof res.data?.title === 'string') applySessionMeta(res.data);
-    const known = transcriptRevs.get(id);
-    if (res.data?.rev === known && !staleScreens.has(id)) return;
+    const known = transcriptStamps.get(id);
+    if (res.data?.at === known && !staleScreens.has(id)) return;
     /*
-     * The revision moved, and the screen is already right.
+     * The timecode moved, and the screen is already right.
      *
-     * The revision is recorded anyway — this panel has now seen it, and
+     * The timecode is recorded anyway — this panel has now seen it, and
      * leaving it unrecorded would ask the same question again on every tick
      * and get the same answer. Nothing is redrawn.
      */
     if (!staleScreens.has(id) && screenMatches(res.data)) {
-      noteRev(id, res.data.rev);
+      noteStamp(id, res.data.at);
       return;
     }
     staleScreens.delete(id);
-    liveNote('Caught up with the saved conversation');
+    liveNote(`Caught up with the saved conversation${liveAt(res.data?.at)}`);
     /*
      * The same read and the same field-by-field rebuild a switch does —
      * duplicating that list is how fields get silently dropped, and this file
@@ -7455,6 +7474,15 @@ function renderLiveMark(state = liveMark) {
  */
 const LIVE_LOG_MAX = 20;
 const liveLog = [];
+
+/**
+ * The timecode a line acted on, short.
+ *
+ * The date is the line's own local time already, so only the seconds and the
+ * fraction are added — enough to line two devices' logs up against each other
+ * and see which one is behind, without a 19-character stamp on every row.
+ */
+const liveAt = (at) => (isStamp(at) ? ` · ${at.slice(8)}z` : '');
 
 function liveNote(text) {
   const at = new Date().toLocaleTimeString([], { hour12: false });
@@ -7564,12 +7592,15 @@ function startLive() {
       return;
     }
     if (event?.type === 'session_meta') {
-      liveNote(`Title or model changed in ${liveWhich(event.id)}`);
+      liveNote(`Title or model changed in ${liveWhich(event.id)}${liveAt(event.metaAt)}`);
       applySessionMeta(event);
       return;
     }
     if (event?.type === 'session_changed') {
-      liveNote(`Update to ${liveWhich(event.id)}`);
+      liveNote(`Update to ${liveWhich(event.id)}${liveAt(event.at)}`);
+      // Already holding that timecode: this is the announcement of a write
+      // this panel made, or one it has caught up with since.
+      if (isStamp(event.at) && transcriptStamps.get(event.id) === event.at) return;
       // Only the conversation on the screen. A change to one this panel is not
       // looking at is somebody else's business, and re-opening for it would
       // take the screen away from whoever is reading this one.
