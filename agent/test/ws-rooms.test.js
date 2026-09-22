@@ -308,7 +308,7 @@ test('a rename or a model pick reaches every device, in any room, but the one th
   assert.deepEqual(phone.changes(), [], 'so nobody is told to re-open anything');
 });
 
-test('a save that names the same settings says nothing', async (t) => {
+test('a save that changes nothing says nothing; a setting is news (D235)', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   await pair(agent);
@@ -316,17 +316,52 @@ test('a save that names the same settings says nothing', async (t) => {
   const phone = await open(agent);
   t.after(() => phone.close());
 
+  // A save naming the title and model it is already on: nothing moved.
   await patch(agent, session.id, { title: 'same', model: null });
+  // An instruction, which is a setting like any other. This used to be
+  // silent, which meant an instruction written on the phone reached the PC
+  // only if something else made it re-open the conversation.
   await patch(agent, session.id, { instruction: 'be brief' });
-  // Something that does move, so there is a frame to wait on and the silence
-  // before it is a measured silence rather than a short wait.
   await patch(agent, session.id, { title: 'moved' });
-  await phone.until((f) => f.type === 'session_meta');
-  assert.deepEqual(
-    phone.frames.filter((f) => f.type === 'session_meta').map((f) => f.title),
-    ['moved'],
-    'an unchanged title and an instruction are not news to the lists',
-  );
+  await phone.until((f) => f.type === 'session_meta' && f.title === 'moved');
+
+  const told = phone.frames.filter((f) => f.type === 'session_meta');
+  assert.deepEqual(told.map((f) => f.title), ['same', 'moved'],
+    'the no-op said nothing; the instruction and the rename each said something');
+  // Every frame carries the settings timecode it happened at, and they only
+  // ever go forward — which is how a device drops one that was overtaken.
+  assert.ok(told.every((f) => /^\d{14}\.\d{4}$/.test(f.metaAt)));
+  assert.ok(told[0].metaAt < told[1].metaAt);
+});
+
+test('the settings a signal cannot carry still move the timecode', async (t) => {
+  // The frame carries the four a picker shows. These five are settings just
+  // as much, and each has to move `metaAt` — that is the cue for a device to
+  // go and read the ones too big to send (D235).
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const session = agent.ctx.sessions.create({ title: 'settings' });
+
+  for (const [field, value] of [
+    ['instruction', 'be exact'],
+    ['skills', ['machine-facts']],
+    ['tools', ['shell']],
+    ['shortMemory', 'we agreed on the plan'],
+    ['useLongMemory', false],
+  ]) {
+    const before = agent.ctx.sessions.get(session.id).metaAt;
+    await patch(agent, session.id, { [field]: value });
+    const after = agent.ctx.sessions.get(session.id).metaAt;
+    assert.ok(after > before, `${field} moved the settings timecode`);
+    // And never the transcript's: a setting must not make another device's
+    // save look stale.
+    assert.equal(agent.ctx.sessions.get(session.id).at, session.at, `${field} left the transcript alone`);
+
+    // The same value again is not a change.
+    const again = agent.ctx.sessions.get(session.id).metaAt;
+    await patch(agent, session.id, { [field]: value });
+    assert.equal(agent.ctx.sessions.get(session.id).metaAt, again, `saving ${field} unchanged says nothing`);
+  }
 });
 
 test('a title the store gives from the first line is told like a rename', async (t) => {

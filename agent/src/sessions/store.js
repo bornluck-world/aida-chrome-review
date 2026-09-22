@@ -158,8 +158,25 @@ function emptySession(id, now) {
  * A list of twenty sessions should not carry twenty transcripts to draw a
  * dropdown, and the panel asks for the full session the moment one is chosen.
  */
-/** The four fields a device shows outside the transcript, as one string. */
-const metaOf = (s) => JSON.stringify([s.title ?? null, s.provider ?? null, s.model ?? null, s.effort ?? null]);
+/**
+ * Everything about a conversation that is not its transcript, as one string.
+ *
+ * The four a picker shows — the name, the provider, the model, the rung — and
+ * the five it does not: the instruction, the chosen skills and tools, the
+ * short-term memory and whether the shared one applies. All of them are
+ * settings in the same sense: changing one on this device is news on every
+ * other, and none of them overwrites a transcript, so none of them may move
+ * the transcript's timecode (D235).
+ *
+ * They went unannounced entirely until now. A skill ticked on the phone
+ * reached the PC only when something else made it re-open the conversation,
+ * which in practice meant never.
+ */
+const metaOf = (s) => JSON.stringify([
+  s.title ?? null, s.provider ?? null, s.model ?? null, s.effort ?? null,
+  s.instruction ?? null, s.skills ?? null, s.tools ?? null,
+  s.shortMemory ?? null, s.useLongMemory ?? null,
+]);
 
 function summarise(session) {
   const { messages, compactions, ...rest } = session;

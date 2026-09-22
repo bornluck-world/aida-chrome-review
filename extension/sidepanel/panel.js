@@ -5892,6 +5892,63 @@ function renderSessionPicker() {
 }
 
 /**
+ * Read this conversation's settings again, and redraw the pane showing them.
+ *
+ * The panes — Instruction, Skill, Tools, Memory, Overview — are drawn from
+ * the session object this panel holds, which is only as fresh as the last
+ * time it was read. Another device ticking a skill or editing the
+ * instruction used to reach here never: those fields are not the transcript,
+ * so nothing announced them, and nothing re-read them.
+ *
+ * Called when the settings timecode moves and when you open one of those
+ * panes, which is the moment the answer is actually wanted (D235).
+ *
+ * **Nothing that is being typed into is overwritten.** The house rule the
+ * name box has had since [D117](../../SUMMARIZE.md#d117): a control with the
+ * caret in it belongs to the person at the keyboard, and a refresh that moves
+ * it mid-word is worse than a stale pane.
+ */
+let refreshingSettings = false;
+
+async function refreshSessionSettings() {
+  const id = session?.id;
+  if (!id || refreshingSettings) return;
+  const typing = document.activeElement;
+  if (typing && typing.closest?.('#chatInstructionPanel, #chatMemoryPanel, #chatSessionRow')) return;
+  refreshingSettings = true;
+  try {
+    const res = await send(MSG.SESSION_GET, { id });
+    if (!res.ok || session?.id !== id) return;
+    const next = res.data;
+    // The settings only. The transcript has its own road here — the timecode,
+    // the sync and the turn stream — and taking it from this answer would
+    // race all three.
+    session = {
+      ...session,
+      title: typeof next.title === 'string' ? next.title : session.title,
+      instruction: next.instruction ?? null,
+      skills: next.skills ?? null,
+      tools: next.tools ?? null,
+      shortMemory: next.shortMemory ?? '',
+      useLongMemory: next.useLongMemory !== false,
+    };
+    conversationSummary = session.shortMemory;
+    if (typeof session.instruction === 'string') instructions = session.instruction;
+    renderInstructions();
+    renderMemory();
+    // Only when the catalogue is already here: a tick is drawn from both, and
+    // opening the pane loads it if it is not.
+    if (skillCatalog) {
+      renderSkills();
+      renderTools();
+    }
+    if (overviewOpen()) refreshSentBody();
+  } finally {
+    refreshingSettings = false;
+  }
+}
+
+/**
  * Give the picker the whole row while it is open, and the name back after.
  *
  * A `select` renders its popup at the width it has when the popup opens, so
@@ -5925,6 +5982,16 @@ function applySessionMeta(meta) {
     const shown = metaStamps.get(meta.id);
     if (shown && meta.metaAt <= shown) return;
     metaStamps.set(meta.id, meta.metaAt);
+    /*
+     * The settings that do not fit in the signal (D235).
+     *
+     * The frame carries the four a picker shows. The instruction, the ticked
+     * skills and tools, the short-term memory and whether the shared one
+     * applies are settings just as much, and they are too big to send on
+     * every change — so a moved timecode is the cue to go and read them.
+     * Only for the conversation on screen: the rest are read when opened.
+     */
+    if (meta.id === session?.id) refreshSessionSettings();
   }
   // Only when something moved: the poll brings these every few seconds, and
   // redrawing the picker while its list is open would close it under you.
@@ -8735,7 +8802,10 @@ function setChatSection(name) {
   }
 
   // Each of these costs a round trip, so it is paid on arrival rather than
-  // kept fresh in the background for a panel nobody is looking at.
+  // kept fresh in the background for a panel nobody is looking at. Which is
+  // also why opening one re-reads the conversation's settings: this is the
+  // moment somebody is actually looking at them (D235).
+  if (name !== 'conversation') refreshSessionSettings();
   if (name === 'overview') refreshSentBody();
   if (name === 'skill' || name === 'tools') loadSkills();
   if (name === 'memory') renderMemory();

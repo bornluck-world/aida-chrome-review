@@ -441,3 +441,36 @@ test('the panel records only timecodes the agent gave it', () => {
   const note = panelJs.slice(panelJs.indexOf('function noteStamp('));
   assert.match(note.slice(0, note.indexOf('\n}\n')), /if \(id && isStamp\(at\)\) transcriptStamps\.set\(id, at\);/);
 });
+
+test('the panes read the settings again: on the signal, and when you open one', () => {
+  // Instruction, Skill, Tools, Memory and Overview are drawn from the session
+  // object the panel holds, which is only as fresh as the last read. Nothing
+  // announced those fields and nothing re-read them, so a skill ticked on the
+  // phone reached the PC only if something else made it re-open the
+  // conversation (D235).
+  const body = (name) => {
+    const from = panelJs.indexOf(`function ${name}(`);
+    assert.ok(from > 0, `${name} is not in panel.js`);
+    return panelJs.slice(from, panelJs.indexOf('\n}\n', from));
+  };
+
+  // The signal: a settings timecode this panel has not seen, for the
+  // conversation on screen.
+  const meta = body('applySessionMeta');
+  assert.match(meta, /metaStamps\.set\(meta\.id, meta\.metaAt\);[\s\S]{0,600}?if \(meta\.id === session\?\.id\) refreshSessionSettings\(\);/);
+
+  // Opening a pane, which is when somebody is actually looking at them.
+  const section = body('setChatSection');
+  assert.match(section, /if \(name !== 'conversation'\) refreshSessionSettings\(\);/);
+
+  // What it reads, and what it leaves alone: the transcript has its own road
+  // here, and taking it from this answer would race the turn stream.
+  const refresh = panelJs.slice(panelJs.indexOf('async function refreshSessionSettings('));
+  const read = refresh.slice(0, refresh.indexOf('\n}\n'));
+  for (const field of ['instruction', 'skills', 'tools', 'shortMemory', 'useLongMemory']) {
+    assert.ok(read.includes(`${field}:`), `${field} is read back`);
+  }
+  assert.doesNotMatch(read, /messages/, 'the transcript is not taken from this answer');
+  // And it never moves the caret out from under whoever is typing.
+  assert.match(read, /#chatInstructionPanel, #chatMemoryPanel, #chatSessionRow/);
+});

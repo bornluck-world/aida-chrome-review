@@ -410,7 +410,11 @@ export function sessionRoutes(ctx) {
     const before = was?.at;
     // What the lists and the model pickers show, read before the write for the
     // same reason as the timecode: to tell afterwards whether it changed.
-    const metaBefore = was ? JSON.stringify(sessionMeta(was)) : null;
+    // The settings' timecode, not a comparison of the four values the frame
+    // carries: a skill, a tool, the instruction and the short-term memory are
+    // settings too, and comparing only what fits in the frame is what kept
+    // them from ever reaching another device (D235).
+    const metaAtBefore = was?.metaAt;
     const session = ctx.sessions.update(req.params.id, req.body);
     if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
     /*
@@ -447,11 +451,10 @@ export function sessionRoutes(ctx) {
      * says nothing, and a title the store gives a conversation from its first
      * line says something although nobody sent one.
      */
-    const metaAfter = sessionMeta(session);
-    if (metaBefore !== JSON.stringify(metaAfter)) {
+    if (session.metaAt !== metaAtBefore) {
       ctx.live?.announceMeta?.(
         req.params.id,
-        { ...metaAfter, metaAt: session.metaAt },
+        { ...sessionMeta(session), metaAt: session.metaAt },
         req.get('x-aida-client') ?? null,
       );
     }

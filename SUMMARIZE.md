@@ -231,6 +231,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D232](#d232) | Summarise lives in the command box: at the bottom when open, on the line when shut | 2026-09-23 |
 | [D233](#d233) | One clock, not a counter: a conversation syncs on a timecode | 2026-09-23 |
 | [D234](#d234) | The agent writes the turn down; no panel has to be open | 2026-09-23 |
+| [D235](#d235) | A conversation’s settings reach every device, and a pane reads them when you open it | 2026-09-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12360,3 +12361,58 @@ may not run a command that needed a person while no person is there. And a
 turn does not survive the agent *process* dying: what it had said by then is
 on disk, but the turn itself is gone, because resuming a model's stream is not
 something the agent can do.
+
+## D235
+### A conversation's settings reach every device, and a pane reads them when you open it
+
+The Chat tab has six panes: Conversation, Instruction, Skill, Tools, Memory,
+Overview. Five of them are drawn from the session object the panel is holding,
+which is only ever as fresh as the last time it read it — and **nothing ever
+made it read again**. A skill ticked on the phone, an instruction written on
+the PC, an edited short-term memory: none of them reached the other device
+until something unrelated made it re-open the conversation, which in practice
+meant closing and reopening the panel.
+
+The cause was one line. `metaOf` — what the store compares to decide that a
+conversation's settings moved, and so to move `metaAt`
+([D233](#d233)) — listed four fields: the title, the provider, the model and
+the rung. Those are the four a *picker* shows. The instruction, the chosen
+skills and tools, the short-term memory and whether the shared memory applies
+are settings in exactly the same sense: changing one is news on every other
+device, and none of them overwrites a transcript, so none may move the
+transcript's timecode. They are in `metaOf` now, and the route announces on
+`metaAt` moving rather than on a comparison of the four values the frame
+happens to carry.
+
+**The frame stays small.** `session_meta` carries the four short strings and
+the timecode, as before — an instruction or a memory can run to thousands of
+characters, and putting them on every device on every keystroke's worth of
+change is not a signal, it is a copy. A moved timecode is the cue: the device
+with that conversation open reads the settings back with one `GET`.
+
+**And a pane reads them when you open it.** That is the other half, and the
+one you can feel: opening Instruction, Skill, Tools, Memory or Overview
+re-reads the conversation's settings first. It is the moment somebody is
+actually looking at them, and it costs one round trip, which is the rule those
+panes already followed for the skill catalogue and the Overview body.
+
+**Nothing being typed into is overwritten.** The house rule the name box has
+had since [D117](#d117), applied to the instruction and memory boxes: a
+refresh while the caret is in one of them is skipped entirely. A stale pane is
+better than a caret that jumps mid-word.
+
+**The transcript is not taken from that answer.** The refresh reads the
+settings only. The transcript has three roads of its own — the timecode, the
+sync and the turn stream — and taking it from here would race all three.
+
+**Verification:** live on the web panel with two devices on one conversation.
+An instruction written on the first appeared on the second, which was sitting
+on the Instruction pane, in 56 ms. A skill ticked on the first showed on the
+second as soon as it opened the Skill pane, ticks identical. With the second
+device's caret in its instruction box, a write from the first left the
+half-typed text alone. Tests: `ws-rooms.test.js` gains one holding each of the
+five settings moving `metaAt` and never `at`, and saying nothing when saved
+unchanged — and the test that pinned the old silence was rewritten to the new
+rule, which is that an instruction is news. `session-sync.test.js` gains one
+for the panel's two triggers and for what the refresh reads and leaves alone.
+Full suite 1,315 total, 1,311 passing, 0 failing, 4 skipped.
