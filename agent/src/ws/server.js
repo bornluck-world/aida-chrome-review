@@ -229,7 +229,9 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
           const channel = wsChannel(socket, sub, { onClose: () => subs.delete(sub) });
           subs.set(sub, channel);
           const { sub: _sub, type: _type, ...body } = frame;
-          await runChatTurn(ctx, { body, provider, stream: channel });
+          // The socket's own id is the writer, so this device is not told
+          // about the lines it is already watching being written.
+          await runChatTurn(ctx, { body, provider, stream: channel, client: socket.aidaClientId ?? null });
           return undefined;
         }
 

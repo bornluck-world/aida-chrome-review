@@ -230,6 +230,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D231](#d231) | The live mark’s balloon is a log of what the connection did | 2026-09-23 |
 | [D232](#d232) | Summarise lives in the command box: at the bottom when open, on the line when shut | 2026-09-23 |
 | [D233](#d233) | One clock, not a counter: a conversation syncs on a timecode | 2026-09-23 |
+| [D234](#d234) | The agent writes the turn down; no panel has to be open | 2026-09-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12275,3 +12276,87 @@ store. Plus two in `session-sync.test.js` for the panel's own `isStamp` and
 for the settings stamp, with the rest of that file and `ws-rooms.test.js`
 moved from the counter to the timecode. Full suite 1,307 total, 1,303
 passing, 0 failing, 4 skipped.
+
+## D234
+### The agent writes the turn down; no panel has to be open
+
+A turn has survived its reader since [D173](#d173): closing the panel means
+only that somebody left, and the loop runs on. But what it *said* was written
+to the conversation by whoever was watching — the panel accumulated the reply,
+the commands and their output and PATCHed the whole transcript back. So the
+turn kept running and nothing kept it. Its text lived in the turn record, in
+memory, for the thirty minutes a finished turn stays readable; close every
+panel for longer than that, or restart the agent, and an hour of work had
+never been written anywhere. The shape of run this feature exists for is
+exactly the shape that lost its record.
+
+The writing moves to the agent, in `chat/scribe.js`, where the turn already
+is. A turn with a conversation behind it now keeps that conversation up to
+date as it runs, with no reader attached and none required.
+
+**Written as it streams, about once a second.** The trade is disk churn for a
+promise: whatever has been said is on disk within a second of being said. The
+write is the store's own queued, atomic one, so ten of them collapse into one
+file swap when the disk is slower than the model. A turn cut halfway keeps
+what it had said, and says how it ended.
+
+**The question goes with the turn.** `POST /chat` takes `question`
+— `{ id, content, at }`, the *stored* line and not the wire one, since the
+wire copy folds in evidence and carries attached images — and writes it before
+a word of the answer. The `role` is the agent's to set, or a caller could
+write a line as the assistant. This replaces Send-as-the-save
+([D229](#d229)): the question no longer depends on the asker still being there
+a moment later, and Send does not wait for a round trip before starting the
+turn.
+
+**One writer per line.** The panel stops saving what a turn produces: no save
+in `recordTurn`, none at the end of a turn, and none in the four places where
+it was patching up runs it had lost sight of while away — what happened to
+those is the agent's to record, and it did, at the time. The panel's array is
+now what the screen and the next turn are built from. It still saves what is
+genuinely its own: an edit, a branch, a compaction, a rename.
+`saveTranscriptNow` has no callers left and is gone.
+
+**Quiet while it runs.** Only the question and the final write tell the other
+devices ([D216](#d216)); the per-second ones do not. A device watching this
+turn is streaming it already, and one that is not would re-open the
+conversation on every announcement, which is the redraw storm D216 exists to
+prevent.
+
+**Rounds are counted the way the panel counts them**, one per command that
+ended. `turn.rounds` counts only the rounds the loop itself drove, and an
+adapter that runs its own tools — Codex does — produces the same boundaries
+without the loop seeing them. Measured: a one-command turn recorded `rounds`
+as absent before this, and as 1 after.
+
+**A field dropped in transit, found live.** `chat()` in `agent-client.js`
+names the fields it forwards one at a time, on purpose, so nothing arrives by
+accident — and `question` had to be added in two places. It was not, so the
+first live run wrote a reply with no question above it and nothing anywhere
+saying why. A test now holds all three legs: taken from the caller, sent on
+the socket, sent over HTTP.
+
+**Verification:** live on the web panel, twice with the panel deliberately
+shut mid-reply. A 25-line reply was on disk 60 characters in, the panel was
+closed, and the turn finished alone — 972 characters, `took` 6,350 ms, and a
+panel opened afterwards showed the whole thing with "Took 6s" under it. With a
+command in the turn and the panel shut before it ran, the record carried
+`echo written-by-the-agent`, its output, `Exit 0` and `tone: ok`. With the
+panel left open the whole time, exactly two messages were added and no id
+appeared twice, on that device and on a second one. New file
+`turn-written.test.js` (6), driving the real routes with the response dropped
+the moment the turn has a name: the question and reply written with nobody
+watching, a partial reply on disk mid-turn, a stopped turn keeping its words
+and its `ending`, a turn with no conversation writing nothing at all, five
+bad `question` shapes refused, and the three legs above. Two mutations were
+run against it — dropping the final write failed two of them, and it fails
+without the scribe at all. Four pinned panel checks in `chat-ui.test.js` and
+`session-sync.test.js` followed the writer. Full suite 1,313 total, 1,309
+passing, 0 failing, 4 skipped.
+
+**Still true, and deliberate:** a command that needs approval with nobody
+watching parks the turn ([D173](#d173)) — a turn may work unattended, but it
+may not run a command that needed a person while no person is there. And a
+turn does not survive the agent *process* dying: what it had said by then is
+on disk, but the turn itself is gone, because resuming a model's stream is not
+something the agent can do.

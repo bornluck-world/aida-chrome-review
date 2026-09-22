@@ -524,8 +524,10 @@ test('the catch-up watches for a reader, not for a scroll', () => {
   const sent = panelJs.slice(panelJs.indexOf('function readerSent('));
   assert.match(sent.slice(0, sent.indexOf('\n}\n')), /lastReaderMove = -Infinity;/);
   const ask = panelJs.slice(panelJs.indexOf('function ask('));
-  // Before the turn starts, with only the Send save (D229) in between.
-  assert.match(ask.slice(0, ask.indexOf('\n}\n')), /readerSent\(\);[\s\S]*await saveTranscriptNow\(\);\s*\n\s*runTurn\(\);/);
+  // Before the turn starts, and nothing awaited in between any more: the
+  // agent writes the question now, so Send does not wait on a save (D234).
+  assert.match(ask.slice(0, ask.indexOf('\n}\n')), /readerSent\(\);[\s\S]*setBusy\(true\);\s*\n\s*runTurn\(\);/);
+  assert.doesNotMatch(ask.slice(0, ask.indexOf('\n}\n')), /saveTranscript/);
 });
 
 test('the chat bar is two groups, and the right one stays together', () => {
@@ -1161,7 +1163,10 @@ test('a turn is written down at every round, not only when it finishes', () => {
   // whichever one is on screen when the round finishes.
   assert.match(record.slice(0, record.indexOf('\n  };')), /own\.messages\[turnIndex\] = message;/);
   assert.match(record.slice(0, record.indexOf('\n  };')), /turnIndex = own\.messages\.length - 1;/);
-  assert.match(record.slice(0, record.indexOf('\n  };')), /saveTranscript\(own\)/, 'and saved to that one');
+  // And **not** saved from here (D234): the agent writes this message itself
+  // while the turn runs, so a panel saving its own version of the same line
+  // would be a second writer for it, racing the first.
+  assert.doesNotMatch(record.slice(0, record.indexOf('\n  };')), /saveTranscript\(/);
 });
 
 test('what a model says before a tool call is kept, not overwritten', () => {

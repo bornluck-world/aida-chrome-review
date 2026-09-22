@@ -14,6 +14,7 @@ import { compactHouseTools } from '../chat/compact-tools.js';
 // accepts and the other rejects is a conversation you can hold and never send.
 import { MAX_MESSAGES } from '../sessions/store.js';
 import { lowestEffort } from '../providers/api-catalog.js';
+import { startScribe } from '../chat/scribe.js';
 import { log } from '../logger.js';
 
 /**
@@ -127,6 +128,23 @@ function validateBody(body) {
   // Compact is pressed. Sharing this rule made the button fail every time it
   // was actually useful.
   if (body.messages.at(-1).role !== 'user') return 'the last message must be from the user';
+  /*
+   * The question as it is to be written down (D234).
+   *
+   * Optional, because a caller that is not a panel — the gateway, a `curl` —
+   * has no conversation to write to. When it is there it is the *stored* line
+   * and not the wire one: the wire copy of a user turn can carry attached
+   * images and the evidence folded in beside them, and writing that into the
+   * transcript would put a picture in the record twice.
+   */
+  if (body.question !== undefined) {
+    const q = body.question;
+    if (!q || typeof q !== 'object' || Array.isArray(q)) return 'question must be an object';
+    if (typeof q.id !== 'string' || !q.id || q.id.length > 200) return 'question.id must be an id';
+    const bad = contentProblem(q.content);
+    if (bad) return `question needs valid content — ${bad}`;
+    if (q.at !== undefined && !Number.isFinite(q.at)) return 'question.at must be a timestamp';
+  }
   return null;
 }
 
@@ -522,7 +540,7 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
  * because those two are answered differently on each transport: a route
  * has a status code to refuse with, and a socket has only a frame.
  */
-export async function runChatTurn(ctx, { body, provider, stream }) {
+export async function runChatTurn(ctx, { body, provider, stream, client = null }) {
 
   /**
    * The turn owns the loop; this response only watches it.
@@ -589,6 +607,44 @@ export async function runChatTurn(ctx, { body, provider, stream }) {
   // Every event the loop produces goes to the turn, which records it and
   // fans it out. The response is one subscriber among however many attach.
   ctx.turns.attach(turn);
+
+  /*
+   * The question, written by the agent before a word of the answer (D234).
+   *
+   * It was the panel that wrote it — Send saved the transcript and the save
+   * was the signal ([D229](../../../SUMMARIZE.md#d229)). That made the
+   * question depend on the asker still being there a moment later, and a
+   * panel closed between the save and the reply left an answer to a question
+   * nobody had written down. The asker sends the line it drew, id and all, so
+   * the record and the screen carry the same one, and this writes it.
+   *
+   * Announced to the other devices at once, because it is the news: the
+   * question exists now, and `turn_started` below is only useful to a device
+   * that already has it.
+   */
+  if (turn.sessionId && body.question) {
+    try {
+      const written = ctx.sessions.writeMessage(turn.sessionId, { ...body.question, role: 'user' });
+      if (written) {
+        await ctx.sessions.flush(turn.sessionId);
+        ctx.live?.announce?.(turn.sessionId, written.at, client);
+      }
+    } catch (err) {
+      log.warn('question_not_written', { id: turn.id, sessionId: turn.sessionId, message: err?.message });
+    }
+  }
+
+  /*
+   * And from here the agent keeps the reply on disk as it is written, so
+   * closing every panel costs nothing (D234). `scribe.js` carries the
+   * reasoning; this file only has to hand it every event and close it at the
+   * end, in that order, so the last write carries how the turn ended.
+   */
+  const scribe = startScribe(ctx, turn, { client });
+  // Subscribed to the turn rather than to this response: the writing has to
+  // outlive every reader, which is the whole point of it.
+  turn.events.on('event', scribe.note);
+
   // And the other devices on this conversation are told it has begun, so they
   // can pick it up now rather than at its first save.
   if (turn.sessionId) ctx.live?.announceTurn?.(turn.sessionId, turn.id);
@@ -890,6 +946,10 @@ export async function runChatTurn(ctx, { body, provider, stream }) {
     // turn would hold a listener on a dead emitter.
     const ended = failure ? ctx.turns.STATE.FAILED : (turn.stopped ? ctx.turns.STATE.STOPPED : ctx.turns.STATE.DONE);
     ctx.turns.finish(turn, ended, failure ? { code: failure.code ?? "failed", message: failure.message } : null);
+    // After `finish`, which emits `ended` — the event that says how it ended
+    // and how long it ran, and the last thing the record is waiting for.
+    turn.events.off('event', scribe.note);
+    await scribe.close();
     leave();
     stream.close();
   }
@@ -1366,7 +1426,7 @@ export function chatRoutes(ctx) {
     // Past this point the response is a stream, so errors are delivered as
     // events rather than status codes — the client has already had a 200.
     const stream = openStream(req, res);
-    await runChatTurn(ctx, { body: req.body, provider, stream });
+    await runChatTurn(ctx, { body: req.body, provider, stream, client: req.get('x-aida-client') ?? null });
   });
 
   return router;

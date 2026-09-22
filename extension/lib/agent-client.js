@@ -944,7 +944,7 @@ async function* sseEvents(res) {
  * "client went away" and uses to abort the provider stream. Without it, a
  * closed panel keeps a model generating — and billing.
  */
-export async function* chat({ messages, system, provider, model, effort, sessionId, messageId, signal }) {
+export async function* chat({ messages, system, provider, model, effort, sessionId, messageId, question, signal }) {
   const settings = await getSettings();
 
   // The socket, if this client is on it and it can be had. Decided *before*
@@ -954,7 +954,7 @@ export async function* chat({ messages, system, provider, model, effort, session
   const conn = await liveOrNull(settings);
   if (conn) {
     yield* conn.subscribe(
-      { type: 'start', messages, system, provider, model, effort, sessionId, messageId },
+      { type: 'start', messages, system, provider, model, effort, sessionId, messageId, question },
       { signal },
     );
     return;
@@ -979,7 +979,10 @@ export async function* chat({ messages, system, provider, model, effort, session
       // the conversation is bound to them, the agent pins the model for the
       // whole turn from this field, and one dropped in transit is a turn
       // answered by a model nobody chose.
-      body: JSON.stringify({ messages, system, provider, model, effort, sessionId, messageId }),
+      // `question` for the same reason again: the agent writes it down before
+      // the answer, so a field dropped here is a reply to a question nothing
+      // ever recorded (D234).
+      body: JSON.stringify({ messages, system, provider, model, effort, sessionId, messageId, question }),
       signal,
     });
   } catch (err) {

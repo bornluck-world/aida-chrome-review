@@ -1242,6 +1242,22 @@ function forWire(list, { thinking = false } = {}) {
 }
 
 /**
+ * The last question asked, as it is stored (D234).
+ *
+ * Sent with a turn so the agent can write it down itself. Three fields and no
+ * more: what it is, what it says, and when it was asked. `role` is the
+ * agent's to set, because a panel naming the role of a line it is asking to
+ * have written is a panel that can write an assistant line.
+ */
+function storedQuestion(list) {
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const m = list[i];
+    if (m?.role === 'user') return { id: m.id, content: m.content, at: m.at };
+  }
+  return undefined;
+}
+
+/**
  * Tie a drawn turn to the message it draws, which is what Branch cuts at.
  *
  * The id rather than the index. An index was right while the array was the
@@ -2326,21 +2342,18 @@ async function ask(text) {
   readerSent();
 
   /*
-   * Send is the signal that there is something new.
+   * The question travels with the turn, and the agent writes it (D234).
    *
-   * Written down now rather than at the turn's first boundary, which is the
-   * first command or, for a reply with none, the end of it: until then the
-   * other devices had no way to know a question had been asked. The save is
-   * what the agent announces, so they show the question at once.
+   * This used to save the whole transcript first and wait for it, because the
+   * save was the signal to the other devices ([D229](../../SUMMARIZE.md#d229))
+   * — which made the question depend on this panel still being here a moment
+   * later. The agent writes it now, before a word of the answer, and
+   * announces it, so the order the devices hear it in is still the order it
+   * happened in and nothing is lost if this panel goes away in between.
    *
-   * Awaited before the turn starts, so the order they hear it in is the order
-   * it happened in: the agent tells the room when the turn begins, a device
-   * picks it up and streams the reply, and a reply picked up before the
-   * question behind it was saved would have nowhere to go. Busy from here, so
-   * a second Send cannot land in the gap.
+   * Busy from here, so a second Send cannot land in the gap.
    */
   setBusy(true);
-  await saveTranscriptNow();
   runTurn();
 }
 
@@ -2764,7 +2777,15 @@ function runTurn({ followId = null } = {}) {
     } else {
       own.messages[turnIndex] = message;
     }
-    saveTranscript(own);
+    /*
+     * Not saved from here any more (D234).
+     *
+     * The agent writes this message itself, every second, for as long as the
+     * turn runs — so a panel saving its own version of it would be a second
+     * writer for one line, racing the first and winning or losing by
+     * milliseconds. What this array is for is the screen: it is what the
+     * transcript is drawn from and what the next turn is composed from.
+     */
     return at;
   };
 
@@ -3283,9 +3304,9 @@ function runTurn({ followId = null } = {}) {
         // After the chain, not inside it: the history has just changed, so
         // Clear and Compact become meaningful.
         syncChatBar();
-        // And the conversation is worth keeping now that it has an answer in
-        // it. Saved here rather than on every chunk — see `saveTranscript`.
-        saveTranscript();
+        // Not saved here either: the agent's last write of this turn carries
+        // how long it took and how it ended, and it landed before this event
+        // reached the panel (D234).
         // Providers that report a window get a usage line; the rest get
         // nothing rather than a fabricated limit.
         const share = renderContextUsage(event.usage, { provider: turnProvider, model: turnModel });
@@ -3455,6 +3476,20 @@ function runTurn({ followId = null } = {}) {
       // Named before it is written, so a turn can be picked up and its reply
       // rewritten rather than duplicated.
       messageId,
+      /*
+       * The question, as it is to be stored (D234).
+       *
+       * The *stored* line rather than the wire one above: `forWire` folds a
+       * turn's evidence into its content and carries attached images, and
+       * writing that into the transcript would record the picture twice. The
+       * id is this panel's own, so the record and the screen name the same
+       * line and a second device rewrites rather than duplicates it.
+       *
+       * The last question in the conversation, which on a retry is the one
+       * being asked again — so re-asking rewrites that line rather than
+       * adding another copy of it.
+       */
+      question: storedQuestion(own.messages),
     },
   });
 
@@ -6000,7 +6035,6 @@ async function resumeLiveRuns() {
       run.status = 'Never ran — it was still waiting for approval when the panel closed';
       run.tone = 'bad';
       redrawRun(run);
-      saveTranscript();
       continue;
     }
     finishRunFrom(run, job);
@@ -6015,15 +6049,23 @@ function finishRunFrom(run, job, { output = null } = {}) {
   else if (typeof job.output === 'string' && job.output) run.output = job.output;
   Object.assign(run, condenseRun(run));
   redrawRun(run);
-  saveTranscript();
 }
+
+/*
+ * None of the catching-up above saves (D234).
+ *
+ * These are the panel putting its own screen right about runs it lost sight
+ * of — a job that was still waiting for approval when the window closed, one
+ * the agent has since forgotten. What actually happened to them is the
+ * agent's to record, and it did, at the time. A save from here would put this
+ * panel's guess over the agent's record.
+ */
 
 /** The job is not there any more, which the card has to say rather than imply. */
 function markRunLost(run) {
   run.status = 'Ended while the panel was away — the agent no longer has this job';
   run.tone = 'bad';
   redrawRun(run);
-  saveTranscript();
 }
 
 /** Swap the card drawn for a run with one drawn from the run as it now is. */
@@ -6074,7 +6116,6 @@ function watchResumedRun(run, opened) {
         run.status = 'Denied.';
         run.tone = 'bad';
         redrawRun(run);
-        saveTranscript();
         port.disconnect();
         break;
       case 'error':
@@ -7142,21 +7183,6 @@ function saveTranscript(own = null) {
   }, 600);
 }
 
-/**
- * Save now, without the debounce, and say when it has landed.
- *
- * For Send: the question is news to the other devices the moment it is asked,
- * and the turn is started only once they can be told about it.
- */
-async function saveTranscriptNow(own = null) {
-  const target = own ?? { session, messages, compactions };
-  if (!target.session) return;
-  if (transcriptTimer) {
-    clearTimeout(transcriptTimer);
-    transcriptTimer = null;
-  }
-  await flushTranscript(target);
-}
 
 async function flushTranscript(target) {
   savesInFlight += 1;

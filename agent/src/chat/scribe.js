@@ -1,0 +1,223 @@
+import { log } from '../logger.js';
+
+/**
+ * The agent writes the turn down. Nothing waits for a panel to do it.
+ *
+ * Until now the conversation file was written by whoever was watching: the
+ * panel accumulated the reply, the commands and their output, and PATCHed the
+ * whole transcript back. A turn already survived its reader leaving — the loop
+ * is the agent's ([D173](../../../SUMMARIZE.md#d173)) — but what it *said*
+ * lived only in the turn record, in memory, for the thirty minutes a finished
+ * turn stays readable. Close every panel and come back later, or restart the
+ * agent, and an hour of work had never been written anywhere.
+ *
+ * So the writing moves here, where the turn already is. A turn with a
+ * conversation behind it now keeps that conversation up to date as it runs,
+ * with no reader attached and none required.
+ *
+ * **Written as it streams, about once a second.** The trade is disk churn for
+ * a promise: whatever has been said is on disk within a second of being said,
+ * so a killed agent, a power cut or a crash at 3am loses a second of prose
+ * rather than a turn. The write is the store's own queued, atomic one, so ten
+ * of them collapse into one file swap when the disk is slower than the model.
+ *
+ * **Quiet while it runs.** Only the first write and the last one tell the
+ * other devices ([D216](../../../SUMMARIZE.md#d216)); the per-second ones do
+ * not. A device watching this turn is streaming it already, and one that is
+ * not would re-open the conversation on every announcement — which is the
+ * redraw storm D216 exists to prevent. The end of the turn is the news.
+ */
+
+/** What a run's output is kept at, matching the panel's own limit. */
+const KEPT_OUTPUT_CHARS = 4_000;
+const KEPT_COMMAND_CHARS = 8_000;
+const KEPT_THINKING_CHARS = 4_000;
+/** How often the file is rewritten while the reply is still arriving. */
+const WRITE_EVERY_MS = 1_000;
+
+/**
+ * Head and tail, with the cut stated — the panel's `condense`, same rule.
+ *
+ * Said rather than implied: a record holding part of an output looks exactly
+ * like a command that produced that much, and nothing in the text says
+ * otherwise.
+ */
+export function condense(text, keep) {
+  const whole = typeof text === 'string' ? text : '';
+  if (whole.length <= keep) return { text: whole, cut: 0 };
+  const note = (n) => `\n… ${n.toLocaleString()} characters not kept …\n`;
+  const budget = keep - note(whole.length).length;
+  if (budget <= 0) return { text: whole.slice(0, keep), cut: whole.length - keep };
+  const head = Math.ceil(budget / 2);
+  const tail = budget - head;
+  const cut = whole.length - head - tail;
+  return { text: `${whole.slice(0, head)}${note(cut)}${whole.slice(whole.length - tail)}`, cut };
+}
+
+/** How a finished run reads in the transcript, in the panel's own words. */
+function runRecord(run, output) {
+  const command = condense(run.command ?? '', KEPT_COMMAND_CHARS);
+  const kept = condense(output ?? '', KEPT_OUTPUT_CHARS);
+  const denied = run.state === 'denied';
+  const bad = denied || (Number.isInteger(run.exitCode) && run.exitCode !== 0);
+  return {
+    jobId: run.jobId,
+    command: command.text,
+    ...(kept.text ? { output: kept.text } : {}),
+    ...(command.cut + kept.cut ? { clipped: command.cut + kept.cut } : {}),
+    // Only a run that has ended carries a status, which is what tells a
+    // reopened transcript a finished command from one still going.
+    ...(run.state === 'finished' || denied
+      ? { status: denied ? 'Denied.' : `Exit ${run.exitCode ?? 'none'}`, tone: bad ? 'bad' : 'ok' }
+      : {}),
+  };
+}
+
+/**
+ * Keep one turn's message on disk while the turn runs.
+ *
+ * Returns `{ note, close }`: `note` takes the turn's own events, and `close`
+ * writes the last version and tells the other devices. Both are safe to call
+ * when the turn has no conversation behind it — a `curl` or the gateway — in
+ * which case nothing is written at all, because there is nowhere to write it.
+ */
+export function startScribe(ctx, turn, { client = null } = {}) {
+  const sessionId = turn.sessionId;
+  const messageId = turn.messageId;
+  const nothingToDo = !sessionId || !messageId || !ctx.sessions?.writeMessage;
+  if (nothingToDo) return { note: () => {}, close: async () => {} };
+
+  const startedAt = Date.now();
+  let spend = null;
+  let ending = null;
+  let took = null;
+  let timer = null;
+  let dirty = false;
+  let writing = null;
+  let lastAt = null;
+
+  /** The commands this turn ran, in the order it ran them. */
+  const runs = new Map();
+  /**
+   * Rounds, counted the way the panel counts them: one per command that
+   * ended.
+   *
+   * `turn.rounds` counts only the rounds the loop itself drove — the tool
+   * calls a model hands back. An adapter that runs its own tools (Codex does)
+   * produces the same boundaries without the loop ever seeing them, and a
+   * turn that ran three commands would be written down as having had no
+   * rounds at all.
+   */
+  let boundaries = 0;
+
+  function message() {
+    const prose = turn.segments.join('');
+    const thinking = condense(turn.thoughts.join(''), KEPT_THINKING_CHARS).text;
+    return {
+      id: messageId,
+      role: 'assistant',
+      content: prose,
+      // What actually answered, not what a picker was on: the turn pinned
+      // these when it was created ([D188](../../../SUMMARIZE.md#d188)).
+      ...(turn.provider ? { provider: turn.provider } : {}),
+      ...(turn.model ? { model: turn.model } : {}),
+      ...(turn.effort ? { effort: turn.effort } : {}),
+      // Stamped once, when the turn started writing, so a reply does not
+      // appear to move every second while it is being written.
+      at: lastAt ?? (lastAt = startedAt),
+      ...(Math.max(turn.rounds ?? 0, boundaries) ? { rounds: Math.max(turn.rounds ?? 0, boundaries) } : {}),
+      ...(Number.isFinite(took) ? { took } : {}),
+      ...(ending ? { ending } : {}),
+      ...(thinking ? { thinking } : {}),
+      ...(spend ? { spend } : {}),
+      ...(runs.size ? { tools: [...runs.values()] } : {}),
+    };
+  }
+
+  async function write({ announce = false } = {}) {
+    dirty = false;
+    const record = message();
+    // A turn that has said nothing and run nothing is not a record of
+    // anything yet: writing it would put an empty reply in the conversation
+    // for as long as the model takes to produce its first word.
+    if (!record.content && !record.tools && !record.thinking) return;
+    try {
+      const session = ctx.sessions.writeMessage(sessionId, record);
+      if (!session) return;
+      await ctx.sessions.flush(sessionId);
+      if (announce) ctx.live?.announce?.(sessionId, session.at, client);
+    } catch (err) {
+      // A turn must not die because its file could not be written. The model
+      // is still answering and the panel still has the stream; the loss is
+      // this version of the record, and the next tick tries again.
+      log.warn('turn_not_written', { id: turn.id, sessionId, message: err?.message });
+    }
+  }
+
+  /** One write at a time, so two ticks cannot interleave on one file. */
+  function schedule() {
+    dirty = true;
+    if (timer || writing) return;
+    timer = setTimeout(() => {
+      timer = null;
+      writing = write().finally(() => {
+        writing = null;
+        if (dirty) schedule();
+      });
+    }, WRITE_EVERY_MS);
+    timer.unref?.();
+  }
+
+  function note(event) {
+    switch (event.type) {
+      case 'text':
+      case 'thinking':
+      case 'tool_round':
+        schedule();
+        break;
+      case 'approval_required':
+      case 'tool_started':
+      case 'tool_finished':
+      case 'tool_denied': {
+        const run = turn.runs.get(event.jobId);
+        if (!run) break;
+        // Read from the job at the moment it ends: the registry holds the
+        // output, and asking for it here is what puts a command's *result* in
+        // the transcript rather than only the fact that it ran. A snapshot
+        // has never carried it, which is how picking a turn up used to
+        // overwrite a stored run with a blank one.
+        const finished = event.type === 'tool_finished' || event.type === 'tool_denied';
+        if (finished) boundaries += 1;
+        const job = finished ? ctx.jobs?.get?.(event.jobId) : null;
+        runs.set(event.jobId, runRecord(run, job ? ctx.jobs.output(job) : ''));
+        schedule();
+        break;
+      }
+      case 'done':
+        if (event.spend) spend = event.spend;
+        if (Number.isFinite(event.ms)) took = event.ms;
+        schedule();
+        break;
+      case 'ended':
+        // How it ended, where that changes what the duration means: the panel
+        // writes the same field from the same event.
+        if (event.state && event.state !== 'done') ending = event.state;
+        if (!Number.isFinite(took) && Number.isFinite(event.ms)) took = event.ms;
+        break;
+      default:
+        break;
+    }
+  }
+
+  async function close() {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    if (writing) await writing.catch(() => {});
+    // Always, not only when something changed since the last tick: the last
+    // write is the one that carries how long it took, how it ended and what
+    // it cost, and it is the one the other devices are told about.
+    await write({ announce: true });
+  }
+
+  return { note, close };
+}

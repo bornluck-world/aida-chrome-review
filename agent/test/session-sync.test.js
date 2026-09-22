@@ -140,12 +140,13 @@ test('the panel sends the timecode with every transcript save, and polls only wh
     return panelJs.slice(from, panelJs.indexOf('\n}\n', from));
   };
   assert.match(body('patchTranscript'), /baseAt:/);
-  // One writer, reached by the debounced save and by the one Send makes now.
+  // One writer for the whole-transcript save, and the panel only reaches it
+  // for the things that are still its own: an edit, a branch, a compaction.
+  // A turn writes itself, from the agent (D234).
   assert.match(body('flushTranscript'), /stale_session/);
   assert.match(body('flushTranscript'), /patchTranscript\(target\)/);
   assert.match(body('saveTranscript'), /flushTranscript\(target\)/);
-  assert.match(body('saveTranscriptNow'), /flushTranscript\(target\)/);
-  for (const name of ['saveTranscript', 'saveTranscriptNow', 'flushTranscript']) {
+  for (const name of ['saveTranscript', 'flushTranscript']) {
     assert.doesNotMatch(body(name), /send\(MSG\.SESSION_PATCH/, 'no save that skips the timecode');
   }
   const sync = body('syncOpenSession');
@@ -393,14 +394,24 @@ test('the panel stops polling while the socket is being heard from', () => {
   assert.doesNotMatch(events.slice(0, events.indexOf('\n}\n')), /type: 'watch'/);
 });
 
-test('Send saves the question before it starts the turn, and a started turn is picked up', () => {
-  // The order the other devices hear it in is the order it happened in: a
-  // reply picked up before its question was saved would have nowhere to go.
+test('the question rides with the turn, and a started turn is picked up', () => {
+  // The order the other devices hear it in is still the order it happened in,
+  // but nothing in the panel has to survive for that to hold: the question
+  // travels with the turn and the agent writes it before the first word of
+  // the answer (D234).
   const ask = panelJs.slice(panelJs.indexOf('async function ask('));
   const body = ask.slice(0, ask.indexOf('\n}\n'));
-  assert.match(body, /setBusy\(true\);\s*\n\s*await saveTranscriptNow\(\);\s*\n\s*runTurn\(\);/);
-  const now = panelJs.slice(panelJs.indexOf('async function saveTranscriptNow('));
-  assert.match(now.slice(0, now.indexOf('\n}\n')), /await flushTranscript\(target\);/, 'no debounce on this one');
+  assert.match(body, /setBusy\(true\);\s*\n\s*runTurn\(\);/);
+  assert.doesNotMatch(body, /saveTranscript/, 'the panel no longer writes the question');
+  const run = panelJs.slice(panelJs.indexOf('function runTurn('));
+  assert.match(run.slice(0, run.indexOf('\nfunction offerRetry(')), /question: storedQuestion\(own\.messages\),/);
+  // The stored line, not the wire one: that one folds in evidence and carries
+  // attached images, and neither belongs in the record twice.
+  const stored = panelJs.slice(panelJs.indexOf('function storedQuestion('));
+  const shape = stored.slice(0, stored.indexOf('\n}\n'));
+  assert.match(shape, /m\?\.role === 'user'/);
+  assert.match(shape, /\{ id: m\.id, content: m\.content, at: m\.at \}/);
+  assert.doesNotMatch(shape, /role:/, 'the role is the agent\'s to set');
   const live = panelJs.slice(panelJs.indexOf("if (event?.type === 'turn_started') {"));
   assert.match(live.slice(0, 400), /!port/, 'a device already drawing a turn leaves it alone');
   assert.match(live.slice(0, 400), /reattachLiveTurn\(\)/);

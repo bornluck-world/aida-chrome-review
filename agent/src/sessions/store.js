@@ -310,6 +310,56 @@ export function createSessionStore({ home = aidaHome() } = {}) {
      * `id`, or backdate `createdAt`. Unknown keys are ignored in silence — the
      * route validates shapes and this decides what is writable at all.
      */
+    /**
+     * Write one message, from the agent's own side of a turn (D234).
+     *
+     * The transcript used to be written only as a whole list, by whoever was
+     * watching: every save was a panel PATCHing the entire conversation back.
+     * A turn writing itself cannot work that way — it does not have the
+     * conversation, it has one message, and it writes it again every second
+     * while the reply arrives. A whole-list write from here would also race
+     * every panel save in the ordinary way, with the loser silently dropping
+     * whatever the other one knew.
+     *
+     * So this replaces the message with this id, or appends it. Everything
+     * else in the conversation is left exactly as it is, which is what makes
+     * it safe beside a panel that is still editing a line further up.
+     *
+     * Like `update`, the timecode moves only when something actually changed
+     * ([D233](../../../SUMMARIZE.md#d233)) — the last write of a turn repeats
+     * the previous one field for field if nothing arrived in between, and
+     * announcing that would wake every device for nothing.
+     */
+    writeMessage(id, message) {
+      const session = visible(id);
+      if (!session || !message?.id || typeof message.role !== 'string') return null;
+      const metaBefore = metaOf(session);
+      const messages = Array.isArray(session.messages) ? session.messages : [];
+      const at = messages.findIndex((m) => m?.id === message.id);
+      const before = at === -1 ? null : messages[at];
+      if (before && JSON.stringify(before) === JSON.stringify(message)) return session;
+
+      if (at === -1) messages.push(message);
+      else messages[at] = message;
+      // Trimmed from the front on the same rule as a whole-list write: the
+      // recent end is the part still in play.
+      session.messages = messages.slice(-MAX_MESSAGES);
+      // A conversation names itself from its first line, once. Same rule as
+      // `update`, because the agent writing the question is now the ordinary
+      // road to a conversation's first line.
+      if (session.title === 'New session') {
+        const first = session.messages.find((m) => m.role === 'user')?.content;
+        if (typeof first === 'string' && first.trim()) {
+          session.title = first.trim().replace(/\s+/g, ' ').slice(0, TITLE_LIMIT);
+        }
+      }
+      session.at = nextStamp();
+      if (metaOf(session) !== metaBefore) session.metaAt = nextStamp();
+      session.updatedAt = Date.now();
+      persist(session);
+      return session;
+    },
+
     update(id, patch = {}) {
       const session = visible(id);
       if (!session) return null;
