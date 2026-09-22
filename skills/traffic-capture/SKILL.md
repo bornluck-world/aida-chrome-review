@@ -79,10 +79,27 @@ outside this account. Say that this is happening when you start a capture.
 back afterwards. Only use it when a program has to be reached that cannot be
 named as a process — it affects everything that obeys that setting.
 
+## Programs that refuse the certificate
+
 Some programs carry their own list of trusted authorities and ignore the Windows
-store: Node, Python's `requests`, Git's bundled curl, some Electron apps. Those
-will fail TLS while being captured rather than being recorded. That is a
-limitation, not a bug to work around — say so and capture something else.
+store — Node, Python's `requests`, Git's bundled curl, some Electron apps — and
+some pin their certificate. There are two modes for them:
+
+- **Left running, not decrypted.** By default, once a client refuses the
+  capture's certificate for a host, that host is passed through untouched: the
+  first call fails, later ones work, and nothing to that host is recorded.
+  `status` lists the hosts passed through. `--skip RE` passes hosts through
+  from the first connection (not with `--hosts`); `--no-passthrough` turns this
+  off.
+- **Relaunched, decrypted.** `CAPTURE run -- node app.js` starts a program that
+  trusts the capture, waits for it, and returns its exit code; `run --detach --
+  code` for a program with a window. `CAPTURE env` prints the same variables
+  for a person to set themselves. The program must be covered by the capture's
+  `--app` list, and it keeps trusting the capture until it exits — say to
+  restart it after `stop`.
+
+A pinned program cannot be decrypted either way; passing it through is all
+there is.
 
 ## What the files hold
 

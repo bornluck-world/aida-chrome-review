@@ -17,3 +17,6 @@ cdp/profiles/
 models/
 cdp/.chrome-debug-profile/
 scratch-*.mjs
+
+# mitmproxy compiles proxy/passthrough.py when a capture loads it
+__pycache__/

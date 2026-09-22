@@ -4,7 +4,8 @@ import { createInterface } from 'node:readline';
 import {
   createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeFileSync,
 } from 'node:fs';
-import { join, resolve as resolvePath } from 'node:path';
+import { basename, join, resolve as resolvePath } from 'node:path';
+import { rootCertificates } from 'node:tls';
 import { fileURLToPath } from 'node:url';
 
 /**
@@ -21,10 +22,12 @@ import { fileURLToPath } from 'node:url';
  * division `browser-control` and `cdp/cdp.mjs` already use. A skill never ships
  * executable code (`agent/src/skills/index.js`).
  *
- *   node proxy/capture.mjs start [--app NAME] [--hosts RE] [--system] [--for 10m] [--redact]
+ *   node proxy/capture.mjs start [--app NAME] [--hosts RE | --skip RE] [--system] [--for 10m] [--redact] [--no-passthrough]
  *   node proxy/capture.mjs status
  *   node proxy/capture.mjs stop
  *   node proxy/capture.mjs show [--lines 40] [--grep S]
+ *   node proxy/capture.mjs env
+ *   node proxy/capture.mjs run [--detach] -- COMMAND [ARGS...]
  *
  * **Local redirect mode is what makes this general.** `--mode local` takes
  * traffic out of the socket layer itself, so an application that is already
@@ -125,14 +128,30 @@ function whichMitmdump() {
  * you are looking for and by `--hosts` when you know where it is going.
  */
 export function mitmArgs({
-  dir, listen = DEFAULT_LISTEN, apps = [], hosts = null, redact = false, system = false, confdir = caDir(),
+  dir, listen = DEFAULT_LISTEN, apps = [], hosts = null, skip = null, redact = false, system = false,
+  passthrough = true, confdir = caDir(),
 }) {
+  // mitmproxy refuses the pair, and says so only in a log nobody is reading.
+  if (hosts && skip) throw new Error('--hosts and --skip cannot be combined: one names what to intercept, the other what not to');
   const args = [
     '--mode', apps.length ? `local:${apps.join(',')}` : 'local',
     '--set', `confdir=${confdir}`,
     '--set', 'flow_detail=3',
     '--set', 'termlog_verbosity=info',
   ];
+  /*
+   * A program that cannot be relaunched keeps working.
+   *
+   * One that carries its own trust store, or pins its certificate, refuses the
+   * interception certificate — and without this, every call it makes fails for
+   * as long as the capture lasts. The addon passes a host through untouched
+   * once a client has refused it there, and lists it in `passthrough.txt`.
+   * `run` is the way to *decrypt* such a program instead; this is the way to
+   * leave it alone.
+   */
+  if (passthrough) {
+    args.push('-s', PASSTHROUGH_ADDON, '--set', `aida_passthrough=${join(dir, 'passthrough.txt')}`);
+  }
   /*
    * A second mode, only for `--system`.
    *
@@ -147,6 +166,9 @@ export function mitmArgs({
   // Matched against the host a connection is going *to*, so a capture of
   // everything can still be narrowed to the vendor being diagnosed.
   if (hosts) args.push('--allow-hosts', hosts);
+  // The opposite: hosts known in advance to refuse interception, forwarded
+  // encrypted from the first connection rather than after a failed one.
+  if (skip) args.push('--ignore-hosts', skip);
   // Everything, bodies included, by decision — the complete record is the
   // point. `--redact` is the opt-out, and it takes the raw file with it.
   if (!redact) args.push('-w', join(dir, 'flows.mitm'));
@@ -172,6 +194,97 @@ export function caRemoveCommand(subject = CA_SUBJECT) {
 
 /** mitmproxy writes its authority here, once it has started at least once. */
 export const caCertPath = (confdir = caDir()) => join(confdir, 'mitmproxy-ca-cert.cer');
+
+/**
+ * The same authority as PEM. Not `mitmproxy-ca.pem` beside it, which carries
+ * the private key and is never handed to anything.
+ */
+export const caPemPath = (confdir = caDir()) => join(confdir, 'mitmproxy-ca-cert.pem');
+
+/** The addon that passes a refusing host through; see `proxy/passthrough.py`. */
+export const PASSTHROUGH_ADDON = join(HERE, 'passthrough.py');
+
+/* ---------- decrypting a program that keeps its own trust store ---------- */
+
+/**
+ * The public roots with the capture's authority added.
+ *
+ * `SSL_CERT_FILE` and friends *replace* a program's trust store rather than
+ * adding to it. Pointed at the authority alone, the program would trust nothing
+ * else — so every host passed through or skipped, and every connection after
+ * `stop`, would fail in the program that was meant to be helped. Node's bundled
+ * Mozilla roots are the rest of the file, the same list Node itself trusts.
+ */
+export function trustBundle(caPem, roots = rootCertificates) {
+  return `${[...roots, caPem.trim()].join('\n')}\n`;
+}
+
+/**
+ * The environment a relaunched program is given, so it trusts the capture.
+ *
+ * `NODE_EXTRA_CA_CERTS` adds to Node's roots, so it takes the authority alone.
+ * The rest replace, so they take the bundle. Chromium-based programs, Electron
+ * included, read the Windows store for their own requests, so they need none
+ * of this — only a Node side of an Electron app does.
+ */
+export function trustEnv({ caPem, bundle }) {
+  return {
+    NODE_EXTRA_CA_CERTS: caPem,
+    SSL_CERT_FILE: bundle,
+    REQUESTS_CA_BUNDLE: bundle,
+    CURL_CA_BUNDLE: bundle,
+    GIT_SSL_CAINFO: bundle,
+  };
+}
+
+/** The bundle, written next to the authority it was built from. */
+export const bundlePath = (confdir = caDir()) => join(confdir, 'trust-bundle.pem');
+
+function writeTrustBundle(confdir = caDir()) {
+  const caPem = caPemPath(confdir);
+  const bundle = bundlePath(confdir);
+  writeFileSync(bundle, trustBundle(readFileSync(caPem, 'utf8')), 'utf8');
+  return { caPem, bundle };
+}
+
+/** `set` lines for the shells a person on this machine is likely typing into. */
+export function envLines(env) {
+  const entries = Object.entries(env);
+  return {
+    powershell: entries.map(([k, v]) => `$env:${k} = '${v.replace(/'/g, "''")}'`),
+    cmd: entries.map(([k, v]) => `set "${k}=${v}"`),
+    bash: entries.map(([k, v]) => `export ${k}='${v.replace(/'/g, "'\\''")}'`),
+  };
+}
+
+/**
+ * Whether a program being launched will be captured at all.
+ *
+ * A capture narrowed by `--app` redirects only the processes it names, and a
+ * running mitmdump cannot be told about another one — so launching something
+ * outside the list decrypts nothing and says nothing, unless this says it.
+ */
+export function coveredByCapture(command, apps = []) {
+  if (!apps.length) return true;
+  const name = basename(command).toLowerCase();
+  const bare = name.replace(/\.(exe|cmd|bat)$/, '');
+  return apps.some((app) => {
+    const want = app.toLowerCase();
+    return want === name || want.replace(/\.(exe|cmd|bat)$/, '') === bare;
+  });
+}
+
+/**
+ * One command line for `cmd.exe`.
+ *
+ * A shell on Windows because `code`, `npm` and the rest are `.cmd` files, which
+ * cannot be spawned directly — and one string rather than an argument list,
+ * which Node deprecates when a shell is involved.
+ */
+export function shellLine(command, args = []) {
+  const quote = (part) => (/[\s"&|<>^]/.test(part) ? `"${part.replace(/"/g, '\\"')}"` : part);
+  return [command, ...args].map(quote).join(' ');
+}
 
 /**
  * The Windows proxy setting, read and written where WinINET keeps it.
@@ -358,7 +471,9 @@ function installMitmdump() {
 
 /* ---------- the commands ---------- */
 
-async function start({ listen, forMs, redact, out, apps, hosts, system }) {
+async function start({ listen, forMs, redact, out, apps, hosts, skip, system, passthrough }) {
+  // Checked before anything is spawned, so a refused pair leaves nothing behind.
+  mitmArgs({ dir: '.', apps, hosts, skip });
   const already = findCapture({ out });
   if (already) throw new Error(`a capture is already running in ${already.dir} — stop it first`);
 
@@ -381,7 +496,7 @@ async function start({ listen, forMs, redact, out, apps, hosts, system }) {
    * detach", it is "detach what must outlive the command, wait for what must
    * report".)
    */
-  const proxy = spawn(bin, mitmArgs({ dir, listen, apps, hosts, redact, system }), {
+  const proxy = spawn(bin, mitmArgs({ dir, listen, apps, hosts, skip, redact, system, passthrough }), {
     cwd: dir,
     detached: true,
     windowsHide: true,
@@ -418,6 +533,8 @@ async function start({ listen, forMs, redact, out, apps, hosts, system }) {
     listen,
     apps,
     hosts,
+    skip,
+    passthrough,
     redact,
     system,
     pid: proxy.pid,
@@ -447,6 +564,11 @@ async function start({ listen, forMs, redact, out, apps, hosts, system }) {
 
   console.log(`Capturing ${apps.length ? apps.join(', ') : 'every process on this machine'} through 127.0.0.1:${listen}`);
   if (hosts) console.log(`  hosts     only ${hosts}`);
+  if (skip) console.log(`  skipped   ${skip} (forwarded encrypted)`);
+  console.log(passthrough
+    ? '  a host whose client refuses the certificate is passed through untouched after that'
+    : '  --no-passthrough: a client that refuses the certificate keeps failing until stop');
+  console.log('  to decrypt a program with its own trust store: node proxy/capture.mjs run -- COMMAND');
   console.log(`  files     ${dir}`);
   console.log(`  until     ${new Date(state.deadline).toLocaleTimeString()} (then it undoes itself)`);
   console.log(redact
@@ -526,6 +648,78 @@ function status({ out }) {
   console.log(`  deadline     ${new Date(state.deadline).toLocaleTimeString()}`);
   console.log(`  CA trusted   ${state.caInstalled ? 'yes — removed on stop' : 'no'}`);
   console.log(`  system proxy ${state.system ? 'pointed here' : 'untouched'}`);
+  const passed = passedThrough(dir);
+  if (passed.length) console.log(`  passed through (not decrypted) ${passed.join(', ')}`);
+}
+
+/** Hosts the addon stopped intercepting, in the order they refused. */
+export function passedThrough(dir) {
+  try {
+    return [...new Set(readFileSync(join(dir, 'passthrough.txt'), 'utf8').split(/\r?\n/).filter(Boolean))];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The trust a relaunched program needs, or why there is none to give.
+ *
+ * Only while a capture runs: the authority is what is being handed over, and
+ * outside a capture nothing is signing with it, so there is nothing to trust.
+ */
+function trustForRun(out) {
+  const found = findCapture({ out });
+  if (!found) throw new Error('No capture is running. Start one first: node proxy/capture.mjs start');
+  if (!existsSync(caPemPath())) throw new Error(`the capture's authority is missing from ${caDir()}`);
+  return { found, env: trustEnv(writeTrustBundle()) };
+}
+
+function env({ out }) {
+  const { found, env: vars } = trustForRun(out);
+  const lines = envLines(vars);
+  console.log('Start the program from a shell with these set, and it trusts the capture:');
+  console.log('\n  PowerShell');
+  for (const line of lines.powershell) console.log(`    ${line}`);
+  console.log('\n  cmd');
+  for (const line of lines.cmd) console.log(`    ${line}`);
+  console.log('\n  bash');
+  for (const line of lines.bash) console.log(`    ${line}`);
+  if (found.state.apps?.length) console.log(`\n  ⚠ only ${found.state.apps.join(', ')} are captured — the program must be one of them`);
+  console.log('\n  ⚠ it keeps trusting the capture for as long as it runs, stop included; restart it afterwards');
+}
+
+/**
+ * Relaunch a program so it trusts the capture, and is therefore decrypted.
+ *
+ * The other half of the passthrough: that leaves a program with its own trust
+ * store working but unrecorded, this records it at the cost of starting it
+ * again. Waited for, so a command-line tool's output and exit code come back;
+ * `--detach` for a program with a window that should outlive this.
+ */
+async function run({ out, command, detach }) {
+  if (!command.length) throw new Error('nothing to run — put the command after --, e.g. run -- node app.js');
+  const { found, env: vars } = trustForRun(out);
+  const [program, ...args] = command;
+  if (!coveredByCapture(program, found.state.apps)) {
+    console.error(`⚠ this capture only redirects ${found.state.apps.join(', ')} — ${program} will run, but not be captured`);
+  }
+  const windows = process.platform === 'win32';
+  const child = spawn(windows ? shellLine(program, args) : program, windows ? [] : args, {
+    env: { ...process.env, ...vars },
+    shell: windows,
+    stdio: detach ? 'ignore' : 'inherit',
+    detached: detach,
+  });
+  if (detach) {
+    child.unref();
+    console.log(`Started ${program} (pid ${child.pid}), trusting the capture. Restart it after stop.`);
+    return;
+  }
+  const code = await new Promise((done) => {
+    child.once('error', (err) => { console.error(err.message); done(1); });
+    child.once('exit', (exitCode) => done(exitCode ?? 1));
+  });
+  process.exitCode = code;
 }
 
 function show({ out, lines, grep }) {
@@ -588,7 +782,11 @@ async function enforceDeadlines(out) {
 }
 
 export async function main(argv = process.argv.slice(2)) {
-  const rest = [...argv];
+  // Everything after `--` belongs to the program `run` launches, and none of
+  // this file's flags may be read out of it.
+  const split = argv.indexOf('--');
+  const rest = split === -1 ? [...argv] : argv.slice(0, split);
+  const program = split === -1 ? [] : argv.slice(split + 1);
   const command = rest.shift();
   const out = flag(rest, '--out') ?? defaultOut();
   const listen = Number(flag(rest, '--listen', String(DEFAULT_LISTEN)));
@@ -598,16 +796,22 @@ export async function main(argv = process.argv.slice(2)) {
   if (command === 'start') {
     const apps = flags(rest, '--app');
     const hosts = flag(rest, '--hosts');
+    const skip = flag(rest, '--skip');
+    const passthrough = !has(rest, '--no-passthrough');
     const system = has(rest, '--system');
     const redact = has(rest, '--redact');
     const forMs = parseDuration(flag(rest, '--for', DEFAULT_FOR));
-    await start({ listen, forMs, redact, out, apps, hosts, system });
+    await start({ listen, forMs, redact, out, apps, hosts, skip, system, passthrough });
   } else if (command === 'stop') {
     await stop({ out });
   } else if (command === 'status') {
     status({ out });
   } else if (command === 'show') {
     show({ out, lines: Number(flag(rest, '--lines', '40')), grep: flag(rest, '--grep') });
+  } else if (command === 'env') {
+    env({ out });
+  } else if (command === 'run') {
+    await run({ out, command: program, detach: has(rest, '--detach') });
   } else if (command === 'watchdog') {
     const dir = flag(rest, '--dir');
     const ms = Number(flag(rest, '--ms', '0'));
@@ -619,6 +823,8 @@ export async function main(argv = process.argv.slice(2)) {
       '  capture.mjs start    record what this machine sends, through mitmproxy',
       '      --app NAME   only this process (repeatable); default is every process',
       '      --hosts RE   only connections to hosts matching this',
+      '      --skip RE    never intercept hosts matching this (not with --hosts)',
+      '      --no-passthrough  keep intercepting a host even after its client refuses the certificate',
       '      --system     also point the Windows proxy setting here, and put it back after',
       '      --for 10m    how long before it undoes itself (default 10m)',
       '      --redact     mask credential headers, and write no raw flow file',
@@ -626,6 +832,8 @@ export async function main(argv = process.argv.slice(2)) {
       '  capture.mjs status   what is running, where it writes, when it ends',
       '  capture.mjs stop     untrust the CA, restore the proxy setting, end the proxy',
       '  capture.mjs show     the tail of the readable log (--lines N, --grep S)',
+      '  capture.mjs env      the variables that make a relaunched program trust the capture',
+      '  capture.mjs run [--detach] -- COMMAND ARGS   relaunch a program trusting the capture, so it is decrypted',
       '',
       '⚠ while it runs, mitmproxy\'s CA is trusted by your user account, and the',
       '  files hold credentials in full.',

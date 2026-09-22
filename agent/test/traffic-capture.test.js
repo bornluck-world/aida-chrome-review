@@ -20,6 +20,14 @@ import {
   isExpired,
   waitForListener,
   redactLine,
+  caPemPath,
+  PASSTHROUGH_ADDON,
+  trustBundle,
+  trustEnv,
+  envLines,
+  coveredByCapture,
+  shellLine,
+  passedThrough,
   CA_SUBJECT,
   PROXY_KEY,
   REDACTED_HEADERS,
@@ -118,6 +126,91 @@ test('a host filter narrows a capture of everything, and is off unless asked for
   const at = narrowed.indexOf('--allow-hosts');
   assert.ok(at > -1);
   assert.equal(narrowed[at + 1], 'anthropic\\.com');
+});
+
+test('a host whose client refuses the certificate is passed through, unless asked not to', () => {
+  /*
+   * A program with its own trust store, or a pinned certificate, refuses the
+   * interception certificate — and without the addon, every call it makes fails
+   * until the capture stops. Measured: the first fetch from an untrusting Node
+   * failed and the next two answered 200.
+   */
+  const args = mitmArgs({ dir: 'cap' });
+  const script = args.indexOf('-s');
+  assert.ok(script > -1, 'on by default');
+  assert.equal(args[script + 1], PASSTHROUGH_ADDON);
+  assert.ok(args.includes(`aida_passthrough=${join('cap', 'passthrough.txt')}`), 'the hosts are listed inside the capture');
+
+  // The option the addon registers and the one set here are one contract,
+  // spelled in two languages.
+  const addon = readFileSync(PASSTHROUGH_ADDON, 'utf8');
+  assert.match(addon, /"aida_passthrough"/);
+  assert.match(addon, /def tls_failed_client/);
+  assert.match(addon, /ignore_connection = True/);
+
+  const strict = mitmArgs({ dir: 'cap', passthrough: false }).join(' ');
+  assert.ok(!strict.includes('passthrough'), '--no-passthrough loads no addon');
+});
+
+test('hosts can be skipped from the first connection, but not while others are named', () => {
+  const args = mitmArgs({ dir: 'd', skip: 'bank\\.example' });
+  assert.equal(args[args.indexOf('--ignore-hosts') + 1], 'bank\\.example');
+  assert.ok(!mitmArgs({ dir: 'd' }).includes('--ignore-hosts'), 'nothing skipped by default');
+  // mitmproxy refuses the pair, and says so only in a log nobody reads.
+  assert.throws(() => mitmArgs({ dir: 'd', hosts: 'a', skip: 'b' }), /cannot be combined/);
+});
+
+test('passed-through hosts are read back once each, and a capture with none has none', () => {
+  withDir((dir) => {
+    assert.deepEqual(passedThrough(dir), []);
+    writeFileSync(join(dir, 'passthrough.txt'), 'example.com\r\napi.example\nexample.com\n');
+    assert.deepEqual(passedThrough(dir), ['example.com', 'api.example']);
+  });
+});
+
+test('a relaunched program trusts the capture and every public root besides', () => {
+  /*
+   * SSL_CERT_FILE and friends replace a trust store rather than adding to it.
+   * Pointed at the authority alone, the program would trust nothing else, so a
+   * passed-through host — and everything after stop — would fail in the very
+   * program this is for.
+   */
+  const ca = '-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n';
+  const roots = ['-----BEGIN CERTIFICATE-----\nR1\n-----END CERTIFICATE-----', '-----BEGIN CERTIFICATE-----\nR2\n-----END CERTIFICATE-----'];
+  const bundle = trustBundle(ca, roots);
+  assert.equal(bundle.match(/BEGIN CERTIFICATE/g).length, 3);
+  assert.ok(bundle.includes('R1') && bundle.includes('R2') && bundle.includes('CA'));
+  assert.ok(trustBundle(ca).match(/BEGIN CERTIFICATE/g).length > 100, "Node's own roots by default");
+
+  const env = trustEnv({ caPem: 'ca.pem', bundle: 'bundle.pem' });
+  assert.equal(env.NODE_EXTRA_CA_CERTS, 'ca.pem', 'Node adds, so it takes the authority alone');
+  for (const name of ['SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE', 'GIT_SSL_CAINFO']) {
+    assert.equal(env[name], 'bundle.pem', `${name} replaces, so it takes the bundle`);
+  }
+  // mitmproxy-ca.pem beside it holds the private key.
+  assert.match(caPemPath(), /mitmproxy-ca-cert\.pem$/);
+});
+
+test('the variables are written so each shell reads the path back unchanged', () => {
+  const lines = envLines({ SSL_CERT_FILE: "C:\\it's here\\b.pem" });
+  assert.deepEqual(lines.powershell, ["$env:SSL_CERT_FILE = 'C:\\it''s here\\b.pem'"]);
+  assert.deepEqual(lines.cmd, ['set "SSL_CERT_FILE=C:\\it\'s here\\b.pem"']);
+  assert.deepEqual(lines.bash, ["export SSL_CERT_FILE='C:\\it'\\''s here\\b.pem'"]);
+});
+
+test('a program outside a narrowed capture is said to be, not silently undecrypted', () => {
+  assert.equal(coveredByCapture('node', []), true, 'a capture of everything covers anything');
+  assert.equal(coveredByCapture('C:\\tools\\node.exe', ['node.exe']), true);
+  assert.equal(coveredByCapture('code', ['Code.exe']), true, 'with or without the extension, either case');
+  assert.equal(coveredByCapture('python', ['node.exe']), false);
+});
+
+test('a relaunch line survives cmd.exe', () => {
+  // A shell, because code and npm are .cmd files; one string, because Node
+  // deprecates an argument list alongside one.
+  assert.equal(shellLine('node', ['app.js']), 'node app.js');
+  assert.equal(shellLine('C:\\Program Files\\x.exe', ['a b', 'q"t']), '"C:\\Program Files\\x.exe" "a b" "q\\"t"');
+  assert.equal(shellLine('echo', ['a&b']), 'echo "a&b"');
 });
 
 test('everything is recorded unless redaction is asked for, and then no raw file is written', () => {

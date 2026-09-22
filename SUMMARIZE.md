@@ -208,6 +208,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D209](#d209) | How long a reply took, derived from two stamps already on the record | 2026-09-21 |
 | [D210](#d210) | The side panel itself, served on the agent's port, behind a password you set | 2026-09-22 |
 | [D211](#d211) | The wordmark names the machine, not the model | 2026-09-22 |
+| [D212](#d212) | A capture passes through what refuses it, and decrypts what is relaunched to trust it | 2026-09-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -10936,3 +10937,55 @@ unpacked into a fresh profile and pointed at the same agent, read `MSI` with a
 green dot. A profile that had loaded the extension before kept its old worker
 and said "Connecting" until reloaded — the stale-worker trap PLAN.md already
 lists, and the reason for the fallback.
+
+## D212
+### A capture passes through what refuses it, and decrypts what is relaunched to trust it
+
+[D196](#d196) left one thing unsolved on purpose: a program that keeps its own
+trust store (Node, Python `requests`, Git's curl, some Electron apps), or pins
+its certificate, refused the interception certificate. Every call it made failed
+for as long as the capture ran, and the skill said to capture something else.
+Now there are two modes, because there are two situations.
+
+**The program is running and must keep working.** `proxy/passthrough.py` is
+loaded into mitmdump by default. On `tls_failed_client` it records the host,
+and on every later `tls_clienthello` to that host it sets `ignore_connection`,
+so the bytes go through encrypted and unmodified. The first call is lost,
+because that failure is the only signal there is. Most clients retry it. The
+hosts are appended to `passthrough.txt` in the capture, and `status` lists them
+as *not decrypted*, so a quiet log is not read as a quiet program. It is keyed
+by host rather than process, because local redirect mode does not reliably say
+which process a connection came from; another program talking to the same host
+is passed through too. `--skip RE` (`--ignore-hosts`) does it from the first
+connection, and is refused alongside `--hosts`, which mitmproxy rejects only in
+a log. `--no-passthrough` leaves the addon out.
+
+**The program can be restarted, and its traffic is the point.** `run --
+COMMAND` launches it with `NODE_EXTRA_CA_CERTS` pointing at the authority, and
+`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`
+pointing at `trust-bundle.pem`: Node's Mozilla roots with the authority added.
+The bundle is the part that is easy to get wrong. Those four variables
+*replace* a trust store, so pointing them at the authority alone would break
+every passed-through host, and the program itself the moment `stop` ends the
+redirect. `env` prints the same variables for PowerShell, cmd and bash, for a
+program a person would rather start themselves. The CA's PEM is
+`mitmproxy-ca-cert.pem`, never `mitmproxy-ca.pem` beside it, which holds the
+key. `run` refuses without a running capture and warns when `--app` does not
+cover the program, since a running mitmdump cannot be told about another
+process. On Windows it goes through `cmd.exe` as one line, because `code` and
+`npm` are `.cmd` files.
+
+**The cost, stated:** a program started by `run` trusts the authority until it
+exits, `stop` included. The authority's key stays in `.aida/proxy-ca`, locked
+to this user ([D191](#d191)), as it already did. `stop` and `env` say to
+restart it afterwards. A pinned program cannot be decrypted by either mode.
+
+**Proven live**, with `node.exe` copied as `aidanode.exe` so nothing else on the
+machine was intercepted. Plain, three fetches of `example.com` went
+`UNABLE_TO_VERIFY_LEAF_SIGNATURE`, 200, 200, with the host listed as passed
+through. Under `run`, `www.iana.org` answered 200 with its `x-aida-probe`
+header in `capture.log`, and `example.com` still answered through the bundle.
+With `--skip "example\.com"`, its first fetch answered 200 while `iana.org`,
+unskipped and untrusting, failed. After `stop`, `certutil -user -store Root
+mitmproxy` found nothing and no mitmdump ran. Python and Git under `run` were
+not driven.

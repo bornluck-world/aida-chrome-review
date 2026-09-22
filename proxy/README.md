@@ -13,10 +13,12 @@ conversation's Skills tab to use it there, or name `traffic-capture` in
 any other and needs no skill to run.
 
 ```
-node proxy/capture.mjs start [--app NAME] [--hosts RE] [--system] [--for 10m] [--redact]
+node proxy/capture.mjs start [--app NAME] [--hosts RE | --skip RE] [--system] [--for 10m] [--redact] [--no-passthrough]
 node proxy/capture.mjs status
 node proxy/capture.mjs show [--lines 40] [--grep S]
 node proxy/capture.mjs stop
+node proxy/capture.mjs env
+node proxy/capture.mjs run [--detach] -- COMMAND [ARGS...]
 ```
 
 ## How it captures
@@ -65,9 +67,35 @@ half-redacted file invites being shared.
   Spawned plainly it dies with the shell that started the capture — measured —
   and a watchdog spawned the same way can die too. A trusted CA left in the store
   is not something to leave to one process.
-- Some clients carry their own trust store and ignore Windows': Node, Python
-  `requests`, MSYS curl. They fail TLS while captured rather than being recorded.
 - Tests: `agent/test/traffic-capture.test.js`.
+
+## Programs with their own trust store
+
+Node, Python `requests`, MSYS curl and some Electron apps ignore the Windows
+store, and pinned programs refuse any substitute. Two modes:
+
+**Running, not decrypted** (default). `passthrough.py` is loaded into mitmdump:
+when a client fails the handshake, its host is added to a set and every later
+connection to it is forwarded encrypted (`ignore_connection`). The first call is
+lost — that is how the refusal is learned — and the hosts go to
+`passthrough.txt`, which `status` reads. Keyed by host, since local mode does
+not reliably name the process. `--skip RE` (`--ignore-hosts`) does it from the
+first connection; `--no-passthrough` leaves the addon out.
+
+**Relaunched, decrypted.** `run [--detach] -- COMMAND` starts a program with
+`NODE_EXTRA_CA_CERTS` set to the authority and `SSL_CERT_FILE`,
+`REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` set to
+`.aida/proxy-ca/trust-bundle.pem`: Node's Mozilla roots plus the authority.
+Those four *replace* a trust store, so the authority alone would break every
+passed-through host, and the program after `stop`. `env` prints the same
+variables for PowerShell, cmd and bash. A capture narrowed by `--app` only
+redirects what it names, so `run` warns when the program is outside it. The
+program trusts the authority until it exits, `stop` or not.
+
+Measured with a renamed `node.exe` under `--app`: plain, the first fetch failed
+`UNABLE_TO_VERIFY_LEAF_SIGNATURE` and the next two answered 200 with the host
+listed as passed through; under `run`, a fresh host was decrypted, its request
+header in `capture.log`, and the passed-through one still answered.
 
 ## Restoring by hand
 
