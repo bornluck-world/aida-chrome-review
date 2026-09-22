@@ -1619,13 +1619,15 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 /*
   What you can do with a message that has already been said.
 
-  Hidden until the turn is under the pointer, and revealed on keyboard focus so
-  it is reachable without one. A transcript of forty messages with three
-  buttons showing on each is a control panel with some prose in it — the
-  reading has to stay the foreground.
+  **Always visible.** This was hidden until the turn was under the pointer, on
+  the reasoning that forty messages with three buttons each is a control panel
+  with some prose in it. That reasoning was wrong about who pays: a control you
+  have to know is there before you can find it is a control most readers never
+  find at all, and it is unreachable outright on a touch screen, which has no
+  pointer to hover with — and the panel is used on a phone.
 
-  `visibility` rather than `display`, so the row keeps its height and the
-  transcript does not jump by 16px under the pointer as you move down it.
+  Kept quiet by being small and muted instead, which costs the reading far less
+  than a discoverability cliff does.
 */
 /*
   How long the reply took, between the bubble and its controls.
@@ -1634,9 +1636,13 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   things you might do and this is something the transcript says, and metadata
   that appears only under the pointer cannot be read down a scroll. Muted and
   10px so a column of them reads as a margin note rather than as a second
-  conversation. `:empty` collapses it entirely — a turn whose question cannot
-  be found has no duration, and `.turn`'s 3px gap would otherwise leave a hole
-  where the answer to that was "nothing".
+  conversation.
+
+  It has no `:empty` rule any more, and that is the point: the row used to
+  vanish whenever the duration could not be worked out, so it appeared under
+  some replies and not others with nothing to say which kind you were looking
+  at. `tookLabel` now always returns a sentence — including "Not timed" and
+  "Never finished", which are facts rather than the absence of one.
 */
 .turn-took {
   font-size: 10px;
@@ -1644,18 +1650,14 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   opacity: 0.75;
   letter-spacing: 0.03em;
 }
-.turn-took:empty { display: none; }
 
 .turn-actions {
   display: flex;
   gap: 8px;
   margin-top: 2px;
-  visibility: hidden;
   font-size: 10px;
 }
 .turn.user .turn-actions { justify-content: flex-end; }
-.turn:hover .turn-actions,
-.turn-actions:focus-within { visibility: visible; }
 /* Branch has nothing to cut at until the message has a place in the history —
    a reply still being written is not yet part of the conversation. */
 .turn-actions .turn-act:last-child { display: none; }

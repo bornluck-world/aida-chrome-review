@@ -87,10 +87,16 @@ test('streams text deltas then done', async (t) => {
   // `start` leads, carrying which model is answering. It has to arrive before
   // the first token: the panel labels the reply with it while it is being
   // written, and `done` would be too late to be worth showing.
-  assert.deepEqual(events.map((e) => e.type), ['start', 'thinking', 'text', 'text', 'done']);
+  // `ended` closes every turn, whatever kind of ending it had — it is how a
+  // turn that never sends `done` (one you stopped, one that failed) still says
+  // how long it ran. On a clean turn it arrives after `done` and adds nothing
+  // but the confirmation.
+  assert.deepEqual(events.map((e) => e.type), ['start', 'thinking', 'text', 'text', 'done', 'ended']);
+  assert.equal(events.at(-1).state, 'done');
+  assert.ok(Number.isFinite(events.at(-1).ms), 'and how long the whole turn took');
   assert.equal(events[0].model, 'stub-1');
   assert.equal(events.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'Hello world');
-  assert.equal(events.at(-1).stopReason, 'end_turn');
+  assert.equal(events.find((e) => e.type === 'done').stopReason, 'end_turn');
 });
 
 test('a skill reaches the model as instructions, and cannot grant itself a tool', async (t) => {
@@ -145,7 +151,9 @@ test('a provider failure arrives as an error event, not a dropped stream', async
   ]));
 
   const { events } = await collect(agent, { messages: [{ role: 'user', content: 'hi' }] });
-  const error = events.at(-1);
+  // Named rather than taken from the end: `ended` closes every turn now, so
+  // the error is the last thing the turn *said*, not the last frame.
+  const error = events.find((e) => e.type === 'error');
 
   assert.equal(error.type, 'error');
   assert.equal(error.code, 'rate_limited');
@@ -755,7 +763,8 @@ test('a tool loop is not stopped for being long', async (t) => {
   const { events } = await collect(agent, { messages: [{ role: 'user', content: 'go' }] });
 
   assert.equal(events.some((e) => e.type === 'error'), false, 'twelve distinct rounds is work, not a loop');
-  assert.equal(events.at(-1).type, 'done');
+  assert.equal(events.filter((e) => e.type === 'done').length, 1, 'it finished, once');
+  assert.equal(events.at(-1).type, 'ended', 'and said how long it took on the way out');
   assert.equal(events.filter((e) => e.type === 'tool_denied').length, 12);
 });
 

@@ -266,6 +266,27 @@ export function createTurns({ jobs = null, awake = null } = {}) {
       // later go looking for a leak over.
       turn.keepAwake = { held: false, why: 'released when the turn ended' };
     }
+    /*
+     * How long it ran, as an ordinary event, before the stream is told to close.
+     *
+     * `finishedAt` has always been stamped here — for a turn that was stopped
+     * or that failed exactly as much as for one that ended cleanly — and it
+     * was never reaching anybody. A clean turn reports its own duration on
+     * `done`; a cut one never sends `done` at all, so the one side that knew
+     * how long it had run kept it to itself and the panel was left with a
+     * reply it could not put a number against.
+     *
+     * On the `event` channel rather than only on `end`, because that is the
+     * one both transports forward: the route subscribes to `event` and uses
+     * `end` merely to close. Emitted before `end` so it is still going
+     * somewhere when it arrives.
+     */
+    turn.events.emit('event', {
+      type: 'ended',
+      turnId: turn.id,
+      state,
+      ms: Math.max(0, turn.finishedAt - turn.startedAt),
+    });
     turn.events.emit('end', snapshot(turn));
   }
 

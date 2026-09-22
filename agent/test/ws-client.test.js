@@ -111,7 +111,7 @@ test('a turn read through the client generator arrives whole and in order', asyn
   // The generator ends on the agent's end-of-subscription marker rather than
   // yielding it — `closed` is this returning, not an event anyone handles.
   assert.deepEqual(events.map((e) => e.type).filter((t2) => t2 !== 'ping'),
-    ['start', 'thinking', 'text', 'text', 'done']);
+    ['start', 'thinking', 'text', 'text', 'done', 'ended']);
   assert.equal(events.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'Hello world');
 });
 
@@ -166,7 +166,7 @@ test('two subscriptions on one connection do not read each other', async (t) => 
   const [one, two] = await Promise.all([drain('one'), drain('two')]);
 
   for (const events of [one, two]) {
-    assert.deepEqual(events.map((e) => e.type).filter((t2) => t2 !== 'ping'), ['start', 'text', 'done']);
+    assert.deepEqual(events.map((e) => e.type).filter((t2) => t2 !== 'ping'), ['start', 'text', 'done', 'ended']);
   }
   assert.notEqual(one[0].turnId, two[0].turnId, 'the envelope kept them apart');
 });

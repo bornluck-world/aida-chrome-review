@@ -131,6 +131,14 @@ function invalidPatch(body) {
       if (m.took !== undefined) {
         if (!Number.isFinite(m.took) || m.took < 0) return 'message took must be a duration in milliseconds';
       }
+      // How the turn ended, where that changes what `took` means — a reply
+      // that finished in twelve seconds and one you stopped at twelve seconds
+      // carry the same number about different things. A closed set, because
+      // the panel prints it: anything else would put arbitrary stored text
+      // under a reply.
+      if (m.ending !== undefined && !['stopped', 'failed', 'lost'].includes(m.ending)) {
+        return 'message ending must be stopped, failed or lost';
+      }
       // How many tool rounds the reply took, shown beside the model name. A
       // count, not a duration: three rounds is what makes an answer that took
       // four minutes explicable when you read it back a week later.

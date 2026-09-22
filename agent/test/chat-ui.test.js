@@ -590,12 +590,25 @@ test('every message can be quoted, copied and branched from', () => {
   // Not on the panel's own bookkeeping: there is nothing to quote in
   // "Compacted 6 messages", and nothing to branch from.
   assert.match(panelJs, /if \(role === 'user' \|\| role === 'assistant'\) wrap\.append\(turnActions/);
-  // Quiet until the turn is under the pointer, and reachable without one.
+  /*
+   * Visible, not discovered.
+   *
+   * This row was `visibility: hidden` until its turn was hovered, on the
+   * reasoning that forty messages with three buttons each is a control panel
+   * with some prose in it. That was wrong about who pays. A control you have
+   * to already know about before you can find it is one most readers never
+   * find — and there is no pointer to hover with on a touch screen, which is
+   * what the web panel runs on, so on a phone the row was unreachable
+   * outright rather than merely quiet.
+   *
+   * It is kept out of the way by being small and muted instead, which costs
+   * the reading far less than a discoverability cliff does.
+   */
   const rule = panelCss.match(/\.turn-actions \{[^}]*\}/s)?.[0] ?? '';
-  assert.match(rule, /visibility: hidden/);
-  assert.match(panelCss, /\.turn-actions:focus-within \{ visibility: visible; \}|:focus-within \{ visibility: visible/);
-  // `visibility`, not `display`: the row keeps its height, so the transcript
-  // does not jump under the pointer as you move down it.
+  assert.ok(rule, 'the rule is still there to check');
+  assert.doesNotMatch(rule, /visibility:\s*hidden/);
+  assert.doesNotMatch(panelCss, /\.turn:hover \.turn-actions/);
+  // And still not `display: none`, which would take the row's height with it.
   assert.ok(!/\.turn-actions \{[^}]*display: none/s.test(panelCss));
 });
 

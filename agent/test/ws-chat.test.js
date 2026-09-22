@@ -150,7 +150,7 @@ test('a turn over the socket says exactly what the same turn over SSE says', asy
   // describes *what happened* must not.
   const shape = (events) => events.map(({ turnId, at, ms, ...rest }) => rest);
   assert.deepEqual(shape(ws), shape(sse));
-  assert.deepEqual(ws.map((e) => e.type), ['start', 'thinking', 'text', 'text', 'done']);
+  assert.deepEqual(ws.map((e) => e.type), ['start', 'thinking', 'text', 'text', 'done', 'ended']);
 });
 
 test('one socket carries two turns at once, and neither reads the other', async (t) => {
@@ -169,7 +169,7 @@ test('one socket carries two turns at once, and neither reads the other', async 
   for (const sub of ['a', 'b']) {
     assert.deepEqual(
       panel.events(sub).map((e) => e.type),
-      ['start', 'thinking', 'text', 'text', 'done', 'closed'],
+      ['start', 'thinking', 'text', 'text', 'done', 'ended', 'closed'],
       `subscription ${sub} got its own turn whole`,
     );
   }

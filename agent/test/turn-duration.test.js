@@ -146,10 +146,26 @@ test('what cannot be measured is not guessed', () => {
   assert.equal(turnTook([], 0), null);
   assert.equal(turnTook(undefined, 0), null);
 
-  // And every one of those reaches the element as nothing rather than as a
-  // label with a blank in it — the caller sets it without checking.
-  assert.equal(tookLabel(null), '');
+  /*
+   * And every one of those reaches the element as a *fact*, not as nothing.
+   *
+   * The row used to disappear whenever the duration could not be worked out,
+   * so it appeared under some replies and not others with nothing to say
+   * which kind you were looking at. "Not timed" is a different statement from
+   * "Took 0s" and from an absent row, and it is the true one here.
+   */
+  assert.equal(tookLabel(null), 'Not timed');
   assert.equal(tookLabel(12_000), 'Took 12s');
+  // How it ended, where that changes what the number means: twelve seconds of
+  // a reply that finished and twelve seconds of one you cut are the same
+  // number about different things.
+  assert.equal(tookLabel(12_000, 'stopped'), 'Took 12s · stopped');
+  assert.equal(tookLabel(3_000, 'failed'), 'Took 3s · failed');
+  // A turn the agent lost before anything stamped an ending — a restart
+  // mid-turn. There is no duration, and saying "Not timed" would claim the
+  // turn ended and nobody counted.
+  assert.equal(tookLabel(null, 'lost'), 'Never finished');
+  assert.equal(tookLabel(9_000, 'lost'), 'Never finished');
 });
 
 test('the line sits above the actions row, and only under a reply', () => {
@@ -170,9 +186,22 @@ test('the line sits above the actions row, and only under a reply', () => {
   // happened. The guard on the append is what enforces that.
   assert.match(body, /if \(role === 'assistant'\) wrap\.append\(took\);/);
 
-  // Collapsed rather than left as an empty 3px row in `.turn`'s gap.
+  /*
+   * And both rows are there to be read, not found.
+   *
+   * `.turn-took` had a `:empty` rule that removed it whenever the duration
+   * could not be worked out, and `.turn-actions` was `visibility: hidden`
+   * until its turn was hovered. Between them a reader got metadata that came
+   * and went and controls that had to be discovered — and on a touch screen,
+   * which is what the web panel runs on, there is no pointer to discover them
+   * with at all.
+   */
   const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
-  assert.match(css, /\.turn-took:empty \{ display: none; \}/);
+  assert.doesNotMatch(css, /\.turn-took:empty/, 'the duration row is always drawn');
+  const actionsRule = css.slice(css.indexOf('.turn-actions {'));
+  assert.doesNotMatch(actionsRule.slice(0, actionsRule.indexOf('}')), /visibility:\s*hidden/,
+    'the actions row is not hidden until hover');
+  assert.doesNotMatch(css, /\.turn:hover \.turn-actions/, 'and nothing reveals it on hover');
 });
 
 test('the transcript holds only questions and replies, which is what makes the previous line the right one', () => {
@@ -282,4 +311,132 @@ test('the agent reports the duration it measured, and the store keeps it', async
     })).status;
     assert.equal(status, 400, `took=${String(took)} must not reach the file`);
   }
+});
+
+/**
+ * A turn that was cut still says how long it ran.
+ *
+ * The agent has always stamped `finishedAt` on every ending — a stopped turn
+ * as much as a clean one — and it was reaching nobody. A clean turn reports
+ * its own duration on `done`; a stopped one never sends `done` at all, so the
+ * one side that knew kept it to itself and a cut reply was left as the only
+ * kind with no number under it. Which is the kind you most want the number
+ * for: "how long did that run before I killed it?"
+ */
+test('a stopped turn reports how long it ran, though it never sends done', async (t) => {
+  const { startTestAgent } = await import('./helpers.js');
+  const { ProviderError } = await import('../src/providers/base.js');
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  // Long enough to still be going when it is stopped.
+  const provider = {
+    name: 'stub',
+    type: 'stub',
+    model: 'stub-1',
+    async *stream({ signal }) {
+      for (let i = 0; i < 200; i += 1) {
+        if (signal?.aborted) return;
+        yield { type: 'text', text: `${i} ` };
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() {
+      return { ok: true };
+    },
+  };
+  agent.ctx.providers = {
+    size: 1,
+    default: provider,
+    resolve: (name) => {
+      if (name && name !== provider.name) throw new ProviderError('unknown_provider', 'no');
+      return provider;
+    },
+    list: () => [{ name: 'stub', type: 'stub', model: 'stub-1', ok: true, isDefault: true }],
+  };
+
+  const res = await agent.fetch('/chat', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'go' }] }),
+  });
+
+  const events = [];
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let stopped = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buffer.indexOf('\n\n')) !== -1) {
+      const frame = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      for (const line of frame.split('\n')) {
+        if (!line.startsWith('data:')) continue;
+        events.push(JSON.parse(line.slice(5).trim()));
+      }
+    }
+    // Let it run a little, then cut it — the duration has to be a real one.
+    const started = events.find((e) => e.type === 'start');
+    if (!stopped && started && events.filter((e) => e.type === 'text').length >= 3) {
+      stopped = true;
+      await agent.fetch(`/chat/turns/${started.turnId}/stop`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${agent.token}` },
+      });
+    }
+  }
+
+  assert.equal(events.some((e) => e.type === 'done'), false, 'a cut turn never gets to say done');
+  const ended = events.at(-1);
+  assert.equal(ended.type, 'ended', 'and says how long it ran on the way out instead');
+  assert.equal(ended.state, 'stopped');
+  // Three deltas at 20ms apart, so this cannot be a zero that happens to pass.
+  assert.ok(ended.ms >= 40, `expected a real duration, got ${ended.ms}`);
+  assert.ok(Number.isFinite(ended.ms));
+});
+
+test('the ending is carried from the event to the record and back off the disk', async (t) => {
+  const { startTestAgent } = await import('./helpers.js');
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const headers = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+  const made = await (await agent.fetch('/sessions', { method: 'POST', headers, body: '{}' })).json();
+
+  // The field is always sent, including when it is nonsense — a spread that
+  // dropped a falsy one would have this testing that `''` is not sent rather
+  // than that it is refused.
+  const save = (ending) => agent.fetch(`/sessions/${made.id}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({
+      messages: [
+        { id: 'm-1', role: 'user', content: 'go' },
+        { id: 'm-2', role: 'assistant', content: 'half a re', took: 12_000, ending },
+      ],
+    }),
+  });
+
+  for (const ending of ['stopped', 'failed', 'lost']) {
+    assert.equal((await save(ending)).status, 200, `${ending} is a real ending`);
+    const back = await (await agent.fetch(`/sessions/${made.id}`, { headers })).json();
+    assert.equal(back.messages.at(-1).ending, ending, 'and survives the trip to disk');
+  }
+
+  // A closed set, because the panel prints it — arbitrary stored text must not
+  // end up under a reply.
+  for (const bad of ['', 'cancelled', 'STOPPED', 42, {}]) {
+    const res = await save(bad);
+    assert.equal(res.status, 400, `${JSON.stringify(bad)} must not be storable as an ending`);
+  }
+
+  // And the panel keeps it on the way back in — a field the store holds and
+  // the load path forgets is correct at every step and gone by the time
+  // anyone reads it.
+  const load = panelJs.slice(panelJs.indexOf('  for (const m of session.messages ?? []) {'));
+  assert.match(load.slice(0, load.indexOf('\n  }\n')), /\.\.\.\(m\.ending \? \{ ending: m\.ending \} : \{\}\)/);
 });

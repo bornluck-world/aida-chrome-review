@@ -221,10 +221,49 @@ function turnTook(list, index) {
   return ms >= 0 ? ms : null;
 }
 
-/** Empty for a turn that cannot be measured, so the caller can set it blind. */
-function tookLabel(ms) {
+/**
+ * What the row under a reply says, which is always something.
+ *
+ * It used to be empty whenever the duration could not be worked out, and
+ * `.turn-took:empty` then removed the row — so the line appeared under some
+ * replies and not others, with nothing to say which kind you were looking at.
+ * A measurement that is missing and a measurement that is zero are different
+ * facts, and neither of them is "no row".
+ *
+ * Four shapes, in the order they are worth knowing:
+ *
+ * - `Took 4s` — it ran and it finished.
+ * - `Took 12s · stopped` — it ran for twelve seconds and then you cut it.
+ *   Unmarked this would read as a reply that finished in twelve seconds,
+ *   which is a different claim about the same number.
+ * - `Never finished` — the agent lost the turn before anything stamped an
+ *   ending, which a restart mid-turn does. There is no duration to give.
+ * - `Not timed` — a transcript written before any of this existed. The turn
+ *   finished; nobody was counting.
+ */
+function tookLabel(ms, ending = null) {
+  if (ending === 'lost') return 'Never finished';
   const said = duration(ms);
-  return said ? `Took ${said}` : '';
+  if (!said) return 'Not timed';
+  // `stopped` and `failed` are the turn's own words for how it ended.
+  return ending ? `Took ${said} · ${ending}` : `Took ${said}`;
+}
+
+/**
+ * How the turn ended, where that changes what the duration means.
+ *
+ * Null for the ordinary case. A reply with no ending recorded is not assumed
+ * to have been cut — most of the transcript predates the agent saying — so
+ * the absence means "nothing to add", not "unknown".
+ */
+function turnEnding(list, index) {
+  const answered = list?.[index];
+  if (answered?.role !== 'assistant') return null;
+  if (answered.ending === 'stopped' || answered.ending === 'failed') return answered.ending;
+  // Stamped by the agent for every ending there is, so a reply that has an
+  // `at` and still no duration is one whose turn never reached an ending.
+  if (answered.ending === 'lost') return 'lost';
+  return null;
 }
 
 /**
@@ -2082,6 +2121,15 @@ function runTurn({ followId = null } = {}) {
   // null for good on a turn that was cut — `turnTook` falls back to the stamps
   // rather than inventing one.
   let turnMs = null;
+  /**
+   * How the turn ended, when that changes what its duration means.
+   *
+   * Null while it runs and for a turn that ended cleanly. `stopped` and
+   * `failed` arrive on the agent's `ended` event, which is sent for every
+   * ending — including the ones that never reach `done`, which is exactly the
+   * case a duration used to be missing for.
+   */
+  let turnEnded = null;
   let thinkingKept = '';
   /**
    * Reasoning from the rounds that are over, one entry per round.
@@ -2260,6 +2308,10 @@ function runTurn({ followId = null } = {}) {
       // the wire, and what makes a reopened transcript report the same
       // duration a week later that the turn reported while it ran.
       ...(Number.isFinite(turnMs) ? { took: turnMs } : {}),
+      // How it ended, where that changes what the duration means. Absent for
+      // the ordinary case, so a reply with nothing here is not assumed to
+      // have been cut — most of the transcript predates the agent saying.
+      ...(turnEnded ? { ending: turnEnded } : {}),
       // The reasoning and the commands that produced this reply, so a reopened
       // conversation is the same conversation. Panel bookkeeping like `model`
       // and `at` — stored on disk, stripped before the wire.
@@ -2682,7 +2734,7 @@ function runTurn({ followId = null } = {}) {
           // `own.messages`, not `messages`: this turn may be finishing into a
           // conversation you have since switched away from, and the module's
           // array is the other one by then.
-          t.took.textContent = tookLabel(turnTook(own.messages, turnIndex));
+          t.took.textContent = tookLabel(turnTook(own.messages, turnIndex), turnEnding(own.messages, turnIndex));
           // Now, not at creation: the reply had no place in `messages` while it
           // was still being written, and Branch needs somewhere to cut.
           markTurn(t.wrap, turnIndex);
@@ -2769,6 +2821,27 @@ function runTurn({ followId = null } = {}) {
       case 'ping':
         break;
 
+      /*
+       * The turn reached an ending, whatever kind.
+       *
+       * Sent for every one of them, which is the point: a clean turn reports
+       * its own duration on `done`, and a turn that was stopped or that failed
+       * never sends `done` at all — so the one side that knew how long it had
+       * run had no way to say. Arrives after `done` on a clean turn, where it
+       * changes nothing.
+       */
+      case 'ended': {
+        if (Number.isFinite(event.ms)) turnMs = event.ms;
+        if (event.state === 'stopped' || event.state === 'failed') turnEnded = event.state;
+        // Written down again, because the record was made before this was
+        // known — `recordTurn` rewrites the same message in place.
+        recordTurn();
+        const t = target();
+        if (t?.took) {
+          t.took.textContent = tookLabel(turnTook(own.messages, turnIndex), turnEnding(own.messages, turnIndex));
+        }
+        break;
+      }
       case 'closed':
         finish();
         break;
@@ -3117,6 +3190,9 @@ el('composer').addEventListener('submit', (e) => {
   ask(text);
 });
 
+/** How long a stopped turn is given to close its own stream before this reader leaves. */
+const STOP_GRACE_MS = 5_000;
+
 el('stop').addEventListener('click', () => {
   /*
    * Stop says stop, by name.
@@ -3132,11 +3208,38 @@ el('stop').addEventListener('click', () => {
    * nothing here — a turn that has already ended replies with its final state
    * and a turn that has not is aborted.
    */
-  if (liveTurnId) send(MSG.TURN_STOP, { turnId: liveTurnId });
-  port?.disconnect();
-  port = null;
-  liveTurnId = null;
+  if (!liveTurnId) {
+    port?.disconnect();
+    port = null;
+    setBusy(false);
+    return;
+  }
+  send(MSG.TURN_STOP, { turnId: liveTurnId });
+  // The button answers now. The turn answers for itself, a moment later.
   setBusy(false);
+  /*
+   * The reader is left attached, where it used to be torn down here.
+   *
+   * Disconnecting in the same breath as asking meant the answer never
+   * arrived: the agent stamps the ending on every turn it finishes — a
+   * stopped one as much as a clean one — and sends how long it ran as an
+   * `ended` event on the way out. Hanging up first threw that away, and a
+   * stopped reply was left as the one kind with no duration under it, which
+   * is exactly the kind you most want to know the length of.
+   *
+   * So the stream is allowed to close itself, which is what it does the
+   * instant the loop unwinds. The timeout is for a provider that does not
+   * honour an abort promptly — this reader should not be attached to a turn
+   * nobody can end.
+   */
+  const waiting = port;
+  setTimeout(() => {
+    // `finish()` nulls it, so a port that is still this one never closed.
+    if (port !== waiting) return;
+    port?.disconnect();
+    port = null;
+    liveTurnId = null;
+  }, STOP_GRACE_MS);
 });
 
 /**
@@ -5493,6 +5596,10 @@ async function openSession(id) {
       // field the store keeps and this list forgets is written to disk,
       // returned by the route, and dropped on the way back in.
       ...(Number.isFinite(m.took) ? { took: m.took } : {}),
+      // Beside `took`, because it is what `took` means: twelve seconds of a
+      // reply that finished and twelve seconds of one you cut are the same
+      // number about different things.
+      ...(m.ending ? { ending: m.ending } : {}),
       // Beside the model, and named here for exactly the reason the comment
       // below gives about `rounds`: a field the store keeps and this list
       // forgets is written to disk, returned by the route, and dropped on the
@@ -6011,7 +6118,7 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
     t.rounds.textContent = roundsLabel(m.rounds);
     // Derived from the two stamps rather than stored, so a conversation
     // recorded before this existed reports its durations too.
-    t.took.textContent = tookLabel(turnTook(messages, i));
+    t.took.textContent = tookLabel(turnTook(messages, i), turnEnding(messages, i));
     // A turn that was cut before it said anything: the commands survived and
     // the words never existed. Said, rather than left as an empty bubble under
     // two tool cards, which reads as a reply that failed to render.
