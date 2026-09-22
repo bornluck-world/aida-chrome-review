@@ -392,6 +392,18 @@ export function sessionRoutes(ctx) {
      * the promise a 200 makes is unchanged.
      */
     await ctx.sessions.flush(req.params.id);
+    /*
+     * Tell the other devices with this conversation open (D216, by socket).
+     *
+     * After the flush, so a panel that comes straight back for the whole
+     * conversation reads the transcript this save established rather than the
+     * one before it. `x-aida-client` names the connection that saved, which is
+     * skipped: it already has the change, and telling it would have it re-open
+     * what it has just written.
+     */
+    if (writesTranscript) {
+      ctx.live?.announce(req.params.id, session.rev, req.get('x-aida-client') ?? null);
+    }
     res.json(withWorkdir(ctx, session));
   });
 

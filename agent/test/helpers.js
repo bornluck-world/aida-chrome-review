@@ -84,12 +84,17 @@ export async function startTestAgent(overrides = {}, ctxOptions = {}) {
   const server = await new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
+  // The same line `index.js` runs: an upgrade never enters Express, so the
+  // socket has to be hung off the listening server by hand.
+  ctx.live.attach(server);
   const { port } = server.address();
   const base = `http://127.0.0.1:${port}`;
 
   return {
     ctx,
     base,
+    /** Where a panel would open its socket. */
+    wsUrl: `ws://127.0.0.1:${port}/ws/chat`,
     token: ctx.token,
     code: ctx.pairing.code,
     async fetch(path, init = {}) {
@@ -99,6 +104,7 @@ export async function startTestAgent(overrides = {}, ctxOptions = {}) {
       // server.close() only resolves once every socket is gone, and both
       // keep-alive connections and in-flight SSE streams hold sockets open —
       // without this the suite hangs instead of finishing.
+      ctx.live.close();
       server.closeAllConnections?.();
       await new Promise((resolve) => server.close(resolve));
       // Conversations are written in the background; the home goes next line.

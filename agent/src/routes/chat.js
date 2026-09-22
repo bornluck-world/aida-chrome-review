@@ -509,6 +509,438 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
   return { summary };
 }
 
+/**
+ * Drive one turn, and say everything it does down `stream`.
+ *
+ * Lifted out of `POST /chat` unchanged so that the socket can run the same
+ * turn the route does. `stream` is anything with `openStream`'s four
+ * members — `signal`, `closed`, `send`, `close` — which is the whole of
+ * what this needs from a transport, and the reason there is one
+ * implementation of the loop rather than one per wire.
+ *
+ * The caller has already validated the body and resolved the provider,
+ * because those two are answered differently on each transport: a route
+ * has a status code to refuse with, and a socket has only a frame.
+ */
+export async function runChatTurn(ctx, { body, provider, stream }) {
+
+  /**
+   * The turn owns the loop; this response only watches it.
+   *
+   * **A disconnect no longer ends the turn.** It used to, and the rule was
+   * written into this file as `signal: stream.signal` and four
+   * `if (stream.closed) break` — so a closed side panel, a collected MV3
+   * worker and a pressed Stop button were one event with one meaning. That
+   * was right when a turn was a question and an answer. It is wrong for the
+   * runs §17.7 is about, where walking away is the ordinary case.
+   *
+   * So the socket closing now means only *this reader left*. Ending a turn is
+   * something you ask for, at `POST /chat/turns/:id/stop`, which the panel's
+   * Stop button calls before it disconnects.
+   *
+   * **The cost, taken deliberately:** a hosted model keeps billing with
+   * nobody attached, and there is no detached deadline — a turn runs until it
+   * finishes or is stopped. `chat_finished` records `attached` so a turn that
+   * ended with no reader is answerable after the fact.
+   */
+  /**
+   * The model this turn answers on, decided once and never re-read.
+   *
+   * A turn is not one request. A tool-calling run re-enters `provider.stream`
+   * per round, and every adapter resolves `reqModel || currentModel()` — so
+   * with nothing passed, `currentModel()` was asked again each round and a
+   * switch in the picker (or a *second conversation* starting on the same
+   * shared provider) moved the turn mid-flight. Measured: round 1 to
+   * `gemini-3.8-flash-high`, round 2 to `claude-sonnet-4-6`, one turn.
+   *
+   * Two things made that worse than "it used a different model". The turn
+   * records its model here, at creation, so `chat_finished` reported the one
+   * it *started* with. And the conversation being replayed carries the first
+   * model's `thoughtSignature` parts, which the second is not the author of
+   * ([D181](../../../SUMMARIZE.md#d181)).
+   *
+   * The body names it because the conversation owns it now: a session is
+   * bound to a model, and two sessions may hold different ones at once
+   * ([D188](../../../SUMMARIZE.md#d188)). Falling back to `provider.model`
+   * keeps a caller that names nothing — the gateway, a `curl` — working as
+   * it did.
+   */
+  const model = namedModel(body, provider);
+  /**
+   * The rung this turn runs at, recorded beside the model it runs on.
+   *
+   * `none` is normalised away rather than stored. It is what the panel's
+   * effort control reports for a model with no rungs to offer — an absent
+   * setting, not a level — and writing it into a transcript would put a
+   * reasoning budget against a model that has none.
+   */
+  const effort = typeof body.effort === 'string' && body.effort && body.effort !== 'none'
+    ? body.effort
+    : null;
+
+  const turn = ctx.turns.create({
+    sessionId: body.sessionId ?? null,
+    messageId: body.messageId ?? null,
+    provider: provider.name,
+    model,
+    effort,
+  });
+
+  // Every event the loop produces goes to the turn, which records it and
+  // fans it out. The response is one subscriber among however many attach.
+  ctx.turns.attach(turn);
+  const onEvent = (event) => stream.send(event);
+  turn.events.on('event', onEvent);
+  /**
+   * This reader leaving — which is now all a disconnect means.
+   *
+   * Idempotent and wired to both ends: the socket dying calls it, and so does
+   * the loop finishing. Without the first, `subscribers` would stay at one
+   * for the whole of a detached run and `attached` in the finished log would
+   * always say true, which is exactly the question it exists to answer.
+   */
+  let reading = true;
+  const leave = () => {
+    if (!reading) return;
+    reading = false;
+    turn.events.off('event', onEvent);
+    ctx.turns.detach(turn);
+  };
+  stream.signal.addEventListener('abort', leave, { once: true });
+
+  const started = turn.startedAt;
+  const session = sessionOf(ctx, body.sessionId);
+  const { system, tools, used: skillsUsed } = composeTurn(ctx, provider, body.system, session, model);
+  // Every command this turn runs lands in the conversation's own directory,
+  // which is also what the prompt above told the model.
+  const cwd = session ? sessionWorkdir(ctx.config, session.id) : null;
+  const conversation = [...body.messages];
+  // No round cap. A model working through a directory a file at a time is not
+  // malfunctioning at the ninth file; a model asking the same thing three
+  // times running is, and that is what this watches for.
+  const guard = createLoopGuard();
+  let textChars = 0;
+  // Calls run by the adapter itself rather than handed back as tool_use.
+  // Outside the loop because that runtime has no loop here to count with.
+  let executed = 0;
+
+  // Which model is answering, before it says anything. The panel labels the
+  // reply with it, and that is most useful while the reply is being written
+  // — `done` arrives too late to be worth showing.
+  turn.emit({
+    type: 'start',
+    // The name of the thing that is now running. A client needs it to stop
+    // the turn by route, and later to find it again after going away.
+    turnId: turn.id,
+    provider: provider.name,
+    /**
+     * The turn's model, not the provider's.
+     *
+     * This said `provider.model` until 2026-09-10, which is the shared,
+     * mutable selection — so the label named whatever the picker was last
+     * pointed at, and the panel wrote that name into the transcript. A
+     * conversation bound to a second model was captioned with the first;
+     * switching the picker in *another* conversation renamed this one's
+     * reply. The turn already pins its model two lines up, and this is the
+     * same value the loop and `chat_finished` use
+     * ([D189](../../../SUMMARIZE.md#d189)).
+     */
+    model,
+    // What it reasons at, when the model has rungs at all. The panel shows
+    // it beside the model: `max` and `low` on one model are two different
+    // answers to the same question, and a transcript that records only the
+    // name cannot tell them apart.
+    effort,
+    skills: skillsUsed,
+    tools: tools.map((t) => t.name),
+  });
+
+  // Outside the loop, because the round that *ends* the turn is the one whose
+  // reason matters and the loop discards its locals every pass.
+  let stopReason = null;
+  /**
+   * What the whole turn cost, summed over every round of it.
+   *
+   * Separate from `usage`, and it has to be. `usage` is the last round's,
+   * and the last round's prompt count is a fair reading of how full the
+   * window is - which is the question the context line asks. It is a
+   * hopeless reading of what the turn *spent*: `done` is withheld on every
+   * round that made a tool call, so a five-round turn reported round five
+   * and the four before it were invisible. A conversation is billed for
+   * all five.
+   *
+   * Two shapes because the two kinds of provider report different things
+   * and neither can be talked into the other's. A hosted vendor sends a
+   * prompt count and a completion count. A local runtime sends how far its
+   * sequence moved, which is the same fact for a persistent session and is
+   * the only exact one available there.
+   */
+  const spend = { in: 0, out: 0, moved: 0, rounds: 0, reported: false };
+  const addSpend = (usage) => {
+    // An adapter that runs its own tool loop says how many requests it
+    // made; one that hands each round back is worth exactly one.
+    spend.rounds += Number.isFinite(usage?.turnCalls) ? usage.turnCalls : 1;
+    // `turn*` first, and it has to be first: where an adapter reports its
+    // own total that total already includes the last request, so reading
+    // both would count that one twice.
+    const prompt = usage?.turnPrompt ?? usage?.prompt_tokens ?? usage?.input_tokens;
+    const completion = usage?.turnCompletion ?? usage?.completion_tokens ?? usage?.output_tokens;
+    if (Number.isFinite(prompt)) { spend.in += prompt; spend.reported = true; }
+    if (Number.isFinite(completion)) { spend.out += completion; spend.reported = true; }
+    if (Number.isFinite(usage?.turnTokens)) { spend.moved += usage.turnTokens; spend.reported = true; }
+  };
+  // Set only by a real error. An abort unwinds through the same catch and is
+  // deliberately not one, so the three terminal states stay distinguishable.
+  let failure = null;
+
+  try {
+    for (;;) {
+      const toolCalls = [];
+      let assistantContent = null;
+      stopReason = null;
+
+      for await (const event of provider.stream({
+        messages: conversation,
+        system,
+        tools,
+        // Every round of this loop, from the one decision above. This is the
+        // whole of the fix: the adapters already honour a named model, and
+        // nothing was naming one.
+        model,
+        effort: body.effort,
+        signal: turn.signal,
+        // For adapters whose runtime calls the tool itself rather than
+        // handing back a `tool_use` event to be looped on. Anthropic ignores
+        // this and keeps its own loop below; the local adapter closes over it
+        // inside each function handler. Either way execution lands in the
+        // same `runShellTool`, with the same approval card and ceiling.
+        executeTool: async ({ name, input }) => {
+          if (canonicalToolName(name) !== SHELL_TOOL_NAME) {
+            return { content: `Unknown tool: ${name}`, isError: true };
+          }
+          return runShellTool({
+            ctx,
+            input,
+            emit: (e) => turn.emit(e),
+            signal: turn.signal,
+            origin: shellOrigin(provider),
+            cwd,
+            // Which round this call belongs to, so its script is named after
+            // it. The loop guard counts rounds of the *other* path — the one
+            // that hands `tool_use` back to be executed here — and never
+            // advances on this one, so `guard.rounds + 1` named every script
+            // in a five-call turn `r01`. Caught live on LFM2.5, which is the
+            // only adapter that takes this path. A call is its own round
+            // here: this runtime executes them one at a time as it goes,
+            // and there is no round for it to belong to.
+            round: (executed += 1),
+          });
+        },
+      })) {
+        if (turn.stopped) break;
+
+        if (event.type === 'tool_use') {
+          toolCalls.push(event);
+          continue; // surfaced as approval_required instead
+        }
+        if (event.type === 'done') {
+          stopReason = event.stopReason;
+          assistantContent = event.content ?? null;
+          // Counted on every round, including the ones whose `done` is
+          // withheld below - those rounds cost the same as this one and
+          // used to be reported by nobody.
+          addSpend(event.usage);
+          // Withhold `done` until the loop actually ends, so the client
+          // doesn't mark the turn complete midway through a tool call.
+          if (toolCalls.length === 0) {
+            /*
+             * How long the whole turn took, on **one** clock.
+             *
+             * The panel could subtract the question's stamp from the reply's
+             * and mostly be right, and that is still the fallback for every
+             * line recorded before this — but mostly is the problem. Those
+             * two stamps are the panel's, this turn's start is the agent's,
+             * and a turn that was *resumed* began before the panel that is
+             * now watching it ever connected. Measuring both ends here
+             * answers all three: `started` is `turn.startedAt`, stamped when
+             * the turn was registered rather than when anyone attached.
+             *
+             * It rides out on `done` and is stored against the message, so
+             * — per the note this replaces — it is validated in
+             * `routes/sessions.js` like anything else written to disk.
+             */
+            const finished = { ...event, ms: Date.now() - started };
+            turn.emit(spend.reported
+              ? { ...finished, spend: { in: spend.in, out: spend.out, moved: spend.moved, rounds: spend.rounds } }
+              : finished);
+          }
+          continue;
+        }
+        if (event.type === 'text') textChars += event.text.length;
+        turn.emit(event);
+      }
+
+      if (turn.stopped || toolCalls.length === 0) break;
+
+      const seen = guard.saw(toolCalls);
+      // On the record as well as in the guard, so a turn read from outside
+      // can say how much work it has been without watching every event.
+      turn.rounds = seen.round;
+      // `ms` from the top of the turn, not since the last round. What the
+      // reader is deciding is whether to keep waiting, and that is a question
+      // about the whole turn — on an hour-long run the round number alone
+      // says a lot is happening and nothing about how long it has been.
+      if (seen.round >= ROUNDS_WORTH_SAYING) {
+        turn.emit({ type: 'tool_round', round: seen.round, ms: Date.now() - started });
+      }
+      if (seen.stuck) {
+        log.warn('tool_loop_stuck', {
+          provider: provider.name, round: seen.round, repeats: seen.repeats,
+          tools: [...new Set(toolCalls.map((c) => c.name))],
+        });
+        turn.emit(errorEvent({ code: 'tool_loop_stuck', message: stuckMessage(toolCalls, REPEAT_LIMIT) }));
+        break;
+      }
+
+      const results = [];
+      for (const call of toolCalls) {
+        if (turn.stopped) break;
+        const result =
+          canonicalToolName(call.name) === SHELL_TOOL_NAME
+            ? await runShellTool({
+              ctx,
+              input: call.input,
+              emit: (e) => turn.emit(e),
+              signal: turn.signal,
+              origin: shellOrigin(provider),
+              cwd,
+              round: seen.round,
+            })
+            : { content: `Unknown tool "${call.name}".`, isError: true };
+
+        results.push({
+          type: 'tool_result',
+          tool_use_id: call.id,
+          content: result.content,
+          ...(result.isError ? { is_error: true } : {}),
+        });
+      }
+
+      // Recorded *before* the stop check, not after it.
+      //
+      // This break used to sit above these two pushes, so a turn cut here
+      // threw away results for commands that had already run — the work was
+      // done, the output was discarded, and the next round would have been
+      // asked without it. Nothing reported that, because the turn was ending
+      // anyway. It matters now: a turn can be detached and picked up again,
+      // and the conversation it resumes with has to include what it ran.
+      conversation.push({ role: 'assistant', content: assistantContent ?? [] });
+      conversation.push({ role: 'user', content: results });
+
+      // The newest results stay whole; older ones shrink to what they
+      // established. Without this a long run fills the model's window with
+      // output it has already acted on, and the panel's own compaction cannot
+      // help because it fires on `done` — which is withheld above on exactly
+      // the rounds that need it. Assistant turns are never touched: their
+      // signatures are what the next request is refused for losing.
+      const contextLimit = contextWindowFor(provider, model);
+      const shrunk = compactHouseTools(conversation, { contextLimit });
+      if (shrunk.compacted) log.info('tool_history_compacted', { round: seen.round, ...shrunk });
+
+      log.info('tool_iteration', { n: guard.rounds, calls: toolCalls.length, stopReason });
+
+      if (turn.stopped) break;
+    }
+  } catch (err) {
+    // An abort is not a failure — it is how a stopped turn unwinds, and the
+    // `finally` below reads `turn.stopped` to say so.
+    if (err?.code !== 'aborted') {
+      failure = err;
+      log.warn('chat_failed', { id: turn.id, provider: provider.name, code: err?.code, message: err?.message });
+      turn.emit(errorEvent(err));
+    }
+  } finally {
+    // `stopReason` and `aborted` together are what tell a turn that *ended*
+    // from a turn that was *cut*, and the four silent `break`s above make
+    // that distinction impossible to draw from anywhere else. A run that
+    // stops with no error is one of these two, and the log used to name
+    // neither: `aborted: true` is the client going away — an MV3 worker
+    // killed mid-run takes its port, and its fetch, with it — while
+    // `max_tokens` with `aborted: false` is the model running out of output
+    // budget, which in a tool loop reads as a decision to stop.
+    log.info('chat_finished', {
+      id: turn.id,
+      provider: provider.name,
+      model: provider.model,
+      ms: Date.now() - started,
+      chars: textChars,
+      toolIterations: guard.rounds,
+      stopReason,
+      aborted: turn.stopped,
+      // Whether anyone was still listening when it ended. Today this is
+      // always true, because a disconnect ends the turn; it becomes the
+      // interesting half the moment that stops being so.
+      attached: turn.subscribers > 0,
+    });
+    // The turn ends before the response does: `finish` stamps `finishedAt`
+    // and is what the sweep collects on, and a subscriber that outlives the
+    // turn would hold a listener on a dead emitter.
+    const ended = failure ? ctx.turns.STATE.FAILED : (turn.stopped ? ctx.turns.STATE.STOPPED : ctx.turns.STATE.DONE);
+    ctx.turns.finish(turn, ended, failure ? { code: failure.code ?? "failed", message: failure.message } : null);
+    leave();
+    stream.close();
+  }
+}
+
+
+/**
+ * Watch a turn that is already running, down any stream.
+ *
+ * The other half of `runChatTurn`: same four-member `stream`, same reason —
+ * a socket follows a turn exactly as the route does, so there is one
+ * implementation of snapshot-then-live rather than one per transport.
+ *
+ * Returns false for a turn this agent does not know, and sends nothing.
+ *
+ * **Leaving is explicit on both paths**, which it did not have to be when this
+ * lived in the route. `res.on('close')` fired for a response that finished
+ * *and* for one whose client went away, so one handler covered both. A
+ * `stream` only offers `signal`, and `openStream` deliberately does not abort
+ * on a normal close — so an ending turn would have left this listening to a
+ * dead emitter with the subscriber count still counting it.
+ */
+export function followTurn(ctx, turnId, stream) {
+  const turn = ctx.turns.get(turnId);
+  if (!turn) return false;
+
+  stream.send({ type: 'snapshot', turn: ctx.turns.snapshot(turn) });
+  // A turn that ended while nobody was watching is answered and closed at
+  // once, so reopening a conversation still gets its content.
+  if (turn.finishedAt) {
+    stream.close();
+    return true;
+  }
+
+  ctx.turns.attach(turn);
+  let watching = true;
+  const onEvent = (event) => stream.send(event);
+  const onEnd = () => {
+    leave();
+    stream.close();
+  };
+  function leave() {
+    if (!watching) return;
+    watching = false;
+    turn.events.off('event', onEvent);
+    turn.events.off('end', onEnd);
+    ctx.turns.detach(turn);
+  }
+  turn.events.on('event', onEvent);
+  turn.events.once('end', onEnd);
+  stream.signal.addEventListener('abort', leave, { once: true });
+  return true;
+}
+
 export function chatRoutes(ctx) {
   const router = Router();
 
@@ -896,26 +1328,11 @@ export function chatRoutes(ctx) {
    * conversation whose turn ended while you were gone still gets its content.
    */
   router.get('/chat/turns/:id/stream', (req, res) => {
-    const turn = ctx.turns.get(req.params.id);
-    if (!turn) return res.status(404).json({ error: 'unknown_turn', detail: `No turn ${req.params.id}.` });
-
-    const stream = openStream(req, res);
-    stream.send({ type: 'snapshot', turn: ctx.turns.snapshot(turn) });
-    if (turn.finishedAt) return stream.close();
-
-    ctx.turns.attach(turn);
-    const onEvent = (event) => stream.send(event);
-    const onEnd = () => stream.close();
-    turn.events.on('event', onEvent);
-    turn.events.once('end', onEnd);
-    // On the response, matching `openStream`'s own reasoning: `req` fires
-    // `close` as soon as a body is consumed, which for a GET is harmless but
-    // sets a pattern that breaks the moment someone copies it onto a POST.
-    res.on('close', () => {
-      turn.events.off('event', onEvent);
-      turn.events.off('end', onEnd);
-      ctx.turns.detach(turn);
-    });
+    // The 404 stays here, where there is still a status code to say it with.
+    if (!ctx.turns.get(req.params.id)) {
+      return res.status(404).json({ error: 'unknown_turn', detail: `No turn ${req.params.id}.` });
+    }
+    followTurn(ctx, req.params.id, openStream(req, res));
   });
 
   /**
@@ -946,373 +1363,7 @@ export function chatRoutes(ctx) {
     // Past this point the response is a stream, so errors are delivered as
     // events rather than status codes — the client has already had a 200.
     const stream = openStream(req, res);
-
-    /**
-     * The turn owns the loop; this response only watches it.
-     *
-     * **A disconnect no longer ends the turn.** It used to, and the rule was
-     * written into this file as `signal: stream.signal` and four
-     * `if (stream.closed) break` — so a closed side panel, a collected MV3
-     * worker and a pressed Stop button were one event with one meaning. That
-     * was right when a turn was a question and an answer. It is wrong for the
-     * runs §17.7 is about, where walking away is the ordinary case.
-     *
-     * So the socket closing now means only *this reader left*. Ending a turn is
-     * something you ask for, at `POST /chat/turns/:id/stop`, which the panel's
-     * Stop button calls before it disconnects.
-     *
-     * **The cost, taken deliberately:** a hosted model keeps billing with
-     * nobody attached, and there is no detached deadline — a turn runs until it
-     * finishes or is stopped. `chat_finished` records `attached` so a turn that
-     * ended with no reader is answerable after the fact.
-     */
-    /**
-     * The model this turn answers on, decided once and never re-read.
-     *
-     * A turn is not one request. A tool-calling run re-enters `provider.stream`
-     * per round, and every adapter resolves `reqModel || currentModel()` — so
-     * with nothing passed, `currentModel()` was asked again each round and a
-     * switch in the picker (or a *second conversation* starting on the same
-     * shared provider) moved the turn mid-flight. Measured: round 1 to
-     * `gemini-3.8-flash-high`, round 2 to `claude-sonnet-4-6`, one turn.
-     *
-     * Two things made that worse than "it used a different model". The turn
-     * records its model here, at creation, so `chat_finished` reported the one
-     * it *started* with. And the conversation being replayed carries the first
-     * model's `thoughtSignature` parts, which the second is not the author of
-     * ([D181](../../../SUMMARIZE.md#d181)).
-     *
-     * The body names it because the conversation owns it now: a session is
-     * bound to a model, and two sessions may hold different ones at once
-     * ([D188](../../../SUMMARIZE.md#d188)). Falling back to `provider.model`
-     * keeps a caller that names nothing — the gateway, a `curl` — working as
-     * it did.
-     */
-    const model = namedModel(req.body, provider);
-    /**
-     * The rung this turn runs at, recorded beside the model it runs on.
-     *
-     * `none` is normalised away rather than stored. It is what the panel's
-     * effort control reports for a model with no rungs to offer — an absent
-     * setting, not a level — and writing it into a transcript would put a
-     * reasoning budget against a model that has none.
-     */
-    const effort = typeof req.body.effort === 'string' && req.body.effort && req.body.effort !== 'none'
-      ? req.body.effort
-      : null;
-
-    const turn = ctx.turns.create({
-      sessionId: req.body.sessionId ?? null,
-      messageId: req.body.messageId ?? null,
-      provider: provider.name,
-      model,
-      effort,
-    });
-
-    // Every event the loop produces goes to the turn, which records it and
-    // fans it out. The response is one subscriber among however many attach.
-    ctx.turns.attach(turn);
-    const onEvent = (event) => stream.send(event);
-    turn.events.on('event', onEvent);
-    /**
-     * This reader leaving — which is now all a disconnect means.
-     *
-     * Idempotent and wired to both ends: the socket dying calls it, and so does
-     * the loop finishing. Without the first, `subscribers` would stay at one
-     * for the whole of a detached run and `attached` in the finished log would
-     * always say true, which is exactly the question it exists to answer.
-     */
-    let reading = true;
-    const leave = () => {
-      if (!reading) return;
-      reading = false;
-      turn.events.off('event', onEvent);
-      ctx.turns.detach(turn);
-    };
-    stream.signal.addEventListener('abort', leave, { once: true });
-
-    const started = turn.startedAt;
-    const session = sessionOf(ctx, req.body.sessionId);
-    const { system, tools, used: skillsUsed } = composeTurn(ctx, provider, req.body.system, session, model);
-    // Every command this turn runs lands in the conversation's own directory,
-    // which is also what the prompt above told the model.
-    const cwd = session ? sessionWorkdir(ctx.config, session.id) : null;
-    const conversation = [...req.body.messages];
-    // No round cap. A model working through a directory a file at a time is not
-    // malfunctioning at the ninth file; a model asking the same thing three
-    // times running is, and that is what this watches for.
-    const guard = createLoopGuard();
-    let textChars = 0;
-    // Calls run by the adapter itself rather than handed back as tool_use.
-    // Outside the loop because that runtime has no loop here to count with.
-    let executed = 0;
-
-    // Which model is answering, before it says anything. The panel labels the
-    // reply with it, and that is most useful while the reply is being written
-    // — `done` arrives too late to be worth showing.
-    turn.emit({
-      type: 'start',
-      // The name of the thing that is now running. A client needs it to stop
-      // the turn by route, and later to find it again after going away.
-      turnId: turn.id,
-      provider: provider.name,
-      /**
-       * The turn's model, not the provider's.
-       *
-       * This said `provider.model` until 2026-09-10, which is the shared,
-       * mutable selection — so the label named whatever the picker was last
-       * pointed at, and the panel wrote that name into the transcript. A
-       * conversation bound to a second model was captioned with the first;
-       * switching the picker in *another* conversation renamed this one's
-       * reply. The turn already pins its model two lines up, and this is the
-       * same value the loop and `chat_finished` use
-       * ([D189](../../../SUMMARIZE.md#d189)).
-       */
-      model,
-      // What it reasons at, when the model has rungs at all. The panel shows
-      // it beside the model: `max` and `low` on one model are two different
-      // answers to the same question, and a transcript that records only the
-      // name cannot tell them apart.
-      effort,
-      skills: skillsUsed,
-      tools: tools.map((t) => t.name),
-    });
-
-    // Outside the loop, because the round that *ends* the turn is the one whose
-    // reason matters and the loop discards its locals every pass.
-    let stopReason = null;
-    /**
-     * What the whole turn cost, summed over every round of it.
-     *
-     * Separate from `usage`, and it has to be. `usage` is the last round's,
-     * and the last round's prompt count is a fair reading of how full the
-     * window is - which is the question the context line asks. It is a
-     * hopeless reading of what the turn *spent*: `done` is withheld on every
-     * round that made a tool call, so a five-round turn reported round five
-     * and the four before it were invisible. A conversation is billed for
-     * all five.
-     *
-     * Two shapes because the two kinds of provider report different things
-     * and neither can be talked into the other's. A hosted vendor sends a
-     * prompt count and a completion count. A local runtime sends how far its
-     * sequence moved, which is the same fact for a persistent session and is
-     * the only exact one available there.
-     */
-    const spend = { in: 0, out: 0, moved: 0, rounds: 0, reported: false };
-    const addSpend = (usage) => {
-      // An adapter that runs its own tool loop says how many requests it
-      // made; one that hands each round back is worth exactly one.
-      spend.rounds += Number.isFinite(usage?.turnCalls) ? usage.turnCalls : 1;
-      // `turn*` first, and it has to be first: where an adapter reports its
-      // own total that total already includes the last request, so reading
-      // both would count that one twice.
-      const prompt = usage?.turnPrompt ?? usage?.prompt_tokens ?? usage?.input_tokens;
-      const completion = usage?.turnCompletion ?? usage?.completion_tokens ?? usage?.output_tokens;
-      if (Number.isFinite(prompt)) { spend.in += prompt; spend.reported = true; }
-      if (Number.isFinite(completion)) { spend.out += completion; spend.reported = true; }
-      if (Number.isFinite(usage?.turnTokens)) { spend.moved += usage.turnTokens; spend.reported = true; }
-    };
-    // Set only by a real error. An abort unwinds through the same catch and is
-    // deliberately not one, so the three terminal states stay distinguishable.
-    let failure = null;
-
-    try {
-      for (;;) {
-        const toolCalls = [];
-        let assistantContent = null;
-        stopReason = null;
-
-        for await (const event of provider.stream({
-          messages: conversation,
-          system,
-          tools,
-          // Every round of this loop, from the one decision above. This is the
-          // whole of the fix: the adapters already honour a named model, and
-          // nothing was naming one.
-          model,
-          effort: req.body.effort,
-          signal: turn.signal,
-          // For adapters whose runtime calls the tool itself rather than
-          // handing back a `tool_use` event to be looped on. Anthropic ignores
-          // this and keeps its own loop below; the local adapter closes over it
-          // inside each function handler. Either way execution lands in the
-          // same `runShellTool`, with the same approval card and ceiling.
-          executeTool: async ({ name, input }) => {
-            if (canonicalToolName(name) !== SHELL_TOOL_NAME) {
-              return { content: `Unknown tool: ${name}`, isError: true };
-            }
-            return runShellTool({
-              ctx,
-              input,
-              emit: (e) => turn.emit(e),
-              signal: turn.signal,
-              origin: shellOrigin(provider),
-              cwd,
-              // Which round this call belongs to, so its script is named after
-              // it. The loop guard counts rounds of the *other* path — the one
-              // that hands `tool_use` back to be executed here — and never
-              // advances on this one, so `guard.rounds + 1` named every script
-              // in a five-call turn `r01`. Caught live on LFM2.5, which is the
-              // only adapter that takes this path. A call is its own round
-              // here: this runtime executes them one at a time as it goes,
-              // and there is no round for it to belong to.
-              round: (executed += 1),
-            });
-          },
-        })) {
-          if (turn.stopped) break;
-
-          if (event.type === 'tool_use') {
-            toolCalls.push(event);
-            continue; // surfaced as approval_required instead
-          }
-          if (event.type === 'done') {
-            stopReason = event.stopReason;
-            assistantContent = event.content ?? null;
-            // Counted on every round, including the ones whose `done` is
-            // withheld below - those rounds cost the same as this one and
-            // used to be reported by nobody.
-            addSpend(event.usage);
-            // Withhold `done` until the loop actually ends, so the client
-            // doesn't mark the turn complete midway through a tool call.
-            if (toolCalls.length === 0) {
-              /*
-               * How long the whole turn took, on **one** clock.
-               *
-               * The panel could subtract the question's stamp from the reply's
-               * and mostly be right, and that is still the fallback for every
-               * line recorded before this — but mostly is the problem. Those
-               * two stamps are the panel's, this turn's start is the agent's,
-               * and a turn that was *resumed* began before the panel that is
-               * now watching it ever connected. Measuring both ends here
-               * answers all three: `started` is `turn.startedAt`, stamped when
-               * the turn was registered rather than when anyone attached.
-               *
-               * It rides out on `done` and is stored against the message, so
-               * — per the note this replaces — it is validated in
-               * `routes/sessions.js` like anything else written to disk.
-               */
-              const finished = { ...event, ms: Date.now() - started };
-              turn.emit(spend.reported
-                ? { ...finished, spend: { in: spend.in, out: spend.out, moved: spend.moved, rounds: spend.rounds } }
-                : finished);
-            }
-            continue;
-          }
-          if (event.type === 'text') textChars += event.text.length;
-          turn.emit(event);
-        }
-
-        if (turn.stopped || toolCalls.length === 0) break;
-
-        const seen = guard.saw(toolCalls);
-        // On the record as well as in the guard, so a turn read from outside
-        // can say how much work it has been without watching every event.
-        turn.rounds = seen.round;
-        // `ms` from the top of the turn, not since the last round. What the
-        // reader is deciding is whether to keep waiting, and that is a question
-        // about the whole turn — on an hour-long run the round number alone
-        // says a lot is happening and nothing about how long it has been.
-        if (seen.round >= ROUNDS_WORTH_SAYING) {
-          turn.emit({ type: 'tool_round', round: seen.round, ms: Date.now() - started });
-        }
-        if (seen.stuck) {
-          log.warn('tool_loop_stuck', {
-            provider: provider.name, round: seen.round, repeats: seen.repeats,
-            tools: [...new Set(toolCalls.map((c) => c.name))],
-          });
-          turn.emit(errorEvent({ code: 'tool_loop_stuck', message: stuckMessage(toolCalls, REPEAT_LIMIT) }));
-          break;
-        }
-
-        const results = [];
-        for (const call of toolCalls) {
-          if (turn.stopped) break;
-          const result =
-            canonicalToolName(call.name) === SHELL_TOOL_NAME
-              ? await runShellTool({
-                ctx,
-                input: call.input,
-                emit: (e) => turn.emit(e),
-                signal: turn.signal,
-                origin: shellOrigin(provider),
-                cwd,
-                round: seen.round,
-              })
-              : { content: `Unknown tool "${call.name}".`, isError: true };
-
-          results.push({
-            type: 'tool_result',
-            tool_use_id: call.id,
-            content: result.content,
-            ...(result.isError ? { is_error: true } : {}),
-          });
-        }
-
-        // Recorded *before* the stop check, not after it.
-        //
-        // This break used to sit above these two pushes, so a turn cut here
-        // threw away results for commands that had already run — the work was
-        // done, the output was discarded, and the next round would have been
-        // asked without it. Nothing reported that, because the turn was ending
-        // anyway. It matters now: a turn can be detached and picked up again,
-        // and the conversation it resumes with has to include what it ran.
-        conversation.push({ role: 'assistant', content: assistantContent ?? [] });
-        conversation.push({ role: 'user', content: results });
-
-        // The newest results stay whole; older ones shrink to what they
-        // established. Without this a long run fills the model's window with
-        // output it has already acted on, and the panel's own compaction cannot
-        // help because it fires on `done` — which is withheld above on exactly
-        // the rounds that need it. Assistant turns are never touched: their
-        // signatures are what the next request is refused for losing.
-        const contextLimit = contextWindowFor(provider, model);
-        const shrunk = compactHouseTools(conversation, { contextLimit });
-        if (shrunk.compacted) log.info('tool_history_compacted', { round: seen.round, ...shrunk });
-
-        log.info('tool_iteration', { n: guard.rounds, calls: toolCalls.length, stopReason });
-
-        if (turn.stopped) break;
-      }
-    } catch (err) {
-      // An abort is not a failure — it is how a stopped turn unwinds, and the
-      // `finally` below reads `turn.stopped` to say so.
-      if (err?.code !== 'aborted') {
-        failure = err;
-        log.warn('chat_failed', { id: turn.id, provider: provider.name, code: err?.code, message: err?.message });
-        turn.emit(errorEvent(err));
-      }
-    } finally {
-      // `stopReason` and `aborted` together are what tell a turn that *ended*
-      // from a turn that was *cut*, and the four silent `break`s above make
-      // that distinction impossible to draw from anywhere else. A run that
-      // stops with no error is one of these two, and the log used to name
-      // neither: `aborted: true` is the client going away — an MV3 worker
-      // killed mid-run takes its port, and its fetch, with it — while
-      // `max_tokens` with `aborted: false` is the model running out of output
-      // budget, which in a tool loop reads as a decision to stop.
-      log.info('chat_finished', {
-        id: turn.id,
-        provider: provider.name,
-        model: provider.model,
-        ms: Date.now() - started,
-        chars: textChars,
-        toolIterations: guard.rounds,
-        stopReason,
-        aborted: turn.stopped,
-        // Whether anyone was still listening when it ended. Today this is
-        // always true, because a disconnect ends the turn; it becomes the
-        // interesting half the moment that stops being so.
-        attached: turn.subscribers > 0,
-      });
-      // The turn ends before the response does: `finish` stamps `finishedAt`
-      // and is what the sweep collects on, and a subscriber that outlives the
-      // turn would hold a listener on a dead emitter.
-      const ended = failure ? ctx.turns.STATE.FAILED : (turn.stopped ? ctx.turns.STATE.STOPPED : ctx.turns.STATE.DONE);
-      ctx.turns.finish(turn, ended, failure ? { code: failure.code ?? "failed", message: failure.message } : null);
-      leave();
-      stream.close();
-    }
+    await runChatTurn(ctx, { body: req.body, provider, stream });
   });
 
   return router;

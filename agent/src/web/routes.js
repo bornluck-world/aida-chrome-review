@@ -244,7 +244,23 @@ export function createWeb(ctx) {
     res.json(status);
   });
 
-  return { router, tokenRouter, authenticate, revokeAll, sessionCount: () => sessions.size };
+  /**
+   * The session behind a request's cookie, or null — for a caller that has to
+   * check CSRF itself.
+   *
+   * `authenticate` cannot answer for a WebSocket. It reads `req.method`, and a
+   * handshake is a GET, so it waves the token through as a safe method — and
+   * unlike `fetch`, a WebSocket is not subject to CORS, so nothing else would
+   * be standing in the way either. The socket therefore asks for the session
+   * here and demands the CSRF token in the connection's first frame, which is
+   * the only place a browser can still be made to prove it.
+   */
+  function sessionFor(req) {
+    if (!hasPassword(home())) return null;
+    return sessionOf(req);
+  }
+
+  return { router, tokenRouter, authenticate, sessionFor, revokeAll, sessionCount: () => sessions.size };
 }
 
 export { SESSION_COOKIE, CSRF_HEADER };

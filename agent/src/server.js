@@ -14,6 +14,7 @@ import { readPairedOrigins, ensureToken, PairingWindow } from './token.js';
 import { createRegistry } from './providers/index.js';
 import { ensureKeyFiles } from './providers/keys.js';
 import { createSessionStore } from './sessions/store.js';
+import { createWsServer } from './ws/server.js';
 import { sessionRoutes } from './routes/sessions.js';
 import { createBrowserTabs } from './browser/tabs.js';
 import { createDesktopCapture } from './desktop/capture.js';
@@ -168,6 +169,15 @@ export function createContext(config, { pairing, shells, peerAddress } = {}) {
   ctx.relay = createRelay({ bridge: relayTransport, config, skills: ctx.skills });
   ctx.flow = createFlow({ transport: ctx.bridge, jobs: ctx.jobs, config, skills: ctx.skills, shells: resolvedShells });
   ctx.web = createWeb(ctx);
+  /**
+   * Chat's second transport, and the rooms that keep two devices in step.
+   *
+   * Built here so the whole context has it — the session routes announce a
+   * transcript change through it — but it is not connected to anything until
+   * `attach()` is handed the listening server in `index.js`. An in-process
+   * test therefore has `admit` and `announce` without opening a port.
+   */
+  ctx.live = createWsServer(ctx, { peerAddress });
   // Tests connect over loopback and describe a network caller through this;
   // production never passes it and the socket decides.
   ctx.peerAddress = peerAddress;

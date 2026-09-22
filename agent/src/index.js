@@ -78,6 +78,10 @@ function main() {
   // the body; the headers keep their own shorter limit, which is the part a
   // connection held open on purpose would abuse.
   server.requestTimeout = 60 * 60 * 1000;
+  // Chat's WebSocket, on the one bind this process makes. An upgrade never
+  // enters Express, so `ws/server.js` applies the origin, remote and auth
+  // rules itself — see its head for why two of them are stricter there.
+  ctx.live.attach(server);
 
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {

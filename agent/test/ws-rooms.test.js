@@ -1,0 +1,210 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { WebSocket } from 'ws';
+
+import { startTestAgent, EXT_ORIGIN } from './helpers.js';
+import { createRooms } from '../src/chat/rooms.js';
+
+/**
+ * One conversation on two devices, told rather than polled.
+ *
+ * [D216](../../SUMMARIZE.md#d216) already made this work with a three-second
+ * revision poll, and everything it built — the merge, the `messageId`
+ * de-duplication, picking up a reply the other device is still getting — is
+ * reused unchanged. What changes is only what sets it off.
+ */
+
+async function pair(agent) {
+  const res = await agent.fetch('/pair', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: EXT_ORIGIN },
+    body: JSON.stringify({ code: agent.code }),
+  });
+  assert.equal(res.status, 200);
+}
+
+async function open(agent) {
+  const ws = new WebSocket(agent.wsUrl, [`aida.bearer.${agent.token}`], { origin: EXT_ORIGIN });
+  const frames = [];
+  ws.on('message', (raw) => frames.push(JSON.parse(String(raw))));
+  await new Promise((resolve, reject) => {
+    ws.on('open', resolve);
+    ws.on('error', reject);
+  });
+  const until = (match, ms = 3_000) => new Promise((resolve, reject) => {
+    const tick = setInterval(() => {
+      const hit = frames.find(match);
+      if (hit) {
+        clearInterval(tick);
+        resolve(hit);
+      }
+    }, 5);
+    tick.unref?.();
+    const timer = setTimeout(() => {
+      clearInterval(tick);
+      reject(new Error(`waited ${ms}ms; saw ${JSON.stringify(frames.map((f) => f.type))}`));
+    }, ms);
+    timer.unref?.();
+  });
+  const ready = await until((f) => f.type === 'ready');
+  return {
+    ws,
+    frames,
+    until,
+    clientId: ready.clientId,
+    send: (frame) => ws.send(JSON.stringify(frame)),
+    changes: () => frames.filter((f) => f.type === 'session_changed'),
+    close: () => ws.close(),
+  };
+}
+
+/** Save a transcript the way a panel does, naming the device that saved it. */
+async function save(agent, id, messages, { client = null, baseRev } = {}) {
+  return agent.fetch(`/sessions/${id}`, {
+    method: 'PATCH',
+    headers: {
+      authorization: `Bearer ${agent.token}`,
+      'content-type': 'application/json',
+      ...(client ? { 'x-aida-client': client } : {}),
+    },
+    body: JSON.stringify({ messages, ...(baseRev === undefined ? {} : { baseRev }) }),
+  });
+}
+
+test('a save on one device reaches the other, and not the one that saved', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  await pair(agent);
+  const session = agent.ctx.sessions.create({ title: 'shared' });
+
+  const phone = await open(agent);
+  const desk = await open(agent);
+  t.after(() => {
+    phone.close();
+    desk.close();
+  });
+  phone.send({ type: 'watch', sessionId: session.id });
+  desk.send({ type: 'watch', sessionId: session.id });
+  // Both are in the room before anything is written.
+  await phone.until(() => agent.ctx.live.rooms.others(session.id).length === 2);
+
+  const res = await save(agent, session.id, [{ id: 'm-1', role: 'user', content: 'from the desk' }], {
+    client: desk.clientId,
+  });
+  assert.equal(res.status, 200);
+
+  const told = await phone.until((f) => f.type === 'session_changed');
+  assert.equal(told.id, session.id);
+  assert.equal(told.rev, 1, 'the revision it moved to, so a panel can tell it is behind');
+  assert.deepEqual(desk.changes(), [], 'the device that wrote it already has it');
+});
+
+test('a device that switches conversation stops hearing about the old one', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  await pair(agent);
+  const first = agent.ctx.sessions.create({ title: 'one' });
+  const second = agent.ctx.sessions.create({ title: 'two' });
+
+  const phone = await open(agent);
+  const desk = await open(agent);
+  t.after(() => {
+    phone.close();
+    desk.close();
+  });
+
+  phone.send({ type: 'watch', sessionId: first.id });
+  await phone.until(() => agent.ctx.live.rooms.others(first.id).length === 1);
+  // The phone moves on to another topic; the desk stays where it was.
+  phone.send({ type: 'watch', sessionId: second.id });
+  await phone.until(() => agent.ctx.live.rooms.others(second.id).length === 1);
+
+  await save(agent, first.id, [{ id: 'm-1', role: 'user', content: 'still here' }], { client: desk.clientId });
+  await save(agent, second.id, [{ id: 'm-2', role: 'user', content: 'over here' }], { client: desk.clientId });
+
+  const told = await phone.until((f) => f.type === 'session_changed');
+  assert.equal(told.id, second.id, 'only the conversation it has open now');
+  assert.equal(phone.changes().length, 1, 'and only that one');
+});
+
+test('a rename does not wake the other device; a message does', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  await pair(agent);
+  const session = agent.ctx.sessions.create({ title: 'shared' });
+
+  const phone = await open(agent);
+  t.after(() => phone.close());
+  phone.send({ type: 'watch', sessionId: session.id });
+  await phone.until(() => agent.ctx.live.rooms.others(session.id).length === 1);
+
+  // Settings do not overwrite each other the way a transcript does, so they
+  // do not raise `rev` — and nothing that does not raise `rev` is announced.
+  await agent.fetch(`/sessions/${session.id}`, {
+    method: 'PATCH',
+    headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ title: 'renamed', model: 'stub-1' }),
+  });
+  await save(agent, session.id, [{ id: 'm-1', role: 'user', content: 'said something' }]);
+
+  const told = await phone.until((f) => f.type === 'session_changed');
+  assert.equal(told.rev, 1, 'the rename did not count, so the message is revision 1');
+  assert.equal(phone.changes().length, 1);
+});
+
+test('a socket that goes leaves its room behind', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  await pair(agent);
+  const session = agent.ctx.sessions.create({ title: 'shared' });
+
+  const phone = await open(agent);
+  phone.send({ type: 'watch', sessionId: session.id });
+  await phone.until(() => agent.ctx.live.rooms.others(session.id).length === 1);
+
+  phone.close();
+  // Rooms are not kept for conversations nobody has open.
+  const empty = await new Promise((resolve) => {
+    const tick = setInterval(() => {
+      if (agent.ctx.live.rooms.size === 0) {
+        clearInterval(tick);
+        resolve(true);
+      }
+    }, 5);
+    tick.unref?.();
+    setTimeout(() => {
+      clearInterval(tick);
+      resolve(false);
+    }, 2_000).unref?.();
+  });
+  assert.equal(empty, true, 'the room went with the connection');
+});
+
+/* ---------- the bookkeeping on its own ---------- */
+
+test('a member is in one room at a time, and leaving is idempotent', () => {
+  const rooms = createRooms();
+  const a = { name: 'a' };
+  const b = { name: 'b' };
+
+  rooms.watch(a, 'c-1');
+  rooms.watch(b, 'c-1');
+  assert.equal(rooms.others('c-1').length, 2);
+  assert.equal(rooms.others('c-1', a).length, 1, 'the writer is left out');
+  assert.equal(rooms.openIn(a), 'c-1');
+
+  // Watching another conversation is how a panel leaves the first.
+  rooms.watch(a, 'c-2');
+  assert.deepEqual(rooms.others('c-1'), [b]);
+  assert.deepEqual(rooms.others('c-2'), [a]);
+
+  // Null is a panel with nothing open.
+  rooms.watch(a, null);
+  assert.equal(rooms.openIn(a), null);
+  assert.deepEqual(rooms.others('c-2'), []);
+
+  rooms.leave(b);
+  rooms.leave(b);
+  assert.equal(rooms.size, 0, 'empty rooms are not kept');
+  assert.deepEqual(rooms.others('c-1'), []);
+});

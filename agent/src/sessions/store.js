@@ -148,15 +148,7 @@ function summarise(session) {
   return { ...rest, messageCount: messages.length, compactionCount: compactions?.length ?? 0 };
 }
 
-/**
- * @param {object} opts
- * @param {string} [opts.home] where `.aida` lives
- * @param {(id: string, rev: number) => void} [opts.onTranscriptChange] called
- *   after a write that moved the transcript, so a socket can tell the other
- *   devices looking at this conversation. Settings changes do not call it, for
- *   the same reason they do not raise `rev`.
- */
-export function createSessionStore({ home = aidaHome(), onTranscriptChange = null } = {}) {
+export function createSessionStore({ home = aidaHome() } = {}) {
   const dir = join(home, DIR);
   const sessions = new Map();
   const writer = createWriter();
@@ -293,8 +285,7 @@ export function createSessionStore({ home = aidaHome(), onTranscriptChange = nul
       // changes — messages or compactions — because that is what two devices
       // can overwrite each other on; a rename or a model pick on one device
       // should not make the other's next save look stale.
-      const movedTranscript = Array.isArray(patch.messages) || Array.isArray(patch.compactions);
-      if (movedTranscript) {
+      if (Array.isArray(patch.messages) || Array.isArray(patch.compactions)) {
         session.rev = (Number.isInteger(session.rev) ? session.rev : 0) + 1;
       }
       if (Array.isArray(patch.compactions)) {
@@ -321,10 +312,6 @@ export function createSessionStore({ home = aidaHome(), onTranscriptChange = nul
 
       session.updatedAt = Date.now();
       persist(session);
-      // After the write is queued, not before: a listener that turns round and
-      // reads the conversation should find the state this save established.
-      // The disk lags the map here, and the map is what every reader uses.
-      if (movedTranscript) onTranscriptChange?.(session.id, session.rev);
       return session;
     },
 
