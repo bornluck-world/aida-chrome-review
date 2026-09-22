@@ -227,6 +227,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D228](#d228) | The command box folds: open while the turn runs, shut after, with a line saying how it went | 2026-09-22 |
 | [D229](#d229) | Send is the signal: the question is saved at once, and the room is told the turn has begun | 2026-09-22 |
 | [D230](#d230) | Every code block has a Copy at its bottom right, and copying works on the web panel over plain http | 2026-09-22 |
+| [D231](#d231) | The live mark’s balloon is a log of what the connection did | 2026-09-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12090,3 +12091,49 @@ every block, copies the block's text and writes no text of its own; and
 than claiming a copy. Two pinned checks in `chat-ui.test.js` followed the
 import and the Copy handler. Full suite 1,297 total, 1,293 passing,
 0 failing, 4 skipped.
+
+## D231
+### The live mark’s balloon is a log of what the connection did
+
+The mark beside the conversation picker said where the connection stood —
+live, connecting or polling — and nothing about how it got there. When a
+device "didn't sync", that left no way to tell "nothing was said" from "it
+was said and not acted on".
+
+Its tooltip is now a balloon (`down-right`), and under the state it lists
+the last 20 steps, each timestamped, newest last: connecting, the socket
+opening, the conversation being watched, a connection error or close, the
+worker's line dropping and the retry scheduled after it, and each update
+another device sent — a turn started, the title or model changed, the
+conversation changed — plus the panel catching up with the saved copy. A line
+about a conversation that is not on screen names it. Heartbeats are left out:
+one every 15 seconds would push everything else off the end in five minutes.
+
+**Why a balloon and not `title`:** a native tooltip is drawn once and never
+changes while it shows. balloon.css reads `aria-label` on every frame, so a
+line that arrives while the pointer is on the mark appears at once — which is
+the "step by step" the log is for. The `title` attribute is gone, or both
+would show.
+
+The balloon keeps its newlines (`white-space: pre-line`) and is allowed
+300px rather than the 200px every other balloon gets. It is pinned to the
+mark's right edge, so all its room is to the left: on each hover the room is
+measured and capped into `--live-log-room`, less the balloon's own padding.
+Without that it was cut off at the panel's left edge on a 412px phone.
+
+**Seen along the way, not changed:** a `watching` that lands before the
+conversation has loaded leaves the mark saying "connecting" until the next
+event, because `socketAlive()` compares against a session that is not set
+yet. The log shows it plainly — "Watching “name”" rather than "Watching this
+conversation".
+
+**Verification:** live on the web panel with two contexts on one
+conversation. With the pointer resting on A's mark, B renamed the
+conversation and the line "Title or model changed in this conversation"
+appeared in A's open balloon 1.5 s later; B sending added "Another device
+started a turn" and "Update to this conversation". Killing the agent added
+"Connection error: the connection closed (1006)" and "Socket down —
+reconnecting". The balloon measured 258px wide inside a 412px viewport with
+no horizontal scroll. New file `live-log.test.js` (3): the cap lifted from
+the source and run (fails when the cap changes), the balloon and not a title,
+and each step writing a line with heartbeats excluded.

@@ -191,6 +191,17 @@ body.panel {
 .live-mark.live-live { color: var(--ok); }
 .live-mark.live-connecting { color: var(--muted); }
 .live-mark.live-off { color: var(--muted); }
+/*
+  Its balloon is a log, one line per step, so it keeps its newlines and is
+  wider than the 200px every other balloon is held to. `cursor: default` again
+  because balloon.css gives every host a pointer, and this is not a button.
+*/
+.live-mark[data-balloon-pos] { cursor: default; }
+.live-mark[data-balloon-pos]::after {
+  white-space: pre-line;
+  max-width: min(300px, var(--live-log-room, 300px));
+  font-variant-numeric: tabular-nums;
+}
 
 /*
   Name and arrow as one control: no gap, one height, one outline around the

@@ -7317,6 +7317,7 @@ async function syncOpenSession({ now = false } = {}) {
       return;
     }
     staleScreens.delete(id);
+    liveNote('Caught up with the saved conversation');
     /*
      * The same read and the same field-by-field rebuild a switch does —
      * duplicating that list is how fields get silently dropped, and this file
@@ -7389,9 +7390,50 @@ function renderLiveMark(state = liveMark) {
   }[state] ?? ['○', 'offline', 'The agent is not answering.'];
   mark.textContent = said[0];
   mark.className = `live-mark live-${state}`;
-  mark.title = `Updates: ${said[1]} — ${said[2]}`;
-  mark.setAttribute('aria-label', mark.title);
+  // The balloon, not `title`: a native tooltip is drawn once and never
+  // changes, and the point of the log is to watch it move while hovering.
+  // balloon.css reads `aria-label` on every frame, so a new line shows at once.
+  const log = liveLog.length ? `\n\n${liveLog.join('\n')}` : '';
+  mark.setAttribute('aria-label', `Updates: ${said[1]} — ${said[2]}${log}`);
+  mark.setAttribute('data-balloon-pos', 'down-right');
+  if (!mark.dataset.fits) {
+    mark.dataset.fits = '1';
+    // Pinned to the mark's right edge, so all the room it has is to the left
+    // of it. Measured on each hover: the header reflows with the panel's width.
+    mark.addEventListener('pointerenter', () => {
+      // Less its own padding, which `max-width` does not count.
+      const room = Math.floor(mark.getBoundingClientRect().right) - 40;
+      mark.style.setProperty('--live-log-room', `${Math.max(160, room)}px`);
+    });
+  }
   mark.hidden = false;
+}
+
+/**
+ * What the connection has been doing, newest last.
+ *
+ * The mark says where things stand; this says how they got there — the
+ * socket opening, the room joined, a drop and the retry after it, and each
+ * update another device sent. When a device "didn't sync", this is the
+ * difference between "nothing was said" and "it was said and not acted on".
+ * Heartbeats are left out: one every 15 seconds would push everything else
+ * off the end within five minutes.
+ */
+const LIVE_LOG_MAX = 20;
+const liveLog = [];
+
+function liveNote(text) {
+  const at = new Date().toLocaleTimeString([], { hour12: false });
+  liveLog.push(`${at}  ${text}`);
+  if (liveLog.length > LIVE_LOG_MAX) liveLog.splice(0, liveLog.length - LIVE_LOG_MAX);
+  renderLiveMark();
+}
+
+/** "this conversation" or its name, so a line about another one says so. */
+function liveWhich(id) {
+  if (id && id === session?.id) return 'this conversation';
+  const other = sessionList.find((s) => s.id === id);
+  return other?.title ? `“${other.title}”` : 'another conversation';
 }
 
 /**
@@ -7411,6 +7453,7 @@ function scheduleLiveRetry() {
   if (liveRetryTimer) return;
   const wait = LIVE_RETRY_MS[Math.min(liveRetries, LIVE_RETRY_MS.length - 1)];
   liveRetries += 1;
+  liveNote(`Retrying in ${wait / 1000}s`);
   liveRetryTimer = setTimeout(() => {
     liveRetryTimer = null;
     startLive();
@@ -7424,6 +7467,7 @@ function startLive() {
   } catch {
     // No worker to connect to. The poll is still there, and so is the retry.
     livePort = null;
+    liveNote('No worker to connect to — polling');
     renderLiveMark('off');
     scheduleLiveRetry();
     return;
@@ -7433,6 +7477,9 @@ function startLive() {
       // Nothing is arriving any more, so the poll has to start again.
       lastLiveSignal = 0;
       liveRoom = null;
+      liveNote(event.type === 'error'
+        ? `Connection error${event.message ? `: ${event.message}` : ''}`
+        : 'Connection closed');
       renderLiveMark('connecting');
       return;
     }
@@ -7447,6 +7494,7 @@ function startLive() {
       // A fresh connection is not in a room until the agent says so, however
       // many times this panel has asked.
       liveRoom = null;
+      liveNote(event.up ? 'Socket open — joining this conversation' : 'Socket down — reconnecting');
       // Either way it is not live: `up: false` is between connections, and
       // `up: true` is connected and not yet in a room.
       renderLiveMark('connecting');
@@ -7462,6 +7510,7 @@ function startLive() {
     // braces: one of the two has to notice, and neither relies on the other.
     if (event?.type === 'watching') {
       liveRoom = event.id ?? null;
+      liveNote(liveRoom ? `Watching ${liveWhich(liveRoom)}` : 'Connected, watching nothing');
       renderLiveMark(socketAlive() ? 'live' : 'connecting');
       return;
     }
@@ -7472,6 +7521,7 @@ function startLive() {
      * picking the turn up streams the reply here as it is written.
      */
     if (event?.type === 'turn_started') {
+      liveNote(`Another device started a turn in ${liveWhich(event.id)}`);
       if (event.id && event.id === session?.id && !port) {
         syncOpenSession({ now: true }).then(() => {
           if (!port && session?.id === event.id) reattachLiveTurn();
@@ -7480,10 +7530,12 @@ function startLive() {
       return;
     }
     if (event?.type === 'session_meta') {
+      liveNote(`Title or model changed in ${liveWhich(event.id)}`);
       applySessionMeta(event);
       return;
     }
     if (event?.type === 'session_changed') {
+      liveNote(`Update to ${liveWhich(event.id)}`);
       // Only the conversation on the screen. A change to one this panel is not
       // looking at is somebody else's business, and re-opening for it would
       // take the screen away from whoever is reading this one.
@@ -7494,10 +7546,12 @@ function startLive() {
     livePort = null;
     lastLiveSignal = 0;
     liveRoom = null;
+    liveNote('Line to the worker dropped — polling');
     renderLiveMark('off');
     // Back to the wire that has always worked — and back here shortly.
     scheduleLiveRetry();
   });
+  liveNote('Connecting');
   renderLiveMark('connecting');
   livePort.postMessage({ type: 'start' });
 }
