@@ -1,0 +1,190 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+/**
+ * The mark in the chat header is a button, and pressing it re-checks everything.
+ *
+ * The mark exists because a socket that is up and in no room is
+ * indistinguishable from a working one: heartbeats arrive, the poll stays
+ * quiet, and the panel sits on a conversation that has moved on. Saying which
+ * state you are in is half of that; being able to do something about it from
+ * the same two pixels is the other half.
+ *
+ * `panel.js` cannot be imported, so the pieces are lifted and run
+ * ([D139](../../SUMMARIZE.md#d139)).
+ */
+
+const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+const panelCss = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+const panelHtml = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
+
+function declaration(re, what) {
+  const found = panelJs.match(re);
+  assert.ok(found, `${what} is not in panel.js`);
+  return found[0];
+}
+
+function source(name) {
+  const at = panelJs.indexOf(`function ${name}(`);
+  assert.ok(at > 0, `${name} is not in panel.js under that name`);
+  // Back over an `async`, or the lifted copy is a function with an `await` in
+  // it — which `new Function` rejects outright rather than quietly.
+  const from = panelJs.slice(at - 6, at) === 'async ' ? at - 6 : at;
+  return panelJs.slice(from, panelJs.indexOf('\n}\n', from) + 2);
+}
+
+/*
+ * Both flags are lifted rather than declared here. `liveBusy` is what makes a
+ * second press a no-op and `lastWake` is what stops the release of the mouse
+ * repeating half the work — a test that wrote its own copies would go on
+ * passing after either was deleted from the panel.
+ */
+const BUSY = declaration(/let liveBusy = false;\n/, 'the in-flight flag');
+const WAKE = declaration(/let lastWake = [^\n]+\n/, 'when the last wake was');
+
+function panel({ alive = false, port = {}, session = { id: 's1' }, poke, watch } = {}) {
+  const calls = [];
+  const notes = [];
+  const drawn = [];
+  const stubs = {
+    startLive: () => calls.push(['startLive']),
+    send: async (kind) => {
+      calls.push(['send', kind]);
+      if (kind === 'aida/livePoke') return poke ?? { ok: true, data: { state: 'live' } };
+      return watch ?? { ok: true, data: { watching: 's1' } };
+    },
+    syncOpenSession: async (opts) => { calls.push(['syncOpenSession', opts]); },
+    liveNote: (text) => notes.push(text),
+    liveWhich: () => 'this conversation',
+    MSG: { LIVE_POKE: 'aida/livePoke', SESSION_WATCH: 'aida/sessionWatch' },
+  };
+  const made = new Function(
+    'stubs', 'busyPeek',
+    `const { startLive, send, syncOpenSession, liveNote, liveWhich, MSG } = stubs;
+     const session = stubs.session;
+     const livePort = stubs.port;
+     const socketAlive = () => stubs.alive;
+     ${BUSY}${WAKE}
+     const renderLiveMark = (state) => stubs.drawn.push([state, liveBusy]);
+     ${source('refreshLive')}
+     return { refreshLive, busy: () => liveBusy, wokeAt: () => lastWake };`,
+  )({ ...stubs, session, port, alive, drawn }, null);
+  return { ...made, calls, notes, drawn };
+}
+
+const kinds = (calls) => calls.map((c) => c[0]);
+
+test('a press revives the port, checks the socket, re-asserts the room, then catches up', async () => {
+  const { refreshLive, calls } = panel();
+  await refreshLive();
+
+  assert.deepEqual(kinds(calls), ['startLive', 'send', 'send', 'syncOpenSession']);
+  // The port first: the two after it are messages to the worker, and a worker
+  // Chrome has collected has to be woken before it can be asked anything.
+  assert.equal(calls[1][1], 'aida/livePoke');
+  // The re-watch is the step a wake has no reason to take, and the one that
+  // clears the failure the mark was added to make visible.
+  assert.equal(calls[2][1], 'aida/sessionWatch');
+  // Last, so it reads the transcript after the connection has had its chance
+  // to be repaired rather than before.
+  assert.deepEqual(calls[3][1], { now: true });
+});
+
+test('the mark spins while it runs and settles on what is true afterwards', async () => {
+  const { refreshLive, drawn, busy } = panel({ alive: true });
+  await refreshLive();
+
+  assert.deepEqual(drawn[0], [undefined, true], 'drawn busy before any of the work');
+  assert.deepEqual(drawn.at(-1), ['live', false]);
+  assert.equal(busy(), false);
+});
+
+test('what it settles on is the state now, not the state it started in', async () => {
+  // Connected, but the agent has not confirmed the room yet: the answer may
+  // still be in flight, and the next frame moves the mark without a press.
+  const trying = panel({ alive: false, port: {} });
+  await trying.refreshLive();
+  assert.deepEqual(trying.drawn.at(-1), ['connecting', false]);
+
+  // No line to the worker at all, so the poll is the whole mechanism.
+  const gone = panel({ alive: false, port: null });
+  await gone.refreshLive();
+  assert.deepEqual(gone.drawn.at(-1), ['off', false]);
+});
+
+test('pressed twice is pressed once', async () => {
+  // The steps are not idempotent: a second poke can replace the socket the
+  // first one has only just opened.
+  const { refreshLive, calls } = panel();
+  const first = refreshLive();
+  const second = refreshLive();
+  await Promise.all([first, second]);
+
+  assert.equal(kinds(calls).filter((k) => k === 'send').length, 2, 'one poke and one watch, not two of each');
+});
+
+test('the press counts as the wake, so the mouse leaving it does not repeat the work', async () => {
+  const { refreshLive, wokeAt } = panel();
+  assert.equal(wokeAt(), 0);
+  await refreshLive();
+  assert.ok(wokeAt() > 0, 'the wake throttle is armed by the press itself');
+});
+
+test('every step says what it found, because that is what the balloon is for', async () => {
+  const { refreshLive, notes } = panel();
+  await refreshLive();
+
+  assert.match(notes[0], /^Checking, by hand$/);
+  assert.ok(notes.some((n) => /^Socket: live$/.test(n)));
+  assert.ok(notes.some((n) => /^Asked to watch this conversation$/.test(n)));
+});
+
+test('and when a step fails it says that, rather than nothing', async () => {
+  // The press is how you find out *which* part is broken. A refresh that
+  // logged only its verdict would answer the question the mark already does.
+  const { refreshLive, notes } = panel({
+    poke: { ok: false, error: 'no_reply_from_worker' },
+    watch: { ok: false, error: 'extension_stale' },
+  });
+  await refreshLive();
+
+  assert.ok(notes.some((n) => n.includes('no_reply_from_worker')));
+  assert.ok(notes.some((n) => n.includes('extension_stale')));
+});
+
+test('a conversation has to be open before there is a room to ask for', async () => {
+  const { refreshLive, calls } = panel({ session: null });
+  await refreshLive();
+
+  assert.deepEqual(kinds(calls), ['startLive', 'send', 'syncOpenSession']);
+  assert.equal(calls[1][1], 'aida/livePoke');
+});
+
+test('the mark is a real button, and is bound to the press', () => {
+  // A span with a click handler is a control nobody can reach by keyboard and
+  // nothing announces as pressable, and this spent a round being one.
+  assert.match(panelHtml, /<button type="button" id="liveMark" class="live-mark" hidden><\/button>/);
+  assert.match(panelJs, /el\('liveMark'\)\?\.addEventListener\('click', \(\) => \{/);
+
+  assert.match(panelCss, /\.live-mark\[data-balloon-pos\] \{ cursor: pointer; \}/);
+  const reset = panelCss.match(/\.live-mark \{[^}]*\}/s)?.[0] ?? '';
+  assert.match(reset, /appearance: none/, 'stripped back to the glyph');
+  assert.match(reset, /cursor: pointer/);
+});
+
+test('busy is drawn over the state, not instead of it', () => {
+  const render = source('renderLiveMark');
+  // The colour stays the state's own while it spins, so what is being checked
+  // is still readable while it is checked.
+  assert.match(render, /live-mark live-\$\{state\}\$\{liveBusy \? ' live-busy' : ''\}/);
+  assert.match(render, /liveBusy\n\s+\? \['◐', 'checking'/);
+  // And the balloon stops inviting a press while it is already doing one.
+  assert.match(render, /const press = liveBusy \? '' : ' Click to check now\.';/);
+
+  const spin = panelCss.match(/\.live-mark\.live-busy \{[^}]*\}/s)?.[0] ?? '';
+  assert.match(spin, /animation: live-mark-spin/);
+  assert.match(panelCss, /@keyframes live-mark-spin/);
+  // Movement nobody asked for, for people who asked not to have it.
+  assert.match(panelCss, /prefers-reduced-motion: reduce\) \{\n\s+\/\*[^*]*\*\/\n\s+\.live-mark\.live-busy \{ animation: none/);
+});

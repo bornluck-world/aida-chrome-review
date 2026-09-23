@@ -182,9 +182,19 @@ body.panel {
 */
 .live-mark {
   flex: none;
+  /* A button, stripped back to the glyph. It reads as a status mark and acts
+     as a control: pressing it re-checks the connection, re-asserts the room
+     and catches the transcript up. The element is a `button` rather than a
+     span with a handler so it is reachable by keyboard and announced as
+     something you can press. */
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
   font-size: 11px;
   line-height: 1;
-  cursor: default;
+  cursor: pointer;
   user-select: none;
   color: var(--muted);
 }
@@ -193,10 +203,30 @@ body.panel {
 .live-mark.live-off { color: var(--muted); }
 /*
   Its balloon is a log, one line per step, so it keeps its newlines and is
-  wider than the 200px every other balloon is held to. `cursor: default` again
-  because balloon.css gives every host a pointer, and this is not a button.
+  wider than the 200px every other balloon is held to.
+
+  The pointer balloon.css gives every host is right here, which it was not
+  when this was a span — the log is the reason to hover and the refresh is the
+  reason to press, and both are the same target.
 */
-.live-mark[data-balloon-pos] { cursor: default; }
+.live-mark[data-balloon-pos] { cursor: pointer; }
+/*
+  Turning while a refresh runs.
+
+  A half-disc is a spinner that costs nothing: it is already the glyph two of
+  the three states use, so the mark does not change shape as it starts, it
+  starts moving. The colour is left to the state class underneath, so what is
+  being checked stays readable while it is checked.
+*/
+@keyframes live-mark-spin { to { transform: rotate(360deg); } }
+.live-mark.live-busy {
+  display: inline-block;
+  animation: live-mark-spin 1.1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Still plainly not one of the three resting states, and still not moving. */
+  .live-mark.live-busy { animation: none; opacity: 0.55; }
+}
 .live-mark[data-balloon-pos]::after {
   white-space: pre-line;
   max-width: min(300px, var(--live-log-room, 300px));

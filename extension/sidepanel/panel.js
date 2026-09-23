@@ -1906,7 +1906,14 @@ function renderRail(spec) {
       // of sight — so without this the mark would be cleared on the first
       // repaint of the journey to it.
       pinSelection(spec);
-      goToStop(spec.goTo(node));
+      const target = spec.goTo(node);
+      // Opened before the scroll rather than after it. `goToStop` measures the
+      // destination to decide whether to centre it or land on its top, and a
+      // card still folded when that measurement is taken is measured at the
+      // height of its own summary line — so it would be centred, and then grow
+      // downwards off the screen once it opened.
+      revealStop(target);
+      goToStop(target);
       // The balloon is drawn on `:hover` *and* `:focus`, and clicking a button
       // focuses it — so it stayed up after the pointer had gone. Reading a
       // tooltip for something you have already jumped to is noise over the very
@@ -1954,6 +1961,35 @@ function endDot(spec) {
     dot.blur();
   });
   return dot;
+}
+
+/**
+ * Unfold everything between the log and a stop.
+ *
+ * The commands column is the one that needs it, and it needs it almost every
+ * time. A turn's commands live in a box that is shut once the turn is over
+ * (`toolGroup`), a summarised batch is a fold inside that box, and a card
+ * read back from the record is folded too — so a dot could scroll you
+ * precisely to a line reading "12 commands · all exit 0" and call that
+ * arriving. Three folds deep, the thing the dot is named after was not on
+ * screen at all.
+ *
+ * Every `details` on the way up, not just the card: opening the card alone
+ * leaves it inside a box that is still shut, which is a fold that is open and
+ * invisible — the worst of both. The walk stops at the log because above it
+ * are the panel's own sections, whose folds are not this dot's business.
+ *
+ * **What it opens stays open.** Nothing here folds itself back — the same
+ * rule the reasoning blocks settled on in [D239](../../SUMMARIZE.md#d239).
+ * A fold that undid itself on the next dot would move the transcript under a
+ * reader who had gone somewhere else entirely, and would be the panel
+ * overruling a fold the reader may have opened by hand on the way.
+ */
+function revealStop(node) {
+  for (let n = node; n && n !== log; n = n.parentElement) {
+    if (n.tagName === 'DETAILS') n.open = true;
+  }
+  return node;
 }
 
 /**
@@ -7619,6 +7655,16 @@ const socketAlive = () => Date.now() - lastLiveSignal < LIVE_TRUSTED_MS
   && liveRoom !== null && liveRoom === session?.id;
 /** What the mark in the header says: in the room, trying, or on the poll. */
 let liveMark = 'off';
+/**
+ * Whether a refresh asked for by hand is still running.
+ *
+ * Drawn over the state rather than beside it. The three states answer "is
+ * this panel being told about changes"; this answers "is it finding out right
+ * now", and for the second or two it lasts that is the only answer the press
+ * is waiting on — a mark that went on reading `live` while the work ran would
+ * make a click on an already-live mark look like nothing happened at all.
+ */
+let liveBusy = false;
 
 /**
  * Say which of the three states this panel is actually in.
@@ -7637,13 +7683,22 @@ function renderLiveMark(state = liveMark) {
     connecting: ['◐', 'connecting', 'Reconnecting. Changes from another device arrive within a few seconds meanwhile.'],
     off: ['◐', 'polling', 'No live connection. This conversation is checked every few seconds instead.'],
   }[state] ?? ['○', 'offline', 'The agent is not answering.'];
-  mark.textContent = said[0];
-  mark.className = `live-mark live-${state}`;
+  // The glyph spins under `.live-busy`; the colour stays the state's own, so
+  // what is being checked is still readable while it is being checked.
+  const [glyph, name, why] = liveBusy
+    ? ['◐', 'checking', 'Checking the connection and catching this conversation up.']
+    : said;
+  mark.textContent = glyph;
+  mark.className = `live-mark live-${state}${liveBusy ? ' live-busy' : ''}`;
   // The balloon, not `title`: a native tooltip is drawn once and never
   // changes, and the point of the log is to watch it move while hovering.
   // balloon.css reads `aria-label` on every frame, so a new line shows at once.
   const log = liveLog.length ? `\n\n${liveLog.join('\n')}` : '';
-  mark.setAttribute('aria-label', `Updates: ${said[1]} — ${said[2]}${log}`);
+  // The invitation, except while it is already doing it. A control that does
+  // not look like one is a control nobody presses, and this one spent a round
+  // being a `span`.
+  const press = liveBusy ? '' : ' Click to check now.';
+  mark.setAttribute('aria-label', `Updates: ${name} — ${why}${press}${log}`);
   mark.setAttribute('data-balloon-pos', 'down-right');
   if (!mark.dataset.fits) {
     mark.dataset.fits = '1';
@@ -7867,8 +7922,76 @@ document.addEventListener('visibilitychange', () => {
 });
 globalThis.addEventListener?.('focus', () => wakeLive({ force: true }));
 for (const kind of ['pointerdown', 'keydown', 'wheel', 'mousemove']) {
-  document.addEventListener(kind, () => wakeLive(), { passive: true });
+  document.addEventListener(kind, (event) => {
+    // The mark does all of this and more on its own press, and `pointerdown`
+    // arrives first. Letting the wake fire would start a sync a beat early
+    // and the press's own sync would find one already running and return
+    // without doing anything — a refresh that reported on somebody else's
+    // work. So the one control that supersedes the wake is exempt from it.
+    if (event?.target?.closest?.('#liveMark')) return;
+    wakeLive();
+  }, { passive: true });
 }
+
+/**
+ * The mark is a button, and this is what pressing it does.
+ *
+ * Everything a wake does, deliberately and in order, plus the one thing a
+ * wake has no reason to: re-assert which conversation this client is
+ * watching. That is the failure the mark was added to make visible, so it is
+ * the failure the mark should be able to clear — a socket that is up and in
+ * no room looks and behaves exactly like a working one from the page, and
+ * asking again costs a frame.
+ *
+ * **It fixes what is broken and leaves what works alone.** `pokeLive`
+ * replaces a socket that has gone silent and keeps one that has not, so a
+ * press on a healthy connection is a re-watch and a catch-up, not a drop and
+ * a rebuild. Pressing a control should not be able to make things worse than
+ * not pressing it.
+ *
+ * Awaited throughout, and each step writes a line, because the balloon is
+ * open under the pointer while this runs: the press is how you find out
+ * *which* part is broken, and a refresh that reported only its verdict would
+ * answer the same question the mark already answers.
+ */
+async function refreshLive() {
+  // Pressed twice is pressed once. The steps are not idempotent — a second
+  // poke can replace the socket the first one just opened.
+  if (liveBusy) return;
+  liveBusy = true;
+  // The press counts as the wake, so releasing the mouse over the mark does
+  // not immediately do half of this again.
+  lastWake = Date.now();
+  liveNote('Checking, by hand');
+  renderLiveMark();
+  try {
+    // The port first: the two after it are messages to the worker, and a
+    // worker Chrome has collected has to be woken before it can be asked.
+    startLive();
+    const poke = await send(MSG.LIVE_POKE, {});
+    liveNote(poke?.ok ? `Socket: ${poke.data?.state ?? 'unknown'}` : `Socket: ${poke?.error ?? 'no answer'}`);
+    if (session?.id) {
+      const watch = await send(MSG.SESSION_WATCH, { id: session.id });
+      liveNote(watch?.ok ? `Asked to watch ${liveWhich(session.id)}` : `Could not ask to watch: ${watch?.error ?? 'no answer'}`);
+    }
+    // Last, so it reads the transcript after the connection has had its
+    // chance to be repaired rather than before.
+    await syncOpenSession({ now: true });
+  } finally {
+    liveBusy = false;
+    // What it actually is now, not what it was before the press. `socketAlive`
+    // wants both halves of the proof — heard from recently, *and* the agent
+    // has confirmed the room — and the confirmation may still be in flight,
+    // in which case the next frame moves the mark without another press.
+    renderLiveMark(socketAlive() ? 'live' : livePort ? 'connecting' : 'off');
+  }
+}
+
+el('liveMark')?.addEventListener('click', () => {
+  // Not awaited and not caught: every step of it answers a failure rather
+  // than throwing one, and the balloon is where the result belongs.
+  refreshLive();
+});
 
 /**
  * The poll, which is the whole mechanism on SSE and silent on the socket.

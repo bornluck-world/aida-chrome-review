@@ -116,7 +116,13 @@ test('and every signal is actually bound to it', () => {
   // The accidental ones, which are worth having precisely because they need
   // no intent — a stray click, a key, a scroll, the mouse crossing the panel.
   assert.match(tail, /for \(const kind of \['pointerdown', 'keydown', 'wheel', 'mousemove'\]\)/);
-  assert.match(tail, /document\.addEventListener\(kind, \(\) => wakeLive\(\), \{ passive: true \}\);/);
+  assert.match(tail, /document\.addEventListener\(kind, \(event\) => \{/);
+  assert.match(tail, /\}, \{ passive: true \}\);/);
+
+  // With one exemption: the live mark's own press does all of this and more,
+  // and `pointerdown` arrives before `click` — so a wake fired here would
+  // start a sync the press's own sync would then decline to repeat.
+  assert.match(tail, /if \(event\?\.target\?\.closest\?\.\('#liveMark'\)\) return;/);
 });
 
 test('the poll no longer refuses a sync it was asked for', () => {

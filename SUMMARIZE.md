@@ -236,6 +236,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D237](#d237) | A compaction can be stopped from any device | 2026-09-23 |
 | [D238](#d238) | The working line names the turn’s own clock | 2026-09-23 |
 | [D239](#d239) | Reasoning is open, everywhere, and nothing folds it back | 2026-09-23 |
+| [D240](#d240) | A dot opens what it points at, and the live mark is a button | 2026-09-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12592,3 +12593,78 @@ anywhere in `panel.js`, the label-based banking, and that nothing stores a
 fold; the pinned guard that required the fold on replay was followed to the
 new rule. Two mutations were run: putting either fold back fails it. Full
 suite 1,325 total, 1,321 passing, 0 failing, 4 skipped.
+
+## D240
+### A dot opens what it points at, and the live mark is a button
+
+Two marks in the chat header and the column beside it looked like controls and
+were not. One of them navigated to something you could not see; the other
+reported a problem it could not be asked to fix.
+
+**A dot in the commands column now opens every fold on the way to its card.**
+It scrolled to the card before, which is not the same thing: a turn's commands
+live in a box that shuts when the turn ends, a summarised batch is a fold
+inside that box, and a card replayed from the record is folded too. Three
+folds deep, the dot landed you precisely on a line reading `12 commands · all
+exit 0` and called that arriving. `revealStop` walks from the stop up to the
+log opening every `details` it passes — the card alone is not enough, because
+a card that is open inside a box that is shut is a fold that is open and
+invisible.
+
+**Opened before the scroll, not after.** `goToStop` measures the destination
+to decide whether to centre it or land on its top, and a card still folded at
+that moment measures the height of its own summary line: centred, then growing
+downwards off the screen the instant it opened.
+
+**What it opens stays open** — the rule [D239](#d239) settled for reasoning
+blocks, for the same reason. A fold that undid itself on the next dot would
+move the transcript under a reader who had gone somewhere else, and would
+overrule a fold they may have opened by hand on the way.
+
+**The live mark is a `button`.** It was a `span` with a balloon: it said which
+of the three states the panel was in and offered nothing to do about any of
+them, which is a poor answer when the state it names is `connecting` and has
+been for a minute. Pressing it runs, in order and awaited, everything a
+presence wake does plus the one step a wake has no reason to take — revive the
+port, poke the socket, **re-assert which conversation this client is
+watching**, then catch the transcript up. The re-watch is the point: a socket
+that is up and in no room is indistinguishable from a working one, which is
+the whole of [D220](#d220), and now it can be cleared from the two pixels that
+report it.
+
+**It fixes what is broken and leaves alone what works.** `pokeLive` replaces a
+socket that has gone silent and keeps one that has not, so a press on a
+healthy connection is a re-watch and a catch-up rather than a drop and a
+rebuild. Pressing a control should not be able to make things worse than not
+pressing it.
+
+**Each step writes a line into the balloon that is already open under the
+pointer**, including its failures verbatim — the press is how you find out
+*which* part is broken, and a refresh that reported only its verdict would
+answer the question the mark already answers. The glyph spins while it runs,
+keeping its state's colour, so a press on an already-live mark does not look
+like nothing happened.
+
+**One exemption, and it is load-bearing.** `pointerdown` is a presence wake,
+and it arrives before `click` — so the wake would start a sync, and the
+press's own sync would find `syncing` set and return without doing anything,
+reporting on somebody else's work. The wake listeners skip events inside
+`#liveMark`.
+
+**Verification:** two new files, both lifted and run
+([D139](#d139)) rather than matched as source. `rail-reveal.test.js` (6) drives
+`revealStop` against a tree three folds deep, an already-open fold, a fold
+*outside* the log that must not be touched, a stop that is not a fold at all,
+and a detached node; plus the open-before-scroll ordering at the call site.
+`live-refresh.test.js` (10) drives `refreshLive` with the real `liveBusy` and
+`lastWake` declarations lifted alongside it: the order of the four steps, a
+second press while the first is in flight doing nothing, the mark settling on
+what is true *now* rather than what it started as, each step's line including
+its failure, and no room asked for when no conversation is open. Five
+mutations were run before any of it was believed — a `revealStop` that opens
+nothing, one that walks past the log, a missing re-entry guard, a dropped
+re-watch and a mark never drawn busy each fail between one and four tests.
+Full suite 1,341 total, 1,326 passing, 1 failing, 14 skipped; the failure is
+the pre-existing macOS `coveredByCapture` backslash assertion in
+`traffic-capture.test.js`, which this did not touch. **Not seen live** — the
+same caveat D220 carries.
