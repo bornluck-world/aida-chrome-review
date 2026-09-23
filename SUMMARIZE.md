@@ -234,6 +234,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D235](#d235) | A conversation’s settings reach every device, and a pane reads them when you open it | 2026-09-23 |
 | [D236](#d236) | A conversation being compacted is locked, on every device | 2026-09-23 |
 | [D237](#d237) | A compaction can be stopped from any device | 2026-09-23 |
+| [D238](#d238) | The working line names the turn’s own clock | 2026-09-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12528,3 +12529,25 @@ route, idempotent when it arrives late and refused when it names neither; and
 the panel's button, its stop call and the two client legs that carry the
 conversation. Three pinned guards followed. Full suite 1,323 total, 1,319
 passing, 0 failing, 4 skipped.
+
+## D238
+### The working line names the turn's own clock
+
+The line under a running turn carries two durations: how long the panel has
+been doing the thing it is doing now, and how long the whole turn has been
+going. It read `12s · turn 1m 3s`, and "turn" does not say that — the second
+figure read as a caption for the first rather than as a second measurement of
+a different thing.
+
+It says `12s · this turn 1m 3s` now. Both figures are the same kind of thing
+and the only difference is what they are about, so the label names what the
+figure beside it belongs to. Everything else about the line is unchanged,
+including the rule that holds the whole-turn figure back until it says
+something the phase figure does not — a turn one second old would otherwise
+print the same number twice.
+
+**Verification:** live, on a turn that reasoned and then ran a command: the
+left figure reset at each phase while the right one kept climbing. One new
+test in `chat-ui.test.js` pins the wording and the order, and fails when the
+bare word is put back. Full suite 1,324 total, 1,320 passing, 0 failing, 4
+skipped.

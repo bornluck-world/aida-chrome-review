@@ -845,8 +845,16 @@ function workingRow({ owns, onScreen, onTick = null }) {
     const now = Date.now();
     const total = now - startedAt;
     const inPhase = now - phaseAt;
-    // The whole turn only once it says something the phase does not.
-    const whole = total - inPhase >= 1_000 ? ` · turn ${duration(total)}` : '';
+    /*
+     * The whole turn only once it says something the phase does not.
+     *
+     * "this turn", because the two figures are the same kind of thing and the
+     * only difference is what they are about: the first is how long the
+     * panel has been doing *this*, the second how long the turn has been
+     * going. Labelled "turn", the second read as a caption for the figure
+     * beside it rather than as a second measurement.
+     */
+    const whole = total - inPhase >= 1_000 ? ` · this turn ${duration(total)}` : '';
     text.textContent = phase;
     clock.textContent = `${elapsed(inPhase)}${whole}`.replace(/^ · /, '');
   };

@@ -2190,3 +2190,19 @@ test('a summary says what wrote it as fully as a reply does', () => {
   // the transcript that said less than it knew.
   assert.match(panelJs, /\[group\.provider, group\.model\]\.filter\(Boolean\)\.join\('\/'\)/);
 });
+
+test('the working line says which figure is the phase and which is the turn', () => {
+  // Two durations side by side, and nothing said which was which: the line
+  // read `12s · turn 1m 3s`, so the second figure looked like a caption for
+  // the first rather than a second measurement (D238).
+  const from = panelJs.indexOf('function workingRow(');
+  const body = panelJs.slice(from, panelJs.indexOf('\n}\n', from));
+  assert.match(body, /` · this turn \$\{duration\(total\)\}`/);
+  assert.doesNotMatch(body, /` · turn \$\{/, 'the bare word is gone');
+
+  // The phase figure first, and the whole turn only once it says something
+  // the phase does not — a turn one second old would otherwise print the same
+  // number twice.
+  assert.match(body, /clock\.textContent = `\$\{elapsed\(inPhase\)\}\$\{whole\}`/);
+  assert.match(body, /total - inPhase >= 1_000 \?/);
+});
