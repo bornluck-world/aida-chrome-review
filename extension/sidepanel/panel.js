@@ -3032,7 +3032,35 @@ function runTurn({ followId = null } = {}) {
         // block during that time is indistinguishable from a hung request.
         think ??= thinkingBlock(target().wrap);
         target().wrap.classList.remove('is-quiet');
-        think.body.textContent += event.text;
+        /*
+         * A remark from the adapter rather than a word from the model.
+         *
+         * The model reasoned and returned none of it — a signed, empty block
+         * on Anthropic, a thought token count with no thought parts on
+         * Google. From here that is indistinguishable from a model that did
+         * not reason at all, and telling the two apart took a live capture of
+         * the wire. It is said in the box because the box is where the
+         * question is asked, and it is written as its own element so it
+         * cannot be mistaken for reasoning: it is not the model's words, it
+         * is not saved with the message, and a reread will not show it.
+         */
+        if (event.stated) {
+          // Beside the body rather than in it, which is the whole of keeping
+          // it out of the record: `continueTurn` banks `think.body.textContent`
+          // as the round's reasoning, and a remark written into that body
+          // would be saved and reread as something the model said.
+          if (!think.details.querySelector('.thinking-note')) {
+            const note = document.createElement('div');
+            note.className = 'thinking-note';
+            note.textContent = event.stated;
+            think.details.append(note);
+          }
+        } else {
+          // The model spoke after all. The remark was about a block that said
+          // nothing, and it is not true of this turn any more.
+          think.details.querySelector('.thinking-note')?.remove();
+          think.body.textContent += event.text;
+        }
         working.set('Thinking');
         follow();
         break;

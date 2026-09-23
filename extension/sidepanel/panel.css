@@ -1297,6 +1297,20 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 }
 .thinking summary::-webkit-details-marker { display: none; }
 .thinking[open] summary { margin-bottom: 6px; }
+/*
+  A remark about the request, not a word from the model.
+
+  Italic and muted because it has to read as something the panel is saying:
+  the model reasoned and returned none of it, which is a fact about the wire
+  rather than the reasoning itself. It sits beside the reasoning body rather
+  than inside it, so nothing banks it into the record as the model's own.
+*/
+.thinking-note {
+  font-style: italic;
+  font-size: 11px;
+  color: var(--muted);
+  opacity: 0.85;
+}
 
 /*
  * A compaction, standing where the lines it replaced used to be.

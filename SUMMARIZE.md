@@ -237,6 +237,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D238](#d238) | The working line names the turn’s own clock | 2026-09-23 |
 | [D239](#d239) | Reasoning is open, everywhere, and nothing folds it back | 2026-09-23 |
 | [D240](#d240) | A dot opens what it points at, and the live mark is a button | 2026-09-23 |
+| [D241](#d241) | Reasoning is asked for in the dialect each model speaks | 2026-09-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12668,3 +12669,72 @@ Full suite 1,341 total, 1,326 passing, 1 failing, 14 skipped; the failure is
 the pre-existing macOS `coveredByCapture` backslash assertion in
 `traffic-capture.test.js`, which this did not touch. **Not seen live** — the
 same caveat D220 carries.
+
+## D241
+### Reasoning is asked for in the dialect each model speaks
+
+Codex showed its reasoning and the other two subscriptions did not. Both were
+reasoning — Opus 5 on every turn, Gemini for 460 billed thinking tokens on a
+measured call — and in both cases the request was at fault, not the model.
+
+**Claude: two dialects, and the wrong one is not an error.** Opus 4.7 and
+later, the whole 5 family and Fable take *adaptive* thinking, where the model
+decides how long to reason and `output_config.effort` is the only dial. Older
+families take a fixed budget. `claude.js` sent `thinking: { type: 'enabled',
+budget_tokens: 4096 }` to all of them — and an adaptive-only model does not
+refuse it. It answers with a thinking block carrying a signature and no text,
+which from the panel is indistinguishable from a model that never reasoned.
+The request now branches on the model, and drops `temperature` whenever it
+thinks, which the wire rejects in either dialect.
+
+**A name rule, chosen over reading the capability.** Anthropic publishes this
+per model on `GET /v1/models` and `subs/claude/api.js` keeps two numbers from
+that response and discards the rest, so there is nothing in the record to read.
+`thinksAdaptively` is therefore a table to maintain — recorded as a trap — and
+it is arithmetic rather than a list of ids so that `claude-opus-4-9` is right
+before anyone here has heard of it. It costs no Refresh and cannot be wrong
+about a model that is offline.
+
+**`none` cannot mean "do not think" on a model that always does.** It means
+what it has always meant on screen: do not show me the working. So the quiet
+rung sends adaptive thinking with no `display` and the lowest effort — the
+model reasons, nothing is streamed, and no box is drawn. On a budget model
+`none` still sends no thinking field at all.
+
+**Antigravity: silence was being read as a refusal.** The request carried
+`thinkingConfig` only where the record said `supportsThinking: true` *and*
+stated a budget — and not one of the thirty-two records this subscription has
+written carries either field. So every Gemini model reasoned, was billed for
+it, and returned none of it, because Google streams thoughts only when they
+are asked for. The default is inverted: a model is asked unless its record says
+outright that it has none, and a record with no budget gets `-1` — dynamic, the
+backend's own spelling, rather than a number chosen here.
+
+**And where reasoning happens with nothing to show, the panel says so.** A
+signed empty block on Anthropic, or a `thoughtsTokenCount` with no thought
+parts on Google, now yields a `thinking` event carrying `stated` and no text.
+The panel writes it into the Thinking box as a muted remark — **beside the
+reasoning body, never inside it**, because `continueTurn` banks
+`think.body.textContent` into the record and a remark written there would be
+saved and reread as something the model said. It is drawn only where words
+were asked for, so the quiet rung stays quiet.
+
+**Verification:** new file `thinking-dialects.test.js` (12) drives the real
+`claude.js` against a captured wire: the version boundary including
+`claude-4-5-haiku`, which is not a 5 model however much its name looks like
+one; both dialects built from the same call; a stated budget still beating the
+rung; `none` on each; a signed empty block remarked on exactly once and the
+signature still riding back for the tool loop; and the panel's remark asserted
+to live outside the banked body. Four new in `subs.test.js` for the inverted
+Antigravity default, the one thing that still turns it off, and thoughts billed
+but not returned. **One pinned test was rewritten rather than loosened**: `a
+model whose limits predate the thinking fields sends exactly the request it
+used to` asserted the bug, to the field. Five mutations were run before any of
+it was believed — every model back on a budget, the display dropped, the remark
+suppressed, the remark ungated, and the Antigravity gate restored — each fails
+one or two tests. Full suite 1,357 total, 1,342 passing, 1 failing, 14 skipped;
+the failure is the pre-existing macOS `coveredByCapture` assertion.
+
+**Not seen live, and it cannot be from here** — every one of these calls needs
+the user's own credential. What is verified is the bytes of the request and the
+handling of a recorded reply.

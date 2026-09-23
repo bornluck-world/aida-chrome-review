@@ -45,7 +45,7 @@
  *
  * StreamEvent — the normalized wire format:
  *   { type: 'text',     text }
- *   { type: 'thinking', text }
+ *   { type: 'thinking', text, stated? }  // `stated`: reasoned, nothing to show
  *   { type: 'tool_use', id, name, input }      // Phase 5+
  *   { type: 'done',     stopReason, usage }
  *   { type: 'error',    message, code, retryable }
@@ -70,7 +70,20 @@ export class ProviderError extends Error {
 }
 
 export const textEvent = (text) => ({ type: 'text', text });
-export const thinkingEvent = (text) => ({ type: 'thinking', text });
+/**
+ * A piece of the model's reasoning — or, with `stated`, the fact that there
+ * was none to show.
+ *
+ * `stated` carries a short line written *here* rather than by the model, for
+ * the one case that is otherwise indistinguishable from a model that did not
+ * reason at all: a thinking block that arrives signed and empty. It is not
+ * appended to the turn's reasoning and is not saved with the message — it is a
+ * remark about the request, and a record that kept it would be quoting the
+ * panel back as if the model had said it.
+ */
+export const thinkingEvent = (text, stated = null) => (
+  stated ? { type: 'thinking', text, stated } : { type: 'thinking', text }
+);
 export const doneEvent = (stopReason, usage) => ({ type: 'done', stopReason, usage: usage ?? null });
 export const errorEvent = (err) => ({
   type: 'error',

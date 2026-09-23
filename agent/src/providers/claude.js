@@ -24,6 +24,44 @@ function toWireModel(id) {
 }
 
 /**
+ * Which schema a model's thinking takes, by name.
+ *
+ * Two shapes, and a model accepts exactly one of them. The older families take
+ * a fixed budget — `thinking: { type: 'enabled', budget_tokens }`. Opus 4.7
+ * and later, the whole 5 family and Fable take **adaptive** thinking, where
+ * the model decides how long to reason and `output_config.effort` is the only
+ * dial: a fixed budget is refused outright.
+ *
+ * **Sending the wrong one is worse than an error.** A fixed budget on an
+ * adaptive-only model is not rejected — it comes back as a thinking block
+ * carrying a signature and no text at all, which looks exactly like a model
+ * that did not reason. That is what was happening: Opus 5 *was* thinking on
+ * every turn, and the panel had nothing to show for it because the request
+ * asked in a dialect the model no longer speaks.
+ *
+ * **A name rule, deliberately, rather than a capability read.** Anthropic
+ * publishes this per model on `GET /v1/models` and `subs/claude/api.js` throws
+ * it away, so there is nothing in the record to read. A rule here is a table
+ * to maintain — a family released next month is guessed until someone edits
+ * this — and it is chosen because it works on a record that has already been
+ * saved, needs no Refresh, and cannot be wrong about a model that is offline.
+ * The version comparison is numeric rather than a list of ids for the one case
+ * a list gets wrong: `claude-opus-4-9` has to be adaptive before anyone here
+ * has heard of it.
+ */
+export function thinksAdaptively(model) {
+  const id = String(model ?? '');
+  // The 5 family and Fable, in either spelling the catalog carries
+  // (`claude-opus-5` and `claude-5-opus` are both in `CLAUDE_MODELS`).
+  if (/^claude-(fable|5-|(opus|sonnet|haiku)-5)/.test(id)) return true;
+  // Point releases on 4: 4.7 and later reason adaptively, 4.6 and earlier take
+  // a budget.
+  const four = id.match(/^claude-(?:opus|sonnet|haiku)-4-(\d+)/);
+  if (four) return Number(four[1]) >= 7;
+  return false;
+}
+
+/**
  * The contract's tool choice on Anthropic's wire.
  *
  * Four spellings for the same four intentions; naming a tool is `type: 'tool'`
@@ -54,18 +92,39 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     return config.effort ?? subEffort(SUB_ID, { ...storeOpts, fallback: DEFAULT_EFFORT });
   }
 
-  const limitsNow = () => subLimits(SUB_ID, currentModel(), storeOpts) ?? {};
+  const limitsFor = (model) => subLimits(SUB_ID, model, storeOpts) ?? {};
+  const limitsNow = () => limitsFor(currentModel());
 
-  function describe({ maxTokens = null, effort: reqEffort = null } = {}) {
-    const stated = limitsNow();
+  function describe({ maxTokens = null, effort: reqEffort = null, model: forModel = null } = {}) {
     const effort = reqEffort ?? currentEffort();
+    const rung = effort && effort !== 'none' ? effort : null;
+    const model = forModel || currentModel();
+    // The named model's own ceiling, not whichever model the provider happens
+    // to be pointed at — the distinction [D188](../../../SUMMARIZE.md#d188)
+    // drew on the adapter next door.
+    const stated = limitsFor(model);
+    const adaptive = thinksAdaptively(toWireModel(model));
     return {
-      model: currentModel(),
+      model,
       maxOutputTokens: maxTokens ?? config.maxTokens ?? stated.maxOutputTokens ?? 8192,
       stream: true,
-      effort: effort && effort !== 'none' ? effort : null,
-      thinking: 'adaptive',
-      temperature: config.temperature ?? 0.7,
+      effort: rung,
+      /*
+       * Which dialect this model's thinking is asked for in, and whether any
+       * of it comes back as words.
+       *
+       * It said `adaptive` for every model on every rung, which was a claim
+       * about the family rather than a reading of the request — and it was
+       * wrong in both directions at once: the request went out with a fixed
+       * budget, and on the rung that shows nothing it still read as if
+       * reasoning would appear. Overview exists to show what is sent.
+       */
+      thinking: adaptive
+        ? (rung ? 'adaptive · summarized' : 'adaptive · quiet')
+        : (rung ? 'budget · summarized' : 'off'),
+      // Never sent beside thinking, which is every request but an unreasoned
+      // one on a budget model.
+      temperature: adaptive || rung ? null : (config.temperature ?? 0.7),
       contextSize: null,
     };
   }
@@ -161,7 +220,31 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
       headers['user-agent'] = subUserAgent(SUB_ID, { config, home });
     }
 
-    if (thinkingBudget || (effort && effort !== 'none')) {
+    /*
+     * The rung, or nothing. `none` is a rung on this subscription and it means
+     * "do not show me the working" — which is not the same as "do not think",
+     * and on an adaptive model the second is not on offer at any price.
+     */
+    const rung = effort && effort !== 'none' ? effort : null;
+    // A caller that named a budget wants the reasoning whatever the rung says.
+    const wantsReasoning = Boolean(rung) || Boolean(thinkingBudget);
+
+    if (thinksAdaptively(model)) {
+      /*
+       * Adaptive: the model decides how long to reason, and `display` decides
+       * whether it says any of it out loud.
+       *
+       * `summarized` is what makes the reasoning arrive as text — without it
+       * the blocks come back empty and signed, which is a model thinking in
+       * silence. So `none` gets adaptive thinking with no display and the
+       * lowest effort: it still reasons, because it cannot be told not to,
+       * and nothing is streamed for the panel to draw a box around.
+       */
+      reqBody.thinking = wantsReasoning
+        ? { type: 'adaptive', display: 'summarized' }
+        : { type: 'adaptive' };
+      reqBody.output_config = { effort: rung ?? 'low' };
+    } else if (wantsReasoning) {
       const budgetMap = {
         low: 1024,
         medium: 2048,
@@ -181,6 +264,15 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
         reqBody.max_tokens = budget + 2048;
       }
     }
+    /*
+     * No temperature beside thinking, in either dialect.
+     *
+     * Anthropic refuses any temperature but 1 on a request that thinks — it is
+     * a rejected request rather than a cooler reply — and the caller's 0.7 is a
+     * default nobody typed. The same rule the Antigravity adapter follows for
+     * the same wire.
+     */
+    if (reqBody.thinking) delete reqBody.temperature;
 
     let res;
     let fallbackUsed = false;
@@ -282,6 +374,17 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     const contentBlocks = [];
     let currentBlock = null;
     let stopReason = 'end_turn';
+    /*
+     * Whether the model reasoned, and whether it said any of it.
+     *
+     * A block that arrives signed and empty is a model that thought in
+     * silence, and from the panel that is indistinguishable from one that did
+     * not think at all — which is precisely the confusion that cost a live API
+     * capture to settle. Told apart here, and said once at the end of the
+     * block rather than guessed at above.
+     */
+    let reasoned = false;
+    let reasonedAloud = false;
     let usage = { input_tokens: 0, output_tokens: 0, reported: false };
 
     try {
@@ -335,6 +438,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
                 if (currentBlock && currentBlock.type === 'thinking') {
                   currentBlock.thinking += thinking;
                 }
+                if (thinking) reasonedAloud = true;
                 yield thinkingEvent(thinking);
               } else if (data.delta?.type === 'signature_delta' || data.delta?.signature) {
                 const sig = data.delta.signature ?? '';
@@ -374,6 +478,21 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
                     block.signature = currentBlock.signature;
                   }
                   contentBlocks.push(block);
+                  reasoned = true;
+                  /*
+                   * Once, at the end of the first silent block — saying it per
+                   * block would write the same line three times in a turn that
+                   * reasoned three times and showed none of it.
+                   *
+                   * And only where words were asked for. On the `none` rung
+                   * the request deliberately carries no `display`, so every
+                   * block is empty by arrangement: remarking on it would put a
+                   * box on screen on exactly the rung that exists to have none.
+                   */
+                  if (!reasonedAloud && wantsReasoning) {
+                    reasonedAloud = true;
+                    yield thinkingEvent('', 'Reasoned \u2014 no summary returned.');
+                  }
                 }
                 currentBlock = null;
               }

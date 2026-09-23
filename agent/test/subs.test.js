@@ -1031,13 +1031,97 @@ test('a turn is sized for the model it names, not the one the provider is pointe
   });
 });
 
-test('a model whose limits predate the thinking fields sends exactly the request it used to', async () => {
+test('a record that states nothing is asked for its thoughts anyway, on a dynamic budget', async () => {
+  /*
+   * The rule this inverts, and why. It used to require `supportsThinking:
+   * true` *and* a stated budget, so a record carrying neither was treated as a
+   * model that does not reason — and no record this subscription has written
+   * carries either field. Gemini reasons regardless and bills for it: a live
+   * call spent 460 thinking tokens and returned not a word of them, because
+   * `thinkingConfig` was never in the request and Google streams thoughts only
+   * when they are asked for.
+   */
   forgetAccess();
   await withHome(async (home) => {
     await withProvider(home, () => sse([frame([{ text: 'ok' }], { finishReason: 'STOP' })]), async (p, sent) => {
       setSubLimits('antigravity', { 'gemini-3.7-flash-high': { contextTokens: 1_048_576, maxOutputTokens: 65_536 } }, { home });
       await drain(p.stream({ messages: [{ role: 'user', content: 'hi' }] }));
+      assert.deepEqual(sent[0].request.generationConfig, {
+        maxOutputTokens: 65_536,
+        // -1 is the backend's own spelling of "as long as you judge you need",
+        // and no temperature beside thinking, which is the rule either way.
+        thinkingConfig: { includeThoughts: true, thinkingBudget: -1 },
+      });
+    });
+  });
+});
+
+test('thinking that was billed for and not returned is said out loud', async () => {
+  /*
+   * The bill and the words are two different facts. Google charges
+   * `thoughtsTokenCount` whether or not the thoughts come back, so a turn that
+   * spent 460 tokens reasoning and streamed not one `thought` part is a model
+   * that thought in silence — and from the panel that is indistinguishable
+   * from one that did not think at all. It took a capture of the wire to tell
+   * the two apart, which is the reason this is now said rather than inferred.
+   */
+  forgetAccess();
+  await withHome(async (home) => {
+    await withProvider(home, () => sse([
+      frame([{ text: 'ok' }], { finishReason: 'STOP', usage: { candidatesTokenCount: 26, thoughtsTokenCount: 460 } }),
+    ]), async (p) => {
+      const events = await drain(p.stream({ messages: [{ role: 'user', content: 'hi' }] }));
+      const said = events.filter((e) => e.type === 'thinking');
+      assert.equal(said.length, 1);
+      assert.equal(said[0].text, '', 'not the model\u2019s words, because there were none');
+      assert.match(said[0].stated, /Reasoned/);
+    });
+  });
+});
+
+test('a turn whose thoughts arrived is not also reported as silent', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    await withProvider(home, () => sse([
+      frame([{ thought: true, text: 'Weighing it up.' }, { text: 'ok' }], {
+        finishReason: 'STOP', usage: { candidatesTokenCount: 26, thoughtsTokenCount: 460 },
+      }),
+    ]), async (p) => {
+      const events = await drain(p.stream({ messages: [{ role: 'user', content: 'hi' }] }));
+      assert.deepEqual(events.filter((e) => e.type === 'thinking').map((e) => e.text), ['Weighing it up.']);
+    });
+  });
+});
+
+test('a model that was never asked for its thoughts is not reported as withholding them', async () => {
+  // `supportsThinking: false` is the one thing that turns the request off, and
+  // a model that was not asked is not keeping anything back.
+  forgetAccess();
+  await withHome(async (home) => {
+    await withProvider(home, () => sse([
+      frame([{ text: 'ok' }], { finishReason: 'STOP', usage: { candidatesTokenCount: 26, thoughtsTokenCount: 460 } }),
+    ]), async (p) => {
+      setSubLimits('antigravity', {
+        'gemini-3.7-flash-high': { contextTokens: 1_048_576, maxOutputTokens: 65_536, supportsThinking: false },
+      }, { home });
+      const events = await drain(p.stream({ messages: [{ role: 'user', content: 'hi' }] }));
+      assert.equal(events.filter((e) => e.type === 'thinking').length, 0);
+    });
+  });
+});
+
+test('a model that states it does not think is not asked to', async () => {
+  // The one thing that still turns it off, and it has to be said outright.
+  // Silence is not a refusal; `supportsThinking: false` is.
+  forgetAccess();
+  await withHome(async (home) => {
+    await withProvider(home, () => sse([frame([{ text: 'ok' }], { finishReason: 'STOP' })]), async (p, sent) => {
+      setSubLimits('antigravity', {
+        'gemini-3.7-flash-high': { contextTokens: 1_048_576, maxOutputTokens: 65_536, supportsThinking: false },
+      }, { home });
+      await drain(p.stream({ messages: [{ role: 'user', content: 'hi' }] }));
       assert.deepEqual(sent[0].request.generationConfig, { temperature: 0.7, maxOutputTokens: 65_536 });
+      assert.equal(p.describe().thinking, 'off · stated');
     });
   });
 });

@@ -322,6 +322,16 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
   // Only reached when the backend has stated nothing and the config asks for
   // nothing — a floor, not a policy.
   const FALLBACK_MAX_OUTPUT = 8_192;
+  /*
+   * "Reason as long as you judge you need to", in the backend's own spelling.
+   *
+   * The value the backend publishes for every Gemini variant that states a
+   * budget at all, and what the IDE sends for them. Used here as the default
+   * for a model whose record states nothing, because the alternative — a
+   * number chosen here — would be this layer rationing a model's reasoning by
+   * guesswork.
+   */
+  const DYNAMIC_THINKING = -1;
   const temperature = config.temperature ?? 0.7;
 
   // The chosen active model, if any. Set by the Chat picker through `setModel`;
@@ -361,14 +371,27 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
   function describe({ maxTokens = null, model: forModel = null } = {}) {
     const model = forModel || currentModel();
     const stated = limitsFor(model);
-    // The request the IDE sends, which differs per family only through what
-    // the backend publishes for each model: its output ceiling and its thinking
-    // budget. Thinking is sent when the model says it thinks and states a
-    // budget; a record from before those fields were stored sends neither, and
-    // is exactly the request that went out before this.
-    const thinkingBudget = stated.supportsThinking === true && Number.isFinite(stated.thinkingBudget)
-      ? stated.thinkingBudget
-      : null;
+    /*
+     * The request the IDE sends, which differs per family only through what
+     * the backend publishes for each model: its output ceiling and its
+     * thinking budget.
+     *
+     * **Silence is not a refusal.** This read `supportsThinking === true` and
+     * a stated budget, which made a record that carries neither — every record
+     * this subscription has written since, all thirty-two of them — a model
+     * that does not reason. It reasons: a live call spent 460 thinking tokens
+     * and several seconds before answering, and returned not a word of it,
+     * because `thinkingConfig` was left out of the request and Google only
+     * streams thoughts when they are asked for.
+     *
+     * So the default is inverted. A model is asked for its thoughts unless the
+     * record says outright that it has none, and a record with no budget in it
+     * gets `-1` — dynamic, the model's own choice, and the value the backend
+     * itself publishes for every Gemini variant that states one.
+     */
+    const thinkingBudget = stated.supportsThinking === false
+      ? null
+      : (Number.isFinite(stated.thinkingBudget) ? stated.thinkingBudget : DYNAMIC_THINKING);
     const ceiling = Number.isFinite(stated.maxOutputTokens) ? stated.maxOutputTokens : null;
     const asked = maxTokens ?? config.maxTokens ?? ceiling ?? FALLBACK_MAX_OUTPUT;
     return {
@@ -394,8 +417,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       // Anthropic adapter names its own: "no thinking field" and "thinking that
       // cannot be turned off" are different facts about a request.
       thinking: thinkingBudget === null
-        ? 'always on · signed'
-        : `budget ${thinkingBudget === -1 ? 'dynamic' : thinkingBudget} · signed`,
+        ? 'off · stated'
+        : `budget ${thinkingBudget === DYNAMIC_THINKING ? 'dynamic' : thinkingBudget} · signed`,
       thinkingBudget,
       // Not sent alongside thinking, which is what the IDE does and what the
       // Anthropic side requires: a temperature other than 1 with thinking on is
@@ -508,6 +531,15 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     const calls = [];
     let finishReason = null;
     let usage = {};
+    /*
+     * Whether any of the reasoning arrived as words.
+     *
+     * The bill says whether it happened — `thoughtsTokenCount` is charged
+     * whether or not the thoughts are returned — so the two facts are separate
+     * and the panel could not tell them apart from silence alone. This is the
+     * half that has to be remembered while the stream runs.
+     */
+    let spokeThoughts = false;
 
     try {
       for await (const frame of parseSSE(res.body)) {
@@ -530,6 +562,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
             continue;
           }
           if (typeof part.text !== 'string' || part.text === '') continue;
+          if (part.thought) spokeThoughts = true;
           yield part.thought ? thinkingEvent(part.text) : textEvent(part.text);
         }
         if (candidate?.finishReason) finishReason = candidate.finishReason;
@@ -558,6 +591,16 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     // probe that wrote this line 157 of 183 output tokens were thinking. Adding
     // only the candidates would have under-reported the turn by six times.
     const completion = (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0);
+    /*
+     * Billed for reasoning and told none of it.
+     *
+     * Said once, at the end, because that is when the count is known — and
+     * only when thoughts were asked for, so a model that was deliberately not
+     * asked is not reported as withholding anything.
+     */
+    if (!spokeThoughts && params.thinkingBudget !== null && (usage.thoughtsTokenCount ?? 0) > 0) {
+      yield thinkingEvent('', 'Reasoned \u2014 no summary returned.');
+    }
     yield {
       ...doneEvent(stopReasonOf(finishReason), {
         prompt_tokens: usage.promptTokenCount,
