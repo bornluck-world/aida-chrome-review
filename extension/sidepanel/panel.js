@@ -6448,7 +6448,7 @@ async function openSession(id, { inPlace = false } = {}) {
   // `model` comes back with the message. Rebuilding each one field by field is
   // what dropped it: the transcript reopened with every reply unattributed
   // while the store had known all along which model wrote it.
-  for (const m of session.messages ?? []) {
+  for (const m of inTimeOrder(session.messages ?? [])) {
     messages.push({
       // A conversation written before ids existed gets them here, and the next
       // save persists them. Minted rather than derived from the position: an
@@ -7507,6 +7507,44 @@ function patchTranscript(target) {
 }
 
 /**
+ * A transcript in the order it was said, not the order it arrived.
+ *
+ * The agent keeps the record in this order already
+ * ([D242](../../SUMMARIZE.md#d242)); this is the same rule applied to what is
+ * on screen, because a merge can hold lines the file has not seen yet.
+ * `mergeById` puts a line only this panel has on the **end** — which is right
+ * for a question just typed and wrong for one typed while the other device
+ * was mid-reply, and that second case is what a sync looks like.
+ *
+ * Sorted by the agent's clock, which is now the only clock a message carries.
+ * A line with no time holds its place: it reads as "the same moment as the
+ * line above", so a conversation from before times existed is untouched, and
+ * the sort is stable, so a question and the reply it drew stay in that order
+ * when both land in the same millisecond.
+ *
+ * Returns the array it was handed when nothing is out of order — the common
+ * case, and the one where a new array would call every line different and
+ * throw the screen away for nothing.
+ */
+function inTimeOrder(list) {
+  if (!Array.isArray(list) || list.length < 2) return list;
+  let carried = Number.NEGATIVE_INFINITY;
+  const keys = list.map((m) => {
+    if (Number.isFinite(m?.at)) carried = m.at;
+    return carried;
+  });
+  for (let i = 1; i < keys.length; i += 1) {
+    if (keys[i] < keys[i - 1]) {
+      return list
+        .map((m, at) => ({ m, key: keys[at], at }))
+        .sort((a, b) => (a.key === b.key ? a.at - b.at : (a.key < b.key ? -1 : 1)))
+        .map((x) => x.m);
+    }
+  }
+  return list;
+}
+
+/**
  * The agent's list with this panel's laid over it, by id.
  *
  * The agent's order is kept, since it holds lines this panel has not seen. A
@@ -7521,10 +7559,10 @@ function patchTranscript(target) {
 function mergeById(theirs = [], mine = []) {
   const ours = new Map(mine.filter((x) => x?.id).map((x) => [x.id, x]));
   const seen = new Set(theirs.map((x) => x?.id).filter(Boolean));
-  return [
+  return inTimeOrder([
     ...theirs.map((x) => ours.get(x?.id) ?? x),
     ...mine.filter((x) => !x?.id || !seen.has(x.id)),
-  ];
+  ]);
 }
 
 /**

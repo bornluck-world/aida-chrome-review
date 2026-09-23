@@ -87,14 +87,12 @@ export function startScribe(ctx, turn, { client = null } = {}) {
   const nothingToDo = !sessionId || !messageId || !ctx.sessions?.writeMessage;
   if (nothingToDo) return { note: () => {}, close: async () => {} };
 
-  const startedAt = Date.now();
   let spend = null;
   let ending = null;
   let took = null;
   let timer = null;
   let dirty = false;
   let writing = null;
-  let lastAt = null;
 
   /** The commands this turn ran, in the order it ran them. */
   const runs = new Map();
@@ -122,9 +120,10 @@ export function startScribe(ctx, turn, { client = null } = {}) {
       ...(turn.provider ? { provider: turn.provider } : {}),
       ...(turn.model ? { model: turn.model } : {}),
       ...(turn.effort ? { effort: turn.effort } : {}),
-      // Stamped once, when the turn started writing, so a reply does not
-      // appear to move every second while it is being written.
-      at: lastAt ?? (lastAt = startedAt),
+      // No time of its own. The store stamps a line with the agent's clock
+      // when it first writes it down and holds it still afterwards, so every
+      // message in a conversation is timed by one clock and the transcript
+      // can be kept in the order it was said ([D242](../../../SUMMARIZE.md#d242)).
       ...(Math.max(turn.rounds ?? 0, boundaries) ? { rounds: Math.max(turn.rounds ?? 0, boundaries) } : {}),
       ...(Number.isFinite(took) ? { took } : {}),
       ...(ending ? { ending } : {}),

@@ -437,6 +437,6 @@ test('the ending is carried from the event to the record and back off the disk',
   // And the panel keeps it on the way back in — a field the store holds and
   // the load path forgets is correct at every step and gone by the time
   // anyone reads it.
-  const load = panelJs.slice(panelJs.indexOf('  for (const m of session.messages ?? []) {'));
+  const load = panelJs.slice(panelJs.indexOf('  for (const m of inTimeOrder(session.messages ?? [])) {'));
   assert.match(load.slice(0, load.indexOf('\n  }\n')), /\.\.\.\(m\.ending \? \{ ending: m\.ending \} : \{\}\)/);
 });

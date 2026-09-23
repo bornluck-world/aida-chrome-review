@@ -238,6 +238,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D239](#d239) | Reasoning is open, everywhere, and nothing folds it back | 2026-09-23 |
 | [D240](#d240) | A dot opens what it points at, and the live mark is a button | 2026-09-23 |
 | [D241](#d241) | Reasoning is asked for in the dialect each model speaks | 2026-09-23 |
+| [D242](#d242) | A transcript reads in the order it was said | 2026-09-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12738,3 +12739,76 @@ the failure is the pre-existing macOS `coveredByCapture` assertion.
 **Not seen live, and it cannot be from here** — every one of these calls needs
 the user's own credential. What is verified is the bytes of the request and the
 handling of a recorded reply.
+
+## D242
+### A transcript reads in the order it was said
+
+Messages came back in the order they reached the file, and that is not the
+order they were said the moment two devices are in one conversation. The
+symptom was a chat that "sometimes gets messed up during sync".
+
+Measured before changing anything, across the 32 conversations in this
+checkout: **nine pairs out of order**, and they were two different faults.
+
+**One clock, not two.** Six of the nine were a reply stamped between 69 and
+577 milliseconds *before* the question it answered. The question carried
+`body.question.at` — the **panel's** clock, from whichever device typed it —
+and the reply carried the agent's. Neither was wrong; they were different
+clocks, and no sort over them can be right. So `writeMessage` stamps every
+line itself, with the agent's clock, when it first writes it down, and holds
+it still on every later write of the same line — which matters because the
+scribe rewrites a reply about once a second while it arrives (D234). The
+question is written before the model is asked, so it is always stamped first.
+The scribe no longer sets `at` at all; there is one place that decides.
+
+A line **already stored without a time keeps having none**. Stamping it now
+would date it today and throw it to the end of a conversation it was part of
+months ago — and 29 messages here are in that state.
+
+**Sorted in both places, for different reasons.** The store keeps the record
+in time order, so the file is right for anything that reads it — another
+device, a later session, a person with a text editor. The panel sorts what it
+draws as well, because `mergeById` lays this panel's unseen lines on the
+**end** of the agent's list: right for a question just typed, wrong for one
+typed while the other device was mid-reply, which is exactly what a sync looks
+like.
+
+**A line with no time holds its place.** It reads as "the same moment as the
+line above", never as zero, and the sort is stable — so an old conversation is
+untouched, nothing floats to the top, and a question and the reply it drew
+stay in that order when both land in the same millisecond. Both copies return
+the array they were handed when nothing is out of order: this runs on every
+write and every draw, and a fresh array would make every line look changed to
+the panel's own comparison and throw the screen away for nothing.
+
+**In `update`, the sort comes before the comparison** that decides whether the
+timecode moves. Repairing a stored order is a change to the transcript and the
+other devices are owed it; saving an already-ordered list is still nothing,
+which is the rule D216 exists to protect.
+
+**One clock makes the live path unable to go wrong at all** — arrival order
+*is* stamp order now. What the sort is for is everything already on disk, and
+anything hand-edited.
+
+**Verification:** live on the test agent, two parts. A real turn: the question
+stamped 1,971ms before its reply, both on the agent's clock. Then a
+conversation file planted out of order on disk —
+`assistant@798048 user@796077`, the answer above its own question — reopened
+in the panel, which drew it `u a u a`; the next turn rewrote the file in order
+and left nothing out of order anywhere in it. All 125 stored messages on that
+agent now read in order, against nine bad pairs before. New file
+`message-order.test.js` (10) and one new test each in `chat-ui.test.js` and
+`session-sync.test.js`. Five mutations were run — dropping either sort in the
+store, trusting the caller's clock, and dropping either sort in the panel —
+and each fails exactly the test that names it. Three pinned guards were
+followed rather than loosened: two that slice `panel.js` from the loop header
+that changed, and `session-sync.test.js`'s lift, which now takes the sort in
+with the merge instead of stubbing the thing under test.
+
+**Port and model, asked at the same time and needing no change.** The agent's
+port is configurable four ways — `AIDA_PORT`, `port` in `config.json`,
+`-AgentPort` on the launcher, and the extension's own Agent port field; 8787
+is only the default. And a model change does announce: the store sees `metaOf`
+differ, moves `metaAt`, and the route sends `session_meta` to the other
+devices — deliberately not `session_changed`, since a model pick does not move
+the transcript.

@@ -2244,3 +2244,56 @@ test('reasoning is open, everywhere, and nothing folds it back', () => {
   assert.doesNotMatch(panelJs, /foldedThinking|thinkingFolded/);
 });
 
+
+test('the transcript is drawn in the order it was said, however it arrived (D242)', () => {
+  // Run rather than read. The interesting part is arithmetic over a list, and
+  // both functions are small and close over nothing, so they lift cleanly.
+  const order = panelJs.match(/function inTimeOrder\(list\) \{[\s\S]*?\n\}/)?.[0];
+  const merge = panelJs.match(/function mergeById\(theirs = \[\], mine = \[\]\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(order, 'inTimeOrder is liftable');
+  assert.ok(merge, 'mergeById is liftable');
+  const run = (expr, extra = {}) => runInNewContext(`${order}\n${merge}\n${expr}`, { ...extra });
+
+  // A line said before the one above it goes back where it belongs.
+  assert.equal(
+    run(`inTimeOrder([{id:'a',at:100},{id:'c',at:300},{id:'b',at:200}]).map((m) => m.id).join(' ')`),
+    'a b c',
+  );
+
+  // The same array back when nothing is out of order, because every draw runs
+  // this and a fresh array would call every line different.
+  assert.equal(run(`(() => { const l = [{id:'a',at:1},{id:'b',at:2}]; return inTimeOrder(l) === l; })()`), true);
+
+  // A line with no time reads as "the same moment as the line above": an old
+  // conversation is untouched and nothing floats to the top.
+  assert.equal(
+    run(`inTimeOrder([{id:'a',at:100},{id:'note'},{id:'c',at:300},{id:'b',at:200}]).map((m) => m.id).join(' ')`),
+    'a note b c',
+  );
+
+  // Stable, so a question and the reply it drew stay that way in one
+  // millisecond.
+  assert.equal(
+    run(`inTimeOrder([{id:'q',at:5},{id:'reply',at:5},{id:'older',at:4}]).map((m) => m.id).join(' ')`),
+    'older q reply',
+  );
+
+  // The merge is the reason this is needed at all: a line only this panel has
+  // goes on the end, which is wrong when it was typed while the other device
+  // was mid-reply. Sorted on the way out.
+  assert.equal(
+    run(`mergeById([{id:'theirs',at:300}], [{id:'mine',at:200}]).map((m) => m.id).join(' ')`),
+    'mine theirs',
+  );
+  // And the merge still does its own job: a line both have is taken from this
+  // panel, which is the copy that changed.
+  assert.equal(
+    run(`mergeById([{id:'x',at:1,content:'stale'}], [{id:'x',at:1,content:'mine'}])[0].content`),
+    'mine',
+  );
+
+  // Both roads into the drawn list go through it: a conversation read from the
+  // agent, and a merge after a refused save.
+  assert.match(panelJs, /for \(const m of inTimeOrder\(session\.messages \?\? \[\]\)\)/);
+  assert.match(panelJs, /return inTimeOrder\(\[\n/);
+});

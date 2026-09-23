@@ -91,6 +91,50 @@ function sameLines(before, after) {
   return JSON.stringify(before) === JSON.stringify(after);
 }
 
+/**
+ * A transcript in the order it was said.
+ *
+ * Two devices on one conversation do not write in the order they spoke. The
+ * agent appends a line when it reaches the file, and "when it reached the
+ * file" is a different sequence from "when it was said" the moment a phone
+ * and a desktop are both in the room, or a save arrives late behind a reply
+ * that was still streaming. The transcript read back was the arrival order,
+ * and it put answers above questions.
+ *
+ * So the record is kept in time order and the drawn list is sorted the same
+ * way ([D242](../../../SUMMARIZE.md#d242)). This is only trustworthy because
+ * every line now carries **the agent's** clock — `writeMessage` stamps it, so
+ * a device whose clock is half a second out cannot sort its own question
+ * below the answer to it.
+ *
+ * **A line with no time holds its place.** Records written before this carry
+ * no `at` at all, and a missing time is read as "the same moment as the line
+ * above", not as zero — so an old conversation reads exactly as it did, and
+ * nothing floats to the top. The sort is stable, so equal times keep the
+ * order they are already in, which is what keeps a question and the reply it
+ * drew together when both land in the same millisecond.
+ *
+ * Returns the array it was given when it is already in order, which is nearly
+ * every call: this runs on every write.
+ */
+export function inTimeOrder(messages) {
+  if (!Array.isArray(messages) || messages.length < 2) return messages;
+  let carried = Number.NEGATIVE_INFINITY;
+  const keys = messages.map((m) => {
+    if (Number.isFinite(m?.at)) carried = m.at;
+    return carried;
+  });
+  let ordered = true;
+  for (let i = 1; i < keys.length; i += 1) {
+    if (keys[i] < keys[i - 1]) { ordered = false; break; }
+  }
+  if (ordered) return messages;
+  return messages
+    .map((m, i) => ({ m, key: keys[i], i }))
+    .sort((a, b) => (a.key === b.key ? a.i - b.i : (a.key < b.key ? -1 : 1)))
+    .map((x) => x.m);
+}
+
 function emptySession(id, now) {
   return {
     id,
@@ -352,15 +396,39 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (!session || !message?.id || typeof message.role !== 'string') return null;
       const metaBefore = metaOf(session);
       const messages = Array.isArray(session.messages) ? session.messages : [];
-      const at = messages.findIndex((m) => m?.id === message.id);
-      const before = at === -1 ? null : messages[at];
-      if (before && JSON.stringify(before) === JSON.stringify(message)) return session;
+      const index = messages.findIndex((m) => m?.id === message.id);
+      const before = index === -1 ? null : messages[index];
+      /*
+       * **The agent's clock, once, and then never again.**
+       *
+       * A question used to arrive carrying the *panel's* time and a reply was
+       * stamped with the *agent's*. Measured on real conversations, six
+       * replies were recorded between 69 and 577 milliseconds before the
+       * question they answered — two clocks, neither wrong, disagreeing. Any
+       * sort over that puts the answer first, so the two had to become one
+       * clock before order could mean anything ([D242](../../../SUMMARIZE.md#d242)).
+       *
+       * It is the writing-down that is timed, so a reply is stamped when its
+       * first words reach the file — about a second into the turn, and always
+       * after the question, which was written before the model was asked.
+       * Held still on every later write of the same line, so a reply does not
+       * appear to move every second while it is being written.
+       *
+       * A line already stored without a time keeps having none, rather than
+       * being stamped now and jumping to the end of a conversation it was
+       * part of months ago.
+       */
+      const line = { ...message };
+      if (!before) line.at = Date.now();
+      else if (Object.hasOwn(before, 'at')) line.at = before.at;
+      else delete line.at;
+      if (before && JSON.stringify(before) === JSON.stringify(line)) return session;
 
-      if (at === -1) messages.push(message);
-      else messages[at] = message;
+      if (index === -1) messages.push(line);
+      else messages[index] = line;
       // Trimmed from the front on the same rule as a whole-list write: the
       // recent end is the part still in play.
-      session.messages = messages.slice(-MAX_MESSAGES);
+      session.messages = inTimeOrder(messages.slice(-MAX_MESSAGES));
       // A conversation names itself from its first line, once. Same rule as
       // `update`, because the agent writing the question is now the ordinary
       // road to a conversation's first line.
@@ -417,7 +485,12 @@ export function createSessionStore({ home = aidaHome() } = {}) {
        * `metaAt`, a timecode of their own, set by the route that knows
        * whether any of them actually changed.
        */
-      const nextMessages = Array.isArray(patch.messages) ? patch.messages.slice(-MAX_MESSAGES) : null;
+      // Sorted before the comparison, not after: a save that only puts two
+      // lines back in the order they were said *is* a change to the
+      // transcript, and the other devices are owed the news.
+      const nextMessages = Array.isArray(patch.messages)
+        ? inTimeOrder(patch.messages.slice(-MAX_MESSAGES))
+        : null;
       const nextCompactions = Array.isArray(patch.compactions)
         ? patch.compactions.slice(-MAX_COMPACTIONS)
         : null;

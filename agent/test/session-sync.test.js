@@ -107,12 +107,18 @@ test('the sync route answers only for a conversation that exists', async (t) => 
 /* ---------- the panel's half, lifted out of panel.js (D139) ---------- */
 
 const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
-function lift(name) {
+function source(name) {
   const from = panelJs.indexOf(`function ${name}(`);
   assert.ok(from > 0, `${name} is not in panel.js under that name`);
-  return new Function(`${panelJs.slice(from, panelJs.indexOf('\n}\n', from) + 2)}\nreturn ${name};`)();
+  return panelJs.slice(from, panelJs.indexOf('\n}\n', from) + 2);
 }
-const mergeById = lift('mergeById');
+function lift(name, ...also) {
+  return new Function(`${[...also, name].map(source).join('\n')}\nreturn ${name};`)();
+}
+// `mergeById` sorts what it returns (D242), so it comes with the sort. Lifted
+// together rather than stubbed: what the merge is for is the *order* the two
+// lists end up in, and a stub would be the thing under test.
+const mergeById = lift('mergeById', 'inTimeOrder');
 
 test('a merge keeps the other device\'s lines and adds this panel\'s after them', () => {
   const theirs = [line('a', 'user', 'q1'), line('b', 'assistant', 'r1'), line('c', 'user', 'from the phone')];
@@ -124,6 +130,17 @@ test('a line both have is taken from this panel, which is the one still writing 
   const theirs = [line('a', 'user', 'q'), line('b', 'assistant', 'half a rep')];
   const mine = [line('a', 'user', 'q'), line('b', 'assistant', 'half a reply, now whole')];
   assert.equal(mergeById(theirs, mine)[1].content, 'half a reply, now whole');
+});
+
+test('a line typed here while the other device was replying lands where it was said', () => {
+  // The merge puts a line only this panel has on the end, which is right for a
+  // question just typed and wrong for one typed *before* the reply that came
+  // back from the other device. Both are timed by the agent's clock now, so
+  // the order is settled by the times rather than by who arrived first (D242).
+  const at = (m, ms) => ({ ...m, at: ms });
+  const theirs = [at(line('a', 'user', 'q'), 100), at(line('b', 'assistant', 'their reply'), 400)];
+  const mine = [at(line('a', 'user', 'q'), 100), at(line('c', 'user', 'typed at 200'), 200)];
+  assert.deepEqual(mergeById(theirs, mine).map((m) => m.id), ['a', 'c', 'b']);
 });
 
 test('merging an unchanged list changes nothing', () => {

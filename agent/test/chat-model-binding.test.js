@@ -328,7 +328,7 @@ test('who answered survives the trip to disk and back', async () => {
 
     // And the panel names all three when it reads a session back in. A field
     // the store keeps and this list forgets is gone by the time anyone looks.
-    const load = panelJs.slice(panelJs.indexOf('  for (const m of session.messages ?? []) {'));
+    const load = panelJs.slice(panelJs.indexOf('  for (const m of inTimeOrder(session.messages ?? [])) {'));
     for (const field of ['model', 'provider', 'effort']) {
       assert.ok(
         load.includes(`...(m.${field} ? { ${field}: m.${field} } : {})`),
