@@ -645,14 +645,26 @@ function renderContextLimit(provider, model) {
 }
 
 /**
- * Reasoning gets its own block: open while it is being written, folded once
- * the answer starts.
+ * Reasoning gets its own block, and it is open. Always, everywhere.
  *
- * It used to be collapsed from the start, which was right when the only
- * providers were fast API models. A local reasoning model changes that — Qwen
+ * It was collapsed from the start once, which was right when the only
+ * providers were fast API models. A local reasoning model changed that — Qwen
  * and MiniCPM both think before they say anything, measured here at twenty
- * seconds and hundreds of chunks before the first visible word. Collapsed, all
- * of that reads as a hung request. Open, you can watch it work.
+ * seconds and hundreds of chunks before the first visible word. Collapsed,
+ * all of that reads as a hung request. So it opened while it was being
+ * written, and folded again at the first word of the reply, at every round
+ * boundary, and on a conversation read back from disk.
+ *
+ * It no longer folds itself at any of those (D239). Reasoning is the part you
+ * read to see what the model is doing and why it ran what it ran, and a fold
+ * that happens the moment the answer begins takes it away at exactly the
+ * point it becomes checkable against the answer.
+ *
+ * **Nothing remembers a fold.** A block can be folded by hand, and the next
+ * redraw — a round settling, a sync in place, the conversation reopened —
+ * draws it open again. Open is the default and there is nothing to store, no
+ * per-message bookkeeping to keep in step with the record, and no state that
+ * can disagree with what is on screen.
  */
 function thinkingBlock(wrap) {
   const details = document.createElement('details');
@@ -2700,10 +2712,10 @@ function runTurn({ followId = null } = {}) {
     // the second command arrived with nothing visible in front of it.
     if (think) {
       if (think.body.textContent) thoughts.push(think.body.textContent);
-      // Folded on the way out for the reason the answer folds it: from here
-      // on it is working rather than news, and it stays one click from view.
+      // Named in the past tense on the way out, and left open (D239): this
+      // round's reasoning is what the command under it came from, and it is
+      // read beside the command rather than after clicking for it.
       think.summary.textContent = 'Thinking';
-      think.details.open = false;
       think = null;
     }
     rounds += 1;
@@ -2955,12 +2967,19 @@ function runTurn({ followId = null } = {}) {
 
       case 'text': {
         const t = target();
-        // The model has stopped reasoning and started answering, so fold the
-        // reasoning away — it stays one click from view, and the answer is
-        // what the person is waiting for. And that fold is the block ending,
-        // which is where the record of it is fixed.
-        if (think?.details.open) {
-          think.details.open = false;
+        /*
+         * The model has stopped reasoning and started answering, which ends
+         * this round's block — and the end of a block is where the record of
+         * it is fixed.
+         *
+         * The block used to be folded here and the fold was what marked the
+         * ending; it stays open now (D239), so the label does that instead.
+         * It has to be a mark that survives: this arrives once per chunk, and
+         * banking on every one of them would count the same pass over and
+         * over.
+         */
+        if (think && think.summary.textContent === 'Thinking…') {
+          think.summary.textContent = 'Thinking';
           keepThinking();
         }
         answer += event.text;
@@ -6947,11 +6966,10 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
     if (m.thinking) {
       const think = thinkingBlock(t.wrap);
       think.body.textContent = m.thinking;
-      // Folded. Open is right while it is being written, because a model that
-      // thinks for twenty seconds before its first word is otherwise
-      // indistinguishable from a hung request. On a transcript being reread it
-      // is history, and forty open reasoning blocks is a wall.
-      think.details.open = false;
+      // Open, like every other reasoning block (D239). It was folded here
+      // because a reread is history and forty open blocks is a wall — but a
+      // reread is also the one time the reasoning can be checked against the
+      // answer it produced, and a fold on every redraw meant it never was.
       think.summary.textContent = 'Thinking';
     }
     drawRuns(t, m.tools ?? []);

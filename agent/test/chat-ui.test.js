@@ -1099,10 +1099,16 @@ test('a reopened turn brings back its reasoning and the commands it ran', () => 
   const finished = panelJs.slice(panelJs.indexOf("case 'tool_finished'"));
   assert.match(finished.slice(0, finished.indexOf("case 'done'")), /Object\.assign\(run, condenseRun\(run\)\)/);
 
-  // Folded on replay. Open is right while it is being written; forty open
-  // reasoning blocks on a transcript being reread is a wall.
+  // Open on replay, like everywhere else (D239). It was folded here, on the
+  // grounds that a reread is history — but a reread is also the one time the
+  // reasoning can be checked against the answer it produced.
   const draw = panelJs.slice(panelJs.indexOf('function drawTurns('));
-  assert.match(draw.slice(0, draw.indexOf('\n}')), /think\.details\.open = false/);
+  const drawBody = draw.slice(0, draw.indexOf('\n}'));
+  assert.match(drawBody, /const think = thinkingBlock\(t\.wrap\);/);
+  assert.doesNotMatch(drawBody, /think\.details\.open = false/);
+  // Named in the past tense, because it is: the ellipsis belongs to a block
+  // still being written.
+  assert.match(drawBody, /think\.summary\.textContent = 'Thinking';/);
 
   // A receipt, not a question: the command already ran, and offering to
   // approve it again would be a control that cannot do anything.
@@ -2206,3 +2212,35 @@ test('the working line says which figure is the phase and which is the turn', ()
   assert.match(body, /clock\.textContent = `\$\{elapsed\(inPhase\)\}\$\{whole\}`/);
   assert.match(body, /total - inPhase >= 1_000 \?/);
 });
+
+test('reasoning is open, everywhere, and nothing folds it back', () => {
+  // It opened while it was written and folded at the first word of the reply,
+  // at every round boundary, and on a conversation read back from disk — so
+  // the one thing that says what the model is doing was taken away at exactly
+  // the point it became checkable against the answer (D239).
+  const block = panelJs.slice(panelJs.indexOf('function thinkingBlock('));
+  assert.match(block.slice(0, block.indexOf('\n}\n')), /details\.open = true;/);
+
+  // Not one fold left against a thinking block, on any of the three roads.
+  assert.doesNotMatch(panelJs, /think\??\.details\.open = false/);
+  assert.doesNotMatch(panelJs, /think\.details\.open = false/);
+
+  // The round boundary still retires the block and banks what it said; only
+  // the fold went.
+  const continueTurn = panelJs.match(/const continueTurn = \(\) => \{[\s\S]*?\n {2}\};/)?.[0];
+  assert.match(continueTurn, /thoughts\.push\(think\.body\.textContent\)/);
+  assert.match(continueTurn, /think\.summary\.textContent = 'Thinking';/);
+  assert.match(continueTurn, /think = null;/);
+
+  // And the end of a block is marked by its label now, because the fold used
+  // to be the mark. `text` arrives once per chunk, so a mark that did not
+  // survive would bank the same pass on every one of them.
+  const text = panelJs.slice(panelJs.indexOf("case 'text': {"));
+  const body = text.slice(0, text.indexOf("case 'done'"));
+  assert.match(body, /if \(think && think\.summary\.textContent === 'Thinking…'\) \{\n\s+think\.summary\.textContent = 'Thinking';\n\s+keepThinking\(\);/);
+
+  // Nothing remembers a fold: no store, no per-message bookkeeping, nothing
+  // that can disagree with what is on screen.
+  assert.doesNotMatch(panelJs, /foldedThinking|thinkingFolded/);
+});
+

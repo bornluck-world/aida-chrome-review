@@ -235,6 +235,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D236](#d236) | A conversation being compacted is locked, on every device | 2026-09-23 |
 | [D237](#d237) | A compaction can be stopped from any device | 2026-09-23 |
 | [D238](#d238) | The working line names the turn’s own clock | 2026-09-23 |
+| [D239](#d239) | Reasoning is open, everywhere, and nothing folds it back | 2026-09-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12551,3 +12552,43 @@ left figure reset at each phase while the right one kept climbing. One new
 test in `chat-ui.test.js` pins the wording and the order, and fails when the
 bare word is put back. Full suite 1,324 total, 1,320 passing, 0 failing, 4
 skipped.
+
+## D239
+### Reasoning is open, everywhere, and nothing folds it back
+
+A thinking block opened while it was being written and folded itself three
+times over: at the first word of the reply, at every round boundary, and on a
+conversation read back from disk. The reasoning was collapsed by the time
+there was anything to compare it against — which is the moment it is worth
+reading, because that is when you can see whether what the model *did*
+follows from what it was thinking.
+
+It is open now, on all three roads: live, picked up from another device, and
+replayed from the record. The block still ends when the reply begins and is
+still retired at a round boundary, so each round's reasoning still sits
+directly above the command it produced; only the fold went.
+
+**Nothing remembers a fold.** A block can be folded by hand and the next
+redraw — a round settling, a sync in place, the conversation reopened — draws
+it open again. Open is the default; there is nothing to store, no
+per-message bookkeeping to keep in step with the record, and no state that
+can disagree with the screen.
+
+**What the fold was quietly doing.** `case 'text'` used `if
+(think?.details.open)` as "this block has just ended" and banked the
+reasoning inside it. That event arrives once per chunk, so with nothing
+folding, the condition would be true every time and the same pass would be
+banked over and over. The label was already the mark for the same fact —
+`Thinking…` while it is being written, `Thinking` once it has ended — so the
+branch turns on that instead, and `keepThinking`'s once-per-round arithmetic
+is unchanged (still covered by the lifted test in `chat-ui.test.js`).
+
+**Verification:** live, on a turn that reasoned and then ran a command. The
+block was open while it was written, **stayed** open when the reply began and
+across the round boundary, and was open again after switching conversation
+away and back. The saved record was unchanged — the reasoning is still on the
+message on disk. One new test asserts an open `details`, no fold left
+anywhere in `panel.js`, the label-based banking, and that nothing stores a
+fold; the pinned guard that required the fold on replay was followed to the
+new rule. Two mutations were run: putting either fold back fails it. Full
+suite 1,325 total, 1,321 passing, 0 failing, 4 skipped.
