@@ -241,6 +241,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D242](#d242) | A transcript reads in the order it was said | 2026-09-24 |
 | [D243](#d243) | The live mark stops turning | 2026-09-24 |
 | [D244](#d244) | What the official clients actually send, recaptured | 2026-09-24 |
+| [D245](#d245) | A subscription cannot be signed in from another device, so it does not offer to | 2026-09-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12919,3 +12920,52 @@ unrelated tests (`auth`, `config`, `relay`) failed on this machine until
 the env override beats the isolated config those tests build, which is the
 point they exist to check. Worth knowing before reading a red suite as a
 regression.
+
+## D245
+### A subscription cannot be signed in from another device, so it does not offer to
+
+On the web panel read from a phone, a subscription card offered **Connect**.
+Pressing it opened the provider's consent screen, took an account, and then
+redirected to `http://localhost:8787/callback` — which, on a phone, is the
+phone. Nothing is listening there. The sign-in ended in a browser error after
+the account had already been chosen, and the card still said "Not connected".
+
+Every provider's callback is loopback by construction ([D244](#d244) has the
+Codex evidence: OpenAI pins `localhost:1455` and refuses anything else). So
+this is not a bug to fix at the callback — it is a control that cannot work
+where it was being offered.
+
+**Hidden from another device, kept on this one.** A browser tab at
+`127.0.0.1:8787` on the agent's own machine completes a sign-in exactly as the
+extension does, so nothing is taken away there. The rule is `data-remote`,
+which is `data-web` and a caller who is not on loopback.
+
+**The agent decides it, not the page.** `remoteGuard` has already settled
+remoteness on the socket's address, which is not the caller's to write, and
+the served page carries the answer in a meta tag beside the CSRF token. The
+page could ask its own `location.hostname` instead and would be wrong in a
+real case: somebody sitting at the machine, typing its LAN address, where
+loopback still reaches the agent and the sign-in would have worked. Present or
+absent, never present-and-false, so there is nothing to parse or escape.
+
+**The whole action row goes**, so no gap is left holding nothing. It carries
+Connect, Sign out and the Cancel that appears mid-sign-in, and nothing else.
+**Refresh stays** — it lives in `.sub-status` and re-reading a quota works from
+anywhere. Nothing replaces the row: the card still says what it is and whether
+it is connected, which is what the Models view is for from a phone.
+
+Sign out would in fact work remotely, being a plain API call. It goes anyway,
+by the same rule, and the screen is better for it: the shim already renames
+the toolbar's Setup to **"Sign out"** for ending the web session, so a card
+saying the same words a few pixels away was two different meanings of one
+word.
+
+**Verification:** live, the same agent opened at both addresses. From the LAN
+address: `data-remote="1"`, 0 of 3 action rows shown, no Connect and no Sign
+out on any card, both Refresh buttons still there, and exactly one "Sign out"
+on the page — the toolbar's. From `127.0.0.1`: no mark, 3 of 3 rows shown, 1
+Connect and 2 Sign outs, unchanged. Two new tests in `web-panel.test.js`, one
+on the page and shim and stylesheet together and one driving the real route
+with a peer from another machine. Three mutations — the route not passing it,
+the shim not reading it, the rule not naming the row — each fail a test. Full
+suite 1,375 total, 1,371 passing, 0 failing, 4 skipped.

@@ -61,14 +61,28 @@ function attr(value) {
  * extension's own file is never edited for this, so the extension cannot drift
  * from what is served.
  */
-export function panelHtml({ csrf, source = readFileSync(join(EXTENSION, 'sidepanel', 'index.html'), 'utf8') }) {
+export function panelHtml({ csrf, remote = false, source = readFileSync(join(EXTENSION, 'sidepanel', 'index.html'), 'utf8') }) {
   // The viewport is the web copy's alone: a side panel has no viewport to
   // declare, and a phone without one lays the page out 980px wide and shrinks
   // it. Zoom is locked by decision (D215), which also stops iOS zooming in on
   // a focused field. `resizes-content` has Android shrink the page for the
   // keyboard, so the composer stays above it; iOS is handled in the shim.
   const viewport = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content';
-  const head = `<head>\n    <base href="/ext/sidepanel/" />\n    <meta name="viewport" content="${viewport}" />\n    <meta name="aida-csrf" content="${attr(csrf)}" />`;
+  /*
+   * Whether this reader is somewhere other than the agent's own machine.
+   *
+   * Sent because the page cannot work it out: `location.hostname` is what was
+   * typed, and somebody at the machine may well type its LAN address. The
+   * socket's address is the real answer and only the agent has it — the same
+   * basis `remoteGuard` uses, and for the same reason.
+   *
+   * What it changes is small and is the shim's business: a subscription's
+   * Connect and Sign out are hidden, because every provider's OAuth callback
+   * goes to loopback and from another device that is the device itself.
+   * Absent rather than present-and-false, so nothing has to be escaped.
+   */
+  const remoteMeta = remote ? '\n    <meta name="aida-remote" content="1" />' : '';
+  const head = `<head>\n    <base href="/ext/sidepanel/" />\n    <meta name="viewport" content="${viewport}" />\n    <meta name="aida-csrf" content="${attr(csrf)}" />${remoteMeta}`;
   const shim = '<script type="module" src="/ext/web/shim.js"></script>\n    <script type="module" src="panel.js"></script>';
   const out = source
     .replace(/<head>/i, head)
@@ -148,7 +162,8 @@ export function createWeb(ctx) {
     const session = sessionOf(req);
     if (!session) return res.sendFile(page('login.html'));
     try {
-      res.type('html').send(panelHtml({ csrf: session.csrf }));
+      // `remoteGuard` has already settled this from the socket's address.
+      res.type('html').send(panelHtml({ csrf: session.csrf, remote: req.aidaRemote === true }));
     } catch (err) {
       next(err);
     }

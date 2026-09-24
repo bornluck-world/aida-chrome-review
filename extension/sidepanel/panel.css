@@ -3243,6 +3243,25 @@ html[data-web] #attachMonitors {
 }
 
 /*
+ * Connect and Sign out, on a web panel read from another device.
+ *
+ * `data-remote` is `data-web` plus a host that is not loopback, set by the
+ * same shim. The reason is narrower than the block above: these controls are
+ * not *inapplicable* remotely, they are **unable to complete**. Every
+ * provider's OAuth callback goes to loopback, so consent given on a phone
+ * redirects that phone to itself and the sign-in ends nowhere. A button whose
+ * only outcome is a dead end after an account picker is worse than no button.
+ *
+ * Whole row, so nothing is left holding a gap. It carries Connect, Sign out
+ * and the Cancel that appears mid-sign-in, and nothing else — Refresh sits in
+ * `.sub-status` and stays, because re-reading a quota works from anywhere.
+ *
+ * On loopback the buttons remain: a browser tab on the agent's own machine can
+ * complete a sign-in exactly as the extension does.
+ */
+html[data-remote] .sub-actions { display: none !important; }
+
+/*
  * The web panel on a phone, and on a screen much wider than a side panel (D215).
  *
  * Sized to what is visible rather than to `100vh`, which on a phone includes
