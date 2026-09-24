@@ -230,6 +230,36 @@ test('a reader on another device is told so, and one on this machine is not', ()
   assert.doesNotMatch(panelJs, /refresh\.className = '[^']*sub-actions/);
 });
 
+test('the web panel keeps Tabs and drops the two that need the page in front of you', () => {
+  // Tabs asks the *agent*, over the same bridge the extension uses, so what it
+  // lists is the browser on the agent's machine — a real answer to a real
+  // question from a phone. Page and Selector are about the page in front of
+  // you: Selector needs you to click in it, and Page's "which tab is in front"
+  // hint comes from `chrome.windows`, which the served copy has not got, so
+  // remotely it would attach a guess (D246).
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  const hidden = css.slice(css.indexOf('html[data-web] #flowBtn'));
+  const block = hidden.slice(0, hidden.indexOf('}') + 1);
+  for (const id of ['#page', '#pickElement']) {
+    assert.ok(block.includes(`html[data-web] ${id},`), `${id} is hidden on the web panel`);
+  }
+  assert.ok(!block.includes('#multiTabBtn'), 'Tabs is not hidden on the web panel');
+  assert.match(block, /display: none !important;/);
+
+  // It reaches the agent rather than this browser, which is the whole reason
+  // it can stay. `chrome.tabs.query` is `notHere` in the shim; a Tabs that
+  // went through it would be dead on the web and this would be wrong.
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  const handler = panelJs.slice(panelJs.indexOf("el('multiTabBtn')?.addEventListener"));
+  assert.match(handler.slice(0, 2_000), /browserSteps\('tabs'/);
+  const worker = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
+  assert.match(worker, /\[PORT_BROWSER\]: \{[\s\S]*?agent\.browserStream/);
+
+  // Compact was never hidden and stays that way — it is a conversation's own
+  // action and needs nothing on any machine.
+  assert.ok(!block.includes('#chatCompact'), 'Compact is not hidden on the web panel');
+});
+
 test('the route decides it from the socket, the same way everything else does', async (t) => {
   // The wiring, end to end: the served page carries the mark for a caller from
   // another machine and does not for one on this one. `remoteGuard` has

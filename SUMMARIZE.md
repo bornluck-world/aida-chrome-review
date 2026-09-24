@@ -242,6 +242,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D243](#d243) | The live mark stops turning | 2026-09-24 |
 | [D244](#d244) | What the official clients actually send, recaptured | 2026-09-24 |
 | [D245](#d245) | A subscription cannot be signed in from another device, so it does not offer to | 2026-09-24 |
+| [D246](#d246) | Tabs works from a phone, so the web panel stops hiding it | 2026-09-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12969,3 +12970,66 @@ on the page and shim and stylesheet together and one driving the real route
 with a peer from another machine. Three mutations — the route not passing it,
 the shim not reading it, the rule not naming the row — each fail a test. Full
 suite 1,375 total, 1,371 passing, 0 failing, 4 skipped.
+
+## D246
+### Tabs works from a phone, so the web panel stops hiding it
+
+The chat bar's four controls are Page, Tabs, Selector and Compact. The served
+panel hid the first three together, under one rule: *what acts on the page you
+are looking at*. Tabs was in that list by association rather than by reason.
+
+**It does not act on the page you are looking at.** It calls
+`browserSteps('tabs')`, which goes down the worker's browser port to
+`agent.browserStream` — a plain call to the agent, which asks the bridge. What
+comes back is the tabs of the browser on the **agent's** machine. Nothing in
+that path touches `chrome.tabs`, so nothing in it is missing from the served
+copy. Attaching three tabs from the desk while holding a phone is a real thing
+to want, and it worked the whole time behind a `display: none`.
+
+**Page and Selector stay hidden, and now the comment says why** rather than
+lumping all three together. Selector needs you to click in the page. Page
+reaches the agent too, but its "which tab is in front" hint comes from
+`chrome.windows.getLastFocused`, which the shim answers with `notHere` — so
+remotely it would attach whatever the bridge happened to have in front, a
+guess dressed as a choice.
+
+**Compact was never hidden.** It was checked live before anything was changed:
+visible and enabled on the served panel, greyed only on a conversation with
+nothing in it yet, which is the extension's own rule. Nothing to do, and this
+records that it was looked at rather than assumed.
+
+**One label, both places.** The button says "Tabs" and its balloon says
+"Attach several open tabs" in the extension and on the web. A web-only wording
+naming whose tabs was considered and declined: AIDA drives one browser, so
+there is no second set to confuse it with, and a row that reads differently in
+two places is its own small tax.
+
+**No bridge is reported, not pre-empted.** Press it with the desktop asleep
+and the picker says so, the same way it does in the extension — the same
+behaviour in both places, and the message names the real problem. This is not
+[D245](#d245)'s rule contradicted: that control could *never* finish remotely,
+by construction; this one usually can, and says when it cannot.
+
+**Verification:** live on the served panel. The row drew
+`page (hidden), multiTabBtn, pickElement (hidden), chatCompact`, and pressing
+Tabs opened the picker with **real tabs listed** from the bridged browser —
+three of them by title. One new test pins Page and Selector in the hidden
+block, Tabs out of it, Compact out of it, and the path that makes it possible
+(`browserSteps('tabs')` → `PORT_BROWSER` → `agent.browserStream`), because it
+is that path and not the button that earns the exemption. The mutation —
+putting Tabs back in the list — fails it. Full suite 1,376 total, 1,372
+passing, 0 failing, 4 skipped.
+
+**An intermittent worth recording rather than rounding off.** Across ten full
+runs of the suite, two ended with a single failure in `turn-written.test.js` —
+a different one each time (`a question and its reply are written by the agent,
+with nobody watching`, then `the reply is on disk while it is still being
+written`). Neither reproduces: that file passed six times in isolation and the
+whole suite five times consecutively afterwards. Both are races by
+construction — the scribe writes on a 1,000ms throttle and the second test
+streams five chunks 500ms apart, then asserts the turn is *still running* when
+it catches a partial — so a loaded machine can miss the window. Not caused by
+anything here (this change is one CSS selector), and the ordering work in
+[D242](#d242) does not plausibly reach them either: what they assert is *when*
+a write lands, not what order lines end up in. Left unfixed and written down,
+because a flake nobody has named gets explained away the next time it fires.

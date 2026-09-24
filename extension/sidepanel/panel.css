@@ -3221,6 +3221,16 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
  * three drive this machine's browser tabs. The panel is Chat, plus Models to
  * choose what answers. `panel.js` opens on Chat here and refuses to switch to
  * either view, so hiding them is not the only thing keeping them shut.
+ *
+ * **Tabs is not in this list, and the difference is worth stating.** Page and
+ * Selector are about the page in front of *you*: Selector needs you to click
+ * in it, and Page's "which tab is in front" hint comes from `chrome.windows`,
+ * which the served copy has not got — remotely it would attach a guess. Tabs
+ * asks the *agent*, through the same bridge the extension uses, and gets the
+ * tabs of the browser on the agent's machine. That is a real answer to a real
+ * question from a phone — attach those three tabs on my desk — so it stays
+ * ([D246](../../SUMMARIZE.md#d246)). With no bridge connected it reports that,
+ * the same way it does in the extension.
  */
 html[data-web] #flowBtn,
 html[data-web] #relayBtn,
@@ -3229,7 +3239,6 @@ html[data-web] #relayPanel,
 html[data-web] #modelsWebBtn,
 html[data-web] #modelsWebSource,
 html[data-web] #page,
-html[data-web] #multiTabBtn,
 html[data-web] #pickElement,
 html[data-web] #openSidePanelBtn,
 html[data-web] #attachShotRect,
