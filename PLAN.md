@@ -1944,7 +1944,9 @@ checkout. `.gitattributes` pins `eol=lf` ([D145](SUMMARIZE.md#d145)). An
 --renormalize .` fixes it, and until then `npm test` will look broken in a way
 nothing in the product explains.
 
-**A fresh Windows machine first:** `.\pre-installation\install-windows.ps1`
+**A fresh Windows machine first:** double-click
+`pre-installation\install-windows.bat` (or run
+`.\pre-installation\install-windows.ps1` yourself). It
 installs Git, Node.js, Python, VS Code and the Codex extension through winget,
 each from its publisher's own manifest ([D250](SUMMARIZE.md#d250)). `-DryRun`
 says what it would do. No checksums of its own: a winget manifest carries the

@@ -14,8 +14,9 @@
 * text=auto eol=lf
 
 # The one reader that wants the other convention. cmd.exe is unreliable with
-# LF-only batch files, and these two `.bat` launchers exist precisely for the
-# user who has never opened a terminal.
+# LF-only batch files, and the `.bat` launchers exist precisely for the user who
+# has never opened a terminal — including the pre-installation one, which runs
+# on a machine that has nothing else yet.
 *.bat text eol=crlf
 
 # Not a preference either, and the failure is more total than the tests one

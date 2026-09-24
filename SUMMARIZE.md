@@ -13230,6 +13230,29 @@ Node.js, Python, Visual Studio Code and the Codex extension, on a machine with
 none of them. `-DryRun` says what it would do. Anything already installed, from
 anywhere, is reported and never installed twice.
 
+**Double-clickable**, through `install-windows.bat` beside it, on the pattern
+of the `start-aida-*` launchers: a fresh Windows install refuses to run an
+unsigned `.ps1` at all, and a fresh Windows install is exactly who this script
+is for — the machine least able to run it is the one it was written for.
+`-ExecutionPolicy Bypass` applies to that one process, so nothing about the
+machine's policy changes. `powershell`, not `pwsh`, because PowerShell 7 is one
+of the things a bare machine has not got.
+
+**Deliberately not elevated.** Running the whole thing as administrator would
+buy one UAC prompt instead of a few — and would install VS Code and the Codex
+extension into *the administrator's* profile, so the editor you then opened
+would not have the extension. winget asks for consent itself, per package, for
+the ones that install for all users.
+
+Two small things the `start-aida` launchers do not do. It **pauses always**,
+not only on failure: the last thing the script prints is what you now have and
+the reminder to open a new terminal, and that is printed on success. And it
+**keeps the exit code** — `pause` succeeds, so ending on it would report
+success for a run that failed; fine for a double click, a lie to anything
+calling it from a script. Verified both ways, 0 and 1. It is CRLF, as
+`.gitattributes` requires of every `.bat`: cmd.exe is unreliable with LF-only
+batch files, and this one runs where nothing else is installed yet.
+
 **Everything comes through winget**, from the publisher's own manifest —
 `Git.Git`, `OpenJS.NodeJS.LTS`, `Python.Python.3.<newest>`,
 `Microsoft.VisualStudioCode`, then `code --install-extension openai.chatgpt`.
