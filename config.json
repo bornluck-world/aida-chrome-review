@@ -90,7 +90,8 @@
     },
     "claude": {
       "userAgent": "claude-cli/2.1.280 (external, claude-vscode, agent-sdk/0.3.280)",
-      "authUserAgent": "axios/1.15.2"
+      "authUserAgent": "axios/1.15.2",
+      "billingHeader": "x-anthropic-billing-header: cc_version=2.1.280.af7; cc_entrypoint=claude-vscode;"
     }
   }
 }

@@ -20,6 +20,14 @@ An account email was present in captured JSON; it is deliberately omitted here. 
 
 In AIDA, `subs.claude.authUserAgent` is selected by `fetchEmail()` for `/api/oauth/profile`. It has been updated to `axios/1.15.2`. Despite the setting name, `tokenRequest()` does not explicitly use this setting; it explicitly sets only Content-Type. Capturing the official token UA does not establish that AIDA sends it.
 
+A later full-body capture (`capture-20260924-023850`) decoded one successful official `POST /v1/messages` request (HTTP 200). Its `system` array contained:
+
+```text
+x-anthropic-billing-header: cc_version=2.1.280.af7; cc_entrypoint=claude-vscode; ...
+```
+
+The omitted suffix held per-request correlation identifiers (`cch`, previous request, prompt ID and turn origin); those values are not reusable configuration. AIDA now records the stable prefix in `subs.claude.billingHeader`, uses the same captured prefix as its compiled fallback, and still inserts it only for OAuth/subscription requests. API-key requests remain untouched. This verifies the official wire value but does not independently prove the older `2.1.261.a78; cc_entrypoint=sdk-cli` marker caused a server rejection.
+
 ### Codex
 
 Both `GET /backend-api/codex/responses` and `GET /backend-api/codex/models` used:
@@ -55,6 +63,7 @@ Per user instruction, the experimental Codex Connect code modifications in AIDA 
 - `subs.codex.userAgent`: the Codex identity above.
 - `subs.claude.userAgent`: `claude-cli/2.1.280 (external, claude-vscode, agent-sdk/0.3.280)`.
 - `subs.claude.authUserAgent`: `axios/1.15.2`.
+- `subs.claude.billingHeader`: `x-anthropic-billing-header: cc_version=2.1.280.af7; cc_entrypoint=claude-vscode;`.
 
 These are official-client capture findings, not new AIDA live-provider tests. Saved subscription UA values take precedence over config, so these edits alone do not prove which headers an already-running AIDA instance sends. No saved subscription records or provider source were changed in this update. Experimental Codex Connect code changes were revoked in favor of documenting protocol findings.
 
@@ -69,6 +78,7 @@ Evidence under `C:\Development\aida-chrome\aida-temp-script\conversation-c-mtsjs
 - `capture-20260924-002553\capture.log` — Codex responses/models UAs and initial Claude MCP traffic.
 - `capture-20260924-003106\capture.log` — Claude inference UA.
 - `capture-20260924-005259\capture.log` — successful relaunched Claude login, token/profile UAs, email presence and inference.
+- `capture-20260924-023850\flows.mitm` — decoded successful Claude inference body and billing marker; contains raw credentials and message content.
 
 ## Historical findings: 2026-09-11
 

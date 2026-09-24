@@ -52,8 +52,8 @@ const DERIVERS = {
     api: () => codexUserAgent(),
   },
   claude: {
-    api: () => claudeUserAgent(),
-    auth: () => claudeUserAgent({ auth: true }),
+    api: (_, config) => claudeUserAgent({ config }),
+    auth: (_, config) => claudeUserAgent({ auth: true, config }),
   },
 };
 
@@ -83,7 +83,8 @@ function fieldsFor(id) {
  * What the installed client says it is — which is what signing in and Refresh
  * write down.
  *
- * Deliberately blind to the stated default: this is step 3 of the table above,
+ * For Claude without an installed extension, use the configured full headers.
+ * Otherwise deliberately blind to the stated default: this is step 3 of the table above,
  * and folding step 2 in here is exactly the mistake that would make Refresh
  * unable to pick up an update. Antigravity's own `userAgent` key is stripped
  * for the same reason — that key predates this and meant "use this instead of
@@ -95,7 +96,7 @@ export function deriveSubUserAgents(id, config = {}) {
   const subConfig = { ...(config.subs?.[id] ?? {}), userAgent: undefined };
   const out = {};
   for (const field of fieldsFor(id)) {
-    const value = usable(DERIVERS[id][FIELDS[field]](subConfig));
+    const value = usable(DERIVERS[id][FIELDS[field]](subConfig, config));
     if (value) out[field] = value;
   }
   return out;

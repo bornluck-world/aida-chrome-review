@@ -3,7 +3,7 @@ import { homedir, release } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-const FALLBACK = { codex: '0.153.0', claude: '2.1.261' };
+const FALLBACK = { codex: '0.153.0', claude: '2.1.280' };
 const IDS = { codex: 'openai.chatgpt', claude: 'anthropic.claude-code' };
 const cache = new Map();
 const validVersion = (v) => typeof v === 'string' && /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(v);
@@ -120,11 +120,21 @@ export function codexUserAgent(version = extensionVersion('codex'), {
   return `codex_vscode/${version} (${os} ${osRelease}; ${cpu})${editor}${extension}`;
 }
 
-export function claudeUserAgent({ auth = false } = {}) {
-  const version = extensionVersion('claude');
+export function claudeUserAgent({ auth = false, config = {}, ...scan } = {}) {
+  const installs = extensionInstalls('claude', scan);
+  if (!installs.length) {
+    // Preserve the whole captured identity, not just its version. Refresh must
+    // not overwrite a configured fallback with an obsolete compiled client.
+    const field = auth ? 'authUserAgent' : 'userAgent';
+    const stated = config.subs?.claude?.[field];
+    if (typeof stated === 'string' && /^[\x20-\x7E]+$/.test(stated.trim())) return stated.trim();
+    return auth ? 'axios/1.15.2'
+      : 'claude-cli/2.1.280 (external, claude-vscode, agent-sdk/0.3.280)';
+  }
+  const version = installs[0].version;
   if (auth) return `claude-code/${version}`;
   let sdk = '';
-  for (const candidate of extensionInstalls('claude')) {
+  for (const candidate of installs) {
     if (candidate.version !== version) continue;
     try {
       const source = readFileSync(join(candidate.path, 'extension.js'), 'utf8');

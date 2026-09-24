@@ -544,6 +544,41 @@ test('skills requiring tools qualify for claude and codex providers', async (t) 
   assert.equal(meetsRequirements(toolRequirement, codexCapability), true, 'codex passes requiresTools check');
 });
 
+test('Claude subscription sends the captured billing prefix and permits a config override', async (t) => {
+  const { CLAUDE_BILLING_HEADER, createClaudeSubProvider } = await import('../src/providers/claude.js');
+  assert.equal(
+    CLAUDE_BILLING_HEADER,
+    'x-anthropic-billing-header: cc_version=2.1.280.af7; cc_entrypoint=claude-vscode;',
+  );
+
+  const originalFetch = globalThis.fetch;
+  const sent = [];
+  try {
+    globalThis.fetch = async (_url, init) => {
+      sent.push(JSON.parse(init.body));
+      return new Response([
+        'data: {"type":"message_start","message":{"id":"msg_fixture","role":"assistant"}}',
+        'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+        'data: {"type":"message_stop"}',
+        '',
+      ].join('\n\n'), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+
+    const defaults = signedInClaude(t);
+    const provider = createClaudeSubProvider(defaults);
+    for await (const _ of provider.stream({ messages: [{ role: 'user', content: 'hi' }] })) {}
+    assert.equal(sent[0].system, CLAUDE_BILLING_HEADER);
+
+    const overridden = signedInClaude(t);
+    overridden.config.subs = { claude: { billingHeader: 'x-anthropic-billing-header: fixture;' } };
+    const configured = createClaudeSubProvider(overridden);
+    for await (const _ of configured.stream({ messages: [{ role: 'user', content: 'hi' }] })) {}
+    assert.equal(sent[1].system, 'x-anthropic-billing-header: fixture;');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('claude stream handles tool_use events and preserves assistant content blocks', async (t) => {
   const { createClaudeSubProvider } = await import('../src/providers/claude.js');
 

@@ -8,6 +8,12 @@ import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS } from './rate-limi
 
 const SUB_ID = 'claude';
 
+// Stable prefix observed in a decoded official /v1/messages request. The
+// official client appends per-request correlation fields; AIDA must not copy
+// identifiers captured from somebody else's turn.
+export const CLAUDE_BILLING_HEADER =
+  'x-anthropic-billing-header: cc_version=2.1.280.af7; cc_entrypoint=claude-vscode;';
+
 const CLAUDE_ALIASES = {
   fable: 'claude-fable-5-1',
   'claude-fable': 'claude-fable-5-1',
@@ -183,7 +189,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     const isApiKey = Boolean(token.startsWith('sk-ant-api'));
     let effectiveSystem = system;
     if (!isApiKey) {
-      const BILLING_HEADER = 'x-anthropic-billing-header: cc_version=2.1.261.a78; cc_entrypoint=sdk-cli;';
+      const BILLING_HEADER = config.subs?.claude?.billingHeader || CLAUDE_BILLING_HEADER;
       if (!system) {
         effectiveSystem = BILLING_HEADER;
       } else if (typeof system === 'string') {

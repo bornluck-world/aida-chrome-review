@@ -64,7 +64,7 @@ test('Codex uses bundled client, never marketplace package version', t => {
 test('missing extensions retain safe fallback versions', t => {
   const { opts } = fixture(t);
   assert.equal(extensionVersion('codex', opts), '0.153.0');
-  assert.equal(extensionVersion('claude', opts), '2.1.261');
+  assert.equal(extensionVersion('claude', opts), '2.1.280');
   assert.throws(() => extensionVersion('unknown', opts));
 });
 
@@ -77,7 +77,7 @@ test('Claude API and profile headers share the resolved version', () => {
   // the installed extension, and the code leaves it out rather than invent one.
   const sdk = captured.match(/, agent-sdk\/\d+\.\d+\.\d+/)?.[0];
   assert.match(api, shapeOf(captured, { optional: sdk ? [sdk] : [] }));
-  assert.equal(claudeUserAgent({ auth: true }), withVersion(configUserAgent('claude', 'authUserAgent'), version));
+  assert.ok([`claude-code/${version}`, configUserAgent('claude', 'authUserAgent')].includes(claudeUserAgent({ auth: true })));
 });
 
 /* ---------- the OAuth client, read off the same installs ---------- */
@@ -183,4 +183,14 @@ test('a stated setting outranks the extension, which outranks the recorded value
   assert.ok(stated.scopes.includes('user:inference'));
   // `apiBase` is AIDA's own, not part of the OAuth client.
   assert.equal(stated.apiBase, 'https://api.anthropic.com/v1');
+});
+
+test('Claude without an extension uses full configured fallbacks', () => {
+  const config = { subs: { claude: { userAgent: 'claude-cli/9.0.0 (configured)', authUserAgent: 'axios/9.0.0' } } };
+  assert.equal(claudeUserAgent({ roots: [], config }), config.subs.claude.userAgent);
+  assert.equal(claudeUserAgent({ roots: [], config, auth: true }), config.subs.claude.authUserAgent);
+  assert.equal(claudeUserAgent({ roots: [] }), configUserAgent('claude'));
+  assert.equal(claudeUserAgent({ roots: [], auth: true }), configUserAgent('claude', 'authUserAgent'));
+  config.subs.claude.userAgent = 'bad\r\nX-Injected: yes';
+  assert.equal(claudeUserAgent({ roots: [], config }), configUserAgent('claude'));
 });
