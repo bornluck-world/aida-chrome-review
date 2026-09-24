@@ -7749,7 +7749,7 @@ function renderLiveMark(state = liveMark) {
     connecting: ['◐', 'connecting', 'Reconnecting. Changes from another device arrive within a few seconds meanwhile.'],
     off: ['◐', 'polling', 'No live connection. This conversation is checked every few seconds instead.'],
   }[state] ?? ['○', 'offline', 'The agent is not answering.'];
-  // The glyph spins under `.live-busy`; the colour stays the state's own, so
+  // The glyph dims under `.live-busy`; the colour stays the state's own, so
   // what is being checked is still readable while it is being checked.
   const [glyph, name, why] = liveBusy
     ? ['◐', 'checking', 'Checking the connection and catching this conversation up.']

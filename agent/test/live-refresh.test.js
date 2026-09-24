@@ -91,7 +91,7 @@ test('a press revives the port, checks the socket, re-asserts the room, then cat
   assert.deepEqual(calls[3][1], { now: true });
 });
 
-test('the mark spins while it runs and settles on what is true afterwards', async () => {
+test('the mark reads busy while it runs and settles on what is true afterwards', async () => {
   const { refreshLive, drawn, busy } = panel({ alive: true });
   await refreshLive();
 
@@ -175,16 +175,30 @@ test('the mark is a real button, and is bound to the press', () => {
 
 test('busy is drawn over the state, not instead of it', () => {
   const render = source('renderLiveMark');
-  // The colour stays the state's own while it spins, so what is being checked
-  // is still readable while it is checked.
+  // The colour stays the state's own while it is checked, so what is being
+  // checked is still readable while it is checked.
   assert.match(render, /live-mark live-\$\{state\}\$\{liveBusy \? ' live-busy' : ''\}/);
   assert.match(render, /liveBusy\n\s+\? \['◐', 'checking'/);
   // And the balloon stops inviting a press while it is already doing one.
   assert.match(render, /const press = liveBusy \? '' : ' Click to check now\.';/);
 
-  const spin = panelCss.match(/\.live-mark\.live-busy \{[^}]*\}/s)?.[0] ?? '';
-  assert.match(spin, /animation: live-mark-spin/);
-  assert.match(panelCss, /@keyframes live-mark-spin/);
-  // Movement nobody asked for, for people who asked not to have it.
-  assert.match(panelCss, /prefers-reduced-motion: reduce\) \{\n\s+\/\*[^*]*\*\/\n\s+\.live-mark\.live-busy \{ animation: none/);
+  // Dimmed, not turning. An 11px glyph that moves in the corner of a bar takes
+  // attention the balloon beside it has already spent words on.
+  const busy = panelCss.match(/\.live-mark\.live-busy \{[^}]*\}/s)?.[0] ?? '';
+  assert.match(busy, /opacity: 0\.55/);
+  assert.doesNotMatch(busy, /animation|transform/);
+});
+
+test('nothing rotates the live mark, and no rule is left behind that would', () => {
+  // The spin is gone whole: the rule, the keyframes it named, and the
+  // reduced-motion branch that existed only to switch it off. A leftover
+  // `@keyframes` is dead weight that reads as though something still uses it.
+  assert.doesNotMatch(panelCss, /live-mark-spin/);
+  assert.doesNotMatch(panelCss, /@keyframes[^{]*live-mark/);
+  // One appearance for everybody, so there is no second rule to keep in step.
+  assert.doesNotMatch(panelCss, /prefers-reduced-motion[^}]*live-mark/s);
+  // And no rotation reaches the mark from anywhere else in the stylesheet.
+  for (const rule of panelCss.match(/\.live-mark[^{]*\{[^}]*\}/gs) ?? []) {
+    assert.doesNotMatch(rule, /rotate|animation/, rule);
+  }
 });

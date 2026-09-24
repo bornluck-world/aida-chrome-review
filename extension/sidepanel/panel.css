@@ -211,22 +211,20 @@ body.panel {
 */
 .live-mark[data-balloon-pos] { cursor: pointer; }
 /*
-  Turning while a refresh runs.
+  Dimmed while a refresh runs.
 
-  A half-disc is a spinner that costs nothing: it is already the glyph two of
-  the three states use, so the mark does not change shape as it starts, it
-  starts moving. The colour is left to the state class underneath, so what is
-  being checked stays readable while it is checked.
+  It used to turn. The glyph is 11px in the corner of a bar nobody is looking
+  at, and a thing that moves there takes attention it then has nothing to do
+  with — the balloon beside it already says "checking" in words, and the log
+  under that says what is being checked. Dimming marks the same state and
+  holds still.
+
+  The colour is left to the state class underneath, so what is being checked
+  stays readable while it is checked. This is what everyone gets now, which is
+  what the reduced-motion branch already gave the people who asked for it:
+  one appearance to reason about instead of two.
 */
-@keyframes live-mark-spin { to { transform: rotate(360deg); } }
-.live-mark.live-busy {
-  display: inline-block;
-  animation: live-mark-spin 1.1s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  /* Still plainly not one of the three resting states, and still not moving. */
-  .live-mark.live-busy { animation: none; opacity: 0.55; }
-}
+.live-mark.live-busy { opacity: 0.55; }
 .live-mark[data-balloon-pos]::after {
   white-space: pre-line;
   max-width: min(300px, var(--live-log-room, 300px));

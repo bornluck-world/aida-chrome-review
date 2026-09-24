@@ -239,6 +239,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D240](#d240) | A dot opens what it points at, and the live mark is a button | 2026-09-23 |
 | [D241](#d241) | Reasoning is asked for in the dialect each model speaks | 2026-09-23 |
 | [D242](#d242) | A transcript reads in the order it was said | 2026-09-24 |
+| [D243](#d243) | The live mark stops turning | 2026-09-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12643,9 +12644,9 @@ pressing it.
 **Each step writes a line into the balloon that is already open under the
 pointer**, including its failures verbatim — the press is how you find out
 *which* part is broken, and a refresh that reported only its verdict would
-answer the question the mark already answers. The glyph spins while it runs,
+answer the question the mark already answers. The glyph dims while it runs,
 keeping its state's colour, so a press on an already-live mark does not look
-like nothing happened.
+like nothing happened. (It turned, until [D243](#d243) held it still.)
 
 **One exemption, and it is load-bearing.** `pointerdown` is a presence wake,
 and it arrives before `click` — so the wake would start a sync, and the
@@ -12812,3 +12813,43 @@ is only the default. And a model change does announce: the store sees `metaOf`
 differ, moves `metaAt`, and the route sends `session_meta` to the other
 devices — deliberately not `session_changed`, since a model pick does not move
 the transcript.
+
+## D243
+### The live mark stops turning
+
+The mark spun while a refresh ran: a half-disc under a 1.1s linear rotation,
+picked because it was already the glyph two of the three states use, so the
+mark started moving rather than changing shape.
+
+It is dimmed instead — `opacity: 0.55`, which is what the reduced-motion
+branch already gave the people who had asked not to be moved. Everyone gets
+that now.
+
+**Why the spin did not earn its place.** It is an 11px glyph in the corner of
+a bar nobody is looking at, and a thing that moves there takes attention it
+then has nothing to do with. What it reported was already said in words
+directly beside it: the balloon reads `Updates: checking — Checking the
+connection and catching this conversation up`, with the log of each step under
+it. The animation was a second, weaker channel for a fact the first channel
+states outright.
+
+**Removed whole**, not switched off: the rule, the `@keyframes live-mark-spin`
+it named, and the `prefers-reduced-motion` branch that existed only to cancel
+it. A leftover keyframe reads as though something still uses it. The
+`display: inline-block` went with it — it was there for the transform, and the
+mark is a `button` inside a flex row, so it was doing nothing else.
+
+Everything else holds: the colour is still the state's own, so what is being
+checked stays readable while it is checked; `.live-busy` is still drawn *over*
+the state rather than instead of it; and the balloon still stops inviting a
+press while it is already doing one.
+
+**Verification:** live on the test agent, reading the computed style while a
+press was in flight — `animationName: none`, `transform: none`,
+`opacity: 0.55`, `getAnimations()` empty, and no rule in any loaded stylesheet
+naming `live-mark-spin`. The mark went back to `●` at full opacity when the
+check settled. One new test asserts no rotation reaches `.live-mark` from
+anywhere in the stylesheet and that no orphan keyframe or reduced-motion
+branch is left; the existing busy test follows the dimming. The mutation —
+putting the spin back — fails both. Full suite 1,370 total, 1,366 passing, 0
+failing, 4 skipped.
