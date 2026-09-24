@@ -30,6 +30,24 @@ codex_vscode/0.155.0-alpha.16.3 (Windows 10.0.26200; x86_64) unknown (VS Code; 2
 
 `unknown` is literal captured text, not a placeholder. Unlike the older observation below, the models request included the extension suffix. AIDA's models helper strips that suffix, so updating config alone does not establish models-request parity. The observed GET does not justify changing AIDA's POST streaming transport.
 
+### Codex Connect follow-up: captured login and redirect port findings
+
+The VS Code/Chrome sign-in capture `capture-20260924-010539\capture.log` showed `POST /oauth/revoke` returning 200, authorization/account selection succeeding, an authorization-code token exchange returning 200, then an optional API-key token exchange returning 401 (`invalid_subject_token`: `Invalid ID token: missing organization_id`). Both token requests were form-encoded (`application/x-www-form-urlencoded`); no explicit User-Agent was sent on them. The failing request used `requested_token=openai-api-key` and an ID-token subject. This is not evidence of a UA rejection, nor proof that AIDA's subscription login needs that optional API-key exchange.
+
+Captured authorization parameters included:
+- Client ID: `app_EMoamEEZ73f0CkXaXp7hrann`
+- Scopes: `openid profile email offline_access api.connectors.read api.connectors.invoke`
+- PKCE: `code_challenge_method=S256` with random verifier
+- Authorization flags: `id_token_add_organizations=true`, `codex_cli_simplified_flow=true`, `originator=codex_vscode`, `source_surface_stable_id` (UUIDv4)
+- Redirect URI: strictly pinned to `http://localhost:1455/auth/callback` (or `127.0.0.1:1455`).
+
+Testing verified that OpenAI's Hydra authorization server strictly enforces pre-registered redirect URLs for this client. Supplying AIDA's agent port (e.g. `http://localhost:8787/auth/callback`) is rejected by Hydra with:
+> *The 'redirect_uri' parameter does not match any of the OAuth 2.0 Client's pre-registered redirect urls.*
+
+A live test with a standalone port 1455 listener failed because the browser authorization code arrived with an expired/mismatched single-use state from an earlier process rather than the running listener, aborting before reaching the token endpoint.
+
+Per user instruction, the experimental Codex Connect code modifications in AIDA were revoked, leaving the codebase clean while retaining these protocol and port findings. Codex generation continues to function directly via OpenAI's backend endpoint (`https://chatgpt.com/backend-api/codex/responses`) using stored credentials (auto-discovered from `~/.codex/auth.json` or AIDA's store) without invoking `codex.exe`.
+
 ### Configuration and verification limits
 
 `config.json` now records:
@@ -38,7 +56,7 @@ codex_vscode/0.155.0-alpha.16.3 (Windows 10.0.26200; x86_64) unknown (VS Code; 2
 - `subs.claude.userAgent`: `claude-cli/2.1.280 (external, claude-vscode, agent-sdk/0.3.280)`.
 - `subs.claude.authUserAgent`: `axios/1.15.2`.
 
-These are official-client capture findings, not new AIDA live-provider tests. Saved subscription UA values take precedence over config, so these edits alone do not prove which headers an already-running AIDA instance sends. No saved subscription records or provider source were changed in this update.
+These are official-client capture findings, not new AIDA live-provider tests. Saved subscription UA values take precedence over config, so these edits alone do not prove which headers an already-running AIDA instance sends. No saved subscription records or provider source were changed in this update. Experimental Codex Connect code changes were revoked in favor of documenting protocol findings.
 
 ### Capture scope, cleanup and evidence
 
