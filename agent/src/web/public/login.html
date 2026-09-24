@@ -23,6 +23,7 @@
                background: var(--accent); color: var(--accent-fg); cursor: pointer; }
       button:disabled { opacity: .6; cursor: default; }
       #msg { min-height: 1.5em; margin: 0; font-size: 13px; color: var(--bad); }
+      #msg.locked { line-height: 1.45; }
     </style>
   </head>
   <body>
@@ -37,9 +38,11 @@
       const input = document.getElementById('password');
       const go = document.getElementById('go');
       const msg = document.getElementById('msg');
+      let locked = false;
 
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
+        if (locked) return;
         go.disabled = true;
         msg.textContent = '';
         try {
@@ -52,17 +55,29 @@
           if (res.ok) return location.reload();
           const data = await res.json().catch(() => ({}));
           if (data.error === 'login_locked') {
-            msg.textContent = `Too many wrong passwords. Try again in ${Math.ceil(data.retryAfterMs / 1000)} s.`;
+            // Nothing here lifts this — no timer to count down to, so the page
+            // says the one thing that does work and stops taking guesses.
+            msg.className = 'locked';
+            msg.textContent = 'Locked after five wrong passwords. To unlock: open AIDA\u2019s Options in the extension, remove the password and set a new one.';
+            input.disabled = true;
+            input.value = '';
+            locked = true;
+            return;
           } else if (data.error === 'invalid_password') {
-            msg.textContent = 'Wrong password.';
+            const left = Number(data.remaining);
+            msg.textContent = Number.isFinite(left) && left > 0
+              ? `Wrong password. ${left} ${left === 1 ? 'try' : 'tries'} left before the login locks.`
+              : 'Wrong password.';
           } else {
             msg.textContent = `Could not sign in (${data.error || res.status}).`;
           }
         } catch {
           msg.textContent = 'The agent did not answer.';
         } finally {
-          go.disabled = false;
-          input.select();
+          if (!locked) {
+            go.disabled = false;
+            input.select();
+          }
         }
       });
     </script>

@@ -244,6 +244,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D245](#d245) | A subscription cannot be signed in from another device, so it does not offer to | 2026-09-24 |
 | [D246](#d246) | Tabs works from a phone, so the web panel stops hiding it | 2026-09-24 |
 | [D247](#d247) | The web panel has one appearance again | 2026-09-24 |
+| [D248](#d248) | Five wrong passwords lock the web login, and only a new password opens it | 2026-09-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -13078,3 +13079,80 @@ page — which is precisely what the extension is, the same panel with no shim
 — the row came back at **3 of 3**, with 1 Connect and 2 Sign outs. Two
 mutations, un-hiding the row and leaving the meta tag behind, each fail the
 test. Full suite 1,375 total, 1,371 passing, 0 failing, 4 skipped.
+
+
+## D248
+### Five wrong passwords lock the web login, and only a new password opens it
+
+The login had a lock already, and it was a *timer*: five wrong passwords bought
+60 seconds, the next five 120, to a 15-minute cap. Requested instead: **five
+wrong passwords and the login is shut, with removing the password and setting
+it again the only way back.**
+
+**The change that matters is where the count lives.** The old one was
+`const lock = { failures, locks, until }` in `createWeb`'s closure — a lock that
+a restart lifted. That is fine for a timer, whose whole promise is that it
+lifts; it is nothing at all for a permanent lock, because "restart the agent"
+would be a second way out, and a crash or a supervisor restart would open the
+port again with nobody deciding to. So the count moved **into the password
+record itself**, `.aida/web-password`, beside the scrypt hash it is counted
+against.
+
+That is also the whole implementation of "the only way back". `clearPassword`
+is one `rmSync`; `setPassword` writes a whole new record. **The lock and the
+password are one object**, so removing the password removes the lock, and
+setting one replaces it — there is no second file to find, no unlock route, and
+nothing to remember to reset.
+
+| | |
+| --- | --- |
+| **Locks after** | Five wrong passwords **in a row**. A correct one clears the count, so two fumbles on Monday and three on Friday never add up |
+| **The fifth attempt** | Is itself the refusal — `403 login_locked`, not a `401` that turns into a lock on the sixth try |
+| **While locked** | The password is not checked at all. The lock is read first, so a guess costs no scrypt, and the count does not climb past five |
+| **Says** | `401` carries `remaining`, so the page can say "2 tries left before the login locks" while it still matters |
+| **Does not** | Sign anyone out. Five guesses from a stranger must not be a way to throw the owner off their own panel |
+| **Way back** | Set a password again from the extension's Options — which is token-only, from the paired extension, exactly as setting one always was |
+
+**403, not 429.** `429` means come back later and carries `retryAfterMs`; there
+is no later. The sign-in page reads the new code, disables its own field, and
+says the one sentence that is now true: remove the password in the extension's
+Options and set a new one. A test asserts `retryAfterMs` appears nowhere in
+that page — a promised wait that never ends is worse than no message.
+
+**A failed login now writes to disk**, which it did not before, and an attacker
+is what drives those writes. So the record is replaced by `writeFileSync` to a
+temporary name plus `renameSync`, not written in place: a half-written record is
+a lost password, and a rename either happened or did not. `clearFailures` writes
+only when there is something to forget, so an ordinary sign-in still touches
+nothing.
+
+**The cost, taken deliberately.** Anyone who can reach the port can shut the
+login with five guesses, and the owner then has to be at the machine with the
+paired extension to open it. On a loopback or Tailscale-only port that is a
+narrow door; it is still wider than the timer's, which healed itself. The
+Options page is where this surfaces: it reads `locked` from the status it
+already fetched and says so in red, with the way out.
+
+**A record written before this decision reads as open** — no `failures`, no
+`lockedAt`, zero and unlocked — so an existing password is not locked out by
+the upgrade. Pinned by a test that strips both fields back off a fresh record.
+
+**Verification:** new `web-login-lock.test.js` (14) — the fourth failure leaving
+it open, a correct password forgetting the four behind it (eight wrong in total,
+still open), the fifth being the lock, the right password refused afterwards,
+three further guesses not moving the count or re-stamping the lock, **a second
+process over the same home still finding it locked**, an existing session
+surviving, both ways out, the status the extension reads, the record's salt and
+hash untouched at 0600, and the old-record case. The two pinned tests in
+`web-panel.test.js` were rewritten rather than loosened: the timed-lock test now
+pins the permanent one, and the exact key list of `passwordStatus` keeps being
+exact, with the four new fields named. Five mutations; four fail between two and
+eleven tests, and the fifth — dropping `failures: 0` from a new record — is an
+equivalent mutant, since `setPassword` replaces the record whole either way.
+Full suite 1,389 total, 1,374 passing, 1 failing, 14 skipped; the failure is the
+pre-existing macOS `coveredByCapture` path assertion.
+
+**Not seen live.** Nothing here has been exercised against a real browser at
+8787 — the lock, the sign-in page's locked state, and the Options page's red
+line are all verified as request bytes and DOM, not as a person locked out and
+letting themselves back in.

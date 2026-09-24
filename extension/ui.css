@@ -238,6 +238,8 @@ button:disabled { opacity: 0.5; cursor: default; }
 .dot.bad { background: var(--bad); }
 
 .detail { color: var(--muted); font-size: 12px; margin-top: 6px; }
+/* A locked web login is not a detail to skim past (D248). */
+.detail.bad { color: var(--bad); }
 .detail code {
   font-family: var(--mono);
   background: var(--bg);

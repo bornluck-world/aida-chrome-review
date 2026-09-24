@@ -102,7 +102,14 @@ test('the password is set with the bearer token and stored as an scrypt hash', a
   assert.equal(res.status, 200);
   const status = await res.json();
   assert.equal(status.set, true);
-  assert.deepEqual(Object.keys(status).sort(), ['set', 'setAt'], 'status carries no hash, salt or password');
+  // Still an exact list, not a "does not contain hash" — the point of the
+  // assertion is that a field has to be added here on purpose. D248 added the
+  // four lock fields; they are counts and a timestamp, nothing derived.
+  assert.deepEqual(
+    Object.keys(status).sort(),
+    ['failures', 'locked', 'lockedAt', 'remaining', 'set', 'setAt'],
+    'status carries no hash, salt or password',
+  );
 
   const got = await (await agent.fetch('/web/password', { headers: bearer(agent) })).json();
   assert.equal(got.set, true);
@@ -155,16 +162,23 @@ test('a wrong password gets no session', async (t) => {
   assert.equal(cookie, null);
 });
 
+// Was a timed lock — 60s, doubling. It is now permanent (D248), so this test
+// pins the fifth attempt itself being the refusal and the lock not lifting.
+// The rest of the rule lives in web-login-lock.test.js.
 test('five wrong passwords lock the login, even against the right one', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   await setPassword(agent);
 
-  for (let i = 0; i < 5; i++) assert.equal((await login(agent, `wrong ${i}`)).status, 401);
+  for (let i = 0; i < 4; i++) assert.equal((await login(agent, `wrong ${i}`)).status, 401);
+  const fifth = await login(agent, 'wrong again');
+  assert.equal(fifth.status, 403, 'the fifth wrong password is the lock, not a sixth attempt');
+  assert.equal(fifth.body.error, 'login_locked');
+
   const locked = await login(agent);
-  assert.equal(locked.status, 429);
+  assert.equal(locked.status, 403);
   assert.equal(locked.body.error, 'login_locked');
-  assert.ok(locked.body.retryAfterMs > 0);
+  assert.equal(locked.body.retryAfterMs, undefined, 'nothing to wait for');
   assert.equal(locked.cookie, null);
 });
 

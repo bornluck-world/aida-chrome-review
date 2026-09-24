@@ -1,5 +1,5 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -14,10 +14,18 @@ import { join } from 'node:path';
  * for the reason keys are not: that file is the one people paste into issues.
  *
  * The hash never leaves this module. `passwordStatus` is all any route gets.
+ *
+ * The failure count lives in the same record (D248), and that is the point of
+ * putting it there: five wrong passwords lock the login for good, and the file
+ * that holds the lock is the file that holds the password. Removing the
+ * password removes the lock with it, because they are one object — there is no
+ * second file to find and no timer that lifts it while nobody is watching.
  */
 
 const FILE = 'web-password';
 export const MIN_PASSWORD_LENGTH = 8;
+/** Consecutive wrong passwords before the login locks. */
+export const FAILURES_BEFORE_LOCK = 5;
 // A password here is the only lock on a port that can run commands, and it is
 // checked a handful of times a day — so the cost is set for the attacker, not
 // for throughput. N=2^15 is about 50 ms and 32 MB per attempt.
@@ -35,18 +43,79 @@ function read(home) {
   }
 }
 
+/**
+ * Replace the record whole, by rename.
+ *
+ * A failed login now writes this file, which means an attacker's guesses are
+ * what drive it — so a half-written record is no longer a theoretical crash
+ * window. A rename either happened or did not, and the password survives
+ * either way.
+ */
+function write(home, record) {
+  const path = join(home, FILE);
+  const temp = `${path}.${randomBytes(6).toString('hex')}`;
+  writeFileSync(temp, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+  renameSync(temp, path);
+}
+
 function derive(password, salt, { N, r, p }) {
   return scryptSync(password, salt, KEY_LENGTH, { N, r, p, maxmem: MAX_MEM });
 }
 
-/** `{ set, setAt }` — the only thing a caller outside this module learns. */
+/**
+ * `{ set, setAt, locked, failures, remaining }` — the only thing a caller
+ * outside this module learns. Counts, never the hash.
+ */
 export function passwordStatus(home) {
   const record = read(home);
-  return { set: Boolean(record), setAt: record?.setAt ?? null };
+  const failures = Number.isInteger(record?.failures) ? record.failures : 0;
+  return {
+    set: Boolean(record),
+    setAt: record?.setAt ?? null,
+    locked: Boolean(record?.lockedAt),
+    lockedAt: record?.lockedAt ?? null,
+    failures,
+    remaining: record ? Math.max(0, FAILURES_BEFORE_LOCK - failures) : FAILURES_BEFORE_LOCK,
+  };
 }
 
 export function hasPassword(home) {
   return Boolean(read(home));
+}
+
+/** Is the login locked? Asked before the password is checked, not after. */
+export function isPasswordLocked(home) {
+  return Boolean(read(home)?.lockedAt);
+}
+
+/**
+ * Count a wrong password, and lock on the fifth in a row.
+ *
+ * Returns the status after counting, so the caller can say the same number to
+ * the person typing that it wrote to the file.
+ */
+export function recordFailure(home) {
+  const record = read(home);
+  if (!record) return passwordStatus(home);
+  const failures = (Number.isInteger(record.failures) ? record.failures : 0) + 1;
+  const lockedAt = record.lockedAt ?? (failures >= FAILURES_BEFORE_LOCK ? new Date().toISOString() : null);
+  write(home, { ...record, failures, lockedAt });
+  return passwordStatus(home);
+}
+
+/**
+ * Forget the failures behind a correct password.
+ *
+ * Only writes when there is something to forget: the ordinary sign-in touches
+ * nothing. A locked record is never cleared here — a correct password does not
+ * reach this function once the lock is on, and if it somehow did, the lock
+ * outranks it.
+ */
+export function clearFailures(home) {
+  const record = read(home);
+  if (!record || record.lockedAt || !record.failures) return passwordStatus(home);
+  write(home, { ...record, failures: 0 });
+  return passwordStatus(home);
 }
 
 export function setPassword(home, password) {
@@ -64,8 +133,10 @@ export function setPassword(home, password) {
     salt: salt.toString('base64'),
     hash: hash.toString('base64'),
     setAt: new Date().toISOString(),
+    failures: 0,
+    lockedAt: null,
   };
-  writeFileSync(join(home, FILE), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+  write(home, record);
   return passwordStatus(home);
 }
 

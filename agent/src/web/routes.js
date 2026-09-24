@@ -7,7 +7,10 @@ import { dirname, join } from 'node:path';
 import { safeEqual } from '../token.js';
 import { log } from '../logger.js';
 import { REPOSITORY_ROOT } from '../config.js';
-import { passwordStatus, hasPassword, setPassword, clearPassword, verifyPassword } from './password.js';
+import {
+  passwordStatus, hasPassword, setPassword, clearPassword, verifyPassword,
+  isPasswordLocked, recordFailure, clearFailures, FAILURES_BEFORE_LOCK,
+} from './password.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const EXTENSION = join(REPOSITORY_ROOT, 'extension');
@@ -15,12 +18,6 @@ const EXTENSION = join(REPOSITORY_ROOT, 'extension');
 const SESSION_COOKIE = 'aida_session';
 const CSRF_HEADER = 'x-aida-csrf';
 const SESSION_TTL_MS = 12 * 60 * 60_000;
-
-// Consecutive failures before the login locks, and how long the first lock
-// lasts. Each further lock doubles, to the cap.
-const FAILURES_BEFORE_LOCK = 5;
-const FIRST_LOCK_MS = 60_000;
-const MAX_LOCK_MS = 15 * 60_000;
 
 /**
  * The parts of the extension the served panel needs, and nothing else. Not the
@@ -94,7 +91,6 @@ export function panelHtml({ csrf, source = readFileSync(join(EXTENSION, 'sidepan
 export function createWeb(ctx) {
   const sessions = new Map(); // id → { csrf, expires }
   const home = () => ctx.config.home;
-  const lock = { failures: 0, locks: 0, until: 0 };
 
   const sweep = setInterval(() => {
     const now = Date.now();
@@ -154,32 +150,39 @@ export function createWeb(ctx) {
     }
   });
 
+  /**
+   * Sign in — or find the login locked (D248).
+   *
+   * Five wrong passwords in a row lock it, and nothing here unlocks it: no
+   * timer, no restart, no waiting. The way back is to remove the password from
+   * the extension's Options page and set one again, which is the one act this
+   * lock is meant to insist on. The lock is read before the password is
+   * checked, so a locked login costs an attacker nothing and gets them nothing.
+   *
+   * Sessions already signed in are deliberately left alone. Five guesses from a
+   * stranger should not be a way to throw the owner off their own panel.
+   */
   router.post('/web/login', (req, res) => {
     if (!hasPassword(home())) return res.status(503).json({ error: 'password_not_set' });
 
-    const now = Date.now();
-    if (lock.until > now) {
-      return res.status(429).json({ error: 'login_locked', retryAfterMs: lock.until - now });
+    const peer = req.socket.remoteAddress ?? null;
+    if (isPasswordLocked(home())) {
+      return res.status(403).json({ error: 'login_locked', failures: FAILURES_BEFORE_LOCK });
     }
 
     if (!verifyPassword(home(), req.body?.password)) {
-      lock.failures += 1;
+      const after = recordFailure(home());
       // One line per failure, not per lock: a burst of these is exactly the
       // thing someone reading the log needs to see.
-      log.warn('web_login_rejected', { failures: lock.failures, peer: req.socket.remoteAddress ?? null });
-      if (lock.failures >= FAILURES_BEFORE_LOCK) {
-        lock.failures = 0;
-        lock.locks += 1;
-        const ms = Math.min(FIRST_LOCK_MS * 2 ** (lock.locks - 1), MAX_LOCK_MS);
-        lock.until = now + ms;
-        log.warn('web_login_locked', { ms });
+      log.warn('web_login_rejected', { failures: after.failures, remaining: after.remaining, peer });
+      if (after.locked) {
+        log.warn('web_login_locked', { failures: after.failures, peer });
+        return res.status(403).json({ error: 'login_locked', failures: after.failures });
       }
-      return res.status(401).json({ error: 'invalid_password' });
+      return res.status(401).json({ error: 'invalid_password', remaining: after.remaining });
     }
 
-    lock.failures = 0;
-    lock.locks = 0;
-    lock.until = 0;
+    clearFailures(home());
     const { id, csrf } = issue();
     res.setHeader(
       'set-cookie',
@@ -188,7 +191,7 @@ export function createWeb(ctx) {
       // script; SameSite=Strict is the first CSRF layer.
       `${SESSION_COOKIE}=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}`,
     );
-    log.info('web_login', { peer: req.socket.remoteAddress ?? null });
+    log.info('web_login', { peer });
     res.json({ ok: true });
   });
 
@@ -225,12 +228,12 @@ export function createWeb(ctx) {
 
   tokenRouter.post('/web/password', tokenOnly, (req, res) => {
     try {
+      // A new password is a new record, so this is also the unlock: the
+      // failures and the lock went out with the hash they were counted against.
+      const wasLocked = isPasswordLocked(home());
       const status = setPassword(home(), req.body?.password);
       const revoked = revokeAll();
-      lock.failures = 0;
-      lock.locks = 0;
-      lock.until = 0;
-      log.info('web_password_set', { revoked });
+      log.info('web_password_set', { revoked, unlocked: wasLocked });
       res.json(status);
     } catch (err) {
       res.status(400).json({ error: err.code ?? 'invalid_password', detail: err.message });

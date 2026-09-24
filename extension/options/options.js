@@ -170,6 +170,9 @@ function explain(code) {
 
 /* ---------- web access password ---------- */
 
+/** Whether the last status read said the login was locked (D248). */
+let webLocked = false;
+
 function sayWeb(text, kind = '') {
   el('web-msg').textContent = text;
   el('web-msg').className = `msg ${kind}`;
@@ -184,10 +187,16 @@ async function renderWebAccess() {
     el('web-clear').hidden = true;
     return;
   }
-  const { set, setAt } = res.data;
-  el('web-state').textContent = set
-    ? `Password set ${setAt ? new Date(setAt).toLocaleString() : ''}. Open http://127.0.0.1:${el('port').value}/ or this computer's Tailscale address.`
-    : 'No password: the web panel is locked.';
+  const { set, setAt, locked, failures } = res.data;
+  // A locked login says so here and nowhere else — this page is the only way
+  // out of it, so it is the one page that has to explain the way out.
+  el('web-state').textContent = locked
+    ? `Locked: ${failures ?? 5} wrong passwords. Set a new password below to unlock the login, or remove it.`
+    : set
+      ? `Password set ${setAt ? new Date(setAt).toLocaleString() : ''}. Open http://127.0.0.1:${el('port').value}/ or this computer's Tailscale address.`
+      : 'No password: the web panel is locked.';
+  el('web-state').classList.toggle('bad', Boolean(locked));
+  webLocked = Boolean(locked);
   el('web-set').textContent = set ? 'Change password' : 'Set password';
   el('web-clear').hidden = !set;
 }
@@ -197,12 +206,17 @@ el('web-set').addEventListener('click', async () => {
   if (password.length < 8) return sayWeb('At least 8 characters.', 'bad');
   if (password !== el('web-confirm').value) return sayWeb('The two passwords are different.', 'bad');
 
+  const wasLocked = webLocked;
   el('web-set').disabled = true;
   const res = await send(MSG.WEB_PASSWORD_SET, { password });
   el('web-set').disabled = false;
   el('web-password').value = '';
   el('web-confirm').value = '';
-  if (res.ok) sayWeb('Saved. Anyone signed in to the web panel has to sign in again.', 'ok');
+  if (res.ok) {
+    sayWeb(res.data?.locked === false && wasLocked
+      ? 'Saved, and the login is unlocked. Anyone signed in to the web panel has to sign in again.'
+      : 'Saved. Anyone signed in to the web panel has to sign in again.', 'ok');
+  }
   else sayWeb(res.detail ?? res.error, 'bad');
   await renderWebAccess();
 });
