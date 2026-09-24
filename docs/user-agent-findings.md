@@ -1,5 +1,61 @@
 # Findings: official client User-Agents and AIDA live verification
 
+## Latest capture: 2026-09-24
+
+These observations supersede the older Codex and Claude UA values in the historical findings below. Antigravity was not recaptured.
+
+### Claude: successful login through inference
+
+The official VS Code extension was relaunched through `capture.mjs run --detach`, allowing its child processes to trust the capture CA without disabling TLS verification. Login and a subsequent "hi" request succeeded. Captured endpoint-specific identities:
+
+| Method | Endpoint path | User-Agent |
+| --- | --- | --- |
+| POST | `/v1/oauth/token` | `axios/1.15.2` |
+| GET | `/api/oauth/profile` | `axios/1.15.2` |
+| POST | `/v1/messages` | `claude-cli/2.1.280 (external, claude-vscode, agent-sdk/0.3.280)` |
+| GET | `/api/oauth/usage` | `claude-cli/2.1.280 (external, claude-vscode, agent-sdk/0.3.280)` |
+| GET | `/api/claude_cli/bootstrap` | `claude-code/2.1.280` |
+
+An account email was present in captured JSON; it is deliberately omitted here. MCP requests used `claude-code/2.1.280 (claude-vscode, agent-sdk/0.3.280)`, which is not the inference or profile identity.
+
+In AIDA, `subs.claude.authUserAgent` is selected by `fetchEmail()` for `/api/oauth/profile`. It has been updated to `axios/1.15.2`. Despite the setting name, `tokenRequest()` does not explicitly use this setting; it explicitly sets only Content-Type. Capturing the official token UA does not establish that AIDA sends it.
+
+### Codex
+
+Both `GET /backend-api/codex/responses` and `GET /backend-api/codex/models` used:
+
+```text
+codex_vscode/0.155.0-alpha.16.3 (Windows 10.0.26200; x86_64) unknown (VS Code; 26.917.62051)
+```
+
+`unknown` is literal captured text, not a placeholder. Unlike the older observation below, the models request included the extension suffix. AIDA's models helper strips that suffix, so updating config alone does not establish models-request parity. The observed GET does not justify changing AIDA's POST streaming transport.
+
+### Configuration and verification limits
+
+`config.json` now records:
+
+- `subs.codex.userAgent`: the Codex identity above.
+- `subs.claude.userAgent`: `claude-cli/2.1.280 (external, claude-vscode, agent-sdk/0.3.280)`.
+- `subs.claude.authUserAgent`: `axios/1.15.2`.
+
+These are official-client capture findings, not new AIDA live-provider tests. Saved subscription UA values take precedence over config, so these edits alone do not prove which headers an already-running AIDA instance sends. No saved subscription records or provider source were changed in this update.
+
+### Capture scope, cleanup and evidence
+
+Captures used process-scoped interception restricted to vendor hosts. The successful Claude run covered `claude.exe` and `Code.exe`, with `anthropic.com`, `claude.ai`, and `claude.com` included. mitmproxy's CA was temporarily trusted in the Windows user trust store; stopping capture confirmed its removal. VS Code must also be fully exited and reopened normally to clear inherited capture-trust environment variables; that restart has not been verified.
+
+Unlike the historical metadata-only captures below, these captures retained request/response bodies. `--redact` masked authorization, cookie, set-cookie and x-api-key headers and omitted `flows.mitm`; OAuth bodies may still contain tokens and personal data. Do not publish the logs without review.
+
+Evidence under `C:\Development\aida-chrome\aida-temp-script\conversation-c-mtsjs7hr-iywo`:
+
+- `capture-20260924-002553\capture.log` — Codex responses/models UAs and initial Claude MCP traffic.
+- `capture-20260924-003106\capture.log` — Claude inference UA.
+- `capture-20260924-005259\capture.log` — successful relaunched Claude login, token/profile UAs, email presence and inference.
+
+## Historical findings: 2026-09-11
+
+The following sections describe the earlier capture and tests only; their cleanup statements and version values do not describe the 2026-09-24 capture.
+
 ## Scope and evidence
 
 Recorded on this Windows machine on 2026-09-11. Versions below are observations, not permanent constants. Official-client traffic was captured with a temporary localhost HTTPS proxy; only method, host, URL path and User-Agent were saved. Query strings, authorization headers, bodies and tokens were not recorded. Session identifiers are omitted in this document.
