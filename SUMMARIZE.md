@@ -245,6 +245,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D246](#d246) | Tabs works from a phone, so the web panel stops hiding it | 2026-09-24 |
 | [D247](#d247) | The web panel has one appearance again | 2026-09-24 |
 | [D248](#d248) | Five wrong passwords lock the web login, and only a new password opens it | 2026-09-24 |
+| [D249](#d249) | A fresh Mac gets its prerequisites without Homebrew or Xcode | 2026-09-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -13156,3 +13157,66 @@ pre-existing macOS `coveredByCapture` path assertion.
 8787 — the lock, the sign-in page's locked state, and the Options page's red
 line are all verified as request bytes and DOM, not as a person locked out and
 letting themselves back in.
+
+## D249
+### A fresh Mac gets its prerequisites without Homebrew or Xcode
+
+`pre-installation/install-mac.sh` installs Git, Node.js, Python, Visual Studio
+Code and the Codex extension for VS Code. Requested with one constraint that
+shaped all of it: **no Homebrew, no Xcode.** A first draft used Homebrew and was
+replaced before it was committed.
+
+**Everything comes from its vendor, and each vendor publishes both the latest
+version and its checksum in machine-readable form** — which is what made this
+possible without pinning versions that go stale:
+
+| Tool | Source | Checksum from | Lands in |
+| --- | --- | --- | --- |
+| Git | `desktop/dugite-native`, latest release, arm64 or x64 | the release's own `.sha256` | `/usr/local/git`, wrapper in `/usr/local/bin` |
+| Node.js | `nodejs.org/dist/index.json`, first LTS | `SHASUMS256.txt` | the universal `.pkg`, via `installer` |
+| Python | python.org's release API, `is_latest` | the API's `sha256_sum` | the `macos11` universal `.pkg` |
+| VS Code | `update.code.visualstudio.com`, `darwin-universal` | the API's `sha256hash`, then `codesign --verify` | `/Applications` |
+| Codex | `code --install-extension openai.chatgpt` | the Marketplace | the user's extensions |
+
+**No `jq`, no Python to read JSON** — Python is one of the things being
+installed. JavaScript for Automation (`osascript -l JavaScript`) ships with
+every macOS and parses the vendors' JSON; `curl`, `shasum`, `ditto`, `installer`
+and `codesign` are all base-system too. Nothing the script calls needs the
+Command Line Tools.
+
+**Git is the only one without an official answer.** git-scm.com's macOS options
+are Homebrew, MacPorts (which needs Xcode) and Xcode itself; the old standalone
+installer stopped at 2.33. GitHub Desktop's build is the maintained standalone
+Git for macOS. **It is not relocatable by itself** — found by running it before
+relying on it: symlinked into PATH, and even run by its real path, it reports
+`git version 2.53.0` and then fails `git ls-remote https://…` with `remote-https
+is not a git command`, because its exec path resolves to `/`. GitHub Desktop sets
+`GIT_EXEC_PATH`, `GIT_TEMPLATE_DIR` and `PREFIX` on every call, so the installed
+`/usr/local/bin/git` is a four-line wrapper that does the same. Verified with an
+HTTPS clone, hook templates present, under `env -i` with only `/usr/bin:/bin`.
+It ships no `osxkeychain` credential helper, so HTTPS passwords are not
+remembered: SSH, or a token.
+
+**The Xcode stubs.** `/usr/bin/git` and `/usr/bin/python3` exist on every Mac
+and exist only to offer the Command Line Tools — running one for `--version`
+pops the very dialog this script avoids. They count as installed only when
+`xcode-select -p` succeeds, and are never run otherwise.
+
+**Present means present, from anywhere.** nvm's Node, python.org's Python,
+MacPorts' Git, a VS Code dragged in by hand: reported and left alone, so the
+script never puts a second copy on PATH. The cost is that it never upgrades —
+on the machine it was written on it reports Python 3.7.9 and leaves it.
+
+**python.org's Python does not trust the system keychain** until its `Install
+Certificates.command` runs; every HTTPS request from Python fails until then.
+The installer's last screen asks the user to run it; the script runs it.
+
+**Verification.** `bash -n`; a `--dry-run` on the development Mac (all five
+present, all five reported); then a copy of the script pointed at a scratch
+root with `sudo` shimmed and every tool reported absent — Git and VS Code
+really downloaded, checksum-verified and installed there, the `code` symlink
+working, Codex installed into an empty `--extensions-dir`, and a second run
+skipping what the first installed. **The Node and Python `.pkg` installers were
+stubbed, not run** — their downloads and checksums were verified, but
+`installer -target /` needs root and would have changed the development
+machine. A run on a clean Mac is the step still owed.
