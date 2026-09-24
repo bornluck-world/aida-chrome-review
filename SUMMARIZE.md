@@ -246,6 +246,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D247](#d247) | The web panel has one appearance again | 2026-09-24 |
 | [D248](#d248) | Five wrong passwords lock the web login, and only a new password opens it | 2026-09-24 |
 | [D249](#d249) | A fresh Mac gets its prerequisites without Homebrew or Xcode | 2026-09-24 |
+| [D250](#d250) | The same five prerequisites on Windows, through winget | 2026-09-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -13220,3 +13221,90 @@ skipping what the first installed. **The Node and Python `.pkg` installers were
 stubbed, not run** — their downloads and checksums were verified, but
 `installer -target /` needs root and would have changed the development
 machine. A run on a clean Mac is the step still owed.
+
+## D250
+### The same five prerequisites on Windows, through winget
+
+`pre-installation/install-windows.ps1` is [D249](#d249)'s counterpart: Git,
+Node.js, Python, Visual Studio Code and the Codex extension, on a machine with
+none of them. `-DryRun` says what it would do. Anything already installed, from
+anywhere, is reported and never installed twice.
+
+**Everything comes through winget**, from the publisher's own manifest —
+`Git.Git`, `OpenJS.NodeJS.LTS`, `Python.Python.3.<newest>`,
+`Microsoft.VisualStudioCode`, then `code --install-extension openai.chatgpt`.
+**No checksums here, and that is not a gap.** A winget manifest carries the
+installer's SHA-256 and winget refuses a download that does not match it, so
+the elaborate `verify_sha256` machinery the Mac script needs would only be
+checking winget against itself. What that script does by hand is what winget
+already is.
+
+**Python has no "latest" package.** python.org publishes one per minor version,
+`Python.Python.3.0` through `Python.Python.3.14` and counting. Sorted as text,
+**"3.9" comes after "3.14"** — which would quietly install a Python five years
+old and pass every check the script makes. The minor is parsed and compared as
+a number, and the ids are matched wherever they appear in winget's output
+rather than by column, because its table headers are localised and its widths
+move while a package id is neither. A pre-release minor is skipped on its
+version string, which is what the Mac script gets from `pre_release=false`.
+
+**The Store placeholder, and the trap inside the trap.** Windows ships App
+Execution Aliases for `python.exe` and `python3.exe` in
+`%LOCALAPPDATA%\Microsoft\WindowsApps` whose only job is to open the Microsoft
+Store page for Python. They are on PATH, `Get-Command` finds them, and running
+one to find out opens the Store — the same shape as macOS's `/usr/bin/python3`
+Xcode stub, down to the GUI side effect that stops you probing it. Measured on
+this machine: `python3` resolved to the placeholder while the real Python sat
+at `...\Programs\Python\Python312`.
+
+The obvious guard — reject zero-length reparse points — is wrong, and it was
+written and caught by running it. **winget is itself delivered as an App
+Execution Alias.** Both files are 0 bytes, both `Archive, ReparsePoint`,
+neither exposes a link target; the first run of the finished script declared
+winget missing on the machine that was running it. What separates them is
+whether a Store package stands behind the alias: App Installer provides
+winget's (1 package installed), nothing provides Python's until Python is
+installed from the Store (0). So an alias is taken at face value unless it is
+Python's and `PythonSoftwareFoundation.Python*` is absent — which also stops a
+genuine Store Python, whose alias is real, from being installed over.
+
+**A running process keeps the PATH it was born with.** An installer writes the
+machine or user PATH in the registry; this session does not see it. Without
+re-reading it after each install, every tool the script just installed is still
+"not found" by the time the summary runs, and the `code` command the extension
+needs is invisible. It is re-read after every install, and the last line says
+plainly that *other* windows still need reopening — the one thing the script
+cannot do for you.
+
+**Verification**, three runs, nothing installed:
+
+1. On this machine, which has all five: each detected and reported with its
+   path, Python correctly resolved *past* the placeholder to the real 3.12.
+2. With PATH cut to `System32` and `WindowsApps` — so the placeholders are
+   present and the real tools are not — all four printed their `would run`
+   line, **Python resolved to `Python.Python.3.14` and not 3.9**, winget's own
+   alias was accepted, and the `code` fallback found the CLI at the installer's
+   user-scope path.
+3. The flag set itself put to winget against a deliberately fake package id:
+   accepted and parsed, failing only with `NO_APPLICATIONS_FOUND`
+   (`-1978335212`) — which is also what confirms the already-installed constant
+   the script tolerates, `0x8A150061` being `-1978335135` by the same
+   arithmetic.
+
+**What is not verified:** no package was actually installed, because all five
+were already present on the machine that wrote this. The install path is
+exercised in dry run only. No tests were added — the suite does not run
+PowerShell, and the Mac script beside it has none either.
+
+**Two failures in the suite on this machine, neither from this change**, which
+touches no file under `agent/`. One is the intermittent in
+`turn-written.test.js` already recorded in [D246](#d246). The other is new and
+**deterministic, 3 runs of 3**: `web-login-lock.test.js`'s *counting failures
+leaves the password itself untouched, at 0600* asserts `mode & 0o777 === 0o600`
+and gets `0o666` — 438 against 384. That is the NTFS mode class §6.2 has
+recorded since [D191](#d191): **NTFS carries no POSIX mode**, every `0o600`
+this agent passes is ignored, and the guarantee on Windows is the ACL, checked
+in `private-files.test.js`. The house rule from [D160](#d160) is that such an
+assertion holds on POSIX and defers on Windows rather than failing there;
+[D248](#d248) added this one unconditionally. Left for its author to decide,
+recorded so it is not rediscovered.

@@ -1944,6 +1944,13 @@ checkout. `.gitattributes` pins `eol=lf` ([D145](SUMMARIZE.md#d145)). An
 --renormalize .` fixes it, and until then `npm test` will look broken in a way
 nothing in the product explains.
 
+**A fresh Windows machine first:** `.\pre-installation\install-windows.ps1`
+installs Git, Node.js, Python, VS Code and the Codex extension through winget,
+each from its publisher's own manifest ([D250](SUMMARIZE.md#d250)). `-DryRun`
+says what it would do. No checksums of its own: a winget manifest carries the
+installer's SHA-256 and winget refuses a mismatch. It installs nothing twice,
+and reopening your terminal afterwards is the one step it cannot do for you.
+
 ### 15.0 On macOS and Linux
 
 **A fresh Mac first:** `./pre-installation/install-mac.sh` installs Git,
@@ -2130,6 +2137,9 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | --- | --- | --- |
 | `git clone https://…` says "remote-https is not a git command" after the Mac pre-installation | The Git it installs is GitHub Desktop's standalone build, which is **not relocatable on its own**: GitHub Desktop tells it where it lives through `GIT_EXEC_PATH` / `GIT_TEMPLATE_DIR` / `PREFIX` every time it runs it. A symlink into PATH runs, reports its version, and cannot do HTTPS. The `/usr/local/bin/git` the script writes is a wrapper that sets them — replace it with a symlink and it breaks ([D249](SUMMARIZE.md#d249)) | `pre-installation/install-mac.sh` |
 | A pre-installation "check" pops up the Xcode install dialog | `/usr/bin/git` and `/usr/bin/python3` are stubs whose only job is to offer the Command Line Tools; running one, even for `--version`, is what shows the dialog. They count as installed only when `xcode-select -p` succeeds, and are never run otherwise | `pre-installation/install-mac.sh` `have` |
+| Windows pre-installation says Python is installed when it is not | `python.exe` and `python3.exe` in `%LOCALAPPDATA%\Microsoft\WindowsApps` are App Execution Aliases whose only job is to open the Microsoft Store. They are on PATH and `Get-Command` finds them; running one to check opens the Store, the same way the macOS stub opens the Xcode dialog. An alias counts only when a Store package stands behind it ([D250](SUMMARIZE.md#d250)) | `pre-installation/install-windows.ps1` `Test-StorePlaceholder` |
+| … and the obvious fix says **winget** is missing | winget is delivered as an App Execution Alias too — 0 bytes, `Archive, ReparsePoint`, no link target, identical to the Python placeholder in every filesystem attribute. A guard written on length alone declares winget missing on the machine running it. Only the backing Store package tells them apart | `pre-installation/install-windows.ps1` `Test-StorePlaceholder` |
+| Windows pre-installation installs a five-year-old Python | winget has no “latest Python”: one package per minor, `Python.Python.3.0` … `3.14`. Compared as text, **“3.9” sorts after “3.14”**, and the wrong one installs and passes every check. The minor is parsed as a number | `pre-installation/install-windows.ps1` `Get-LatestPython` |
 | The web login is locked and restarting the agent does not help | Deliberate ([D248](SUMMARIZE.md#d248)). Five wrong passwords in a row lock it permanently, and the count lives in `.aida/web-password` itself, so it survives a restart. The only way back is to set a password again from the extension's Options page — which means **being at the machine the extension is paired on**. Anyone who can reach the port can put you in that position with five guesses | `agent/src/web/password.js` |
 | A failed sign-in fails with a 500 instead of a 401 | Counting a failure now **writes the password record**, so a read-only or full home turns a wrong password into a write error. Before [D248](SUMMARIZE.md#d248) a failure touched no file at all. The write is temp-plus-rename, so the password itself survives either way | `agent/src/web/password.js` `write` |
 | A test that wants a second agent over the same home loses the directory | `startTestAgent` deletes the temp home *it* made, not the one passed as an override — so a restart test must `mkdtemp` its own and clean it up, and a plain `{ home }` override leaks an unused directory per agent | `agent/test/helpers.js` |
