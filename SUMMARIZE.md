@@ -240,6 +240,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D241](#d241) | Reasoning is asked for in the dialect each model speaks | 2026-09-23 |
 | [D242](#d242) | A transcript reads in the order it was said | 2026-09-24 |
 | [D243](#d243) | The live mark stops turning | 2026-09-24 |
+| [D244](#d244) | What the official clients actually send, recaptured | 2026-09-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12853,3 +12854,68 @@ anywhere in the stylesheet and that no orphan keyframe or reduced-motion
 branch is left; the existing busy test follows the dimming. The mutation —
 putting the spin back — fails both. Full suite 1,370 total, 1,366 passing, 0
 failing, 4 skipped.
+
+## D244
+### What the official clients actually send, recaptured
+
+Three commits (`188a7f7`, `ea6742d`, `3d30c08`) landed the 2026-09-24 capture
+round without a decision entry; this is the record for all three.
+`docs/user-agent-findings.md` holds the evidence and is careful about what each
+observation does and does not prove — that carefulness is repeated here rather
+than flattened.
+
+**The identities moved.** The Claude VS Code extension was relaunched through
+`capture.mjs run --detach`, so its children trusted the capture CA without TLS
+verification being turned off, and a real login plus a real turn were observed.
+The client uses **three different identities on three legs**, which is the
+finding that matters: `axios/1.15.2` on `/v1/oauth/token` and
+`/api/oauth/profile`, `claude-cli/2.1.280 (external, claude-vscode,
+agent-sdk/0.3.280)` on `/v1/messages` and `/api/oauth/usage`, and
+`claude-code/2.1.280` on bootstrap. AIDA's `authUserAgent` is what `fetchEmail`
+sends to the profile endpoint, so it became `axios/1.15.2` — the bare library
+default, which is what the official client leaks there. Codex became
+`codex_vscode/0.155.0-alpha.16.3 (Windows 10.0.26200; x86_64) unknown (VS Code;
+26.917.62051)`; **`unknown` is literal captured text**, not a placeholder left
+in by mistake.
+
+**The billing header is configuration now.** A decoded official
+`POST /v1/messages` carried a `system` entry beginning
+`x-anthropic-billing-header: cc_version=2.1.280.af7; cc_entrypoint=claude-vscode;`.
+Only that stable prefix is kept — the suffix held per-request correlation
+identifiers (`cch`, the previous request, a prompt id, a turn origin), and
+**copying identifiers captured from somebody else's turn is not configuration**.
+It reads from `config.subs.claude.billingHeader` with the captured prefix as the
+compiled fallback, and is still inserted only for OAuth/subscription requests;
+API-key requests are untouched.
+
+**A fallback keeps the whole identity, not just a version.** `claudeUserAgent`
+used to splice a version number into a compiled template. With no extension
+installed it now returns the configured `userAgent`/`authUserAgent` outright,
+printable-ASCII checked, falling back to the captured strings. The bug that
+closes: Refresh, finding no installed extension, would overwrite a good
+configured identity with an obsolete compiled one — the update ran backwards.
+`extensionInstalls` is also called once and reused rather than scanned twice.
+
+**Codex Connect is documented, not built.** The sign-in capture pinned the
+redirect URI to `http://localhost:1455/auth/callback`, and OpenAI's Hydra
+refuses anything else for that client: offering the agent's own port is
+rejected outright. The experimental Connect code was **revoked at the user's
+instruction**, leaving the protocol findings and a clean tree. Codex generation
+is unaffected — it goes direct to the backend endpoint with stored credentials.
+
+**What none of this establishes**, stated because the temptation is to read a
+capture as a test: capturing the official token UA does not prove AIDA sends
+it (`tokenRequest` sets only Content-Type); the new billing prefix does not
+prove the old `2.1.261.a78; cc_entrypoint=sdk-cli` marker was ever rejected;
+and **saved subscription records take precedence over config**, so editing
+`config.json` alone does not change what a running instance sends.
+
+**Tests and a false alarm.** Two new: Claude without an installed extension
+using the full configured fallbacks, and the subscription sending the captured
+billing prefix with a config override permitted. Full suite 1,373 total, 1,369
+passing, 0 failing, 4 skipped — but only in a clean environment. Three
+unrelated tests (`auth`, `config`, `relay`) failed on this machine until
+`AIDA_RELAY_ENABLED=true`, left in the shell by the capture work, was unset:
+the env override beats the isolated config those tests build, which is the
+point they exist to check. Worth knowing before reading a red suite as a
+regression.
