@@ -23,28 +23,6 @@ const csrf = document.querySelector('meta[name="aida-csrf"]')?.content ?? '';
 document.documentElement.dataset.web = '1';
 
 /*
- * Whether this page is being read from somewhere other than the agent's own
- * machine — which decides whether signing a subscription in can work at all.
- *
- * Every provider redirects its OAuth callback to loopback: Claude to
- * `http://localhost:<port>/callback`, the rest to
- * `http://127.0.0.1:<port>/subs/<id>/callback`. Opened in a browser on the
- * agent's machine those resolve to the agent and sign-in completes. Opened on
- * a phone they resolve to **the phone**, which is running nothing, so the
- * consent is given and the callback lands nowhere.
- *
- * The answer comes from the agent, in a meta tag beside the CSRF token,
- * because the agent decides it the way it decides every other remoteness
- * question: on the socket's address, which is not the caller's to write. This
- * page could ask its own `location.hostname` instead and would be wrong in one
- * real case — somebody at the machine itself typing its LAN address, where
- * loopback still reaches the agent and a sign-in would have worked.
- */
-if (document.querySelector('meta[name="aida-remote"]')) {
-  document.documentElement.dataset.remote = '1';
-}
-
-/*
  * The height that is actually visible, for the page to fit into (D215).
  *
  * iOS Safari does not shrink the page for the on-screen keyboard; it slides

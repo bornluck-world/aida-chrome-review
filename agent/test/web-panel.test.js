@@ -205,29 +205,34 @@ test('the served copy declares a phone viewport, and the extension\'s own page d
   assert.doesNotMatch(source, /name="viewport"/, 'a side panel has no viewport to declare; only the web copy gets one');
 });
 
-test('a reader on another device is told so, and one on this machine is not', () => {
-  // Sign-in cannot complete from another device: every provider's OAuth
-  // callback goes to loopback, which from a phone is the phone. The page is
-  // told so it can hide the controls; it cannot work this out for itself,
-  // because `location.hostname` is what was typed and somebody at the machine
-  // may type its LAN address.
-  assert.match(panelHtml({ csrf: 'x', remote: true }), /<meta name="aida-remote" content="1" \/>/);
-  // Absent, not present-and-false — there is nothing to parse or escape.
-  assert.doesNotMatch(panelHtml({ csrf: 'x', remote: false }), /aida-remote/);
-  assert.doesNotMatch(panelHtml({ csrf: 'x' }), /aida-remote/, 'local is the default');
-  // Only the shim acts on it, and only into a data attribute the stylesheet
-  // reads — the extension never loads that file, so nothing here reaches it.
-  const shim = readFileSync(new URL('../../extension/web/shim.js', import.meta.url), 'utf8');
-  assert.match(shim, /meta\[name="aida-remote"\]/);
-  assert.match(shim, /dataset\.remote = '1'/);
-  // And what it hides is the whole action row, so no gap is left holding
-  // nothing. Refresh is not in it: re-reading a quota works from anywhere.
+test('signing a subscription in belongs to the extension, not the served panel', () => {
+  // Every provider's OAuth callback is loopback by construction, so consent
+  // given anywhere but the agent's own machine redirects that device to itself
+  // and ends nowhere. One rule for the whole served copy rather than a
+  // loopback carve-out: the web panel is for using what is already signed in
+  // (D247).
   const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
-  assert.match(css, /html\[data-remote\] \.sub-actions \{ display: none !important; \}/);
+  const hidden = css.slice(css.indexOf('html[data-web] #flowBtn'));
+  const block = hidden.slice(0, hidden.indexOf('}') + 1);
+  assert.ok(block.includes('html[data-web] .sub-actions'), 'the action row is hidden on the web panel');
+
+  // The whole row, so no gap is left holding nothing: it carries Connect, Sign
+  // out and the mid-sign-in Cancel, and nothing else. Refresh is not in it —
+  // re-reading a quota works from anywhere.
   const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
   assert.match(panelJs, /actions\.className = 'sub-actions';/);
   assert.match(panelJs, /refresh\.className = 'secondary sub-btn sub-refresh';/);
   assert.doesNotMatch(panelJs, /refresh\.className = '[^']*sub-actions/);
+
+  // Nothing is left of the carve-out. A page that still asked the agent how
+  // remote its reader was, or a shim that still read the answer, would be
+  // dead weight reading as though something used it.
+  const shim = readFileSync(new URL('../../extension/web/shim.js', import.meta.url), 'utf8');
+  const routes = readFileSync(new URL('../src/web/routes.js', import.meta.url), 'utf8');
+  for (const [what, text] of [['the stylesheet', css], ['the shim', shim], ['the route', routes]]) {
+    assert.doesNotMatch(text, /aida-remote|data-remote|dataset\.remote/, `${what} has no remoteness carve-out left`);
+  }
+  assert.doesNotMatch(panelHtml({ csrf: 'x' }), /aida-remote/);
 });
 
 test('the web panel keeps Tabs and drops the two that need the page in front of you', () => {
@@ -258,24 +263,6 @@ test('the web panel keeps Tabs and drops the two that need the page in front of 
   // Compact was never hidden and stays that way — it is a conversation's own
   // action and needs nothing on any machine.
   assert.ok(!block.includes('#chatCompact'), 'Compact is not hidden on the web panel');
-});
-
-test('the route decides it from the socket, the same way everything else does', async (t) => {
-  // The wiring, end to end: the served page carries the mark for a caller from
-  // another machine and does not for one on this one. `remoteGuard` has
-  // already settled it on the socket's address, which is not the caller's to
-  // write — a `Host` header saying `localhost` cannot take the mark off.
-  const agent = await remotely();
-  t.after(() => agent.close());
-  await setPassword(agent);
-
-  const { cookie } = await login(agent, PASSWORD, REMOTE);
-  const far = await (await agent.fetch('/', { headers: { ...REMOTE, cookie } })).text();
-  assert.match(far, /aida-remote/, 'another machine is told');
-
-  const { cookie: near } = await login(agent);
-  const here = await (await agent.fetch('/', { headers: { cookie: near } })).text();
-  assert.doesNotMatch(here, /aida-remote/, 'this machine is not');
 });
 
 test('the panel markup refuses to be served without its shim', () => {

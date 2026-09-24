@@ -243,6 +243,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D244](#d244) | What the official clients actually send, recaptured | 2026-09-24 |
 | [D245](#d245) | A subscription cannot be signed in from another device, so it does not offer to | 2026-09-24 |
 | [D246](#d246) | Tabs works from a phone, so the web panel stops hiding it | 2026-09-24 |
+| [D247](#d247) | The web panel has one appearance again | 2026-09-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -12925,6 +12926,11 @@ regression.
 ## D245
 ### A subscription cannot be signed in from another device, so it does not offer to
 
+> **Superseded the same day by [D247](#d247).** The behaviour stands — Connect
+> and Sign out are gone from the served panel — but the loopback carve-out
+> described below does not: they are hidden on *every* web panel now, and the
+> machinery that told the page how remote its reader was has been removed.
+
 On the web panel read from a phone, a subscription card offered **Connect**.
 Pressing it opened the provider's consent screen, took an account, and then
 redirected to `http://localhost:8787/callback` — which, on a phone, is the
@@ -13033,3 +13039,42 @@ anything here (this change is one CSS selector), and the ordering work in
 [D242](#d242) does not plausibly reach them either: what they assert is *when*
 a write lands, not what order lines end up in. Left unfixed and written down,
 because a flake nobody has named gets explained away the next time it fires.
+
+## D247
+### The web panel has one appearance again
+
+[D245](#d245) hid a subscription's Connect and Sign out from a web panel read
+from another device, and kept them for one opened at `127.0.0.1` on the
+agent's own machine — where an OAuth callback does come back and a sign-in
+does complete. The carve-out was correct and it was not worth it.
+
+**Now: any served panel hides them; the extension keeps them.** Signing in is
+the extension's job, and the web panel is for using what is already signed in.
+
+**What the carve-out cost.** A `remote` parameter on `panelHtml`, a meta tag
+in the served head, a route reading `req.aidaRemote`, a block in the shim, a
+second `data-remote` attribute beside `data-web`, and two tests — all so that
+one browser tab, on the machine where the extension is already installed and
+already offers the same two buttons, could offer them a second time. The
+loopback case is not a case anybody is in.
+
+**Removed whole, not left switched off** — the rule this repo applied to the
+live mark's keyframes ([D243](#d243)) and for the same reason. Nothing reads
+`aida-remote` or `data-remote` anywhere now, and the test asserts their
+absence in all three files rather than only that the new rule works: a
+mechanism nothing reads is dead weight that reads as though something uses it.
+
+The hiding joins the block that already hides Flow, Relay, Page and Selector,
+with its own sentence, because the reason is different — those are
+inapplicable, this one is a job that belongs elsewhere. Still the whole
+`.sub-actions` row, so no gap is left holding nothing; **Refresh still stays**,
+in `.sub-status`, because re-reading a quota works anywhere.
+
+**Verification:** live, one agent read at both a LAN address and `127.0.0.1`,
+which now report identically — 3 action rows, **0 shown**, no Connect, no Sign
+out, both Refresh buttons present, and one "Sign out" on the page, the
+toolbar's. Then the mechanism itself: with `data-web` deleted from the live
+page — which is precisely what the extension is, the same panel with no shim
+— the row came back at **3 of 3**, with 1 Connect and 2 Sign outs. Two
+mutations, un-hiding the row and leaving the meta tag behind, each fail the
+test. Full suite 1,375 total, 1,371 passing, 0 failing, 4 skipped.

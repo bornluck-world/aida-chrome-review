@@ -3247,28 +3247,27 @@ html[data-web] #attachMenu .attach-divider,
 html[data-web] #attachShotRegion,
 html[data-web] #attachShotWindow,
 html[data-web] #attachShotDesktop,
-html[data-web] #attachMonitors {
+html[data-web] #attachMonitors,
+/*
+ * And a subscription's Connect and Sign out, for a different reason than the
+ * rest of this list: signing in is the extension's job, and the served panel
+ * is for using what is already signed in ([D247](../../SUMMARIZE.md#d247)).
+ *
+ * The push behind it is that an OAuth callback is loopback by construction —
+ * Claude to `http://localhost:<port>/callback`, the rest to
+ * `http://127.0.0.1:<port>/subs/<id>/callback` — so consent given on a phone
+ * redirects that phone to itself and the sign-in ends nowhere. It would in
+ * fact complete in a tab on the agent's own machine, and that case was carved
+ * out for a day; the carve-out cost more than it bought, so the web panel has
+ * one appearance again.
+ *
+ * The whole row, so nothing is left holding a gap: it carries Connect, Sign
+ * out and the Cancel that appears mid-sign-in, and nothing else. **Refresh
+ * stays** — it sits in `.sub-status`, and re-reading a quota works anywhere.
+ */
+html[data-web] .sub-actions {
   display: none !important;
 }
-
-/*
- * Connect and Sign out, on a web panel read from another device.
- *
- * `data-remote` is `data-web` plus a host that is not loopback, set by the
- * same shim. The reason is narrower than the block above: these controls are
- * not *inapplicable* remotely, they are **unable to complete**. Every
- * provider's OAuth callback goes to loopback, so consent given on a phone
- * redirects that phone to itself and the sign-in ends nowhere. A button whose
- * only outcome is a dead end after an account picker is worse than no button.
- *
- * Whole row, so nothing is left holding a gap. It carries Connect, Sign out
- * and the Cancel that appears mid-sign-in, and nothing else — Refresh sits in
- * `.sub-status` and stays, because re-reading a quota works from anywhere.
- *
- * On loopback the buttons remain: a browser tab on the agent's own machine can
- * complete a sign-in exactly as the extension does.
- */
-html[data-remote] .sub-actions { display: none !important; }
 
 /*
  * The web panel on a phone, and on a screen much wider than a side panel (D215).
