@@ -5373,9 +5373,12 @@ function providerRow(listEl, item) {
   }
 
   // A working provider with one model is ticked as that one model. A broken
-  // one has nothing to tick: there is no model behind the name to offer, and a
-  // box that saves nothing is worse than no box.
+  // one gets a disabled box in the same place: there is no model behind the
+  // name to offer yet, but a row with no box starts its text where every other
+  // row's box is, so the list's left edge went ragged exactly at the rows that
+  // need reading. Disabled, it cannot pretend to save anything.
   if (item.ok !== false && item.model) label.append(modelTick(name, item.model, ticked));
+  else if (item.ok === false) label.append(unavailableTick());
   label.append(span);
   // Any keyed provider, working or broken — a broken one is the likeliest to
   // need a key typed into it, so the row it offers must be the same row.
@@ -5450,6 +5453,22 @@ function endpointRow(name, item) {
 
   row.append(state, button);
   return row;
+}
+
+/**
+ * The box a provider that cannot run shows instead of a tick (D252): unchecked,
+ * disabled, and out of the tab order — it is a place-holder for a decision
+ * that is not available yet, not a control. The row's text says why.
+ */
+function unavailableTick() {
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.className = 'model-tick is-unavailable';
+  box.disabled = true;
+  box.tabIndex = -1;
+  box.title = 'Not available until this provider works';
+  box.setAttribute('aria-label', box.title);
+  return box;
 }
 
 /**

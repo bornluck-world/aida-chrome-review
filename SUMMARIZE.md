@@ -248,6 +248,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D249](#d249) | A fresh Mac gets its prerequisites without Homebrew or Xcode | 2026-09-24 |
 | [D250](#d250) | The same five prerequisites on Windows, through winget | 2026-09-24 |
 | [D251](#d251) | Any OpenAI-compatible endpoint, added from Models → API | 2026-09-25 |
+| [D252](#d252) | A provider that cannot run keeps its place in the tick column | 2026-09-25 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -13419,3 +13420,36 @@ machine's own network and for public names. So every claim above is against the
 fake. The first real check is Add endpoint → Test from a machine that can reach
 it. Neither the URL nor the key appears in this record, in `PLAN.md`, in the
 tests or in any committed file.
+
+## D252
+### A provider that cannot run keeps its place in the tick column
+
+In Models, a working provider's row leads with the box that offers its model in
+Chat. A provider that cannot run — no key, no base URL — had **no box at all**,
+so its text started where every other row's box sat, and the list's left edge
+went ragged at exactly the rows whose whole content is an instruction to read.
+Requested: a disabled checkbox on the left of every `popover-item
+is-unavailable` row.
+
+**The earlier rule was "a box that saves nothing is worse than no box"**, and
+it was right about an *enabled* box: a tick that looks live and stores nothing
+is a lie. A disabled one cannot make that claim, so the rule's reason does not
+reach it, and the comment in `providerRow` now says so.
+
+`unavailableTick()` is a checkbox that is unchecked, disabled, **out of the tab
+order** (`tabIndex = -1` — it is a place-holder for a decision not available
+yet, not a stop for the keyboard) and labelled for a screen reader. It carries
+`model-tick`, so it sits in the same column, plus `is-unavailable`: half
+opacity, a not-allowed cursor, and a 2px nudge down, because an unavailable
+row is `align-items: flex-start` so its instruction can wrap, which would
+otherwise pin the box above its first line. The row's key chip is untouched and
+still opens the key dialog.
+
+**Verification:** one new test in `model-ticks.test.js` lifts
+`unavailableTick` and runs it (disabled, unchecked, out of the tab order, the
+shared class, a label), and pins that the broken branch is the one that draws
+it. Checked in the real panel, served as the web panel and driven in headless
+Chrome: the two keyless catalogue rows show the faded box in the column of a
+working row's tick, with their text aligned under its name. Full suite 1,406
+total, 1,391 passing, 1 failing (the pre-existing macOS `coveredByCapture`
+assertion), 14 skipped.

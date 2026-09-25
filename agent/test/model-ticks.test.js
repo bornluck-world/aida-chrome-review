@@ -402,3 +402,30 @@ test('the extension carries the tick and the tab through its own message layer',
   assert.match(client, /\/providers\/\$\{encodeURIComponent\(name\)\}\/models`, \{\s*method: 'PUT'/);
   assert.match(client, /request\('\/panel\/models-tab', \{ method: 'PUT', body: \{ tab \} \}\)/);
 });
+
+/**
+ * A provider that cannot run holds its place in the tick column with a box
+ * that cannot be used — lifted from panel.js and run (D139).
+ */
+test('an unavailable provider shows a disabled, unchecked box that is out of the tab order', () => {
+  const source = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  const at = source.indexOf('function unavailableTick(');
+  assert.ok(at >= 0);
+  const body = source.slice(at, source.indexOf('\n}\n', at) + 2);
+  const document = {
+    createElement: (tag) => ({
+      tag, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; },
+    }),
+  };
+  const box = new Function('document', `${body}\nreturn unavailableTick();`)(document);
+  assert.equal(box.tag, 'input');
+  assert.equal(box.type, 'checkbox');
+  assert.equal(box.disabled, true);
+  assert.equal(box.checked, undefined, 'never ticked');
+  assert.equal(box.tabIndex, -1, 'a place-holder, not a stop for the keyboard');
+  assert.match(box.className, /\bmodel-tick\b/, 'the same column as a real tick');
+  assert.ok(box.attrs['aria-label'], 'says why it is off');
+
+  // And it is the broken branch that draws it, not the working one.
+  assert.match(source, /else if \(item\.ok === false\) label\.append\(unavailableTick\(\)\);/);
+});
