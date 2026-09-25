@@ -247,6 +247,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D248](#d248) | Five wrong passwords lock the web login, and only a new password opens it | 2026-09-24 |
 | [D249](#d249) | A fresh Mac gets its prerequisites without Homebrew or Xcode | 2026-09-24 |
 | [D250](#d250) | The same five prerequisites on Windows, through winget | 2026-09-24 |
+| [D251](#d251) | Any OpenAI-compatible endpoint, added from Models → API | 2026-09-25 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -13331,3 +13332,90 @@ in `private-files.test.js`. The house rule from [D160](#d160) is that such an
 assertion holds on POSIX and defers on Windows rather than failing there;
 [D248](#d248) added this one unconditionally. Left for its author to decide,
 recorded so it is not rediscovered.
+
+## D251
+### Any OpenAI-compatible endpoint, added from Models → API
+
+Requested from a handover for a gateway that speaks the OpenAI
+`/chat/completions` dialect: a person supplies a URL and a key, optionally a
+model id and a token budget, and it should work. **The adapter already could** —
+`openai-compat.js` takes any `baseUrl`, and reads streamed `reasoning` and
+`reasoning_content` beside `content`. What did not exist was a way to *add* one:
+the API list offered the catalogue's two presets and said "set a key in the
+agent's environment and restart it". Adding anything else meant hand-editing
+`config.json`.
+
+**Models → API → Add endpoint.** Name, API URL, API key, model, max tokens
+(default 16,384, at least 256), context window (optional). **Test**, then
+**Add**; the model is ticked for Chat at once and works without a restart.
+**Remove** on the row takes it all back.
+
+**The URL does not go in `config.json`.** That file is tracked in git — it is
+the one people paste into issues — and an endpoint's URL can be as private as
+its key: an internal gateway, a host on a private network, a path naming the
+service behind it. So endpoints live in **`.aida/endpoints.json`** (gitignored,
+0600, replaced by rename), beside `.aida/keys/<name>`, where the key goes as
+every provider's key does. `loadConfig` merges them into `providers` **last**, so
+an endpoint is added to the zero-config set rather than counting as a written
+`providers` block and suppressing it. `/providers` reports an endpoint's
+**host** only, enough to tell two apart on your own screen; the path stays in
+`.aida/`.
+
+**Two ways it could have broken on the next start, both closed:**
+
+| | |
+| --- | --- |
+| **A choice written to `config.json`** | The model and options routes persist by writing `{ type: 'openai-compat', model }` under the provider's name. For an endpoint that is an entry **with no URL**, which on the next start outranks the stored endpoint and fails `missing_base_url`. Both routes skip endpoints; an endpoint serves one model, which its record already holds |
+| **A name shared with the catalogue** | `resolveApiEntry` looks presets up *by name*, so an endpoint called `openrouter` would silently be sent to OpenRouter. Catalogue names, subscription names and existing providers are refused |
+
+**Test is a real message, not the provider test's one-token ping.** The gateway
+this was built for reasons before it answers, and the reasoning counts against
+`max_tokens` — a one-token request proves the URL and the key and nothing about
+whether a reply ever arrives. Test sends one short message through the adapter's
+own `stream` at `min(maxTokens, 1024)`, with a 90-second limit, and shows the
+reply. A model that ran out mid-thought answers 200 with nothing said; Test
+calls that `truncated` and says to raise max tokens, rather than "it works".
+The 256 floor is refused in the form for the same reason.
+
+**The form forgives how URLs get pasted.** The handover gave the base in one
+place and the full `…/chat/completions` in another; both normalise to the base
+(trailing slash, query and fragment dropped), so the adapter's own suffix is
+not doubled. A URL with credentials in it is refused — the key belongs in the
+key field, where it is stored 0600 and never shown.
+
+**Removal is real removal.** The record, the key file and the tick go, and the
+registry gained `forget(name)`: `build` records a missing entry as broken, and a
+removed endpoint left as a permanent `unknown_provider` row would be a ghost
+nobody could clear.
+
+**One test-harness fix on the way.** `startTestAgent({ home })` built the config
+from its *own* temporary home and swapped the given one in afterwards, so
+anything stored in the given home was never read — a restart test could not be
+written. It now builds from the home it is given and leaves that home alone on
+close; the trap recorded for it last round is retired.
+
+**Verification.** New `endpoints.test.js` (16), against a local fake gateway
+that checks the Bearer key, streams `reasoning` before `content`, and ends in
+`length` with nothing said when the budget is below what it needs to think:
+URL normalisation and validation; Test's reply, reasoning and truncation; a
+wrong key failing with nothing saved; the add writing URL and key where they
+belong and **leaving `config.json` byte-identical**; a chat turn streaming at the
+typed `max_tokens`; the endpoint surviving a restart; name collisions; removal;
+the bearer requirement; the **real `agent-client.js`** calling the real routes;
+and the panel's form helpers lifted and run. Six mutations — endpoints not
+merged, the model route writing `config.json`, the pasted path not stripped,
+`forget` not forgetting, the full URL leaking into `/providers`, truncation not
+reported — each fail a test. Then the real panel, served as the web panel by a
+separate agent on a throwaway home and driven in headless Chrome: form filled,
+Test answered with the reply, Add listed the row with its host and ticked it,
+the model appeared in Chat, the hidden form held no key, Remove took two
+presses. Full suite 1,405 total, 1,390 passing, 1 failing (the pre-existing
+macOS `coveredByCapture` assertion), 14 skipped.
+
+**Not verified against the real endpoint.** The one supplied is a host on a
+different private network from the development machine: its name does not
+resolve there, publicly or privately — DNS itself was confirmed working, for the
+machine's own network and for public names. So every claim above is against the
+fake. The first real check is Add endpoint → Test from a machine that can reach
+it. Neither the URL nor the key appears in this record, in `PLAN.md`, in the
+tests or in any committed file.

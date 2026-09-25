@@ -128,6 +128,19 @@ export function createRegistry(config) {
 
   for (const name of Object.keys(config.providers ?? {})) build(name);
 
+  /**
+   * Marks a provider added from Models → API, so the panel can offer to remove
+   * it. The host only — enough to tell two endpoints apart on your own screen,
+   * and the path, which can name internal services, stays in `.aida/`.
+   */
+  function endpointOf(name) {
+    const entry = config.providers?.[name];
+    if (!entry?.endpoint) return {};
+    let host = null;
+    try { host = new URL(entry.baseUrl).host; } catch { /* a stored URL was validated on the way in */ }
+    return { endpoint: { host, model: entry.model, maxTokens: entry.maxTokens } };
+  }
+
   const defaultName =
     config.defaultProvider && providers.has(config.defaultProvider)
       ? config.defaultProvider
@@ -166,6 +179,20 @@ export function createRegistry(config) {
       build(name);
       return providers.has(name);
     },
+    /**
+     * Stop offering a provider whose config entry is gone — an endpoint that
+     * was removed (D251). `build` cannot do this: it records a missing entry as
+     * broken, and a removed endpoint listed forever as `unknown_provider` would
+     * be a ghost row nobody can clear.
+     */
+    forget(name) {
+      const previous = providers.get(name);
+      if (previous && typeof previous.dispose === 'function') {
+        Promise.resolve(previous.dispose()).catch(() => {});
+      }
+      providers.delete(name);
+      broken.delete(name);
+    },
     /** Whether a provider currently has a key, and where it came from. Never the key. */
     keyStatus(name) {
       const entry = config.providers?.[name];
@@ -198,6 +225,7 @@ export function createRegistry(config) {
           ...(p.type === 'openai-compat' || p.type === 'anthropic'
             ? { key: keySource(p.name, p.type) }
             : {}),
+          ...endpointOf(p.name),
           // What the model is and what it claims to be for: context window,
           // publication date, strength tags. Populated from the catalog for a
           // known local model, and from `meta` on the config entry for
@@ -221,6 +249,7 @@ export function createRegistry(config) {
           // so it reports the same status a working one does.
           type: config.providers?.[name]?.type ?? null,
           key: keySource(name, config.providers?.[name]?.type ?? 'openai-compat'),
+          ...endpointOf(name),
         })),
       ];
     },

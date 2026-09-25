@@ -367,6 +367,26 @@ export async function saveProviderKey({ name, key }) {
   return request(`/providers/${encodeURIComponent(name)}/key`, { method: 'PUT', body: { key } });
 }
 
+/**
+ * An OpenAI-compatible endpoint, from the Models → API form (D251). Only the
+ * fields the agent reads are sent: whatever else the page holds stays there.
+ */
+const endpointFields = ({ name, baseUrl, key, model, maxTokens, contextTokens } = {}) => (
+  { name, baseUrl, key, model, maxTokens, contextTokens }
+);
+
+export async function testEndpoint(fields) {
+  return request('/endpoints/test', { method: 'POST', body: endpointFields(fields) });
+}
+
+export async function addEndpoint(fields) {
+  return request('/endpoints', { method: 'POST', body: endpointFields(fields) });
+}
+
+export async function removeEndpoint(name) {
+  return request(`/endpoints/${encodeURIComponent(name)}`, { method: 'DELETE' });
+}
+
 export async function clearProviderKey(name) {
   return request(`/providers/${encodeURIComponent(name)}/key`, { method: 'DELETE' });
 }

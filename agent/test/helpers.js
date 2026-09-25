@@ -52,7 +52,11 @@ export const NO_SHELLS = { found: {}, ids: [], defaultId: null, get: () => null,
  * Tests exercise the actual middleware chain rather than a mock of it.
  */
 export async function startTestAgent(overrides = {}, ctxOptions = {}) {
-  const home = mkdtempSync(join(tmpdir(), 'aida-test-'));
+  // A home passed in is the caller's: the config is built *from* it — a
+  // restart test needs what is stored there read back, not swapped in after
+  // the fact — and it is left alone on close. Only a home made here is removed.
+  const ownHome = overrides.home ? null : mkdtempSync(join(tmpdir(), 'aida-test-'));
+  const home = overrides.home ?? ownHome;
   // Keep automated shell tests headless even though the product default is a
   // visible, user-closeable PowerShell window.
   const config = {
@@ -109,7 +113,7 @@ export async function startTestAgent(overrides = {}, ctxOptions = {}) {
       await new Promise((resolve) => server.close(resolve));
       // Conversations are written in the background; the home goes next line.
       await ctx.sessions.flushAll?.().catch(() => {});
-      rmSync(home, { recursive: true, force: true });
+      if (ownHome) rmSync(ownHome, { recursive: true, force: true });
     },
   };
 }

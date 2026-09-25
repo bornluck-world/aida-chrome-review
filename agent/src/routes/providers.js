@@ -11,6 +11,10 @@ const FACTORIES_FOR_TEST = {
   anthropic: createAnthropicProvider,
 };
 import { persistProviderDevice, persistProviderModel, persistProviderFields } from '../config.js';
+import {
+  validateEndpoint, saveEndpoint, removeEndpoint, endpointProvider,
+  MIN_MAX_TOKENS, DEFAULT_MAX_TOKENS,
+} from '../providers/endpoints.js';
 import { selectedModels, setSelectedModels } from '../providers/selection.js';
 import { SUB_NAMES } from '../providers/index.js';
 import { log } from '../logger.js';
@@ -82,6 +86,134 @@ export function providerRoutes(ctx) {
       }),
     );
     res.json({ providers });
+  });
+
+  /* ---------- endpoints added from Models → API (D251) ---------- */
+
+  const homeOpts = () => (ctx.config.home ? { home: ctx.config.home } : {});
+  const isEndpoint = (name) => Boolean(ctx.config.providers?.[name]?.endpoint);
+
+  /**
+   * Send one short message to an endpoint that is not saved yet, and say what
+   * came back.
+   *
+   * A real completion through the adapter's own `stream`, not the provider
+   * test's one-token ping: the endpoints this is for reason before they answer,
+   * so a one-token request proves the URL and the key and nothing about whether
+   * a reply ever arrives. This proves the whole path Chat will use, and shows
+   * the reply.
+   *
+   * Throwaway: nothing is written, and the key is used for this one request.
+   */
+  router.post('/endpoints/test', async (req, res) => {
+    const key = typeof req.body?.key === 'string' ? req.body.key.trim() : '';
+    if (!key) return res.status(400).json({ ok: false, error: 'invalid_key', detail: 'Enter the API key.' });
+    let record;
+    try {
+      // Validated as an add would be, minus the name — a test needs none.
+      ({ record } = validateEndpoint({ ...req.body, name: 'endpoint-test' }));
+    } catch (err) {
+      return res.status(400).json({ ok: false, error: err.code ?? 'invalid_request', detail: err.message });
+    }
+
+    const provider = createOpenAICompatProvider({ name: 'endpoint-test', config: endpointProvider(record), apiKey: key });
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 90_000);
+    const started = Date.now();
+    let reply = '';
+    let reasoning = '';
+    let stopReason = null;
+    let failure = null;
+    try {
+      for await (const event of provider.stream({
+        messages: [{ role: 'user', content: 'Reply with one short sentence confirming you received this.' }],
+        // Enough for a reasoning model to finish thinking and still answer,
+        // and never more than the endpoint was told it may write.
+        maxTokens: Math.min(record.maxTokens, 1024),
+        signal: abort.signal,
+      })) {
+        if (event.type === 'text') reply += event.text;
+        else if (event.type === 'thinking') reasoning += event.text ?? '';
+        else if (event.type === 'done') stopReason = event.stopReason ?? null;
+        else if (event.type === 'error') failure = event;
+      }
+    } catch (err) {
+      failure = { code: err.code ?? (abort.signal.aborted ? 'timeout' : 'test_failed'), message: err.message };
+    } finally {
+      clearTimeout(timer);
+    }
+    const ms = Date.now() - started;
+    // The outcome only — never the key, never the URL.
+    log.info('endpoint_tested', { ok: !failure, ms, stopReason, replied: reply.length > 0 });
+    if (failure) {
+      return res.status(502).json({
+        ok: false,
+        error: failure.code ?? 'test_failed',
+        detail: abort.signal.aborted ? 'No answer within 90 seconds.' : (failure.message ?? 'The endpoint refused the request.'),
+        ms,
+      });
+    }
+    res.json({
+      ok: true,
+      ms,
+      model: record.model,
+      reply: reply.trim().slice(0, 400),
+      reasoned: reasoning.length > 0,
+      stopReason,
+      // A reasoning model cut off mid-thought answers 200 and says nothing.
+      // Worth telling apart from "it works", because the fix is a number.
+      truncated: !reply.trim() && (stopReason === 'max_tokens' || stopReason === 'length'),
+    });
+  });
+
+  /** Add an endpoint: store it, store its key, and offer its model in Chat. */
+  router.post('/endpoints', (req, res) => {
+    const key = typeof req.body?.key === 'string' ? req.body.key.trim() : '';
+    if (!key) return res.status(400).json({ error: 'invalid_key', detail: 'Enter the API key.' });
+    let name;
+    let record;
+    try {
+      ({ name, record } = validateEndpoint(req.body, {
+        taken: new Set([...Object.keys(ctx.config.providers ?? {}), ...SUB_NAMES]),
+      }));
+    } catch (err) {
+      return res.status(400).json({ error: err.code ?? 'invalid_request', detail: err.message });
+    }
+
+    const home = ctx.config.home;
+    saveEndpoint(home, name, record);
+    // Where every other key route saves one, because it is where the registry
+    // reads one: `aidaHome()`, not `ctx.config.home`. The two are the same
+    // directory in production; a test that separates them learns it here.
+    saveProviderKey(name, key);
+    ctx.config.providers[name] = endpointProvider(record);
+    const usable = ctx.providers.reload(name);
+    // Ticked at once. The catalogue's rule — nothing offered until ticked —
+    // exists because a catalogue lists models nobody has a key for. This one
+    // was added a moment ago, with its key, for this model.
+    setSelectedModels(name, [record.model], homeOpts());
+    log.info('endpoint_added', { name, usable });
+    res.json({ name, usable, model: record.model, ...ctx.providers.keyStatus(name) });
+  });
+
+  /** Remove an endpoint, its key and its tick. Only an endpoint — never a configured provider. */
+  router.delete('/endpoints/:name', (req, res) => {
+    const { name } = req.params;
+    if (!isEndpoint(name)) {
+      return res.status(404).json({ error: 'not_an_endpoint', detail: `"${name}" was not added from Models → API.` });
+    }
+    removeEndpoint(ctx.config.home, name);
+    deleteProviderKey(name);
+    setSelectedModels(name, [], homeOpts());
+    delete ctx.config.providers[name];
+    ctx.providers.forget(name);
+    log.info('endpoint_removed', { name });
+    res.json({ name, removed: true });
+  });
+
+  /** What the add form needs to know without hard-coding it twice. */
+  router.get('/endpoints/limits', (req, res) => {
+    res.json({ minMaxTokens: MIN_MAX_TOKENS, defaultMaxTokens: DEFAULT_MAX_TOKENS });
   });
 
   router.post('/providers/:name/test', async (req, res) => {
@@ -263,6 +395,10 @@ export function providerRoutes(ctx) {
     // error, but the caller is told which of the two happened.
     let persisted = true;
     try {
+      // An endpoint is never written to config.json (D251): the entry would
+      // land there without its URL and shadow the stored endpoint on the next
+      // start. It serves one model, which its own record already holds.
+      if (ctx.config.providers?.[provider.name]?.endpoint) throw Object.assign(new Error('endpoint'), { skip: true });
       persistProviderModel({
         provider: provider.name,
         model: result.model,
@@ -270,8 +406,10 @@ export function providerRoutes(ctx) {
         configFile: ctx.config.configFile,
       });
     } catch (err) {
-      persisted = false;
-      log.warn('provider_model_not_persisted', { provider: provider.name, message: err?.message });
+      if (!err?.skip) {
+        persisted = false;
+        log.warn('provider_model_not_persisted', { provider: provider.name, message: err?.message });
+      }
     }
     log.info('provider_model_chosen', { provider: provider.name, model: result.model, persisted });
     res.json({ ...result, persisted });
@@ -448,6 +586,8 @@ export function providerRoutes(ctx) {
 
     let persisted = true;
     try {
+      // Never for an endpoint — see the model route above (D251).
+      if (ctx.config.providers?.[provider.name]?.endpoint) throw Object.assign(new Error('endpoint'), { skip: true });
       // Persist the whole per-model map rather than the single field, or a
       // second model's effort would overwrite the first on the next save.
       // `chosenEfforts` and not `options.byModel`: the latter resolves every
@@ -464,8 +604,10 @@ export function providerRoutes(ctx) {
         configFile: ctx.config.configFile,
       });
     } catch (err) {
-      persisted = false;
-      log.warn('provider_options_not_persisted', { provider: provider.name, message: err?.message });
+      if (!err?.skip) {
+        persisted = false;
+        log.warn('provider_options_not_persisted', { provider: provider.name, message: err?.message });
+      }
     }
     log.info('provider_options_set', { provider: provider.name, ...fields, persisted });
     res.json({ name: provider.name, ...provider.options, persisted });

@@ -115,6 +115,11 @@ export const MSG = {
   TEST_KEY: 'aida/testKey',
   SAVE_KEY: 'aida/saveKey',
   CLEAR_KEY: 'aida/clearKey',
+  // An OpenAI-compatible endpoint added from Models → API (D251): a URL, a key
+  // and a model. The key goes where SAVE_KEY's does; the URL to `.aida/`.
+  ENDPOINT_TEST: 'aida/endpointTest',
+  ENDPOINT_ADD: 'aida/endpointAdd',
+  ENDPOINT_REMOVE: 'aida/endpointRemove',
   // Reasoning effort and the thinking switch, both per model.
   SET_PROVIDER_OPTIONS: 'aida/setProviderOptions',
   // Which of a local or API provider's models appear in the Chat picker. The

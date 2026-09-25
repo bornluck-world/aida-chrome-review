@@ -5395,7 +5395,61 @@ function providerRow(listEl, item) {
   // A local provider is configured long before it can answer, so it carries
   // its own state: the weights are a separate, large, downloadable thing.
   if (item.weights) block.append(weightsRow(name, item));
+  // Added from Models → API, so it can be taken away from here too (D251).
+  if (item.endpoint) block.append(endpointRow(name, item));
   listEl.append(block);
+}
+
+/**
+ * Where an added endpoint points, and the way to remove it.
+ *
+ * The host only: enough to tell two endpoints apart on your own screen. The
+ * agent does not send the path, which can name internal services.
+ *
+ * The weights row's classes and its two-press Remove, because it is the same
+ * act — a destructive button on a model's row — and a second look for it would
+ * be a second thing to learn.
+ */
+function endpointRow(name, item) {
+  const row = document.createElement('div');
+  row.className = 'weights-row endpoint-row';
+  const state = document.createElement('span');
+  state.className = 'weights-state';
+  state.textContent = item.endpoint.host ? `Endpoint · ${item.endpoint.host}` : 'Endpoint';
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'secondary danger';
+  button.textContent = 'Remove';
+  button.title = `Remove ${name}, its key and its URL`;
+  let armed = false;
+  const disarm = () => {
+    armed = false;
+    button.textContent = 'Remove';
+    button.classList.remove('is-armed');
+  };
+  button.addEventListener('blur', disarm);
+  button.addEventListener('click', async () => {
+    if (!armed) {
+      armed = true;
+      button.textContent = 'Confirm';
+      button.classList.add('is-armed');
+      return;
+    }
+    disarm();
+    button.disabled = true;
+    state.textContent = 'Removing…';
+    const res = await send(MSG.ENDPOINT_REMOVE, { name });
+    if (!res.ok) {
+      button.disabled = false;
+      showError(state, `Could not remove: ${explainReply(res)}`);
+      return;
+    }
+    loadProviders();
+  });
+
+  row.append(state, button);
+  return row;
 }
 
 /**
@@ -8240,6 +8294,102 @@ el('keySave')?.addEventListener('click', async () => {
   const res = await send(MSG.SAVE_KEY, { name: keyTarget, key });
   if (!res.ok) return keyState(explainReply(res), 'bad');
   closeKeyDialog();
+  loadProviders();
+});
+
+/* ---------- Models → API: add an endpoint (D251) ---------- */
+
+/**
+ * The form as the agent wants it. Numbers left empty are left out, so the
+ * agent's own default (16,384 out, no stated context) applies rather than a
+ * zero the form invented.
+ */
+function endpointFields() {
+  const number = (id) => {
+    const raw = el(id).value.trim();
+    return raw === '' ? undefined : Number(raw);
+  };
+  return {
+    name: el('endpointName').value.trim(),
+    baseUrl: el('endpointUrl').value.trim(),
+    key: el('endpointKey').value.trim(),
+    model: el('endpointModel').value.trim(),
+    maxTokens: number('endpointMaxTokens'),
+    contextTokens: number('endpointContext'),
+  };
+}
+
+function endpointState(text, kind = '') {
+  const box = el('endpointState');
+  box.textContent = text;
+  box.className = `key-state${kind ? ` is-${kind}` : ''}`;
+}
+
+function openEndpointDialog() {
+  el('endpointForm').reset();
+  endpointState('');
+  el('endpointModal').hidden = false;
+  el('endpointName').focus();
+}
+
+function closeEndpointDialog() {
+  // The key first, for the reason the key dialog clears its own: a hidden
+  // dialog is still DOM, and a later open would show what was typed.
+  el('endpointKey').value = '';
+  el('endpointModal').hidden = true;
+}
+
+/** Missing fields, said before a request is spent on them. */
+function endpointMissing(fields) {
+  const missing = [
+    ['name', 'a name'], ['baseUrl', 'the API URL'], ['key', 'the API key'], ['model', 'the model'],
+  ].filter(([k]) => !fields[k]).map(([, said]) => said);
+  return missing.length ? `Enter ${missing.join(', ')}.` : null;
+}
+
+function endpointBusy(busy) {
+  el('endpointTest').disabled = busy;
+  el('endpointSave').disabled = busy;
+}
+
+async function testEndpointForm() {
+  const fields = endpointFields();
+  // A test needs no name, so its absence is not held against it here.
+  const missing = endpointMissing({ ...fields, name: fields.name || 'x' });
+  if (missing) return endpointState(missing, 'bad');
+  endpointBusy(true);
+  endpointState('Sending one short message…');
+  const res = await send(MSG.ENDPOINT_TEST, fields);
+  endpointBusy(false);
+  if (!res.ok || res.data?.ok === false) return endpointState(keyFailure(res), 'bad');
+  const d = res.data;
+  const took = `${(d.ms / 1000).toFixed(1)} s`;
+  if (d.truncated) {
+    // A 200 with nothing said. The fix is a number, so name the number.
+    return endpointState(`Reached in ${took}, but it ran out of tokens while reasoning and said nothing. Raise Max tokens.`, 'bad');
+  }
+  endpointState(`Answered in ${took}${d.reasoned ? ', after reasoning' : ''}: “${d.reply}”`, 'ok');
+}
+
+el('endpointAddBtn')?.addEventListener('click', openEndpointDialog);
+el('endpointCancel')?.addEventListener('click', closeEndpointDialog);
+el('endpointTest')?.addEventListener('click', testEndpointForm);
+// Enter tests rather than adds: adding is the one that writes something.
+el('endpointForm')?.addEventListener('submit', (event) => {
+  event.preventDefault();
+  testEndpointForm();
+});
+
+el('endpointSave')?.addEventListener('click', async () => {
+  const fields = endpointFields();
+  const missing = endpointMissing(fields);
+  if (missing) return endpointState(missing, 'bad');
+  endpointBusy(true);
+  endpointState('Adding…');
+  const res = await send(MSG.ENDPOINT_ADD, fields);
+  endpointBusy(false);
+  if (!res.ok) return endpointState(keyFailure(res), 'bad');
+  closeEndpointDialog();
   loadProviders();
 });
 

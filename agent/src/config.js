@@ -4,6 +4,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { REPOSITORY_ROOT } from './paths.js';
 import { MODEL_CATALOG, DEFAULT_MODEL_ID } from './providers/model-store.js';
 import { API_CATALOG } from './providers/api-catalog.js';
+import { mergeEndpoints } from './providers/endpoints.js';
 // Ids only, and `shells.js` imports nothing at all — the same property
 // `paths.js` was created for. A module with no dependencies of its own cannot
 // take part in the import cycle that once deadlocked this file.
@@ -469,6 +470,12 @@ export function loadConfig({ home = aidaHome(), configFile = configPath() } = {}
   if (!config.defaultProvider && config.providers[DEFAULT_MODEL_ID]) {
     config.defaultProvider = DEFAULT_MODEL_ID;
   }
+
+  // Endpoints added from Models → API (D251). Last, so they are added *to* the
+  // zero-config set rather than counting as a written `providers` block and
+  // suppressing it, and read from `.aida/` because their URLs do not belong in
+  // a file that is committed.
+  mergeEndpoints(config.providers, home);
 
   return config;
 }

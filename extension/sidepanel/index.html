@@ -281,6 +281,43 @@
       Test before Save on purpose — a key that does not work should never be
       written, and finding out costs one request.
     -->
+    <div class="modal-popover" id="endpointModal" hidden>
+      <div class="popover-head">
+        <div>
+          <strong>Add an endpoint</strong>
+          <span class="popover-caption">Any OpenAI-compatible <code>/chat/completions</code>. Test it, then Add.</span>
+        </div>
+        <button type="button" class="icon-button" id="endpointCancel" aria-label="Close without adding" data-balloon-pos="left">Close</button>
+      </div>
+      <form class="popover-body endpoint-form" id="endpointForm" autocomplete="off">
+        <label>Name
+          <input type="text" id="endpointName" spellcheck="false" placeholder="e.g. work-gateway" required />
+        </label>
+        <label>API URL
+          <input type="url" id="endpointUrl" spellcheck="false" placeholder="https://…/v1" required />
+        </label>
+        <label>API key
+          <input type="password" id="endpointKey" spellcheck="false" placeholder="Paste the key" required />
+        </label>
+        <label>Model
+          <input type="text" id="endpointModel" spellcheck="false" placeholder="The model id the endpoint expects" required />
+        </label>
+        <div class="endpoint-pair">
+          <label>Max tokens
+            <input type="number" id="endpointMaxTokens" min="256" step="1" placeholder="16384" />
+          </label>
+          <label>Context window
+            <input type="number" id="endpointContext" min="256" step="1" placeholder="optional" />
+          </label>
+        </div>
+        <div class="key-state" id="endpointState" role="status"></div>
+      </form>
+      <div class="popover-foot key-actions">
+        <button type="button" class="secondary" id="endpointTest">Test</button>
+        <button type="button" id="endpointSave">Add</button>
+      </div>
+    </div>
+
     <div class="modal-popover" id="keyModal" hidden>
       <div class="popover-head">
         <div>
@@ -368,12 +405,15 @@
             <strong>API models</strong>
             <span class="models-caption">Hosted. Billed to your own account.</span>
           </div>
+          <button type="button" class="icon-button" id="endpointAddBtn" aria-label="Add any OpenAI-compatible endpoint: a URL, a key and a model" data-balloon-pos="left">Add endpoint</button>
         </div>
         <div class="models-list" id="apiModels"></div>
         <div class="models-note">
           Keys come from the agent's environment, or from
           <code>.aida/keys/&lt;name&gt;</code> — never from <code>config.json</code>,
           which is meant to be committed, and never from the extension.
+          An endpoint you add keeps its URL in <code>.aida/endpoints.json</code>
+          for the same reason.
           Tick a model to offer it in <strong>Chat</strong>, where you pick which
           one answers; nothing is offered until you tick it. Ticks are kept in
           <code>.aida/models.json</code>.
