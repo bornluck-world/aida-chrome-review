@@ -284,8 +284,8 @@
     <div class="modal-popover" id="endpointModal" hidden>
       <div class="popover-head">
         <div>
-          <strong>Add an endpoint</strong>
-          <span class="popover-caption">Any OpenAI-compatible <code>/chat/completions</code>. Test it, then Add.</span>
+          <strong id="endpointTitle">Add an endpoint</strong>
+          <span class="popover-caption" id="endpointCaption">Any OpenAI-compatible <code>/chat/completions</code>. Test it, then Add.</span>
         </div>
         <button type="button" class="icon-button" id="endpointCancel" aria-label="Close without adding" data-balloon-pos="left">Close</button>
       </div>
@@ -296,7 +296,7 @@
         <label>API URL
           <input type="url" id="endpointUrl" spellcheck="false" placeholder="https://…/v1" required />
         </label>
-        <label>API key
+        <label id="endpointKeyRow">API key
           <input type="password" id="endpointKey" spellcheck="false" placeholder="Paste the key" required />
         </label>
         <label>Model
@@ -310,6 +310,10 @@
             <input type="number" id="endpointContext" min="256" step="1" placeholder="optional" />
           </label>
         </div>
+        <label class="endpoint-check">
+          <input type="checkbox" id="endpointTools" checked />
+          Tool calls — let the model run commands and read pages
+        </label>
         <div class="key-state" id="endpointState" role="status"></div>
       </form>
       <div class="popover-foot key-actions">

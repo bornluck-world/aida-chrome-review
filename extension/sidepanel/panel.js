@@ -5380,6 +5380,9 @@ function providerRow(listEl, item) {
   if (item.ok !== false && item.model) label.append(modelTick(name, item.model, ticked));
   else if (item.ok === false) label.append(unavailableTick());
   label.append(span);
+  // Added from Models → API, so everything but its key can be changed from
+  // here (D253). Left of the key chip: the key is the one thing it cannot edit.
+  if (item.endpoint) label.append(editChip(name));
   // Any keyed provider, working or broken — a broken one is the likeliest to
   // need a key typed into it, so the row it offers must be the same row.
   if (item.key) label.append(keyChip(item, name));
@@ -5576,7 +5579,7 @@ function apiMetaRow(model) {
 
   // Measured, so it gets its own chip rather than sitting in the free-text
   // strengths where it reads like another card claim.
-  if (model.tools) row.append(toolTag());
+  if (model.tools) row.append(toolTag(model.stated));
 
   for (const tag of model.strengths ?? []) {
     if (tag === 'calls tools') continue; // already shown, measured
@@ -8335,6 +8338,7 @@ function endpointFields() {
     model: el('endpointModel').value.trim(),
     maxTokens: number('endpointMaxTokens'),
     contextTokens: number('endpointContext'),
+    tools: el('endpointTools').checked,
   };
 }
 
@@ -8344,11 +8348,53 @@ function endpointState(text, kind = '') {
   box.className = `key-state${kind ? ` is-${kind}` : ''}`;
 }
 
+/**
+ * The endpoint being edited, or null while adding (D253).
+ *
+ * One form for both: the fields are the same, and two dialogs would be two
+ * places for them to drift apart. Editing takes away the two things that are
+ * not editable — the name, which is also the key file's name, and the key,
+ * which is changed from its own chip like every other provider's.
+ */
+let endpointEditing = null;
+
+function endpointMode(editing) {
+  endpointEditing = editing;
+  el('endpointTitle').textContent = editing ? `Edit ${editing}` : 'Add an endpoint';
+  const path = document.createElement('code');
+  path.textContent = '/chat/completions';
+  el('endpointCaption').replaceChildren(...(editing
+    ? ['The key is not here — change it with the key chip. Test uses the stored one.']
+    : ['Any OpenAI-compatible ', path, '. Test it, then Add.']));
+  el('endpointName').disabled = Boolean(editing);
+  el('endpointKeyRow').hidden = Boolean(editing);
+  el('endpointSave').textContent = editing ? 'Save' : 'Add';
+}
+
 function openEndpointDialog() {
   el('endpointForm').reset();
+  endpointMode(null);
   endpointState('');
   el('endpointModal').hidden = false;
   el('endpointName').focus();
+}
+
+/** The same form, filled from what is stored. */
+async function openEndpointEditor(name) {
+  const res = await send(MSG.ENDPOINT_GET, { name });
+  if (!res.ok) return notice(`Could not open ${name}: ${explainReply(res)}`);
+  const d = res.data;
+  el('endpointForm').reset();
+  endpointMode(name);
+  el('endpointName').value = d.name;
+  el('endpointUrl').value = d.baseUrl;
+  el('endpointModel').value = d.model;
+  el('endpointMaxTokens').value = d.maxTokens ?? '';
+  el('endpointContext').value = d.contextTokens ?? '';
+  el('endpointTools').checked = d.tools !== false;
+  endpointState('');
+  el('endpointModal').hidden = false;
+  el('endpointUrl').focus();
 }
 
 function closeEndpointDialog() {
@@ -8358,11 +8404,11 @@ function closeEndpointDialog() {
   el('endpointModal').hidden = true;
 }
 
-/** Missing fields, said before a request is spent on them. */
-function endpointMissing(fields) {
+/** Missing fields, said before a request is spent on them. An edit has no key field. */
+function endpointMissing(fields, editing = false) {
   const missing = [
     ['name', 'a name'], ['baseUrl', 'the API URL'], ['key', 'the API key'], ['model', 'the model'],
-  ].filter(([k]) => !fields[k]).map(([, said]) => said);
+  ].filter(([k]) => !fields[k] && !(editing && k === 'key')).map(([, said]) => said);
   return missing.length ? `Enter ${missing.join(', ')}.` : null;
 }
 
@@ -8373,8 +8419,9 @@ function endpointBusy(busy) {
 
 async function testEndpointForm() {
   const fields = endpointFields();
-  // A test needs no name, so its absence is not held against it here.
-  const missing = endpointMissing({ ...fields, name: fields.name || 'x' });
+  // A test needs no name, so its absence is not held against it here. An edit
+  // sends the name with no key, and the agent uses the one it has stored.
+  const missing = endpointMissing({ ...fields, name: fields.name || 'x' }, Boolean(endpointEditing));
   if (missing) return endpointState(missing, 'bad');
   endpointBusy(true);
   endpointState('Sending one short message…');
@@ -8400,12 +8447,13 @@ el('endpointForm')?.addEventListener('submit', (event) => {
 });
 
 el('endpointSave')?.addEventListener('click', async () => {
-  const fields = endpointFields();
-  const missing = endpointMissing(fields);
+  const editing = endpointEditing;
+  const fields = editing ? { ...endpointFields(), name: editing } : endpointFields();
+  const missing = endpointMissing(fields, Boolean(editing));
   if (missing) return endpointState(missing, 'bad');
   endpointBusy(true);
-  endpointState('Adding…');
-  const res = await send(MSG.ENDPOINT_ADD, fields);
+  endpointState(editing ? 'Saving…' : 'Adding…');
+  const res = await send(editing ? MSG.ENDPOINT_UPDATE : MSG.ENDPOINT_ADD, fields);
   endpointBusy(false);
   if (!res.ok) return endpointState(keyFailure(res), 'bad');
   closeEndpointDialog();
@@ -8506,6 +8554,26 @@ function keyChip(item, name) {
     event.preventDefault();
     event.stopPropagation();
     openKeyDialog(name, item);
+  });
+  return chip;
+}
+
+/**
+ * Edit an added endpoint's URL, model, limits and tool calls (D253). The key
+ * chip beside it is the way to its key. A chip for the same reason the key is
+ * one: the row is a `<label>`, and a click must not tick the model on its way.
+ */
+function editChip(name) {
+  const chip = document.createElement('button');
+  chip.type = 'button';
+  chip.className = 'key-chip edit-chip';
+  chip.textContent = 'edit';
+  chip.title = `Edit ${name}'s URL, model and limits`;
+  chip.setAttribute('aria-label', chip.title);
+  chip.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openEndpointEditor(name);
   });
   return chip;
 }
@@ -9663,11 +9731,14 @@ function tokens(n) {
  * that the two disagree — its card leads with agentic tool use and its calls
  * arrive as prose that never runs.
  */
-function toolTag() {
+function toolTag(stated = false) {
   const chip = document.createElement('span');
   chip.className = 'meta-tag is-tool';
   chip.textContent = 'tool calls';
-  chip.title = 'Measured here: this model calls a declared function and uses the result';
+  // An added endpoint's is the form's checkbox, not a measurement (D253).
+  chip.title = stated
+    ? 'On for this endpoint. Untick Tool calls under edit to turn it off.'
+    : 'Measured here: this model calls a declared function and uses the result';
   return chip;
 }
 

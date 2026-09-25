@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { downloadModel, modelStatus, deleteModel } from '../providers/model-store.js';
-import { saveProviderKey, deleteProviderKey } from '../providers/keys.js';
+import { saveProviderKey, deleteProviderKey, providerKey } from '../providers/keys.js';
 import { resolveApiEntry } from '../providers/api-catalog.js';
 import { createOpenAICompatProvider } from '../providers/openai-compat.js';
 import { createAnthropicProvider } from '../providers/anthropic.js';
@@ -12,7 +12,7 @@ const FACTORIES_FOR_TEST = {
 };
 import { persistProviderDevice, persistProviderModel, persistProviderFields } from '../config.js';
 import {
-  validateEndpoint, saveEndpoint, removeEndpoint, endpointProvider,
+  validateEndpoint, saveEndpoint, removeEndpoint, endpointProvider, readEndpoint,
   MIN_MAX_TOKENS, DEFAULT_MAX_TOKENS,
 } from '../providers/endpoints.js';
 import { selectedModels, setSelectedModels } from '../providers/selection.js';
@@ -104,9 +104,15 @@ export function providerRoutes(ctx) {
    * the reply.
    *
    * Throwaway: nothing is written, and the key is used for this one request.
+   *
+   * With no key but the name of an added endpoint, its stored key is used
+   * (D253): the edit form has no key field — the key is changed from its own
+   * dialog — and editing the URL or the model still deserves a Test.
    */
   router.post('/endpoints/test', async (req, res) => {
-    const key = typeof req.body?.key === 'string' ? req.body.key.trim() : '';
+    const typed = typeof req.body?.key === 'string' ? req.body.key.trim() : '';
+    const stored = !typed && isEndpoint(req.body?.name) ? providerKey(req.body.name, 'openai-compat') : null;
+    const key = typed || stored || '';
     if (!key) return res.status(400).json({ ok: false, error: 'invalid_key', detail: 'Enter the API key.' });
     let record;
     try {
@@ -196,6 +202,43 @@ export function providerRoutes(ctx) {
     res.json({ name, usable, model: record.model, ...ctx.providers.keyStatus(name) });
   });
 
+  /**
+   * Change an endpoint's URL, model, limits or tool calls (D253).
+   *
+   * Never its key — that has its own dialog, the same one every keyed provider
+   * uses — and never its name, which is also its key file's name and its ticks'
+   * key. A key sent here is ignored rather than saved.
+   */
+  router.put('/endpoints/:name', (req, res) => {
+    const { name } = req.params;
+    if (!isEndpoint(name)) {
+      return res.status(404).json({ error: 'not_an_endpoint', detail: `"${name}" was not added from Models → API.` });
+    }
+    let record;
+    try {
+      const taken = new Set([...Object.keys(ctx.config.providers ?? {}), ...SUB_NAMES]);
+      taken.delete(name);
+      ({ record } = validateEndpoint({ ...req.body, name }, { taken }));
+    } catch (err) {
+      return res.status(400).json({ error: err.code ?? 'invalid_request', detail: err.message });
+    }
+
+    const before = ctx.config.providers[name].model;
+    saveEndpoint(ctx.config.home, name, record);
+    ctx.config.providers[name] = endpointProvider(record);
+    const usable = ctx.providers.reload(name);
+    // A tick names a model id. Renaming the model moves the tick with it, so
+    // the endpoint does not vanish from Chat for having been corrected.
+    if (record.model !== before) {
+      const ticked = selectedModels(name, homeOpts());
+      if (ticked.includes(before)) {
+        setSelectedModels(name, ticked.map((id) => (id === before ? record.model : id)), homeOpts());
+      }
+    }
+    log.info('endpoint_updated', { name, usable, modelChanged: record.model !== before });
+    res.json({ name, usable, model: record.model, ...ctx.providers.keyStatus(name) });
+  });
+
   /** Remove an endpoint, its key and its tick. Only an endpoint — never a configured provider. */
   router.delete('/endpoints/:name', (req, res) => {
     const { name } = req.params;
@@ -214,6 +257,22 @@ export function providerRoutes(ctx) {
   /** What the add form needs to know without hard-coding it twice. */
   router.get('/endpoints/limits', (req, res) => {
     res.json({ minMaxTokens: MIN_MAX_TOKENS, defaultMaxTokens: DEFAULT_MAX_TOKENS });
+  });
+
+  /**
+   * One endpoint, whole, for the edit form (D253) — after `limits`, which this
+   * would otherwise swallow as a name.
+   *
+   * The full URL comes back here and nowhere else: `/providers` shows the host
+   * only. This route is behind the same token as the one that stored it, and
+   * the form cannot edit a URL it is not shown. The key never comes back.
+   */
+  router.get('/endpoints/:name', (req, res) => {
+    const found = isEndpoint(req.params.name) ? readEndpoint(ctx.config.home, req.params.name) : null;
+    if (!found) {
+      return res.status(404).json({ error: 'not_an_endpoint', detail: `"${req.params.name}" was not added from Models → API.` });
+    }
+    res.json(found);
   });
 
   router.post('/providers/:name/test', async (req, res) => {

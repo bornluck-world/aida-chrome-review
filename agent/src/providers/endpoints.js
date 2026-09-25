@@ -150,7 +150,23 @@ export function validateEndpoint(input, { taken = new Set() } = {}) {
       model,
       maxTokens,
       ...(context !== null ? { contextTokens: context } : {}),
+      // On unless unticked (D253): anything but an explicit `false` is on.
+      tools: input?.tools !== false,
     },
+  };
+}
+
+/** One stored endpoint, as the edit form needs it, or null. */
+export function readEndpoint(home, name) {
+  const record = readEndpoints(home)[name];
+  if (!record) return null;
+  return {
+    name,
+    baseUrl: record.baseUrl,
+    model: record.model,
+    maxTokens: record.maxTokens,
+    contextTokens: record.contextTokens ?? null,
+    tools: record.tools !== false,
   };
 }
 
@@ -191,6 +207,11 @@ export function endpointProvider(record) {
       id: record.model,
       maxOutputTokens: record.maxTokens,
       ...(record.contextTokens ? { contextTokens: record.contextTokens } : {}),
+      // A record saved before D253 has no `tools`, and is on like the rest.
+      tools: record.tools !== false,
+      // Said by the person who added it, not measured here — the panel's tool
+      // tag must not claim otherwise.
+      stated: true,
     }],
   };
 }

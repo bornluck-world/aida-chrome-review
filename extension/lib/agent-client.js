@@ -371,8 +371,8 @@ export async function saveProviderKey({ name, key }) {
  * An OpenAI-compatible endpoint, from the Models → API form (D251). Only the
  * fields the agent reads are sent: whatever else the page holds stays there.
  */
-const endpointFields = ({ name, baseUrl, key, model, maxTokens, contextTokens } = {}) => (
-  { name, baseUrl, key, model, maxTokens, contextTokens }
+const endpointFields = ({ name, baseUrl, key, model, maxTokens, contextTokens, tools } = {}) => (
+  { name, baseUrl, key, model, maxTokens, contextTokens, tools }
 );
 
 export async function testEndpoint(fields) {
@@ -381,6 +381,17 @@ export async function testEndpoint(fields) {
 
 export async function addEndpoint(fields) {
   return request('/endpoints', { method: 'POST', body: endpointFields(fields) });
+}
+
+/** One added endpoint as stored, for the edit form (D253). Never its key. */
+export async function getEndpoint(name) {
+  return request(`/endpoints/${encodeURIComponent(name)}`);
+}
+
+/** Change an endpoint. The key is left out: it is changed from its own dialog. */
+export async function updateEndpoint(fields) {
+  const { key: _key, ...rest } = endpointFields(fields);
+  return request(`/endpoints/${encodeURIComponent(fields.name)}`, { method: 'PUT', body: rest });
 }
 
 export async function removeEndpoint(name) {

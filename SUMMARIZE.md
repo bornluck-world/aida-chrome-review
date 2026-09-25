@@ -249,6 +249,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D250](#d250) | The same five prerequisites on Windows, through winget | 2026-09-24 |
 | [D251](#d251) | Any OpenAI-compatible endpoint, added from Models → API | 2026-09-25 |
 | [D252](#d252) | A provider that cannot run keeps its place in the tick column | 2026-09-25 |
+| [D253](#d253) | An added endpoint can be edited, and every API model is offered tools | 2026-09-25 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -13453,3 +13454,71 @@ Chrome: the two keyless catalogue rows show the faded box in the column of a
 working row's tick, with their text aligned under its name. Full suite 1,406
 total, 1,391 passing, 1 failing (the pre-existing macOS `coveredByCapture`
 assertion), 14 skipped.
+
+## D253
+### An added endpoint can be edited, and every API model is offered tools
+
+Requested: edit everything about an endpoint added from Models → API except its
+key — which stays with the `key: file` chip — from an **edit** button on the
+left of that chip; and allow tool calls by default for everything under API.
+
+**Edit is the Add form, filled in.** One form rather than two, because the
+fields are the same and two dialogs would be two places for them to drift. The
+chip opens it with the stored URL, model, max tokens, context window and tool
+setting, and takes away the two things that are not editable: the **name**,
+shown but disabled, because it is also the key file's name and the ticks' key;
+and the **key field**, hidden, because every keyed provider changes its key
+from the same chip and an endpoint should not be the exception. The edit chip
+sits left of the key chip and takes over its right-alignment; a click on it,
+like one on the key chip, stops the row's `<label>` from toggling the tick on
+its way past.
+
+**Routes.** `GET /endpoints/:name` returns the stored record whole — the full
+URL included, which `/providers` never sends (host only). It is the only way to
+edit a URL, and it sits behind the same token as the route that stored it. It
+is registered after `/endpoints/limits`, which it would otherwise swallow as a
+name. `PUT /endpoints/:name` validates exactly as an add does — its own name is
+not "taken" — keeps `addedAt`, rebuilds the provider, and **moves the tick** if
+the model id changed, so correcting a model does not make the endpoint vanish
+from Chat. A key sent to it is ignored, not saved; the extension's client
+strips it before sending. `POST /endpoints/test` with no key and the name of an
+added endpoint uses that endpoint's stored key, so an edited URL can still be
+tested — **only an added endpoint lends its key**: a catalogued provider's key
+sent to whatever URL the form holds would be a way to hand it to anyone.
+
+**Tools.** `openai-compat`'s `supportsTools` was `entry.tools ?? config.tools
+?? false`; it is now `?? true`. Every API model AIDA lists was either measured
+calling tools (the catalogue's all say `tools: true` already) or added by a
+person for this agent, and a model offered no tools can only describe commands
+in prose. Off is a stated `tools: false`, never an absence. The endpoint form
+gains a **Tool calls** checkbox, ticked by default and stored per endpoint; a
+record saved before this change has no field and reads as on. The row's "tool
+calls" tag said "Measured here" — true of the catalogue, not of a checkbox — so
+an endpoint's model carries `stated: true` and the tag says where it came from.
+The comment in the adapter that said tool use "is not mapped onto this API's
+function-calling shape yet" was stale — the adapter sends `tools` and runs
+its own tool loop, and `openai-tools.test.js` exercises both — and is gone.
+
+**A test that read the developer's real home.** `with no key and no config,
+Chat offers every catalogued model` called `loadConfig()` with the default
+home, and since D251 that merges the endpoints stored there — so it failed on
+this machine the moment an endpoint was added. It now builds from a temporary
+home.
+
+**Verification:** 11 new tests: in `endpoints.test.js`, tools on unless
+unticked, an old record reading as on, `GET` returning the record without the
+key and not shadowing `limits`, `PUT` changing URL/model/limits/tools but never
+the key and moving the tick, an edit validated like an add and refused for a
+non-endpoint, Test with the stored key and **not** with a catalogued
+provider's, the real extension client reading and editing through the real
+routes, and the lifted form helpers in edit mode; in `openai-tools.test.js`, an
+API model that says nothing about tools is offered them. Five mutations, each
+caught — the fifth (any provider lends its key) only after its test was given a
+catalogued provider that actually had a key to lend. Checked in the real panel,
+served as the web panel and driven in headless Chrome against a fake gateway:
+edit opens filled, the tick survives the click, Test answers on the stored key,
+Save stores the change and keeps the tick, and Add afterwards is Add again. The
+screenshots caught the key field still showing in edit mode (the form's
+`display: grid` on labels outranks `[hidden]`) and a 12px gap between the chips;
+both fixed and re-checked. Full suite 1,414 total, 1,399 passing, 1 failing
+(the pre-existing macOS `coveredByCapture` assertion), 14 skipped.

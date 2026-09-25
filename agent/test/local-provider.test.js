@@ -159,8 +159,12 @@ test('with no key and no config, Chat offers every catalogued model', async () =
   const previousConfig = process.env.AIDA_CONFIG;
   delete process.env.ANTHROPIC_API_KEY;
   process.env.AIDA_CONFIG = join(tmpdir(), 'aida-no-such-config.json');
+  // A home of its own as well: `loadConfig` adds the endpoints stored in the
+  // home (D251), so the default one made this test fail on any machine where
+  // somebody had added an endpoint.
+  const home = mkdtempSync(join(tmpdir(), 'aida-zero-config-'));
   try {
-    const config = loadConfig();
+    const config = loadConfig({ home });
     assert.deepEqual(Object.keys(config.providers), INVENTED);
     for (const [id, entry] of Object.entries(config.providers)) {
       // A hosted preset is listed the same way, by name only. It reports
@@ -174,6 +178,7 @@ test('with no key and no config, Chat offers every catalogued model', async () =
     if (previousKey !== undefined) process.env.ANTHROPIC_API_KEY = previousKey;
     if (previousConfig === undefined) delete process.env.AIDA_CONFIG;
     else process.env.AIDA_CONFIG = previousConfig;
+    rmSync(home, { recursive: true, force: true });
   }
 });
 

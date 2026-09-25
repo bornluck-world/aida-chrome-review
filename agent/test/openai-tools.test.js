@@ -177,6 +177,22 @@ test('tool support is read per model, and follows a switch', () => {
   assert.equal(p.contextTokens, 8_000);
 });
 
+test('an API model that says nothing about tools is offered them (D253)', () => {
+  // Every model under Models → API: the catalogue's were measured calling
+  // tools, and anything else was added by a person for this agent. Off is a
+  // stated `tools: false`, never an absence.
+  const p = createOpenAICompatProvider({
+    name: 'test',
+    apiKey: 'k',
+    config: { baseUrl: 'https://example.test/v1', model: 'plain', models: [{ id: 'plain' }, { id: 'off', tools: false }] },
+  });
+  assert.equal(p.supportsTools, true);
+  p.setModel('off');
+  assert.equal(p.supportsTools, false);
+  const bare = createOpenAICompatProvider({ name: 't', apiKey: 'k', config: { baseUrl: 'https://example.test/v1', model: 'x' } });
+  assert.equal(bare.supportsTools, true, 'no shortlist at all is on too');
+});
+
 test('per-model knobs reach the wire in the vendor shape', async () => {
   // `reasoning: { effort }` is OpenRouter's, `chat_template_kwargs` is Agnes's.
   // Neither is a house convention, so neither is invented for a model that

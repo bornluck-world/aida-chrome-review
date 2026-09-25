@@ -120,6 +120,8 @@ export const MSG = {
   ENDPOINT_TEST: 'aida/endpointTest',
   ENDPOINT_ADD: 'aida/endpointAdd',
   ENDPOINT_REMOVE: 'aida/endpointRemove',
+  ENDPOINT_GET: 'aida/endpointGet',
+  ENDPOINT_UPDATE: 'aida/endpointUpdate',
   // Reasoning effort and the thinking switch, both per model.
   SET_PROVIDER_OPTIONS: 'aida/setProviderOptions',
   // Which of a local or API provider's models appear in the Chat picker. The

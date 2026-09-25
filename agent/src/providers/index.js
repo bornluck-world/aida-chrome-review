@@ -138,7 +138,7 @@ export function createRegistry(config) {
     if (!entry?.endpoint) return {};
     let host = null;
     try { host = new URL(entry.baseUrl).host; } catch { /* a stored URL was validated on the way in */ }
-    return { endpoint: { host, model: entry.model, maxTokens: entry.maxTokens } };
+    return { endpoint: { host, model: entry.model, maxTokens: entry.maxTokens, tools: entry.models?.[0]?.tools !== false } };
   }
 
   const defaultName =

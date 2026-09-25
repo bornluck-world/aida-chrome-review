@@ -349,10 +349,11 @@ test('the form sends empty numbers as absent, so the agent\'s defaults apply', (
     endpointName: ' gw ', endpointUrl: ' https://gw.example/v1 ', endpointKey: ' k ', endpointModel: ' M ',
     endpointMaxTokens: '', endpointContext: '128000',
   };
-  const el = (id) => ({ value: values[id] });
+  const el = (id) => (id === 'endpointTools' ? { checked: false } : { value: values[id] });
   const endpointFields = lift('endpointFields', { el });
   assert.deepEqual(endpointFields(), {
     name: 'gw', baseUrl: 'https://gw.example/v1', key: 'k', model: 'M', maxTokens: undefined, contextTokens: 128000,
+    tools: false,
   });
 });
 
@@ -360,4 +361,152 @@ test('the form names what is missing before it sends anything', () => {
   const endpointMissing = lift('endpointMissing', {});
   assert.equal(endpointMissing({ name: 'gw', baseUrl: 'u', key: 'k', model: 'm' }), null);
   assert.equal(endpointMissing({ name: 'gw', baseUrl: '', key: '', model: 'm' }), 'Enter the API URL, the API key.');
+  assert.equal(endpointMissing({ name: 'gw', baseUrl: 'u', key: '', model: 'm' }, true), null,
+    'an edit has no key field; the stored key is used');
+  assert.equal(endpointMissing({ name: 'gw', baseUrl: '', key: '', model: 'm' }, true), 'Enter the API URL.');
+});
+
+/* ---------- Edit (D253) ---------- */
+
+const put = (agent, path, body) => agent.fetch(path, {
+  method: 'PUT', headers: { ...json, ...bearer(agent) }, body: JSON.stringify(body),
+});
+
+test('tool calls are on for an added endpoint unless unticked', async (t) => {
+  const gw = await fakeGateway(t);
+  const { agent } = await agentIn(t);
+  await post(agent, '/endpoints', { name: 'on', baseUrl: gw.base, key: KEY, model: MODEL });
+  await post(agent, '/endpoints', { name: 'off', baseUrl: gw.base, key: KEY, model: MODEL, tools: false });
+  assert.equal(agent.ctx.providers.resolve('on').supportsTools, true);
+  assert.equal(agent.ctx.providers.resolve('off').supportsTools, false);
+  const rows = await providers(agent);
+  assert.equal(rows.find((p) => p.name === 'on').endpoint.tools, true);
+  assert.equal(rows.find((p) => p.name === 'off').endpoint.tools, false);
+});
+
+test('an endpoint stored before tool calls were recorded has them on', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'aida-endpoints-old-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(join(home, 'endpoints.json'), JSON.stringify({
+    v: 1, endpoints: { old: { baseUrl: 'https://gw.example/v1', model: MODEL, maxTokens: 4096 } },
+  }));
+  const { agent } = await agentIn(t, home);
+  assert.equal(agent.ctx.config.providers.old.models[0].tools, true);
+});
+
+test('the edit form reads an endpoint back whole, without its key', async (t) => {
+  const gw = await fakeGateway(t);
+  const { agent } = await agentIn(t);
+  await post(agent, '/endpoints', { name: 'gw', baseUrl: gw.base, key: KEY, model: MODEL, maxTokens: 8192, contextTokens: 131_072 });
+
+  const res = await agent.fetch('/endpoints/gw', { headers: bearer(agent) });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.deepEqual(body, {
+    name: 'gw', baseUrl: gw.base, model: MODEL, maxTokens: 8192, contextTokens: 131_072, tools: true,
+  });
+  assert.ok(!JSON.stringify(body).includes(KEY));
+
+  const limits = await agent.fetch('/endpoints/limits', { headers: bearer(agent) });
+  assert.equal((await limits.json()).minMaxTokens, MIN_MAX_TOKENS, 'not swallowed as an endpoint name');
+  assert.equal((await agent.fetch('/endpoints/openrouter', { headers: bearer(agent) })).status, 404);
+  assert.equal((await agent.fetch('/endpoints/gw')).status, 401, 'the full URL needs the token');
+});
+
+test('editing changes the URL, model, limits and tool calls, and never the key', async (t) => {
+  const gw = await fakeGateway(t);
+  const { agent, home } = await agentIn(t);
+  await post(agent, '/endpoints', { name: 'gw', baseUrl: 'https://wrong.example/v1', key: KEY, model: 'old-model' });
+  const configBefore = existsSync(agent.ctx.config.configFile) ? readFileSync(agent.ctx.config.configFile, 'utf8') : null;
+
+  const res = await put(agent, '/endpoints/gw', {
+    baseUrl: `${gw.base}/chat/completions`, model: MODEL, maxTokens: 2048, contextTokens: 65_536, tools: false,
+    key: 'a-key-sent-here-is-ignored',
+  });
+  const body = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(body));
+  assert.equal(body.usable, true);
+
+  const stored = JSON.parse(readFileSync(join(home, 'endpoints.json'), 'utf8')).endpoints.gw;
+  assert.equal(stored.baseUrl, gw.base, 'normalised as an add is');
+  assert.equal(stored.model, MODEL);
+  assert.equal(stored.maxTokens, 2048);
+  assert.equal(stored.contextTokens, 65_536);
+  assert.equal(stored.tools, false);
+  assert.ok(stored.addedAt, 'still the endpoint that was added, not a new one');
+  assert.equal(readFileSync(join(home, 'keys', 'gw'), 'utf8').trim(), KEY, 'the key is changed from its own dialog');
+
+  const row = (await providers(agent)).find((p) => p.name === 'gw');
+  assert.deepEqual(row.selected, [MODEL], 'the tick follows the renamed model');
+  assert.equal(agent.ctx.providers.resolve('gw').supportsTools, false);
+
+  // The edited endpoint is the one Chat now talks to.
+  let text = '';
+  for await (const e of agent.ctx.providers.resolve('gw').stream({ messages: [{ role: 'user', content: 'hi' }] })) {
+    if (e.type === 'text') text += e.text;
+  }
+  assert.equal(text, 'Received, loud and clear.');
+  assert.equal(gw.seen.at(-1).body.max_tokens, 2048);
+  assert.equal(gw.seen.at(-1).auth, `Bearer ${KEY}`);
+
+  const configAfter = existsSync(agent.ctx.config.configFile) ? readFileSync(agent.ctx.config.configFile, 'utf8') : null;
+  assert.equal(configAfter, configBefore);
+});
+
+test('an edit is checked as an add is, and only an endpoint can be edited', async (t) => {
+  const gw = await fakeGateway(t);
+  const { agent, home } = await agentIn(t);
+  await post(agent, '/endpoints', { name: 'gw', baseUrl: gw.base, key: KEY, model: MODEL });
+
+  const bad = await put(agent, '/endpoints/gw', { baseUrl: gw.base, model: MODEL, maxTokens: 10 });
+  assert.equal(bad.status, 400);
+  assert.equal((await bad.json()).error, 'invalid_max_tokens');
+  assert.equal(JSON.parse(readFileSync(join(home, 'endpoints.json'), 'utf8')).endpoints.gw.maxTokens, DEFAULT_MAX_TOKENS,
+    'a refused edit changes nothing');
+
+  const same = await put(agent, '/endpoints/gw', { baseUrl: gw.base, model: MODEL });
+  assert.equal(same.status, 200, 'its own name is not "taken"');
+
+  const other = await put(agent, '/endpoints/openrouter', { baseUrl: gw.base, model: MODEL });
+  assert.equal(other.status, 404);
+  assert.equal((await other.json()).error, 'not_an_endpoint');
+});
+
+test('Test on the edit form uses the stored key', async (t) => {
+  const gw = await fakeGateway(t);
+  const { agent, home } = await agentIn(t);
+  await post(agent, '/endpoints', { name: 'gw', baseUrl: gw.base, key: KEY, model: MODEL });
+
+  const res = await post(agent, '/endpoints/test', { name: 'gw', baseUrl: gw.base, model: MODEL });
+  const body = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(body));
+  assert.equal(gw.seen.at(-1).auth, `Bearer ${KEY}`);
+
+  // A catalogued provider with a key of its own, which must not be lent out:
+  // this route would send it to whatever URL the form holds.
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  mkdirSync(join(home, 'keys'), { recursive: true });
+  writeFileSync(join(home, 'keys', 'openrouter'), KEY);
+  const stranger = await post(agent, '/endpoints/test', { name: 'openrouter', baseUrl: gw.base, model: MODEL });
+  assert.equal(stranger.status, 400, 'only an added endpoint lends its key to a test');
+  assert.equal((await stranger.json()).error, 'invalid_key');
+});
+
+test('the extension client reads and edits an endpoint through the real routes, sending no key', async (t) => {
+  const gw = await fakeGateway(t);
+  const { agent, home } = await agentIn(t);
+  const client = await clientFor(agent);
+  t.after(() => { delete globalThis.chrome; });
+  await client.addEndpoint({ name: 'gw', baseUrl: gw.base, key: KEY, model: MODEL });
+
+  const got = await client.getEndpoint('gw');
+  assert.equal(got.baseUrl, gw.base);
+
+  const updated = await client.updateEndpoint({ ...got, maxTokens: 4096, tools: false, key: 'not sent' });
+  assert.equal(updated.usable, true);
+  const stored = JSON.parse(readFileSync(join(home, 'endpoints.json'), 'utf8')).endpoints.gw;
+  assert.equal(stored.maxTokens, 4096);
+  assert.equal(stored.tools, false);
+  assert.equal(readFileSync(join(home, 'keys', 'gw'), 'utf8').trim(), KEY);
 });

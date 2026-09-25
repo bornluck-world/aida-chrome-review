@@ -76,6 +76,8 @@ export function createHandlers(extras = {}) {
     [MSG.ENDPOINT_TEST]: (fields = {}) => agent.testEndpoint(fields),
     [MSG.ENDPOINT_ADD]: (fields = {}) => agent.addEndpoint(fields),
     [MSG.ENDPOINT_REMOVE]: ({ name }) => agent.removeEndpoint(name),
+    [MSG.ENDPOINT_GET]: ({ name }) => agent.getEndpoint(name),
+    [MSG.ENDPOINT_UPDATE]: (fields = {}) => agent.updateEndpoint(fields),
     [MSG.SET_PROVIDER_OPTIONS]: ({ name, ...options }) => agent.setProviderOptions({ name, options }),
     [MSG.SET_PROVIDER_MODELS]: ({ name, models }) => agent.setProviderModels({ name, models }),
     [MSG.PANEL_STATE]: () => agent.panelState(),

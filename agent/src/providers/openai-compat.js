@@ -787,10 +787,6 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     }
   }
 
-  // Tool use is not mapped onto this API's function-calling shape yet, so the
-  // chat route must not offer tools to it — a model handed tools by an adapter
-  // that drops them describes commands in prose instead of calling anything.
-  // See PLAN.md open question 5.
   return {
     name,
     count(text) { return estimateTokens(text); },
@@ -805,12 +801,17 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     // hundreds of models; the picker shows the few that were chosen.
     models: config.models ?? null,
     baseUrl,
-    // Per *model*, not per adapter, and measured rather than assumed: one
-    // endpoint can serve models that differ on this. Both are getters because
-    // `setModel` changes which model is selected, and a snapshot would keep
-    // answering for the previous one.
+    // Per *model*, not per adapter: one endpoint can serve models that differ
+    // on this. Both are getters because `setModel` changes which model is
+    // selected, and a snapshot would keep answering for the previous one.
+    //
+    // **On unless a model says otherwise** (D253). Every API model AIDA lists
+    // was either measured calling tools or added by a person for this agent,
+    // and a model offered no tools can only describe commands in prose. The
+    // way to turn it off for one model is `tools: false` on its entry — for an
+    // added endpoint, the checkbox on its form.
     get supportsTools() {
-      return Boolean(entry()?.tools ?? config.tools ?? false);
+      return Boolean(entry()?.tools ?? config.tools ?? true);
     },
     get contextTokens() {
       return entry()?.contextTokens ?? config.contextTokens ?? null;
