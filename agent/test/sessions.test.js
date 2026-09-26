@@ -485,6 +485,49 @@ test('a turn cut before it spoke is stored for what it ran', async (t) => {
   assert.equal(back.messages.at(-1).tools[0].command, 'Get-Date');
 });
 
+test('a turn stopped while it was thinking is stored for its reasoning', async (t) => {
+  // The scribe writes a turn once it has words, runs *or* reasoning (D254). A
+  // turn stopped mid-thought has only the last, and a route that refused it
+  // refused every later save of the conversation, because a save sends the
+  // whole archive: the agent wrote a line it would not take back.
+  const { startTestAgent } = await import('./helpers.js');
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+  const created = await (await agent.fetch('/sessions', { method: 'POST', headers: auth, body: '{}' })).json();
+  const patch = async (messages) => (await agent.fetch(`/sessions/${created.id}`, {
+    method: 'PATCH', headers: auth, body: JSON.stringify({ messages }),
+  })).status;
+
+  const stopped = { role: 'assistant', content: '', ending: 'stopped', took: 7048, thinking: 'Checking the repo layout first.' };
+  const around = [
+    { role: 'user', content: 'look at the middleware' },
+    stopped,
+    { role: 'user', content: 'go on' },
+    { role: 'assistant', content: 'Done.' },
+  ];
+  assert.equal(await patch(around), 200, 'reasoning and no words is a record');
+
+  // Still the evidence that earns it: empty reasoning is no reasoning.
+  assert.equal(await patch([{ role: 'assistant', content: '', thinking: '' }]), 400);
+  assert.equal(await patch([{ role: 'user', content: '', thinking: 'x' }]), 400);
+
+  const back = await (await agent.fetch(`/sessions/${created.id}`, { headers: auth })).json();
+  const kept = back.messages.find((m) => m.ending === 'stopped');
+  assert.equal(kept.content, '');
+  assert.equal(kept.thinking, 'Checking the repo layout first.');
+});
+
+test('the route accepts every line the scribe would write', async () => {
+  // The two rules side by side, so they cannot drift apart again.
+  const fs = await import('node:fs');
+  const scribe = fs.readFileSync(new URL('../src/chat/scribe.js', import.meta.url), 'utf8');
+  const route = fs.readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
+  assert.match(scribe, /if \(!record\.content && !record\.tools && !record\.thinking\) return;/);
+  assert.match(route, /m\.tools\.length > 0\)\s*\|\| \(typeof m\.thinking === 'string' && m\.thinking\.length > 0\)/);
+});
+
 test('a stored turn says how many rounds it took', async (t) => {
   const { startTestAgent } = await import('./helpers.js');
   const agent = await startTestAgent();

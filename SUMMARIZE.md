@@ -250,6 +250,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D251](#d251) | Any OpenAI-compatible endpoint, added from Models → API | 2026-09-25 |
 | [D252](#d252) | A provider that cannot run keeps its place in the tick column | 2026-09-25 |
 | [D253](#d253) | An added endpoint can be edited, and every API model is offered tools | 2026-09-25 |
+| [D254](#d254) | A turn stopped while it was thinking can be saved | 2026-09-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -13522,3 +13523,44 @@ screenshots caught the key field still showing in edit mode (the form's
 `display: grid` on labels outranks `[hidden]`) and a 12px gap between the chips;
 both fixed and re-checked. Full suite 1,414 total, 1,399 passing, 1 failing
 (the pre-existing macOS `coveredByCapture` assertion), 14 skipped.
+
+## D254
+### A turn stopped while it was thinking can be saved
+
+Reported: Compact on a 106-message conversation, then **"This conversation is
+not being saved: each message needs valid content — content must not be
+empty"**, and it did not go away.
+
+**Two writers, two rules.** The scribe
+([D234](#d234)) writes a turn down once it has words, runs **or** reasoning.
+`PATCH /sessions/:id` accepted an assistant line with no words only when it
+had runs — the exception that keeps a cut turn's commands. A turn **stopped
+while it was still thinking** has reasoning and nothing else, so the agent put
+on disk a line its own route would not take back. Nothing noticed while the
+agent was the only writer; the panel writes the whole archive back only on a
+compaction, a branch or an edit, and from then on **every** save of that
+conversation was refused, because a save sends every line. Compact itself
+succeeded — it sends `forWire(tail)`, which already drops a turn with no words
+and no runs — and the save that followed it was the one refused.
+
+**The route now takes what the scribe writes:** an empty assistant line is a
+record if it carries runs *or* non-empty reasoning. It is still dropped before
+the wire by `forWire`, unchanged, where an empty assistant turn is a vendor
+400. An empty line with neither, an empty `thinking`, and an empty user line
+are refused as before.
+
+**Verification.** The real conversation, copied into the test agent's home and
+saved the way `patchTranscript` does: with the old route **400, the reported
+message word for word**, and 200 with its one thinking-only line (index 15,
+`ending: "stopped"`, 7 s, 33 characters of reasoning) left out — that line is
+the whole cause; the nine other empty replies carry runs and always passed.
+With the fix, 200, all 106 lines kept, the stopped turn's reasoning intact.
+Two new tests in `sessions.test.js`: the stopped turn saved among ordinary
+lines and read back, with the refusals still in force; and the scribe's rule
+and the route's pinned side by side so they cannot drift again. Mutation —
+the reasoning clause removed — fails both. Full suite on Windows 1,416 total,
+1,410 passing, 2 failing, 4 skipped: both failures are `0o666 !== 0o600`,
+the NTFS mode class of [D191](#d191) — the known one in
+`web-login-lock.test.js` ([D250](#d250)) and one new since, the same
+assertion in `endpoints.test.js:184` ([D251](#d251)); neither touches this
+route.

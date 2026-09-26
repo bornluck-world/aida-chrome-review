@@ -91,9 +91,17 @@ function invalidPatch(body) {
       // early — and refusing it would throw away exactly the evidence worth
       // keeping. It is dropped before the wire, where an empty assistant turn
       // is a vendor error rather than a record.
+      //
+      // Reasoning is evidence too, and the rule is the scribe's, not a second
+      // opinion of it: the agent writes a turn down once it has words, runs
+      // *or* reasoning ([D254](../../../SUMMARIZE.md#d254)). A turn stopped
+      // while it was still thinking was on disk with neither words nor runs,
+      // and this route refused every save of the conversation after it — the
+      // agent wrote a line its own route would not take back.
       const evidenceOnly = m.role === 'assistant'
         && m.content === ''
-        && Array.isArray(m.tools) && m.tools.length > 0;
+        && ((Array.isArray(m.tools) && m.tools.length > 0)
+          || (typeof m.thinking === 'string' && m.thinking.length > 0));
       const bad = evidenceOnly ? null : contentProblem(m.content);
       if (bad) return `each message needs valid content — ${bad}`;
       // The line's own id. Optional, because a session written before ids
