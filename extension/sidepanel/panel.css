@@ -747,6 +747,24 @@ body.panel {
 .tab-pick { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .tab-pick > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-pick-id { font-family: var(--mono); font-size: 9.5px; color: var(--muted); }
+/* The × that closes a listed tab (D261): pushed to the row's far edge, quiet
+   until pointed at, and red on hover because it is the destructive one. */
+.tab-close {
+  margin-left: auto;
+  flex: none;
+  align-self: center;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.tab-close:hover, .tab-close:focus-visible { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
+.tab-close:disabled { opacity: 0.4; cursor: default; }
+.tab-empty { color: var(--muted); font-size: 12px; padding: 6px 0; }
 
 /*
  * The tab picker while it loads: a spinner, the elapsed time, and the agent's

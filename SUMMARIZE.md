@@ -257,6 +257,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D258](#d258) | A conversation started or deleted is announced to every device | 2026-09-28 |
 | [D259](#d259) | The sync button reloads the list of conversations too | 2026-09-28 |
 | [D260](#d260) | A moving hand and a highlight hold the transcript still | 2026-09-28 |
+| [D261](#d261) | A × on every tab in the Tabs picker, and the browser is never left with none | 2026-09-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -13871,3 +13872,59 @@ catches up within two seconds. The first run of that check highlighted inside
 the reply still streaming and lost the selection to a repaint, which is how
 the limit above was found. Full suite 1,429 total, 1,414 passing, 1 failing
 (the pre-existing macOS `coveredByCapture` assertion), 14 skipped.
+
+## D261
+### A × on every tab in the Tabs picker, and the browser is never left with none
+
+Requested: a close button for every tab in the Tabs picker (Chat → Tabs), and
+at least one new tab kept if every tab is closed.
+
+**Agent.** `createBrowserTabs().close({ port, id })` and `POST
+/browser/tabs/close`. One `Target.getTargets`, then `Target.closeTarget` — and
+when the tab being closed is the last one in the strip, a
+`Target.createTarget` for `chrome://newtab/` **first**. The order is the point:
+closing the last tab quits the browser, and the side panel asking with it, so a
+new tab opened afterwards is opened in a browser that has already gone.
+
+What counts as "in the strip" (`inStrip`) is wider than what the picker lists
+(`isTab`): a new-tab page or `about:blank` offers nothing to attach, but it is
+a tab and it keeps the browser open, so one already there means nothing new is
+opened. DevTools and an extension's own pages — the side panel among them — are
+not tabs and do not count.
+
+Only a tab the picker lists can be closed: the same target-id space names
+DevTools and extension pages, and the route refuses them (`not_a_tab`, 400). A
+tab already gone is `no_tab`, 404; a close Chrome refuses is `close_failed`,
+not a success. The count is browser-wide, not per window: with two windows,
+closing the last tab of one closes that window, as Chrome would.
+
+**Panel.** `closeTabButton(tab, row, port)` puts a × at the far end of each row.
+One press, the way a browser's own tab × is — a confirm per tab would make
+tidying ten of them twenty clicks. The row is a `<label>`, so the click
+prevents its default or it would tick the row on its way. It closes on the
+port the list came from, so it acts on the browser that was listed. On success
+the row goes; when the agent had to open a new tab the panel says so, because
+a tab appearing unasked is otherwise a surprise; an emptied list says it is
+empty. On failure the row stays, the × is pressable again, and a notice says
+why.
+
+On the web panel the panel's own tab is in the list like any other, and its ×
+closes the page you are using. Left as it is; noted here.
+
+**Verification:** new `browser-close-tab.test.js` (9): against a scripted CDP
+session that records calls in order — one of several closes and opens
+nothing; the last one opens `chrome://newtab/` before closing; DevTools, the
+side panel and a service worker do not count as tabs; an open new-tab page does
+and keeps the browser open; DevTools, a gone id and an empty id are refused
+with nothing closed; a refused close is an error. The route checks the id,
+passes the port through, maps the codes, and needs the token. The × is lifted
+and run: it prevents the label's tick, sends the id and the listed port,
+removes the row, says when a new tab was opened and when the list is empty,
+and on failure keeps the row. Seven mutations — never keeping one, opening
+after closing, DevTools counted as a tab, the new-tab page not counted, any
+target closable, the click ticking the row, the port dropped — each fail.
+Checked against a real headless Chrome through the served panel: two tabs
+closed from their × disappear from the browser with no other row's tick
+changed, and closing the very last tab through the route opens a new tab first
+and leaves the browser running. Full suite 1,438 total, 1,423 passing, 1
+failing (the pre-existing macOS `coveredByCapture` assertion), 14 skipped.

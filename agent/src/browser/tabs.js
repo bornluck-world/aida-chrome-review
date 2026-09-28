@@ -63,6 +63,18 @@ const nameOf = (t) => (t?.title || t?.url || t?.targetId || 'a tab').slice(0, 60
 const SKIP = /^(devtools|chrome-extension|chrome|about|view-source):/i;
 const isTab = (t) => t.type === 'page' && !SKIP.test(t.url ?? '');
 
+/**
+ * Anything in the tab strip, for counting what would be left after a close
+ * (D261). Wider than `isTab`: a new-tab page or `about:blank` offers nothing
+ * to attach, but it is a tab, and it keeps the browser open. DevTools and an
+ * extension's own pages — the side panel among them — are not.
+ */
+const NOT_A_STRIP_TAB = /^(devtools|chrome-extension):/i;
+const inStrip = (t) => t.type === 'page' && !NOT_A_STRIP_TAB.test(t.url ?? '');
+
+/** What a browser left with no tabs is given, so it stays open (D261). */
+export const KEEP_OPEN_URL = 'chrome://newtab/';
+
 async function connect(port) {
   const res = await fetch(`http://127.0.0.1:${port}/json/version`, {
     signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS),
@@ -668,6 +680,33 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
   }
 
   return {
+    /**
+     * Close one tab from the Tabs picker, keeping the browser open (D261).
+     *
+     * Only a tab the picker lists — never DevTools or an extension's page,
+     * which the same id space would otherwise let a caller name. And never the
+     * last one: closing the last tab closes the browser, and with it the side
+     * panel asking. So when this is the only tab in the strip a new-tab page
+     * is opened *first*, then this one is closed.
+     */
+    async close({ port, id } = {}) {
+      if (typeof id !== 'string' || !id) throw fail('invalid_request', 'Name the tab to close.');
+      return withSession(port, async (session, resolved) => {
+        const { targetInfos } = await session.send('Target.getTargets');
+        const target = targetInfos.find((t) => t.targetId === id);
+        if (!target) throw fail('no_tab', `That tab is no longer open (${id}).`);
+        if (!isTab(target)) throw fail('not_a_tab', 'Only a tab from the list can be closed here.');
+        const others = targetInfos.filter((t) => t.targetId !== id && inStrip(t));
+        let opened = null;
+        if (others.length === 0) {
+          ({ targetId: opened } = await session.send('Target.createTarget', { url: KEEP_OPEN_URL }));
+        }
+        const { success } = await session.send('Target.closeTarget', { targetId: id });
+        if (success === false) throw fail('close_failed', 'Chrome would not close that tab.');
+        return { port: resolved, id, closed: true, opened };
+      });
+    },
+
     /** Every open tab, with the one in front marked. */
     async list({ port, onStep = noop } = {}) {
       return withSession(port, async (session, resolved) => {

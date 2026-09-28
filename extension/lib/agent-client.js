@@ -716,6 +716,11 @@ export async function browserTabs({ port } = {}) {
   return request(`/browser/tabs${p ? `?port=${encodeURIComponent(p)}` : ''}`);
 }
 
+/** Close a tab from the Tabs picker; the agent keeps one open if it was the last (D261). */
+export async function browserCloseTab({ id, port } = {}) {
+  return request('/browser/tabs/close', { method: 'POST', body: { id, port: await ownPort(port) } });
+}
+
 export async function browserPage({ id, port, text } = {}) {
   return request('/browser/page', { method: 'POST', body: { id, port: await ownPort(port), text } });
 }

@@ -5330,12 +5330,54 @@ el('multiTabBtn')?.addEventListener('click', async () => {
       .join(' · ');
     text.append(name, where);
 
-    label.append(chk, text);
+    label.append(chk, text, closeTabButton(tab, label, res.data.port));
     tabListEl.append(label);
   }
   if ((res.data.tabs ?? []).length === 0) tabListEl.textContent = 'No open tabs on the debug port.';
   tabListEl.append(details);
 });
+
+/**
+ * The × on a row of the Tabs picker: close that tab in the browser (D261).
+ *
+ * One press, the way a browser's own tab × is — a confirm on every tab would
+ * make tidying ten of them twenty clicks. The agent keeps the browser open: if
+ * this was its last tab, a new-tab page is opened first, and the picker says
+ * so, because otherwise a tab appearing unasked is a surprise.
+ *
+ * On the port the list came from, so it closes a tab in the browser that was
+ * listed, not the default one.
+ */
+function closeTabButton(tab, row, port) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'tab-close';
+  button.textContent = '×';
+  button.title = `Close ${tab.title || tab.url}`;
+  button.setAttribute('aria-label', button.title);
+  button.addEventListener('click', async (event) => {
+    // The row is a `<label>`: without this the click ticks its box on the way.
+    event.preventDefault();
+    event.stopPropagation();
+    button.disabled = true;
+    const res = await send(MSG.BROWSER_CLOSE_TAB, { id: tab.id, port });
+    if (!res.ok) {
+      button.disabled = false;
+      notice(`Could not close that tab: ${explainReply(res)}`);
+      return;
+    }
+    const list = row.parentElement;
+    row.remove();
+    if (res.data?.opened) notice('That was the last tab, so a new tab was opened to keep the browser open.');
+    if (list && !list.querySelector('label.popover-item')) {
+      const empty = document.createElement('div');
+      empty.className = 'tab-empty';
+      empty.textContent = 'No open tabs on the debug port.';
+      list.prepend(empty);
+    }
+  });
+  return button;
+}
 
 el('closeTabModal')?.addEventListener('click', () => {
   el('tabPickerModal').hidden = true;

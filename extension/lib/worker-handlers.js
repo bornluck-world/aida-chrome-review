@@ -65,6 +65,7 @@ export function createHandlers(extras = {}) {
     [MSG.SKILLS]: () => agent.listSkills(),
     [MSG.BROWSER_TABS]: ({ port } = {}) => agent.browserTabs({ port }),
     [MSG.BROWSER_PAGE]: ({ id, port, text } = {}) => agent.browserPage({ id, port, text }),
+    [MSG.BROWSER_CLOSE_TAB]: ({ id, port } = {}) => agent.browserCloseTab({ id, port }),
     [MSG.BROWSER_PICK]: ({ id, port, hint } = {}) => agent.browserPick({ id, port, hint }),
     [MSG.BROWSER_PICK_CANCEL]: () => agent.browserPickCancel(),
     [MSG.BROWSER_RESELECT]: ({ id, picked, port } = {}) => agent.browserReselect({ id, picked, port }),

@@ -97,6 +97,25 @@ export function browserRoutes(ctx) {
     }
   });
 
+  /** Close a tab from the Tabs picker; the browser is never left with none (D261). */
+  router.post('/browser/tabs/close', async (req, res) => {
+    const id = req.body?.id;
+    if (typeof id !== 'string' || !id) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'id must be a tab id' });
+    }
+    try {
+      const out = await ctx.browser.close({ port: req.body?.port, id });
+      log.info('browser_tab_closed', { id, opened: Boolean(out.opened) });
+      res.json(out);
+    } catch (err) {
+      if (err?.code === 'no_tab') return res.status(404).json({ error: err.code, detail: err.message });
+      if (err?.code === 'not_a_tab' || err?.code === 'invalid_request') {
+        return res.status(400).json({ error: err.code, detail: err.message });
+      }
+      failed(res, err);
+    }
+  });
+
   router.post('/browser/page', async (req, res) => {
     const id = req.body?.id;
     if (id !== undefined && id !== null && typeof id !== 'string') {

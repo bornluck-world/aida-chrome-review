@@ -102,6 +102,7 @@ export const MSG = {
   // lists. Also the only way to see another browser's tabs.
   BROWSER_TABS: 'aida/browserTabs',
   BROWSER_PAGE: 'aida/browserPage',
+  BROWSER_CLOSE_TAB: 'aida/browserCloseTab',
   BROWSER_PICK: 'aida/browserPick',
   BROWSER_PICK_CANCEL: 'aida/browserPickCancel',
   BROWSER_RESELECT: 'aida/browserReselect',
