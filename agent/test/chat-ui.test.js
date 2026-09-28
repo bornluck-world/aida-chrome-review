@@ -209,17 +209,25 @@ test('the session picker gives the name back the moment one is chosen', () => {
     'focus re-expands the picker after a choice',
   );
   assert.match(panelJs, /el\('chatSession'\)\?\.addEventListener\('keydown'/);
-  assert.match(panelJs, /el\('chatSession'\)\?\.addEventListener\('change'[\s\S]{0,120}setPickerOpen\(false\)/);
-  // And the name box takes the focus, because renaming is the one thing the
-  // picker cannot do and the reason the box is there at all.
-  assert.match(panelJs, /await openSession\(event\.target\.value\);[\s\S]{0,200}name\.focus\(\)/);
-  // After the load, not before: `renderSessionPicker` refuses to overwrite a
-  // focused input, so focusing first would strand the previous name in the box
-  // and the next blur would save it onto the conversation just opened.
-  assert.ok(
-    panelJs.indexOf('await openSession(event.target.value)') < panelJs.indexOf('name.setSelectionRange(name.value.length'),
-    'focus follows the load',
+});
+
+test('choosing a conversation lets go of the dropdown before it loads, and focuses nothing else (D255)', async () => {
+  // Lifted and run (D139). The order is the point: the picker lets go first,
+  // so a slow read cannot leave it holding focus.
+  const at = panelJs.indexOf('async function chooseSession(');
+  assert.ok(at >= 0, 'chooseSession is in panel.js');
+  const src = panelJs.slice(at, panelJs.indexOf('\n}\n', at) + 2);
+  const order = [];
+  const focused = [];
+  const chooseSession = new Function('setPickerOpen', 'openSession', 'el', `${src}\nreturn chooseSession;`)(
+    (open) => order.push(`picker:${open}`),
+    async (id) => { order.push(`open:${id}`); },
+    () => ({ focus: () => focused.push('name'), disabled: false }),
   );
+  await chooseSession({ value: 's-2', blur: () => order.push('blur') });
+  assert.deepEqual(order, ['blur', 'picker:false', 'open:s-2']);
+  assert.deepEqual(focused, [], 'the name box is not handed the focus any more');
+  assert.match(panelJs, /el\('chatSession'\)\?\.addEventListener\('change', \(event\) => chooseSession\(event\.target\)\)/);
 });
 
 test('the two button pairs are joined, equal, and eight characters wide', () => {

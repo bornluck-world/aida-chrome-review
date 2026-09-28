@@ -8171,34 +8171,26 @@ el('chatSession')?.addEventListener('keydown', (event) => {
   setPickerOpen(true);
 });
 el('chatSession')?.addEventListener('blur', () => setPickerOpen(false));
-/*
- * Choosing a conversation hands you the name box, ready to type in.
+/**
+ * Choosing a conversation lets go of the picker at once (D255).
  *
  * The `select` keeps focus after a choice — that is the browser's behaviour,
- * not a bug — so the row collapsed back to the name and the name was still
- * dead: an arrow key would have moved you to another conversation rather than
- * along the text. The one thing you cannot do from the picker is rename, and
- * renaming is the reason the box is there.
+ * not a bug — and a picker that still has focus is one arrow key away from
+ * opening some other conversation. It used to hand focus to the name box
+ * instead (D117), which only worked when the box was enabled: with a reply
+ * running it is disabled, the hand-off gave up, and the dropdown kept the
+ * focus. Now nothing takes it. Renaming is a click on the name.
  *
- * Focus goes **after** `openSession`, and that order is load-bearing.
- * `renderSessionPicker` deliberately refuses to overwrite the input while it
- * has focus — otherwise a poll would move the caret mid-word — so focusing
- * first would leave the previous conversation's name sitting in the box while
- * a different one was open, and the next blur would save it onto the new one.
- *
- * The caret goes to the end rather than selecting the whole name: select-all
- * means the first keystroke destroys a title you may only have wanted to
- * amend.
+ * Before `openSession`, not after: a slow read must not leave the dropdown
+ * holding focus for the length of it. Nothing is focused, so the guard in
+ * `renderSessionPicker` that protects a name being typed has nothing to guard.
  */
-el('chatSession')?.addEventListener('change', async (event) => {
+async function chooseSession(select) {
+  select.blur();
   setPickerOpen(false);
-  await openSession(event.target.value);
-
-  const name = el('sessionName');
-  if (!name || name.disabled) return;
-  name.focus();
-  name.setSelectionRange(name.value.length, name.value.length);
-});
+  await openSession(select.value);
+}
+el('chatSession')?.addEventListener('change', (event) => chooseSession(event.target));
 
 el('sessionName')?.addEventListener('change', renameSession);
 el('sessionName')?.addEventListener('blur', renameSession);

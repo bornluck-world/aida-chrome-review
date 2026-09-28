@@ -252,6 +252,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D253](#d253) | An added endpoint can be edited, and every API model is offered tools | 2026-09-25 |
 | [D254](#d254) | A turn stopped while it was thinking can be saved | 2026-09-26 |
 
+| [D255](#d255) | Choosing a conversation lets go of the dropdown | 2026-09-28 |
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
 > reason: **D140 and D141 sit between D39 and D42**, because they were written
@@ -13564,3 +13565,35 @@ the NTFS mode class of [D191](#d191) — the known one in
 `web-login-lock.test.js` ([D250](#d250)) and one new since, the same
 assertion in `endpoints.test.js:184` ([D251](#d251)); neither touches this
 route.
+
+## D255
+### Choosing a conversation lets go of the dropdown
+
+Requested: after picking a conversation, take the focus off the dropdown
+instead of leaving it there.
+
+**Why it stayed.** A `select` keeps focus after a choice — the browser's
+behaviour. D117 answered that by handing focus to the name box, so a rename
+could start at once. That hand-off only worked when the box was enabled, and
+`renderSessionPicker` disables it while a reply is running — so with a reply
+running, the handler gave up and the dropdown kept the focus, one arrow key
+away from opening some other conversation.
+
+**Now nothing takes it.** `chooseSession(select)` blurs the dropdown, closes
+the picker row, and only then opens the conversation — before the read, so a
+slow one cannot leave the dropdown holding focus for its length. The name box
+is not focused any more; renaming is a click on the name. This retires D117's
+hand-off, and with it the ordering it needed: with nothing focused, the guard
+in `renderSessionPicker` that protects a name being typed has nothing to guard.
+
+**Verification:** the source-matching test that pinned the D117 hand-off is
+replaced by one that lifts `chooseSession` and runs it: blur, then close the
+row, then open, and the name box is never focused. Two mutations — the blur
+moved after the load, and the blur removed — each fail it. Checked in the real
+panel, served as the web panel in headless Chrome: after a choice the focused
+element is the page body, both immediately and after the load, and the row is
+back to showing the name. Full suite 1,417 total, 1,402 passing, 1 failing (the
+pre-existing macOS `coveredByCapture` assertion), 14 skipped. One run in three
+also failed `turn-written.test.js` "a question and its reply are written by the
+agent, with nobody watching" under full-suite load; it passed eight runs out of
+eight on its own, with and without this change, and touches none of it.
