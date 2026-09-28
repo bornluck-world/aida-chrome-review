@@ -5625,9 +5625,20 @@ async function compactChat({ auto = null } = {}) {
   // archive is still full and this is empty, which is the difference between
   // "nothing has been said" and "nothing has been said *since*".
   const { summary: previous, tail } = liveView();
-  if (!provider || tail.length === 0) return;
+  if (!provider || tail.length === 0 || !session?.id) return;
+  // One at a time per conversation; another conversation may have its own.
+  if (ownCompaction()) return;
 
   const button = el('chatCompact');
+  /*
+   * The conversation this compaction belongs to, held for its whole length
+   * (D256). You can open another while it runs, and everything below — the
+   * button's clock, the record, the save — is about this one, not about
+   * whichever happens to be on screen when the summary comes back.
+   */
+  const sessionId = session.id;
+  const own = { session, messages, compactions };
+  const onScreen = () => session?.id === sessionId;
 
   /*
    * The same button, now saying Stop.
@@ -5641,9 +5652,12 @@ async function compactChat({ auto = null } = {}) {
    * enabled because it is now the way out.
    */
   const id = newId('c');
-  compacting = id;
+  compactingHere.set(sessionId, id);
   const since = Date.now();
+  // The clock is this conversation's, so it is only drawn while it is shown:
+  // on any other the same button is that conversation's Compact.
   const tick = () => {
+    if (!onScreen()) return;
     const seconds = Math.round((Date.now() - since) / 1000);
     button.textContent = seconds < 2 ? 'Stop' : `Stop · ${seconds}s`;
   };
@@ -5655,7 +5669,7 @@ async function compactChat({ auto = null } = {}) {
   const res = await send(MSG.CHAT_COMPACT, {
     // Which conversation this is about: the agent locks it while the summary
     // is written, on every device (D236).
-    sessionId: session?.id,
+    sessionId,
     provider,
     // On this conversation's model, not on whatever the shared provider points
     // at: a compaction is a model call made on its behalf.
@@ -5675,9 +5689,17 @@ async function compactChat({ auto = null } = {}) {
     ...(conversationSummary ? { summary: conversationSummary } : {}),
   });
   clearInterval(ticking);
-  compacting = null;
-  button.textContent = 'Compact';
-  button.title = '';
+  compactingHere.delete(sessionId);
+  if (onScreen()) {
+    button.textContent = 'Compact';
+    button.title = '';
+  }
+  // Asked rather than assumed: this panel may have left the conversation's
+  // room while it ran and missed the frame that lifts the lock, and a lock
+  // that outlives its compaction holds Send off for good.
+  send(MSG.SESSION_SYNC, { id: sessionId }).then((r) => {
+    if (r?.ok) noteCompacting(sessionId, r.data?.compacting === true);
+  }).catch(() => {});
 
   if (!res.ok) {
     // A stop is an outcome, not a failure: the person watching asked for it and
@@ -5710,7 +5732,11 @@ async function compactChat({ auto = null } = {}) {
     provider,
     ...(res.data.model ? { model: res.data.model } : {}),
   };
-  compactions.push(group);
+  // The arrays on screen when this is still the conversation shown — a sync
+  // may have replaced them since it started — and the ones it started with
+  // when it is not.
+  const target = onScreen() ? { session, messages, compactions } : own;
+  target.compactions.push(group);
   /*
    * Superseded, not appended.
    *
@@ -5720,22 +5746,26 @@ async function compactChat({ auto = null } = {}) {
    * whole conversation to date, and stacking them would send the same facts
    * twice in slightly different words.
    */
-  conversationSummary = summary;
+  if (onScreen()) conversationSummary = summary;
   // The summary *is* this session's short-term memory — the same text, kept in
   // the one place rather than in two that drift. Saved before the transcript,
   // so a panel closed between the two keeps the summary, which is the right way
   // round.
-  if (session) {
-    const sessionId = session.id;
-    send(MSG.SESSION_PATCH, { id: sessionId, shortMemory: conversationSummary }).then((r) => {
-      if (r.ok) {
-        if (session?.id === sessionId) session = { ...session, ...r.data };
-      } else {
-        notice(`Could not save this conversation's memory: ${explainReply(r)}`);
-      }
-    }).catch((err) => notice(`Could not save this conversation's memory: ${err.message}`));
+  send(MSG.SESSION_PATCH, { id: sessionId, shortMemory: summary }).then((r) => {
+    if (r.ok) {
+      if (session?.id === sessionId) session = { ...session, ...r.data };
+    } else {
+      notice(`Could not save this conversation's memory: ${explainReply(r)}`);
+    }
+  }).catch((err) => notice(`Could not save this conversation's memory: ${err.message}`));
+  saveTranscript(target);
+  const many = `${group.covers.length} message${group.covers.length === 1 ? '' : 's'}`;
+  if (!onScreen()) {
+    // Nothing on screen is about it, so it is said once, by name.
+    notice(`Compacted ${many} in “${own.session.title || 'New session'}”.`);
+    syncChatBar();
+    return;
   }
-  if (session) saveTranscript();
   // Redrawn rather than emptied: the log now shows the summary where the lines
   // it covers used to be, with those lines still one "Show earlier" away.
   renderTranscript();
@@ -5748,7 +5778,6 @@ async function compactChat({ auto = null } = {}) {
   // Two facts the reader needs: how many lines the summary now stands for, and
   // where it is. Plus, when nobody pressed the button, that the panel did this
   // and what made it.
-  const many = `${group.covers.length} message${group.covers.length === 1 ? '' : 's'}`;
   turn('note', auto
     ? `Context reached ${Math.round(auto * 100)}% — compacted ${many} into a summary. It is under Memory, where you can edit it; the messages themselves are kept.`
     : `Compacted ${many} into a summary. It is under Memory, where you can edit it; the messages themselves are kept.`);
@@ -5788,8 +5817,19 @@ function maybeAutoCompact(share) {
   compactChat({ auto: share });
 }
 
-/** Which compaction is running, by the id it was started with. */
-let compacting = null;
+/**
+ * The compactions this panel started, by conversation: session id → the id
+ * each was started with (D256).
+ *
+ * Was one `compacting` for the whole panel, so a compaction running in one
+ * conversation showed Stop on Compact and "being compacted here" on Send in
+ * every other you opened — and when its summary came back it was written into
+ * whichever conversation was on screen.
+ */
+const compactingHere = new Map();
+
+/** The compaction this panel is running against a conversation, if any. */
+const ownCompaction = (id = session?.id) => (id ? compactingHere.get(id) ?? null : null);
 /**
  * Conversations a compaction is running against, anywhere (D236).
  *
@@ -5846,12 +5886,12 @@ function sendRefusal() {
    * most temporary of the refusals and the most confusing to meet without an
    * explanation.
    */
-  if (compacting || conversationLocked()) {
+  if (ownCompaction() || conversationLocked()) {
     return {
       // The same instruction either way, because Stop works either way now
       // (D237) — the button is this conversation's, not this device's.
       prompt: 'Wait, or press Stop',
-      detail: compacting
+      detail: ownCompaction()
         ? 'This conversation is being compacted here.'
         : 'This conversation is being compacted on another device.',
     };
@@ -5940,10 +5980,15 @@ function syncChatBar() {
    */
   if (compact) {
     const locked = conversationLocked();
-    compact.disabled = compacting || locked ? false : (turnInFlight || empty);
-    // Not while this panel is the one compacting: that label is a clock, and
-    // it is written every second by the compaction itself.
-    if (!compacting) {
+    const mine = ownCompaction();
+    compact.disabled = mine || locked ? false : (turnInFlight || empty);
+    if (mine) {
+      // The label is a clock written every second by the compaction itself;
+      // this only puts Stop back at once on returning to the conversation,
+      // rather than showing Compact until the next tick.
+      if (!/^Stop/.test(compact.textContent)) compact.textContent = 'Stop';
+      compact.title = 'Stop compacting';
+    } else {
       compact.textContent = locked ? 'Stop' : 'Compact';
       compact.title = locked ? 'Stop the compaction running on another device' : '';
     }
@@ -5977,7 +6022,7 @@ function syncChatBar() {
 // parameter, which would arrive as `{ auto: undefined }`'s evil twin — an
 // event object destructured for a property it does not have.
 el('chatCompact')?.addEventListener('click', () => {
-  if (compacting) return stopCompacting();
+  if (ownCompaction()) return stopCompacting();
   // Held by another device: the button is that compaction's Stop, and the
   // conversation is the only name for it this panel has (D237).
   if (conversationLocked()) return stopCompacting({ sessionId: session?.id });
@@ -5992,7 +6037,7 @@ el('chatCompact')?.addEventListener('click', () => {
  * cannot disagree about whether anything is still running.
  */
 async function stopCompacting({ sessionId = null } = {}) {
-  const id = compacting;
+  const id = ownCompaction();
   if (!id && !sessionId) return;
   const button = el('chatCompact');
   button.textContent = 'Stopping…';
@@ -6477,6 +6522,17 @@ async function openSession(id, { inPlace = false } = {}) {
   session = res.data;
   // What this panel has now seen; a sync reloads only when the agent is past it.
   noteStamp(session.id, session.at);
+  /*
+   * Whether this conversation is locked, asked on arrival (D256).
+   *
+   * The lock is heard as a frame in the conversation's room, and a panel that
+   * was elsewhere when it lifted never heard it lift — so the conversation it
+   * comes back to would stay locked. The same cheap question the poll asks.
+   */
+  const opened = session.id;
+  send(MSG.SESSION_SYNC, { id: opened }).then((r) => {
+    if (r?.ok) noteCompacting(opened, r.data?.compacting === true);
+  }).catch(() => {});
   // The model comes with the conversation. This is the whole of "switch session,
   // switch model": everything downstream reads these two, and the picker is
   // redrawn from them below ([D188](../../SUMMARIZE.md#d188)).

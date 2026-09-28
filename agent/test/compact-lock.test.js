@@ -179,7 +179,7 @@ test('the panel takes the lock from the agent and will not send under it', () =>
 
   const refusal = panelJs.slice(panelJs.indexOf('function sendRefusal('));
   const body = refusal.slice(0, refusal.indexOf('\n}\n'));
-  assert.match(body, /if \(compacting \|\| conversationLocked\(\)\) \{/, 'here or elsewhere, Send is off');
+  assert.match(body, /if \(ownCompaction\(\) \|\| conversationLocked\(\)\) \{/, 'here or elsewhere, Send is off — this conversation\'s, not the panel\'s (D256)');
   // Said in the same voice as the other refusals, and told apart: "wait for
   // your own compaction" and "wait for somebody else's" are different
   // instructions, and only one of them has a Stop button.
@@ -192,7 +192,7 @@ test('the panel takes the lock from the agent and will not send under it', () =>
 
   // And the panel sends the conversation with the compaction, or the agent
   // has nothing to lock.
-  assert.match(panelJs, /sessionId: session\?\.id,\n\s+provider,/);
+  assert.match(panelJs, /sessionId,\n\s+provider,/);
   const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
   assert.match(client, /export async function compactChat\(\{[^}]*\bsessionId\b/);
   assert.match(client, /body: \{ provider, model, messages, summary, id, sessionId \}/);
@@ -248,7 +248,7 @@ test('the panel offers that stop, and the client carries the conversation (D237)
   const bar = panelJs.slice(panelJs.indexOf('function syncChatBar('));
   const body = bar.slice(0, bar.indexOf('\n}\n'));
   assert.match(body, /compact\.textContent = locked \? 'Stop' : 'Compact';/);
-  assert.match(body, /compact\.disabled = compacting \|\| locked \? false : \(turnInFlight \|\| empty\)/);
+  assert.match(body, /compact\.disabled = mine \|\| locked \? false : \(turnInFlight \|\| empty\)/);
 
   const stop = panelJs.slice(panelJs.indexOf('async function stopCompacting('));
   const how = stop.slice(0, stop.indexOf('\n}\n'));

@@ -2090,9 +2090,10 @@ test('the compact button stays pressable while it is the stop', () => {
   const body = panelJs.slice(from, panelJs.indexOf('\n}\n', from));
   assert.match(
     body,
-    /compact\.disabled = compacting \|\| locked \? false : \(turnInFlight \|\| empty\)/,
-    'a compaction anywhere keeps the button pressable, because it is the stop (D237)',
+    /compact\.disabled = mine \|\| locked \? false : \(turnInFlight \|\| empty\)/,
+    'a compaction of this conversation keeps the button pressable, because it is the stop (D237)',
   );
+  assert.match(body, /const mine = ownCompaction\(\);/, 'this conversation\'s, not the panel\'s (D256)');
 });
 
 test('one click means compact or stop, decided by what is running', () => {
@@ -2101,7 +2102,7 @@ test('one click means compact or stop, decided by what is running', () => {
   // the handler now ends in exactly that, and slicing there cut the body in
   // half while the assertions below went on passing.
   const handler = panelJs.slice(from, panelJs.indexOf('\n});', from));
-  assert.match(handler, /if \(compacting\) return stopCompacting\(\)/, 'a running compaction is stopped');
+  assert.match(handler, /if \(ownCompaction\(\)\) return stopCompacting\(\)/, 'a running compaction is stopped');
   // And one running on another device is stopped from here too, named by the
   // conversation it is holding, which is the only name this panel has for it
   // (D237).
@@ -2113,9 +2114,9 @@ test('one click means compact or stop, decided by what is running', () => {
   const compactFrom = panelJs.indexOf('async function compactChat(');
   const compactBody = panelJs.slice(compactFrom, panelJs.indexOf('\n}\n', compactFrom));
   assert.match(compactBody, /const id = newId\('c'\)/);
-  assert.match(compactBody, /compacting = id/);
+  assert.match(compactBody, /compactingHere\.set\(sessionId, id\)/);
   assert.match(compactBody, /MSG\.CHAT_COMPACT,[\s\S]*?\n\s*id,/, 'the request carries it');
-  assert.match(compactBody, /compacting = null/, 'and it is cleared however the request ends');
+  assert.match(compactBody, /compactingHere\.delete\(sessionId\)/, 'and it is cleared however the request ends');
 });
 
 test('a stopped compaction is not reported back as a failure', () => {

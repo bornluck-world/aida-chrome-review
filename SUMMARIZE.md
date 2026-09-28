@@ -251,8 +251,9 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D252](#d252) | A provider that cannot run keeps its place in the tick column | 2026-09-25 |
 | [D253](#d253) | An added endpoint can be edited, and every API model is offered tools | 2026-09-25 |
 | [D254](#d254) | A turn stopped while it was thinking can be saved | 2026-09-26 |
-
 | [D255](#d255) | Choosing a conversation lets go of the dropdown | 2026-09-28 |
+| [D256](#d256) | A compaction belongs to the conversation it started in | 2026-09-28 |
+
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
 > reason: **D140 and D141 sit between D39 and D42**, because they were written
@@ -13597,3 +13598,70 @@ pre-existing macOS `coveredByCapture` assertion), 14 skipped. One run in three
 also failed `turn-written.test.js` "a question and its reply are written by the
 agent, with nobody watching" under full-suite load; it passed eight runs out of
 eight on its own, with and without this change, and touches none of it.
+
+## D256
+### A compaction belongs to the conversation it started in
+
+Requested: Compact locks only the conversation being compacted. Send and the
+rest must not be locked in any other conversation.
+
+**It was one flag for the whole panel.** `compacting` held the running
+compaction's id with no conversation attached, and every check read it as
+"this conversation is being compacted". Open another conversation while one
+compacts and Compact said Stop, Send was off, and the line under the model row
+said "This conversation is being compacted here" — about a conversation nobody
+had touched.
+
+**And the summary went to whichever conversation was on screen.** The code that
+records a finished compaction pushed the group onto `compactions`, set
+`conversationSummary`, and saved `{ session, messages, compactions }` — all
+module variables, all belonging to the conversation open *when the summary came
+back*. Leave during the summary and the summary of A was written into B's
+record, as B's memory, covering message ids B does not have.
+
+**Now:**
+- `compactingHere` maps session id → compaction id, and `ownCompaction(id =
+  session?.id)` answers for one conversation. `sendRefusal`, `syncChatBar`, the
+  Compact click and `stopCompacting` all ask it about the conversation on
+  screen.
+- `compactChat` takes hold of its conversation at the start — its id and its
+  `{ session, messages, compactions }` — and everything after is about that
+  one. The button's clock ticks only while it is shown. On the way back: if
+  it is still on screen, the arrays on screen are used (a sync may have
+  replaced them) and it is drawn as before; if not, the group goes onto its own
+  arrays, saved through `saveTranscript(own)` (the path a turn running
+  elsewhere already uses), its memory is PATCHed by id, the screen is left
+  alone, and a notice names it: "Compacted 2 messages in “…”".
+- `syncChatBar` puts Stop back on the button at once when you return to a
+  conversation this panel is compacting, rather than showing Compact until the
+  next tick.
+- **A lock can no longer outlive its compaction.** The lock arrives as a frame
+  in the conversation's room; a panel that left the room while its compaction
+  ran never heard it lift, and would have found that conversation locked for
+  good on its return. Both the end of a compaction and `openSession` now ask
+  the agent (`SESSION_SYNC`, the cheap question the poll already asks) and take
+  its answer.
+
+A second compaction of the same conversation is still refused; one in another
+conversation may run alongside — the agent already held them by id and locked
+each against its own conversation only.
+
+**Verification:** new `compact-per-conversation.test.js` lifts `compactChat`
+and runs it inside a scope the test owns, so it can open another conversation
+mid-summary: the record, memory and save all go to the conversation that was
+compacted, the one on screen is untouched and not locked, the clock does not
+write on its button, the hold is released, and the lock is asked again; the
+stay-on-screen case still draws; a second compaction of one conversation is not
+started. `chat-model-binding.test.js` gains the case that a compaction of
+another conversation refuses nothing. Four source-matching tests that named the
+old `compacting` are repointed. Five mutations — the group applied to the
+screen, the lookup made panel-wide again, the memory written to the screen, the
+clock drawn everywhere, the lock not re-asked — each fail a test; the clock one
+only after the test was made to tick its timer after the switch. Checked in the
+real panel, served as the web panel in headless Chrome against a gateway that
+takes seven seconds to summarise: compacting A shows Stop and a refused Send on
+A; switching to B shows Compact and an enabled Send; the summary lands in A's
+record and memory while B's stay empty; the notice names A; returning to A
+shows the summary block and nothing is locked. Full suite 1,420 total, 1,405
+passing, 1 failing (the pre-existing macOS `coveredByCapture` assertion), 14
+skipped.

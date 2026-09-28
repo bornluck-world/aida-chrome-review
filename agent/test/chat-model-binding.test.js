@@ -40,12 +40,16 @@ function constLine(name) {
 function liftPicker({
   providerCache, selectedProvider = null, selectedModel = null, el = () => null,
   // The two the refusal reads about a compaction (D236): one running here,
-  // and one running against this conversation on another device.
-  compacting = null, locked = false,
+  // and one running against this conversation on another device. `compacting`
+  // is this panel's, against `sessionId` unless `compactingFor` names another
+  // conversation (D256).
+  compacting = null, locked = false, sessionId = 's-open', compactingFor = sessionId,
 }) {
+  const compactingHere = new Map(compacting ? [[compactingFor, compacting]] : []);
   return new Function(
-    'providerCache', 'selectedProvider', 'selectedModel', 'el', 'compacting', 'conversationLocked',
+    'providerCache', 'selectedProvider', 'selectedModel', 'el', 'compactingHere', 'session', 'conversationLocked',
     [
+      constLine('ownCompaction'),
       constLine('SUB_TYPES'),
       constLine('choiceKey'),
       slice('vendorModel'),
@@ -60,7 +64,7 @@ function liftPicker({
       'return { sendRefusal, whyCannotSend, pinModelPrompt, focusChatEntry,'
         + ' boundChoiceKey, boundIsAvailable, chatChoices };',
     ].join('\n'),
-  )(providerCache, selectedProvider, selectedModel, el, compacting, () => locked);
+  )(providerCache, selectedProvider, selectedModel, el, compactingHere, { id: sessionId }, () => locked);
 }
 
 /** An element that records what was put on it, since there is no DOM here. */
@@ -355,6 +359,13 @@ test('a compaction refuses Send first, and says whose it is (D236)', () => {
   assert.equal(
     liftPicker({ ...bound, compacting: 'c-1' }).whyCannotSend(),
     'This conversation is being compacted here. Wait, or press Stop.',
+  );
+  // This device compacting *another* conversation holds nothing here (D256):
+  // it was one flag for the whole panel, and every conversation opened while
+  // it ran refused to send.
+  assert.equal(
+    liftPicker({ ...bound, compacting: 'c-1', compactingFor: 's-elsewhere' }).whyCannotSend(),
+    null,
   );
   // It outranks the model refusals: it is the most temporary of them, and the
   // one that makes least sense to meet without an explanation.

@@ -506,18 +506,20 @@ for (const size of [12021, 410000]) {
 }
 
 test('a refused compaction memory write produces a notice, including transport failures', async () => {
-  const from = panelJs.indexOf('    const sessionId = session.id;', panelJs.indexOf('conversationSummary = summary;'));
-  const end = panelJs.indexOf('\n  }', from);
+  // The write names the conversation the compaction started in, not the one
+  // on screen when it finished (D256).
+  const from = panelJs.indexOf('  send(MSG.SESSION_PATCH, { id: sessionId, shortMemory: summary })');
+  const end = panelJs.indexOf('\n  saveTranscript(target);', from);
   assert.ok(from > 0 && end > from);
-  const source = panelJs.slice(from, end).replace('    send(', '    return send(');
-  const write = new Function('session', 'conversationSummary', 'send', 'MSG', 'notice', 'explainReply', source);
+  const source = `return ${panelJs.slice(from, end).trim()}`;
+  const write = new Function('session', 'sessionId', 'summary', 'send', 'MSG', 'notice', 'explainReply', source);
   for (const send of [async () => ({ ok: false, error: 'disk full' }), async () => { throw Error('bridge disconnected'); }]) {
     const notices = [];
-    await write({ id: 'c-test-1' }, 'notes', send, { SESSION_PATCH: 'patch' }, text => notices.push(text), r => r.error);
+    await write({ id: 'c-test-1' }, 'c-test-1', 'notes', send, { SESSION_PATCH: 'patch' }, text => notices.push(text), r => r.error);
     assert.equal(notices.length, 1);
     assert.match(notices[0], /Could not save this conversation's memory: (disk full|bridge disconnected)/);
   }
   const notices = [];
-  await write({ id: 'c-test-1' }, 'notes', async () => ({ ok: true, data: {} }), { SESSION_PATCH: 'patch' }, text => notices.push(text), r => r.error);
+  await write({ id: 'c-test-1' }, 'c-test-1', 'notes', async () => ({ ok: true, data: {} }), { SESSION_PATCH: 'patch' }, text => notices.push(text), r => r.error);
   assert.deepEqual(notices, []);
 });
