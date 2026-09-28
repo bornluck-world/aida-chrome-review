@@ -254,6 +254,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D255](#d255) | Choosing a conversation lets go of the dropdown | 2026-09-28 |
 | [D256](#d256) | A compaction belongs to the conversation it started in | 2026-09-28 |
 | [D257](#d257) | Coming back to a conversation mid-turn: the question is asked again, and the dots are true | 2026-09-28 |
+| [D258](#d258) | A conversation started or deleted is announced to every device | 2026-09-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -13724,3 +13725,50 @@ turn and Send comes back. Left for twenty seconds so the agent parks it,
 coming back shows one question, not two. B finishing while A is on screen
 clears B's dot within five seconds. Full suite 1,423 total, 1,408 passing, 1
 failing (the pre-existing macOS `coveredByCapture` assertion), 14 skipped.
+
+## D258
+### A conversation started or deleted is announced to every device
+
+Requested: when a new conversation is started, the other devices are told.
+
+**Nothing told them.** A rename or a model pick already reached every device
+(`session_meta`, D225), and a transcript change reached the conversation's room
+(D217) — but `POST /sessions` and `DELETE /sessions/:id` said nothing, so a
+conversation started on the desk was absent from the phone's list until the
+phone reloaded, and one deleted on the desk stayed on the phone, open, for
+anyone to keep typing into.
+
+**Now:**
+- The agent's live socket has `announceSessions(id, change, writer)`: a
+  `sessions_changed` frame, `{ id, change: 'created' | 'deleted' }`, to every
+  ready socket except the writer's — everyone, not a room, because the list is
+  on every device whatever it has open. The frame names what happened, not the
+  list; a device re-reads its list, which is the one thing it must not get
+  half of.
+- `POST /sessions` announces after the flush, so a device told about it can
+  read it at once. `DELETE` announces only when something was hidden —
+  deleting what is not there changes no list.
+- The panel answers with `loadSessions()`, which already keeps the open
+  conversation while it is still listed and opens another when it is not. The
+  worker forwards any frame without a subscription to every reader, so nothing
+  in between needed changing.
+
+Deleting is included although only starting was asked for: it is the same
+change to the same list, and the stale case is the worse one. A panel on the
+SSE fallback has no socket to hear this on; it picks the change up from the
+sync button ([D259](#d259)).
+
+**Verification:** a new case in `ws-rooms.test.js` with three sockets — two
+other devices hear `created` and then `deleted`, whatever they are watching; the
+one that made the change hears neither; the announced conversation can be read
+at once; a delete of an id that is not there says nothing. Three mutations —
+announcing a no-op delete, a silent create, the writer told too — each fail it.
+The panel's handler and the keep-what-is-open rule it relies on are pinned in
+`chat-ui.test.js`. Checked with two pages on the web panel: a conversation
+started on one appears in the other's list with its own conversation still
+open; deleting, on the first, the conversation the second has open moves the
+second to the one that remains. (The two-page harness first failed with
+`csrf_failed`: a second sign-in in the same browser rotates the first page's
+CSRF token — a harness artefact, since real devices are separate browsers.)
+Full suite 1,425 total, 1,410 passing, 1 failing (the pre-existing macOS
+`coveredByCapture` assertion), 14 skipped.

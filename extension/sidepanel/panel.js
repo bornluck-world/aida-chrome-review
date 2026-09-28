@@ -8084,6 +8084,13 @@ function startLive() {
       noteCompacting(event.id, event.compacting);
       return;
     }
+    if (event?.type === 'sessions_changed') {
+      // Another device started or deleted a conversation (D258). The list is
+      // read again; what is open stays open, unless it is the one deleted.
+      liveNote(`Conversation ${event.change ?? 'changed'} elsewhere: ${liveWhich(event.id)}`);
+      loadSessions();
+      return;
+    }
     if (event?.type === 'session_meta') {
       liveNote(`Title or model changed in ${liveWhich(event.id)}${liveAt(event.metaAt)}`);
       applySessionMeta(event);

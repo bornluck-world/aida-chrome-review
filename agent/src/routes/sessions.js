@@ -364,6 +364,8 @@ export function sessionRoutes(ctx) {
     // re-reads the file, and answering before it exists would have the very
     // next request log the new conversation as unreadable.
     await ctx.sessions.flush(created.id);
+    // After the flush, so a device told about it can read it at once (D258).
+    ctx.live?.announceSessions?.(created.id, 'created', req.get('x-aida-client') ?? null);
     res.status(201).json(withWorkdir(ctx, created));
   });
 
@@ -539,6 +541,7 @@ export function sessionRoutes(ctx) {
     // would read `hide: false` back off the stale file and quietly return the
     // conversation to the list.
     await ctx.sessions.flush(req.params.id);
+    if (hidden) ctx.live?.announceSessions?.(req.params.id, 'deleted', req.get('x-aida-client') ?? null);
     res.json({ id: req.params.id, hidden });
   });
 

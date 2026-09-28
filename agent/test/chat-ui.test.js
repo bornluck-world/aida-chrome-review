@@ -2310,3 +2310,14 @@ test('the transcript is drawn in the order it was said, however it arrived (D242
   assert.match(panelJs, /for \(const m of inTimeOrder\(session\.messages \?\? \[\]\)\)/);
   assert.match(panelJs, /return inTimeOrder\(\[\n/);
 });
+
+test('another device starting or deleting a conversation re-reads the list (D258)', () => {
+  // The frame carries no list, so the list is read again — through
+  // `loadSessions`, which keeps the conversation that is open unless it is
+  // the one deleted.
+  assert.match(panelJs, /if \(event\?\.type === 'sessions_changed'\) \{[\s\S]{0,400}?loadSessions\(\);\s*return;/);
+  const at = panelJs.indexOf('async function loadSessions(');
+  const body = panelJs.slice(at, panelJs.indexOf('\n}\n', at));
+  assert.match(body, /const wanted = \[prefer, session\?\.id, stored\]\.find\(\(id\) => id && sessionList\.some\(\(s\) => s\.id === id\)\)/,
+    'the open conversation is kept while it is still in the list');
+});

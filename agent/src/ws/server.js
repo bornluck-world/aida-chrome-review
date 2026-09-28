@@ -466,6 +466,30 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
       return told;
     },
 
+    /**
+     * Tell every device the list of conversations changed: one was started,
+     * or one was deleted (D258).
+     *
+     * Everyone, not only a room, for the reason `announceMeta` gives: the list
+     * is on every device, whatever it has open. It carries the id and what
+     * happened rather than the list, because a device re-reads its list
+     * anyway and the list is the one thing it must not get half of. The
+     * device that made the change is left out — it has its list already.
+     */
+    announceSessions(sessionId, change, writer = null) {
+      if (!sessionId) return 0;
+      const frame = JSON.stringify({ type: 'sessions_changed', id: sessionId, change });
+      let told = 0;
+      for (const client of wss.clients) {
+        if (client.readyState !== 1 || !client.aidaReady) continue;
+        if (writer && client.aidaClientId === writer) continue;
+        client.send(frame);
+        told += 1;
+      }
+      if (told) log.info('sessions_announced', { id: sessionId, change, told });
+      return told;
+    },
+
     get connections() {
       return wss.clients.size;
     },

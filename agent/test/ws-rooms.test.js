@@ -424,3 +424,40 @@ test('a turn starting reaches everyone watching that conversation, and nobody el
   assert.deepEqual({ id: heard.id, turnId: heard.turnId }, { id: shared.id, turnId: 'n-1' });
   assert.deepEqual(laptop.frames.filter((f) => f.type === 'turn_started'), [], 'another conversation is not told');
 });
+
+test('a conversation started or deleted reaches every other device, whatever it has open (D258)', async (t) => {
+  // The list is on every device, so this is news to all of them — the same
+  // reach a rename has — and the device that made the change is left out.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  await pair(agent);
+  const open1 = agent.ctx.sessions.create({ title: 'open one' });
+
+  const desk = await open(agent);
+  const phone = await open(agent);
+  const laptop = await open(agent);
+  t.after(() => { desk.close(); phone.close(); laptop.close(); });
+  phone.send({ type: 'watch', sessionId: open1.id });
+  await phone.until((f) => f.type === 'watching');
+
+  const headers = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json', 'x-aida-client': desk.clientId };
+  const made = await (await agent.fetch('/sessions', { method: 'POST', headers, body: '{}' })).json();
+
+  const heard = await phone.until((f) => f.type === 'sessions_changed');
+  assert.deepEqual(heard, { type: 'sessions_changed', id: made.id, change: 'created' });
+  await laptop.until((f) => f.type === 'sessions_changed' && f.id === made.id);
+  // The one told can read it at once: announced after the flush.
+  assert.equal((await agent.fetch(`/sessions/${made.id}`, { headers })).status, 200);
+
+  assert.equal((await agent.fetch(`/sessions/${made.id}`, { method: 'DELETE', headers })).status, 200);
+  await phone.until((f) => f.type === 'sessions_changed' && f.change === 'deleted' && f.id === made.id);
+  await laptop.until((f) => f.type === 'sessions_changed' && f.change === 'deleted');
+
+  // Deleting what is not there changes no list, so it says nothing.
+  const before = phone.frames.filter((f) => f.type === 'sessions_changed').length;
+  await agent.fetch('/sessions/c-aaaaaaaa-aaaa', { method: 'DELETE', headers });
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(phone.frames.filter((f) => f.type === 'sessions_changed').length, before);
+
+  assert.deepEqual(desk.frames.filter((f) => f.type === 'sessions_changed'), [], 'the device that made the change has its list already');
+});
