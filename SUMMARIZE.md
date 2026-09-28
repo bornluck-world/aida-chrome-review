@@ -255,6 +255,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D256](#d256) | A compaction belongs to the conversation it started in | 2026-09-28 |
 | [D257](#d257) | Coming back to a conversation mid-turn: the question is asked again, and the dots are true | 2026-09-28 |
 | [D258](#d258) | A conversation started or deleted is announced to every device | 2026-09-28 |
+| [D259](#d259) | The sync button reloads the list of conversations too | 2026-09-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -13771,4 +13772,37 @@ second to the one that remains. (The two-page harness first failed with
 `csrf_failed`: a second sign-in in the same browser rotates the first page's
 CSRF token — a harness artefact, since real devices are separate browsers.)
 Full suite 1,425 total, 1,410 passing, 1 failing (the pre-existing macOS
+`coveredByCapture` assertion), 14 skipped.
+
+## D259
+### The sync button reloads the list of conversations too
+
+Requested: pressing the sync button reloads the list of conversations to the
+latest.
+
+The mark in the chat header — ● live, ◐ polling, ○ offline — is a button, and
+pressing it revived the worker's port, poked the socket, re-asked for the
+conversation's room and re-read the open transcript. Everything but the list:
+a title changed, a conversation started or deleted, or a turn ended elsewhere
+while this panel was not hearing about it — a panel on the SSE fallback, one
+whose socket was down at the time, or a list changed straight in the store —
+stayed stale through the press, which is the one moment someone has asked for
+everything to be current.
+
+`refreshLive` now also re-reads the running turns (`refreshLiveTurns`, so the
+working dots are true) and then the list (`loadSessions`, which keeps the open
+conversation unless it has gone and opens one when none is), before the
+transcript sync that was already last — so a conversation deleted elsewhere is
+left before it is synced. The mark's balloon log says what came back:
+"List: N conversations". With no conversation open there is no room to ask
+for, but the list is still read, and reading it is what opens one.
+
+**Verification:** `live-refresh.test.js` runs `refreshLive` against stubs: the
+order is now port, poke, watch, turns, list, transcript; the log line is
+written; with no conversation open the list is still read. Two mutations — no
+list reload, no turns re-read — each fail two tests. Checked in the real panel
+on the web panel: a conversation created straight in the agent's store (so no
+frame announces it) is absent from the list after two and a half seconds,
+present after one press, with the open conversation still open. Full suite
+1,425 total, 1,410 passing, 1 failing (the pre-existing macOS
 `coveredByCapture` assertion), 14 skipped.
