@@ -256,6 +256,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D257](#d257) | Coming back to a conversation mid-turn: the question is asked again, and the dots are true | 2026-09-28 |
 | [D258](#d258) | A conversation started or deleted is announced to every device | 2026-09-28 |
 | [D259](#d259) | The sync button reloads the list of conversations too | 2026-09-28 |
+| [D260](#d260) | A moving hand and a highlight hold the transcript still | 2026-09-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -13806,3 +13807,67 @@ frame announces it) is absent from the list after two and a half seconds,
 present after one press, with the open conversation still open. Full suite
 1,425 total, 1,410 passing, 1 failing (the pre-existing macOS
 `coveredByCapture` assertion), 14 skipped.
+
+## D260
+### A moving hand and a highlight hold the transcript still
+
+Asked: which states make the transcript go back to the bottom after ten
+seconds, and does mouse movement, a touch or a highlight restart the count?
+
+**The rule** (`READER_GRACE_MS`): the transcript is moved to
+the end only after ten seconds with no reader input anywhere in the panel, and
+only while something is arriving in the conversation on screen — every event
+of a running turn (`follow`), each tool round and the final reply (`catchUp`),
+the running turn's one-second tick when it has gone quiet (`keepUp`), and a
+turn picked up or another device's change redrawn (`catchUpSoon`, which waits
+the rest of the grace out). Send jumps to the end at once. A conversation with
+nothing arriving never moves.
+
+**What counted as input was four events, each once as it began:** `wheel`,
+`pointerdown`, `touchstart`, `keydown`. So a hand moving the mouse bought
+nothing, dragging a scrollbar or a finger bought only the moment it began, and
+**highlighting with the mouse** bought ten seconds from the button going down —
+stop to read what you marked, or reach for Copy, and a running reply could
+slide the view away with the selection still on it.
+
+**Now:**
+- `pointermove` and `touchmove` count too (`READER_MOTION`), through
+  `isReaderMotion`. Chrome sends a `pointermove` of its own when the page
+  scrolls under a pointer standing still, to update hover — counting it would
+  let the panel's own scrolling restart the clock it waits on, the same trap
+  that keeps `scroll` off the list. Those carry no movement, so a move counts
+  only when `movementX` or `movementY` is non-zero; a touch drag always counts;
+  an untrusted event never does.
+- `selectingInLog()`: while a non-collapsed selection starts or ends inside the
+  transcript, `readerIsAway()` answers no, so none of the four automatic
+  scrolls moves it, however long ago the last input was. A selection in the
+  composer or a pane holds nothing. `catchUpSoon`, which asks once and is not
+  otherwise asked again, re-checks every second while a highlight holds it
+  rather than dropping the catch-up. Clearing a highlight by clicking is itself
+  input, so following resumes ten seconds after that click.
+
+**Known limit, left as it is on purpose:** a highlight inside the reply that is
+*still being written* does not survive — that bubble is repainted up to eight
+times a second while text arrives (`PAINT_MS`), and each repaint replaces its
+contents and the selection with them, after which nothing holds the view.
+Highlights in any finished message are kept. Holding the repaint while the
+reader is selecting in it would fix it; not done.
+
+**Verification:** `scroll-follow.test.js` gains three — a highlight in the
+transcript holds `follow` and `catchUp` after the grace while a caret, a
+selection elsewhere or none does not; `isReaderMotion` counts real moves,
+touch drags, and not zero-movement or scripted ones; the motion listeners are
+on the whole document in the capture phase. `transcript-append.test.js` gains
+one: a catch-up due over a highlight re-asks and fires once it is gone. Both
+harnesses now lift `selectingInLog`. Five mutations — the highlight ignored,
+invented moves counted, the catch-up not held, any selection anywhere counted,
+scripted moves counted — each fail. Checked in the real panel in headless
+Chrome with real mouse and wheel input during an 80-second reply: wheel up then
+rest the pointer on the transcript — it catches up after about ten seconds, so
+Chrome's invented moves do not hold it; wheel up then move every two seconds
+for fourteen — it stays, 4,878 px from the end; highlight a paragraph of an
+earlier reply and wait thirteen — it stays, highlight intact; clear it — it
+catches up within two seconds. The first run of that check highlighted inside
+the reply still streaming and lost the selection to a repaint, which is how
+the limit above was found. Full suite 1,429 total, 1,414 passing, 1 failing
+(the pre-existing macOS `coveredByCapture` assertion), 14 skipped.

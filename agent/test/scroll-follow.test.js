@@ -40,6 +40,8 @@ function scroller(clientHeight) {
     /** A paint, or a chunk of output: content appears, then we ask. */
     grow(px) { this.scrollHeight += px; },
     behind() { return this.scrollHeight - top - this.clientHeight; },
+    /** Nodes are strings here: anything named 'in-log…' is inside the transcript. */
+    contains: (n) => typeof n === 'string' && n.startsWith('in-log'),
   };
 }
 
@@ -53,27 +55,34 @@ function scroller(clientHeight) {
  */
 function harness() {
   const grace = panelJs.match(/^const READER_GRACE_MS = ([\d_]+);$/m)[1];
-  const lifted = ['readerIsAway', 'follow', 'catchUp', 'scroll'].map((name) => {
+  const lifted = ['selectingInLog', 'readerIsAway', 'follow', 'catchUp', 'scroll', 'isReaderMotion'].map((name) => {
     const from = panelJs.indexOf(`function ${name}(`);
     assert.ok(from > 0, `${name} is not in panel.js under that name`);
     return panelJs.slice(from, panelJs.indexOf('\n}\n', from) + 2);
   });
 
   const log = scroller(600);
-  const made = new Function('log', `
+  // What is highlighted, if anything: null, or { anchor, focus, collapsed }.
+  let selected = null;
+  const document = {
+    getSelection: () => (selected
+      ? { isCollapsed: selected.collapsed ?? false, rangeCount: 1, anchorNode: selected.anchor, focusNode: selected.focus ?? selected.anchor }
+      : { isCollapsed: true, rangeCount: 0 }),
+  };
+  const made = new Function('log', 'document', `
     const READER_GRACE_MS = ${grace};
     let lastReaderMove = -Infinity;
     let clock = 0;
     const performance = { now: () => clock };
     ${lifted.join('\n')}
     return {
-      readerIsAway, follow, catchUp, scroll,
+      readerIsAway, follow, catchUp, scroll, isReaderMotion,
       at: (t) => { clock = t; },
       touched: () => { lastReaderMove = clock; },
       grace: ${grace},
     };
-  `)(log);
-  return { log, ...made };
+  `)(log, document);
+  return { log, ...made, select: (s) => { selected = s; } };
 }
 
 test('a chunk of output is followed where the position test gives up', () => {
@@ -175,4 +184,53 @@ test('the events of a running command are wired to the clock', () => {
     assert.ok(body.includes('follow();'), `${name} follows the end of the run`);
     assert.ok(!body.includes('scroll();'), `${name} no longer asks the position test`);
   }
+});
+
+/* ---------- D260: a hand on the mouse, and a highlight ---------- */
+
+test('nothing moves the transcript while text in it is highlighted, however long ago the last input', () => {
+  const h = harness();
+  h.at(60_000);
+  h.log.grow(2_000);
+  h.select({ anchor: 'in-log:p3', focus: 'in-log:p4' });
+  h.follow();
+  h.catchUp();
+  assert.equal(h.log.behind(), 2_000, 'the selection is somebody about to copy it');
+  assert.equal(h.readerIsAway(), false);
+
+  // A caret with nothing selected is not a highlight.
+  h.select({ anchor: 'in-log:p3', collapsed: true });
+  assert.equal(h.readerIsAway(), true);
+  // Nor is a selection elsewhere in the panel — the composer, a pane.
+  h.select({ anchor: 'composer', focus: 'composer' });
+  assert.equal(h.readerIsAway(), true);
+  // One that only ends in the transcript still counts.
+  h.select({ anchor: 'composer', focus: 'in-log:p1' });
+  assert.equal(h.readerIsAway(), false);
+
+  h.select(null);
+  h.follow();
+  assert.equal(h.log.behind(), 0, 'let go of, and following resumes');
+});
+
+test('a mouse that moved counts as a reader; the one Chrome invents after a scroll does not', () => {
+  const { isReaderMotion } = harness();
+  assert.equal(isReaderMotion({ type: 'pointermove', movementX: 3, movementY: 0 }), true);
+  assert.equal(isReaderMotion({ type: 'pointermove', movementX: 0, movementY: -1 }), true);
+  // Sent when the page scrolls under a pointer standing still. Counting it
+  // would let the panel's own scrolling restart the clock it waits on.
+  assert.equal(isReaderMotion({ type: 'pointermove', movementX: 0, movementY: 0 }), false);
+  assert.equal(isReaderMotion({ type: 'pointermove' }), false);
+  assert.equal(isReaderMotion({ type: 'pointermove', movementX: 5, isTrusted: false }), false, 'a script is not a reader');
+  assert.equal(isReaderMotion({ type: 'touchmove' }), true, 'a finger dragging is always a person');
+});
+
+test('movement is heard across the whole panel, before anything acts on it', () => {
+  const list = panelJs.match(/const READER_MOTION = \[([^\]]*)\]/)?.[1] ?? '';
+  for (const type of ['pointermove', 'touchmove']) assert.ok(list.includes(`'${type}'`), type);
+  assert.ok(!list.includes("'scroll'"));
+  const hook = panelJs.slice(panelJs.indexOf('for (const type of READER_MOTION)')).slice(0, 300);
+  assert.match(hook, /document\.addEventListener\(/);
+  assert.match(hook, /if \(isReaderMotion\(event\)\) lastReaderMove = performance\.now\(\);/);
+  assert.match(hook, /passive: true, capture: true/);
 });

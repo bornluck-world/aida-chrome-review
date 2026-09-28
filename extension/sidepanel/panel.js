@@ -1465,9 +1465,34 @@ function scroll() {
  */
 const READER_GRACE_MS = 10_000;
 const READER_INPUT = ['wheel', 'pointerdown', 'touchstart', 'keydown'];
+/*
+ * A hand on the mouse, or a finger dragging, is somebody present too (D260).
+ *
+ * Only the four above used to count, each once as it began: a click, a touch
+ * or a drag of the scrollbar started ten seconds of grace from the moment the
+ * button went down, and dragging a selection or a scrollbar, or reading with
+ * the pointer resting on the page and nudging it, bought nothing more.
+ */
+const READER_MOTION = ['pointermove', 'touchmove'];
 // -Infinity, not 0: a panel just opened has no reader to defer to, and
 // `performance.now()` starts near zero, so 0 would count as "just scrolled".
 let lastReaderMove = -Infinity;
+
+/**
+ * Whether a movement event is a person moving (D260).
+ *
+ * Chrome sends a `pointermove` of its own when the page scrolls under a
+ * pointer that is standing still, to update what is hovered — and the panel's
+ * own scrolling would then reset the clock it is waiting on, which is the
+ * `scroll` trap all over again: the catch-up would never once fire. Those
+ * carry no movement, so a move counts only when it moved. A touch drag has no
+ * such imitation and always counts.
+ */
+function isReaderMotion(event) {
+  if (event.isTrusted === false) return false;
+  if (event.type === 'touchmove') return true;
+  return (event.movementX ?? 0) !== 0 || (event.movementY ?? 0) !== 0;
+}
 
 for (const type of READER_INPUT) {
   document.addEventListener(
@@ -1475,6 +1500,28 @@ for (const type of READER_INPUT) {
     () => { lastReaderMove = performance.now(); },
     { passive: true, capture: true },
   );
+}
+for (const type of READER_MOTION) {
+  document.addEventListener(
+    type,
+    (event) => { if (isReaderMotion(event)) lastReaderMove = performance.now(); },
+    { passive: true, capture: true },
+  );
+}
+
+/**
+ * Text highlighted in the transcript (D260).
+ *
+ * While something there is selected nothing moves the transcript, however
+ * long ago the last input was: a selection is somebody about to copy, or
+ * reading what they marked, and a scroll carries it off screen. Clicking
+ * anywhere clears it, and that click is input, so following resumes ten
+ * seconds later like after any other.
+ */
+function selectingInLog() {
+  const selection = document.getSelection?.();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return false;
+  return log.contains(selection.anchorNode) || log.contains(selection.focusNode);
 }
 
 /**
@@ -1519,6 +1566,12 @@ function catchUpSoon() {
   clearTimeout(catchUpTimer);
   catchUpTimer = null;
   const left = READER_GRACE_MS - (performance.now() - lastReaderMove);
+  // Held while text is selected, and asked again rather than dropped: nothing
+  // else would bring this catch-up back once the selection is let go (D260).
+  if (left <= 0 && selectingInLog()) {
+    catchUpTimer = setTimeout(catchUpSoon, 1_000);
+    return;
+  }
   if (left <= 0) {
     keepUp();
     return;
@@ -1535,6 +1588,7 @@ function catchUpSoon() {
  * *position* is the whole point — see `follow()`.
  */
 function readerIsAway() {
+  if (selectingInLog()) return false;
   return performance.now() - lastReaderMove >= READER_GRACE_MS;
 }
 

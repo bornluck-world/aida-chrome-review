@@ -195,7 +195,7 @@ test('the deferred catch-up waits out the grace and asks again', () => {
   let clock = 0;
   const timers = [];
   const kept = [];
-  const run = new Function('performance', 'setTimeout', 'clearTimeout', 'keepUp', 'state', `
+  const run = new Function('performance', 'setTimeout', 'clearTimeout', 'keepUp', 'state', 'selectingInLog', `
     const READER_GRACE_MS = ${grace};
     let catchUpTimer = null;
     let lastReaderMove;
@@ -209,6 +209,7 @@ test('the deferred catch-up waits out the grace and asks again', () => {
     () => {},
     () => kept.push(clock),
     state,
+    () => false,
   );
   state.move = 0;
   clock = 3_000;
@@ -224,6 +225,35 @@ test('the deferred catch-up waits out the grace and asks again', () => {
   clock = timers[0].at;
   timers.shift().fn();
   assert.deepEqual(kept, [clock], 'and goes to the end once you have been idle');
+});
+
+test('a catch-up that comes due over a highlight waits for it, and is not dropped (D260)', () => {
+  const body = source('catchUpSoon');
+  const grace = Number(panelJs.match(/^const READER_GRACE_MS = ([\d_]+);$/m)[1].replace(/_/g, ''));
+  let clock = 0;
+  let selecting = true;
+  const timers = [];
+  const kept = [];
+  const catchUpSoon = new Function('performance', 'setTimeout', 'clearTimeout', 'keepUp', 'selectingInLog', `
+    const READER_GRACE_MS = ${grace};
+    let catchUpTimer = null;
+    let lastReaderMove = -Infinity;
+    ${body}
+    return catchUpSoon;`)(
+    { now: () => clock },
+    (fn, ms) => { timers.push({ fn, at: clock + ms }); return timers.length; },
+    () => {},
+    () => kept.push(clock),
+    () => selecting,
+  );
+  clock = 60_000;
+  catchUpSoon();
+  assert.deepEqual(kept, [], 'not while text is highlighted');
+  assert.equal(timers.length, 1, 'asked again, since nothing else would bring it back');
+  clock = timers[0].at;
+  selecting = false;
+  timers.shift().fn();
+  assert.deepEqual(kept, [clock], 'and made once the highlight is gone');
 });
 
 test('a line removed elsewhere takes its node with it', () => {
