@@ -55,14 +55,17 @@ function panel({ alive = false, port = {}, session = { id: 's1' }, poke, watch }
       return watch ?? { ok: true, data: { watching: 's1' } };
     },
     syncOpenSession: async (opts) => { calls.push(['syncOpenSession', opts]); },
+    refreshLiveTurns: async () => { calls.push(['refreshLiveTurns']); },
+    loadSessions: async () => { calls.push(['loadSessions']); },
     liveNote: (text) => notes.push(text),
     liveWhich: () => 'this conversation',
     MSG: { LIVE_POKE: 'aida/livePoke', SESSION_WATCH: 'aida/sessionWatch' },
   };
   const made = new Function(
     'stubs', 'busyPeek',
-    `const { startLive, send, syncOpenSession, liveNote, liveWhich, MSG } = stubs;
+    `const { startLive, send, syncOpenSession, refreshLiveTurns, loadSessions, liveNote, liveWhich, MSG } = stubs;
      const session = stubs.session;
+     const sessionList = [{ id: 's1' }, { id: 's2' }];
      const livePort = stubs.port;
      const socketAlive = () => stubs.alive;
      ${BUSY}${WAKE}
@@ -79,16 +82,19 @@ test('a press revives the port, checks the socket, re-asserts the room, then cat
   const { refreshLive, calls } = panel();
   await refreshLive();
 
-  assert.deepEqual(kinds(calls), ['startLive', 'send', 'send', 'syncOpenSession']);
+  assert.deepEqual(kinds(calls), ['startLive', 'send', 'send', 'refreshLiveTurns', 'loadSessions', 'syncOpenSession']);
   // The port first: the two after it are messages to the worker, and a worker
   // Chrome has collected has to be woken before it can be asked anything.
   assert.equal(calls[1][1], 'aida/livePoke');
   // The re-watch is the step a wake has no reason to take, and the one that
   // clears the failure the mark was added to make visible.
   assert.equal(calls[2][1], 'aida/sessionWatch');
+  // The list is re-read too (D259) — the working dots first, so the list is
+  // drawn with them — and before the transcript, so a conversation deleted
+  // elsewhere is left before it is synced.
   // Last, so it reads the transcript after the connection has had its chance
   // to be repaired rather than before.
-  assert.deepEqual(calls[3][1], { now: true });
+  assert.deepEqual(calls[5][1], { now: true });
 });
 
 test('the mark reads busy while it runs and settles on what is true afterwards', async () => {
@@ -138,6 +144,7 @@ test('every step says what it found, because that is what the balloon is for', a
   assert.match(notes[0], /^Checking, by hand$/);
   assert.ok(notes.some((n) => /^Socket: live$/.test(n)));
   assert.ok(notes.some((n) => /^Asked to watch this conversation$/.test(n)));
+  assert.ok(notes.some((n) => /^List: 2 conversations$/.test(n)), 'and what the list came back as (D259)');
 });
 
 test('and when a step fails it says that, rather than nothing', async () => {
@@ -157,7 +164,9 @@ test('a conversation has to be open before there is a room to ask for', async ()
   const { refreshLive, calls } = panel({ session: null });
   await refreshLive();
 
-  assert.deepEqual(kinds(calls), ['startLive', 'send', 'syncOpenSession']);
+  // No room to ask for — but the list is still read, and reading it is what
+  // opens a conversation when none is (D259).
+  assert.deepEqual(kinds(calls), ['startLive', 'send', 'refreshLiveTurns', 'loadSessions', 'syncOpenSession']);
   assert.equal(calls[1][1], 'aida/livePoke');
 });
 

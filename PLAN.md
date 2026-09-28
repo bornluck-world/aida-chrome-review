@@ -177,7 +177,10 @@ for panels on the poll.
 Starting or deleting a conversation reaches every device the same way
 ([D258](SUMMARIZE.md#d258)): `sessions_changed` `{ id, change }`, to every ready
 socket but the writer's, and the panel re-reads its list, keeping the open
-conversation unless it is the one deleted.
+conversation unless it is the one deleted. A panel that could not hear it —
+on the SSE fallback, or with its socket down — catches up from the sync mark
+in the chat header, which re-reads the working dots and the list before the
+transcript ([D259](SUMMARIZE.md#d259)).
 
 **Verification:** three contexts on the web panel. The rename and model pick
 reached the same-conversation device in 55 to 60 ms and the other-conversation

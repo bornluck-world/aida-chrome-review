@@ -8218,6 +8218,16 @@ async function refreshLive() {
       const watch = await send(MSG.SESSION_WATCH, { id: session.id });
       liveNote(watch?.ok ? `Asked to watch ${liveWhich(session.id)}` : `Could not ask to watch: ${watch?.error ?? 'no answer'}`);
     }
+    /*
+     * The list of conversations as well (D259): titles, ones started or
+     * deleted elsewhere, and which of them are working. A panel on the SSE
+     * fallback hears none of that as it happens, and the press is the one
+     * moment someone has asked for everything to be current. `loadSessions`
+     * keeps the open conversation unless it is gone.
+     */
+    await refreshLiveTurns();
+    await loadSessions();
+    liveNote(`List: ${sessionList.length} conversation${sessionList.length === 1 ? '' : 's'}`);
     // Last, so it reads the transcript after the connection has had its
     // chance to be repaired rather than before.
     await syncOpenSession({ now: true });
