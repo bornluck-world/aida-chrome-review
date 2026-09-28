@@ -253,6 +253,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D254](#d254) | A turn stopped while it was thinking can be saved | 2026-09-26 |
 | [D255](#d255) | Choosing a conversation lets go of the dropdown | 2026-09-28 |
 | [D256](#d256) | A compaction belongs to the conversation it started in | 2026-09-28 |
+| [D257](#d257) | Coming back to a conversation mid-turn: the question is asked again, and the dots are true | 2026-09-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -13665,3 +13666,61 @@ record and memory while B's stay empty; the notice names A; returning to A
 shows the summary block and nothing is locked. Full suite 1,420 total, 1,405
 passing, 1 failing (the pre-existing macOS `coveredByCapture` assertion), 14
 skipped.
+
+## D257
+### Coming back to a conversation mid-turn: the question is asked again, and the dots are true
+
+Requested: when a long task is running and you switch conversation, Send must
+be released, or follow the conversation's own state.
+
+**Reproduced before changing anything**, in the real panel served as the web
+panel, against a fake gateway that asks for a shell command and then writes
+slowly. Most of it already held: switching the instant after Send, running
+turns in two conversations at once, returning to one still running, and one
+finishing while you were elsewhere all left Send, Stop and the composer
+exactly as the conversation on screen required. (One apparent reproduction was
+the harness asking the agent the wrong route and reading the panel while both
+turns were still running; with the right one, nothing was stuck.) Two things
+were wrong:
+
+**1. A command awaiting approval came back as a receipt.** Leave a
+conversation whose turn is waiting for you to approve a command, and come back
+inside the agent's fifteen seconds of grace: the turn is still running, so the
+agent sends a snapshot rather than asking again — and the snapshot's runs were
+all redrawn by `replayToolCard`, which draws what *happened*: "Ran command",
+no buttons. The screen said "Waiting for your approval" with nothing to
+approve, Send was replaced by Stop, and Stop was the only way out — the
+conversation was locked by a question it would not show. Past the fifteen
+seconds the agent parks the turn and asks again on your return, which is the
+case that worked.
+
+`pendingQuestion(run, snap)` answers whether a snapshot's run is still a
+question — awaiting approval, in a turn still running or parked — and returns
+it as the agent first put it; the agent keeps the request whole on the run for
+exactly this. The snapshot draws that with `approvalCard`, buttons and all.
+And the re-ask a parked turn sends on your return no longer draws a second
+card for the same command: a live question already drawn is kept, anything
+else drawn for that job is replaced.
+
+**2. Another conversation's working dot outlived its turn.** The picker marks a
+conversation with a turn running (`liveTurns`), and nothing re-read that while
+you were elsewhere — the panel is in the room of the conversation it shows,
+so a turn ending in another sent it nothing, and the dot stayed until you
+opened that conversation. `refreshOtherTurns()` asks the agent every five
+seconds, and only while some conversation other than the one on screen is
+marked working.
+
+**Verification:** new `switch-mid-turn.test.js`: `pendingQuestion` lifted and
+run (running, parked, finished turn, running command, an older agent with no
+request); the snapshot and the re-ask pinned by shape, since `runTurn` needs a
+port; `refreshOtherTurns` lifted and run (asks only when something elsewhere
+is working). Five mutations — asking on a finished turn, dropping the request,
+asking always, the duplicate card, the receipt again — each fail. One
+source-counting test in `chat-ui.test.js` counted three `placeCard(approvalCard(`
+spellings; it now asserts the fact it meant, that every `approvalCard` call is
+placed. Checked in the real panel: waiting for approval in A, switch to B
+(Send free), back to A — the Run button is there; approving it finishes the
+turn and Send comes back. Left for twenty seconds so the agent parks it,
+coming back shows one question, not two. B finishing while A is on screen
+clears B's dot within five seconds. Full suite 1,423 total, 1,408 passing, 1
+failing (the pre-existing macOS `coveredByCapture` assertion), 14 skipped.

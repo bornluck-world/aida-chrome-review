@@ -1626,7 +1626,11 @@ test('a turn keeps its commands in one bordered box, live, picked up and read ba
   // Three roads to the screen and one shape: the live cards, the snapshot's
   // replayed cards and the reread's cards all go through `toolGroup`.
   assert.ok(panelJs.includes('addToGroup(first.wrap, card, { open: true })'), "live, into the first bubble's box");
-  assert.equal([...panelJs.matchAll(/placeCard\(approvalCard\(/g)].length, 3, 'every live card is placed');
+  // Every call builds a card that is placed — counted as a fact, not as a
+  // number of spellings: the snapshot's re-asked question made it four (D257).
+  const built = [...panelJs.matchAll(/(?<!function )approvalCard\(/g)].length;
+  assert.ok(built >= 3);
+  assert.equal([...panelJs.matchAll(/placeCard\(approvalCard\(/g)].length, built, 'every live card is placed');
   assert.doesNotMatch(panelJs, /target\(\)\.wrap\.append\(card\)/, 'the snapshot no longer appends after the actions');
   const rule = panelCss.match(/\n\.tool-group \{[^}]*\}/s)?.[0] ?? '';
   assert.match(rule, /border: 1px solid var\(--line\)/);

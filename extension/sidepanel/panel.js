@@ -959,6 +959,27 @@ function refreshToolSummary(card, { command } = {}) {
  * will run, because this prompt is the only thing standing between page
  * content and the machine.
  */
+/**
+ * The question a picked-up turn is still waiting on, or null (D257).
+ *
+ * A snapshot lists a command awaiting approval among its runs, and every run
+ * used to be redrawn as a receipt — "Ran command", no buttons. Come back to a
+ * conversation within the agent's fifteen seconds of grace, before it parks
+ * the turn and asks again, and the screen said "Waiting for your approval"
+ * with nothing to approve: Stop was the only way out. The agent keeps the
+ * request whole for exactly this, so it is asked again as it was first put.
+ */
+function pendingQuestion(run, snap) {
+  if (run?.state !== 'awaiting_approval' || !run.jobId) return null;
+  if (snap?.state !== 'running' && snap?.state !== 'paused') return null;
+  return {
+    ...(run.request ?? {}),
+    jobId: run.jobId,
+    command: run.command ?? run.request?.command ?? '',
+    mode: run.request?.mode ?? 'approve',
+  };
+}
+
 function approvalCard({ jobId, command, purpose, mode }) {
   el('empty')?.remove();
   const card = document.createElement('details');
@@ -2975,6 +2996,13 @@ function runTurn({ followId = null } = {}) {
             : run.state === 'denied' ? { status: 'Denied.', tone: 'bad' } : { status: '', tone: '' };
           Object.assign(runFor(run.jobId), kept ? { ...kept } : { command: run.command ?? '', ...ended });
           if (cards.has(run.jobId)) continue;
+          // Still waiting for an answer: the question, with its buttons, not a
+          // receipt of it (D257).
+          const question = pendingQuestion(run, snap);
+          if (question) {
+            cards.set(run.jobId, placeCard(approvalCard(question)));
+            continue;
+          }
           const card = replayToolCard(kept ?? { ...run, ...ended, status: ended.status || undefined });
           // Open only if the turn is still going; a finished one is history.
           if (card) {
@@ -3065,12 +3093,23 @@ function runTurn({ followId = null } = {}) {
         follow();
         break;
 
-      case 'approval_required':
+      case 'approval_required': {
         target().bubble.classList.remove('cursor');
-        cards.set(event.jobId, placeCard(approvalCard(event)));
+        /*
+         * Asked again by the agent when a parked turn gets a reader back — and
+         * the snapshot before it may already have drawn that question (D257).
+         * One card per command: a live question is kept, anything else drawn
+         * for the job is replaced by one.
+         */
+        const drawn = cards.get(event.jobId);
+        if (!drawn?.querySelector('.tool-actions')) {
+          drawn?.remove();
+          cards.set(event.jobId, placeCard(approvalCard(event)));
+        }
         Object.assign(runFor(event.jobId), { command: event.command, purpose: event.purpose ?? '' });
         working.set('Waiting for your approval');
         break;
+      }
 
       case 'tool_denied': {
         const card = cards.get(event.jobId) ?? placeCard(approvalCard({ ...event, mode: 'approve' }));
@@ -8209,6 +8248,27 @@ setInterval(() => {
   if (socketAlive()) return;
   syncOpenSession();
 }, SYNC_EVERY_MS);
+
+/**
+ * Clear the working dot of a conversation whose turn ended while it was not
+ * on screen (D257).
+ *
+ * The dot is `liveTurns`, and nothing re-read it while you were elsewhere:
+ * the panel is only in the room of the conversation it shows, so a turn
+ * ending in another one sent it nothing. The dot stayed until you opened that
+ * conversation — which is when you would be told it had finished anyway.
+ *
+ * Asked only while some *other* conversation is marked working, so a panel
+ * with nothing running elsewhere asks nothing.
+ */
+async function refreshOtherTurns() {
+  const elsewhere = [...liveTurns].some(([id, t]) => t.working && id !== session?.id);
+  if (!elsewhere) return false;
+  await refreshLiveTurns();
+  renderSessionPicker();
+  return true;
+}
+setInterval(() => { refreshOtherTurns().catch(() => {}); }, 5_000);
 
 el('chatSession')?.addEventListener('mousedown', () => setPickerOpen(true));
 /*
