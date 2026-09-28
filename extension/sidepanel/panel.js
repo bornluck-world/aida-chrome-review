@@ -5307,35 +5307,79 @@ el('multiTabBtn')?.addEventListener('click', async () => {
   details.append(summary, log);
 
   tabListEl.replaceChildren();
-  for (const tab of res.data.tabs ?? []) {
-    const label = document.createElement('label');
-    label.className = 'popover-item';
-    const chk = document.createElement('input');
-    chk.type = 'checkbox';
-    chk.value = tab.id;
-    // The one in front is the likely answer, so it starts ticked — but every
-    // other tab is a tick away, which is the whole reason this list exists.
-    chk.checked = tab.focused;
-
-    const text = document.createElement('span');
-    text.className = 'tab-pick';
-    const name = document.createElement('span');
-    name.textContent = tab.title || tab.url;
-    const where = document.createElement('span');
-    where.className = 'tab-pick-id';
-    // Id and state on the row: two tabs of the same site have the same title,
-    // and after the attach lands in the composer the id is the only way back
-    // to which one it was.
-    where.textContent = [tab.focused ? 'in front' : tab.visible ? 'visible' : 'background', tab.id]
-      .join(' · ');
-    text.append(name, where);
-
-    label.append(chk, text, closeTabButton(tab, label, res.data.port));
-    tabListEl.append(label);
-  }
+  for (const tab of res.data.tabs ?? []) tabListEl.append(tabPickRow(tab, res.data.port));
   if ((res.data.tabs ?? []).length === 0) tabListEl.textContent = 'No open tabs on the debug port.';
   tabListEl.append(details);
 });
+
+/** How much of a URL the Tabs picker shows before it hands the rest to a tooltip (D262). */
+const TAB_URL_SHOWN = 250;
+
+/**
+ * One row of the Tabs picker: the tick, the title, the URL, where it is, and
+ * the ×.
+ */
+function tabPickRow(tab, port) {
+  const label = document.createElement('label');
+  label.className = 'popover-item';
+  const chk = document.createElement('input');
+  chk.type = 'checkbox';
+  chk.value = tab.id;
+  // The one in front is the likely answer, so it starts ticked — but every
+  // other tab is a tick away, which is the whole reason this list exists.
+  chk.checked = tab.focused;
+
+  const text = document.createElement('span');
+  text.className = 'tab-pick';
+  const name = document.createElement('span');
+  name.textContent = tab.title || tab.url;
+  const where = document.createElement('span');
+  where.className = 'tab-pick-id';
+  // Id and state on the row: two tabs of the same site have the same title,
+  // and after the attach lands in the composer the id is the only way back
+  // to which one it was.
+  where.textContent = [tab.focused ? 'in front' : tab.visible ? 'visible' : 'background', tab.id]
+    .join(' · ');
+  text.append(name, tabUrlLine(tab.url ?? ''), where);
+
+  label.append(chk, text, closeTabButton(tab, label, port));
+  return label;
+}
+
+/**
+ * The tab's URL, whole, with a Copy beside it (D262).
+ *
+ * The title says what a page calls itself, and two tabs of one site often say
+ * the same thing; the URL is what tells them apart. Shown whole and wrapped,
+ * up to 250 characters. Past that it is cut there with an ellipsis and the
+ * rest is in the tooltip — a URL that long is a query string or a `data:`
+ * address, and printing it whole would push every other tab off the list.
+ * Copy always copies the whole URL, not the part on screen.
+ */
+function tabUrlLine(url) {
+  const line = document.createElement('span');
+  line.className = 'tab-pick-url';
+  const shown = document.createElement('span');
+  shown.className = 'tab-pick-url-text';
+  const cut = url.length > TAB_URL_SHOWN;
+  shown.textContent = cut ? `${url.slice(0, TAB_URL_SHOWN)}…` : url;
+  if (cut) shown.title = url;
+
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'tab-copy';
+  copy.textContent = 'Copy';
+  copy.title = 'Copy the full URL';
+  copy.setAttribute('aria-label', copy.title);
+  copy.addEventListener('click', async (event) => {
+    // Inside the row's `<label>`: without this the click ticks its box.
+    event.preventDefault();
+    event.stopPropagation();
+    flash(copy, (await copyText(url)) ? 'Copied' : 'Blocked');
+  });
+  line.append(shown, copy);
+  return line;
+}
 
 /**
  * The × on a row of the Tabs picker: close that tab in the browser (D261).

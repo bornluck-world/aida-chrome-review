@@ -258,6 +258,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D259](#d259) | The sync button reloads the list of conversations too | 2026-09-28 |
 | [D260](#d260) | A moving hand and a highlight hold the transcript still | 2026-09-28 |
 | [D261](#d261) | A × on every tab in the Tabs picker, and the browser is never left with none | 2026-09-28 |
+| [D262](#d262) | Every tab in the picker shows its URL, with a Copy beside it | 2026-09-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -13927,4 +13928,45 @@ Checked against a real headless Chrome through the served panel: two tabs
 closed from their × disappear from the browser with no other row's tick
 changed, and closing the very last tab through the route opens a new tab first
 and leaves the browser running. Full suite 1,438 total, 1,423 passing, 1
+failing (the pre-existing macOS `coveredByCapture` assertion), 14 skipped.
+
+## D262
+### Every tab in the picker shows its URL, with a Copy beside it
+
+Requested: show the full URL on each row of the Tabs picker — up to 250
+characters, and past that a tooltip — with a copy button beside every URL.
+
+A title is what a page calls itself, and two tabs of one site often call
+themselves the same thing; the URL is what tells them apart. Each row is now
+title, URL, then where it is and its id. The row is built by `tabPickRow`,
+split out of the picker's click handler so it can be run on its own, and the
+URL line by `tabUrlLine`:
+
+- Up to `TAB_URL_SHOWN` (250) characters, the URL is shown whole and
+  **wrapped**, never clipped to one line.
+- Longer, it is cut at 250 with an ellipsis and the whole of it is the
+  element's tooltip. A URL that long is a query string or a `data:` address,
+  and printed whole it would push every other tab off the list.
+- **Copy** copies the whole URL, never the part on screen, through the same
+  `copyText` and `flash` as a message's Copy — "Copied", or "Blocked" when the
+  clipboard refuses. The row is a `<label>`, so the click prevents its default
+  or it would tick the row on its way.
+
+**A rule that outranked it.** `.popover-item span` clips every span in a
+popover row to one ellipsised line, and at `0,1,1` it beat the URL's own
+`0,1,0` — the first screenshot showed even a 43-character URL cut short. The
+URL overrides it at the same weight (`.popover-item .tab-pick-url-text`).
+
+**Verification:** new `tab-url.test.js` (5), lifted and run against a stand-in
+DOM: 250 characters exactly are shown whole with no tooltip; longer is cut at
+250 with an ellipsis and the full URL as the tooltip; Copy copies the full URL,
+prevents the row's tick, and says Copied or Blocked; the row carries the URL
+between the title and the state line. Six mutations — the cut at 120, no
+tooltip, copying what is shown, an off-by-one at 250, the click ticking the
+row, the URL left off the row — each fail. Checked in the real panel in
+headless Chrome: a short URL wraps whole, a 550-character one shows 250 and an
+ellipsis with all 550 in its tooltip, nothing scrolls sideways, and a real
+mouse click on Copy puts the exact full URL on the clipboard. (A click
+dispatched from script is refused the clipboard — no user activation — which
+is why the first try said Blocked.) Full suite 1,443 total, 1,428 passing, 1
 failing (the pre-existing macOS `coveredByCapture` assertion), 14 skipped.
