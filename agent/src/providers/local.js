@@ -461,15 +461,19 @@ export function createLocalProvider({ name, config }) {
     modelUrl: url,
     expectedBytes,
     /**
-     * Per model, and measured rather than assumed.
+     * **On unless something says otherwise**, the same default API models
+     * have had since D253.
      *
      * It was a flat `false` when the only evidence was "these models are
-     * small". Given an actual function, LFM2.5-230M called it correctly and
-     * used the result; MiniCPM5-1B — whose card leads with tool use — wrote
-     * the call as prose no wrapper parses. So it lives in the catalog beside
-     * the other measured facts, and defaults to false for anything unproven.
+     * small", then per model and false for anything unproven. That kept a
+     * model the catalog had never seen from ever being offered a tool — and a
+     * model offered no tools can only describe a command in prose, which is
+     * the worse failure of the two: a model handed tools it uses badly is
+     * visible in the transcript, one never handed them just guesses. So the
+     * default is on, and `tools: false` on a catalog entry or in the
+     * provider's config is how one is switched off.
      */
-    supportsTools: Boolean(config.tools ?? entry?.tools ?? false),
+    supportsTools: Boolean(config.tools ?? entry?.tools ?? true),
     get device() { return device; },
     get state() { return state; },
     get lastError() { return lastError; },

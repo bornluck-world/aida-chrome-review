@@ -110,6 +110,13 @@ export const MODEL_CATALOG = {
     // ~24.5 MB per 1k against their ~13 — 32k would put it past 2.3 GB.
     contextSize: 16_384,
     /**
+     * **On by decision, against the measurement below** — which still stands.
+     *
+     * Local models default to tools on, and this one was switched on with the
+     * rest rather than kept as the exception. Expect its calls to arrive as
+     * text in the reply and not run; the `note` says so where a person picks
+     * the model, and `tools: false` here is the one-line way back.
+     *
      * Measured false, against its own card — and measured again, more
      * precisely, when the "likely fixable with a wrapper" note was tested.
      *
@@ -125,9 +132,9 @@ export const MODEL_CATALOG = {
      * MiniCPM's exact syntax into a bespoke wrapper and maintaining it, for
      * the weakest tool caller of the three; scraping the call back out of the
      * text is the fragile shape [D74](../../../SUMMARIZE.md#d74) argues
-     * against. So it stays false, now for a reason rather than a symptom.
+     * against.
      */
-    tools: false,
+    tools: true,
     strengths: ['code', 'reasoning'],
     note: 'Best reasoning of the three. Its card claims tool use, but its calls arrive as text here and do not run.',
   },

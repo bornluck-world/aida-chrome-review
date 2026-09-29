@@ -13970,3 +13970,61 @@ mouse click on Copy puts the exact full URL on the clipboard. (A click
 dispatched from script is refused the clipboard — no user activation — which
 is why the first try said Blocked.) Full suite 1,443 total, 1,428 passing, 1
 failing (the pre-existing macOS `coveredByCapture` assertion), 14 skipped.
+
+
+## D263
+
+### API and local models get tools and skills by default, and the only gate left is tools
+
+API endpoints already offered tools by default ([D253](#d253)). What still kept
+skills and tool calls away from most of the models AIDA can run was three gates,
+each defensible on its own and together amounting to "a local model, or an
+endpoint you added yourself, gets nothing":
+
+1. **Local tools were off unless measured.** LFM2.5 and Qwen3.5 were on;
+   MiniCPM5 was off on a measurement; anything the catalog had never seen was
+   off by default.
+2. **`browser-control` and `traffic-capture` required a 200,000-token window.**
+   Every local model opens 16k–32k, so none qualified — and an added endpoint
+   that states no window is *unknown*, which fails a floor ([D73](#d73)). The
+   skill itself is ~3.9k tokens: 12% of a 32k window. The floor was measuring
+   something other than fit.
+3. **`machine-facts` was pinned to `lfm2.5-230m` by provider name**, with no
+   `auto`, so no other model ever got it and nothing but a tick switched it on.
+
+**All three are gone, by decision, and on the terms the person chose:**
+
+- **Local tools default on**, the rule API models have had since D253, and
+  `tools: false` on the provider's config or a catalog entry is the way off.
+  A model never offered tools can only describe a command in prose; one handed
+  tools it uses badly at least does so where the transcript shows it.
+- **MiniCPM5 included**, which was the recommended exception and was declined.
+  The measurement still stands and is still recorded against the entry: its
+  calls arrive as text and do not run. The catalog `note` says so where the
+  model is picked, so the choice is visible where it is made.
+- **No window floor at all** on either skill — not a smaller one. A model with a
+  4k or 8k window will spend much of it on `browser-control` if it has tools.
+- **`machine-facts` for any model that can call tools**, auto-enabled; the
+  shell still decides which of the Windows and Unix variants.
+
+**What is left is `requiresTools`, and it is the one that matters.** A skill
+whose every instruction is "run this command" sent to a model that cannot run
+one is the failure [D162](#d162) found when `auto` was OR'd: a large window and
+no tools reached `browser-control` and could only recite it. That shape is still
+refused, and still refused rather than trimmed. `browser-control` keeps an
+explicit `"match": "all"` although it has one clause left, because one clause is
+exactly when a second, added later, would silently inherit the wrong reading.
+
+`traffic-capture` loses its floor but not its opt-in: it trusts a new
+certificate authority for the length of a run, so it stays off until ticked.
+
+Tests: four rewritten or added — `browser-control` reaching a 32k window and an
+unknown one but not a model without tools; `machine-facts` reaching an API model
+and a local one, per shell, and nothing without tools; the "refused, not
+trimmed" test re-pointed at the tool-less model; and local tools defaulting on
+for MiniCPM5 and for a file the catalog has never seen, with `tools: false` in
+config still winning over the catalog. All four fail with the manifests and
+providers stashed. Root `npm test`: 1,445 total, 1,428 passing, 6 failing,
+7 cancelled — the failing set identical by name to the run taken before the
+change.
+

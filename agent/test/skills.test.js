@@ -257,9 +257,9 @@ test('a malformed auto block is skipped, not fatal', () => {
   });
 });
 
-test('the shipped browser-control skill reaches a big model and no other', async () => {
-  // The real folder, not a fixture: this is the one that reaches a hosted
-  // model without anyone naming it, so its manifest is worth pinning.
+test('the shipped browser-control skill reaches every model that can call tools, and no other', async () => {
+  // The real folder, not a fixture: this is the one that reaches a model
+  // without anyone naming it, so its manifest is worth pinning.
   const { skills, broken } = loadSkills();
   assert.equal(broken.size, 0, 'every shipped skill parses');
   const skill = skills.get('browser-control');
@@ -267,13 +267,17 @@ test('the shipped browser-control skill reaches a big model and no other', async
   assert.deepEqual(skill.surfaces, ['chat'], 'chat only — never typed into a third-party site');
   assert.deepEqual(skill.tools, ['run_shell']);
 
-  // `all`, not `any`. It shipped as `any`, which OR'd the two and made the
-  // context floor inert — measured true for a 230M local model, and true for a
-  // 1M model with no tools at all. A floor that is OR'd with anything is not a
-  // floor ([D162](../../SUMMARIZE.md#d162)).
+  // `all`, not `any`. It shipped as `any`, which OR'd its clauses and made one
+  // of them inert ([D162](../../SUMMARIZE.md#d162)). With one clause left the
+  // two read the same, which is exactly when a later second clause would
+  // quietly inherit the wrong one.
   assert.equal(skill.auto.match, 'all');
   assert.equal(skill.requires.requiresTools, true);
-  assert.ok(skill.requires.minContextTokens >= 200_000);
+  // No window floor, by decision (D263): it kept the skill from every local
+  // model and from any added endpoint that states no window, and the skill is
+  // ~4k tokens — a floor of 200k was measuring something other than fit.
+  assert.equal(skill.requires.minContextTokens, undefined);
+  assert.equal(skill.auto.minContextTokens, undefined);
 
   const pick = (capability) => skillsFor({
     skills,
@@ -284,11 +288,35 @@ test('the shipped browser-control skill reaches a big model and no other', async
   }).map((s) => s.id);
 
   assert.ok(pick({ contextTokens: 1_050_000, supportsTools: true }).includes('browser-control'));
-  // The two shapes it must not reach, and the second is the one the old `any`
-  // let through: a model with a big window and no way to call the tool the
-  // whole skill is about.
-  assert.ok(!pick({ contextTokens: 32_768, supportsTools: true }).includes('browser-control'));
+  assert.ok(pick({ contextTokens: 32_768, supportsTools: true }).includes('browser-control'), 'a local window');
+  // An added endpoint that never said how big its window is. Unknown still
+  // fails a floor (D73) — there is simply no floor left for it to fail.
+  assert.ok(pick({ contextTokens: null, supportsTools: true }).includes('browser-control'), 'an unknown window');
+  // The one shape it must still not reach, and the one the old `any` let
+  // through: a model with no way to call the tool the whole skill is about.
   assert.ok(!pick({ contextTokens: 1_050_000, supportsTools: false }).includes('browser-control'));
+});
+
+test('machine-facts reaches any model that can call tools, not only the one it was written beside', () => {
+  // It was pinned to `lfm2.5-230m` by provider name, so an API model or
+  // Qwen3.5 never got it, and it had no `auto` either — nothing but a tick
+  // ever switched it on. Its advice ("run one short command instead of
+  // guessing") is right for any model that can run one.
+  const { skills } = loadSkills();
+  for (const id of ['machine-facts', 'machine-facts-unix']) {
+    assert.equal(skills.get(id).providers, null, `${id} names no provider`);
+    assert.equal(skills.get(id).requires.requiresTools, true);
+  }
+  const pick = (provider, capability, shells) => skillsFor({
+    skills, config: { skills: {} }, surface: 'chat', provider, capability, shells,
+  }).map((s) => s.id);
+
+  assert.ok(pick('openrouter', { supportsTools: true }, ['powershell']).includes('machine-facts'));
+  assert.ok(pick('qwen', { contextTokens: 32_768, supportsTools: true }, ['bash']).includes('machine-facts-unix'));
+  // The shell still decides which of the two, and no tools still means neither.
+  assert.ok(!pick('openrouter', { supportsTools: true }, ['bash']).includes('machine-facts'));
+  const none = pick('openrouter', { supportsTools: false }, ['powershell', 'bash']);
+  assert.ok(!none.includes('machine-facts') && !none.includes('machine-facts-unix'));
 });
 
 test('a skill a model cannot use is refused, not trimmed', () => {
@@ -309,12 +337,18 @@ test('a skill a model cannot use is refused, not trimmed', () => {
   assert.ok(big.ids.includes('browser-control'), 'a model that can use it gets it');
   assert.deepEqual(big.trimmed, [], 'and nothing is dropped to make room');
 
+  // A small window is no longer a reason to refuse (D263); every shipped skill
+  // together still fits the character budget, so it gets the lot, whole.
   const small = run({ contextTokens: 32_768, supportsTools: true });
-  assert.ok(!small.ids.includes('browser-control'), 'a model that cannot is refused');
+  assert.ok(small.ids.includes('browser-control'), 'a small window with tools gets it too');
+  assert.deepEqual(small.trimmed, []);
+
+  const toolless = run({ contextTokens: 1_050_000, supportsTools: false });
+  assert.ok(!toolless.ids.includes('browser-control'), 'a model that cannot call tools is refused');
   // The distinction that matters: absent because it was never chosen, rather
   // than absent because it did not fit. One is a decision with a reason, the
   // other is arithmetic.
-  assert.deepEqual(small.trimmed, [], 'refused, not trimmed');
+  assert.deepEqual(toolless.trimmed, [], 'refused, not trimmed');
 });
 
 test('requires binds a config-named skill, which auto never did', () => {

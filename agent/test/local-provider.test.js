@@ -67,27 +67,30 @@ test('a local provider is configured long before it is usable', async () => {
   });
 });
 
-test('tool support is per model, and measured', async () => {
-  // This asserted a blanket false, on the assumption that models this small
-  // cannot call anything. Measured, they differ: given one function, LFM2.5
-  // called it with the right argument and used the result; MiniCPM5 wrote its
-  // call as prose no wrapper parses, despite its card leading with tool use.
-  // So it comes from the catalog, and anything unproven stays false.
+test('every local model is offered tools unless something switches them off', async () => {
+  // First a blanket false, then per model with false for anything unproven.
+  // Now on by default (D263), the rule API models have had since D253: a model
+  // never offered tools can only describe a command in prose.
   await withModelsDir(async () => {
     const lfm = createLocalProvider({ name: 'lfm', config: { catalog: 'lfm2.5-230m' } });
     assert.equal(lfm.supportsTools, true);
 
-    const minicpm = createLocalProvider({ name: 'mini', config: { catalog: 'minicpm5-1b' } });
-    assert.equal(minicpm.supportsTools, false, 'no call under any wrapper tried');
-
-    // Recorded false as "untested" and measured true later. Size does not
-    // predict this: the 230M model calls tools and the 1.08B one does not.
     const qwen = createLocalProvider({ name: 'qwen', config: { catalog: 'qwen3.5-0.8b' } });
     assert.equal(qwen.supportsTools, true);
 
-    // A hand-configured file is not in the catalog, so nothing is claimed for it.
+    // On by decision, against a measurement that still stands: its calls
+    // arrive as text and do not run. The catalog says so where it is picked.
+    const minicpm = createLocalProvider({ name: 'mini', config: { catalog: 'minicpm5-1b' } });
+    assert.equal(minicpm.supportsTools, true);
+
+    // A hand-configured file the catalog has never seen now gets the default.
     const unknown = createLocalProvider({ name: 'x', config: { file: 'mine.gguf' } });
-    assert.equal(unknown.supportsTools, false);
+    assert.equal(unknown.supportsTools, true);
+
+    // And the way off still works, from the provider's own config, winning over
+    // the catalog in both directions.
+    const off = createLocalProvider({ name: 'off', config: { catalog: 'lfm2.5-230m', tools: false } });
+    assert.equal(off.supportsTools, false);
   });
 });
 

@@ -8,7 +8,6 @@
     "run_shell"
   ],
   "requires": {
-    "minContextTokens": 200000,
     "requiresTools": true
   }
 }

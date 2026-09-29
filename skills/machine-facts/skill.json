@@ -1,8 +1,19 @@
 {
   "name": "machine-facts",
   "description": "Answer questions about this Windows machine by running one short PowerShell command instead of guessing.",
-  "surfaces": ["chat"],
-  "tools": ["run_shell"],
-  "shells": ["powershell"],
-  "providers": ["lfm2.5-230m"]
+  "surfaces": [
+    "chat"
+  ],
+  "tools": [
+    "run_shell"
+  ],
+  "shells": [
+    "powershell"
+  ],
+  "auto": {
+    "requiresTools": true
+  },
+  "requires": {
+    "requiresTools": true
+  }
 }

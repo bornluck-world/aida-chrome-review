@@ -9,11 +9,9 @@
   ],
   "auto": {
     "match": "all",
-    "minContextTokens": 200000,
     "requiresTools": true
   },
   "requires": {
-    "minContextTokens": 200000,
     "requiresTools": true
   }
 }
