@@ -297,26 +297,37 @@ test('the shipped browser-control skill reaches every model that can call tools,
   assert.ok(!pick({ contextTokens: 1_050_000, supportsTools: false }).includes('browser-control'));
 });
 
-test('machine-facts reaches any model that can call tools, not only the one it was written beside', () => {
-  // It was pinned to `lfm2.5-230m` by provider name, so an API model or
-  // Qwen3.5 never got it, and it had no `auto` either — nothing but a tick
-  // ever switched it on. Its advice ("run one short command instead of
-  // guessing") is right for any model that can run one.
+test('machine-facts is off until ticked, for every model, and a tick reaches any model that can call tools', () => {
+  // D263 auto-enabled it for any model with tools, and the shipped config also
+  // named both variants under `skills.chat` — either one alone put it in every
+  // conversation's prompt. Off by decision (D264): nothing turns it on but a
+  // tick in a conversation, or somebody naming it in their own config.
   const { skills } = loadSkills();
   for (const id of ['machine-facts', 'machine-facts-unix']) {
+    assert.equal(skills.get(id).auto, null, `${id} has no auto block`);
     assert.equal(skills.get(id).providers, null, `${id} names no provider`);
     assert.equal(skills.get(id).requires.requiresTools, true);
   }
-  const pick = (provider, capability, shells) => skillsFor({
-    skills, config: { skills: {} }, surface: 'chat', provider, capability, shells,
+  const shipped = JSON.parse(readFileSync(fileURLToPath(new URL('../../config.json', import.meta.url)), 'utf8'));
+  for (const id of ['machine-facts', 'machine-facts-unix']) {
+    assert.ok(!(shipped.skills?.chat ?? []).includes(id), `the shipped config does not name ${id}`);
+  }
+
+  const pick = (provider, capability, shells, selected = null) => skillsFor({
+    skills, config: { skills: {} }, surface: 'chat', provider, capability, shells, selected,
   }).map((s) => s.id);
 
-  assert.ok(pick('openrouter', { supportsTools: true }, ['powershell']).includes('machine-facts'));
-  assert.ok(pick('qwen', { contextTokens: 32_768, supportsTools: true }, ['bash']).includes('machine-facts-unix'));
-  // The shell still decides which of the two, and no tools still means neither.
-  assert.ok(!pick('openrouter', { supportsTools: true }, ['bash']).includes('machine-facts'));
-  const none = pick('openrouter', { supportsTools: false }, ['powershell', 'bash']);
-  assert.ok(!none.includes('machine-facts') && !none.includes('machine-facts-unix'));
+  // Nobody asked: neither variant, however capable the model.
+  const quiet = pick('openrouter', { contextTokens: 1_050_000, supportsTools: true }, ['powershell', 'bash']);
+  assert.ok(!quiet.includes('machine-facts') && !quiet.includes('machine-facts-unix'));
+  assert.ok(!pick('lfm2.5-230m', { contextTokens: 32_768, supportsTools: true }, ['bash']).includes('machine-facts-unix'));
+
+  // Ticked: any provider with tools, the shell still choosing the variant.
+  const both = ['machine-facts', 'machine-facts-unix'];
+  assert.deepEqual(pick('openrouter', { supportsTools: true }, ['powershell'], both), ['machine-facts']);
+  assert.deepEqual(pick('qwen', { contextTokens: 32_768, supportsTools: true }, ['bash'], both), ['machine-facts-unix']);
+  // And a tick is still not a way past the floor: no tools, neither.
+  assert.deepEqual(pick('openrouter', { supportsTools: false }, ['powershell', 'bash'], both), []);
 });
 
 test('a skill a model cannot use is refused, not trimmed', () => {

@@ -863,7 +863,7 @@ skills/<id>/SKILL.md       the instructions themselves
 ```json
 { "name": "machine-facts", "surfaces": ["chat"],
   "tools": ["run_shell"], "shells": ["powershell"],
-  "providers": ["lfm2.5-230m"] }
+  "requires": { "requiresTools": true } }
 ```
 
 Two gates, and both must pass. The **skill** declares the surfaces it can run on
@@ -874,6 +874,9 @@ then says what is actually enabled:
 ```json
 "skills": { "chat": ["machine-facts"] }
 ```
+
+The shipped config names none: `machine-facts` has no `auto` either, so it is off
+for every model until a conversation ticks it or a config names it.
 
 Config can narrow and never widen: enabling a skill for a surface it does not
 declare leaves it off, the same rule as `webShellMode`. A malformed skill folder

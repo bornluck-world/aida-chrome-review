@@ -3,10 +3,7 @@
   "shellMode": "auto",
   "webShellMode": "auto",
   "skills": {
-    "chat": [
-      "machine-facts",
-      "machine-facts-unix"
-    ]
+    "chat": []
   },
   "relay": {
     "enabled": true,

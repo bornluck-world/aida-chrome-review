@@ -259,6 +259,8 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D260](#d260) | A moving hand and a highlight hold the transcript still | 2026-09-28 |
 | [D261](#d261) | A × on every tab in the Tabs picker, and the browser is never left with none | 2026-09-28 |
 | [D262](#d262) | Every tab in the picker shows its URL, with a Copy beside it | 2026-09-28 |
+| [D263](#d263) | API and local models get tools and skills by default | 2026-09-30 |
+| [D264](#d264) | machine-facts is off until ticked, for every model | 2026-09-30 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -14028,3 +14030,50 @@ providers stashed. Root `npm test`: 1,445 total, 1,428 passing, 6 failing,
 7 cancelled — the failing set identical by name to the run taken before the
 change.
 
+## D264
+
+### machine-facts is off until ticked, for every model
+
+Reverses one of [D263](#d263)'s three changes, by decision: `machine-facts` and
+`machine-facts-unix` no longer turn themselves on. The other two stand — local
+models are still offered tools by default, and neither `browser-control` nor
+`traffic-capture` has a window floor.
+
+**Two things were switching it on, not one.** D263 gave both manifests
+`auto: { requiresTools: true }`, but the shipped `config.json` had also named
+both variants under `skills.chat` since [D160](#d160). A config-named skill
+never consults `auto` — `candidates` is seeded from config and `auto` only adds
+to it — so taking the `auto` block out alone would have changed nothing: every
+model with tools would still have had it. Both go:
+
+- the `auto` block is removed from both `skill.json` files;
+- `config.json` ships `"skills": { "chat": [] }`.
+
+**What still binds when it is ticked.** `requires.requiresTools` stays, so a
+model that cannot call a tool is refused it even with the box ticked, and
+`shells` still decides which of the two variants loads. No provider is named: a
+tick reaches any model with tools, API or local.
+
+**What turns it on now:** a tick in a conversation, or a user naming it in their
+own `config.json`. A conversation that already ticked it keeps it; one with no
+opinion (`skills: null`) loses it. The running agent reads config and skills at
+start, so it takes a restart.
+
+**Checked while deciding this — every provider type can take tools and skills.**
+Tools and the system prompt reach the wire in all six adapters: `anthropic`,
+`claude`, `codex` and `antigravity` report `supportsTools: true`
+unconditionally; `openai-compat` endpoints and `local` models default to true,
+with `tools: false` on the entry or the provider's config as the way off. Skills
+travel in the system prompt, and every shipped skill `requires` tools, so a
+model with tools off gets no skills at all. The shell tool itself additionally
+needs `shellMode` not `off` and an installed shell. *Offered* is not *works*:
+MiniCPM5's calls still arrive as text and do not run, and Flow and Relay take a
+skill as instructions only.
+
+Tests: `machine-facts is off until ticked, for every model` replaces D263's
+"reaches any model" test — nothing chosen with no tick however capable the model,
+the shipped `config.json` naming neither variant, a tick reaching an API model
+and a local one with the right shell's variant, and a tick with no tools still
+yielding neither. It fails with the `auto` block put back and, separately, with
+the config entry put back. Root `npm test`: 1,444 total, 1,429 passing, 1
+failing (the macOS `coveredByCapture` assertion), 14 skipped.

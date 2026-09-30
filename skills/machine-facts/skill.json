@@ -10,9 +10,6 @@
   "shells": [
     "powershell"
   ],
-  "auto": {
-    "requiresTools": true
-  },
   "requires": {
     "requiresTools": true
   }

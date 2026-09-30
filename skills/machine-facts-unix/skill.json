@@ -10,9 +10,6 @@
   "shells": [
     "bash"
   ],
-  "auto": {
-    "requiresTools": true
-  },
   "requires": {
     "requiresTools": true
   }
