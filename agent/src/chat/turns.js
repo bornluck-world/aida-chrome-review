@@ -177,6 +177,9 @@ export function createTurns({ jobs = null, awake = null } = {}) {
       text: turn.segments.join(''),
       thinking: turn.thoughts.join(''),
       runs: [...turn.runs.values()],
+      // Subagent calls still going, each with the approval it is waiting on if
+      // any — so a panel arriving mid-call can draw the card it would have seen.
+      agents: [...turn.agentCalls.values()],
       stopReason: turn.stopReason,
       usage: turn.usage,
       error: turn.error,
@@ -221,6 +224,7 @@ export function createTurns({ jobs = null, awake = null } = {}) {
             jobId: event.jobId,
             ...(event.command ? { command: event.command } : {}),
             ...(event.shellLabel ? { shellLabel: event.shellLabel } : {}),
+            ...(event.agent ? { agent: event.agent } : {}),
             // Kept whole so the question can be asked again exactly as it was
             // first put, to whoever comes back to answer it.
             ...(event.type === 'approval_required' ? { request: { ...event } } : {}),
@@ -237,10 +241,30 @@ export function createTurns({ jobs = null, awake = null } = {}) {
             ...(event.command ? { command: event.command } : {}),
             exitCode: event.exitCode ?? null,
             ...(event.reason ? { reason: event.reason } : {}),
+            // A subagent call has no job to read its output from, so it
+            // carries what it answered and how it ended on the event itself.
+            ...(event.agent ? { agent: event.agent } : {}),
+            ...(typeof event.output === 'string' ? { output: event.output } : {}),
+            ...(typeof event.status === 'string' ? { status: event.status } : {}),
             state: event.type === 'tool_denied' ? 'denied' : 'finished',
           });
         }
         break;
+      case 'agent_progress': {
+        if (!event.callId) break;
+        if (event.phase === 'ended') {
+          turn.agentCalls.delete(event.callId);
+          break;
+        }
+        const was = turn.agentCalls.get(event.callId) ?? { callId: event.callId, request: null };
+        const next = { ...was, agent: event.agent, phase: event.phase };
+        if (Number.isFinite(event.chars)) next.chars = event.chars;
+        if (event.phase === 'approval') next.request = event.request ?? null;
+        // Answered either way once the command it asked about starts or is refused.
+        if (event.phase === 'tool' && was.request?.jobId === event.jobId) next.request = null;
+        turn.agentCalls.set(event.callId, next);
+        break;
+      }
       default:
         break;
     }
@@ -320,6 +344,7 @@ export function createTurns({ jobs = null, awake = null } = {}) {
       thoughts: [],
       textChars: 0,
       runs: new Map(),
+      agentCalls: new Map(),
       stopReason: null,
       usage: null,
       error: null,
@@ -396,14 +421,18 @@ export function createTurns({ jobs = null, awake = null } = {}) {
    * is a turn that stays parked with somebody watching it, or works on with
    * nobody there to approve.
    */
+  // `readers` is told so a subagent call can follow it: the child is read
+  // exactly when the parent is (chat/delegate.js).
   function attach(turn) {
     turn.subscribers += 1;
     reconsiderPause(turn);
+    turn.events.emit('readers', turn.subscribers);
   }
 
   function detach(turn) {
     turn.subscribers = Math.max(0, turn.subscribers - 1);
     reconsiderPause(turn);
+    turn.events.emit('readers', turn.subscribers);
   }
 
   return {

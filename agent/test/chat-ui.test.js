@@ -1409,7 +1409,9 @@ test('a command that outlived the panel is caught up with, not abandoned', () =>
   const fn = panelJs.slice(panelJs.indexOf('async function resumeLiveRuns('));
   const body = fn.slice(0, fn.indexOf('\n}\n'));
   // Exactly the runs that were started and never wrote down how they ended.
-  assert.match(body, /if \(run\.jobId && !run\.status\) pending\.push\(run\)/);
+  // A subagent call is left out: it has no job to ask the agent about, and the
+  // agent writes its ending itself (chat/delegate.js).
+  assert.match(body, /if \(run\.jobId && !run\.status && !run\.agent\) pending\.push\(run\)/);
   // Three answers, all drawn: gone, still going, finished while nobody looked.
   assert.match(body, /markRunLost\(run\)/);
   assert.match(body, /watchResumedRun\(run, opened\)/);
@@ -1630,7 +1632,12 @@ test('a turn keeps its commands in one bordered box, live, picked up and read ba
   // number of spellings: the snapshot's re-asked question made it four (D257).
   const built = [...panelJs.matchAll(/(?<!function )approvalCard\(/g)].length;
   assert.ok(built >= 3);
-  assert.equal([...panelJs.matchAll(/placeCard\(approvalCard\(/g)].length, built, 'every live card is placed');
+  // One of those is inside `agentApprovalCard`, which builds a subagent's
+  // approval from the same card; every call of *that* is placed instead.
+  const wrapped = [...panelJs.matchAll(/(?<!function )agentApprovalCard\(/g)].length;
+  assert.ok(wrapped >= 2, 'live and picked up');
+  assert.equal([...panelJs.matchAll(/placeCard\(agentApprovalCard\(/g)].length, wrapped, 'every agent approval is placed');
+  assert.equal([...panelJs.matchAll(/placeCard\(approvalCard\(/g)].length + 1, built, 'every live card is placed');
   assert.doesNotMatch(panelJs, /target\(\)\.wrap\.append\(card\)/, 'the snapshot no longer appends after the actions');
   const rule = panelCss.match(/\n\.tool-group \{[^}]*\}/s)?.[0] ?? '';
   assert.match(rule, /border: 1px solid var\(--line\)/);

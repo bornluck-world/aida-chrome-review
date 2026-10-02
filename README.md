@@ -962,6 +962,31 @@ rather than trusting the model's account of it.
 > about, but instructions are not a boundary. `"disabled": ["browser-control"]`
 > is, and so is running your automation browser on a separate profile.
 
+### Agents
+
+Any conversation can be attached to another as a **subagent**. Open **Agents**
+(left of Overview) in the conversation that will ask, press **Add agent**, and
+pick two things: which conversation, and which model it answers with here
+("Its own model", or any the chat picker offers). That is all there is to set.
+
+The asking conversation's model is then offered one tool, `ask_agent`, and calls
+it on its own when a task fits. It knows each agent by a name taken from the
+conversation's title (`Price Scout` is `price-scout`) and by the first line of
+that conversation's instruction. The call runs as an ordinary turn **in the
+other conversation**, with its own instruction, skills, tools, memory and
+history. The question is marked "Asked by ‹conversation›" there, and only the
+final reply comes back.
+
+- **Only a free conversation is asked.** One that is running a turn or
+  compacting answers `busy` at once.
+- **One level.** A conversation answering as a subagent cannot ask its own.
+- **Never more than the asker.** It is offered only the tools the asking turn
+  was offered.
+- **Approvals come to you where you are.** A command the subagent wants to run
+  is shown in the asking conversation, and Stop there stops the subagent too.
+- **Limits**, all optional in `config.json`:
+  `"agents": { "maxAttached": 8, "maxRunning": 3, "replyChars": 8000 }`.
+
 > **A GPU device loss poisons the process.** Seen once with Qwen3.5 on Vulkan:
 > after `ErrorDeviceLost`, every later turn failed instantly with "Eval has
 > failed" until the agent was restarted. A failed generation now disposes the

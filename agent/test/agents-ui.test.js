@@ -1,0 +1,301 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+/**
+ * The panel's half of subagents: the Agents tab, the card a call leaves in the
+ * turn that asked, and the label on a question another conversation sent.
+ * Lifted and run (D139) against a small stand-in for the DOM.
+ */
+
+const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+const panelHtml = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
+const source = (name) => {
+  const at = panelJs.indexOf(`function ${name}(`);
+  assert.ok(at >= 0, `${name} is in panel.js`);
+  return panelJs.slice(at, panelJs.indexOf('\n}\n', at) + 2);
+};
+const line = (pattern) => panelJs.match(pattern)[0];
+
+function node(tag) {
+  const n = {
+    tag, className: '', textContent: '', title: '', type: '', value: '', disabled: false, open: false,
+    dataset: {}, children: [], attrs: {}, handlers: {},
+    classList: {
+      add(c) { n.className = [n.className, c].filter(Boolean).join(' '); },
+      contains(c) { return n.className.split(' ').includes(c); },
+    },
+    append(...kids) { n.children.push(...kids); },
+    prepend(...kids) { n.children.unshift(...kids); },
+    replaceChildren(...kids) { n.children = [...kids]; },
+    remove() {},
+    setAttribute(k, v) { n.attrs[k] = v; },
+    addEventListener(type, fn) { n.handlers[type] = fn; },
+    querySelector(selector) {
+      const [first, child] = selector.split(' > ');
+      const match = (x, sel) => (sel.startsWith('.') ? x.classList?.contains(sel.slice(1)) : x.tag === sel);
+      const walk = (x) => {
+        for (const kid of x.children ?? []) {
+          if (match(kid, first)) {
+            if (!child) return kid;
+            const inner = kid.children.find((k) => match(k, child));
+            if (inner) return inner;
+          }
+          const deeper = walk(kid);
+          if (deeper) return deeper;
+        }
+        return null;
+      };
+      return walk(n);
+    },
+  };
+  return n;
+}
+const document = { createElement: node };
+function Option(text, value) {
+  const o = node('option');
+  o.textContent = text;
+  o.value = value;
+  return o;
+}
+
+/* ---------- the Agents tab ---------- */
+
+function liftAgents({ agents, list, choices = [] }) {
+  const ids = {
+    agentList: node('div'),
+    agentCount: node('span'),
+    agentAdd: node('button'),
+  };
+  const saved = [];
+  const scope = {
+    session: { id: 'c-a', agents },
+    sessionList: list,
+    providerCache: [],
+    chatChoices: () => choices,
+  };
+  const renderAgents = new Function('document', 'Option', 'el', 'saveAgents', 'scope', `
+    let { session, sessionList, providerCache, chatChoices } = scope;
+    ${line(/^const MAX_AGENTS = .*$/m)}
+    ${line(/^const choiceKey = .*$/m)}
+    ${source('displayChoiceLabel')}
+    ${source('agentChoices')}
+    ${source('agentModelSelect')}
+    ${source('renderAgents')}
+    return renderAgents;
+  `)(document, Option, (id) => ids[id] ?? null, (next) => saved.push(next), scope);
+  renderAgents();
+  return { ids, saved, rows: ids.agentList.children };
+}
+
+const list = [
+  { id: 'c-a', title: 'Planning' },
+  { id: 'c-b', title: 'Price Scout', provider: 'child', model: 'c-1' },
+  { id: 'c-c', title: 'Coder', provider: 'codex', model: 'gpt-x' },
+  { id: 'c-d', title: 'Notes' },
+];
+const choices = [
+  { provider: 'child', model: 'c-1', label: 'child · c-1' },
+  { provider: 'other', model: 'o-9', label: 'other · o-9' },
+];
+
+test('the tab sits left of Overview', () => {
+  const agents = panelHtml.indexOf('id="chatTabAgents"');
+  const overview = panelHtml.indexOf('id="chatTabOverview"');
+  const memory = panelHtml.indexOf('id="chatTabMemory"');
+  assert.ok(memory < agents && agents < overview, 'Memory, Agents, Overview');
+  assert.match(panelJs, /\['agents', 'chatTabAgents', 'chatAgentsPanel'\],\n\s*\['overview'/);
+});
+
+test('each row is a conversation and a model, and nothing else', () => {
+  const { rows } = liftAgents({ agents: [{ id: 'c-b' }, { id: 'c-c', provider: 'other', model: 'o-9' }], list, choices });
+  assert.equal(rows.length, 2);
+  for (const row of rows) {
+    const selects = row.children.filter((c) => c.tag === 'select');
+    assert.deepEqual(selects.map((s) => s.className), ['agent-conversation', 'agent-model']);
+    assert.equal(row.children.length, 3, 'two selects and the ×');
+    assert.equal(row.children[2].className, 'linky agent-remove');
+  }
+});
+
+test('a row lists every other conversation, less this one and those another row has', () => {
+  const { rows } = liftAgents({ agents: [{ id: 'c-b' }, { id: 'c-c' }], list, choices });
+  const offered = (row) => row.children[0].children.map((o) => o.value);
+  assert.deepEqual(offered(rows[0]), ['c-b', 'c-d'], 'not Planning (this one), not Coder (the other row)');
+  assert.equal(rows[0].children[0].value, 'c-b');
+  assert.deepEqual(offered(rows[1]), ['c-c', 'c-d']);
+});
+
+test('the model list starts with the conversation\'s own, then the chat picker\'s', () => {
+  const { rows } = liftAgents({ agents: [{ id: 'c-b' }, { id: 'c-c', provider: 'other', model: 'o-9' }], list, choices });
+  const own = rows[0].children[1];
+  assert.equal(own.children[0].textContent, 'Its own model (child · c-1)');
+  assert.equal(own.children[0].value, '');
+  assert.deepEqual(own.children.slice(1).map((o) => o.value), ['child::c-1', 'other::o-9']);
+  assert.equal(own.value, '', 'no model chosen: its own');
+  assert.equal(rows[1].children[1].value, 'other::o-9');
+});
+
+test('a model no longer offered stays shown as unavailable', () => {
+  const { rows } = liftAgents({ agents: [{ id: 'c-b', provider: 'gone', model: 'g-1' }], list, choices });
+  const options = rows[0].children[1].children;
+  assert.equal(options[1].textContent, 'gone · g-1 — unavailable');
+  assert.equal(rows[0].children[1].value, 'gone::g-1');
+});
+
+test('changing a row saves the whole list: another conversation starts on its own model', () => {
+  const agents = [{ id: 'c-b', provider: 'other', model: 'o-9' }, { id: 'c-c' }];
+  const { rows, saved } = liftAgents({ agents, list, choices });
+
+  const pick = rows[0].children[0];
+  pick.value = 'c-d';
+  pick.handlers.change();
+  assert.deepEqual(saved.at(-1), [{ id: 'c-d', provider: null, model: null }, { id: 'c-c' }]);
+
+  const model = rows[1].children[1];
+  model.value = 'child::c-1';
+  model.handlers.change();
+  assert.deepEqual(saved.at(-1)[1], { id: 'c-c', provider: 'child', model: 'c-1' });
+  model.value = '';
+  model.handlers.change();
+  assert.deepEqual(saved.at(-1)[1], { id: 'c-c', provider: null, model: null });
+
+  rows[0].children[2].handlers.click();
+  assert.deepEqual(saved.at(-1), [{ id: 'c-c' }]);
+});
+
+test('Add is off at eight, and when no conversation is left to add', () => {
+  const many = Array.from({ length: 9 }, (_, i) => ({ id: `c-${i}`, title: `T${i}` }));
+  const eight = liftAgents({ agents: many.slice(1, 9).map((s) => ({ id: s.id })), list: [{ id: 'c-a', title: 'Planning' }, ...many], choices });
+  assert.equal(eight.ids.agentAdd.disabled, true);
+  assert.equal(eight.ids.agentCount.textContent, '8 of 8');
+
+  const none = liftAgents({ agents: [{ id: 'c-b' }, { id: 'c-c' }, { id: 'c-d' }], list, choices });
+  assert.equal(none.ids.agentAdd.disabled, true, 'every other conversation is already attached');
+
+  const some = liftAgents({ agents: [], list, choices });
+  assert.equal(some.ids.agentAdd.disabled, false);
+  assert.equal(some.ids.agentCount.textContent, 'None yet');
+});
+
+/* ---------- the card in the turn that asked ---------- */
+
+function liftCard() {
+  const opened = [];
+  const fns = new Function('document', 'el', 'openSession', `
+    ${line(/^const AGENT_COMMAND = .*$/m)}
+    function setToolStatus(card, text, kind = '') {
+      let n = card.querySelector('.tool-status');
+      if (!n) { n = document.createElement('div'); n.className = 'tool-status'; card.append(n); }
+      n.textContent = text; n.dataset.kind = kind;
+    }
+    function refreshToolSummary() {}
+    ${source('toolOutputEl')}
+    ${source('setAgentModel')}
+    ${source('agentCard')}
+    ${source('setAgentReply')}
+    ${source('setAgentLine')}
+    ${source('agentEnded')}
+    return { agentCard, setAgentReply, setAgentLine, setAgentModel, agentEnded };
+  `)(document, () => null, (id) => opened.push(id));
+  return { ...fns, opened };
+}
+
+const agent = { name: 'price-scout', sessionId: 'c-b', title: 'Price Scout', provider: 'child', model: 'c-1' };
+
+test('a call draws who was asked, with which model, the task, and a way to the conversation', () => {
+  const { agentCard, opened } = liftCard();
+  const card = agentCard({ jobId: 'a-1', command: 'ask_agent price-scout: cheapest laptop?', agent });
+  assert.equal(card.className, 'tool agent-call');
+  assert.equal(card.open, true, 'open while it is working');
+  assert.equal(card.querySelector('.tool-head').textContent, 'Asked price-scout');
+  assert.equal(card.querySelector('.agent-model-name').textContent, ' · c-1 via child');
+  assert.equal(card.querySelector('.tool-cmd').textContent, 'cheapest laptop?');
+  const open = card.querySelector('.agent-open');
+  assert.equal(open.textContent, 'Open “Price Scout”');
+  open.handlers.click({ preventDefault() {} });
+  assert.deepEqual(opened, ['c-b']);
+});
+
+test('a finished call shows the answer and how it ended, folded', () => {
+  const { agentCard } = liftCard();
+  const card = agentCard({ command: 'ask_agent price-scout: go', agent, status: 'Agent: busy', tone: 'bad', output: 'it was busy' });
+  assert.equal(card.open, false);
+  const reply = card.querySelector('.tool-out');
+  assert.ok(reply.classList.contains('agent-reply'));
+  assert.equal(reply.textContent, 'it was busy');
+  assert.equal(card.querySelector('.tool-status').textContent, 'Agent: busy');
+});
+
+test('a progress line moves while it works, and a record reads its ending in words', () => {
+  const { agentCard, setAgentLine, agentEnded } = liftCard();
+  const card = agentCard({ command: 'ask_agent price-scout: go', agent });
+  setAgentLine(card, 'Writing · 1,200 characters');
+  assert.equal(card.querySelector('.agent-line').textContent, 'Writing · 1,200 characters');
+  assert.deepEqual(agentEnded({ state: 'finished', exitCode: 0, status: 'done' }), { status: 'Agent: done', tone: 'ok' });
+  assert.deepEqual(agentEnded({ state: 'finished', exitCode: 1, status: 'busy' }), { status: 'Agent: busy', tone: 'bad' });
+  assert.deepEqual(agentEnded({ state: 'running' }), { status: '', tone: '' });
+});
+
+test('the panel keeps who answered when it writes a call down', () => {
+  // Every run the panel saves goes through `condenseRun`; one that dropped
+  // `agent` overwrote the agent's record and was redrawn as "Ran command".
+  const condenseRun = new Function(`
+    ${line(/^const KEPT_COMMAND_CHARS = .*$/m)}
+    ${line(/^const KEPT_OUTPUT_CHARS = .*$/m)}
+    ${source('condense')}
+    ${source('condenseRun')}
+    return condenseRun;
+  `)();
+  const kept = condenseRun({ id: 't-1', jobId: 'a-1', command: 'ask_agent b: go', output: '42', status: 'Agent: done', tone: 'ok', agent });
+  assert.deepEqual(kept.agent, agent);
+});
+
+test('a record with an agent on it is drawn as a call, not as a command', () => {
+  const replay = source('replayToolCard');
+  assert.ok(replay.indexOf('if (run.agent) return agentCard(run);') > 0);
+  assert.ok(replay.indexOf('if (run.agent) return agentCard(run);') < replay.indexOf("head.textContent = 'Ran command';"));
+});
+
+/* ---------- the question another conversation sent ---------- */
+
+test('a question from another conversation names it, and goes there', () => {
+  const opened = [];
+  const askedBy = new Function('document', 'openSession', `${source('askedBy')}\nreturn askedBy;`)(document, (id) => opened.push(id));
+  const wrap = node('div');
+  const who = node('div');
+  who.className = 'who';
+  const label = node('span');
+  label.textContent = 'You';
+  who.append(label);
+  wrap.append(who);
+
+  askedBy({ wrap }, { sessionId: 'c-a', title: 'Planning' });
+  assert.ok(wrap.classList.contains('asked-by'));
+  assert.equal(label.textContent, 'Asked by ');
+  const link = label.children[0];
+  assert.equal(link.textContent, 'Planning');
+  link.handlers.click();
+  assert.deepEqual(opened, ['c-a']);
+  assert.match(source('drawTurns'), /if \(m\.role === 'user' && m\.from\?\.sessionId\) askedBy\(t, m\.from\);/);
+});
+
+test('a reopened conversation keeps who asked, and a sync sees it change', () => {
+  // The loader rebuilds each line field by field, and a field it does not name
+  // is dropped on the way in: the store kept `from` and the label never showed.
+  // Found live; this pins the line the loader needs.
+  const open = source('openSession');
+  assert.match(open, /\.\.\.\(m\.from\?\.sessionId \? \{ from: m\.from \} : \{\}\)/);
+  const lineKey = new Function(`${source('lineKey')}\nreturn lineKey;`)();
+  const line = { id: 'm-1', role: 'user', content: 'go' };
+  assert.notEqual(lineKey(line), lineKey({ ...line, from: { sessionId: 'c-a', title: 'Planning' } }));
+});
+
+test('a call announced before its model is known shows the model once the other conversation starts', () => {
+  const { agentCard, setAgentModel } = liftCard();
+  const card = agentCard({ command: 'ask_agent price-scout: go', agent: { name: 'price-scout', sessionId: 'c-b' } });
+  assert.equal(card.querySelector('.agent-model-name').textContent, '');
+  setAgentModel(card, agent);
+  assert.equal(card.querySelector('.agent-model-name').textContent, ' · c-1 via child');
+  assert.match(panelJs, /if \(event\.phase === 'started'\) \{\n\s*setAgentModel\(asked, event\.agent\);/);
+});

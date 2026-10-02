@@ -1,0 +1,460 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startTestAgent, fakeShells } from './helpers.js';
+import { ProviderError } from '../src/providers/base.js';
+
+/**
+ * A conversation asked by another as a subagent (chat/delegate.js), driven
+ * through the real `/chat` route with stub providers: the parent's model calls
+ * `ask_agent`, the child conversation runs a turn of its own, and the answer
+ * comes back as the tool result.
+ */
+
+const auth = (agent) => ({ authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' });
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function withProviders(agent, providers) {
+  const byName = new Map(providers.map((p) => [p.name, p]));
+  agent.ctx.providers = {
+    size: providers.length,
+    default: providers[0],
+    resolve: (name) => {
+      if (!name) return providers[0];
+      const found = byName.get(name);
+      if (!found) throw new ProviderError('unknown_provider', `No provider named "${name}".`);
+      return found;
+    },
+    list: () => providers.map((p, i) => ({ name: p.name, type: p.type, model: p.model, ok: true, isDefault: i === 0 })),
+  };
+}
+
+/** The tool result the parent's model was handed, parsed. */
+function toolResultOf(messages) {
+  const last = messages.at(-1);
+  const part = Array.isArray(last?.content) ? last.content.find((p) => p.type === 'tool_result') : null;
+  return part ? JSON.parse(part.content) : null;
+}
+
+/**
+ * The parent: round one asks a subagent, round two answers from what came back.
+ * The `tool_use` road — the loop in `runChatTurn` executes the call.
+ */
+function parentProvider({ call }) {
+  const seen = { rounds: [], result: null };
+  return {
+    seen,
+    name: 'parent',
+    type: 'stub',
+    model: 'p-1',
+    supportsTools: true,
+    async *stream({ messages, tools, signal }) {
+      seen.rounds.push({ tools: tools ?? [] });
+      const result = toolResultOf(messages);
+      if (!result) {
+        yield { type: 'tool_use', id: 'call-1', name: 'ask_agent', input: call };
+        yield { type: 'done', stopReason: 'tool_use' };
+        return;
+      }
+      seen.result = result;
+      if (signal?.aborted) return;
+      yield { type: 'text', text: `parent heard: ${result.status}` };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  };
+}
+
+/** The same parent on the other road: the adapter runs the call itself. */
+function executingParent({ call }) {
+  const seen = { result: null, tools: [] };
+  return {
+    seen,
+    name: 'parent',
+    type: 'stub',
+    model: 'p-1',
+    supportsTools: true,
+    async *stream({ tools, executeTool }) {
+      seen.tools = tools ?? [];
+      const ran = await executeTool({ name: 'ask_agent', input: call });
+      seen.result = JSON.parse(ran.content);
+      yield { type: 'text', text: 'done' };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  };
+}
+
+function childProvider({ name = 'child', reply = 'child answer', everyMs = 5, chunks = null, before = null } = {}) {
+  const calls = [];
+  return {
+    calls,
+    name,
+    type: 'stub',
+    model: 'c-1',
+    supportsTools: true,
+    async *stream({ messages, system, tools, model, signal }) {
+      calls.push({ messages, system, tools: (tools ?? []).map((t) => t.name), model });
+      if (before) {
+        for await (const event of before({ messages, signal })) yield event;
+        if (signal?.aborted) return;
+      }
+      for (const text of chunks ?? [reply]) {
+        if (signal?.aborted) return;
+        yield { type: 'text', text };
+        await wait(everyMs);
+      }
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  };
+}
+
+/** Ask the parent, and read its whole stream. */
+async function ask(agent, sessionId, text = 'ask b') {
+  const res = await agent.fetch('/chat', {
+    method: 'POST',
+    headers: auth(agent),
+    body: JSON.stringify({
+      sessionId,
+      messageId: `m-${Math.random().toString(36).slice(2)}`,
+      question: { id: `m-${Math.random().toString(36).slice(2)}`, content: text },
+      messages: [{ role: 'user', content: text }],
+    }),
+  });
+  assert.equal(res.status, 200);
+  const events = [];
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buffer.indexOf('\n\n')) !== -1) {
+      const frame = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      for (const line of frame.split('\n')) {
+        if (line.startsWith('data:')) events.push(JSON.parse(line.slice(5).trim()));
+      }
+    }
+  }
+  return events;
+}
+
+/** Two conversations: A, which asks, and B, bound to the child provider. */
+function twoConversations(agent, { attach = {}, child = {} } = {}) {
+  const a = agent.ctx.sessions.create({ title: 'Planning' });
+  const b = agent.ctx.sessions.create({ title: 'Price Scout' });
+  agent.ctx.sessions.update(b.id, {
+    provider: 'child',
+    model: 'c-1',
+    instruction: 'You are B. Find prices.',
+    messages: [
+      { id: 'm-b1', role: 'user', content: 'hi' },
+      { id: 'm-b2', role: 'assistant', content: 'hello' },
+    ],
+    ...child,
+  });
+  agent.ctx.sessions.update(a.id, { agents: [{ id: b.id, ...attach }] });
+  return { a: agent.ctx.sessions.get(a.id), b: agent.ctx.sessions.get(b.id) };
+}
+
+test('a parent asks an attached conversation, which answers in its own conversation with its own model', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: 'price-scout', task: 'cheapest laptop?' } });
+  const child = childProvider();
+  withProviders(agent, [parent, child]);
+  const { a, b } = twoConversations(agent);
+
+  const events = await ask(agent, a.id);
+
+  // Offered, by the name its title gives it.
+  const offered = parent.seen.rounds[0].tools.find((tool) => tool.name === 'ask_agent');
+  assert.ok(offered, 'the parent is offered ask_agent');
+  assert.deepEqual(offered.input_schema.properties.agent.enum, ['price-scout']);
+  assert.match(offered.description, /Price Scout/);
+
+  // The child ran as itself: its instruction, its history, its model.
+  assert.equal(child.calls.length, 1);
+  const call = child.calls[0];
+  assert.equal(call.model, 'c-1');
+  assert.match(call.system, /^You are B\. Find prices\./);
+  assert.deepEqual(call.messages.slice(0, 2), [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }]);
+  assert.match(call.messages.at(-1).content, /^cheapest laptop\?\n\n\(Asked by another of the user's conversations, "Planning"/);
+  assert.ok(!call.tools.includes('ask_agent'), 'depth one: the child is never offered ask_agent');
+
+  // The answer came back as the tool result.
+  assert.equal(parent.seen.result.status, 'done');
+  assert.equal(parent.seen.result.reply, 'child answer');
+  assert.equal(parent.seen.result.conversation.id, b.id);
+  assert.ok(events.some((e) => e.type === 'agent_progress' && e.phase === 'started'));
+
+  // Written in the child, marked as asked by the parent.
+  await agent.ctx.sessions.flushAll();
+  const stored = agent.ctx.sessions.get(b.id).messages;
+  const question = stored.find((m) => m.role === 'user' && m.content === 'cheapest laptop?');
+  assert.deepEqual(question.from, { sessionId: a.id, title: 'Planning' });
+  const answer = stored.at(-1);
+  assert.equal(answer.role, 'assistant');
+  assert.equal(answer.content, 'child answer');
+  assert.equal(answer.model, 'c-1');
+
+  // And recorded in the parent as a run with who answered.
+  const run = agent.ctx.sessions.get(a.id).messages.at(-1).tools?.[0];
+  assert.equal(run.agent.name, 'price-scout');
+  assert.equal(run.agent.sessionId, b.id);
+  assert.equal(run.status, 'Agent: done');
+  assert.equal(run.output, 'child answer');
+});
+
+test('a model chosen on the attachment answers, and the conversation keeps its own binding', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const child = childProvider();
+  const other = childProvider({ name: 'other', reply: 'other answer' });
+  withProviders(agent, [parent, child, other]);
+  const { b } = twoConversations(agent, { attach: { provider: 'other', model: 'o-9' } });
+
+  await ask(agent, agent.ctx.sessions.list().find((s) => s.title === 'Planning').id);
+
+  assert.equal(child.calls.length, 0, 'the conversation\'s own model was not used');
+  assert.equal(other.calls[0].model, 'o-9');
+  assert.equal(parent.seen.result.reply, 'other answer');
+  const after = agent.ctx.sessions.get(b.id);
+  assert.equal(after.provider, 'child');
+  assert.equal(after.model, 'c-1');
+  await agent.ctx.sessions.flushAll();
+  assert.equal(after.messages.at(-1).model, 'o-9', 'the reply says which model wrote it');
+});
+
+test('a busy conversation answers busy at once, whether it is running a turn or compacting', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const child = childProvider();
+  withProviders(agent, [parent, child]);
+  const { a, b } = twoConversations(agent);
+
+  const running = agent.ctx.turns.create({ sessionId: b.id, provider: 'child', model: 'c-1' });
+  await ask(agent, a.id);
+  assert.equal(parent.seen.result.status, 'busy');
+  agent.ctx.turns.finish(running, 'done');
+
+  const key = agent.ctx.compactions.start('k-1', { sessionId: b.id });
+  await ask(agent, a.id);
+  assert.equal(parent.seen.result.status, 'busy');
+  agent.ctx.compactions.done(key);
+
+  assert.equal(child.calls.length, 0, 'nothing was run in a busy conversation');
+  await ask(agent, a.id);
+  assert.equal(parent.seen.result.status, 'done', 'and free again, it answers');
+});
+
+test('a name nobody attached is missing, and a conversation with no model says so', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const child = childProvider();
+
+  const nobody = parentProvider({ call: { agent: 'nope', task: 'go' } });
+  withProviders(agent, [nobody, child]);
+  const { a } = twoConversations(agent);
+  await ask(agent, a.id);
+  assert.equal(nobody.seen.result.status, 'missing');
+  assert.deepEqual(nobody.seen.result.attached, ['price-scout']);
+
+  const unbound = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  withProviders(agent, [unbound, child]);
+  const second = twoConversations(agent, { child: { provider: null, model: null } });
+  await ask(agent, second.a.id);
+  assert.equal(unbound.seen.result.status, 'no_model');
+  assert.equal(child.calls.length, 0);
+});
+
+test('a child is never offered more than its parent: no shell for the child of a parent without one', async (t) => {
+  const agent = await startTestAgent({ shellMode: 'auto' }, { shells: fakeShells(['bash']) });
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const child = childProvider();
+  withProviders(agent, [parent, child]);
+  const { a } = twoConversations(agent);
+
+  await ask(agent, a.id);
+  assert.ok(child.calls[0].tools.includes('run_shell'), 'a parent with the shell lets its child have it');
+
+  agent.ctx.sessions.update(a.id, { tools: [] });
+  await ask(agent, a.id);
+  assert.ok(!child.calls[1].tools.includes('run_shell'), 'and a parent without it does not');
+});
+
+test('a child with agents of its own is still not offered ask_agent', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const child = childProvider();
+  withProviders(agent, [parent, child]);
+  const { a, b } = twoConversations(agent);
+  const c = agent.ctx.sessions.create({ title: 'Third' });
+  agent.ctx.sessions.update(b.id, { agents: [{ id: c.id }] });
+
+  await ask(agent, a.id);
+  assert.equal(parent.seen.result.status, 'done');
+  assert.ok(!child.calls[0].tools.includes('ask_agent'));
+});
+
+test('the adapter that runs its own calls reaches the subagent the same way', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const parent = executingParent({ call: { agent: 'price-scout', task: 'go' } });
+  const child = childProvider();
+  withProviders(agent, [parent, child]);
+  const { a } = twoConversations(agent);
+
+  await ask(agent, a.id);
+  assert.ok(parent.seen.tools.some((tool) => tool.name === 'ask_agent'));
+  assert.equal(parent.seen.result.status, 'done');
+  assert.equal(parent.seen.result.reply, 'child answer');
+});
+
+test('a long reply is cut, and says where the rest is', async (t) => {
+  const agent = await startTestAgent({ agents: { replyChars: 20 } });
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const child = childProvider({ reply: 'x'.repeat(100) });
+  withProviders(agent, [parent, child]);
+  const { a } = twoConversations(agent);
+
+  await ask(agent, a.id);
+  const reply = parent.seen.result.reply;
+  assert.ok(reply.startsWith('x'.repeat(20)));
+  assert.ok(!reply.startsWith('x'.repeat(21)));
+  assert.match(reply, /the full reply is in the conversation "Price Scout"/);
+});
+
+test('stopping the parent stops the child', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const child = childProvider({ chunks: Array.from({ length: 200 }, () => 'slow '), everyMs: 20 });
+  withProviders(agent, [parent, child]);
+  const { a, b } = twoConversations(agent);
+
+  const asking = ask(agent, a.id);
+  let childTurn = null;
+  for (let i = 0; i < 100 && !childTurn; i += 1) {
+    childTurn = agent.ctx.turns.list().find((turn) => turn.sessionId === b.id && turn.state === 'running');
+    if (!childTurn) await wait(10);
+  }
+  assert.ok(childTurn, 'the child started');
+  const parentTurn = agent.ctx.turns.list().find((turn) => turn.sessionId === a.id);
+  await agent.fetch(`/chat/turns/${parentTurn.id}/stop`, { method: 'POST', headers: auth(agent) });
+  await asking;
+
+  assert.equal(agent.ctx.turns.get(childTurn.id).state, 'stopped');
+});
+
+test('stopping the child alone hands the parent "stopped" and lets it carry on', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const child = childProvider({ chunks: Array.from({ length: 200 }, () => 'slow '), everyMs: 20 });
+  withProviders(agent, [parent, child]);
+  const { a, b } = twoConversations(agent);
+
+  const asking = ask(agent, a.id);
+  let childTurn = null;
+  for (let i = 0; i < 100 && !childTurn; i += 1) {
+    childTurn = agent.ctx.turns.list().find((turn) => turn.sessionId === b.id && turn.state === 'running');
+    if (!childTurn) await wait(10);
+  }
+  await agent.fetch(`/chat/turns/${childTurn.id}/stop`, { method: 'POST', headers: auth(agent) });
+  const events = await asking;
+
+  assert.equal(parent.seen.result.status, 'stopped');
+  assert.match(parent.seen.result.reply, /^slow/);
+  assert.ok(events.some((e) => e.type === 'text' && /parent heard: stopped/.test(e.text)));
+});
+
+test('no more than maxRunning children at once; the next one is told so', async (t) => {
+  const agent = await startTestAgent({ agents: { maxRunning: 1 } });
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const child = childProvider({ chunks: Array.from({ length: 30 }, () => 'slow '), everyMs: 10 });
+  withProviders(agent, [parent, child]);
+  const first = twoConversations(agent);
+  const second = twoConversations(agent);
+
+  const asking = ask(agent, first.a.id);
+  for (let i = 0; i < 100; i += 1) {
+    if (agent.ctx.turns.list().some((turn) => turn.sessionId === first.b.id && turn.state === 'running')) break;
+    await wait(10);
+  }
+  await ask(agent, second.a.id);
+  assert.equal(parent.seen.result.status, 'limit');
+  await asking;
+});
+
+test('a child\'s approval is put to the parent\'s readers, and parks when they leave', async (t) => {
+  const agent = await startTestAgent({ shellMode: 'approve' }, { shells: fakeShells(['bash']) });
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  let asked = false;
+  const child = childProvider({
+    async *before({ messages }) {
+      if (asked || toolResultOf(messages)) return;
+      asked = true;
+      yield { type: 'tool_use', id: 'c-call', name: 'run_shell', input: { command: 'echo hi', purpose: 'say hi' } };
+      yield { type: 'done', stopReason: 'tool_use' };
+    },
+  });
+  withProviders(agent, [parent, child]);
+  const { a, b } = twoConversations(agent);
+
+  // Read the parent's stream until the child's approval arrives on it.
+  const res = await agent.fetch('/chat', {
+    method: 'POST',
+    headers: auth(agent),
+    body: JSON.stringify({ sessionId: a.id, messages: [{ role: 'user', content: 'ask b' }] }),
+  });
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let request = null;
+  while (!request) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    for (const line of buffer.split('\n')) {
+      if (!line.startsWith('data:')) continue;
+      const event = JSON.parse(line.slice(5).trim());
+      if (event.type === 'agent_progress' && event.phase === 'approval') request = event.request;
+    }
+  }
+  assert.equal(request.command, 'echo hi');
+  const childTurn = agent.ctx.turns.list().find((turn) => turn.sessionId === b.id);
+  assert.equal(agent.ctx.turns.get(childTurn.id).state, 'running', 'the parent is being read, so the child is not parked');
+  const parentTurn = agent.ctx.turns.list().find((turn) => turn.sessionId === a.id);
+  assert.equal(agent.ctx.turns.snapshot(agent.ctx.turns.get(parentTurn.id)).agents[0].request.jobId, request.jobId,
+    'a panel arriving now would see the pending approval in the parent\'s snapshot');
+
+  // The parent's reader leaves: the child's approval parks.
+  await reader.cancel().catch(() => {});
+  for (let i = 0; i < 100 && agent.ctx.turns.get(childTurn.id).state !== 'paused'; i += 1) await wait(10);
+  assert.equal(agent.ctx.turns.get(childTurn.id).state, 'paused');
+
+  // Someone comes back to the parent, and with them the child is read again.
+  const back = await agent.fetch(`/chat/turns/${parentTurn.id}/stream`, { headers: auth(agent) });
+  for (let i = 0; i < 100 && agent.ctx.turns.get(childTurn.id).state !== 'running'; i += 1) await wait(10);
+  assert.equal(agent.ctx.turns.get(childTurn.id).state, 'running', 'a reader on the parent un-parks the child');
+
+  // Answered from the parent's side, by job id, as any approval is.
+  const decided = await agent.fetch(`/exec/${request.jobId}/decision`, {
+    method: 'POST', headers: auth(agent), body: JSON.stringify({ approved: false }),
+  });
+  assert.equal(decided.status, 200);
+  for (let i = 0; i < 200 && !parent.seen.result; i += 1) await wait(10);
+  assert.equal(parent.seen.result.status, 'done');
+  await back.body.cancel().catch(() => {});
+});

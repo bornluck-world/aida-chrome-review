@@ -261,6 +261,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D262](#d262) | Every tab in the picker shows its URL, with a Copy beside it | 2026-09-28 |
 | [D263](#d263) | API and local models get tools and skills by default | 2026-09-30 |
 | [D264](#d264) | machine-facts is off until ticked, for every model | 2026-09-30 |
+| [D265](#d265) | Any conversation can be attached to another as a subagent | 2026-10-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -14077,3 +14078,101 @@ and a local one with the right shell's variant, and a tick with no tools still
 yielding neither. It fails with the `auto` block put back and, separately, with
 the config entry put back. Root `npm test`: 1,444 total, 1,429 passing, 1
 failing (the macOS `coveredByCapture` assertion), 14 skipped.
+
+## D265
+
+### Any conversation can be attached to another as a subagent
+
+**A conversation already is an agent**, so there is no second thing to define.
+It has a model, an instruction, skills, tools, memory, a working directory and a
+history. A conversation now lists others in `agents`, and its model is offered
+one tool, `ask_agent`, to hand any of them a task. The call is an ordinary turn
+*in* the other conversation, written and answered there, and only the final
+reply comes back, as the tool result. What the child read and ran on the way
+stays in the child: the parent's context pays for an answer, not for the work.
+
+**Choosing them is the Agents tab, left of Overview, and it holds two things
+per row:** which conversation, and which model it answers with here. The first
+option is "Its own model"; the rest are the chat picker's own list, from the
+same function. A chosen model applies to calls from this parent only: the
+child's own binding is left alone, and its reply still says which model wrote
+it ([D188](#d188)). Nothing else is stored. The name the model calls it by is a
+slug of its title (`price-scout`, `-2` on a clash, `agent` for a title with no
+Latin letters) and the hint about when to use it is its title plus the first
+line of its instruction, so renaming the conversation renames the agent.
+
+**Calls are automatic.** The parent's model decides when to call, from the
+names and hints in the tool's description, as it decides to call `run_shell`.
+
+**Four rules, each a thing that otherwise goes wrong quietly:**
+
+- **Only a free conversation is asked.** One running a turn or compacting
+  answers `busy` at once rather than queueing: a queue would hold the parent's
+  turn open on someone else's work with nothing saying why.
+- **Depth one.** A turn running as a child is never offered `ask_agent`, even
+  when its conversation has agents of its own.
+- **Never more than the parent.** The child's tools are cut to the ones the
+  parent's turn was offered, so attaching a conversation is not a way to a shell
+  the parent was not given.
+- **A failure is an answer.** `busy`, `missing`, `no_model`, `limit` (three
+  children at once, `agents.maxRunning`), `stopped` and `failed` all come back
+  as a result the parent's model can read; nothing throws into its turn.
+
+**What comes back** is JSON: the status, the conversation, the model, the reply
+(cut at `agents.replyChars`, 8,000, with where the rest is), the child's working
+directory, and rounds and seconds.
+
+**The child has no reader of its own, so it borrows the parent's.** An approval
+the child asks for is forwarded to the parent's turn as `agent_progress` and
+drawn there as "price-scout wants to run (in “Price Scout”)"; it is answered by
+job id through the existing `/exec/:id/decision`. The parent's reader count is
+mirrored onto the child, so the child parks exactly when nobody reads the parent
+and resumes when someone comes back. Stop in the parent stops the child; Stop in
+the child hands the parent `stopped` with what was written so far.
+
+**The agent now builds a turn's messages itself, for the first time.** A child
+turn has no panel, so `chat/wire.js` ports the panel's
+`forWire(liveView().tail)` and `withEvidence`, and `chat/default-instruction.js`
+holds the default instruction. `wire-parity.test.js` runs the port and the
+lifted panel functions on the same conversations, so the two cannot drift.
+
+**Two panel lists dropped the new fields, found live.**
+- `condenseRun`, which shapes every run the panel saves, dropped `agent`. The
+  panel's save overwrote the agent's correct record, and a reread drew the call
+  as "Ran command".
+- `openSession`'s loader, which names every message field it keeps, dropped
+  `from`, so "Asked by" never showed.
+
+Both are the trap recorded for `rounds`: a field the store keeps and a
+field-by-field list forgets.
+
+**Also:**
+- One `dispatchTool` replaces the two copies of the tool switch, the adapter's
+  `executeTool` and the `tool_use` loop.
+- `from` on a question is written only by the agent: a caller's own `from` is
+  stripped, so a panel cannot label its question as someone else's.
+- A tool box with agent calls says "1 agent call · all done", not "exit 0".
+
+**Not in this round:** fork mode (run on a copy of the child), a queue for a
+busy child, parallel calls within one round, "ask me first" or "only when
+mentioned" modes, and `ask_agent` for an MCP peer.
+
+Tests, all new ones mutation-checked (25 mutations, every one caught):
+- `ask-agent.test.js` (12): the whole call through `/chat` on both dispatch
+  roads, the chosen model, every status, depth, the tool clamp, both Stops, the
+  cap, and the parked and resumed approval.
+- `agents-attach.test.js` (6): the `PATCH` shape and each refusal, the meta
+  broadcast, the derived names, a deleted child, and `from` stripped from a
+  caller.
+- `wire-parity.test.js` (6).
+- `agents-ui.test.js` (15): the tab's two controls, its lists, Add at eight, the
+  card, `condenseRun`, the loader, and Asked-by.
+
+Four older tests that matched panel or route source were repointed. One of them
+found a real gap: an agent reply now catches the transcript up, as a command's
+output does.
+
+Live, in headless Chrome on a separate agent: 22 checks, all passing.
+
+Root `npm test`: 1,483 total, 1,468 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.

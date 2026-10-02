@@ -310,6 +310,25 @@ function bubbleText(node) {
   return bubbleSource.get(node) ?? node.textContent;
 }
 
+/**
+ * A question another conversation put to this one as its subagent
+ * (chat/delegate.js). It was not you who asked, so it does not say "You": it
+ * names the conversation that did, and goes there.
+ */
+function askedBy(t, from) {
+  const label = t.wrap.querySelector('.who > span');
+  if (!label) return;
+  t.wrap.classList.add('asked-by');
+  label.textContent = 'Asked by ';
+  const link = document.createElement('button');
+  link.type = 'button';
+  link.className = 'linky asked-by-link';
+  link.textContent = from.title || 'another conversation';
+  link.title = 'Open the conversation that asked';
+  link.addEventListener('click', () => openSession(from.sessionId));
+  label.append(link);
+}
+
 function turn(role, text = '', modelName = '', index = null, at = null) {
   el('empty')?.remove();
   const wrap = document.createElement('div');
@@ -772,6 +791,7 @@ function refreshGroupSummary(group) {
   if (!body || !sum) return;
   const said = group.querySelector(':scope > .tool-group-sum > .tool-group-said') ?? sum;
   let count = 0;
+  let asked = 0;
   let failed = 0;
   let running = null;
   for (const node of body.children) {
@@ -784,20 +804,26 @@ function refreshGroupSummary(group) {
       count += Number(node.dataset.count) || 1;
       continue;
     }
-    count += 1;
+    // A subagent call is not a command, and "exit 0" is not how one ends.
+    const call = node.classList.contains('agent-call');
+    if (call) asked += 1;
+    else count += 1;
     const status = node.querySelector('.tool-status');
     const kind = status?.dataset.kind ?? '';
     if (kind === 'bad' || kind === 'error' || kind === 'denied') failed += 1;
     // No status yet is a command waiting on approval or just started; either
     // way it is what the turn is waiting on.
     else if (!status || /^Running/.test(status.textContent ?? '')) {
-      running ??= oneLine(node.querySelector('.tool-cmd')?.textContent ?? '');
+      running ??= `${call ? 'asking' : 'running'}: ${oneLine(node.querySelector('.tool-cmd')?.textContent ?? '')}`;
     }
   }
-  const what = `${count.toLocaleString()} command${count === 1 ? '' : 's'}`;
+  const what = [
+    count || !asked ? `${count.toLocaleString()} command${count === 1 ? '' : 's'}` : '',
+    asked ? `${asked.toLocaleString()} agent call${asked === 1 ? '' : 's'}` : '',
+  ].filter(Boolean).join(', ');
   const how = running !== null
-    ? `running: ${running}`
-    : failed ? `${failed.toLocaleString()} failed` : 'all exit 0';
+    ? running
+    : failed ? `${failed.toLocaleString()} failed` : asked ? 'all done' : 'all exit 0';
   said.textContent = `${what} · ${how}`;
   said.title = said.textContent;
 }
@@ -1032,6 +1058,100 @@ function approvalCard({ jobId, command, purpose, mode }) {
   return card;
 }
 
+/**
+ * A subagent call (chat/delegate.js), as a card in the turn that asked.
+ *
+ * The same box a command gets — it is a tool call, and a turn's calls are one
+ * group — but it says who was asked and with which model, carries a line that
+ * moves while the other conversation works, and ends with the answer that came
+ * back. What the other conversation read and ran on the way is not here: it is
+ * in that conversation, which Open goes to.
+ */
+const AGENT_COMMAND = /^ask_agent [^:]*: ?/;
+
+function agentCard(run) {
+  el('empty')?.remove();
+  const agent = run.agent ?? {};
+  const card = document.createElement('details');
+  card.className = 'tool agent-call';
+  if (run.jobId) card.dataset.jobId = run.jobId;
+  if (run.id) card.dataset.run = run.id;
+  card.open = !run.status;
+
+  const head = document.createElement('div');
+  head.className = 'tool-head';
+  head.textContent = `Asked ${agent.name ?? 'an agent'}`;
+  const which = document.createElement('span');
+  which.className = 'agent-model-name';
+  head.append(which);
+  setAgentModel(card, agent, which);
+
+  const task = document.createElement('pre');
+  task.className = 'tool-cmd';
+  task.textContent = String(run.command ?? '').replace(AGENT_COMMAND, '');
+
+  const line = document.createElement('div');
+  line.className = 'agent-line';
+  card.append(head, task, line);
+
+  if (agent.sessionId) {
+    const actions = document.createElement('div');
+    actions.className = 'agent-actions';
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'linky agent-open';
+    open.textContent = `Open “${agent.title ?? agent.name ?? 'conversation'}”`;
+    open.addEventListener('click', (e) => {
+      e.preventDefault();
+      openSession(agent.sessionId);
+    });
+    actions.append(open);
+    card.append(actions);
+  }
+  if (run.output) setAgentReply(card, run.output);
+  if (run.status) setToolStatus(card, run.status, run.tone || '');
+  refreshToolSummary(card, { command: `${agent.name ?? 'agent'}: ${task.textContent}` });
+  return card;
+}
+
+function setAgentReply(card, text) {
+  const out = toolOutputEl(card);
+  out.classList.add('agent-reply');
+  out.textContent = text;
+  refreshToolSummary(card);
+}
+
+/**
+ * Which model is answering. Not known when the call is first announced — the
+ * agent names the call before it has resolved whose model answers — so the
+ * card is told again when the other conversation starts.
+ */
+function setAgentModel(card, agent, which = card?.querySelector('.agent-model-name')) {
+  const model = [agent?.model, agent?.provider].filter(Boolean).join(' via ');
+  if (which) which.textContent = model ? ` · ${model}` : '';
+}
+
+function setAgentLine(card, text) {
+  const line = card?.querySelector('.agent-line');
+  if (line) line.textContent = text;
+}
+
+/** A command another conversation wants to run, put to whoever reads this one. */
+function agentApprovalCard(request, agent) {
+  const card = approvalCard(request);
+  card.classList.add('agent-approval');
+  const head = card.querySelector('.tool-head');
+  if (head) head.textContent = `${agent?.name ?? 'An agent'} wants to run${agent?.title ? ` (in “${agent.title}”)` : ''}`;
+  return card;
+}
+
+/** How a finished agent call reads, from its run record. */
+function agentEnded(run) {
+  if (run.state !== 'finished' && run.state !== 'denied') return { status: '', tone: '' };
+  const ok = run.exitCode === 0;
+  return { status: `Agent: ${run.status ?? (ok ? 'done' : 'failed')}`, tone: ok ? 'ok' : 'bad' };
+}
+
 function toolOutputEl(card) {
   let pre = card.querySelector('.tool-out');
   if (!pre) {
@@ -1193,6 +1313,10 @@ function condenseRun(run) {
     ...(cut ? { clipped: cut } : {}),
     ...(run.status ? { status: run.status } : {}),
     ...(run.tone ? { tone: run.tone } : {}),
+    // Who answered a subagent call (chat/delegate.js). Carried like the ids: a
+    // save that dropped it would turn the call into "Ran command" on the next
+    // reread, and overwrite the agent's own record of it on the way.
+    ...(run.agent ? { agent: run.agent } : {}),
   };
 }
 
@@ -3045,10 +3169,16 @@ function runTurn({ followId = null } = {}) {
           const kept = turnIndex !== null
             ? (own.messages[turnIndex]?.tools ?? []).find((r) => r.jobId === run.jobId) ?? null
             : null;
-          const ended = run.state === 'finished'
-            ? { status: `Exit ${run.exitCode ?? 'none'}`, tone: run.exitCode === 0 ? 'ok' : 'bad' }
-            : run.state === 'denied' ? { status: 'Denied.', tone: 'bad' } : { status: '', tone: '' };
-          Object.assign(runFor(run.jobId), kept ? { ...kept } : { command: run.command ?? '', ...ended });
+          const ended = run.agent
+            ? agentEnded(run)
+            : run.state === 'finished'
+              ? { status: `Exit ${run.exitCode ?? 'none'}`, tone: run.exitCode === 0 ? 'ok' : 'bad' }
+              : run.state === 'denied' ? { status: 'Denied.', tone: 'bad' } : { status: '', tone: '' };
+          Object.assign(runFor(run.jobId), kept ? { ...kept } : {
+            command: run.command ?? '',
+            ...ended,
+            ...(run.agent ? { agent: run.agent, output: run.output ?? '' } : {}),
+          });
           if (cards.has(run.jobId)) continue;
           // Still waiting for an answer: the question, with its buttons, not a
           // receipt of it (D257).
@@ -3063,6 +3193,16 @@ function runTurn({ followId = null } = {}) {
             addToGroup(first.wrap, card, { open: snap.state === 'running' || snap.state === 'paused' });
             cards.set(run.jobId, card);
           }
+        }
+        // A subagent call still going: where it has got to, and the command
+        // it is waiting on you to approve, if any — the card it would have
+        // put here had you been watching.
+        for (const call of snap.agents ?? []) {
+          const request = call.request;
+          if (request?.jobId && !cards.has(request.jobId)) {
+            cards.set(request.jobId, placeCard(agentApprovalCard(request, call.agent)));
+          }
+          setAgentLine(cards.get(call.callId), request ? 'Waiting for your approval' : 'Working');
         }
         if (Number.isInteger(snap.rounds) && snap.rounds > rounds) rounds = snap.rounds;
         /*
@@ -3184,6 +3324,20 @@ function runTurn({ followId = null } = {}) {
       }
 
       case 'tool_started': {
+        // A subagent call: its own card, and nothing of a shell about it.
+        if (event.agent) {
+          let asked = cards.get(event.jobId);
+          if (!asked) {
+            asked = placeCard(agentCard({ jobId: event.jobId, command: event.command, agent: event.agent }));
+            cards.set(event.jobId, asked);
+          }
+          setAgentLine(asked, `Asking ${event.agent.name}…`);
+          working.set(`Asking ${event.agent.name}`);
+          follow();
+          Object.assign(runFor(event.jobId), { command: event.command, agent: event.agent });
+          recordTurn();
+          break;
+        }
         // In `auto` mode no `approval_required` arrives, so this is where the
         // card is first built — and it has to be *registered*, or the later
         // output and exit events find nothing to write into.
@@ -3286,6 +3440,46 @@ function runTurn({ followId = null } = {}) {
        * with text already written, and writing the countdown into the bubble
        * would delete the reply so far.
        */
+      /*
+       * Another conversation working for this one (chat/delegate.js). Only
+       * its progress comes here — its reply arrives as the call's result — and
+       * any command it asks to run, which is put to whoever reads this turn,
+       * since nobody may be reading that one.
+       */
+      case 'agent_progress': {
+        const asked = cards.get(event.callId);
+        const name = event.agent?.name ?? 'agent';
+        if (event.phase === 'started') {
+          setAgentModel(asked, event.agent);
+          setAgentLine(asked, `Working in “${event.agent?.title ?? name}”`);
+        } else if (event.phase === 'writing') {
+          setAgentLine(asked, `Writing · ${Number(event.chars ?? 0).toLocaleString()} characters`);
+          working.set(`${name} is writing`);
+        } else if (event.phase === 'approval' && event.request?.jobId) {
+          const drawn = cards.get(event.request.jobId);
+          if (!drawn?.querySelector('.tool-actions')) {
+            drawn?.remove();
+            cards.set(event.request.jobId, placeCard(agentApprovalCard(event.request, event.agent)));
+          }
+          setAgentLine(asked, 'Waiting for your approval');
+          working.set('Waiting for your approval');
+        } else if (event.phase === 'tool') {
+          const command = cards.get(event.jobId);
+          if (command && command !== asked) {
+            command.querySelector('.tool-actions')?.remove();
+            if (event.state === 'started') setToolStatus(command, 'Running…');
+            else if (event.state === 'denied') setToolStatus(command, 'Denied.', 'bad');
+            else setToolStatus(command, `Exit ${event.exitCode ?? 'none'}`, event.exitCode === 0 ? 'ok' : 'bad');
+          }
+          setAgentLine(asked, `${event.state === 'started' ? 'Running' : 'Ran'} ${oneLine(event.command)}`);
+          if (event.state === 'started') working.set(`${name} is running a command`);
+        } else if (event.phase === 'error') {
+          setAgentLine(asked, event.message ? `Error: ${event.message}` : 'Error');
+        }
+        follow();
+        break;
+      }
+
       case 'rate_limited': {
         target().wrap.classList.remove('is-quiet');
         showWait(target().wrap, event.waitMs);
@@ -3348,6 +3542,26 @@ function runTurn({ followId = null } = {}) {
       }
 
       case 'tool_finished': {
+        if (event.agent) {
+          const asked = cards.get(event.jobId);
+          const ok = event.exitCode === 0;
+          const status = `Agent: ${event.status ?? (ok ? 'done' : 'failed')}`;
+          if (asked) {
+            setAgentLine(asked, '');
+            if (event.output) setAgentReply(asked, event.output);
+            setToolStatus(asked, status, ok ? 'ok' : 'bad');
+            asked.open = false;
+          }
+          const run = runFor(event.jobId);
+          Object.assign(run, { status, tone: ok ? 'ok' : 'bad', output: event.output ?? '', agent: event.agent });
+          Object.assign(run, condenseRun(run));
+          working.set('Waiting for the model');
+          // The answer is output the reader is waiting for, as a command's is.
+          catchUp();
+          continueTurn();
+          recordTurn();
+          break;
+        }
         const card = cards.get(event.jobId);
         const status = `Exit ${event.exitCode ?? 'none'}${event.truncated ? ' · output truncated' : ''}`;
         const tone = event.exitCode === 0 ? 'ok' : 'bad';
@@ -6281,6 +6495,8 @@ async function loadSessions({ prefer = null } = {}) {
   if (!wanted && sessionList.length === 0) return void (await newSession());
 
   renderSessionPicker();
+  // The Agents tab lists the conversations, so a new or deleted one is news there.
+  if (chatSection === 'agents') renderAgents();
   /*
    * `wanted` is undefined when nothing has been stored yet — a fresh profile,
    * or storage that has been cleared — and the old test compared it against
@@ -6395,6 +6611,7 @@ async function refreshSessionSettings() {
       instruction: next.instruction ?? null,
       skills: next.skills ?? null,
       tools: next.tools ?? null,
+      agents: next.agents ?? null,
       shortMemory: next.shortMemory ?? '',
       useLongMemory: next.useLongMemory !== false,
     };
@@ -6408,6 +6625,7 @@ async function refreshSessionSettings() {
       renderSkills();
       renderTools();
     }
+    if (chatSection === 'agents') renderAgents();
     if (overviewOpen()) refreshSentBody();
   } finally {
     refreshingSettings = false;
@@ -6542,7 +6760,9 @@ async function resumeLiveRuns() {
   const pending = [];
   for (const m of messages) {
     for (const run of m.tools ?? []) {
-      if (run.jobId && !run.status) pending.push(run);
+      // A subagent call has no job to ask about: its record is finished by the
+      // agent when the call ends, and one that never was went with its turn.
+      if (run.jobId && !run.status && !run.agent) pending.push(run);
     }
   }
 
@@ -6796,6 +7016,10 @@ async function openSession(id, { inPlace = false } = {}) {
       // and then start counting again from the next reply.
       ...(m.spend && typeof m.spend === 'object' ? { spend: m.spend } : {}),
       ...(Array.isArray(m.tools) && m.tools.length ? { tools: m.tools } : {}),
+      // "Asked by another conversation" (chat/delegate.js), which the question
+      // is drawn with. Named here for the reason above: the store kept it and
+      // this list dropped it, so the label never appeared.
+      ...(m.from?.sessionId ? { from: m.from } : {}),
     });
   }
   // Short-term memory travels with the conversation: a session compacted last
@@ -6825,6 +7049,7 @@ async function openSession(id, { inPlace = false } = {}) {
   // after the conversation is on screen, never in front of it.
   resumeLiveRuns();
   if (chatSection === 'memory') renderMemory();
+  if (chatSection === 'agents') renderAgents();
   if (overviewOpen()) refreshSentBody();
 
   /*
@@ -7070,6 +7295,7 @@ function collapseControl(run, card) {
 function replayToolCard(run, { collapsible = true } = {}) {
   const said = collapsible ? collapsedAs(run) : null;
   if (said) return collapsedToolCard(run, said);
+  if (run.agent) return agentCard(run);
 
   const card = document.createElement('details');
   card.className = 'tool';
@@ -7324,6 +7550,7 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
     // A line written before these were recorded has a model and nothing else,
     // and stamps as it always did: the row shows what the record holds.
     stampWho(t, m);
+    if (m.role === 'user' && m.from?.sessionId) askedBy(t, m.from);
     // How much work it took, beside who did it. Written by the turn that made
     // the message, so a reread says "4 rounds" a week later exactly as the
     // composer hint said it while the turn was running.
@@ -7508,6 +7735,7 @@ function lineKey(m) {
     m.ending ?? null,
     m.thinking ?? '',
     m.tools ?? null,
+    m.from ?? null,
   ]);
 }
 
@@ -8893,6 +9121,8 @@ async function loadProviders() {
   }
 
   renderChatModels(configured);
+  // An agent's model is picked from the same list.
+  if (chatSection === 'agents') renderAgents();
 }
 
 /* ---------- Chat: which model answers ---------- */
@@ -9586,6 +9816,7 @@ const CHAT_SECTIONS = [
   ['skill', 'chatTabSkill', 'chatSkillPanel'],
   ['tools', 'chatTabTools', 'chatToolsPanel'],
   ['memory', 'chatTabMemory', 'chatMemoryPanel'],
+  ['agents', 'chatTabAgents', 'chatAgentsPanel'],
   ['overview', 'chatTabOverview', 'chatOverviewPanel'],
 ];
 
@@ -9608,6 +9839,7 @@ function setChatSection(name) {
   if (name === 'overview') refreshSentBody();
   if (name === 'skill' || name === 'tools') loadSkills();
   if (name === 'memory') renderMemory();
+  if (name === 'agents') renderAgents();
 }
 
 for (const [id, tabId] of CHAT_SECTIONS) {
@@ -9626,6 +9858,121 @@ el('sentView')?.addEventListener('click', () => {
 
 /** True when the Overview pane is the one on screen — the only time it is worth composing. */
 const overviewOpen = () => chatSection === 'overview';
+
+/* ---------- Chat: agents ---------- */
+
+/** The agent's own ceiling (`config.agents.maxAttached`), as shipped. */
+const MAX_AGENTS = 8;
+
+/**
+ * What one agent row may name: every other conversation, less the ones
+ * another row already has. The row's own choice stays listed, or the select
+ * would show something it cannot hold.
+ */
+function agentChoices(rows, own = null) {
+  const taken = new Set(rows.map((r) => r.id).filter((id) => id !== own));
+  return sessionList.filter((s) => s.id !== session?.id && !taken.has(s.id));
+}
+
+/**
+ * Which model the agent answers with here: its own, or any the chat picker
+ * offers — the same list, from the same function, so the two never disagree
+ * about what can be picked. A choice no longer offered stays shown as
+ * unavailable, as the chat picker shows it.
+ */
+function agentModelSelect(row, listed) {
+  const select = document.createElement('select');
+  select.className = 'agent-model';
+  select.setAttribute('aria-label', 'Model this agent answers with');
+  const own = listed?.model ? displayChoiceLabel(`${listed.provider ?? ''}::${listed.model}`) : 'none chosen yet';
+  select.append(new Option(`Its own model (${own})`, ''));
+  const choices = chatChoices(providerCache);
+  const current = row.provider ? `${row.provider}::${row.model ?? ''}` : '';
+  if (current && !choices.some((c) => choiceKey(c) === current)) {
+    select.append(new Option(`${displayChoiceLabel(current)} — unavailable`, current));
+  }
+  for (const choice of choices) select.append(new Option(choice.label, choiceKey(choice)));
+  select.value = current;
+  return select;
+}
+
+/**
+ * The Agents tab: one row per attached conversation, and in each row only
+ * which conversation and which model. Everything the model is told about it
+ * — the name, when to use it — the agent derives from the conversation itself.
+ */
+function renderAgents() {
+  const host = el('agentList');
+  if (!host) return;
+  host.replaceChildren();
+  const rows = Array.isArray(session?.agents) ? session.agents : [];
+  el('agentCount').textContent = rows.length ? `${rows.length} of ${MAX_AGENTS}` : 'None yet';
+
+  rows.forEach((row, index) => {
+    const line = document.createElement('div');
+    line.className = 'agent-row';
+    line.dataset.agent = row.id;
+
+    const listed = sessionList.find((s) => s.id === row.id) ?? null;
+    const pick = document.createElement('select');
+    pick.className = 'agent-conversation';
+    pick.setAttribute('aria-label', 'Conversation');
+    if (!listed) pick.append(new Option('A conversation that is gone', row.id));
+    for (const s of agentChoices(rows, row.id)) pick.append(new Option(s.title || 'Untitled', s.id));
+    pick.value = row.id;
+    // Another conversation is another agent: its model choice starts over.
+    pick.addEventListener('change', () => saveAgents(rows.map((r, i) => (
+      i === index ? { id: pick.value, provider: null, model: null } : r))));
+
+    const model = agentModelSelect(row, listed);
+    model.addEventListener('change', () => {
+      const [provider, chosen] = model.value ? model.value.split('::') : [null, null];
+      saveAgents(rows.map((r, i) => (i === index ? { ...r, provider, model: chosen || null } : r)));
+    });
+
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'linky agent-remove';
+    remove.textContent = '×';
+    remove.title = 'Remove this agent';
+    remove.setAttribute('aria-label', 'Remove this agent');
+    remove.addEventListener('click', () => saveAgents(rows.filter((_, i) => i !== index)));
+
+    line.append(pick, model, remove);
+    host.append(line);
+  });
+
+  const add = el('agentAdd');
+  if (add) {
+    const left = agentChoices(rows).length;
+    add.disabled = !session || rows.length >= MAX_AGENTS || left === 0;
+    add.title = rows.length >= MAX_AGENTS
+      ? `At most ${MAX_AGENTS} agents`
+      : left === 0 ? 'No other conversation to add' : '';
+  }
+}
+
+async function saveAgents(next) {
+  if (!session) return;
+  const id = session.id;
+  const agents = next.map((a) => ({ id: a.id, provider: a.provider ?? null, model: a.model ?? null }));
+  const res = await send(MSG.SESSION_PATCH, { id, agents: agents.length ? agents : null });
+  if (!res.ok) {
+    notice(`Could not save the agents: ${explainReply(res)}`);
+    renderAgents();
+    return;
+  }
+  if (session?.id !== id) return;
+  session = { ...session, agents: agents.length ? agents : null };
+  renderAgents();
+  if (overviewOpen()) refreshSentBody();
+}
+
+el('agentAdd')?.addEventListener('click', () => {
+  const rows = Array.isArray(session?.agents) ? session.agents : [];
+  const first = agentChoices(rows)[0];
+  if (first) saveAgents([...rows, { id: first.id, provider: null, model: null }]);
+});
 
 /* ---------- Chat: skills and tools ---------- */
 

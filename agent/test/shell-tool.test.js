@@ -256,6 +256,9 @@ test('an adapter that runs its own tools still numbers its rounds', async (t) =>
   const call = chat.slice(from, chat.indexOf('});', from));
   // The line, not the block: the block explains the bug and therefore contains
   // the wrong spelling on purpose.
-  const line = call.split('\n').find((l) => l.trim().startsWith('round:'));
-  assert.match(line, /round: \(executed \+= 1\),/);
+  const line = call.split('\n').find((l) => l.includes('dispatchTool('));
+  assert.match(line, /dispatchTool\(\{ name, input \}, \(executed \+= 1\)\)/);
+  // And the one dispatcher both roads share hands that round to the shell.
+  const dispatch = chat.slice(chat.indexOf('const dispatchTool = '));
+  assert.match(dispatch.slice(0, dispatch.indexOf('\n  };\n')), /runShellTool\(\{[^}]*\bround,/s);
 });

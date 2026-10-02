@@ -15,6 +15,7 @@ import { compactHouseTools } from '../chat/compact-tools.js';
 import { isSessionId, MAX_MESSAGES } from '../sessions/store.js';
 import { lowestEffort } from '../providers/api-catalog.js';
 import { startScribe } from '../chat/scribe.js';
+import { agentTool, askAgent, AGENT_TOOL_NAME } from '../chat/delegate.js';
 import { log } from '../logger.js';
 
 /**
@@ -345,10 +346,23 @@ function sessionOf(ctx, id) {
  * there is a tool to use it — and that is only known once the skills have
  * asked and the policy has answered.
  */
-function composeTurn(ctx, provider, requestSystem, session, model = null) {
+/**
+ * `delegated` is a turn running as another conversation's subagent
+ * (chat/delegate.js): its tools are cut to the ones the parent's turn was
+ * offered, and it is never offered `ask_agent` itself — depth one.
+ */
+function composeTurn(ctx, provider, requestSystem, session, model = null, { delegated = null } = {}) {
   const { system, tools: requested, used, trimmed } = composeSystem(ctx, provider, requestSystem, session, model);
-  const tools = toolsFor(ctx, provider, requested, session?.tools ?? null);
-  const workdir = workdirBlock(ctx, session, tools);
+  let shellTools = toolsFor(ctx, provider, requested, session?.tools ?? null);
+  if (delegated) {
+    const allowed = new Set(delegated.parentTools ?? []);
+    shellTools = shellTools.filter((tool) => allowed.has(tool.name));
+  }
+  // The working directory is about the shell, so it is said only when the
+  // shell is on the table; asking another conversation writes nothing here.
+  const workdir = workdirBlock(ctx, session, shellTools);
+  const agents = agentTool(ctx, session, { delegated: Boolean(delegated), provider });
+  const tools = agents ? [...shellTools, agents] : shellTools;
   return { system: [system, workdir].filter(Boolean).join('\n\n'), tools, used, trimmed };
 }
 
@@ -542,7 +556,7 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
  * because those two are answered differently on each transport: a route
  * has a status code to refuse with, and a socket has only a frame.
  */
-export async function runChatTurn(ctx, { body, provider, stream, client = null }) {
+export async function runChatTurn(ctx, { body, provider, stream, client = null, delegated = null, onTurn = null }) {
 
   /**
    * The turn owns the loop; this response only watches it.
@@ -608,7 +622,11 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null }
 
   // Every event the loop produces goes to the turn, which records it and
   // fans it out. The response is one subscriber among however many attach.
-  ctx.turns.attach(turn);
+  //
+  // Except a subagent's: it has no reader of its own, and whoever reads its
+  // parent reads it, which `askAgent` arranges once it has the turn.
+  if (!delegated) ctx.turns.attach(turn);
+  onTurn?.(turn);
 
   /*
    * The question, written by the agent before a word of the answer (D234).
@@ -626,7 +644,12 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null }
    */
   if (turn.sessionId && body.question) {
     try {
-      const written = ctx.sessions.writeMessage(turn.sessionId, { ...body.question, role: 'user' });
+      // `from` — "asked by another conversation" — is the agent's to write,
+      // never a caller's: a panel could otherwise label its own question as
+      // somebody else's.
+      const { from, ...asked } = body.question;
+      const line = delegated && from ? { ...asked, from } : asked;
+      const written = ctx.sessions.writeMessage(turn.sessionId, { ...line, role: 'user' });
       if (written) {
         await ctx.sessions.flush(turn.sessionId);
         ctx.live?.announce?.(turn.sessionId, written.at, client);
@@ -660,18 +683,18 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null }
    * for the whole of a detached run and `attached` in the finished log would
    * always say true, which is exactly the question it exists to answer.
    */
-  let reading = true;
+  let reading = !delegated;
   const leave = () => {
+    turn.events.off('event', onEvent);
     if (!reading) return;
     reading = false;
-    turn.events.off('event', onEvent);
     ctx.turns.detach(turn);
   };
   stream.signal.addEventListener('abort', leave, { once: true });
 
   const started = turn.startedAt;
   const session = sessionOf(ctx, body.sessionId);
-  const { system, tools, used: skillsUsed } = composeTurn(ctx, provider, body.system, session, model);
+  const { system, tools, used: skillsUsed } = composeTurn(ctx, provider, body.system, session, model, { delegated });
   // Every command this turn runs lands in the conversation's own directory,
   // which is also what the prompt above told the model.
   const cwd = session ? sessionWorkdir(ctx.config, session.id) : null;
@@ -684,6 +707,41 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null }
   // Calls run by the adapter itself rather than handed back as tool_use.
   // Outside the loop because that runtime has no loop here to count with.
   let executed = 0;
+
+  /*
+   * One switch for both roads a tool call arrives by — the adapter's own
+   * `executeTool`, and a `tool_use` handed back to the loop below. They were
+   * two copies of the same `if`, which was fine while there was one tool.
+   *
+   * `ask_agent` runs only when this turn was offered it: a model naming a tool
+   * it was never given is told so, as any unknown tool is.
+   */
+  const offered = new Set(tools.map((t) => t.name));
+  const dispatchTool = async ({ name, input }, round) => {
+    const tool = canonicalToolName(name);
+    if (tool === SHELL_TOOL_NAME) {
+      return runShellTool({
+        ctx,
+        input,
+        emit: (e) => turn.emit(e),
+        signal: turn.signal,
+        origin: shellOrigin(provider),
+        cwd,
+        round,
+      });
+    }
+    if (tool === AGENT_TOOL_NAME && offered.has(AGENT_TOOL_NAME)) {
+      return askAgent(ctx, {
+        parentTurn: turn,
+        parentSession: session,
+        parentTools: tools.map((t) => t.name),
+        input,
+        runTurn: (options) => runChatTurn(ctx, options),
+        validate: validateBody,
+      });
+    }
+    return null;
+  };
 
   // Which model is answering, before it says anything. The panel labels the
   // reply with it, and that is most useful while the reply is being written
@@ -776,26 +834,16 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null }
         // inside each function handler. Either way execution lands in the
         // same `runShellTool`, with the same approval card and ceiling.
         executeTool: async ({ name, input }) => {
-          if (canonicalToolName(name) !== SHELL_TOOL_NAME) {
-            return { content: `Unknown tool: ${name}`, isError: true };
-          }
-          return runShellTool({
-            ctx,
-            input,
-            emit: (e) => turn.emit(e),
-            signal: turn.signal,
-            origin: shellOrigin(provider),
-            cwd,
-            // Which round this call belongs to, so its script is named after
-            // it. The loop guard counts rounds of the *other* path — the one
-            // that hands `tool_use` back to be executed here — and never
-            // advances on this one, so `guard.rounds + 1` named every script
-            // in a five-call turn `r01`. Caught live on LFM2.5, which is the
-            // only adapter that takes this path. A call is its own round
-            // here: this runtime executes them one at a time as it goes,
-            // and there is no round for it to belong to.
-            round: (executed += 1),
-          });
+          // Which round this call belongs to, so its script is named after
+          // it. The loop guard counts rounds of the *other* path — the one
+          // that hands `tool_use` back to be executed here — and never
+          // advances on this one, so `guard.rounds + 1` named every script
+          // in a five-call turn `r01`. Caught live on LFM2.5, which is the
+          // only adapter that takes this path. A call is its own round
+          // here: this runtime executes them one at a time as it goes,
+          // and there is no round for it to belong to.
+          const ran = await dispatchTool({ name, input }, (executed += 1));
+          return ran ?? { content: `Unknown tool: ${name}`, isError: true };
         },
       })) {
         if (turn.stopped) break;
@@ -866,18 +914,8 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null }
       const results = [];
       for (const call of toolCalls) {
         if (turn.stopped) break;
-        const result =
-          canonicalToolName(call.name) === SHELL_TOOL_NAME
-            ? await runShellTool({
-              ctx,
-              input: call.input,
-              emit: (e) => turn.emit(e),
-              signal: turn.signal,
-              origin: shellOrigin(provider),
-              cwd,
-              round: seen.round,
-            })
-            : { content: `Unknown tool "${call.name}".`, isError: true };
+        const result = (await dispatchTool({ name: call.name, input: call.input }, seen.round))
+          ?? { content: `Unknown tool "${call.name}".`, isError: true };
 
         results.push({
           type: 'tool_result',

@@ -1,0 +1,396 @@
+import { randomUUID } from 'node:crypto';
+
+import { wireMessages } from './wire.js';
+import { DEFAULT_INSTRUCTION } from './default-instruction.js';
+import { sessionWorkdir } from '../sessions/workdir.js';
+import { log } from '../logger.js';
+
+/**
+ * Another conversation, asked as a subagent.
+ *
+ * **A conversation is already an agent.** It has a model, an instruction,
+ * skills, tools, memory, a working directory and a history, so there is no
+ * separate definition to write: a conversation names others in its `agents`
+ * list, and its model is offered one tool, `ask_agent`, to hand any of them a
+ * task. The call is an ordinary turn *in* the other conversation — written
+ * there, answered there, visible there — and only the final reply comes back,
+ * as the tool result. Everything the child read or ran on the way stays in the
+ * child, which is the point: the parent's context pays for an answer, not for
+ * the work.
+ *
+ * Four rules, each one a thing that otherwise goes wrong quietly:
+ *
+ *   - **Only a free conversation is asked.** One running a turn or compacting
+ *     answers `busy` at once rather than queueing, so the parent's model is
+ *     told and can decide; a queue would hold the parent's turn open on
+ *     somebody else's work with nothing on screen saying why.
+ *   - **Depth one.** A turn running as a child is never offered `ask_agent`,
+ *     so A asking B asking A is not a thing that can be built.
+ *   - **Never more than the parent.** The child's tools are cut to the ones
+ *     the parent's turn was offered, so attaching a conversation is not a way
+ *     to reach a shell the parent was not given.
+ *   - **A failure is an answer.** Every way this can go wrong returns a status
+ *     the parent's model can read; nothing here throws into its turn.
+ */
+
+export const AGENT_TOOL_NAME = 'ask_agent';
+
+const TERMINAL = new Set(['done', 'stopped', 'failed']);
+const HINT_CHARS = 160;
+const PROGRESS_EVERY_MS = 400;
+
+/** The limits, with `config.agents` able to move each. */
+export function agentLimits(config) {
+  const set = config?.agents ?? {};
+  const whole = (value, fallback) => (Number.isInteger(value) && value > 0 ? value : fallback);
+  return {
+    maxAttached: whole(set.maxAttached, 8),
+    maxRunning: whole(set.maxRunning, 3),
+    replyChars: whole(set.replyChars, 8_000),
+  };
+}
+
+/**
+ * What a conversation is called when it is offered as a subagent.
+ *
+ * Derived, never stored: the Agents tab offers a conversation and a model and
+ * nothing else, so the handle follows the title. Renaming the conversation
+ * renames the agent. A title with nothing in `[a-z0-9]` — Chinese, say — is
+ * `agent`, and the title itself still reaches the model in the description.
+ */
+export function slugOf(title) {
+  const slug = String(title ?? '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, 32)
+    .replace(/-+$/, '');
+  return slug || 'agent';
+}
+
+function hintOf(child) {
+  const instruction = typeof child.instruction === 'string' && child.instruction.trim()
+    ? child.instruction
+    : DEFAULT_INSTRUCTION;
+  const first = instruction.trim().split('\n')[0].trim();
+  return first.length > HINT_CHARS ? `${first.slice(0, HINT_CHARS - 1)}…` : first;
+}
+
+/**
+ * The attached conversations that still exist, each with its handle.
+ *
+ * A deleted or hidden conversation drops out here rather than failing a call:
+ * the tool's list is built from this, so the model is never offered a name
+ * that cannot answer.
+ */
+export function attachedAgents(ctx, session) {
+  const list = Array.isArray(session?.agents) ? session.agents : [];
+  const taken = new Set();
+  const out = [];
+  for (const entry of list) {
+    if (!entry?.id || entry.id === session.id) continue;
+    const child = ctx.sessions?.get(entry.id);
+    if (!child) continue;
+    const base = slugOf(child.title);
+    let name = base;
+    for (let n = 2; taken.has(name); n += 1) name = `${base.slice(0, 29)}-${n}`;
+    taken.add(name);
+    out.push({
+      id: entry.id,
+      provider: entry.provider ?? null,
+      model: entry.model ?? null,
+      child,
+      name,
+      hint: hintOf(child),
+    });
+  }
+  return out;
+}
+
+/** Which model an attached conversation answers with, in words. */
+function modelLabel(agent) {
+  if (agent.provider) return `${agent.model ?? 'its default model'} via ${agent.provider}`;
+  if (agent.child.provider) return `${agent.child.model ?? 'its default model'} via ${agent.child.provider}`;
+  return 'no model chosen yet';
+}
+
+/**
+ * The `ask_agent` definition for a turn, or null when it has nothing to offer.
+ *
+ * Null for a child turn, always — that is the whole of the depth rule — and
+ * for a model that cannot call a tool, which could only describe the call.
+ */
+export function agentTool(ctx, session, { delegated = false, provider = null } = {}) {
+  if (delegated || !session || !provider?.supportsTools) return null;
+  const agents = attachedAgents(ctx, session);
+  if (agents.length === 0) return null;
+  const listed = agents
+    .map((a) => `- ${a.name}: "${a.child.title}" — ${a.hint} (${modelLabel(a)})`)
+    .join('\n');
+  return {
+    name: AGENT_TOOL_NAME,
+    description:
+      'Hand a task to another of the user\'s conversations and get its answer back. '
+      + 'Each is a separate conversation with its own model, instructions, tools and history: '
+      + 'it does the task in its own context, which this conversation never sees, and returns '
+      + 'only its final answer. Use one when the task fits it, or when the user asks for it by name. '
+      + 'One that is busy answers "busy" at once.\n\nAvailable:\n'
+      + listed,
+    input_schema: {
+      type: 'object',
+      properties: {
+        agent: {
+          type: 'string',
+          enum: agents.map((a) => a.name),
+          description: 'Which conversation to ask.',
+        },
+        task: {
+          type: 'string',
+          description: 'Everything it needs to do the task. It cannot see this conversation.',
+        },
+      },
+      required: ['agent', 'task'],
+    },
+  };
+}
+
+/** Not running a turn and not compacting. */
+export function isFree(ctx, id) {
+  if (!ctx.sessions?.get(id)) return false;
+  const running = ctx.turns.list().some((t) => t.sessionId === id && !TERMINAL.has(t.state));
+  if (running) return false;
+  return !ctx.compactions?.busy?.(id);
+}
+
+const runningByCtx = new WeakMap();
+function runningCalls(ctx) {
+  let set = runningByCtx.get(ctx);
+  if (!set) {
+    set = new Set();
+    runningByCtx.set(ctx, set);
+  }
+  return set;
+}
+
+/**
+ * A stream nobody reads.
+ *
+ * `runChatTurn` writes to one, and a child turn has no reader of its own: who
+ * is watching it is decided by the parent's readers, which `askAgent` mirrors.
+ */
+function headlessStream() {
+  return {
+    signal: new AbortController().signal,
+    closed: false,
+    send() {},
+    close() { this.closed = true; },
+  };
+}
+
+/**
+ * Run one `ask_agent` call to the end and say what came of it.
+ *
+ * `runTurn` and `validate` are `runChatTurn` and the chat route's body check,
+ * passed in rather than imported: they live in `routes/chat.js`, which imports
+ * this file.
+ */
+export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [], input, runTurn, validate }) {
+  const name = typeof input?.agent === 'string' ? input.agent.trim() : '';
+  const task = typeof input?.task === 'string' ? input.task.trim() : '';
+  const callId = `a-${randomUUID()}`;
+  const agents = attachedAgents(ctx, parentSession);
+  const found = agents.find((a) => a.name === name) ?? null;
+  const who = {
+    name: name || '?',
+    sessionId: found?.id ?? null,
+    title: found?.child.title ?? null,
+    turnId: null,
+    provider: null,
+    model: null,
+  };
+
+  parentTurn.emit({ type: 'tool_started', jobId: callId, command: `${AGENT_TOOL_NAME} ${who.name}: ${task}`, agent: { ...who } });
+
+  const finish = (payload) => {
+    const output = payload.reply ?? payload.detail ?? '';
+    parentTurn.emit({
+      type: 'tool_finished',
+      jobId: callId,
+      exitCode: payload.status === 'done' ? 0 : 1,
+      status: payload.status,
+      output,
+      agent: { ...who },
+    });
+    log.info('agent_call', { callId, agent: who.name, sessionId: who.sessionId, status: payload.status });
+    return { content: JSON.stringify(payload, null, 2), isError: payload.status !== 'done' };
+  };
+
+  if (!task) return finish({ status: 'refused', agent: who.name, detail: 'The task is empty: say what the other conversation should do.' });
+  if (!found) {
+    return finish({
+      status: 'missing',
+      agent: who.name,
+      detail: `No attached conversation is called "${who.name}".`,
+      attached: agents.map((a) => a.name),
+    });
+  }
+  const child = found.child;
+  if (!isFree(ctx, child.id)) {
+    return finish({ status: 'busy', agent: who.name, detail: `"${child.title}" is busy with a turn or a compaction. Try again later, or do it another way.` });
+  }
+
+  // The model the attachment chose, else the conversation's own binding.
+  const providerName = found.provider ?? child.provider ?? null;
+  let provider = null;
+  if (providerName) {
+    try {
+      provider = ctx.providers.resolve(providerName);
+    } catch {
+      provider = null;
+    }
+  }
+  if (!provider) {
+    return finish({ status: 'no_model', agent: who.name, detail: `"${child.title}" has no model to answer with.` });
+  }
+  const own = !found.provider;
+  const model = (own ? child.model : found.model) ?? provider.model;
+  who.provider = provider.name;
+  who.model = model;
+
+  const { maxRunning, replyChars } = agentLimits(ctx.config);
+  const running = runningCalls(ctx);
+  if (running.size >= maxRunning) {
+    return finish({ status: 'limit', agent: who.name, detail: `${running.size} subagents are already running; at most ${maxRunning} run at once.` });
+  }
+
+  const instruction = typeof child.instruction === 'string' ? child.instruction : DEFAULT_INSTRUCTION;
+  const parentTitle = parentSession?.title ?? 'another conversation';
+  const framed = `${task}\n\n(Asked by another of the user's conversations, "${parentTitle}". `
+    + 'Do the task, then end with a short answer for it: the result, not how you got there.)';
+  const body = {
+    sessionId: child.id,
+    messageId: `m-${randomUUID()}`,
+    question: { id: `m-${randomUUID()}`, content: task, from: { sessionId: parentSession.id, title: parentTitle } },
+    messages: [...wireMessages(child), { role: 'user', content: framed }],
+    provider: provider.name,
+    model,
+    ...(own && child.effort ? { effort: child.effort } : {}),
+    ...(instruction.trim() ? { system: instruction.trim() } : {}),
+  };
+  const invalid = validate(body);
+  if (invalid) return finish({ status: 'failed', agent: who.name, detail: `"${child.title}" could not be asked: ${invalid}.` });
+
+  running.add(callId);
+  const started = Date.now();
+  let childTurn = null;
+  let mirrored = false;
+  let chars = 0;
+  let lastTick = 0;
+
+  const progress = (phase, extra = {}) => parentTurn.emit({ type: 'agent_progress', callId, agent: { ...who }, phase, ...extra });
+
+  // The child is read whenever the parent is: an approval the child asks for
+  // is shown on the parent's card, so the parent's readers are the ones who
+  // can answer it, and the child parks exactly when they leave.
+  const mirror = () => {
+    if (!childTurn) return;
+    const want = parentTurn.subscribers > 0 && !TERMINAL.has(childTurn.state);
+    if (want && !mirrored) {
+      ctx.turns.attach(childTurn);
+      mirrored = true;
+    } else if (!want && mirrored) {
+      ctx.turns.detach(childTurn);
+      mirrored = false;
+    }
+  };
+  const stopChild = () => {
+    if (childTurn) ctx.turns.stop(childTurn.id, { by: 'parent' });
+  };
+  const forward = (event) => {
+    switch (event.type) {
+      case 'text': {
+        chars += event.text?.length ?? 0;
+        const now = Date.now();
+        if (now - lastTick >= PROGRESS_EVERY_MS) {
+          lastTick = now;
+          progress('writing', { chars });
+        }
+        break;
+      }
+      case 'approval_required':
+        progress('approval', {
+          request: {
+            jobId: event.jobId,
+            command: event.command,
+            shell: event.shell ?? null,
+            shellLabel: event.shellLabel ?? null,
+            purpose: event.purpose ?? null,
+            mode: event.mode ?? null,
+          },
+        });
+        break;
+      case 'tool_started':
+      case 'tool_finished':
+      case 'tool_denied':
+        progress('tool', {
+          jobId: event.jobId,
+          command: event.command ?? childTurn?.runs.get(event.jobId)?.command ?? null,
+          state: event.type.slice('tool_'.length),
+          ...(Number.isInteger(event.exitCode) ? { exitCode: event.exitCode } : {}),
+        });
+        break;
+      case 'error':
+        progress('error', { message: event.message ?? null });
+        break;
+      default:
+        break;
+    }
+  };
+
+  parentTurn.events.on('readers', mirror);
+  parentTurn.signal.addEventListener('abort', stopChild, { once: true });
+  try {
+    await runTurn({
+      body,
+      provider,
+      stream: headlessStream(),
+      delegated: { parentTurnId: parentTurn.id, parentTools },
+      onTurn: (turn) => {
+        childTurn = turn;
+        who.turnId = turn.id;
+        turn.events.on('event', forward);
+        progress('started', { turnId: turn.id });
+        mirror();
+        if (parentTurn.stopped) stopChild();
+      },
+    });
+  } catch (err) {
+    log.warn('agent_call_failed', { callId, agent: who.name, message: err?.message });
+  } finally {
+    running.delete(callId);
+    parentTurn.events.off('readers', mirror);
+    parentTurn.signal.removeEventListener('abort', stopChild);
+    if (childTurn) childTurn.events.off('event', forward);
+    if (mirrored && childTurn) ctx.turns.detach(childTurn);
+  }
+
+  if (!childTurn) return finish({ status: 'failed', agent: who.name, detail: `"${child.title}" did not start.` });
+  const snap = ctx.turns.snapshot(childTurn);
+  const status = snap.state === 'done' ? 'done' : (snap.state === 'stopped' ? 'stopped' : 'failed');
+  let reply = snap.text ?? '';
+  if (reply.length > replyChars) {
+    reply = `${reply.slice(0, replyChars)}\n… the full reply is in the conversation "${child.title}".`;
+  }
+  progress('ended', { state: status });
+  return finish({
+    status,
+    agent: who.name,
+    conversation: { id: child.id, title: child.title },
+    model: `${model} via ${provider.name}`,
+    reply,
+    ...(snap.error ? { detail: snap.error.message ?? String(snap.error.code ?? 'failed') } : {}),
+    workdir: sessionWorkdir(ctx.config, child.id),
+    usage: { rounds: snap.rounds ?? 0, seconds: Math.round((Date.now() - started) / 1000) },
+  });
+}

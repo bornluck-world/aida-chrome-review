@@ -55,6 +55,14 @@ export function condense(text, keep) {
 }
 
 /** How a finished run reads in the transcript, in the panel's own words. */
+function agentRecord(agent) {
+  const pick = {};
+  for (const field of ['name', 'sessionId', 'title', 'turnId', 'provider', 'model']) {
+    if (typeof agent?.[field] === 'string' && agent[field]) pick[field] = agent[field].slice(0, 200);
+  }
+  return pick;
+}
+
 function runRecord(run, output) {
   const command = condense(run.command ?? '', KEPT_COMMAND_CHARS);
   const kept = condense(output ?? '', KEPT_OUTPUT_CHARS);
@@ -69,6 +77,12 @@ function runRecord(run, output) {
     // reopened transcript a finished command from one still going.
     ...(run.state === 'finished' || denied
       ? { status: denied ? 'Denied.' : `Exit ${run.exitCode ?? 'none'}`, tone: bad ? 'bad' : 'ok' }
+      : {}),
+    // A subagent call: who answered, and how it ended in words rather than as
+    // an exit code it never had (chat/delegate.js).
+    ...(run.agent ? { agent: agentRecord(run.agent) } : {}),
+    ...(run.agent && run.state === 'finished'
+      ? { status: `Agent: ${run.status ?? (bad ? 'failed' : 'done')}`, tone: bad ? 'bad' : 'ok' }
       : {}),
   };
 }
@@ -188,7 +202,7 @@ export function startScribe(ctx, turn, { client = null } = {}) {
         const finished = event.type === 'tool_finished' || event.type === 'tool_denied';
         if (finished) boundaries += 1;
         const job = finished ? ctx.jobs?.get?.(event.jobId) : null;
-        runs.set(event.jobId, runRecord(run, job ? ctx.jobs.output(job) : ''));
+        runs.set(event.jobId, runRecord(run, job ? ctx.jobs.output(job) : (run.output ?? '')));
         schedule();
         break;
       }

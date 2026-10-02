@@ -4,6 +4,7 @@ import { isSessionId, MAX_COMPACTIONS, MAX_MESSAGES } from '../sessions/store.js
 import { isStamp } from '../sessions/stamp.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 import { allToolNames } from './chat.js';
+import { agentLimits } from '../chat/delegate.js';
 import { log } from '../logger.js';
 
 /**
@@ -66,6 +67,23 @@ function invalidPatch(body) {
     if (body[field] === undefined || body[field] === null) continue;
     if (!Array.isArray(body[field]) || body[field].some((x) => typeof x !== 'string')) {
       return `${field} must be an array of strings, or null for the default`;
+    }
+  }
+  if (body.agents !== undefined && body.agents !== null) {
+    if (!Array.isArray(body.agents)) return 'agents must be an array, or null for none';
+    for (const a of body.agents) {
+      if (!a || typeof a !== 'object' || Array.isArray(a)) return 'each agent must be an object';
+      if (!isSessionId(a.id)) return 'each agent needs the id of a conversation';
+      for (const field of ['provider', 'model']) {
+        if (a[field] === undefined || a[field] === null) continue;
+        if (typeof a[field] !== 'string' || !a[field] || a[field].length > 200) {
+          return `agent ${field} must be a name, or null for the conversation's own`;
+        }
+      }
+      if (a.model && !a.provider) return 'an agent model needs its provider';
+    }
+    if (new Set(body.agents.map((a) => a.id)).size !== body.agents.length) {
+      return 'a conversation can be attached only once';
     }
   }
   if (body.useLongMemory !== undefined && typeof body.useLongMemory !== 'boolean') {
@@ -132,6 +150,15 @@ function invalidPatch(body) {
       // before the wire, kept on disk — so a reopened transcript can still put
       // a time against each turn instead of only against the session.
       if (m.at !== undefined && !Number.isFinite(m.at)) return 'message at must be a timestamp in milliseconds';
+      // "Asked by another conversation", which the agent writes on a subagent
+      // call's question (chat/delegate.js) and a panel saves back unchanged.
+      if (m.from !== undefined) {
+        if (!m.from || typeof m.from !== 'object' || Array.isArray(m.from)) return 'message from must be an object';
+        if (!isSessionId(m.from.sessionId)) return 'message from needs a conversation id';
+        if (m.from.title !== undefined && (typeof m.from.title !== 'string' || m.from.title.length > 200)) {
+          return 'message from title must be a short string';
+        }
+      }
       // How long the turn took to produce it, in milliseconds, measured end to
       // end on the agent's own clock. A duration, not a timestamp — the panel
       // can derive one from two stamps and does for every line written before
@@ -298,6 +325,30 @@ function sessionMeta(session) {
   };
 }
 
+/**
+ * The part of an `agents` list only the agent can check: that each one is a
+ * conversation that exists, is not this one, and names a provider that is
+ * registered. Free or busy is not checked here — that is a fact about the
+ * moment of a call, not about the attachment (chat/delegate.js).
+ */
+function invalidAgents(ctx, id, agents) {
+  if (!Array.isArray(agents)) return null;
+  const { maxAttached } = agentLimits(ctx.config);
+  if (agents.length > maxAttached) return `at most ${maxAttached} agents per conversation`;
+  for (const a of agents) {
+    if (a.id === id) return 'a conversation cannot be its own agent';
+    if (!ctx.sessions.get(a.id)) return `no conversation ${a.id}`;
+    if (a.provider) {
+      try {
+        ctx.providers.resolve(a.provider);
+      } catch {
+        return `no provider named "${a.provider}"`;
+      }
+    }
+  }
+  return null;
+}
+
 function withWorkdir(ctx, session) {
   return { ...session, workdir: sessionWorkdir(ctx.config, session.id) };
 }
@@ -386,7 +437,7 @@ export function sessionRoutes(ctx) {
     if (!isSessionId(req.params.id)) {
       return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
     }
-    const invalid = invalidPatch(req.body);
+    const invalid = invalidPatch(req.body) ?? invalidAgents(ctx, req.params.id, req.body.agents);
     if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });
 
     /*

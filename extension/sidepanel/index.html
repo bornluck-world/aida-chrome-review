@@ -808,10 +808,10 @@
         outgoing body, and two rows of controls — none of which change more
         than once a session.
 
-        Six, and each answers one question: what did we say (Conversation),
+        Seven, and each answers one question: what did we say (Conversation),
         what am I telling it (Instruction), what does it know how to do
-        (Skill), what may it use (Tools), what does it remember (Memory), and
-        what exactly goes out (Overview).
+        (Skill), what may it use (Tools), what does it remember (Memory), whom
+        may it ask (Agents), and what exactly goes out (Overview).
       -->
       <nav class="chat-tabs" aria-label="Chat sections">
         <button class="chat-tab active" id="chatTabConversation" type="button" aria-selected="true">Conversation</button>
@@ -819,6 +819,7 @@
         <button class="chat-tab" id="chatTabSkill" type="button" aria-selected="false">Skill</button>
         <button class="chat-tab" id="chatTabTools" type="button" aria-selected="false">Tools</button>
         <button class="chat-tab" id="chatTabMemory" type="button" aria-selected="false">Memory</button>
+        <button class="chat-tab" id="chatTabAgents" type="button" aria-selected="false">Agents</button>
         <button class="chat-tab" id="chatTabOverview" type="button" aria-selected="false">Overview</button>
       </nav>
 
@@ -1043,6 +1044,27 @@
           Short-term — this conversation only
         </label>
         <textarea id="memoryShort" rows="6" spellcheck="false"></textarea>
+      </section>
+
+      <!--
+        Other conversations this one may ask as subagents. Two things per row
+        and nothing else: which conversation, and which model it answers with
+        here. Its name for the model and the hint about when to use it come
+        from the conversation's own title and instruction.
+      -->
+      <section class="chat-section" id="chatAgentsPanel" hidden>
+        <div class="section-head">
+          <span>Agents</span>
+          <span class="section-count" id="agentCount"></span>
+        </div>
+        <p class="section-note">
+          Conversations this one may hand a task to. Each answers in its own conversation, with
+          its own instruction, tools and history, and only its answer comes back here.
+        </p>
+        <div class="section-list" id="agentList"></div>
+        <div class="agent-add-row">
+          <button type="button" class="secondary" id="agentAdd">Add agent</button>
+        </div>
       </section>
 
       <!--

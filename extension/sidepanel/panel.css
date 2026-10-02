@@ -3386,3 +3386,31 @@ html[data-web] body.panel {
   html[data-web] input[type='password'],
   html[data-web] input[type='search'] { font-size: 16px; }
 }
+
+/*
+  Agents: other conversations this one may ask. Two selects and a × per row,
+  side by side while there is room and stacked on a phone.
+*/
+.agent-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.agent-row select { width: 100%; min-width: 0; }
+.agent-remove { font-size: 16px; line-height: 1; padding: 2px 6px; }
+.agent-add-row { margin-top: 10px; }
+@media (max-width: 420px) {
+  .agent-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .agent-row .agent-model { grid-column: 1; grid-row: 2; }
+}
+
+/* A subagent call in the turn that asked: who, with which model, and how far. */
+.tool.agent-call .agent-model-name { color: var(--muted); font-weight: normal; }
+.agent-line { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.agent-line:empty { display: none; }
+.agent-actions { display: flex; gap: 8px; }
+.tool-out.agent-reply { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; }
+.turn.asked-by .asked-by-link { font: inherit; padding: 0; }

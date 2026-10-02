@@ -150,6 +150,8 @@ function emptySession(id, now) {
     /** Null means the config default. An array is an explicit choice, and can only narrow. */
     skills: null,
     tools: null,
+    /** Other conversations this one may ask as subagents, each with the model it answers with here (chat/delegate.js). */
+    agents: null,
     /**
      * Which model answers here, and at what rung.
      *
@@ -219,7 +221,7 @@ function emptySession(id, now) {
 const metaOf = (s) => JSON.stringify([
   s.title ?? null, s.provider ?? null, s.model ?? null, s.effort ?? null,
   s.instruction ?? null, s.skills ?? null, s.tools ?? null,
-  s.shortMemory ?? null, s.useLongMemory ?? null,
+  s.shortMemory ?? null, s.useLongMemory ?? null, s.agents ?? null,
 ]);
 
 function summarise(session) {
@@ -458,6 +460,11 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (patch.instruction === null || typeof patch.instruction === 'string') session.instruction = patch.instruction;
       if (patch.skills === null || Array.isArray(patch.skills)) session.skills = patch.skills;
       if (patch.tools === null || Array.isArray(patch.tools)) session.tools = patch.tools;
+      if (patch.agents === null || Array.isArray(patch.agents)) {
+        session.agents = patch.agents === null
+          ? null
+          : patch.agents.map((a) => ({ id: a.id, provider: a.provider ?? null, model: a.model ?? null }));
+      }
       // Null is a value here — it is how a conversation goes back to unbound —
       // so the three are written whenever they are *present*, not when they
       // are truthy.
