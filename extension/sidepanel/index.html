@@ -1053,18 +1053,19 @@
         from the conversation's own title and instruction.
       -->
       <section class="chat-section" id="chatAgentsPanel" hidden>
-        <div class="section-head">
-          <span>Agents</span>
-          <span class="section-count" id="agentCount"></span>
+        <!-- The Models tab's head, so Add sits where Add endpoint does. -->
+        <div class="models-head agents-head">
+          <div>
+            <strong>Agents <span class="section-count" id="agentCount"></span></strong>
+            <span class="models-caption">
+              Conversations this one may hand a task to. Each answers in its own conversation, with
+              its own instruction, tools and history, and only its answer comes back here.
+            </span>
+          </div>
+          <button type="button" class="icon-button" id="agentAdd"
+            aria-label="Add another conversation as an agent" data-balloon-pos="left">Add agent</button>
         </div>
-        <p class="section-note">
-          Conversations this one may hand a task to. Each answers in its own conversation, with
-          its own instruction, tools and history, and only its answer comes back here.
-        </p>
         <div class="section-list" id="agentList"></div>
-        <div class="agent-add-row">
-          <button type="button" class="secondary" id="agentAdd">Add agent</button>
-        </div>
       </section>
 
       <!--

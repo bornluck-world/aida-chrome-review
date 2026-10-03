@@ -299,3 +299,20 @@ test('a call announced before its model is known shows the model once the other 
   assert.equal(card.querySelector('.agent-model-name').textContent, ' · c-1 via child');
   assert.match(panelJs, /if \(event\.phase === 'started'\) \{\n\s*setAgentModel\(asked, event\.agent\);/);
 });
+
+test('the Agents head is the Models head, with Add on the right', () => {
+  // Same shape as Models -> API: a title and caption on the left, the one
+  // action on the right. Add used to sit under the list, where it moved down
+  // every time an agent was added.
+  const panel = panelHtml.slice(panelHtml.indexOf('id="chatAgentsPanel"'));
+  const section = panel.slice(0, panel.indexOf('</section>'));
+  const head = section.slice(section.indexOf('class="models-head'));
+  const text = head.indexOf('<strong>Agents');
+  const add = head.indexOf('id="agentAdd"');
+  assert.ok(text !== -1 && add !== -1, 'title and Add are both in the head');
+  assert.ok(text < add, 'Add comes after the title block, so margin-right:auto pushes it right');
+  assert.ok(head.indexOf('models-caption') < add);
+  assert.match(head.slice(add - 60, add), /class="icon-button"/, 'the head buttons Models uses');
+  assert.ok(section.indexOf('id="agentList"') > add, 'the list is under the head, not beside it');
+  assert.doesNotMatch(section, /agent-add-row/, 'no second Add under the list');
+});
