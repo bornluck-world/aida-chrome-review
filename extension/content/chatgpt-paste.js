@@ -33,13 +33,15 @@
  */
 
 /**
- * The composer, in both shapes ChatGPT serves.
+ * The composer, in every shape ChatGPT serves.
  *
  * Deliberately narrow: this must not fire on a paste into the search box, a
  * rename field, or a custom-instructions dialog, all of which are ordinary
- * inputs that should behave ordinarily.
+ * inputs that should behave ordinarily. The current app's editor is matched
+ * only inside a composer form (`data-composer-placement` is "home" or
+ * "thread"), never as any contenteditable on the page.
  */
-const COMPOSER = '#prompt-textarea, #mobile-composer-prompt, textarea[data-mobile-composer-prompt]';
+const COMPOSER = '#prompt-textarea, #mobile-composer-prompt, textarea[data-mobile-composer-prompt], form[data-composer-placement] [contenteditable="true"]';
 
 function composerFor(target) {
   if (!(target instanceof Element)) return null;

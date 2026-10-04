@@ -263,6 +263,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D264](#d264) | machine-facts is off until ticked, for every model | 2026-09-30 |
 | [D265](#d265) | Any conversation can be attached to another as a subagent | 2026-10-02 |
 | [D266](#d266) | A round's agent calls run together, and an agent with no instruction is flagged and can be given one | 2026-10-04 |
+| [D267](#d267) | Flow reads ChatGPT's current layout, and types into the composer on screen | 2026-10-05 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -14282,3 +14283,56 @@ identical by name to the run before the change but for one: `turn-written`'s
 test that fails three runs in six on its own *before* this change as well, so
 it is load, not this. The D265 stop test fails on both runs.
 
+## D267
+### Flow reads ChatGPT's current layout, and types into the composer on screen
+
+Reported: Flow stopped working on ChatGPT — "check the message class is
+changed?"
+
+**It had changed, in three places**, measured on a live signed-in
+conversation over the debug port, read-only:
+
+- **Replies.** Neither `[data-message-author-role="assistant"]` nor
+  `[data-message-role="assistant"]` matched anything. A reply is now a unit
+  holding a screen-reader heading, `<h4 data-conversation-role="assistant">`
+  ("ChatGPT said:"), beside the answer, whose body is
+  `[data-markdown-text-style="assistant-message"]`. `message` gains
+  `div:has(> [data-conversation-role="assistant"])` and `text` gains the
+  body. The unit's `data-content-search-unit-key` was passed over: it reads
+  `fallback-turn-1:1:assistant`, and a key ChatGPT calls a fallback is not
+  one to build on. The user's own lines, which `pageSubmit` counts to spot a
+  refusal, gain `[data-user-message-bubble]`.
+- **Two composers.** Inside a conversation ChatGPT keeps the new-chat
+  composer mounted under a `display: none` parent, **ahead** of the visible
+  one. `querySelector(sel.composer)` took the hidden one, so Flow typed its
+  opening prompt where nobody could see it — it was found sitting there — and
+  no Send button rendered for the composer you can see. The parent has no
+  attribute to exclude it by, so no selector can tell them apart. Every page
+  function now takes the **first match with a layout box**
+  (`getClientRects().length > 0`) for the composer, Send and Stop, and the
+  stop-derived `generating` flag; a site's own `generating` selector is
+  still read as it was. Each page function declares its own `shown`,
+  because only a page function's source is injected.
+- **The paste guard** (`content/chatgpt-paste.js`) matched none of the
+  current composer; it now also matches `[contenteditable]` inside a
+  `form[data-composer-placement]`.
+
+**Send itself had not changed:** with a word typed (in a fresh tab, never
+sent) the control is `button[type="submit"][aria-label="Send"]`, which the
+existing `aria-label*="Send"` already matches. The new-chat page has only
+the home composer, visible — so "first on screen" is right on both pages.
+ChatGPT also carries the home composer's draft across tabs: the stuck Flow
+prompt was in the fresh tab's composer too.
+
+**Verification.** The shipped `pageProbe`, `pageSnapshot` and `pagePoll`,
+injected as source against the live conversation: 2 replies where there
+were 0, the last reply's text read without its "ChatGPT said:" heading, the
+visible `thread` composer picked over the hidden `home` one, 2 user lines
+counted. Three new tests: `pageSubmit` against a fake page with a hidden
+composer first types into the visible one and sends (the fake page now has
+layout boxes and types where focus is); the selectors; and no bare
+`querySelector` for composer, Send or Stop left anywhere, with `shown`
+declared in each of the five page functions. Mutation — the bare lookup put
+back in `pageSubmit` — fails two of them. **Not yet verified: a full Flow run
+to completion**, and Stop and the generating flag during a live reply —
+handed to the user, who chose to run it. Root `npm test`: 1,510 total, 1,502 passing, 4 failing, 0 cancelled, 4 skipped (Windows). None of the four is in the site or page-submit files: two are Windows' `0o666 !== 0o600` (`endpoints.test.js`, `web-login-lock.test.js`, [D191](#d191)); the D265 stop test, failing on every run since [D266](#d266); and `extension-version.test.js:192`, expecting `claude-cli/2.1.288` where the configured fallback is `2.1.280` after the user-agent refresh in 8c1367c.

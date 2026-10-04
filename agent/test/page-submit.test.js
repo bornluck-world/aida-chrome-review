@@ -73,14 +73,18 @@ function fakePage({
   pasteMakesTile = false,
   uploadMs = 0,
   clearAfterMs = 0,
+  hiddenComposerFirst = false,
 } = {}) {
   const clock = fakeClock();
-  const seen = { events: [], typed: 0, tiles: 0, staged: 0, uploadedAt: 0, pasted: null, deliberate: false, sent: 0 };
+  const seen = { events: [], typed: 0, tiles: 0, staged: 0, uploadedAt: 0, pasted: null, deliberate: false, sent: 0, focused: null };
 
+  // Rendered, so it has a layout box. Typing goes where focus is, as it does
+  // in a browser: that is what makes a composer picked wrongly observable.
   const node = (extra) => ({
     dispatchEvent(event) { seen.events.push(event.type); return true; },
     getBoundingClientRect: () => ({ x: 0, y: 0, width: 10, height: 10 }),
-    focus() {},
+    getClientRects: () => [{ x: 0, y: 0, width: 10, height: 10 }],
+    focus() { seen.focused = this; },
     ...extra,
   });
 
@@ -123,9 +127,19 @@ function fakePage({
     if (seen.staged > 0) send.attrs['aria-disabled'] = seen.uploadedAt > clock.Date.now() ? 'true' : 'false';
   };
 
+  // ChatGPT's new-chat composer, kept mounted inside a conversation under a
+  // `display: none` parent and ahead of the visible one in the document.
+  const hidden = node({
+    tagName: 'DIV',
+    innerText: '',
+    textContent: '',
+    getClientRects: () => [],
+    replaceChildren(...kids) { this.innerText = kids.map((k) => k.textContent).join(''); },
+  });
+
   const sel = SITES.chatgpt.selectors;
   const match = (query) => {
-    if (query === sel.composer) return [composer];
+    if (query === sel.composer) return hiddenComposerFirst ? [hidden, composer] : [composer];
     if (query === sel.send) { refreshSend(); return [send]; }
     // Sent cards stay in the transcript, so the tile count never falls back to
     // zero; only a staged card can be removed.
@@ -150,8 +164,9 @@ function fakePage({
     createRange: () => ({ selectNodeContents() {} }),
     createElement: () => ({ textContent: '' }),
     execCommand(command, _show, text) {
-      if (command === 'insertText') { seen.typed += 1; composer.innerText = text; }
-      if (command === 'delete') composer.innerText = '';
+      const target = seen.focused ?? composer;
+      if (command === 'insertText') { seen.typed += 1; target.innerText = text; }
+      if (command === 'delete') target.innerText = '';
       return true;
     },
   };
@@ -183,7 +198,7 @@ function fakePage({
 
   /** Compile the shipped function from its source, the way both transports do. */
   const submit = (prompt) => clock.run(runInNewContext(`(${pageSubmit.toString()})`, context)(sel, prompt));
-  return { submit, seen, clock, sel };
+  return { submit, seen, clock, sel, composer, hidden };
 }
 
 const LONG = 'a result\nwith several lines\n'.repeat(40);
@@ -242,6 +257,19 @@ test('an ordinary message still goes as a message', async () => {
   assert.equal(result.ok, true);
   assert.equal(result.viaPaste, undefined, 'no paste was needed');
   assert.equal(page.seen.pasted, null);
+  assert.ok(page.seen.events.includes('pointerdown'), 'send was pressed');
+});
+
+test('the prompt goes into the composer on screen, not a hidden one ahead of it', async () => {
+  // ChatGPT keeps its new-chat composer mounted inside a conversation, hidden
+  // and first in the page. Taking the first match typed every Flow prompt into
+  // it: nothing visible changed, no Send rendered, and the run never started.
+  const page = fakePage({ hiddenComposerFirst: true });
+  const result = await page.submit('hello');
+
+  assert.equal(result.ok, true);
+  assert.equal(page.seen.focused, page.composer, 'the visible composer was the one focused');
+  assert.equal(page.hidden.innerText, '', 'nothing was typed into the hidden one');
   assert.ok(page.seen.events.includes('pointerdown'), 'send was pressed');
 });
 

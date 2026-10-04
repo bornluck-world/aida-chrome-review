@@ -71,12 +71,22 @@ export const SITES = {
       stop: 'button[data-testid="stop-button"], button[aria-label*="Stop" i]',
       // Signed-out mobile web now uses `data-message-role`; the established
       // signed-in app uses `data-message-author-role`.
+      //
+      // The current signed-in app uses neither. A reply is a unit holding a
+      // screen-reader heading, `<h4 data-conversation-role="assistant">` -
+      // "ChatGPT said:" - beside the answer, so the unit is the element with
+      // that heading as a direct child. Measured 2026-10-05 on a live
+      // conversation: both older selectors matched 0, this one matched every
+      // reply. The unit's other handle was not taken: its
+      // `data-content-search-unit-key` reads `fallback-turn-1:1:assistant`,
+      // and a key ChatGPT calls a fallback is not one to build on.
       message:
-        '[data-message-author-role="assistant"], [data-message-role="assistant"]',
+        '[data-message-author-role="assistant"], [data-message-role="assistant"], div:has(> [data-conversation-role="assistant"])',
       // The new message row includes the accessibility attribution
       // "ChatGPT said:" in its innerText. Read only the answer body. `.markdown`
-      // retains support for the established signed-in transcript.
-      text: '[data-assistant-markdown], .markdown',
+      // retains support for the established signed-in transcript, and
+      // `data-markdown-text-style` is the answer body in the current one.
+      text: '[data-assistant-markdown], .markdown, [data-markdown-text-style="assistant-message"]',
       // The only site here that can be handed a file instead of a wall of
       // pasted text. Inside `selectors`, because that object is what every page
       // function is given — a sibling of it would be invisible to `pageAttach`.
@@ -442,14 +452,29 @@ export function resumeUrl(siteId, conversationId) {
  * that stalls forever rather than reporting a broken adapter.
  */
 export function pageProbe(sel) {
-  const composer = document.querySelector(sel.composer);
+  /**
+   * The first match that is on screen, not the first one in the page.
+   *
+   * ChatGPT now keeps two composers mounted inside a conversation: the new-chat
+   * one, under a `display: none` parent and **first** in the document, and the
+   * one you see. `querySelector` took the hidden one, so Flow typed its prompt
+   * where nobody could see it and found no Send button to press. The parent
+   * carries no attribute to exclude it by, so no selector can tell the two
+   * apart; only layout can. An element under `display: none` has no client
+   * rects, and anything rendered has at least one, even at zero size.
+   *
+   * Declared in every page function that needs it, never shared: only a page
+   * function's own source is injected.
+   */
+  const shown = (query) => [...document.querySelectorAll(query)].find((el) => el.getClientRects().length > 0) ?? null;
+  const composer = shown(sel.composer);
   const loggedOut = Boolean(sel.loggedOut && document.querySelector(sel.loggedOut));
   return {
     ok: Boolean(composer) && !loggedOut,
     composer: Boolean(composer),
-    send: Boolean(document.querySelector(sel.send)),
+    send: Boolean(shown(sel.send)),
     loggedOut,
-    generating: Boolean(document.querySelector(sel.generating ?? sel.stop)),
+    generating: Boolean(sel.generating ? document.querySelector(sel.generating) : shown(sel.stop)),
     messages: document.querySelectorAll(sel.message).length,
   };
 }
@@ -494,6 +519,8 @@ export function pageSnapshot(sel) {
  */
 export async function pageAttach(sel, file) {
   if (!sel.attach) return { ok: false, error: 'attach_unsupported' };
+  // The control on screen, not the first in the page - see pageProbe.
+  const shown = (query) => [...document.querySelectorAll(query)].find((el) => el.getClientRects().length > 0) ?? null;
   const input = document.querySelector(sel.attach.input);
   if (!input) return { ok: false, error: 'attach_input_not_found' };
 
@@ -515,7 +542,7 @@ export async function pageAttach(sel, file) {
   while (Date.now() < deadline) {
     const tile = [...document.querySelectorAll(sel.attach.tile)]
       .some((el) => (el.textContent || '').includes(file.name));
-    const send = document.querySelector(sel.send);
+    const send = shown(sel.send);
     const ready = send && !send.disabled && send.getAttribute('aria-disabled') !== 'true';
     if (tile && ready) return { ok: true, name: file.name, chars: file.text.length };
     await new Promise((r) => setTimeout(r, 250));
@@ -537,6 +564,8 @@ export async function pageAttach(sel, file) {
  * registers; contenteditable composers need `insertText` instead.
  */
 export async function pageSubmit(sel, prompt) {
+  // The control on screen, not the first in the page - see pageProbe.
+  const shown = (query) => [...document.querySelectorAll(query)].find((el) => el.getClientRects().length > 0) ?? null;
   /**
    * Send it as a file instead, which is how the site gets around its own limit.
    *
@@ -565,7 +594,7 @@ export async function pageSubmit(sel, prompt) {
   }
   /** Turns the transcript attributes to the user - where a refusal is written. */
   const userTurns = () =>
-    [...document.querySelectorAll('[data-message-author-role="user"], [data-message-role="user"]')];
+    [...document.querySelectorAll('[data-message-author-role="user"], [data-message-role="user"], [data-user-message-bubble]')];
   /**
    * Press the send control the way a mouse does.
    *
@@ -665,7 +694,7 @@ export async function pageSubmit(sel, prompt) {
    * content produces no file at all, which is the whole reason this works.
    */
   async function pasteAsFile(sel, prompt) {
-    const composer = document.querySelector(sel.composer);
+    const composer = shown(sel.composer);
     if (!composer) return { ok: false, error: 'composer_not_found' };
     /**
      * Is a card sitting in the composer, waiting to be sent?
@@ -734,7 +763,7 @@ export async function pageSubmit(sel, prompt) {
     // this whole path exists to avoid, one step further along.
     let send = null;
     while (Date.now() < deadline) {
-      const found = document.querySelector(sel.send);
+      const found = shown(sel.send);
       if (found && !found.disabled && found.getAttribute('aria-disabled') !== 'true') {
         send = found;
         break;
@@ -794,7 +823,7 @@ export async function pageSubmit(sel, prompt) {
   const signatureOf = (text) => squash(text).slice(0, SIGNATURE_CHARS);
   const holds = (text, signature) => (signature ? squash(text).includes(signature) : true);
 
-  const composer = document.querySelector(sel.composer);
+  const composer = shown(sel.composer);
   if (!composer) return { ok: false, error: 'composer_not_found' };
 
   const messages = document.querySelectorAll(sel.message);
@@ -820,7 +849,7 @@ export async function pageSubmit(sel, prompt) {
     // Only for spotting a refusal turn, which ChatGPT writes as though
     // *you* had said it. Counted before the submit so an older message
     // that happens to contain the same sentence is not mistaken for one.
-    said: document.querySelectorAll('[data-message-author-role="user"], [data-message-role="user"]').length,
+    said: document.querySelectorAll('[data-message-author-role="user"], [data-message-role="user"], [data-user-message-bubble]').length,
   };
 
   /*
@@ -947,7 +976,7 @@ export async function pageSubmit(sel, prompt) {
   let send = null;
   let refusedInPage = false;
   while (Date.now() < deadline) {
-    const found = document.querySelector(sel.send);
+    const found = shown(sel.send);
     if (found && !found.disabled && found.getAttribute('aria-disabled') !== 'true') {
       send = found;
       break;
@@ -1079,6 +1108,8 @@ export async function pageSubmit(sel, prompt) {
  * which is right whenever the control is mounted only during generation.
  */
 export function pagePoll(sel, before) {
+  // The control on screen, not the first in the page - see pageProbe.
+  const shown = (query) => [...document.querySelectorAll(query)].find((el) => el.getClientRects().length > 0) ?? null;
   const messages = document.querySelectorAll(sel.message);
   const baseline = typeof before === 'number'
     ? { count: before, text: '' }
@@ -1107,7 +1138,7 @@ export function pagePoll(sel, before) {
   const text = readReply(latest);
   const started = messages.length > baseline.count || (Boolean(text) && text !== baseline.text);
   return {
-    generating: Boolean(document.querySelector(sel.generating ?? sel.stop)),
+    generating: Boolean(sel.generating ? document.querySelector(sel.generating) : shown(sel.stop)),
     started,
     text: started ? text : '',
     // The caller promotes this to its next baseline only after the assistant
@@ -1126,7 +1157,9 @@ export function pagePoll(sel, before) {
  * than one that errors, because stop is the control the safety model leans on.
  */
 export function pageStop(sel) {
-  const stop = document.querySelector(sel.stop);
+  // The control on screen, not the first in the page - see pageProbe.
+  const shown = (query) => [...document.querySelectorAll(query)].find((el) => el.getClientRects().length > 0) ?? null;
+  const stop = shown(sel.stop);
   if (!stop) return { stopped: false };
 
   const r = stop.getBoundingClientRect();
@@ -1151,5 +1184,5 @@ export function pageStop(sel) {
 
   // The control going away is the only confirmation available; report whether
   // it actually did rather than assuming the click landed.
-  return { stopped: true, controlGone: !document.querySelector(sel.stop) };
+  return { stopped: true, controlGone: !shown(sel.stop) };
 }

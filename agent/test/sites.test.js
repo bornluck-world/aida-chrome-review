@@ -51,6 +51,31 @@ test('ChatGPT supports the current mobile-web composer and transcript layout', (
   assert.match(SITES.chatgpt.selectors.text, /data-assistant-markdown/);
 });
 
+test('ChatGPT current app: a reply is the unit beside its heading, read from its answer body', () => {
+  // Measured 2026-10-05: neither older message selector matched anything on a
+  // live conversation, so Flow saw no replies at all. The older shapes stay.
+  const sel = SITES.chatgpt.selectors;
+  assert.match(sel.message, /div:has\(> \[data-conversation-role="assistant"\]\)/);
+  assert.match(sel.message, /data-message-author-role="assistant"/);
+  assert.match(sel.text, /\[data-markdown-text-style="assistant-message"\]/);
+  // The user's own lines are where ChatGPT writes a refusal, in both places
+  // pageSubmit looks for one.
+  assert.equal(sitesSource.split('[data-user-message-bubble]').length - 1, 2);
+});
+
+test('composer, send and stop are always the ones on screen', () => {
+  // ChatGPT keeps a hidden composer ahead of the visible one. A bare
+  // querySelector takes it, and every Flow prompt went somewhere nobody saw.
+  assert.doesNotMatch(sitesSource, /document\.querySelector\(sel\.(composer|send|stop)\)/);
+  assert.doesNotMatch(sitesSource, /sel\.generating \?\? sel\.stop/);
+  const shown = 'const shown = (query) => [...document.querySelectorAll(query)].find((el) => el.getClientRects().length > 0) ?? null;';
+  for (const name of ['pageProbe', 'pageAttach', 'pageSubmit', 'pagePoll', 'pageStop']) {
+    const start = sitesSource.indexOf(`function ${name}(`);
+    const next = sitesSource.indexOf('\nexport ', start + 1);
+    assert.ok(sitesSource.slice(start, next).includes(shown), `${name} declares its own shown()`);
+  }
+});
+
 test('a ChatGPT conversation is found inside a project or custom GPT too', () => {
   // Real URL shape: the project sits in front of the conversation, which is
   // otherwise identical. A pattern anchored on /c/ right after the host finds
