@@ -7,6 +7,7 @@ import { estimateTokens } from './tokenizer.js';
 import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard.js';
 import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS } from './rate-limit.js';
 import { compactResponsesTools, compactOpenAiTools } from '../chat/compact-tools.js';
+import { runToolRound } from '../chat/tool-round.js';
 
 const SUB_ID = 'codex';
 const ROUNDS_WORTH_SAYING = 8;
@@ -408,16 +409,24 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           return;
         }
 
-        // Execute tool calls and feed back into Responses API input
-        for (const call of currentCalls) {
-          if (signal?.aborted) { yield doneEvent('aborted'); return; }
-          let input = {};
-          try {
-            input = call.arguments ? JSON.parse(call.arguments) : {};
-          } catch {
-            input = {};
-          }
-          const result = await executeTool({ name: call.name, input });
+        // Execute tool calls and feed back into Responses API input. Agent calls
+        // in the round run together, the rest in turn (`runToolRound`).
+        const outcomes = await runToolRound(
+          currentCalls.map((call) => {
+            let input = {};
+            try {
+              input = call.arguments ? JSON.parse(call.arguments) : {};
+            } catch {
+              input = {};
+            }
+            return { name: call.name, input };
+          }),
+          executeTool,
+          { stopped: () => Boolean(signal?.aborted) },
+        );
+        for (const [i, call] of currentCalls.entries()) {
+          if (!outcomes[i]) { yield doneEvent('aborted'); return; }
+          const { result } = outcomes[i];
           inputItems.push({
             id: call.id,
             type: 'function_call',
@@ -608,15 +617,22 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           tool_calls: validCalls,
         });
 
-        for (const call of validCalls) {
-          if (signal?.aborted) { yield doneEvent('aborted'); return; }
-          let input = {};
-          try {
-            input = call.function.arguments ? JSON.parse(call.function.arguments) : {};
-          } catch {
-            input = {};
-          }
-          const result = await executeTool({ name: call.function.name, input });
+        const outcomes = await runToolRound(
+          validCalls.map((call) => {
+            let input = {};
+            try {
+              input = call.function.arguments ? JSON.parse(call.function.arguments) : {};
+            } catch {
+              input = {};
+            }
+            return { name: call.function.name, input };
+          }),
+          executeTool,
+          { stopped: () => Boolean(signal?.aborted) },
+        );
+        for (const [i, call] of validCalls.entries()) {
+          if (!outcomes[i]) { yield doneEvent('aborted'); return; }
+          const { result } = outcomes[i];
           conversation.push({
             role: 'tool',
             tool_call_id: call.id,

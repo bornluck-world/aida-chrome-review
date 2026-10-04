@@ -103,6 +103,8 @@ const handlers = createHandlers({
   // Held open by `whileWaiting`, above: a file dialog is the call most likely
   // to outlast the worker's idle timer.
   [MSG.FILE_PICK]: () => whileWaiting(() => agent.pickFiles()),
+  // One model call, which can outlast the idle timer just as a dialog can.
+  [MSG.CHAT_DRAFT_INSTRUCTION]: (body) => whileWaiting(() => agent.draftInstruction(body)),
   [MSG.RESTART_BRIDGE]: async () => {
     // The instance name is sent when the stream opens, so a rename only takes
     // effect on a fresh connection. startBridge() no-ops while one is already

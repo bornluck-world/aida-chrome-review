@@ -448,6 +448,16 @@ export async function describeRun({ provider, model, runs }) {
   return request('/chat/describe-run', { method: 'POST', body: { provider, model, runs } });
 }
 
+/**
+ * A drafted instruction for a conversation, written from what it has done.
+ *
+ * Answers `{ instruction }` and saves nothing: the panel saves it like any
+ * other edit, after asking when it would replace one somebody wrote.
+ */
+export async function draftInstruction({ sessionId, provider, model }) {
+  return request('/chat/draft-instruction', { method: 'POST', body: { sessionId, provider, model } });
+}
+
 /** A job the agent may or may not still have: its state, and everything it printed. */
 export async function jobStatus(jobId) {
   return request(`/exec/${encodeURIComponent(jobId)}`);

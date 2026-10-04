@@ -35,7 +35,10 @@ test('every message the panel or Options sends has a handler in the shared table
 test('the worker adds only what needs chrome, and keeps no table of its own', () => {
   assert.match(worker, /createHandlers\(\{/);
   assert.doesNotMatch(worker, /const handlers = \{/, 'a second table is how the two hosts drift apart');
-  assert.deepEqual([...handled(worker)].sort(), ['FILE_PICK', 'OPEN_SIDE_PANEL', 'RESTART_BRIDGE']);
+  // CHAT_DRAFT_INSTRUCTION is here for the reason FILE_PICK is: one model
+  // call can outlast the worker's idle timer, and the keep-alive that holds it
+  // open is a chrome API call. The shared table still owns what it does.
+  assert.deepEqual([...handled(worker)].sort(), ['CHAT_DRAFT_INSTRUCTION', 'FILE_PICK', 'OPEN_SIDE_PANEL', 'RESTART_BRIDGE']);
 });
 
 test('the shared table touches no chrome API', () => {

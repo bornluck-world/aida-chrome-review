@@ -16,6 +16,8 @@ import { isSessionId, MAX_MESSAGES } from '../sessions/store.js';
 import { lowestEffort } from '../providers/api-catalog.js';
 import { startScribe } from '../chat/scribe.js';
 import { agentTool, askAgent, AGENT_TOOL_NAME } from '../chat/delegate.js';
+import { runToolRound } from '../chat/tool-round.js';
+import { wireMessages } from '../chat/wire.js';
 import { log } from '../logger.js';
 
 /**
@@ -86,6 +88,10 @@ const MAX_DESCRIPTION = 300;
  * which is a slower answer rather than a refusal.
  */
 const MAX_RUNS_DESCRIBED = 1_000;
+/** How much of a conversation a drafted instruction is written from: its start and its end. */
+const DRAFT_RECORD_CHARS = 12_000;
+/** The longest instruction a draft may be. The first line is what matters; the rest is guidance. */
+const DRAFT_INSTRUCTION_CHARS = 2_000;
 
 /**
  * The checks every conversation must pass, whatever is being done with it.
@@ -911,19 +917,24 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         break;
       }
 
+      // Agent calls in the round run together, everything else in turn, and
+      // the results come back in the order the model asked (`runToolRound`).
+      const outcomes = await runToolRound(
+        toolCalls.map((call) => ({ name: call.name, input: call.input })),
+        (call) => dispatchTool(call, seen.round),
+        { stopped: () => turn.stopped },
+      );
       const results = [];
-      for (const call of toolCalls) {
-        if (turn.stopped) break;
-        const result = (await dispatchTool({ name: call.name, input: call.input }, seen.round))
-          ?? { content: `Unknown tool "${call.name}".`, isError: true };
-
+      toolCalls.forEach((call, i) => {
+        if (!outcomes[i]) return;
+        const result = outcomes[i].result ?? { content: `Unknown tool "${call.name}".`, isError: true };
         results.push({
           type: 'tool_result',
           tool_use_id: call.id,
           content: result.content,
           ...(result.isError ? { is_error: true } : {}),
         });
-      }
+      });
 
       // Recorded *before* the stop check, not after it.
       //
@@ -1434,6 +1445,97 @@ export function chatRoutes(ctx) {
    * param would happily match both, and the failure would be a preview request
    * answered as an unknown turn.
    */
+  /**
+   * Draft a standing instruction for a conversation, from what it has done.
+   *
+   * For the Agents tab. A parent's model decides which attached conversation
+   * to ask from one line per agent, and the line is the **first line of that
+   * conversation's instruction** (`delegate.js` `hintOf`). A conversation with
+   * no instruction of its own falls back to the default, whose first line is
+   * the same for all of them — so three such agents differ only by title, and
+   * routing between them is a guess.
+   *
+   * **Drafts, never saves.** The panel saves through `PATCH /sessions/:id`
+   * like any other edit, which is what flushes it and tells the other devices
+   * (D216, D235); a second way to write a setting would be a second set of
+   * those to keep right. It also leaves the panel free to ask before replacing
+   * an instruction somebody wrote by hand.
+   *
+   * Read from `wireMessages` — what the conversation's own model is sent, so
+   * the commands it ran and what they established are in it — and cut to its
+   * start and its end. The start says what it was opened for; the end says
+   * what it has become.
+   */
+  router.post('/chat/draft-instruction', async (req, res) => {
+    const id = req.body?.sessionId;
+    if (typeof id !== 'string' || !id) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'sessionId is required' });
+    }
+    const target = ctx.sessions?.get(id);
+    if (!target) return res.status(404).json({ error: 'unknown_session', detail: `No session ${id}.` });
+
+    const messages = wireMessages(target);
+    const titled = target.title && target.title !== 'New session';
+    if (messages.length === 0 && !titled) {
+      return res.status(409).json({
+        error: 'nothing_to_describe',
+        detail: 'This conversation has nothing in it yet to write an instruction from. Give it a title or talk to it first.',
+      });
+    }
+
+    let provider;
+    try {
+      provider = ctx.providers.resolve(req.body?.provider);
+    } catch (err) {
+      return res.status(400).json({ error: err.code, detail: err.message });
+    }
+
+    const flat = (content) => (typeof content === 'string'
+      ? content
+      : (Array.isArray(content) ? content.map((p) => p?.text ?? '').join('\n') : ''));
+    let record = messages.map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${flat(m.content).trim()}`)
+      .filter((line) => !/^\w+: $/.test(line))
+      .join('\n\n');
+    if (record.length > DRAFT_RECORD_CHARS) {
+      const half = Math.floor(DRAFT_RECORD_CHARS / 2);
+      record = `${record.slice(0, half)}\n\n[… ${(record.length - DRAFT_RECORD_CHARS).toLocaleString()} characters left out …]\n\n${record.slice(-half)}`;
+    }
+    const text = [
+      `Title: ${target.title ?? '(none)'}`,
+      typeof target.instruction === 'string' && target.instruction.trim()
+        ? `Current instruction:\n${target.instruction.trim()}`
+        : 'Current instruction: none of its own.',
+      record ? `The conversation so far:\n\n${record}` : 'The conversation is empty so far.',
+    ].join('\n\n');
+
+    const answer = await askForSummary(ctx, provider, {
+      text,
+      model: namedModel(req.body, provider),
+      system: 'You write the standing instruction for one conversation in a personal '
+        + 'assistant. Other conversations decide whether to hand it a task by reading '
+        + 'only the first line of what you write, so the first line must say, in one '
+        + 'sentence, what this conversation is for and what it gives back. After that, '
+        + 'add at most five short lines on how it should work, taken from what the '
+        + 'record shows — the sites, tools, formats or rules it has used. Address the '
+        + 'assistant as "You". Use only what the record supports and invent no duties '
+        + 'it has never had. Reply with the instruction alone: no heading, no quotes, '
+        + 'no preamble.',
+      advice: 'Try again, or choose a faster model for this agent.',
+      maxTokens: 600,
+    });
+    if (answer.error) return res.status(answer.status).json({ error: answer.error, detail: answer.detail });
+
+    // A model that wrapped it in a fence or a label still wrote it; take the
+    // text rather than refuse the shape.
+    const instruction = answer.summary
+      .replace(/^```[a-z]*\n?|\n?```$/g, '')
+      .replace(/^(instruction|standing instruction)\s*:\s*/i, '')
+      .replace(/^["“](.*)["”]$/s, '$1')
+      .trim()
+      .slice(0, DRAFT_INSTRUCTION_CHARS);
+    return res.json({ instruction, provider: provider.name, model: namedModel(req.body, provider) });
+  });
+
   router.get('/chat/turns', (_req, res) => {
     res.json({ turns: ctx.turns.list() });
   });

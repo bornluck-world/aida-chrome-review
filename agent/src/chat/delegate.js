@@ -163,14 +163,74 @@ export function isFree(ctx, id) {
   return !ctx.compactions?.busy?.(id);
 }
 
+/**
+ * What is running, per agent: each call and the parent turn that made it, the
+ * conversations currently being asked, and anyone waiting for a slot.
+ *
+ * `claimed` exists because a round's agent calls now start together
+ * (`runToolRound`). The same conversation named twice in one round passed the
+ * "is it free" check twice before either call had started a turn, and ran two
+ * turns in one conversation at once. Checking and claiming in the same
+ * synchronous step closes that; the second call is answered `busy`.
+ */
 const runningByCtx = new WeakMap();
 function runningCalls(ctx) {
-  let set = runningByCtx.get(ctx);
-  if (!set) {
-    set = new Set();
-    runningByCtx.set(ctx, set);
+  let state = runningByCtx.get(ctx);
+  if (!state) {
+    state = { calls: new Map(), claimed: new Set(), waiters: new Set() };
+    runningByCtx.set(ctx, state);
   }
-  return set;
+  return state;
+}
+
+/**
+ * Give back a slot, and the claim on a conversation when this call held one.
+ *
+ * `childId` is null for a call that took a slot and then never started — it
+ * was refused as busy, or its body did not validate. Such a call never held a
+ * claim, and the conversation it named may be claimed by a *sibling* that is
+ * running right now; deleting that claim would let a third call in.
+ */
+function release(state, callId, childId = null) {
+  state.calls.delete(callId);
+  if (childId) state.claimed.delete(childId);
+  for (const wake of [...state.waiters]) wake();
+}
+
+/**
+ * A slot under `maxRunning`, waiting for one only when this turn holds the rest.
+ *
+ * A round that asks four conversations against a cap of three used to have its
+ * fourth refused as `limit` — refused by its own siblings, which would be done
+ * in a moment. So a call whose turn already holds a slot waits for one of them
+ * to finish. A full cap held by *other* conversations is still `limit` at
+ * once: waiting on someone else's work is the queue D265 declined.
+ *
+ * **Checking and taking are one step.** This used to answer `'ok'` and leave
+ * the taking to the caller, after the `await` — so three calls from one round
+ * all saw nothing running, all answered `ok`, and three ran under a cap of
+ * two. The slot is now reserved here, synchronously, before anything yields.
+ * Whoever gets `'ok'` holds it and must `release` it on every way out.
+ *
+ * Answers `'ok'`, `'limit'`, or `'stopped'` when the parent turn was stopped
+ * while this call waited and so never started.
+ */
+async function takeSlot(state, callId, parentTurn, maxRunning) {
+  for (;;) {
+    if (state.calls.size < maxRunning) {
+      state.calls.set(callId, parentTurn.id);
+      return 'ok';
+    }
+    if (![...state.calls.values()].includes(parentTurn.id)) return 'limit';
+    await new Promise((resolve) => {
+      const wake = () => {
+        state.waiters.delete(wake);
+        resolve();
+      };
+      state.waiters.add(wake);
+    });
+    if (parentTurn.stopped) return 'stopped';
+  }
 }
 
 /**
@@ -236,9 +296,6 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
     });
   }
   const child = found.child;
-  if (!isFree(ctx, child.id)) {
-    return finish({ status: 'busy', agent: who.name, detail: `"${child.title}" is busy with a turn or a compaction. Try again later, or do it another way.` });
-  }
 
   // The model the attachment chose, else the conversation's own binding.
   const providerName = found.provider ?? child.provider ?? null;
@@ -259,9 +316,25 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   who.model = model;
 
   const { maxRunning, replyChars } = agentLimits(ctx.config);
-  const running = runningCalls(ctx);
-  if (running.size >= maxRunning) {
-    return finish({ status: 'limit', agent: who.name, detail: `${running.size} subagents are already running; at most ${maxRunning} run at once.` });
+  const state = runningCalls(ctx);
+  const slot = await takeSlot(state, callId, parentTurn, maxRunning);
+  if (slot === 'limit') {
+    return finish({ status: 'limit', agent: who.name, detail: `${state.calls.size} subagents are already running; at most ${maxRunning} run at once.` });
+  }
+  if (slot === 'stopped') {
+    return finish({ status: 'stopped', agent: who.name, detail: 'This conversation was stopped before the call started.' });
+  }
+
+  // The slot is held from here: every return before the `try` gives it back.
+  // And from here to the claim below nothing awaits, so the check and the
+  // claim are one step: no sibling call can slip between them.
+  if (state.claimed.has(child.id)) {
+    release(state, callId);
+    return finish({ status: 'busy', agent: who.name, detail: `"${child.title}" is already answering another request. Ask it once with everything, or wait for that answer.` });
+  }
+  if (!isFree(ctx, child.id)) {
+    release(state, callId);
+    return finish({ status: 'busy', agent: who.name, detail: `"${child.title}" is busy with a turn or a compaction. Try again later, or do it another way.` });
   }
 
   const instruction = typeof child.instruction === 'string' ? child.instruction : DEFAULT_INSTRUCTION;
@@ -279,9 +352,12 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
     ...(instruction.trim() ? { system: instruction.trim() } : {}),
   };
   const invalid = validate(body);
-  if (invalid) return finish({ status: 'failed', agent: who.name, detail: `"${child.title}" could not be asked: ${invalid}.` });
+  if (invalid) {
+    release(state, callId);
+    return finish({ status: 'failed', agent: who.name, detail: `"${child.title}" could not be asked: ${invalid}.` });
+  }
 
-  running.add(callId);
+  state.claimed.add(child.id);
   const started = Date.now();
   let childTurn = null;
   let mirrored = false;
@@ -368,7 +444,7 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   } catch (err) {
     log.warn('agent_call_failed', { callId, agent: who.name, message: err?.message });
   } finally {
-    running.delete(callId);
+    release(state, callId, child.id);
     parentTurn.events.off('readers', mirror);
     parentTurn.signal.removeEventListener('abort', stopChild);
     if (childTurn) childTurn.events.off('event', forward);

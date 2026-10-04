@@ -9896,6 +9896,90 @@ function agentModelSelect(row, listed) {
   return select;
 }
 
+/** A conversation's own instruction, or '' when it runs on the default. */
+function ownInstruction(conversation) {
+  return typeof conversation?.instruction === 'string' ? conversation.instruction.trim() : '';
+}
+
+/** Conversations whose instruction is being drafted, so a redraw keeps the row busy. */
+const draftingInstruction = new Set();
+
+/**
+ * ↻ beside ×: draft an instruction for the attached conversation from what it
+ * has done, and save it as its own.
+ *
+ * Drafted by the agent (`POST /chat/draft-instruction`) and saved here through
+ * the ordinary session PATCH, so it reaches other devices the way any edit
+ * does. The model is the one this agent answers with here, else the
+ * conversation's own, else this conversation's — whichever is first set.
+ *
+ * **Replacing one somebody wrote asks first.** On a row with an instruction of
+ * its own the first press arms the button and the second rebuilds — the same
+ * press-again-to-confirm Remove uses on an endpoint. A missing instruction has
+ * nothing to lose, so there it goes at once.
+ */
+function rebuildButton(row, listed, bare) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `linky agent-rebuild${bare ? ' is-wanted' : ''}`;
+  const idle = () => {
+    button.textContent = '↻';
+    button.title = bare
+      ? 'Write an instruction for this conversation from what it has done'
+      : 'Rebuild this conversation\'s instruction from what it has done';
+    button.classList.remove('is-armed');
+    delete button.dataset.armed;
+  };
+  idle();
+  button.setAttribute('aria-label', button.title);
+  if (draftingInstruction.has(row.id)) {
+    button.disabled = true;
+    button.textContent = '…';
+    button.title = 'Writing an instruction…';
+  }
+  button.addEventListener('blur', () => { if (button.dataset.armed) idle(); });
+  button.addEventListener('click', async () => {
+    if (!bare && !button.dataset.armed) {
+      button.dataset.armed = 'yes';
+      button.classList.add('is-armed');
+      button.textContent = 'Replace?';
+      button.title = 'Press again to replace the instruction written for it';
+      return;
+    }
+    // A provider and its model travel together: taking the provider from one
+    // place and the model from another would ask a model that provider lacks.
+    const by = row.provider ? row : (listed.provider ? listed : session);
+    const provider = by?.provider ?? null;
+    const model = by?.provider ? (by.model ?? null) : null;
+    draftingInstruction.add(row.id);
+    renderAgents();
+    let res;
+    let written = '';
+    try {
+      res = await send(MSG.CHAT_DRAFT_INSTRUCTION, { sessionId: row.id, provider, model });
+      written = res.ok ? String(res.data?.instruction ?? '').trim() : '';
+      if (res.ok && written) {
+        res = await send(MSG.SESSION_PATCH, { id: row.id, instruction: written });
+      } else if (res.ok) {
+        res = { ok: false, error: 'empty_instruction', detail: 'The model wrote nothing.' };
+      }
+    } finally {
+      draftingInstruction.delete(row.id);
+    }
+    const title = listed.title || 'that conversation';
+    if (!res.ok) {
+      notice(`Could not write an instruction for “${title}”: ${explainReply(res)}`);
+    } else {
+      const entry = sessionList.find((s) => s.id === row.id);
+      if (entry) entry.instruction = written;
+      notice(`“${title}” now has an instruction: ${written.split('\n')[0]}`);
+      if (overviewOpen()) refreshSentBody();
+    }
+    renderAgents();
+  });
+  return button;
+}
+
 /**
  * The Agents tab: one row per attached conversation, and in each row only
  * which conversation and which model. Everything the model is told about it
@@ -9938,7 +10022,24 @@ function renderAgents() {
     remove.setAttribute('aria-label', 'Remove this agent');
     remove.addEventListener('click', () => saveAgents(rows.filter((_, i) => i !== index)));
 
-    line.append(pick, model, remove);
+    const actions = document.createElement('span');
+    actions.className = 'agent-actions';
+    const bare = Boolean(listed) && !ownInstruction(listed);
+    if (listed) actions.append(rebuildButton(row, listed, bare));
+    actions.append(remove);
+
+    line.append(pick, model, actions);
+    if (bare) {
+      // What the parent's model is told about this agent is its title and the
+      // first line of its instruction. With no instruction of its own that
+      // line is the default's — the same for every such agent — so the title
+      // is all that tells them apart.
+      line.classList.add('is-bare');
+      const flag = document.createElement('p');
+      flag.className = 'agent-flag';
+      flag.textContent = 'No instruction of its own, so the model can tell it apart only by its title. ↻ writes one from what it has done.';
+      line.append(flag);
+    }
     host.append(line);
   });
 

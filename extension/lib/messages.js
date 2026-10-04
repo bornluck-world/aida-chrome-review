@@ -46,6 +46,9 @@ export const MSG = {
   CHAT_COMPACT_STOP: 'aida/chatCompactStop',
   // Say what one command established, so the panel can drop its output.
   CHAT_DESCRIBE_RUN: 'aida/chatDescribeRun',
+  // Draft an instruction for a conversation from what it has done, for an
+  // agent whose own is missing. Drafted only; the panel saves it.
+  CHAT_DRAFT_INSTRUCTION: 'aida/chatDraftInstruction',
   // Is this job still going? Asked when a conversation is reopened and a run
   // in it never recorded an exit.
   EXEC_STATUS: 'aida/execStatus',

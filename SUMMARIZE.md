@@ -262,6 +262,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D263](#d263) | API and local models get tools and skills by default | 2026-09-30 |
 | [D264](#d264) | machine-facts is off until ticked, for every model | 2026-09-30 |
 | [D265](#d265) | Any conversation can be attached to another as a subagent | 2026-10-02 |
+| [D266](#d266) | A round's agent calls run together, and an agent with no instruction is flagged and can be given one | 2026-10-04 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -14176,3 +14177,98 @@ Live, in headless Chrome on a separate agent: 22 checks, all passing.
 
 Root `npm test`: 1,483 total, 1,468 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.
+
+
+## D266
+
+### A round's agent calls run together, and an agent with no instruction is flagged and can be given one
+
+Two follow-ups to [D265](#d265), both about how a parent splits work.
+
+**Agent calls in one round now run at the same time.** Every dispatch road
+awaited each tool call before starting the next, so a model that asked three
+subagents in one round waited for the sum of their times. Two subagents are
+separate conversations that cannot see each other's work; nothing was bought by
+the wait. `chat/tool-round.js` holds the rule once and every road uses it: the
+route's `tool_use` loop, both Codex loops, and the OpenAI-compatible adapter.
+
+- **Only `ask_agent` runs alongside.** Commands stay in turn, deliberately:
+  they depend on each other more often than not, and an approval card is a
+  question put to a person, not one to put three of at once.
+- **Results keep the order the model asked**, whatever order they finished in,
+  because every provider pairs a result with its call by position or by id.
+- **Every call that started is waited for, even when one fails.** `Promise.all`
+  rejects while the rest are still running, and a subagent still running after
+  its round was given up is a turn nobody is waiting on. The round settles,
+  then the first failure is thrown.
+
+**The local runtime was the other way round, found while doing this.**
+node-llama-cpp starts each function handler the moment its call is parsed and
+waits on them together, so on a local model two `run_shell` calls in one reply
+already ran at once, with their approval cards arriving together. It now gets
+the same split from the other side: `queueInTurn` puts commands on one chain in
+arrival order and lets agent calls skip it.
+
+**Two rules in `delegate.js` broke under concurrency, and both were found by
+tests rather than reasoned out:**
+
+- **The same conversation named twice in one round.** Both calls passed the
+  "is it free" check before either had started a turn, which would run two
+  turns in one conversation. A per-agent `claimed` set is now checked and taken
+  in the same synchronous step; the second call is answered `busy`, "already
+  answering another request".
+- **A round asking more than `maxRunning`.** The fourth call was refused as
+  `limit` by its own siblings, which would be done a moment later. A call whose
+  turn already holds a slot now waits for one of them; a cap held by *other*
+  conversations is still `limit` at once, which keeps the queue D265 declined
+  declined. The first version of this was itself a race — it checked for room
+  and returned, and the slot was taken after the `await`, so three calls all
+  saw nothing running and three ran under a cap of two. Checking and taking are
+  now one step inside `takeSlot`, and every early return gives the slot back.
+
+**An attached conversation with no instruction of its own is flagged.** The
+parent's model chooses between agents from one line each, and that line is the
+first line of the child's instruction (`hintOf`). Without one of its own it is
+the default's first line — "You are AIDA, a concise assistant…" — the same for
+every such agent, so they differ only by title and routing between them is a
+guess. The row now says so, under the two selects.
+
+**↻, beside ×, writes one.** `POST /chat/draft-instruction` reads the
+conversation as its own model would (`wireMessages`, so the commands it ran are
+in it), keeps its start and its end up to 12,000 characters, and asks for an
+instruction whose first line says what the conversation is for and what it
+gives back. It uses the model this agent answers with here, else the
+conversation's own, else this conversation's; a provider never travels without
+its own model.
+
+- **Drafted by the agent, saved by the panel** through the ordinary session
+  `PATCH`, which is what flushes it and tells the other devices (D216, D235). A
+  second way to write a setting would be a second set of those to keep right.
+- **Replacing one somebody wrote takes a second press** — "Replace?", the same
+  press-again-to-confirm Remove uses on an endpoint. A missing instruction has
+  nothing to lose, so there it goes at once.
+- An empty, untitled conversation is refused by name (`nothing_to_describe`); a
+  title alone is enough, because a person who named it "Price Scout" said what
+  it is for.
+- Held open in the worker by `whileWaiting`, for the reason `FILE_PICK` is: one
+  model call can outlast the 30-second idle timer. `worker-handlers.test.js`
+  pins the worker's own handlers, and this one was added to it on purpose.
+
+**Measured by counting, not timing.** The overlap tests first asserted a
+wall-clock bound and one failed under the full suite by a millisecond — a
+statement about how busy the machine was. They count how many children were
+running at once instead.
+
+Tests: `agent-parallel.test.js` (10) — the helper's order, overlap, `ready`
+calls, stop, and settle-before-throw; the local queue; two conversations at once
+through `/chat`; the same one twice; a round over the cap; and the real
+OpenAI-compatible adapter. `draft-instruction.test.js` (5). `agents-ui.test.js`
+gains 6, and two of its row-shape tests changed on purpose for the ↻ cell.
+Mutation-checked: removing the wiring, the atomic slot, the claim, the wait for
+siblings, the parallel predicate, and `allSettled` → `all` each fail a test; the
+last one needed a test of its own, because the first only threw from a command.
+Rendered with the real stylesheets at panel and phone width. Root `npm test`:
+1,505 total, 1,487 passing, 7 failing, 7 cancelled, 4 skipped — the failing set
+identical by name to the run before the change, one of them the D265 stop test,
+which fails on that run too.
+

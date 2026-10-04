@@ -9,6 +9,7 @@ import { flatten } from './content.js';
 import { log } from '../logger.js';
 import { parseSSE } from './sse.js';
 import { compactOpenAiTools } from '../chat/compact-tools.js';
+import { runToolRound } from '../chat/tool-round.js';
 
 /**
  * From here on the panel says which round it is on, so a long agentic run is
@@ -740,27 +741,25 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
         tool_calls: calls,
       });
 
-      for (const call of calls) {
-        let input;
+      // Agent calls in the round run together, the rest in turn, and the
+      // results are pushed in the order the calls were made (`runToolRound`).
+      const outcomes = await runToolRound(calls.map((call) => {
         try {
-          input = call.function.arguments ? JSON.parse(call.function.arguments) : {};
+          const input = call.function.arguments ? JSON.parse(call.function.arguments) : {};
+          return { name: call.function.name, input };
         } catch (err) {
           // Handed back to the model rather than thrown: a bad argument string
           // is something it can correct on the next round, and killing the turn
-          // would lose the reply it had already written.
-          conversation.push({
-            role: 'tool',
-            tool_call_id: call.id,
-            content: `Arguments were not valid JSON: ${err.message}`,
-          });
-          continue;
+          // would lose the reply it had already written. `ready` keeps its
+          // place in the order without running anything.
+          return { name: call.function.name, ready: { content: `Arguments were not valid JSON: ${err.message}` } };
         }
-
-        const result = await executeTool({ name: call.function.name, input });
+      }), executeTool);
+      for (const [i, call] of calls.entries()) {
         conversation.push({
           role: 'tool',
           tool_call_id: call.id,
-          content: String(result?.content ?? ''),
+          content: String(outcomes[i]?.result?.content ?? ''),
         });
       }
 

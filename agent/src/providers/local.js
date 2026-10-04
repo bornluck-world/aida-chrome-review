@@ -2,6 +2,7 @@ import { ProviderError, textEvent, thinkingEvent, doneEvent } from './base.js';
 import { flatten } from './content.js';
 import { DEFAULT_MODEL, catalogEntry, modelPath, modelStatus } from './model-store.js';
 import { log } from '../logger.js';
+import { queueInTurn } from '../chat/tool-round.js';
 
 /**
  * The one local model currently in memory, across every local provider.
@@ -194,13 +195,17 @@ export function createLocalProvider({ name, config }) {
     if (!tools?.length || typeof executeTool !== 'function') return undefined;
     const { defineChatSessionFunction } = await import('node-llama-cpp');
 
+    // node-llama-cpp starts every handler the moment its call is parsed, so
+    // commands are queued here and agent calls are not (`queueInTurn`).
+    const run = queueInTurn(executeTool);
+
     const functions = {};
     for (const tool of tools) {
       functions[tool.name] = defineChatSessionFunction({
         description: tool.description,
         params: tool.input_schema,
         async handler(input) {
-          const result = await executeTool({ name: tool.name, input });
+          const result = await run({ name: tool.name, input });
           // The model reads this. A denial has to come back as readable text
           // rather than a thrown error, or the turn ends instead of adapting.
           return typeof result?.content === 'string' ? result.content : String(result ?? '');

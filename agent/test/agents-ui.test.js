@@ -23,6 +23,7 @@ function node(tag) {
     dataset: {}, children: [], attrs: {}, handlers: {},
     classList: {
       add(c) { n.className = [n.className, c].filter(Boolean).join(' '); },
+      remove(c) { n.className = n.className.split(' ').filter((x) => x && x !== c).join(' '); },
       contains(c) { return n.className.split(' ').includes(c); },
     },
     append(...kids) { n.children.push(...kids); },
@@ -61,31 +62,45 @@ function Option(text, value) {
 
 /* ---------- the Agents tab ---------- */
 
-function liftAgents({ agents, list, choices = [] }) {
+function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true, data: {} }), session: own = {} }) {
   const ids = {
     agentList: node('div'),
     agentCount: node('span'),
     agentAdd: node('button'),
   };
   const saved = [];
+  const sent = [];
+  const notices = [];
   const scope = {
-    session: { id: 'c-a', agents },
+    session: { id: 'c-a', agents, ...own },
     sessionList: list,
     providerCache: [],
     chatChoices: () => choices,
+    MSG: { CHAT_DRAFT_INSTRUCTION: 'draft', SESSION_PATCH: 'patch' },
+    send: async (type, body) => {
+      sent.push({ type, body });
+      return send(type, body);
+    },
+    notice: (text) => notices.push(text),
+    explainReply: (res) => res.detail ?? res.error,
+    overviewOpen: () => false,
+    refreshSentBody: () => {},
   };
   const renderAgents = new Function('document', 'Option', 'el', 'saveAgents', 'scope', `
-    let { session, sessionList, providerCache, chatChoices } = scope;
+    let { session, sessionList, providerCache, chatChoices, MSG, send, notice, explainReply, overviewOpen, refreshSentBody } = scope;
     ${line(/^const MAX_AGENTS = .*$/m)}
     ${line(/^const choiceKey = .*$/m)}
+    ${line(/^const draftingInstruction = .*$/m)}
     ${source('displayChoiceLabel')}
     ${source('agentChoices')}
     ${source('agentModelSelect')}
+    ${source('ownInstruction')}
+    ${source('rebuildButton')}
     ${source('renderAgents')}
     return renderAgents;
   `)(document, Option, (id) => ids[id] ?? null, (next) => saved.push(next), scope);
   renderAgents();
-  return { ids, saved, rows: ids.agentList.children };
+  return { ids, saved, sent, notices, list, render: renderAgents, get rows() { return ids.agentList.children; } };
 }
 
 const list = [
@@ -107,14 +122,18 @@ test('the tab sits left of Overview', () => {
   assert.match(panelJs, /\['agents', 'chatTabAgents', 'chatAgentsPanel'\],\n\s*\['overview'/);
 });
 
-test('each row is a conversation and a model, and nothing else', () => {
+test('each row is a conversation and a model, then ↻ and ×', () => {
   const { rows } = liftAgents({ agents: [{ id: 'c-b' }, { id: 'c-c', provider: 'other', model: 'o-9' }], list, choices });
   assert.equal(rows.length, 2);
   for (const row of rows) {
     const selects = row.children.filter((c) => c.tag === 'select');
     assert.deepEqual(selects.map((s) => s.className), ['agent-conversation', 'agent-model']);
-    assert.equal(row.children.length, 3, 'two selects and the ×');
-    assert.equal(row.children[2].className, 'linky agent-remove');
+    // The third cell holds both buttons, so the grid keeps three columns; a
+    // fourth child, when there is one, is the flag under the row.
+    const actions = row.children[2];
+    assert.equal(actions.className, 'agent-actions');
+    assert.deepEqual(actions.children.map((b) => b.className.replace(' is-wanted', '')), ['linky agent-rebuild', 'linky agent-remove'],
+      '↻ sits beside ×, before it');
   }
 });
 
@@ -160,7 +179,7 @@ test('changing a row saves the whole list: another conversation starts on its ow
   model.handlers.change();
   assert.deepEqual(saved.at(-1)[1], { id: 'c-c', provider: null, model: null });
 
-  rows[0].children[2].handlers.click();
+  rows[0].children[2].children.at(-1).handlers.click();
   assert.deepEqual(saved.at(-1), [{ id: 'c-c' }]);
 });
 
@@ -315,4 +334,116 @@ test('the Agents head is the Models head, with Add on the right', () => {
   assert.match(head.slice(add - 60, add), /class="icon-button"/, 'the head buttons Models uses');
   assert.ok(section.indexOf('id="agentList"') > add, 'the list is under the head, not beside it');
   assert.doesNotMatch(section, /agent-add-row/, 'no second Add under the list');
+});
+
+/* ---------- a conversation with no instruction of its own ---------- */
+
+const withInstructions = [
+  { id: 'c-a', title: 'Planning' },
+  { id: 'c-b', title: 'Price Scout', provider: 'child', model: 'c-1', instruction: 'Find the cheapest price for a product.' },
+  { id: 'c-d', title: 'Notes', provider: 'local', model: 'lfm' },
+];
+const rebuildOf = (row) => row.children[2].children[0];
+
+test('a conversation with no instruction of its own is flagged, and ↻ is what the flag points at', () => {
+  // The parent's model tells agents apart by title and the first line of each
+  // one's instruction; without one of its own that line is the default's, the
+  // same for every such agent.
+  const { rows } = liftAgents({ agents: [{ id: 'c-b' }, { id: 'c-d' }], list: withInstructions.map((x) => ({ ...x })), choices });
+  const [written, bare] = rows;
+
+  assert.ok(!written.classList.contains('is-bare'));
+  assert.equal(written.children.length, 3, 'no flag on a row with an instruction');
+  assert.ok(!rebuildOf(written).classList.contains('is-wanted'));
+
+  assert.ok(bare.classList.contains('is-bare'));
+  const flag = bare.children[3];
+  assert.equal(flag.className, 'agent-flag');
+  assert.match(flag.textContent, /No instruction of its own/);
+  assert.match(flag.textContent, /only by its title/);
+  assert.ok(rebuildOf(bare).classList.contains('is-wanted'));
+  assert.equal(rebuildOf(bare).textContent, '↻');
+});
+
+test('↻ drafts an instruction, saves it to that conversation, and the flag goes', async () => {
+  const lifted = liftAgents({
+    agents: [{ id: 'c-d' }],
+    list: withInstructions.map((x) => ({ ...x })),
+    choices,
+    send: async (type) => (type === 'draft'
+      ? { ok: true, data: { instruction: 'Keep the user\'s notes and find them again.\nQuote them exactly.' } }
+      : { ok: true, data: {} }),
+  });
+  await rebuildOf(lifted.rows[0]).handlers.click();
+
+  assert.deepEqual(lifted.sent.map((s) => s.type), ['draft', 'patch'], 'drafted by the agent, saved like any edit');
+  assert.deepEqual(lifted.sent[0].body, { sessionId: 'c-d', provider: 'local', model: 'lfm' }, 'with the conversation\'s own model');
+  assert.deepEqual(lifted.sent[1].body, { id: 'c-d', instruction: 'Keep the user\'s notes and find them again.\nQuote them exactly.' },
+    'saved to the attached conversation, not to this one');
+  assert.match(lifted.notices.at(-1), /“Notes” now has an instruction: Keep the user's notes and find them again\.$/,
+    'the notice quotes the first line, which is what the parent will read');
+  assert.ok(!lifted.rows[0].classList.contains('is-bare'), 'redrawn without the flag');
+});
+
+test('replacing an instruction somebody wrote takes a second press', async () => {
+  const lifted = liftAgents({
+    agents: [{ id: 'c-b' }],
+    list: withInstructions.map((x) => ({ ...x })),
+    choices,
+    send: async (type) => (type === 'draft' ? { ok: true, data: { instruction: 'New one.' } } : { ok: true, data: {} }),
+  });
+  const button = rebuildOf(lifted.rows[0]);
+  await button.handlers.click();
+  assert.equal(lifted.sent.length, 0, 'the first press only arms it');
+  assert.equal(button.textContent, 'Replace?');
+  assert.ok(button.classList.contains('is-armed'));
+
+  button.handlers.blur();
+  assert.equal(button.textContent, '↻', 'moving away disarms it');
+
+  await button.handlers.click();
+  await button.handlers.click();
+  assert.deepEqual(lifted.sent.map((s) => s.type), ['draft', 'patch']);
+});
+
+test('a draft that fails saves nothing and says why', async () => {
+  const lifted = liftAgents({
+    agents: [{ id: 'c-d' }],
+    list: withInstructions.map((x) => ({ ...x })),
+    choices,
+    send: async () => ({ ok: false, error: 'nothing_to_describe', detail: 'This conversation has nothing in it yet.' }),
+  });
+  await rebuildOf(lifted.rows[0]).handlers.click();
+  assert.deepEqual(lifted.sent.map((s) => s.type), ['draft'], 'no save after a failed draft');
+  assert.match(lifted.notices.at(-1), /Could not write an instruction for “Notes”: This conversation has nothing in it yet\./);
+  assert.ok(lifted.rows[0].classList.contains('is-bare'), 'still flagged');
+});
+
+test('the draft is written by this agent\'s model, and a provider never travels without its own model', async () => {
+  const run = async (agents, list, own = {}) => {
+    const lifted = liftAgents({ agents, list, choices, session: own, send: async () => ({ ok: false, error: 'x' }) });
+    await rebuildOf(lifted.rows[0]).handlers.click();
+    return lifted.sent[0].body;
+  };
+  const bare = [{ id: 'c-a', title: 'Planning' }, { id: 'c-z', title: 'Zed' }];
+  assert.deepEqual(await run([{ id: 'c-z', provider: 'other', model: 'o-9' }], bare),
+    { sessionId: 'c-z', provider: 'other', model: 'o-9' }, 'the model chosen on the attachment first');
+  assert.deepEqual(await run([{ id: 'c-z' }], [bare[0], { ...bare[1], provider: 'local', model: 'lfm' }]),
+    { sessionId: 'c-z', provider: 'local', model: 'lfm' }, 'then the conversation\'s own');
+  assert.deepEqual(await run([{ id: 'c-z' }], bare, { provider: 'codex', model: 'gpt-x' }),
+    { sessionId: 'c-z', provider: 'codex', model: 'gpt-x' }, 'then this conversation\'s');
+  assert.deepEqual(await run([{ id: 'c-z' }], bare),
+    { sessionId: 'c-z', provider: null, model: null }, 'and with none set, the agent\'s default');
+});
+
+test('the draft reaches the agent through every hop', () => {
+  const messages = readFileSync(new URL('../../extension/lib/messages.js', import.meta.url), 'utf8');
+  const handlers = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
+  const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
+  const background = readFileSync(new URL('../../extension/background.js', import.meta.url), 'utf8');
+  assert.match(messages, /CHAT_DRAFT_INSTRUCTION: 'aida\/chatDraftInstruction'/);
+  assert.match(handlers, /\[MSG\.CHAT_DRAFT_INSTRUCTION\]: \(body\) => agent\.draftInstruction\(body\)/);
+  assert.match(client, /request\('\/chat\/draft-instruction', \{ method: 'POST', body: \{ sessionId, provider, model \} \}\)/);
+  // One model call can outlast the worker's 30s idle timer, as a dialog can.
+  assert.match(background, /\[MSG\.CHAT_DRAFT_INSTRUCTION\]: \(body\) => whileWaiting\(\(\) => agent\.draftInstruction\(body\)\)/);
 });

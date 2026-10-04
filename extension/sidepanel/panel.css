@@ -3401,6 +3401,21 @@ html[data-web] body.panel {
 }
 .agent-row select { width: 100%; min-width: 0; }
 .agent-remove { font-size: 16px; line-height: 1; padding: 2px 6px; }
+/* ↻ and × together in the last column, so the grid keeps its three. */
+.agent-actions { display: flex; align-items: center; gap: 2px; }
+.agent-rebuild { font-size: 14px; line-height: 1; padding: 2px 6px; white-space: nowrap; }
+/* On a row with no instruction of its own, ↻ is the fix the flag points at. */
+.agent-rebuild.is-wanted { color: var(--accent); font-weight: 650; }
+.agent-rebuild.is-armed { font-size: 11px; color: var(--accent); }
+.agent-rebuild:disabled { opacity: 0.5; cursor: default; }
+/* The flag spans the row, under the two selects. */
+.agent-flag {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
 /*
  * The Models tab's head, inside a padded chat section: the negative margins
  * cancel the section's padding so the rule under it runs edge to edge, as it
