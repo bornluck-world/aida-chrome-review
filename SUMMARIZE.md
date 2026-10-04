@@ -14250,6 +14250,13 @@ its own model.
 - An empty, untitled conversation is refused by name (`nothing_to_describe`); a
   title alone is enough, because a person who named it "Price Scout" said what
   it is for.
+- **The first line is asked for at the length it is read at.** The parent's
+  model sees it cut at `HINT_CHARS` (160) with an ellipsis, so the writer is
+  told "at most 160 characters" from that same exported constant, not a copy.
+- **A long draft is cut at its last whole line**, at 2,000 characters. It was a
+  plain `.slice()`, which saved a long one ending halfway through a sentence
+  with nothing to say it had been cut. `cutAtLine` falls back to a word, and
+  cuts hard only when there is neither.
 - Held open in the worker by `whileWaiting`, for the reason `FILE_PICK` is: one
   model call can outlast the 30-second idle timer. `worker-handlers.test.js`
   pins the worker's own handlers, and this one was added to it on purpose.
@@ -14262,13 +14269,16 @@ running at once instead.
 Tests: `agent-parallel.test.js` (10) — the helper's order, overlap, `ready`
 calls, stop, and settle-before-throw; the local queue; two conversations at once
 through `/chat`; the same one twice; a round over the cap; and the real
-OpenAI-compatible adapter. `draft-instruction.test.js` (5). `agents-ui.test.js`
+OpenAI-compatible adapter. `draft-instruction.test.js` (8), the whole-line cut
+and the 160 in the request each failing against what they replaced. `agents-ui.test.js`
 gains 6, and two of its row-shape tests changed on purpose for the ↻ cell.
 Mutation-checked: removing the wiring, the atomic slot, the claim, the wait for
 siblings, the parallel predicate, and `allSettled` → `all` each fail a test; the
 last one needed a test of its own, because the first only threw from a command.
 Rendered with the real stylesheets at panel and phone width. Root `npm test`:
-1,505 total, 1,487 passing, 7 failing, 7 cancelled, 4 skipped — the failing set
-identical by name to the run before the change, one of them the D265 stop test,
-which fails on that run too.
+1,508 total, 1,489 passing, 8 failing, 7 cancelled, 4 skipped — the failing set
+identical by name to the run before the change but for one: `turn-written`'s
+"the reply is on disk while it is still being written", a once-a-second timing
+test that fails three runs in six on its own *before* this change as well, so
+it is load, not this. The D265 stop test fails on both runs.
 

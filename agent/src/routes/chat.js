@@ -15,7 +15,7 @@ import { compactHouseTools } from '../chat/compact-tools.js';
 import { isSessionId, MAX_MESSAGES } from '../sessions/store.js';
 import { lowestEffort } from '../providers/api-catalog.js';
 import { startScribe } from '../chat/scribe.js';
-import { agentTool, askAgent, AGENT_TOOL_NAME } from '../chat/delegate.js';
+import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS } from '../chat/delegate.js';
 import { runToolRound } from '../chat/tool-round.js';
 import { wireMessages } from '../chat/wire.js';
 import { log } from '../logger.js';
@@ -92,6 +92,27 @@ const MAX_RUNS_DESCRIBED = 1_000;
 const DRAFT_RECORD_CHARS = 12_000;
 /** The longest instruction a draft may be. The first line is what matters; the rest is guidance. */
 const DRAFT_INSTRUCTION_CHARS = 2_000;
+
+/**
+ * Cut `text` to `max` characters at the last whole line, never mid-word.
+ *
+ * A drafted instruction is saved as written, and it was cut by `.slice()` —
+ * so a long one was saved ending halfway through a sentence, with nothing to
+ * say it had been cut. Lines are the unit an instruction is written in, so a
+ * cut keeps whole ones. A single line longer than `max` falls back to the last
+ * space; text with no break anywhere useful is cut where it must be.
+ *
+ * Exported for its test.
+ */
+export function cutAtLine(text, max) {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max);
+  const line = head.lastIndexOf('\n');
+  if (line > 0) return head.slice(0, line).trimEnd();
+  const space = head.lastIndexOf(' ');
+  if (space > max / 2) return head.slice(0, space).trimEnd();
+  return head;
+}
 
 /**
  * The checks every conversation must pass, whatever is being done with it.
@@ -1514,7 +1535,8 @@ export function chatRoutes(ctx) {
       system: 'You write the standing instruction for one conversation in a personal '
         + 'assistant. Other conversations decide whether to hand it a task by reading '
         + 'only the first line of what you write, so the first line must say, in one '
-        + 'sentence, what this conversation is for and what it gives back. After that, '
+        + `sentence of at most ${HINT_CHARS} characters, what this conversation is for and `
+        + 'what it gives back — anything longer is cut off where they read it. After that, '
         + 'add at most five short lines on how it should work, taken from what the '
         + 'record shows — the sites, tools, formats or rules it has used. Address the '
         + 'assistant as "You". Use only what the record supports and invent no duties '
@@ -1531,9 +1553,12 @@ export function chatRoutes(ctx) {
       .replace(/^```[a-z]*\n?|\n?```$/g, '')
       .replace(/^(instruction|standing instruction)\s*:\s*/i, '')
       .replace(/^["“](.*)["”]$/s, '$1')
-      .trim()
-      .slice(0, DRAFT_INSTRUCTION_CHARS);
-    return res.json({ instruction, provider: provider.name, model: namedModel(req.body, provider) });
+      .trim();
+    return res.json({
+      instruction: cutAtLine(instruction, DRAFT_INSTRUCTION_CHARS),
+      provider: provider.name,
+      model: namedModel(req.body, provider),
+    });
   });
 
   router.get('/chat/turns', (_req, res) => {

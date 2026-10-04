@@ -36,7 +36,12 @@ import { log } from '../logger.js';
 export const AGENT_TOOL_NAME = 'ask_agent';
 
 const TERMINAL = new Set(['done', 'stopped', 'failed']);
-const HINT_CHARS = 160;
+/**
+ * How much of an agent's instruction the parent's model is shown: the first
+ * line, cut here with an ellipsis. Exported so the instruction writer in
+ * `routes/chat.js` asks for a first line that fits, from the same number.
+ */
+export const HINT_CHARS = 160;
 const PROGRESS_EVERY_MS = 400;
 
 /** The limits, with `config.agents` able to move each. */

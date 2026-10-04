@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestAgent } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
+import { cutAtLine } from '../src/routes/chat.js';
+import { HINT_CHARS } from '../src/chat/delegate.js';
 
 /**
  * `POST /chat/draft-instruction`: an instruction for a conversation, written
@@ -150,4 +152,42 @@ test('nothing to go on, no such conversation, and no id are each refused by name
   assert.equal((await draft(agent, { sessionId: 's-nope' })).status, 404);
   assert.equal((await draft(agent, {})).status, 400);
   assert.equal(w.asked.length, 1, 'only the titled one reached a model');
+});
+
+test('a long draft is cut at its last whole line, never mid-word', async (t) => {
+  // It was a plain `.slice(0, 2000)`, so a long draft was saved ending halfway
+  // through a sentence with nothing to say it had been cut.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const lines = Array.from({ length: 40 }, (_, i) => `You do step ${i + 1} of the job carefully and report it.`);
+  withProviders(agent, [writer({ reply: lines.join('\n') })]);
+  const c = agent.ctx.sessions.create({ title: 'Long' });
+
+  const { body } = await draft(agent, { sessionId: c.id });
+  assert.ok(body.instruction.length <= 2_000);
+  const kept = body.instruction.split('\n');
+  assert.ok(kept.length < lines.length, 'it was cut');
+  assert.deepEqual(kept, lines.slice(0, kept.length), 'and every line kept is whole');
+});
+
+test('the cut prefers a line, then a word, and cuts hard only when there is neither', () => {
+  assert.equal(cutAtLine('first line\nsecond line\nthird', 20), 'first line');
+  assert.equal(cutAtLine('one two three four', 12), 'one two');
+  assert.equal(cutAtLine('abcdefghij', 4), 'abcd');
+  assert.equal(cutAtLine('a x'.padEnd(30, 'y'), 10), 'a xyyyyyyy', 'a space near the start is not worth losing the line for');
+  assert.equal(cutAtLine('fits', 10), 'fits');
+});
+
+test('the writer is asked for a first line that fits where the parent reads it', async (t) => {
+  // The parent's model sees the first line cut at HINT_CHARS with an ellipsis,
+  // so the request names the same number rather than a copy of it.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const w = writer();
+  withProviders(agent, [w]);
+  const c = agent.ctx.sessions.create({ title: 'Price Scout' });
+  await draft(agent, { sessionId: c.id });
+  assert.equal(HINT_CHARS, 160);
+  assert.match(w.asked[0].system, new RegExp(`one sentence of at most ${HINT_CHARS} characters`));
+  assert.match(w.asked[0].system, /anything longer is cut off where they read it/);
 });
