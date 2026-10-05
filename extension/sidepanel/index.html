@@ -17,7 +17,7 @@
         <span class="dot" id="dot"></span>
         <div class="product-mark">
           <strong>AIDA</strong>
-          <span class="model" id="model">Connecting</span>
+          <span class="agent-host" id="agentHost">Connecting</span>
         </div>
       </div>
       <!--
@@ -859,12 +859,29 @@
           <nav class="prompt-rail" id="aidaRail" aria-label="AIDA's answers in this conversation" hidden></nav>
           <nav class="prompt-rail tool-rail" id="toolRail"
                aria-label="Commands in the exchange you are reading" hidden></nav>
-          <main id="log" class="log" aria-live="polite">
-            <div class="placeholder" id="empty">
-              <strong>Ready for a task.</strong>
-              <span>Attach the active page when context matters, then send a focused request.</span>
+          <!--
+            The transcript and its zoom, in a frame of their own. The frame is
+            what the zoom buttons are pinned to; it is not `.log-wrap`, which
+            stays unpositioned so a rail dot's balloon is never clipped.
+          -->
+          <div class="log-frame">
+            <main id="log" class="log" aria-live="polite">
+              <div class="placeholder" id="empty">
+                <strong>Ready for a task.</strong>
+                <span>Attach the active page when context matters, then send a focused request.</span>
+              </div>
+            </main>
+            <!--
+              Magnify the transcript, and pan it once it is wider than the panel.
+              Top right, over the transcript rather than in a row of its own: it
+              is a way of looking, not a thing the conversation has.
+            -->
+            <div class="log-zoom" id="logZoom" role="group" aria-label="Transcript zoom">
+              <button type="button" id="logZoomOut" aria-label="Zoom out" title="Zoom out (Ctrl/⌘ + scroll)">−</button>
+              <button type="button" id="logZoomReset" title="Back to 100%">100%</button>
+              <button type="button" id="logZoomIn" aria-label="Zoom in" title="Zoom in (Ctrl/⌘ + scroll)">+</button>
             </div>
-          </main>
+          </div>
           <nav class="prompt-rail" id="promptRail" aria-label="Your prompts in this conversation" hidden></nav>
         </div>
 

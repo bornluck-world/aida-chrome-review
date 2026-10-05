@@ -265,6 +265,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D266](#d266) | A round's agent calls run together, and an agent with no instruction is flagged and can be given one | 2026-10-04 |
 | [D267](#d267) | Flow reads ChatGPT's current layout, and types into the composer on screen | 2026-10-05 |
 | [D268](#d268) | A row in the Tabs picker is as tall as its content | 2026-10-05 |
+| [D269](#d269) | The transcript zooms and pans, a switch leaves focus in the name box, and the machine name is not "model" | 2026-10-05 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -14351,3 +14352,72 @@ It is lifted for that list alone, with `#tabList .popover-item { min-height: 0; 
 popovers share it and their one-line rows still want the height.
 
 CSS only; no test pins a row's height.
+
+## D269
+
+### The transcript zooms and pans, a switch leaves focus in the name box, and the machine name is not "model"
+
+**The transcript can be magnified and panned.** The controls are − / 100% / +,
+pinned to the transcript's top right. The steps are 50, 75, 100, 125, 150, 200
+and 300%, and clicking the percentage goes back to 100%. Ctrl/⌘ with the
+wheel zooms as well, which is also what a trackpad pinch sends; it is summed to
+a threshold, or one pinch would race through every step.
+
+- **`zoom`, not `transform`.** Each line of `#log` is zoomed, so the scroll
+  height, the follow-to-bottom arithmetic and the rails all stay true; a
+  transform would have left them measuring the unscaled transcript.
+- **Each line is held at its 100% width** (`--log-width`, measured from the
+  transcript and re-measured when the panel resizes). Magnifying therefore makes
+  the transcript wider than the panel rather than wrapping it again, and that
+  is what there is to pan across.
+- **Zooming keeps the middle of the view where it was.**
+- **Panning:**
+  - With a mouse, by dragging, once the pointer has moved 4px, and never
+    starting on a control, so a click is still a click.
+  - Touch and a trackpad pan natively, because the transcript scrolls both ways
+    while zoomed.
+  - While zoomed, a drag pans instead of selecting; a double-click still selects
+    a word, and 100% gives selection back.
+- **Every scroll the zoom makes goes through `panLogTo`, and only on the
+  reader's input.** The flow-ui rule that no render path may scroll the
+  transcript unguarded exempts it by name, as it exempts `readerSent`, and
+  checks it has exactly two callers.
+- **The buttons sit in a new `.log-frame` around `#log`, not in `.log-wrap`.**
+  Positioning `.log-wrap` made it the containing block for the rail dots'
+  balloons, which brings back the clipping the rail was rebuilt to remove; the
+  test that guards that caught it.
+
+**Choosing a conversation leaves focus in its name box.** [D255](#d255) let go
+of the dropdown and focused nothing; now `#sessionName` takes focus once the
+conversation has loaded.
+
+That needed a second change. The sync and the settings refresh waited
+**whenever the name box had focus**, to keep a poll from moving the caret
+through a rename. With focus landing there after every switch, the open
+conversation would have stopped updating until you clicked somewhere else.
+They now wait only while a rename is being **typed**: `renamingSession` is set
+by a keystroke in the box and cleared when it loses focus. The name box itself
+is likewise refreshed from another device unless you are typing in it.
+
+**The machine name is `#agentHost`, class `agent-host`.** It was
+`class="model" id="model"` and shows the machine the agent runs on, not a
+model.
+
+Tests:
+- `log-zoom.test.js`, 8 tests: the steps and their ends; the 100% width held;
+  wider than the panel; the middle kept; the rails redrawn; `zoom` not
+  `transform`; where the buttons sit; the typing guard; the host label.
+- Three older tests that match source were repointed: the D255 focus test, the
+  live-wake sync guard, and the flow-ui scroll rule.
+- Mutation check: 7 mutations, 6 caught. The seventh was equivalent code (at
+  an end it returns the same step either way).
+- Live, in headless Chrome on a separate agent, 9 checks: the buttons at the
+  top right; 150% wider than the panel; a real mouse drag panning 120px with
+  nothing selected; 100% back to no horizontal overflow; `.log-wrap` still
+  static; focus in the name box after a switch; a change from elsewhere arriving
+  with it focused; a rename being typed protected.
+
+Root `npm test`: 1,518 total, 1,502 passing, 2 failing, 14 skipped. Both
+failures are present without this change: the macOS `coveredByCapture`
+assertion, and "Claude without an extension uses full configured fallbacks" in
+`extension-version.test.js`.

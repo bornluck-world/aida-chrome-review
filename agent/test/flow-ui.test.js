@@ -207,7 +207,13 @@ test('no polled list scrolls itself on every render', () => {
   const sentBody = panelJs.slice(sent, panelJs.indexOf('\n}\n', sent));
   assert.match(sentBody, /^\s*log\.scrollTop = log\.scrollHeight;$/m);
   assert.equal([...panelJs.matchAll(/readerSent\(\);/g)].length, 1, 'send is the only caller');
-  const scrolls = [...panelJs.replace(sentBody, '').matchAll(/^.*scrollTop = .*$/gm)].map((m) => m[0].trim());
+  // And `panLogTo`, the transcript zoom's: it moves the view only where the
+  // reader puts it, from the zoom buttons and a drag, never from a render (D269).
+  const panAt = panelJs.indexOf('function panLogTo(');
+  const panBody = panelJs.slice(panAt, panelJs.indexOf('\n}\n', panAt));
+  assert.equal([...panelJs.matchAll(/(?<!function )panLogTo\(/g)].length, 2, 'the zoom and the drag are the only callers');
+  assert.match(panelJs.slice(panelJs.indexOf('function setLogZoom(')).slice(0, 1200), /panLogTo\(/);
+  const scrolls = [...panelJs.replace(sentBody, '').replace(panBody, '').matchAll(/^.*scrollTop = .*$/gm)].map((m) => m[0].trim());
   assert.ok(scrolls.length >= 3, 'expected the chat log and both histories');
   for (const line of scrolls) {
     // `readerIsAway()` is the third: a command still printing goes to the end

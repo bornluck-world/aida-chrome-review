@@ -54,7 +54,7 @@ body.panel {
 .workspace-tab:focus-visible { color: var(--fg); outline: none; }
 .workspace-tab.active { border-bottom-color: var(--accent); color: var(--fg); }
 
-.model {
+.agent-host {
   color: var(--muted);
   font-family: var(--mono);
   font-size: 10px;
@@ -535,6 +535,14 @@ body.panel {
   display: flex;
   flex: 1;
   min-height: 0;
+}
+/* The transcript and its zoom buttons; positioned for the buttons alone. */
+.log-frame {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
 }
 
 /*
@@ -3445,3 +3453,46 @@ html[data-web] body.panel {
 .agent-actions { display: flex; gap: 8px; }
 .tool-out.agent-reply { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; }
 .turn.asked-by .asked-by-link { font: inherit; padding: 0; }
+
+/*
+  Magnify and pan the transcript.
+
+  Each line is zoomed (`zoom`, not `transform`, so the scroll height and the
+  follow-to-bottom arithmetic stay true) and held at the width it has at 100%,
+  so magnifying makes it wider than the panel rather than wrapping it again —
+  which is what makes it something to pan across.
+*/
+.log.is-zoomed { overflow-x: auto; cursor: grab; }
+.log.is-zoomed > * {
+  zoom: var(--log-zoom, 1);
+  width: var(--log-width, auto);
+  flex: none;
+  max-width: none;
+}
+.log.is-panning { cursor: grabbing; user-select: none; }
+.log-zoom {
+  position: absolute;
+  top: 6px;
+  /* Clear of the transcript's scrollbar. */
+  right: 16px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  /* Solid: the transcript scrolls under it, and text showing through reads as noise. */
+  background: var(--bg);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--fg) 12%, transparent);
+}
+.log-zoom button {
+  min-width: 26px;
+  padding: 2px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.log-zoom button:disabled { color: var(--muted); cursor: default; }
+.log-zoom #logZoomReset { font-family: var(--mono); font-size: 10px; min-width: 40px; }

@@ -2032,6 +2032,122 @@ function syncToolRail() {
 }
 
 /** Every rail, from scratch. Called wherever the shape of the log can change. */
+/* ---------- Transcript: magnify and pan ---------- */
+
+/** The steps − and + move through, as a browser's own zoom does. */
+const LOG_ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+let logZoom = 1;
+
+/** The width a line has at 100%, which a zoomed line is held at. */
+function measureLogWidth() {
+  const style = getComputedStyle(log);
+  const width = log.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  if (width > 0) log.style.setProperty('--log-width', `${width}px`);
+}
+
+/**
+ * Move the view where the reader put it — by zooming about the middle, or by
+ * dragging. Every scroll the zoom makes goes through here and nowhere else, and
+ * only ever on the reader's own input, so none of them can fight the poll.
+ */
+function panLogTo(left, top) {
+  log.scrollLeft = left;
+  log.scrollTop = top;
+}
+
+/** The next step from `zoom` in `direction` (+1 or −1), or the same one at an end. */
+function nextLogZoom(zoom, direction) {
+  const at = LOG_ZOOMS.findIndex((z) => z >= zoom - 1e-9);
+  const index = at === -1 ? LOG_ZOOMS.length - 1 : at;
+  const next = index + direction;
+  return LOG_ZOOMS[Math.min(LOG_ZOOMS.length - 1, Math.max(0, next))];
+}
+
+/**
+ * Magnify the transcript, keeping whatever is in the middle of the view in the
+ * middle — zooming about the top-left corner would throw away your place.
+ */
+function setLogZoom(next) {
+  const zoom = Math.min(LOG_ZOOMS.at(-1), Math.max(LOG_ZOOMS[0], next));
+  if (zoom === logZoom) return;
+  const midX = (log.scrollLeft + log.clientWidth / 2) / Math.max(1, log.scrollWidth);
+  const midY = (log.scrollTop + log.clientHeight / 2) / Math.max(1, log.scrollHeight);
+  logZoom = zoom;
+  measureLogWidth();
+  log.style.setProperty('--log-zoom', String(zoom));
+  log.classList.toggle('is-zoomed', zoom !== 1);
+  panLogTo(zoom === 1 ? 0 : midX * log.scrollWidth - log.clientWidth / 2, midY * log.scrollHeight - log.clientHeight / 2);
+  renderLogZoom();
+  renderRails();
+}
+
+function renderLogZoom() {
+  const reset = el('logZoomReset');
+  if (reset) reset.textContent = `${Math.round(logZoom * 100)}%`;
+  if (el('logZoomOut')) el('logZoomOut').disabled = logZoom <= LOG_ZOOMS[0];
+  if (el('logZoomIn')) el('logZoomIn').disabled = logZoom >= LOG_ZOOMS.at(-1);
+}
+
+el('logZoomIn')?.addEventListener('click', () => setLogZoom(nextLogZoom(logZoom, 1)));
+el('logZoomOut')?.addEventListener('click', () => setLogZoom(nextLogZoom(logZoom, -1)));
+el('logZoomReset')?.addEventListener('click', () => setLogZoom(1));
+
+/*
+ * Ctrl or ⌘ with the wheel — which is also what a trackpad pinch sends —
+ * zooms the transcript rather than the whole panel. Summed to a threshold, or
+ * one pinch would race from one end of the steps to the other.
+ */
+let zoomWheel = 0;
+log.addEventListener('wheel', (event) => {
+  if (!event.ctrlKey && !event.metaKey) return;
+  event.preventDefault();
+  zoomWheel += event.deltaY;
+  if (Math.abs(zoomWheel) < 40) return;
+  setLogZoom(nextLogZoom(logZoom, zoomWheel < 0 ? 1 : -1));
+  zoomWheel = 0;
+}, { passive: false });
+
+/*
+ * Drag to pan, with a mouse, while zoomed. Touch and a trackpad already pan a
+ * box that scrolls both ways. Not from a control — a button, a link, a field,
+ * a fold — and not until the pointer has moved, so a click is still a click.
+ * While zoomed a drag pans rather than selecting; a double-click still selects
+ * a word, and 100% gives selection back whole.
+ */
+const PAN_FROM = 'a, button, input, textarea, select, summary, label, [contenteditable="true"]';
+let pan = null;
+log.addEventListener('pointerdown', (event) => {
+  if (logZoom === 1 || event.pointerType !== 'mouse' || event.button !== 0) return;
+  if (event.target.closest?.(PAN_FROM)) return;
+  pan = { id: event.pointerId, x: event.clientX, y: event.clientY, left: log.scrollLeft, top: log.scrollTop, moved: false };
+});
+log.addEventListener('pointermove', (event) => {
+  if (!pan || event.pointerId !== pan.id) return;
+  const dx = event.clientX - pan.x;
+  const dy = event.clientY - pan.y;
+  if (!pan.moved) {
+    if (Math.hypot(dx, dy) < 4) return;
+    pan.moved = true;
+    log.setPointerCapture?.(pan.id);
+    log.classList.add('is-panning');
+    window.getSelection?.()?.removeAllRanges();
+  }
+  event.preventDefault();
+  panLogTo(pan.left - dx, pan.top - dy);
+});
+const endPan = (event) => {
+  if (!pan || event.pointerId !== pan.id) return;
+  if (pan.moved) log.releasePointerCapture?.(pan.id);
+  log.classList.remove('is-panning');
+  pan = null;
+};
+log.addEventListener('pointerup', endPan);
+log.addEventListener('pointercancel', endPan);
+
+// The panel resized: a zoomed line keeps the new 100% width.
+new ResizeObserver(() => { if (logZoom !== 1) measureLogWidth(); }).observe(log);
+renderLogZoom();
+
 function renderRails() {
   // Read before the rails are built, so the commands column and the anchor it
   // is recorded under are decided in the same pass.
@@ -4602,8 +4718,8 @@ function flowInstance() {
  */
 function renderMachineName(machine) {
   const named = typeof machine === 'string' && machine !== '';
-  el('model').textContent = named ? machine : 'Connected';
-  el('model').title = named ? `The agent is running on ${machine}` : '';
+  el('agentHost').textContent = named ? machine : 'Connected';
+  el('agentHost').title = named ? `The agent is running on ${machine}` : '';
 }
 
 /**
@@ -6458,6 +6574,8 @@ async function stopCompacting({ sessionId = null } = {}) {
  */
 let session = null;
 let sessionList = [];
+/** A rename is being typed: set by a keystroke in the name box, cleared when it loses focus. */
+let renamingSession = false;
 let longMemory = '';
 let transcriptTimer = null;
 
@@ -6552,7 +6670,7 @@ function renderSessionPicker() {
   const name = el('sessionName');
   // Never while it is being typed in: re-rendering from a poll would move the
   // caret to the end of the word and quietly undo the last keystroke.
-  if (name && document.activeElement !== name) name.value = session?.title ?? '';
+  if (name && !renamingSession) name.value = session?.title ?? '';
   if (name) {
     name.disabled = turnInFlight || !session;
     // The generated id, on hover. Not shown inline — it is a path segment, not
@@ -6596,7 +6714,8 @@ async function refreshSessionSettings() {
   const id = session?.id;
   if (!id || refreshingSettings) return;
   const typing = document.activeElement;
-  if (typing && typing.closest?.('#chatInstructionPanel, #chatMemoryPanel, #chatSessionRow')) return;
+  const nameIdle = typing === el('sessionName') && !renamingSession;
+  if (typing && !nameIdle && typing.closest?.('#chatInstructionPanel, #chatMemoryPanel, #chatSessionRow')) return;
   refreshingSettings = true;
   try {
     const res = await send(MSG.SESSION_GET, { id });
@@ -8182,7 +8301,7 @@ async function syncOpenSession({ now = false } = {}) {
   if (syncing || activeView !== 'chat' || !session?.id) return;
   if (!now && document.hidden) return;
   if (port || transcriptTimer || savesInFlight) return;
-  if (document.activeElement === el('sessionName')) return;
+  if (renamingSession) return;
   syncing = true;
   try {
     const id = session.id;
@@ -8686,11 +8805,25 @@ el('chatSession')?.addEventListener('blur', () => setPickerOpen(false));
  * holding focus for the length of it. Nothing is focused, so the guard in
  * `renderSessionPicker` that protects a name being typed has nothing to guard.
  */
+/**
+ * Switch, then hand focus to the name box: the dropdown has done its job, and
+ * the box beside it is what you would change next about the conversation you
+ * just opened.
+ *
+ * Focus alone holds nothing back. The sync and the settings refresh wait only
+ * while a rename is being *typed* (`renamingSession`); before, they waited on
+ * focus, and a box focused after every switch would have stopped the open
+ * conversation updating until you clicked somewhere else.
+ */
 async function chooseSession(select) {
   select.blur();
   setPickerOpen(false);
   await openSession(select.value);
+  el('sessionName')?.focus();
 }
+
+el('sessionName')?.addEventListener('input', () => { renamingSession = true; });
+el('sessionName')?.addEventListener('blur', () => { renamingSession = false; });
 el('chatSession')?.addEventListener('change', (event) => chooseSession(event.target));
 
 el('sessionName')?.addEventListener('change', renameSession);

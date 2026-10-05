@@ -138,9 +138,11 @@ test('the poll no longer refuses a sync it was asked for', () => {
     'the old unconditional guard would swallow every wake',
   );
   // Everything else it refuses for is still refused: a turn drawing, a save
-  // waiting or in flight, a rename being typed.
+  // waiting or in flight, a rename being typed. Typed, not merely focused: a
+  // switch now leaves focus in the name box, and that must not stop the sync
+  // (D269).
   assert.match(guard, /if \(port \|\| transcriptTimer \|\| savesInFlight\) return;/);
-  assert.match(guard, /document\.activeElement === el\('sessionName'\)/);
+  assert.match(guard, /if \(renamingSession\) return;/);
 });
 
 test('the worker forwards the fact rather than acting on it where it is noticed', () => {
