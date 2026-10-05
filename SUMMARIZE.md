@@ -266,6 +266,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D267](#d267) | Flow reads ChatGPT's current layout, and types into the composer on screen | 2026-10-05 |
 | [D268](#d268) | A row in the Tabs picker is as tall as its content | 2026-10-05 |
 | [D269](#d269) | The transcript zooms and pans, a switch leaves focus in the name box, and the machine name is not "model" | 2026-10-05 |
+| [D270](#d270) | Overview reports the request a turn sends: Codex and Claude build it from `describe()`, and the subs store invents no rung | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -14421,3 +14422,91 @@ Root `npm test`: 1,518 total, 1,502 passing, 2 failing, 14 skipped. Both
 failures are present without this change: the macOS `coveredByCapture`
 assertion, and "Claude without an extension uses full configured fallbacks" in
 `extension-version.test.js`.
+
+## D270
+
+### Overview reports the request a turn sends: Codex and Claude build it from `describe()`, and the subs store invents no rung
+
+**The problem.** Overview's parameters were compared with bodies captured from
+the adapters themselves (model call stubbed). On a conversation set to
+`codex · gpt-6-luna · max`, Overview read `gpt-6-astra · medium · 128,000 max
+output · temperature 0.7`, while the body carried `gpt-6-luna`,
+`reasoning.effort: max`, and no cap or temperature. Claude was wrong on effort
+and thinking; at `none` it showed "adaptive · summarized" while the body sent
+`{adaptive}` with `output_config.effort: low`. Antigravity matched, because its
+`stream()` already builds the body from the `describe()` Overview reads
+([D76](#d76)).
+
+**The rule now: `stream()` builds its body from `describe()`** for Codex and
+Claude too, so there is one resolution and Overview is a view of it.
+
+- **The preview carries the conversation's rung (O1).** The panel sends
+  `appliedEffort`, the value a turn sends, and the worker and `previewChat` pass
+  it on; both had allowlists that would have dropped it. `/chat/preview`
+  accepts `effort` (a string, else 400), falls back to the session's own when
+  it is on this provider, and hands it to `describe`. Unset stays unset, which
+  is the fallback the turn takes. This also fixes OpenRouter, which showed
+  none.
+- **Codex describes the model it is asked about (O2)**, under its wire name,
+  including the `gpt-5.6-turbo` stand-in that `stream` used to swap on its own
+  (O4).
+- **Codex reports no output cap and no temperature (O3).** Neither path sends a
+  cap: the subscription backend refuses `max_output_tokens`, and Chat
+  Completions never set one. A temperature is reported only when a caller
+  names one and the Responses path forwards it. `thinking` reads `summary auto`,
+  which is what the body asks for. The ceiling moved to the `models` entries,
+  where `outputCeilingFor` reads it first.
+- **Claude's body takes its cap from the named model (O5)**, not the current
+  one. Its temperature is reported only when passed and nothing thinks; the
+  claimed `0.7` was never sent.
+- **The budget lift is in `describe()` (O6).** A cap at or below the thinking
+  budget becomes budget + 2,048 in both places, and the line reads
+  `budget N · summarized`. `describe` returns `thinkingFields`, the exact
+  `thinking`/`output_config` pair, which `stream` spreads into the body.
+  `effort` is what is on the wire: `low` for `none` on an adaptive model, and
+  nothing on a budget model, whose rung is `budget_tokens` instead.
+- **The billing line is in Overview's system text (O7).** `withBillingHeader`
+  is shared by `stream` and a new `wireSystem`, and `/chat/preview` returns the
+  system text as it goes out. Overview, its character count and
+  `countOutgoing` are now exact. The API-key path is told apart by the stored
+  token's shape, the same test `stream` applies to the live one.
+- **The subs store invents no rung (O8).** `saveSub` wrote `medium` when a
+  record had none, and that stored `medium` outranked each descriptor's default
+  (Codex `max`, Claude `high`). `subEffort` and `setSubEffort` default their
+  fallback to `null` too. By decision, the stored `effort` was removed from the
+  three existing records, so each falls back to its default.
+
+Display only for O1–O3 and O7: no body changed. O4–O6 move where the body's
+fields are decided, and the captured bodies are unchanged for every ticked
+model.
+
+**Found and not fixed**, listed for a later decision: `billingHeader`'s
+`cc_version=2.1.280` against the 2.1.288 user agent; and the prompt-cache
+findings. Claude bodies carry no `cache_control`, so nothing is ever cached.
+In-turn compaction re-halves older results every round past half the window.
+The OpenAI-dialect loops condense one aged result per round. Codex sends no
+`prompt_cache_key` and hardcodes a 1,050,000 window. Memory sits ahead of the
+static skill text. A turn's tool rounds are re-sent flattened. Local models
+share one sequence across conversations.
+
+Tests:
+- `overview-wire.test.js`, 9 tests. Each records the body a turn sends and
+  holds `describe()` to it: Codex at `max` and `none`, with no cap or
+  temperature, the turbo stand-in, and the API-key branch; Claude rung by rung,
+  including the budget lift, the named model's ceiling and temperature; the
+  billing line on a subscription token and its absence on an API key; and the
+  route's effort, the session fallback, the 400 and the wire system text.
+- Changed on purpose: the budget line now names the budget
+  (`thinking-dialects.test.js`); `subEffort` with no fallback is `null`, and a
+  save without a rung writes none (`subs-codex-claude.test.js`); the preview
+  hop forwards `effort` (`chat.test.js`).
+- Mutation check: 12 mutations, 11 caught. The twelfth was equivalent code:
+  computing the rung in `stream` gives the same value.
+- Live, on the restarted agent: the default rungs are `max`, `high` and `none`;
+  previews for Codex (named and from the session), Claude at `none` and `max`,
+  and Antigravity read as their bodies do; and a stubbed capture of five real
+  cases matched `describe()` field for field.
+
+Root `npm test`: 1,528 total, 1,513 passing, 4 failing, 7 cancelled, 4
+skipped. The failing set is the baseline's minus `turn-written`'s timing test,
+which is flaky.

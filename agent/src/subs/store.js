@@ -260,7 +260,11 @@ export function saveSub(id, record, { home = aidaHome() } = {}) {
     connectedAt: record.connectedAt ?? prior?.connectedAt ?? Date.now(),
     models: Array.isArray(record.models) ? record.models : (Array.isArray(prior?.models) ? prior.models : undefined),
     limits: record.limits ?? prior?.limits ?? undefined,
-    effort: record.effort !== undefined ? record.effort : (prior?.effort ?? 'medium'),
+    // No rung invented here. A stored `medium` written by this line was read
+    // back by every surface as a choice somebody made, and outranked each
+    // descriptor's own default — Codex's `max`, Claude's `high`. Left unset,
+    // `subEffort` answers with the descriptor's fallback, which is the default.
+    effort: record.effort !== undefined ? record.effort : prior?.effort,
   }, home);
 }
 
@@ -279,14 +283,14 @@ export function saveSub(id, record, { home = aidaHome() } = {}) {
  * the subscription cannot send is the wrong kind of honesty; the stored value is
  * not a choice anyone made here.
  */
-export function subEffort(id, { home = aidaHome(), fallback = 'medium', efforts = null } = {}) {
+export function subEffort(id, { home = aidaHome(), fallback = null, efforts = null } = {}) {
   const stored = readSub(id, { home });
   const rung = typeof stored?.effort === 'string' ? stored.effort : fallback;
   if (Array.isArray(efforts) && efforts.length && !efforts.includes(rung)) return fallback;
   return rung;
 }
 
-export function setSubEffort(id, effort, { home = aidaHome(), fallback = 'medium' } = {}) {
+export function setSubEffort(id, effort, { home = aidaHome(), fallback = null } = {}) {
   const stored = readSub(id, { home });
   if (!stored) return fallback;
   const val = typeof effort === 'string' && effort ? effort : fallback;

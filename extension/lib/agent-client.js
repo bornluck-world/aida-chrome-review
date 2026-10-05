@@ -637,8 +637,8 @@ export async function uploadFile({ name, blob }) {
 }
 
 /** What a turn would send to this provider, composed by the agent. */
-export async function previewChat({ provider, model, system, sessionId }) {
-  return request('/chat/preview', { method: 'POST', body: { provider, model, system, sessionId } });
+export async function previewChat({ provider, model, effort, system, sessionId }) {
+  return request('/chat/preview', { method: 'POST', body: { provider, model, effort, system, sessionId } });
 }
 
 /**

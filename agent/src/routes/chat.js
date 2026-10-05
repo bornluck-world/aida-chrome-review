@@ -1099,10 +1099,16 @@ export function chatRoutes(ctx) {
    * an unreported parameter must not read as an absent one
    * ([D73](../../../SUMMARIZE.md#d73)).
    */
-  function describeTurn(provider, tools, model = null) {
-    // For the model the turn names — an adapter serving several sizes the
-    // request per model, and describing the active one showed its numbers.
-    const described = provider.describe?.(model ? { model } : undefined);
+  function describeTurn(provider, tools, model = null, effort = null) {
+    // For the model and the rung the turn names — an adapter serving several
+    // sizes the request per model, and describing the active one showed its
+    // numbers. The rung likewise: without it Codex and Claude reported the
+    // subscription's stored rung and OpenRouter none, whatever the
+    // conversation had chosen.
+    const asked = {};
+    if (model) asked.model = model;
+    if (effort) asked.effort = effort;
+    const described = provider.describe?.(Object.keys(asked).length ? asked : undefined);
     if (!described) return null;
     // The tool count belongs to the composition, not to the adapter: it is
     // what *this* turn was narrowed down to, and the names are already beside
@@ -1120,6 +1126,9 @@ export function chatRoutes(ctx) {
     if (req.body?.system !== undefined && typeof req.body.system !== 'string') {
       return res.status(400).json({ error: 'invalid_request', detail: 'system must be a string' });
     }
+    if (req.body?.effort !== undefined && req.body.effort !== null && typeof req.body.effort !== 'string') {
+      return res.status(400).json({ error: 'invalid_request', detail: 'effort must be a string' });
+    }
 
     const session = sessionOf(ctx, req.body?.sessionId);
     // The model this preview is *of*: the one named, else the conversation's
@@ -1129,16 +1138,28 @@ export function chatRoutes(ctx) {
     const model = typeof req.body?.model === 'string' && req.body.model
       ? req.body.model
       : (session?.provider === provider.name && session?.model ? session.model : provider.model);
+    // The rung the turn would send: the one named, else the conversation's own
+    // when it is on this provider. Unset stays unset, which is the fallback
+    // the turn itself takes, so the two still agree when nobody chose one.
+    const onThisProvider = session?.provider === provider.name;
+    const effort = typeof req.body?.effort === 'string' && req.body.effort
+      ? req.body.effort
+      : (onThisProvider && typeof session?.effort === 'string' && session.effort ? session.effort : null);
     const { system, tools, used, trimmed } = composeTurn(ctx, provider, req.body?.system, session, model);
     res.json({
       provider: provider.name,
       model,
+      effort,
       // What the request carries besides its words: the output cap, the
       // reasoning effort actually being sent, the thinking toggle. Resolved by
       // the same code the turn runs, so this is a view of the request rather
       // than a second opinion about it.
-      parameters: describeTurn(provider, tools, model),
-      system: system ?? '',
+      parameters: describeTurn(provider, tools, model, effort),
+      // As it goes out. An adapter that adds to the system text on the way —
+      // Claude's subscription puts its billing line first — says so through
+      // `wireSystem`, or this pane, its count and the token count beside it
+      // are short by what was added.
+      system: (provider.wireSystem ? provider.wireSystem(system ?? '') : system) ?? '',
       skills: used,
       // Chosen for this turn and then dropped for want of room. Named rather
       // than swallowed: a skill that is enabled, applies, and still is not in

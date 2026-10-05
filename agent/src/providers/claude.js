@@ -29,6 +29,43 @@ function toWireModel(id) {
   return CLAUDE_ALIASES[id] || id;
 }
 
+/** A fixed thinking budget per rung, for the families that take one. */
+const BUDGET_FOR_RUNG = {
+  low: 1024,
+  medium: 2048,
+  high: 4096,
+  xhigh: 8192,
+  max: 16384,
+};
+
+/** A platform API key, which is billed as itself and carries no billing line. */
+function isApiKey(token) {
+  return Boolean(token) && token.startsWith('sk-ant-api');
+}
+
+/**
+ * The system text a subscription request actually carries.
+ *
+ * A subscription token is answered only beside the billing line the official
+ * client sends, so it is put first unless the caller's text already has one.
+ * Shared by `stream` and by Overview's preview (`wireSystem`), which showed
+ * the system text without it — short by a line, and by that line's characters
+ * in the count.
+ */
+export function withBillingHeader(system, { viaKey, header }) {
+  if (viaKey) return system;
+  if (!system) return header;
+  if (typeof system === 'string') {
+    return system.includes('x-anthropic-billing-header') ? system : `${header}
+${system}`;
+  }
+  if (Array.isArray(system)) {
+    const hasBilling = system.some((item) => typeof item?.text === 'string' && item.text.includes('x-anthropic-billing-header'));
+    return hasBilling ? system : [{ type: 'text', text: header }, ...system];
+  }
+  return system;
+}
+
 /**
  * Which schema a model's thinking takes, by name.
  *
@@ -100,21 +137,84 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
 
   const limitsFor = (model) => subLimits(SUB_ID, model, storeOpts) ?? {};
   const limitsNow = () => limitsFor(currentModel());
+  const billingHeader = () => config.subs?.claude?.billingHeader || CLAUDE_BILLING_HEADER;
 
-  function describe({ maxTokens = null, effort: reqEffort = null, model: forModel = null } = {}) {
+  /**
+   * The system text a turn would carry, for a preview that has no token.
+   *
+   * Told apart by the stored access token's shape — the same test `stream`
+   * makes of the live one.
+   */
+  function wireSystem(system) {
+    const viaKey = isApiKey(readSub(SUB_ID, storeOpts)?.accessToken ?? '');
+    return withBillingHeader(system, { viaKey, header: billingHeader() });
+  }
+
+  /**
+   * The parameters a turn carries, and `stream` builds its body from this.
+   *
+   * Two resolutions had drifted: the body took its output cap from the
+   * provider's current model rather than the one named, raised it past a
+   * thinking budget without saying so, and Overview claimed a temperature of
+   * 0.7 that the route never passes and so never goes out. Everything that
+   * decides a field is here now, and `thinkingFields` is the very pair the body
+   * carries, so there is nothing left for `stream` to work out a second way.
+   *
+   * `effort` is what is on the wire: `output_config.effort` on an adaptive
+   * model — `low` when the rung is `none`, because an adaptive model cannot be
+   * told not to reason — and nothing on a budget model, whose rung becomes
+   * `budget_tokens` instead.
+   */
+  function describe({ maxTokens = null, effort: reqEffort = null, model: forModel = null, thinkingBudget = null, temperature = undefined } = {}) {
     const effort = reqEffort ?? currentEffort();
     const rung = effort && effort !== 'none' ? effort : null;
-    const model = forModel || currentModel();
+    const id = forModel || currentModel();
     // The named model's own ceiling, not whichever model the provider happens
     // to be pointed at — the distinction [D188](../../../SUMMARIZE.md#d188)
     // drew on the adapter next door.
-    const stated = limitsFor(model);
-    const adaptive = thinksAdaptively(toWireModel(model));
+    const stated = limitsFor(id);
+    const model = toWireModel(id);
+    const adaptive = thinksAdaptively(model);
+    // A caller that named a budget wants the reasoning whatever the rung says.
+    const wantsReasoning = Boolean(rung) || Boolean(thinkingBudget);
+    let maxOutputTokens = maxTokens ?? config.maxTokens ?? stated.maxOutputTokens ?? 8192;
+
+    let thinkingFields = {};
+    let budget = null;
+    if (adaptive) {
+      /*
+       * Adaptive: the model decides how long to reason, and `display` decides
+       * whether it says any of it out loud.
+       *
+       * `summarized` is what makes the reasoning arrive as text — without it
+       * the blocks come back empty and signed, which is a model thinking in
+       * silence. So `none` gets adaptive thinking with no display and the
+       * lowest effort: it still reasons, because it cannot be told not to,
+       * and nothing is streamed for the panel to draw a box around.
+       */
+      thinkingFields = {
+        thinking: wantsReasoning ? { type: 'adaptive', display: 'summarized' } : { type: 'adaptive' },
+        output_config: { effort: rung ?? 'low' },
+      };
+    } else if (wantsReasoning) {
+      // A stated budget wins over the rung. This wire takes the number, and the
+      // rung is only ever this layer's approximation of one — a caller asking
+      // for 32k that arrives as `medium` is handed 2048, a sixteenth of what it
+      // asked for, with nothing anywhere reporting the cut.
+      budget = Number.isFinite(thinkingBudget) && thinkingBudget > 0
+        ? Math.floor(thinkingBudget)
+        : (BUDGET_FOR_RUNG[effort] ?? 2048);
+      thinkingFields = { thinking: { type: 'enabled', budget_tokens: budget } };
+      // The cap has to clear the budget or the reply has no room at all.
+      if (maxOutputTokens <= budget) maxOutputTokens = budget + 2048;
+    }
+    const thinks = Boolean(thinkingFields.thinking);
+
     return {
       model,
-      maxOutputTokens: maxTokens ?? config.maxTokens ?? stated.maxOutputTokens ?? 8192,
+      maxOutputTokens,
       stream: true,
-      effort: rung,
+      effort: adaptive ? (rung ?? 'low') : null,
       /*
        * Which dialect this model's thinking is asked for in, and whether any
        * of it comes back as words.
@@ -126,11 +226,18 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
        * reasoning would appear. Overview exists to show what is sent.
        */
       thinking: adaptive
-        ? (rung ? 'adaptive · summarized' : 'adaptive · quiet')
-        : (rung ? 'budget · summarized' : 'off'),
-      // Never sent beside thinking, which is every request but an unreasoned
-      // one on a budget model.
-      temperature: adaptive || rung ? null : (config.temperature ?? 0.7),
+        ? (wantsReasoning ? 'adaptive · summarized' : 'adaptive · quiet')
+        : (budget ? `budget ${budget} · summarized` : 'off'),
+      thinkingBudget: budget,
+      thinkingFields,
+      /*
+       * No temperature beside thinking, in either dialect.
+       *
+       * Anthropic refuses any temperature but 1 on a request that thinks — it is
+       * a rejected request rather than a cooler reply. Otherwise only the one a
+       * caller passed: the route passes none, so a chat turn carries none.
+       */
+      temperature: !thinks && Number.isFinite(temperature) ? temperature : null,
       contextSize: null,
     };
   }
@@ -153,7 +260,10 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
       return;
     }
 
-    const model = toWireModel(reqModel || currentModel());
+    // One resolution for the body and for Overview: model, output cap, thinking
+    // and temperature are all read off `describe`.
+    const params = describe({ maxTokens, effort: turnEffort, model: reqModel || currentModel(), thinkingBudget, temperature });
+    const { model } = params;
     function formatClaudeContent(content) {
       if (typeof content === 'string') return content;
       if (Array.isArray(content)) {
@@ -185,100 +295,38 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
       content: formatClaudeContent(m.content),
     }));
 
-    const effort = turnEffort ?? currentEffort();
-    const isApiKey = Boolean(token.startsWith('sk-ant-api'));
-    let effectiveSystem = system;
-    if (!isApiKey) {
-      const BILLING_HEADER = config.subs?.claude?.billingHeader || CLAUDE_BILLING_HEADER;
-      if (!system) {
-        effectiveSystem = BILLING_HEADER;
-      } else if (typeof system === 'string') {
-        if (!system.includes('x-anthropic-billing-header')) {
-          effectiveSystem = `${BILLING_HEADER}\n${system}`;
-        }
-      } else if (Array.isArray(system)) {
-        const hasBilling = system.some((item) => typeof item?.text === 'string' && item.text.includes('x-anthropic-billing-header'));
-        if (!hasBilling) {
-          effectiveSystem = [{ type: 'text', text: BILLING_HEADER }, ...system];
-        }
-      }
-    }
+    // Whether the request asked for the reasoning in words: a summarized
+    // adaptive block or a budget. Read off what `describe` put on the wire, so
+    // the silent-block remark below answers to the same request.
+    const thinkingAsked = params.thinkingFields.thinking;
+    const wantsReasoning = thinkingAsked?.type === 'enabled' || thinkingAsked?.display === 'summarized';
+    const viaKey = isApiKey(token);
+    const effectiveSystem = withBillingHeader(system, { viaKey, header: billingHeader() });
 
     const reqBody = {
       model,
       messages: formatted,
-      max_tokens: maxTokens ?? describe().maxOutputTokens,
-      ...(temperature !== undefined ? { temperature } : {}),
+      max_tokens: params.maxOutputTokens,
+      ...(params.temperature !== null ? { temperature: params.temperature } : {}),
       stream: true,
       ...(effectiveSystem ? { system: effectiveSystem } : {}),
       ...(tools?.length ? { tools } : {}),
       ...(tools?.length && toolChoice ? { tool_choice: toAnthropicToolChoice(toolChoice) } : {}),
+      // The thinking dialect and its effort, exactly as `describe` resolved
+      // them for Overview — see the reasoning there.
+      ...params.thinkingFields,
     };
     const headers = {
       'anthropic-version': '2023-06-01',
       'content-type': 'application/json',
     };
-    if (isApiKey) {
+    if (viaKey) {
       headers['x-api-key'] = token;
     } else {
       headers['authorization'] = `Bearer ${token}`;
       headers['anthropic-beta'] = 'claude-code-20250219,oauth-2025-04-20';
       headers['user-agent'] = subUserAgent(SUB_ID, { config, home });
     }
-
-    /*
-     * The rung, or nothing. `none` is a rung on this subscription and it means
-     * "do not show me the working" — which is not the same as "do not think",
-     * and on an adaptive model the second is not on offer at any price.
-     */
-    const rung = effort && effort !== 'none' ? effort : null;
-    // A caller that named a budget wants the reasoning whatever the rung says.
-    const wantsReasoning = Boolean(rung) || Boolean(thinkingBudget);
-
-    if (thinksAdaptively(model)) {
-      /*
-       * Adaptive: the model decides how long to reason, and `display` decides
-       * whether it says any of it out loud.
-       *
-       * `summarized` is what makes the reasoning arrive as text — without it
-       * the blocks come back empty and signed, which is a model thinking in
-       * silence. So `none` gets adaptive thinking with no display and the
-       * lowest effort: it still reasons, because it cannot be told not to,
-       * and nothing is streamed for the panel to draw a box around.
-       */
-      reqBody.thinking = wantsReasoning
-        ? { type: 'adaptive', display: 'summarized' }
-        : { type: 'adaptive' };
-      reqBody.output_config = { effort: rung ?? 'low' };
-    } else if (wantsReasoning) {
-      const budgetMap = {
-        low: 1024,
-        medium: 2048,
-        high: 4096,
-        xhigh: 8192,
-        max: 16384,
-      };
-      // A stated budget wins over the rung. This wire takes the number, and the
-      // rung is only ever this layer's approximation of one — a caller asking
-      // for 32k that arrives as `medium` is handed 2048, a sixteenth of what it
-      // asked for, with nothing anywhere reporting the cut.
-      const budget = Number.isFinite(thinkingBudget) && thinkingBudget > 0
-        ? Math.floor(thinkingBudget)
-        : (budgetMap[effort] ?? 2048);
-      reqBody.thinking = { type: 'enabled', budget_tokens: budget };
-      if (reqBody.max_tokens <= budget) {
-        reqBody.max_tokens = budget + 2048;
-      }
-    }
-    /*
-     * No temperature beside thinking, in either dialect.
-     *
-     * Anthropic refuses any temperature but 1 on a request that thinks — it is
-     * a rejected request rather than a cooler reply — and the caller's 0.7 is a
-     * default nobody typed. The same rule the Antigravity adapter follows for
-     * the same wire.
-     */
-    if (reqBody.thinking) delete reqBody.temperature;
 
     let res;
     let fallbackUsed = false;
@@ -569,6 +617,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     // than per model, which is why there is no `byModel` here.
     get options() { return { efforts: EFFORTS, effort: currentEffort() }; },
     describe,
+    wireSystem,
     stream,
     test,
     setModel,

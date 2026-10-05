@@ -230,7 +230,7 @@ test('Overview reads the dialect the request is actually built in', async (t) =>
 
   assert.equal(provider.describe({ effort: 'high' }).thinking, 'adaptive · summarized');
   assert.equal(provider.describe({ effort: 'none' }).thinking, 'adaptive · quiet');
-  assert.equal(provider.describe({ model: 'claude-sonnet-4-6', effort: 'high' }).thinking, 'budget · summarized');
+  assert.equal(provider.describe({ model: 'claude-sonnet-4-6', effort: 'high' }).thinking, 'budget 4096 · summarized');
   assert.equal(provider.describe({ model: 'claude-sonnet-4-6', effort: 'none' }).thinking, 'off');
   assert.equal(provider.describe({ effort: 'high' }).temperature, null, 'never sent beside thinking');
 });

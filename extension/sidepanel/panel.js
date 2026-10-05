@@ -9715,6 +9715,10 @@ async function refreshSentBody() {
     // the agent composed the preview for whatever the provider was pointed at,
     // so a skill's context floor was measured against the wrong model.
     model: selectedProvider && provider === selectedProvider ? selectedModel ?? undefined : undefined,
+    // And its rung, the same value a turn sends. Without it the agent described
+    // the subscription's stored rung — Overview read `medium` on a conversation
+    // set to `max` — or, on an OpenAI-compatible endpoint, none at all.
+    effort: selectedProvider && provider === selectedProvider ? appliedEffort ?? undefined : undefined,
     system: systemForTurn() || undefined,
     // Named, so the preview is composed with this conversation's memory and
     // its chosen skills — a preview of somebody else's turn is worse than none.

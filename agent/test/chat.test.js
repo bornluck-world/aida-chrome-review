@@ -572,7 +572,9 @@ test('a skill floor is measured against the conversation\'s model, not the one t
   // the web panel (D210).
   const background = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
   assert.match(panel, /model: selectedProvider && provider === selectedProvider \? selectedModel \?\? undefined : undefined,/);
-  assert.match(background, /\[MSG\.CHAT_PREVIEW\]: \(\{ provider, model, system, sessionId \}\) => agent\.previewChat\(\{ provider, model, system, sessionId \}\)/);
+  // And its rung beside the model, through the same hop (D270).
+  assert.match(panel, /effort: selectedProvider && provider === selectedProvider \? appliedEffort \?\? undefined : undefined,/);
+  assert.match(background, /\[MSG\.CHAT_PREVIEW\]: \(\{ provider, model, effort, system, sessionId \}\) => agent\.previewChat\(\{ provider, model, effort, system, sessionId \}\)/);
 });
 
 test('the skill list says which skills a conversation gets without choosing', async (t) => {

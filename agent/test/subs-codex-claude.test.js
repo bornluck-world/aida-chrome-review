@@ -1688,8 +1688,21 @@ test('an unset effort falls back to the subscription default, not a shared mediu
     assert.equal(subEffort('claude', { home, fallback: 'high' }), 'high');
     assert.equal(subEffort('codex', { home, fallback: 'max' }), 'max');
     assert.equal(subEffort('antigravity', { home, fallback: 'none' }), 'none');
-    // And with no fallback given, the old shared default still stands.
-    assert.equal(subEffort('claude', { home }), 'medium');
+    // And with no fallback given there is no rung: the store no longer invents
+    // a shared `medium` for a caller that forgot to say (D270).
+    assert.equal(subEffort('claude', { home }), null);
+
+    // Nor does saving one. A record saved without a rung has none, so the
+    // descriptor's default answers — `medium` written here used to outrank
+    // Codex's `max` and Claude's `high` on every read.
+    const { saveSub, readSub } = await import('../src/subs/store.js');
+    saveSub('codex', { refreshToken: 'r-fixture' }, { home });
+    assert.equal('effort' in readSub('codex', { home }), false);
+    assert.equal(subEffort('codex', { home, fallback: 'max' }), 'max');
+    // A rung somebody chose survives a later save that does not mention one.
+    saveSub('codex', { refreshToken: 'r-fixture', effort: 'low' }, { home });
+    saveSub('codex', { refreshToken: 'r-next' }, { home });
+    assert.equal(subEffort('codex', { home, fallback: 'max' }), 'low');
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

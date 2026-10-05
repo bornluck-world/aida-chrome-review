@@ -22,6 +22,11 @@ function toWireModel(id) {
   return CODEX_ALIASES[id] || id;
 }
 
+/** A platform API key rather than a ChatGPT session token, which is a JWT. */
+function isApiKey(token) {
+  return Boolean(token) && token.startsWith('sk-') && !token.includes('.');
+}
+
 /**
  * OpenAI Responses API (/backend-api/codex/responses or /v1/responses)
  * expects flattened tools where 'name', 'description', 'parameters' sit directly on the tool.
@@ -87,16 +92,49 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
 
   const limitsNow = () => subLimits(SUB_ID, currentModel(), storeOpts) ?? {};
 
-  function describe({ maxTokens = null, effort: reqEffort = null } = {}) {
-    const stated = limitsNow();
+  /**
+   * The parameters a turn carries, and `stream` builds its body from this.
+   *
+   * It used to be a second resolution beside the one `stream` made, and the two
+   * had drifted: it ignored the model it was asked about and named whichever
+   * one the provider was pointed at, and it reported an output cap and a
+   * temperature that neither path sends. Overview read `gpt-6-astra`, 128,000
+   * and 0.7 for a request carrying `gpt-6-luna` and neither field.
+   *
+   * Synchronous, so the API-key path is told apart by the stored record rather
+   * than by a live token.
+   *
+   * **No `maxTokens` parameter.** Neither path forwards one: the subscription
+   * backend rejects `max_output_tokens` outright and the Chat Completions branch
+   * never set a cap. A field that is not on the wire is not reported as if it were.
+   */
+  function describe({ effort: reqEffort = null, model: forModel = null, temperature = undefined, viaKey = null } = {}) {
+    // `stream` passes the answer its real token gave. A preview has no token,
+    // so it reads the one `accessToken` would return, in its order: a stored
+    // access token first, then an API key.
+    if (viaKey === null) {
+      const stored = readSub(SUB_ID, storeOpts);
+      viaKey = isApiKey(stored?.accessToken || stored?.apiKey || '');
+    }
+    let model = toWireModel(forModel || currentModel());
+    // The subscription backend has no `turbo`. The fallback id `currentModel`
+    // returns with nothing ticked is swapped for a family member that is.
+    if (!viaKey && model === 'gpt-5.6-turbo') {
+      model = offered().find((m) => m.startsWith('gpt-5.6-')) || 'gpt-5.6-sol';
+    }
     const effort = reqEffort ?? currentEffort();
+    const rung = effort && effort !== 'none' ? effort : null;
     return {
-      model: currentModel(),
-      maxOutputTokens: maxTokens ?? config.maxTokens ?? stated.maxOutputTokens ?? 4096,
+      model,
+      maxOutputTokens: null,
       stream: true,
-      effort: effort && effort !== 'none' ? effort : null,
-      thinking: 'adaptive',
-      temperature: config.temperature ?? 0.7,
+      effort: rung,
+      // What the Responses body asks for beside the rung. The Chat Completions
+      // branch sends `reasoning_effort` alone.
+      thinking: rung && !viaKey ? 'summary auto' : null,
+      // Forwarded on the Responses path when a caller names one; the route
+      // never does, so a chat turn carries none.
+      temperature: !viaKey && Number.isFinite(temperature) ? temperature : null,
       contextSize: null,
     };
   }
@@ -120,16 +158,12 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     }
 
     const stored = readSub(SUB_ID, storeOpts);
-    const isApiKey = Boolean(token.startsWith('sk-') && !token.includes('.'));
+    const viaKey = isApiKey(token);
     const accountId = stored?.accountId;
-    let model = toWireModel(reqModel || currentModel());
-
-    if (!isApiKey && model === 'gpt-5.6-turbo') {
-      const offeredList = offered();
-      model = offeredList.find((m) => m.startsWith('gpt-5.6-')) || 'gpt-5.6-sol';
-    }
-
-    const effort = turnEffort ?? currentEffort();
+    // One resolution for the body and for Overview: the model, the rung and the
+    // temperature are read off `describe`, never worked out again here.
+    const params = describe({ model: reqModel, effort: turnEffort, temperature, viaKey });
+    const { model, effort } = params;
     // Two questions, and they had one answer between them. *Whether to send the
     // tools* is about the request; *who runs them* is about who owns the
     // machine they run on. Tying both to `executeTool` meant a caller that owns
@@ -138,7 +172,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     const sendTools = Boolean(tools?.length);
     const runTools = sendTools && typeof executeTool === 'function';
 
-    if (!isApiKey) {
+    if (!viaKey) {
       // ChatGPT subscription backend (Responses API)
       function formatResponsesContent(content) {
         if (typeof content === 'string') return content;
@@ -234,7 +268,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           //
           // The platform Responses endpoint does accept it; this adapter only
           // reaches that one with an API key, and that path is the branch below.
-          ...(temperature !== undefined ? { temperature } : {}),
+          ...(params.temperature !== null ? { temperature: params.temperature } : {}),
           ...(sendTools ? { tools: asResponsesTools(tools) } : {}),
           ...(sendTools && toolChoice ? { tool_choice: toResponsesToolChoice(toolChoice) } : {}),
         };
@@ -669,7 +703,12 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     get model() { return currentModel(); },
     get contextTokens() { return limitsNow().contextTokens ?? 128000; },
     get models() {
-      return offered().map((id) => ({ id, vendor: 'openai', contextTokens: subLimits(SUB_ID, id, storeOpts)?.contextTokens }));
+      // The output ceiling rides here rather than on `describe`, which reports
+      // only what a request carries — and no Codex request carries a cap.
+      return offered().map((id) => {
+        const stated = subLimits(SUB_ID, id, storeOpts);
+        return { id, vendor: 'openai', contextTokens: stated?.contextTokens, maxOutputTokens: stated?.maxOutputTokens };
+      });
     },
     // Whether this subscription can answer at all. `currentModel()` falls back
     // to a hard-coded id when nothing is ticked, so a signed-out subscription
