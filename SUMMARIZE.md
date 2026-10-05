@@ -264,6 +264,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D265](#d265) | Any conversation can be attached to another as a subagent | 2026-10-02 |
 | [D266](#d266) | A round's agent calls run together, and an agent with no instruction is flagged and can be given one | 2026-10-04 |
 | [D267](#d267) | Flow reads ChatGPT's current layout, and types into the composer on screen | 2026-10-05 |
+| [D268](#d268) | A row in the Tabs picker is as tall as its content | 2026-10-05 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -14336,3 +14337,17 @@ declared in each of the five page functions. Mutation — the bare lookup put
 back in `pageSubmit` — fails two of them. **Not yet verified: a full Flow run
 to completion**, and Stop and the generating flag during a live reply —
 handed to the user, who chose to run it. Root `npm test`: 1,510 total, 1,502 passing, 4 failing, 0 cancelled, 4 skipped (Windows). None of the four is in the site or page-submit files: two are Windows' `0o666 !== 0o600` (`endpoints.test.js`, `web-login-lock.test.js`, [D191](#d191)); the D265 stop test, failing on every run since [D266](#d266); and `extension-version.test.js:192`, expecting `claude-cli/2.1.288` where the configured fallback is `2.1.280` after the user-agent refresh in 8c1367c.
+
+## D268
+
+### A row in the Tabs picker is as tall as its content
+
+`.popover-item` sets `min-height: 32px`, and every popover row inherits it. A
+row in the Tabs picker carries a title, a URL line and where the tab is, so the
+floor added nothing there except empty space under short rows.
+
+It is lifted for that list alone, with `#tabList .popover-item { min-height: 0; }`.
+`.popover-item` itself is unchanged, because the models panel and the other
+popovers share it and their one-line rows still want the height.
+
+CSS only; no test pins a row's height.

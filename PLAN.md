@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Tabs picker rows lose their minimum height — 2026-10-05
+
+Settled in [D268](SUMMARIZE.md#d268). `#tabList .popover-item { min-height: 0; }`
+lifts the 32px floor for the Tabs picker only; other popovers keep it.
+
 ### Flow reads ChatGPT's current layout — 2026-10-05
 
 Settled in [D267](SUMMARIZE.md#d267). New reply and answer-body selectors,
