@@ -16,6 +16,15 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### OpenRouter caches the prefix, keyed by the conversation — 2026-10-06
+
+Settled in [D274](SUMMARIZE.md#d274), from the branch
+`feat/openrouter-prompt-caching`. An OpenRouter turn in a conversation sends
+the conversation's id as `session_id` in the request body, and a top-level
+`cache_control: { type: 'ephemeral' }`. Cache reads and writes are normalized
+and banked into `turnCached` and `turnCacheWrite`, and the gateway no longer
+counts them twice.
+
 ### Claude caches its prefix, and its system prompt arrives — 2026-10-06
 
 Settled in [D271](SUMMARIZE.md#d271), from the branch

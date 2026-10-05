@@ -1593,6 +1593,41 @@ test('usage in the OpenAI dialect is read too', async (t) => {
   assert.equal(usage.output_tokens, 2);
 });
 
+test('a cached OpenAI-dialect turn is not counted twice on either wire', async (t) => {
+  // OpenRouter's `prompt_tokens` is the whole prompt, with the cache a
+  // breakdown inside it; Anthropic's `input_tokens` is the uncached part, and a
+  // client adds the cache to it. Copied across as it was, 800 cached tokens
+  // reached Claude Code as 1,000 + 800 + 150.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  withProvider(agent, {
+    name: 'stub', type: 'stub', model: 'stub-model',
+    async *stream() {
+      yield { type: 'text', text: 'hi' };
+      yield {
+        type: 'done',
+        stopReason: 'end_turn',
+        usage: { prompt_tokens: 1000, completion_tokens: 2, cache_read_input_tokens: 800, cache_creation_input_tokens: 150 },
+      };
+    },
+    async test() { return { ok: true }; },
+  });
+
+  const anthropic = sseEvents(await (await gatewayPost(agent, { model: 'gemini-3.8-flash-high', messages: [] })).text())
+    .find((e) => e.type === 'message_delta').usage;
+  assert.equal(anthropic.input_tokens, 50, 'the uncached part only');
+  assert.equal(anthropic.cache_read_input_tokens, 800);
+  assert.equal(anthropic.cache_creation_input_tokens, 150);
+  assert.equal(anthropic.input_tokens + anthropic.cache_read_input_tokens + anthropic.cache_creation_input_tokens, 1000,
+    'what a client adds up is the prompt that was sent');
+
+  const responses = (await (await post(agent, '/v1/responses', { model: 'gemini-3.8-flash-high', input: 'hi' })).json()).usage;
+  assert.equal(responses.input_tokens, 1000, 'the Responses wire counts the whole prompt, as OpenAI does');
+  assert.deepEqual(responses.input_tokens_details, { cached_tokens: 800 });
+  assert.equal(responses.total_tokens, 1002);
+});
+
 test('thinking is relayed when the request asked for it, and dropped when it did not', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());

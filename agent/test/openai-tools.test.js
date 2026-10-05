@@ -33,6 +33,21 @@ function withFetch(responses, fn) {
   });
 }
 
+
+/** Swap global fetch and capture full requests including headers. */
+function withFetchReq(responses, fn) {
+  const real = globalThis.fetch;
+  const requests = [];
+  let call = 0;
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+    return responses[Math.min(call++, responses.length - 1)]();
+  };
+  return Promise.resolve(fn(requests)).finally(() => {
+    globalThis.fetch = real;
+  });
+}
+
 const provider = (models) => createOpenAICompatProvider({
   name: 'test',
   apiKey: 'k',
@@ -1033,4 +1048,120 @@ test('the rungs and the caps belong to the model the turn named', async () => {
   assert.equal(p.describe({ model: 'thinker' }).model, 'thinker');
   assert.equal(p.describe({ model: 'thinker' }).maxOutputTokens, 64_000);
   assert.equal(p.describe().model, 'plain', 'and with nothing named it still answers for the selection');
+});
+
+
+test('OpenRouter prompt caching: the conversation id as session_id in the body, and top-level cache_control', async () => {
+  const orProvider = createOpenAICompatProvider({
+    name: 'openrouter',
+    apiKey: 'sk-or-test',
+    config: {
+      baseUrl: 'https://openrouter.ai/api/v1',
+      vendor: 'openrouter',
+      model: 'openai/gpt-5.6-luna',
+    },
+  });
+
+  await withFetchReq([() => sse([delta({ content: 'hello' }), delta({}, 'stop')])], async (reqs) => {
+    await drain(orProvider.stream({
+      messages: [{ role: 'user', content: 'test message' }],
+      sessionId: 'c-muvnqsn5-9x30',
+    }));
+    assert.equal(reqs.length, 1);
+    assert.equal(reqs[0].body.session_id, 'c-muvnqsn5-9x30');
+    assert.deepEqual(reqs[0].body.cache_control, { type: 'ephemeral' });
+    // The body is enough: no header carries it as well.
+    assert.equal(reqs[0].headers['x-session-id'], undefined);
+  });
+
+  // When sessionId is missing, session_id and cache_control are omitted
+  await withFetchReq([() => sse([delta({ content: 'hello' }), delta({}, 'stop')])], async (reqs) => {
+    await drain(orProvider.stream({
+      messages: [{ role: 'user', content: 'test message' }],
+    }));
+    assert.equal(reqs.length, 1);
+    assert.equal(reqs[0].body.session_id, undefined);
+    assert.equal(reqs[0].body.cache_control, undefined);
+    assert.equal(reqs[0].headers['x-session-id'], undefined);
+  });
+});
+
+test('Non-OpenRouter provider does not send session_id or cache_control', async () => {
+  const customProvider = createOpenAICompatProvider({
+    name: 'custom',
+    apiKey: 'k',
+    config: {
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4o',
+    },
+  });
+
+  await withFetchReq([() => sse([delta({ content: 'hello' }), delta({}, 'stop')])], async (reqs) => {
+    await drain(customProvider.stream({
+      messages: [{ role: 'user', content: 'test' }],
+      sessionId: 'c-muvnqsn5-9x30',
+    }));
+    assert.equal(reqs.length, 1);
+    assert.equal(reqs[0].body.session_id, undefined);
+    assert.equal(reqs[0].body.cache_control, undefined);
+    assert.equal(reqs[0].headers['x-session-id'], undefined);
+  });
+});
+
+test('cached tokens from prompt_tokens_details are normalized and tracked across rounds', async () => {
+  const p = provider([{ id: 'm', tools: true }]);
+  const chunksRound1 = [
+    delta({ tool_calls: [{ index: 0, id: 'c1', function: { name: 'run_powershell', arguments: '{"command":"ls"}' } }] }),
+    delta({}, 'tool_calls'),
+    { usage: { prompt_tokens: 1000, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 800, cache_write_tokens: 200 } } },
+  ];
+  const chunksRound2 = [
+    delta({ content: 'Done' }),
+    delta({}, 'stop'),
+    { usage: { prompt_tokens: 1200, completion_tokens: 30, prompt_tokens_details: { cached_tokens: 950 } } },
+  ];
+
+  await withFetch([() => sse(chunksRound1), () => sse(chunksRound2)], async () => {
+    const events = await drain(p.stream({
+      messages: [{ role: 'user', content: 'run it' }],
+      tools: [{ name: 'run_powershell', description: 'run', input_schema: { type: 'object' } }],
+      executeTool: async () => ({ content: 'output' }),
+    }));
+    const done = events.at(-1);
+    assert.equal(done.type, 'done');
+    // Last request occupancy
+    assert.equal(done.usage.prompt_tokens, 1200);
+    assert.equal(done.usage.cache_read_input_tokens, 950);
+    // Preserves original prompt_tokens_details
+    assert.equal(done.usage.prompt_tokens_details.cached_tokens, 950);
+    // Cumulative across all requests
+    assert.equal(done.usage.turnPrompt, 2200);
+    assert.equal(done.usage.turnCompletion, 80);
+    assert.equal(done.usage.turnCalls, 2);
+    assert.equal(done.usage.turnCached, 1750, '800 + 950 cached tokens banked');
+    assert.equal(done.usage.turnCacheWrite, 200, '200 cache write tokens banked');
+  });
+});
+
+test("a caller's cache_control on a text content block survives asContent", async () => {
+  const p = provider([{ id: 'm', images: true }]);
+  await withFetch([() => sse([delta({ content: 'hi' }), delta({}, 'stop')])], async (sent) => {
+    await drain(p.stream({
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'cached prefix', cache_control: { type: 'ephemeral' } },
+            { type: 'text', text: 'turn query' },
+          ],
+        },
+      ],
+    }));
+    assert.equal(sent.length, 1);
+    const content = sent[0].messages[0].content;
+    assert.equal(content[0].text, 'cached prefix');
+    assert.deepEqual(content[0].cache_control, { type: 'ephemeral' });
+    assert.equal(content[1].text, 'turn query');
+    assert.equal(content[1].cache_control, undefined);
+  });
 });

@@ -269,6 +269,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D270](#d270) | Overview reports the request a turn sends: Codex and Claude build it from `describe()`, and the subs store invents no rung | 2026-10-06 |
 | [D271](#d271) | Claude asks for prompt caching, and its system prompt reaches the model | 2026-10-06 |
 | [D272](#d272) | Loading covers for sign-in, the first view and a conversation switch; agents are `#aN`; the Chat tabs reordered | 2026-10-05 |
+| [D274](#d274) | OpenRouter caches the prefix, keyed by the conversation, and the gateway counts the cache once | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -14634,3 +14635,49 @@ each caught.
 Root `npm test`: 1,535 total, 1,503 passing, 7 failing. The failing set is a
 clean `master` worktree's, by name, with no additions.
 
+## D274
+
+### OpenRouter caches the prefix, keyed by the conversation, and the gateway counts the cache once
+
+**From the branch `feat/openrouter-prompt-caching`.** OpenRouter requests
+carried no session binding and no cache directive, so a multi-turn
+conversation could land on a different upstream each turn and miss whatever
+the last one had cached.
+
+- **`session_id` in the body, and nothing else.** An OpenRouter turn in a
+  conversation sends the conversation's id (`c-…`) as `session_id`, so its
+  rounds and turns stay on one upstream. No header carries it as well, and the
+  gateway does not forward a caller's own `session_id`: the key is always an
+  AIDA conversation.
+- **Top-level `cache_control: { type: 'ephemeral' }`** on the same requests,
+  for OpenRouter to place the breakpoint on the last cacheable block. A
+  caller's own `cache_control` on a text part survives `asContent`.
+- **Only where it pays.** A request with no conversation — a summary, a run
+  description, `test()` — sends neither field, and no other OpenAI-compatible
+  endpoint ever does.
+- **Cache telemetry.** `prompt_tokens_details.cached_tokens` and
+  `cache_write_tokens` are also reported as `cache_read_input_tokens` and
+  `cache_creation_input_tokens` (one helper, `withCacheCounts`), and
+  `turnCached` / `turnCacheWrite` sum them across a turn's rounds.
+
+**The gateway counted a cached turn twice, and now does not.** The two
+dialects disagree about the input count: OpenAI's `prompt_tokens` is the whole
+prompt with the cache a breakdown inside it, and Anthropic's `input_tokens` is
+the uncached part, to which a client adds the cache. `anthropicUsage` copied
+`prompt_tokens` into `input_tokens` beside the new cache fields, so 800 cached
+tokens of a 1,000-token prompt reached Claude Code as 1,950. It now subtracts
+the cache when it falls back to `prompt_tokens`; and `responsesUsage`, which
+builds on it, adds the cache back, because the Responses wire counts like
+OpenAI and reports the cached part as `input_tokens_details.cached_tokens`.
+
+Not verified against OpenRouter itself from here (openrouter.ai is outside this
+environment's network): the tests pin what is sent and how usage is read. A
+cached second turn — `prompt_tokens_details.cached_tokens` above zero — is the
+live check.
+
+Tests: `openai-tools.test.js` — `session_id` and `cache_control` in the body and
+no header; neither without a conversation, nor on another endpoint; usage
+normalized and banked across rounds; a text part's `cache_control` kept.
+`subs-codex-claude.test.js` — a cached OpenAI-dialect turn adds up to the
+prompt sent on `/v1/messages`, and is the whole prompt with its cached part on
+`/v1/responses`; restoring the old copy fails it.

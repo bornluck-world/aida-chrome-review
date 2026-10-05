@@ -68,6 +68,32 @@ function toolChoiceFor(choice) {
   return 'auto';
 }
 
+/**
+ * The cache reads and writes in an OpenAI-dialect usage block.
+ *
+ * OpenRouter reports them under `prompt_tokens_details`; a gateway that
+ * already speaks the Anthropic names is read as well. Either way they are a
+ * **breakdown of** `prompt_tokens`, which stays the total — the gateway is
+ * what turns that into Anthropic's uncached `input_tokens`.
+ */
+function cacheCounts(usage) {
+  return {
+    cached: usage?.prompt_tokens_details?.cached_tokens ?? usage?.cache_read_input_tokens,
+    cacheWrite: usage?.prompt_tokens_details?.cache_write_tokens ?? usage?.cache_creation_input_tokens,
+  };
+}
+
+/** A usage block with its cache counts also under the Anthropic names, or null. */
+function withCacheCounts(usage) {
+  if (!usage) return null;
+  const { cached, cacheWrite } = cacheCounts(usage);
+  return {
+    ...usage,
+    ...(Number.isFinite(cached) ? { cache_read_input_tokens: cached } : {}),
+    ...(Number.isFinite(cacheWrite) ? { cache_creation_input_tokens: cacheWrite } : {}),
+  };
+}
+
 export function createOpenAICompatProvider({ name, config, apiKey }) {
   if (!config.baseUrl) {
     throw new ProviderError('missing_base_url', `${name}: baseUrl is required`);
@@ -82,6 +108,9 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     );
   }
   const baseUrl = config.baseUrl.replace(/\/+$/, '');
+  const isOpenRouter = config.vendor === 'openrouter'
+    || baseUrl.includes('openrouter.ai')
+    || name === 'openrouter';
   // Mutable, because switching model is a setting rather than a rebuild: an
   // endpoint that serves hundreds of models is the same endpoint whichever one
   // you ask for, so there is nothing to tear down and nothing to reload.
@@ -556,7 +585,11 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     if (!takesImages) return flatten(content);
     return content.map((part) => (part.type === 'image'
       ? { type: 'image_url', image_url: { url: part.url ?? `data:${part.mediaType};base64,${part.data}` } }
-      : { type: 'text', text: part.text }));
+      : {
+        type: 'text',
+        text: part.text,
+        ...(part.cache_control ? { cache_control: part.cache_control } : {}),
+      }));
   }
 
   /**
@@ -576,11 +609,12 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
    * used — so the label and the wire agreed with each other and neither
    * agreed with the picker.
    */
-  async function* stream({ messages, system, maxTokens, signal, tools, toolChoice, executeTool, effort = null, model: reqModel = null }) {
+  async function* stream({ messages, system, maxTokens, signal, tools, toolChoice, executeTool, effort = null, model: reqModel = null, sessionId = null }) {
     // Sending the tools and running them are separate decisions — the same
     // split as codex.js. A caller with no executor owns its tools itself.
     const sendTools = Boolean(tools?.length);
     const useTools = sendTools && typeof executeTool === 'function';
+    const validSessionId = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
     // A model that cannot see gets the text and a note where the picture was,
     // rather than a request the vendor rejects wholesale. The panel does not
     // let you attach one to such a model, but a model can be *switched* after
@@ -614,6 +648,9 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       spent.calls += 1;
       if (Number.isFinite(usage?.prompt_tokens)) { spent.prompt += usage.prompt_tokens; spent.reported = true; }
       if (Number.isFinite(usage?.completion_tokens)) { spent.completion += usage.completion_tokens; spent.reported = true; }
+      const { cached, cacheWrite } = cacheCounts(usage);
+      if (Number.isFinite(cached)) spent.cached = (spent.cached ?? 0) + cached;
+      if (Number.isFinite(cacheWrite)) spent.cacheWrite = (spent.cacheWrite ?? 0) + cacheWrite;
     };
     for (;;) {
       const collected = { text: '', calls: [], finishReason: null, usage: null };
@@ -644,6 +681,14 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
           ...knobs(effort, params.model),
           ...(sendTools ? { tools: asFunctions(tools) } : {}),
           ...(sendTools && toolChoice ? { tool_choice: toolChoiceFor(toolChoice) } : {}),
+          // OpenRouter only, and only for a turn in a conversation: the
+          // conversation's id as `session_id` keeps its rounds and turns on
+          // one upstream, where the prefix just cached is, and the top-level
+          // breakpoint caches up to the last block.
+          ...(isOpenRouter && validSessionId ? {
+            session_id: validSessionId,
+            cache_control: { type: 'ephemeral' },
+          } : {}),
         },
         signal,
         collected,
@@ -659,7 +704,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
           try { input = call.function?.arguments ? JSON.parse(call.function.arguments) : {}; } catch { input = {}; }
           yield { type: 'tool_use', id: call.id, callId: call.id, name: call.function?.name, input, arguments: call.function?.arguments };
         }
-        yield doneEvent('tool_use', collected.usage);
+        yield doneEvent('tool_use', withCacheCounts(collected.usage));
         return;
       }
 
@@ -707,16 +752,19 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
          * must leave `null` here rather than a set of zeroes, or the panel
          * draws a total nobody measured.
          */
+        const finalUsage = withCacheCounts(collected.usage);
         yield doneEvent(
           collected.finishReason ?? 'end_turn',
           spent.reported
             ? {
-              ...collected.usage,
+              ...finalUsage,
               turnPrompt: spent.prompt,
               turnCompletion: spent.completion,
               turnCalls: spent.calls,
+              ...(spent.cached !== undefined ? { turnCached: spent.cached } : {}),
+              ...(spent.cacheWrite !== undefined ? { turnCacheWrite: spent.cacheWrite } : {}),
             }
-            : collected.usage,
+            : finalUsage,
         );
         return;
       }

@@ -31,9 +31,18 @@ function anthropicStopReason(stopReason, sawToolUse) {
 // both pairs, everything else only the OpenAI one. Reading a single pair meant
 // a real count was there and went unread, which is worse than not having it —
 // the estimate it fell back to (text length / 4) looks like a measurement.
+//
+// The two dialects also disagree about what the input count *is*. Anthropic's
+// `input_tokens` is the uncached part only, and a client adds the cache reads
+// and writes to it for the whole prompt; OpenAI's `prompt_tokens` is already
+// the whole prompt, with the cached part a breakdown inside it. Copied across
+// as it was, a cached OpenRouter turn reached Claude Code counted twice.
 function anthropicUsage(usage) {
   if (!usage) return { input_tokens: 0, output_tokens: 0 };
-  const input = usage.input_tokens ?? usage.prompt_tokens ?? 0;
+  const cacheRead = Number.isFinite(usage.cache_read_input_tokens) ? usage.cache_read_input_tokens : 0;
+  const cacheWrite = Number.isFinite(usage.cache_creation_input_tokens) ? usage.cache_creation_input_tokens : 0;
+  const input = usage.input_tokens
+    ?? (Number.isFinite(usage.prompt_tokens) ? Math.max(0, usage.prompt_tokens - cacheRead - cacheWrite) : 0);
   const output = usage.output_tokens ?? usage.completion_tokens ?? 0;
   return {
     input_tokens: Number.isFinite(input) ? input : 0,
@@ -46,9 +55,18 @@ function anthropicUsage(usage) {
 }
 
 /** The same numbers under the names the Responses wire uses. */
+// The Responses wire counts like OpenAI: `input_tokens` is the whole prompt,
+// and the cached part is a breakdown inside it.
 function responsesUsage(usage) {
-  const { input_tokens: input, output_tokens: output } = anthropicUsage(usage);
-  return { input_tokens: input, output_tokens: output, total_tokens: input + output };
+  const a = anthropicUsage(usage);
+  const cached = a.cache_read_input_tokens ?? 0;
+  const input = a.input_tokens + cached + (a.cache_creation_input_tokens ?? 0);
+  return {
+    input_tokens: input,
+    ...(cached ? { input_tokens_details: { cached_tokens: cached } } : {}),
+    output_tokens: a.output_tokens,
+    total_tokens: input + a.output_tokens,
+  };
 }
 
 /**

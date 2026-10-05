@@ -855,6 +855,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         model,
         effort: body.effort,
         signal: turn.signal,
+        sessionId: session?.id ?? body.sessionId ?? null,
         // For adapters whose runtime calls the tool itself rather than
         // handing back a `tool_use` event to be looped on. Anthropic ignores
         // this and keeps its own loop below; the local adapter closes over it
