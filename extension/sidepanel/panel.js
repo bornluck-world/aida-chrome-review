@@ -7001,8 +7001,35 @@ function watchResumedRun(run, opened) {
   port.postMessage({ type: 'start', jobId: run.jobId });
 }
 
+/*
+ * Which open is the latest, so an older one finishing late does not take the
+ * cover off a newer one still reading.
+ */
+let opening = 0;
+
+/**
+ * Open a conversation, with the transcript covered while it is read.
+ *
+ * Only for a switch: a sync re-reads the conversation already on screen, and
+ * covering it would blink the transcript every time another device writes.
+ * The cover waits a moment before showing, so a conversation that arrives at
+ * once never flashes it.
+ */
 async function openSession(id, { inPlace = false } = {}) {
   if (!id) return;
+  if (inPlace) return openSessionNow(id, { inPlace });
+  const mine = ++opening;
+  const cover = el('chatLoading');
+  const show = setTimeout(() => { if (cover && mine === opening) cover.hidden = false; }, 120);
+  try {
+    return await openSessionNow(id, { inPlace });
+  } finally {
+    clearTimeout(show);
+    if (cover && mine === opening) cover.hidden = true;
+  }
+}
+
+async function openSessionNow(id, { inPlace = false } = {}) {
   /*
    * Say what this panel now has open, so the agent knows which changes are
    * this device's business.
@@ -9949,11 +9976,11 @@ el('instructionsReset')?.addEventListener('click', async () => {
  */
 const CHAT_SECTIONS = [
   ['conversation', 'chatTabConversation', 'chatConversationPanel'],
-  ['instruction', 'chatTabInstruction', 'chatInstructionPanel'],
-  ['skill', 'chatTabSkill', 'chatSkillPanel'],
-  ['tools', 'chatTabTools', 'chatToolsPanel'],
-  ['memory', 'chatTabMemory', 'chatMemoryPanel'],
   ['agents', 'chatTabAgents', 'chatAgentsPanel'],
+  ['instruction', 'chatTabInstruction', 'chatInstructionPanel'],
+  ['tools', 'chatTabTools', 'chatToolsPanel'],
+  ['skill', 'chatTabSkill', 'chatSkillPanel'],
+  ['memory', 'chatTabMemory', 'chatMemoryPanel'],
   ['overview', 'chatTabOverview', 'chatOverviewPanel'],
 ];
 
@@ -10134,6 +10161,12 @@ function renderAgents() {
     line.className = 'agent-row';
     line.dataset.agent = row.id;
 
+    // The name the model calls it by — `#a1` for the first row — so what
+    // `ask_agent` says in the transcript can be matched to a row here.
+    const handle = document.createElement('span');
+    handle.className = 'agent-handle';
+    handle.textContent = `#a${index + 1}`;
+
     const listed = sessionList.find((s) => s.id === row.id) ?? null;
     const pick = document.createElement('select');
     pick.className = 'agent-conversation';
@@ -10165,7 +10198,7 @@ function renderAgents() {
     if (listed) actions.append(rebuildButton(row, listed, bare));
     actions.append(remove);
 
-    line.append(pick, model, actions);
+    line.append(handle, pick, model, actions);
     if (bare) {
       // What the parent's model is told about this agent is its title and the
       // first line of its instruction. With no instruction of its own that
@@ -10958,8 +10991,20 @@ getSettings().then((settings) => {
   }
   renderInstructions();
   refresh();
-  setView(activeView);
-});
+  setView(activeView).finally(endBoot);
+}).catch(endBoot);
+
+/*
+ * The boot cover goes once the first view has drawn — or failed to, since a
+ * panel that cannot reach the agent has to show the notice saying so. The
+ * timer is for a first view that never settles: a cover is a wait, not a
+ * place to be stuck.
+ */
+function endBoot() {
+  const cover = el('bootLoading');
+  if (cover) cover.hidden = true;
+}
+setTimeout(endBoot, 20_000);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) refresh();
 });

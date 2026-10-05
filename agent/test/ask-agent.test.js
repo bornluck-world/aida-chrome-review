@@ -163,7 +163,7 @@ function twoConversations(agent, { attach = {}, child = {} } = {}) {
 test('a parent asks an attached conversation, which answers in its own conversation with its own model', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
-  const parent = parentProvider({ call: { agent: 'price-scout', task: 'cheapest laptop?' } });
+  const parent = parentProvider({ call: { agent: '#a1', task: 'cheapest laptop?' } });
   const child = childProvider();
   withProviders(agent, [parent, child]);
   const { a, b } = twoConversations(agent);
@@ -173,7 +173,7 @@ test('a parent asks an attached conversation, which answers in its own conversat
   // Offered, by the name its title gives it.
   const offered = parent.seen.rounds[0].tools.find((tool) => tool.name === 'ask_agent');
   assert.ok(offered, 'the parent is offered ask_agent');
-  assert.deepEqual(offered.input_schema.properties.agent.enum, ['price-scout']);
+  assert.deepEqual(offered.input_schema.properties.agent.enum, ['#a1']);
   assert.match(offered.description, /Price Scout/);
 
   // The child ran as itself: its instruction, its history, its model.
@@ -203,7 +203,7 @@ test('a parent asks an attached conversation, which answers in its own conversat
 
   // And recorded in the parent as a run with who answered.
   const run = agent.ctx.sessions.get(a.id).messages.at(-1).tools?.[0];
-  assert.equal(run.agent.name, 'price-scout');
+  assert.equal(run.agent.name, '#a1');
   assert.equal(run.agent.sessionId, b.id);
   assert.equal(run.status, 'Agent: done');
   assert.equal(run.output, 'child answer');
@@ -212,7 +212,7 @@ test('a parent asks an attached conversation, which answers in its own conversat
 test('a model chosen on the attachment answers, and the conversation keeps its own binding', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
-  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
   const child = childProvider();
   const other = childProvider({ name: 'other', reply: 'other answer' });
   withProviders(agent, [parent, child, other]);
@@ -233,7 +233,7 @@ test('a model chosen on the attachment answers, and the conversation keeps its o
 test('a busy conversation answers busy at once, whether it is running a turn or compacting', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
-  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
   const child = childProvider();
   withProviders(agent, [parent, child]);
   const { a, b } = twoConversations(agent);
@@ -263,9 +263,9 @@ test('a name nobody attached is missing, and a conversation with no model says s
   const { a } = twoConversations(agent);
   await ask(agent, a.id);
   assert.equal(nobody.seen.result.status, 'missing');
-  assert.deepEqual(nobody.seen.result.attached, ['price-scout']);
+  assert.deepEqual(nobody.seen.result.attached, ['#a1']);
 
-  const unbound = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const unbound = parentProvider({ call: { agent: '#a1', task: 'go' } });
   withProviders(agent, [unbound, child]);
   const second = twoConversations(agent, { child: { provider: null, model: null } });
   await ask(agent, second.a.id);
@@ -276,7 +276,7 @@ test('a name nobody attached is missing, and a conversation with no model says s
 test('a child is never offered more than its parent: no shell for the child of a parent without one', async (t) => {
   const agent = await startTestAgent({ shellMode: 'auto' }, { shells: fakeShells(['bash']) });
   t.after(() => agent.close());
-  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
   const child = childProvider();
   withProviders(agent, [parent, child]);
   const { a } = twoConversations(agent);
@@ -292,7 +292,7 @@ test('a child is never offered more than its parent: no shell for the child of a
 test('a child with agents of its own is still not offered ask_agent', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
-  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
   const child = childProvider();
   withProviders(agent, [parent, child]);
   const { a, b } = twoConversations(agent);
@@ -307,7 +307,7 @@ test('a child with agents of its own is still not offered ask_agent', async (t) 
 test('the adapter that runs its own calls reaches the subagent the same way', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
-  const parent = executingParent({ call: { agent: 'price-scout', task: 'go' } });
+  const parent = executingParent({ call: { agent: '#a1', task: 'go' } });
   const child = childProvider();
   withProviders(agent, [parent, child]);
   const { a } = twoConversations(agent);
@@ -321,7 +321,7 @@ test('the adapter that runs its own calls reaches the subagent the same way', as
 test('a long reply is cut, and says where the rest is', async (t) => {
   const agent = await startTestAgent({ agents: { replyChars: 20 } });
   t.after(() => agent.close());
-  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
   const child = childProvider({ reply: 'x'.repeat(100) });
   withProviders(agent, [parent, child]);
   const { a } = twoConversations(agent);
@@ -336,7 +336,7 @@ test('a long reply is cut, and says where the rest is', async (t) => {
 test('stopping the parent stops the child', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
-  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
   const child = childProvider({ chunks: Array.from({ length: 200 }, () => 'slow '), everyMs: 20 });
   withProviders(agent, [parent, child]);
   const { a, b } = twoConversations(agent);
@@ -358,7 +358,7 @@ test('stopping the parent stops the child', async (t) => {
 test('stopping the child alone hands the parent "stopped" and lets it carry on', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
-  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
   const child = childProvider({ chunks: Array.from({ length: 200 }, () => 'slow '), everyMs: 20 });
   withProviders(agent, [parent, child]);
   const { a, b } = twoConversations(agent);
@@ -380,7 +380,7 @@ test('stopping the child alone hands the parent "stopped" and lets it carry on',
 test('no more than maxRunning children at once; the next one is told so', async (t) => {
   const agent = await startTestAgent({ agents: { maxRunning: 1 } });
   t.after(() => agent.close());
-  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
   const child = childProvider({ chunks: Array.from({ length: 30 }, () => 'slow '), everyMs: 10 });
   withProviders(agent, [parent, child]);
   const first = twoConversations(agent);
@@ -399,7 +399,7 @@ test('no more than maxRunning children at once; the next one is told so', async 
 test('a child\'s approval is put to the parent\'s readers, and parks when they leave', async (t) => {
   const agent = await startTestAgent({ shellMode: 'approve' }, { shells: fakeShells(['bash']) });
   t.after(() => agent.close());
-  const parent = parentProvider({ call: { agent: 'price-scout', task: 'go' } });
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
   let asked = false;
   const child = childProvider({
     async *before({ messages }) {

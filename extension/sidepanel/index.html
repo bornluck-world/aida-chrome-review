@@ -12,6 +12,14 @@
     <link rel="stylesheet" href="panel.css" />
   </head>
   <body class="panel">
+    <!--
+      Over everything until the first view has drawn. Straight after signing in
+      (or opening the panel) every list is still on its way, and a panel of
+      empty boxes reads as broken rather than as arriving. panel.js removes it.
+    -->
+    <div class="boot-cover" id="bootLoading" role="status" aria-live="polite">
+      <span class="tab-spinner" aria-hidden="true"></span><span>Loading AIDA…</span>
+    </div>
     <header class="bar">
       <div class="bar-left">
         <span class="dot" id="dot"></span>
@@ -815,11 +823,11 @@
       -->
       <nav class="chat-tabs" aria-label="Chat sections">
         <button class="chat-tab active" id="chatTabConversation" type="button" aria-selected="true">Conversation</button>
-        <button class="chat-tab" id="chatTabInstruction" type="button" aria-selected="false">Instruction</button>
-        <button class="chat-tab" id="chatTabSkill" type="button" aria-selected="false">Skill</button>
-        <button class="chat-tab" id="chatTabTools" type="button" aria-selected="false">Tools</button>
-        <button class="chat-tab" id="chatTabMemory" type="button" aria-selected="false">Memory</button>
         <button class="chat-tab" id="chatTabAgents" type="button" aria-selected="false">Agents</button>
+        <button class="chat-tab" id="chatTabInstruction" type="button" aria-selected="false">Instruction</button>
+        <button class="chat-tab" id="chatTabTools" type="button" aria-selected="false">Tools</button>
+        <button class="chat-tab" id="chatTabSkill" type="button" aria-selected="false">Skill</button>
+        <button class="chat-tab" id="chatTabMemory" type="button" aria-selected="false">Memory</button>
         <button class="chat-tab" id="chatTabOverview" type="button" aria-selected="false">Overview</button>
       </nav>
 
@@ -865,6 +873,10 @@
             stays unpositioned so a rail dot's balloon is never clipped.
           -->
           <div class="log-frame">
+            <!-- Over the transcript while another conversation is being read. -->
+            <div class="loading-cover" id="chatLoading" role="status" aria-live="polite" hidden>
+              <span class="tab-spinner" aria-hidden="true"></span><span>Loading conversation…</span>
+            </div>
             <main id="log" class="log" aria-live="polite">
               <div class="placeholder" id="empty">
                 <strong>Ready for a task.</strong>
@@ -982,6 +994,28 @@
       </div>
 
       <!--
+        Other conversations this one may ask as subagents. Two things per row
+        and nothing else: which conversation, and which model it answers with
+        here. Its name for the model is its row — #a1, #a2 — and the hint about
+        when to use it comes from the conversation's own instruction.
+      -->
+      <section class="chat-section" id="chatAgentsPanel" hidden>
+        <!-- The Models tab's head, so Add sits where Add endpoint does. -->
+        <div class="models-head agents-head">
+          <div>
+            <strong>Agents <span class="section-count" id="agentCount"></span></strong>
+            <span class="models-caption">
+              Conversations this one may hand a task to. Each answers in its own conversation, with
+              its own instruction, tools and history, and only its answer comes back here.
+            </span>
+          </div>
+          <button type="button" class="icon-button" id="agentAdd"
+            aria-label="Add another conversation as an agent" data-balloon-pos="left">Add agent</button>
+        </div>
+        <div class="section-list" id="agentList"></div>
+      </section>
+
+      <!--
         The instruction, and only the instruction. It is shown because it is
         sent: invisible, it made a model's behaviour look innate when it was
         being told. What the agent *adds* to it — skills, memory, tools — is
@@ -1007,19 +1041,6 @@
         </p>
       </section>
 
-      <section class="chat-section" id="chatSkillPanel" hidden>
-        <div class="section-head">
-          <span>Skills</span>
-          <span class="section-count" id="skillCount"></span>
-        </div>
-        <p class="section-note">
-          A skill adds instructions, and may <em>ask</em> for a tool it can never grant.
-          Unticking narrows what this conversation loads; it cannot switch on a skill
-          this surface does not declare.
-        </p>
-        <div class="section-list" id="skillList"></div>
-      </section>
-
       <section class="chat-section" id="chatToolsPanel" hidden>
         <div class="section-head">
           <span>Tools</span>
@@ -1032,6 +1053,19 @@
           never allowed to be the more permissive of the two.
         </p>
         <div class="section-list" id="toolList"></div>
+      </section>
+
+      <section class="chat-section" id="chatSkillPanel" hidden>
+        <div class="section-head">
+          <span>Skills</span>
+          <span class="section-count" id="skillCount"></span>
+        </div>
+        <p class="section-note">
+          A skill adds instructions, and may <em>ask</em> for a tool it can never grant.
+          Unticking narrows what this conversation loads; it cannot switch on a skill
+          this surface does not declare.
+        </p>
+        <div class="section-list" id="skillList"></div>
       </section>
 
       <section class="chat-section" id="chatMemoryPanel" hidden>
@@ -1061,28 +1095,6 @@
           Short-term — this conversation only
         </label>
         <textarea id="memoryShort" rows="6" spellcheck="false"></textarea>
-      </section>
-
-      <!--
-        Other conversations this one may ask as subagents. Two things per row
-        and nothing else: which conversation, and which model it answers with
-        here. Its name for the model and the hint about when to use it come
-        from the conversation's own title and instruction.
-      -->
-      <section class="chat-section" id="chatAgentsPanel" hidden>
-        <!-- The Models tab's head, so Add sits where Add endpoint does. -->
-        <div class="models-head agents-head">
-          <div>
-            <strong>Agents <span class="section-count" id="agentCount"></span></strong>
-            <span class="models-caption">
-              Conversations this one may hand a task to. Each answers in its own conversation, with
-              its own instruction, tools and history, and only its answer comes back here.
-            </span>
-          </div>
-          <button type="button" class="icon-button" id="agentAdd"
-            aria-label="Add another conversation as an agent" data-balloon-pos="left">Add agent</button>
-        </div>
-        <div class="section-list" id="agentList"></div>
       </section>
 
       <!--

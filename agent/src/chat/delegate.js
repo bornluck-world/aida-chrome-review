@@ -56,22 +56,20 @@ export function agentLimits(config) {
 }
 
 /**
- * What a conversation is called when it is offered as a subagent.
+ * What a conversation is called when it is offered as a subagent: `#a1`,
+ * `#a2`, `#a3`, by its row in the Agents tab.
  *
- * Derived, never stored: the Agents tab offers a conversation and a model and
- * nothing else, so the handle follows the title. Renaming the conversation
- * renames the agent. A title with nothing in `[a-z0-9]` — Chinese, say — is
- * `agent`, and the title itself still reaches the model in the description.
+ * Derived, never stored. A handle made from the title needed a `-2` the
+ * moment two titles matched and became `agent` for one with nothing in
+ * `[a-z0-9]`; a row number is unique by construction and is the same number
+ * the panel prints beside the row. The title and the hint still reach the
+ * model in the tool's description, which is what it chooses by.
+ *
+ * Numbered by position in `session.agents`, not among the ones still there,
+ * so a deleted conversation leaves a gap rather than renaming the rest.
  */
-export function slugOf(title) {
-  const slug = String(title ?? '')
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+/, '')
-    .slice(0, 32)
-    .replace(/-+$/, '');
-  return slug || 'agent';
+export function agentName(index) {
+  return `#a${index + 1}`;
 }
 
 function hintOf(child) {
@@ -91,25 +89,20 @@ function hintOf(child) {
  */
 export function attachedAgents(ctx, session) {
   const list = Array.isArray(session?.agents) ? session.agents : [];
-  const taken = new Set();
   const out = [];
-  for (const entry of list) {
-    if (!entry?.id || entry.id === session.id) continue;
+  list.forEach((entry, index) => {
+    if (!entry?.id || entry.id === session.id) return;
     const child = ctx.sessions?.get(entry.id);
-    if (!child) continue;
-    const base = slugOf(child.title);
-    let name = base;
-    for (let n = 2; taken.has(name); n += 1) name = `${base.slice(0, 29)}-${n}`;
-    taken.add(name);
+    if (!child) return;
     out.push({
       id: entry.id,
       provider: entry.provider ?? null,
       model: entry.model ?? null,
       child,
-      name,
+      name: agentName(index),
       hint: hintOf(child),
     });
-  }
+  });
   return out;
 }
 

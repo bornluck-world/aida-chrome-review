@@ -114,23 +114,30 @@ const choices = [
   { provider: 'other', model: 'o-9', label: 'other · o-9' },
 ];
 
-test('the tab sits left of Overview', () => {
-  const agents = panelHtml.indexOf('id="chatTabAgents"');
-  const overview = panelHtml.indexOf('id="chatTabOverview"');
-  const memory = panelHtml.indexOf('id="chatTabMemory"');
-  assert.ok(memory < agents && agents < overview, 'Memory, Agents, Overview');
-  assert.match(panelJs, /\['agents', 'chatTabAgents', 'chatAgentsPanel'\],\n\s*\['overview'/);
+test('the tabs run Conversation, Agents, Instruction, Tools, Skill, Memory, Overview', () => {
+  const order = ['Conversation', 'Agents', 'Instruction', 'Tools', 'Skill', 'Memory', 'Overview'];
+  const at = order.map((name) => panelHtml.indexOf(`id="chatTab${name}"`));
+  assert.ok(at.every((i) => i > 0), 'every tab is there');
+  assert.deepEqual([...at].sort((x, y) => x - y), at, 'in that order in the bar');
+  // The sections sit in the same order, and so does the list that switches them.
+  const panels = order.map((name) => panelHtml.indexOf(`id="chat${name}Panel"`));
+  assert.deepEqual([...panels].sort((x, y) => x - y), panels, 'the sections follow the tabs');
+  const listed = order.map((name) => panelJs.indexOf(`'chatTab${name}'`));
+  assert.deepEqual([...listed].sort((x, y) => x - y), listed, 'CHAT_SECTIONS follows the tabs');
 });
 
-test('each row is a conversation and a model, then ↻ and ×', () => {
+test('each row is its #aN, a conversation and a model, then ↻ and ×', () => {
   const { rows } = liftAgents({ agents: [{ id: 'c-b' }, { id: 'c-c', provider: 'other', model: 'o-9' }], list, choices });
   assert.equal(rows.length, 2);
+  // The name the model calls it by, which is the row's place in the list.
+  assert.deepEqual(rows.map((row) => row.children[0].textContent), ['#a1', '#a2']);
+  assert.equal(rows[0].children[0].className, 'agent-handle');
   for (const row of rows) {
     const selects = row.children.filter((c) => c.tag === 'select');
     assert.deepEqual(selects.map((s) => s.className), ['agent-conversation', 'agent-model']);
-    // The third cell holds both buttons, so the grid keeps three columns; a
-    // fourth child, when there is one, is the flag under the row.
-    const actions = row.children[2];
+    // The fourth cell holds both buttons, so the grid keeps four columns; a
+    // fifth child, when there is one, is the flag under the row.
+    const actions = row.children[3];
     assert.equal(actions.className, 'agent-actions');
     assert.deepEqual(actions.children.map((b) => b.className.replace(' is-wanted', '')), ['linky agent-rebuild', 'linky agent-remove'],
       '↻ sits beside ×, before it');
@@ -139,39 +146,39 @@ test('each row is a conversation and a model, then ↻ and ×', () => {
 
 test('a row lists every other conversation, less this one and those another row has', () => {
   const { rows } = liftAgents({ agents: [{ id: 'c-b' }, { id: 'c-c' }], list, choices });
-  const offered = (row) => row.children[0].children.map((o) => o.value);
+  const offered = (row) => row.children[1].children.map((o) => o.value);
   assert.deepEqual(offered(rows[0]), ['c-b', 'c-d'], 'not Planning (this one), not Coder (the other row)');
-  assert.equal(rows[0].children[0].value, 'c-b');
+  assert.equal(rows[0].children[1].value, 'c-b');
   assert.deepEqual(offered(rows[1]), ['c-c', 'c-d']);
 });
 
 test('the model list starts with the conversation\'s own, then the chat picker\'s', () => {
   const { rows } = liftAgents({ agents: [{ id: 'c-b' }, { id: 'c-c', provider: 'other', model: 'o-9' }], list, choices });
-  const own = rows[0].children[1];
+  const own = rows[0].children[2];
   assert.equal(own.children[0].textContent, 'Its own model (child · c-1)');
   assert.equal(own.children[0].value, '');
   assert.deepEqual(own.children.slice(1).map((o) => o.value), ['child::c-1', 'other::o-9']);
   assert.equal(own.value, '', 'no model chosen: its own');
-  assert.equal(rows[1].children[1].value, 'other::o-9');
+  assert.equal(rows[1].children[2].value, 'other::o-9');
 });
 
 test('a model no longer offered stays shown as unavailable', () => {
   const { rows } = liftAgents({ agents: [{ id: 'c-b', provider: 'gone', model: 'g-1' }], list, choices });
-  const options = rows[0].children[1].children;
+  const options = rows[0].children[2].children;
   assert.equal(options[1].textContent, 'gone · g-1 — unavailable');
-  assert.equal(rows[0].children[1].value, 'gone::g-1');
+  assert.equal(rows[0].children[2].value, 'gone::g-1');
 });
 
 test('changing a row saves the whole list: another conversation starts on its own model', () => {
   const agents = [{ id: 'c-b', provider: 'other', model: 'o-9' }, { id: 'c-c' }];
   const { rows, saved } = liftAgents({ agents, list, choices });
 
-  const pick = rows[0].children[0];
+  const pick = rows[0].children[1];
   pick.value = 'c-d';
   pick.handlers.change();
   assert.deepEqual(saved.at(-1), [{ id: 'c-d', provider: null, model: null }, { id: 'c-c' }]);
 
-  const model = rows[1].children[1];
+  const model = rows[1].children[2];
   model.value = 'child::c-1';
   model.handlers.change();
   assert.deepEqual(saved.at(-1)[1], { id: 'c-c', provider: 'child', model: 'c-1' });
@@ -179,7 +186,7 @@ test('changing a row saves the whole list: another conversation starts on its ow
   model.handlers.change();
   assert.deepEqual(saved.at(-1)[1], { id: 'c-c', provider: null, model: null });
 
-  rows[0].children[2].children.at(-1).handlers.click();
+  rows[0].children[3].children.at(-1).handlers.click();
   assert.deepEqual(saved.at(-1), [{ id: 'c-c' }]);
 });
 
@@ -303,7 +310,7 @@ test('a reopened conversation keeps who asked, and a sync sees it change', () =>
   // The loader rebuilds each line field by field, and a field it does not name
   // is dropped on the way in: the store kept `from` and the label never showed.
   // Found live; this pins the line the loader needs.
-  const open = source('openSession');
+  const open = source('openSessionNow');
   assert.match(open, /\.\.\.\(m\.from\?\.sessionId \? \{ from: m\.from \} : \{\}\)/);
   const lineKey = new Function(`${source('lineKey')}\nreturn lineKey;`)();
   const line = { id: 'm-1', role: 'user', content: 'go' };
@@ -343,7 +350,7 @@ const withInstructions = [
   { id: 'c-b', title: 'Price Scout', provider: 'child', model: 'c-1', instruction: 'Find the cheapest price for a product.' },
   { id: 'c-d', title: 'Notes', provider: 'local', model: 'lfm' },
 ];
-const rebuildOf = (row) => row.children[2].children[0];
+const rebuildOf = (row) => row.children[3].children[0];
 
 test('a conversation with no instruction of its own is flagged, and ↻ is what the flag points at', () => {
   // The parent's model tells agents apart by title and the first line of each
@@ -353,11 +360,11 @@ test('a conversation with no instruction of its own is flagged, and ↻ is what 
   const [written, bare] = rows;
 
   assert.ok(!written.classList.contains('is-bare'));
-  assert.equal(written.children.length, 3, 'no flag on a row with an instruction');
+  assert.equal(written.children.length, 4, 'no flag on a row with an instruction');
   assert.ok(!rebuildOf(written).classList.contains('is-wanted'));
 
   assert.ok(bare.classList.contains('is-bare'));
-  const flag = bare.children[3];
+  const flag = bare.children[4];
   assert.equal(flag.className, 'agent-flag');
   assert.match(flag.textContent, /No instruction of its own/);
   assert.match(flag.textContent, /only by its title/);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestAgent } from './helpers.js';
-import { attachedAgents, slugOf } from '../src/chat/delegate.js';
+import { attachedAgents } from '../src/chat/delegate.js';
 
 /**
  * A conversation's `agents` list: what `PATCH /sessions/:id` takes, what it
@@ -75,7 +75,7 @@ test('the list is a setting: changing it reaches the other devices', async (t) =
   assert.equal(told.length, 1);
 });
 
-test('an attached conversation is offered by its title, and a clash or a rename follows the titles', async (t) => {
+test('an attached conversation is called #aN by its row, whatever its title', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const a = agent.ctx.sessions.create({ title: 'A' });
@@ -85,13 +85,16 @@ test('an attached conversation is offered by its title, and a clash or a rename 
   agent.ctx.sessions.update(a.id, { agents: [{ id: b.id }, { id: c.id }, { id: d.id }] });
 
   const names = () => attachedAgents(agent.ctx, agent.ctx.sessions.get(a.id)).map((x) => x.name);
-  assert.deepEqual(names(), ['price-scout', 'price-scout-2', 'agent']);
+  // Matching titles and a title with nothing in [a-z0-9] get a name each.
+  assert.deepEqual(names(), ['#a1', '#a2', '#a3']);
 
+  // A rename does not rename the agent: the handle is the row, not the title.
   agent.ctx.sessions.update(b.id, { title: 'Laptop Finder' });
-  assert.deepEqual(names(), ['laptop-finder', 'price-scout', 'agent']);
+  assert.deepEqual(names(), ['#a1', '#a2', '#a3']);
 
-  assert.equal(slugOf('  --Hello, World--  '), 'hello-world');
-  assert.equal(slugOf('x'.repeat(50)).length, 32);
+  // A conversation that is gone (hidden) leaves a gap, so the rows after it keep theirs.
+  agent.ctx.sessions.hide(c.id);
+  assert.deepEqual(names(), ['#a1', '#a3']);
 });
 
 test('a conversation that was deleted drops out of the list it is offered in', async (t) => {

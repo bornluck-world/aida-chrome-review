@@ -44,7 +44,9 @@
         event.preventDefault();
         if (locked) return;
         go.disabled = true;
+        go.textContent = 'Signing in\u2026';
         msg.textContent = '';
+        let signedIn = false;
         try {
           const res = await fetch('/web/login', {
             method: 'POST',
@@ -52,7 +54,14 @@
             credentials: 'same-origin',
             body: JSON.stringify({ password: input.value }),
           });
-          if (res.ok) return location.reload();
+          if (res.ok) {
+            // The reload serves the panel, which takes a moment to arrive. The
+            // button stays disabled and says so, rather than springing back to
+            // "Sign in" as if nothing had happened.
+            signedIn = true;
+            go.textContent = 'Opening AIDA\u2026';
+            return location.reload();
+          }
           const data = await res.json().catch(() => ({}));
           if (data.error === 'login_locked') {
             // Nothing here lifts this — no timer to count down to, so the page
@@ -74,8 +83,9 @@
         } catch {
           msg.textContent = 'The agent did not answer.';
         } finally {
-          if (!locked) {
+          if (!locked && !signedIn) {
             go.disabled = false;
+            go.textContent = 'Sign in';
             input.select();
           }
         }

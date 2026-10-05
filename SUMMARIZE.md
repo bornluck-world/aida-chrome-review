@@ -268,6 +268,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D269](#d269) | The transcript zooms and pans, a switch leaves focus in the name box, and the machine name is not "model" | 2026-10-05 |
 | [D270](#d270) | Overview reports the request a turn sends: Codex and Claude build it from `describe()`, and the subs store invents no rung | 2026-10-06 |
 | [D271](#d271) | Claude asks for prompt caching, and its system prompt reaches the model | 2026-10-06 |
+| [D272](#d272) | Loading covers for sign-in, the first view and a conversation switch; agents are `#aN`; the Chat tabs reordered | 2026-10-05 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -14582,3 +14583,54 @@ Tests:
 Root `npm test`: 1,529 total, 1,514 passing, 4 failing, 7 cancelled, 4
 skipped. The failing set is the baseline's minus `turn-written`'s timing test,
 which is flaky.
+
+## D272
+
+### Loading covers for sign-in, the first view and a conversation switch; agents are `#aN`; the Chat tabs reordered
+
+**Signing in to the web panel no longer looks like nothing happened.** The
+button read "Sign in" again the moment the password was accepted: `finally`
+re-enabled it while `location.reload()` was still fetching the panel. It now
+says "Signing in…" during the request and "Opening AIDA…" after it, disabled
+until the page goes. A wrong password hands it back as before.
+
+**The panel opens behind a cover.** `#bootLoading` is the first thing in the
+body, shown from the first paint, and comes off when the first `setView`
+settles — drawn or failed, since a panel that cannot reach the agent has to
+show the notice saying so — or after 20 s at the latest. Straight after a
+sign-in this is the difference between an empty panel and one that says it is
+arriving.
+
+**Switching conversation covers the transcript until the new one is drawn.**
+`openSession` is now a wrapper around the loader, renamed `openSessionNow`:
+
+- Only for a switch. A sync (`inPlace`) re-reads the conversation on screen,
+  and covering it would blink the transcript whenever another device writes.
+- Shown after 120 ms, so a conversation that arrives at once never flashes it.
+- Owned by the latest open: an older one finishing first does not uncover a
+  newer one still reading.
+
+**An attached agent is `#a1`, `#a2`, `#a3` — by its row, everywhere.** The
+handle was a slug of the title, which needed `-2` the moment two titles matched
+and became `agent` for a title with nothing in `[a-z0-9]`. A row number is
+unique by construction, and the Agents tab prints it beside the row, so a name
+in the transcript (`Asked #a2`) can be matched to its row. It is numbered by
+position in `session.agents`, not among the conversations still there, so a
+deleted one leaves a gap instead of renaming the rest. Title and hint still
+reach the model in `ask_agent`'s description, which is what it chooses by.
+`slugOf` is gone.
+
+**The Chat tabs run Conversation, Agents, Instruction, Tools, Skill, Memory,
+Overview** — in the bar, in the DOM and in `CHAT_SECTIONS`, which a test now
+holds to the same order.
+
+Tests: `loading-ui.test.js` (new, 6) runs the login page's own script against a
+stubbed form and fetch, and the panel's `endBoot` and `openSession` against
+stubbed elements and a loader of chosen speed. The agent tests now call agents
+`#aN`; the naming test checks clashing and non-Latin titles, a rename, and the
+gap. Three mutations — the login flag, the latest-open guard, the numbering —
+each caught.
+
+Root `npm test`: 1,535 total, 1,503 passing, 7 failing. The failing set is a
+clean `master` worktree's, by name, with no additions.
+

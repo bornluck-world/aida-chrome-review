@@ -245,8 +245,8 @@ test('two conversations asked in one round answer at the same time, in the order
   t.after(() => agent.close());
   const children = slowChildren(120);
   const parent = askingParent([
-    { agent: 'price-scout', task: 'prices' },
-    { agent: 'hardware-check', task: 'psu' },
+    { agent: '#a1', task: 'prices' },
+    { agent: '#a2', task: 'psu' },
   ]);
   withProviders(agent, [parent, children]);
   const a = conversations(agent, ['Price Scout', 'Hardware Check']);
@@ -267,8 +267,8 @@ test('the same conversation named twice in one round runs once; the second is to
   t.after(() => agent.close());
   const children = slowChildren(60);
   const parent = askingParent([
-    { agent: 'price-scout', task: 'first' },
-    { agent: 'price-scout', task: 'second' },
+    { agent: '#a1', task: 'first' },
+    { agent: '#a1', task: 'second' },
   ]);
   withProviders(agent, [parent, children]);
   const a = conversations(agent, ['Price Scout']);
@@ -286,9 +286,9 @@ test('a round asking more than the cap waits for its own siblings instead of ref
   t.after(() => agent.close());
   const children = slowChildren(60);
   const parent = askingParent([
-    { agent: 'one', task: 'a' },
-    { agent: 'two', task: 'b' },
-    { agent: 'three', task: 'c' },
+    { agent: '#a1', task: 'a' },
+    { agent: '#a2', task: 'b' },
+    { agent: '#a3', task: 'c' },
   ]);
   withProviders(agent, [parent, children]);
   const a = conversations(agent, ['One', 'Two', 'Three']);

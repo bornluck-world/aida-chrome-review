@@ -965,14 +965,14 @@ rather than trusting the model's account of it.
 ### Agents
 
 Any conversation can be attached to another as a **subagent**. Open **Agents**
-(left of Overview) in the conversation that will ask, press **Add agent**, and
+(right of Conversation) in the conversation that will ask, press **Add agent**, and
 pick two things: which conversation, and which model it answers with here
 ("Its own model", or any the chat picker offers). That is all there is to set.
 
 The asking conversation's model is then offered one tool, `ask_agent`, and calls
-it on its own when a task fits. It knows each agent by a name taken from the
-conversation's title (`Price Scout` is `price-scout`) and by the first line of
-that conversation's instruction. The call runs as an ordinary turn **in the
+it on its own when a task fits. Each agent is named by its row — `#a1`,
+`#a2`, `#a3`, the number the Agents tab shows beside it — and the model tells
+them apart by the conversation's title and the first line of its instruction. The call runs as an ordinary turn **in the
 other conversation**, with its own instruction, skills, tools, memory and
 history. The question is marked "Asked by ‹conversation›" there, and only the
 final reply comes back.
