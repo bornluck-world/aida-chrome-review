@@ -850,15 +850,42 @@ unloads on idle, which is why Unload exists — measured on this machine, the
 agent sits at **~140MB** empty, **~850MB** holding LFM2.5, and **~1.8GB**
 holding MiniCPM5, and an explicit unload returns all of it.
 
-### Skills
+### Capabilities and skills
 
 A skill teaches a model how to do a particular job, and may ask for tools it is
-allowed to use.
+allowed to use. They sit on two shelves, listed on two tabs of Chat →
+**Capabilities/Skills**, and load, gate and compose identically:
+
+- **Capabilities** are AIDA's own: `browser-control` and `traffic-capture`, in
+  `capabilities/`.
+- **Skills** are everything else: `machine-facts` and `machine-facts-unix`, and
+  any you install, in `skills/`.
 
 ```
-skills/<id>/skill.json     what it is, and where it may run
-skills/<id>/SKILL.md       the instructions themselves
+<shelf>/<id>/SKILL.md       the instructions themselves (required)
+<shelf>/<id>/skill.json     what it is, and where it may run (optional)
 ```
+
+A folder with only a `SKILL.md` — the shape skills are published in — takes
+`name` and `description` from its frontmatter, runs in Chat only, and is off
+until ticked; it asks for the shell only when it carries files of its own.
+Frontmatter never reaches the model.
+
+**Installing.** Skills → *Install a skill* takes a GitHub link (a repository, or
+a folder in one), a folder or `.zip` on the machine running AIDA, or a zip file.
+Every folder holding a `SKILL.md` becomes its own `skills/<id>/`. It is two
+steps: **Preview** fetches and shows each skill's whole text, and **Install**
+copies exactly what was previewed — it never fetches again. An installed skill:
+
+- is **off until ticked**, whatever its own `skill.json` says (`auto` is ignored);
+- stays at the version installed — to update, remove it and install again;
+- may carry scripts, and is told where its folder is (`{{SKILL_DIR}}`, or a line
+  above its text), but only the model runs them, through `run_shell` and its
+  approval policy. AIDA executes nothing in a skill folder;
+- cannot take a capability's name, and is the only kind **Remove** deletes.
+
+Limits: 25 MB per download, 5 MB and 500 files per skill, and the 64,000-character
+prompt backstop. Installed folders are git-ignored.
 
 ```json
 { "name": "machine-facts", "surfaces": ["chat"],

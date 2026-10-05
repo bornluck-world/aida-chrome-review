@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadSkills, skillsFor, composeSkills, skillsDirectory, fillPlaceholders, SKILL_CHAR_BUDGET } from '../src/skills/index.js';
+import { loadSkills, skillsFor, composeSkills, defaultShelves, fillPlaceholders, SKILL_CHAR_BUDGET } from '../src/skills/index.js';
 
 /**
  * Skills are instructions plus a request for tools, scoped per surface.
@@ -412,7 +412,7 @@ test('every shipped skill fits the budget on its own', () => {
   // On its own, because that is the weakest claim that still catches it:
   // skills are chosen per surface and per provider, so no fixed set is "the"
   // set.
-  const { skills, broken } = loadSkills(skillsDirectory());
+  const { skills, broken } = loadSkills();
   // Both come back as Maps; `size` is the honest way to ask either of them.
   assert.equal(broken.size ?? Object.keys(broken).length, 0, 'a shipped skill must not be malformed');
   const shipped = [...(skills.values?.() ?? Object.values(skills))];
@@ -439,8 +439,8 @@ test('every shipped skill fits the budget on its own', () => {
   // names the root once or useless when it names it six times.
   const LONG_ROOT = 200;
   const TOKEN = '{{AIDA_ROOT}}';
-  for (const id of readdirSync(skillsDirectory())) {
-    const file = join(skillsDirectory(), id, 'SKILL.md');
+  for (const { dir: shelf } of defaultShelves()) for (const id of readdirSync(shelf)) {
+    const file = join(shelf, id, 'SKILL.md');
     if (!existsSync(file)) continue;
     const raw = readFileSync(file, 'utf8').trim();
     const uses = raw.split(TOKEN).length - 1;
@@ -485,7 +485,7 @@ test('the shipped machine-facts skills are one per shell, and shell-scoped', () 
   // Two skills rather than one with a branch, because a skill is static prose
   // and cannot ask what it landed on. Only one of them can ever load on a given
   // machine, so this costs nothing against the budget.
-  const { skills } = loadSkills(skillsDirectory());
+  const { skills } = loadSkills();
   assert.deepEqual(skills.get('machine-facts')?.shells, ['powershell']);
   assert.deepEqual(skills.get('machine-facts-unix')?.shells, ['bash']);
   // And the shell-neutral one declares nothing, so it reaches both.
@@ -495,7 +495,7 @@ test('the shipped machine-facts skills are one per shell, and shell-scoped', () 
 test('a skill\'s checkout path is filled in, and an unknown token is left alone', () => {
   // `browser-control` carried `C:\\Development\\aida-chrome\\cdp\\cdp.mjs` written
   // into it six times — right on one machine and wrong on every other.
-  const { skills } = loadSkills(skillsDirectory());
+  const { skills } = loadSkills();
   const body = skills.get('browser-control').body;
   assert.ok(!body.includes('{{AIDA_ROOT}}'), 'the token is expanded');
   assert.match(body, /node \S+[\\/]cdp[\\/]cdp\.mjs/);
@@ -513,7 +513,7 @@ test('a skill\'s checkout path is filled in, and an unknown token is left alone'
    * What is forbidden is a path written into the file, and the file is where to
    * look for it.
    */
-  const source = readFileSync(new URL('../../skills/browser-control/SKILL.md', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../capabilities/browser-control/SKILL.md', import.meta.url), 'utf8');
   assert.ok(source.includes('{{AIDA_ROOT}}'), 'the source names the token rather than a path');
   // A drive letter is exactly one letter, so the lookbehind is what keeps
   // `https://example.com` out of it — the first draft of this matched the `s:`

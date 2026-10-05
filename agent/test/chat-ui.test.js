@@ -322,7 +322,7 @@ test('Selector attaches a mark, not a guessed CSS path', () => {
 });
 
 test('the model is told what a mark means', () => {
-  const skill = readFileSync(new URL('../../skills/browser-control/SKILL.md', import.meta.url), 'utf8');
+  const skill = readFileSync(new URL('../../capabilities/browser-control/SKILL.md', import.meta.url), 'utf8');
   assert.match(skill, /data-aida-selector/);
   // The whole point: it must not be rewritten into an nth-child path.
   assert.match(skill, /Use it verbatim/);
@@ -361,7 +361,7 @@ test('a framed element says which frame, and a top-frame one says nothing extra'
 });
 
 test('the model is told that a page is not one document', () => {
-  const skill = readFileSync(new URL('../../skills/browser-control/SKILL.md', import.meta.url), 'utf8');
+  const skill = readFileSync(new URL('../../capabilities/browser-control/SKILL.md', import.meta.url), 'utf8');
   const flat = skill.replace(/[\s]+/g, ' ');
 
   // The listing and the flag, because a frame cannot be named without them.
@@ -1650,7 +1650,7 @@ test('a turn keeps its commands in one bordered box, live, picked up and read ba
 });
 
 test('the browser skill keeps what it downloads', () => {
-  const skill = readFileSync(new URL('../../skills/browser-control/SKILL.md', import.meta.url), 'utf8');
+  const skill = readFileSync(new URL('../../capabilities/browser-control/SKILL.md', import.meta.url), 'utf8');
   const flat = skill.replace(/\s+/g, ' ');
   // A file the user asked for belongs to the user, not to the command that
   // produced it.

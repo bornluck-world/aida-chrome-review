@@ -100,6 +100,12 @@ export const MSG = {
   // Every skill on disk, so the panel can draw a box per skill. Which ones are
   // in play for a turn is a different question, and `/chat/preview` answers it.
   SKILLS: 'aida/skills',
+  // One skill's text; and installing skills from GitHub, a folder or a zip, in
+  // two steps — preview shows what was found, install copies exactly that.
+  SKILL_GET: 'aida/skillGet',
+  SKILL_PREVIEW: 'aida/skillPreview',
+  SKILL_INSTALL: 'aida/skillInstall',
+  SKILL_REMOVE: 'aida/skillRemove',
   // Tabs, read by the agent over the debug port rather than by the extension
   // through `chrome.scripting`, which can only reach a host the manifest
   // lists. Also the only way to see another browser's tabs.

@@ -7,19 +7,27 @@ import { log } from '../logger.js';
  * Skills: instructions a model is given for a particular job, and the tools it
  * may ask for while doing it.
  *
- * One folder, shared by every surface, with per-surface scoping — the same
- * shape as shell policy, where `shellMode`, `mcpShellMode` and `webShellMode`
- * are three ceilings over one mechanism because *who is asking* changes what is
- * safe. Two folders would duplicate every shared skill and then drift.
+ * Two shelves over one mechanism. **Capabilities** are AIDA's own, shipped in
+ * `capabilities/`; **skills** are everything else, in `skills/` — the two this
+ * repository ships, and any installed from GitHub, a folder or a zip
+ * (`install.js`). Both load, gate and compose identically, and each is shared
+ * by every surface with per-surface scoping — the same shape as shell policy,
+ * where `shellMode`, `mcpShellMode` and `webShellMode` are three ceilings over
+ * one mechanism because *who is asking* changes what is safe.
  *
- *   skills/<id>/skill.json   what it is, and where it may run
- *   skills/<id>/SKILL.md     the instructions themselves
+ *   <shelf>/<id>/SKILL.md     the instructions themselves (required)
+ *   <shelf>/<id>/skill.json   what it is, and where it may run (optional)
  *
- * **A skill never ships executable code.** It may name tools that already
- * exist, and those still pass through their own approval and policy gates. A
- * skill folder that could define a handler would be a new, unreviewed execution
- * path, which is a trust decision to take deliberately and not one to arrive
- * behind a convenience feature.
+ * A folder with only a `SKILL.md` — the shape skills are published in — takes
+ * `name` and `description` from its frontmatter and a fixed set of defaults
+ * for the rest (`bareManifest`).
+ *
+ * **A skill never defines a handler.** It may name tools that already exist,
+ * and those still pass through their own approval and policy gates. An
+ * installed skill may carry files beside its `SKILL.md` — scripts, references
+ * — and the model is told where they are, but running one is a `run_shell`
+ * call like any other, approved or refused by the same policy. Nothing in a
+ * skill folder is executed by AIDA itself.
  */
 
 export const SURFACES = new Set(['chat', 'flow', 'relay']);
@@ -52,21 +60,113 @@ export function skillsDirectory() {
   return process.env.AIDA_SKILLS_DIR || join(REPOSITORY_ROOT, 'skills');
 }
 
-/** JSON, not YAML frontmatter: this repo has no YAML parser and hand-rolling
- *  one is a well-known way to lose a day to quoting rules. */
-function readSkill(dir, id) {
+export function capabilitiesDirectory() {
+  return process.env.AIDA_CAPABILITIES_DIR || join(REPOSITORY_ROOT, 'capabilities');
+}
+
+/** The two shelves, capabilities first: on an id clash the capability wins. */
+export function defaultShelves() {
+  return [
+    { dir: capabilitiesDirectory(), kind: 'capability' },
+    { dir: skillsDirectory(), kind: 'skill' },
+  ];
+}
+
+/**
+ * Written into an installed skill's folder by `install.js`: where it came from
+ * and when. Its presence is what makes a skill *installed* — removable, and
+ * never switched on by anything but a tick.
+ */
+export const SOURCE_FILE = '.aida-source.json';
+
+/** The files a skill folder is made of, as opposed to the files it carries. */
+const OWN_FILES = new Set(['SKILL.md', 'skill.json', SOURCE_FILE]);
+
+/**
+ * `name` and `description` from a `SKILL.md`'s frontmatter, and the body
+ * without it.
+ *
+ * **Not a YAML parser**, and deliberately: this repository has none, and a
+ * hand-rolled one is a well-known way to lose a day to quoting rules. It reads
+ * `key: value` lines, one level deep, strips one pair of matching quotes, and
+ * joins indented continuation lines — which covers how published skills write
+ * these two fields, including a folded `description: >`. Every other key is
+ * ignored rather than misread; anything richer belongs in `skill.json`.
+ *
+ * The frontmatter never reaches the model: it is metadata about the skill,
+ * and a model shown `name: pdf` above its instructions reads it as content.
+ */
+export function parseFrontmatter(text) {
+  const match = String(text).match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
+  if (!match) return { meta: {}, body: String(text) };
+  const meta = {};
+  let key = null;
+  for (const line of match[1].split(/\r?\n/)) {
+    const field = line.match(/^([A-Za-z_][\w-]*):[ \t]*(.*)$/);
+    if (field) {
+      key = field[1];
+      const value = field[2].trim();
+      // `>` and `|` (with their `-`/`+` chomping) open a block on the lines below.
+      meta[key] = /^[>|][+-]?$/.test(value) ? '' : unquote(value);
+      continue;
+    }
+    if (key && /^[ \t]+\S/.test(line)) meta[key] = `${meta[key]} ${line.trim()}`.trim();
+  }
+  return { meta, body: text.slice(match[0].length) };
+}
+
+function unquote(value) {
+  const q = value[0];
+  return (q === '"' || q === "'") && value.endsWith(q) && value.length >= 2 ? value.slice(1, -1) : value;
+}
+
+/**
+ * What a `SKILL.md` with no `skill.json` beside it is taken to say.
+ *
+ * Chat only: `flow` and `relay` type the text into a third-party chat site,
+ * and a skill that never said it could go there must not. No `auto`, so it is
+ * off until ticked. Asks for the shell only when it carries files of its own,
+ * because those are what it would run — a skill that is only prose asks for
+ * nothing and so needs nothing of the model.
+ */
+function bareManifest(meta, bundled) {
+  return {
+    name: typeof meta.name === 'string' && meta.name ? meta.name : undefined,
+    description: typeof meta.description === 'string' ? meta.description : '',
+    surfaces: ['chat'],
+    tools: bundled ? ['run_shell'] : [],
+    ...(bundled ? { requires: { requiresTools: true } } : {}),
+  };
+}
+
+function readSkill(dir, id, kind = 'skill') {
   const manifestPath = join(dir, 'skill.json');
   const bodyPath = join(dir, 'SKILL.md');
 
-  if (!existsSync(manifestPath)) throw new Error('skill.json is missing');
   if (!existsSync(bodyPath)) throw new Error('SKILL.md is missing');
+  const { meta, body: rawBody } = parseFrontmatter(readFileSync(bodyPath, 'utf8'));
+  const bundled = readdirSync(dir).some((name) => !OWN_FILES.has(name));
 
   let manifest;
-  try {
-    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  } catch (err) {
-    throw new Error(`skill.json is not valid JSON: ${err.message}`);
+  if (existsSync(manifestPath)) {
+    try {
+      manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    } catch (err) {
+      throw new Error(`skill.json is not valid JSON: ${err.message}`);
+    }
+  } else {
+    manifest = bareManifest(meta, bundled);
   }
+
+  let source = null;
+  if (existsSync(join(dir, SOURCE_FILE))) {
+    try {
+      source = JSON.parse(readFileSync(join(dir, SOURCE_FILE), 'utf8'));
+    } catch {
+      source = {};
+    }
+  }
+  const installed = source !== null;
 
   const surfaces = manifest.surfaces;
   // No default. Silence must not grant a surface — least of all `flow`, where
@@ -87,7 +187,10 @@ function readSkill(dir, id) {
   if (manifest.shells !== undefined && !Array.isArray(manifest.shells)) {
     throw new Error('shells must be an array of shell ids');
   }
-  const auto = manifest.auto ?? null;
+  // An installed skill is off until ticked, whatever its own `skill.json`
+  // says: `auto` is the one route by which a skill reaches a model without
+  // anybody naming it, and a folder from the internet does not get to take it.
+  const auto = installed ? null : (manifest.auto ?? null);
   if (auto !== null) {
     if (typeof auto !== 'object' || Array.isArray(auto)) {
       throw new Error('auto must be an object, e.g. { "requiresTools": true }');
@@ -116,13 +219,20 @@ function readSkill(dir, id) {
     }
   }
 
-  const body = fillPlaceholders(readFileSync(bodyPath, 'utf8').trim());
+  const body = fillPlaceholders(rawBody.trim(), { skillDir: dir });
   if (!body) throw new Error('SKILL.md is empty');
 
   return {
     id,
-    name: manifest.name ?? id,
-    description: manifest.description ?? '',
+    // Which shelf: AIDA's own, or anything else. Only where it is listed.
+    kind,
+    // Where it came from, for one that was installed; `null` for one shipped.
+    installed: installed ? { ...source } : null,
+    // Its folder, and whether it carries files of its own the model may need.
+    dir,
+    bundled,
+    name: manifest.name ?? meta.name ?? id,
+    description: manifest.description ?? meta.description ?? '',
     surfaces,
     tools: manifest.tools ?? [],
     // Absent means "any provider". Narrowing is what config is for; this is
@@ -191,12 +301,17 @@ function readSkill(dir, id) {
  */
 const PLACEHOLDERS = {
   '{{AIDA_ROOT}}': () => REPOSITORY_ROOT.replace(/[\\/]+$/, ''),
+  // The skill's own folder, for one that carries scripts or references. Only
+  // filled when the caller says which folder that is; otherwise left as itself.
+  '{{SKILL_DIR}}': ({ skillDir }) => (skillDir ? skillDir.replace(/[\\/]+$/, '') : null),
 };
 
-export function fillPlaceholders(text) {
+export function fillPlaceholders(text, context = {}) {
   let out = text;
   for (const [token, value] of Object.entries(PLACEHOLDERS)) {
-    if (out.includes(token)) out = out.replaceAll(token, value());
+    if (!out.includes(token)) continue;
+    const filled = value(context);
+    if (filled !== null) out = out.replaceAll(token, filled);
   }
   return out;
 }
@@ -265,25 +380,33 @@ export function meetsRequirements(requires, capability = {}) {
  * `createRegistry` makes for a provider that fails to construct. One bad folder
  * must not stop the agent from starting, and the reason has to reach the UI.
  */
-export function loadSkills(directory = skillsDirectory()) {
+export function loadSkills(shelves = defaultShelves()) {
   const skills = new Map();
   const broken = new Map();
+  // A bare path is one shelf of skills — how every caller before capabilities
+  // asked, and still the shape a test with one scratch folder wants.
+  const list = typeof shelves === 'string' ? [{ dir: shelves, kind: 'skill' }] : shelves;
 
-  let entries = [];
-  try {
-    entries = readdirSync(directory);
-  } catch {
-    return { skills, broken }; // no skills/ directory is the normal empty case
-  }
-
-  for (const id of entries.sort()) {
-    const dir = join(directory, id);
+  for (const { dir: directory, kind } of list) {
+    let entries = [];
     try {
-      if (!statSync(dir).isDirectory()) continue;
-      skills.set(id, readSkill(dir, id));
-    } catch (err) {
-      broken.set(id, err.message);
-      log.warn('skill_invalid', { skill: id, message: err.message });
+      entries = readdirSync(directory);
+    } catch {
+      continue; // a missing shelf is the normal empty case
+    }
+
+    for (const id of entries.sort()) {
+      const dir = join(directory, id);
+      try {
+        if (id.startsWith('.') || !statSync(dir).isDirectory()) continue;
+        // First shelf wins, and capabilities are first: a skill cannot stand
+        // in for one of AIDA's own by taking its name.
+        if (skills.has(id)) throw new Error(`"${id}" is already a ${skills.get(id).kind}; rename this folder`);
+        skills.set(id, readSkill(dir, id, kind));
+      } catch (err) {
+        broken.set(id, err.message);
+        log.warn('skill_invalid', { skill: id, message: err.message });
+      }
     }
   }
 
@@ -399,7 +522,14 @@ export function composeSkills(chosen, { budget = SKILL_CHAR_BUDGET } = {}) {
   let trimmed = [];
 
   for (const skill of chosen) {
-    const block = `## Skill: ${skill.name}\n\n${skill.body}`;
+    // A skill that carries files is told where they are, unless its text
+    // already says so through `{{SKILL_DIR}}`: published skills name their
+    // scripts by relative path, and relative to the conversation's working
+    // directory those paths are wrong.
+    const where = skill.bundled && skill.dir && !skill.body.includes(skill.dir)
+      ? `Files for this skill are in \`${skill.dir}\`; paths below are relative to it.\n\n`
+      : '';
+    const block = `## Skill: ${skill.name}\n\n${where}${skill.body}`;
     if (used + block.length > budget) {
       trimmed.push(skill.id);
       continue;

@@ -6,6 +6,8 @@ import { sessionWorkdir } from '../sessions/workdir.js';
 import { allToolNames } from './chat.js';
 import { agentLimits } from '../chat/delegate.js';
 import { log } from '../logger.js';
+import { loadSkills, skillsDirectory } from '../skills/index.js';
+import { stageSkills, commitSkills, removeSkill, InstallError } from '../skills/install.js';
 
 /**
  * What a turn may carry about how it was produced.
@@ -376,6 +378,11 @@ export function sessionRoutes(ctx) {
         id: skill.id,
         name: skill.name ?? skill.id,
         description: skill.description ?? '',
+        // Which tab lists it — AIDA's own capabilities, or skills — and, for
+        // one that was installed, where it came from. Only an installed one
+        // can be removed.
+        kind: skill.kind ?? 'skill',
+        installed: skill.installed ?? null,
         surfaces: skill.surfaces ?? [],
         tools: skill.tools ?? [],
         providers: skill.providers ?? null,
@@ -400,6 +407,66 @@ export function sessionRoutes(ctx) {
       shells: ctx.shells.list(),
       defaultShell: ctx.shells.defaultId,
     });
+  });
+
+  /** One skill's full text, as it reaches the model, so the panel can show it. */
+  router.get('/skills/:id', (req, res) => {
+    const skill = ctx.skills.skills.get(req.params.id);
+    if (!skill) return res.status(404).json({ error: 'unknown_skill', detail: `No skill ${req.params.id}.` });
+    res.json({ id: skill.id, name: skill.name, kind: skill.kind ?? 'skill', installed: skill.installed ?? null, body: skill.body });
+  });
+
+  /*
+   * Installing, in two steps: preview fetches and unpacks and returns every
+   * skill found with its text; install copies exactly that into `skills/`.
+   * The loaded set is re-read in place afterwards, so the flow and relay
+   * surfaces, which hold `ctx.skills`, see the change too.
+   */
+  const installFailed = (res, err) => {
+    if (err instanceof InstallError) {
+      const status = { not_found: 404, exists: 409, expired: 410, too_large: 413 }[err.code] ?? 400;
+      return res.status(status).json({ error: err.code, detail: err.message });
+    }
+    log.error('skill_install_failed', { message: err.message });
+    return res.status(500).json({ error: 'install_failed', detail: err.message });
+  };
+  const reloadSkills = () => Object.assign(ctx.skills, loadSkills());
+
+  router.post('/skills/preview', async (req, res) => {
+    const { url, path, zip, name } = req.body ?? {};
+    try {
+      res.json(await stageSkills({ url, path, zip, name }, { skills: ctx.skills.skills, skillsDir: skillsDirectory() }));
+    } catch (err) {
+      installFailed(res, err);
+    }
+  });
+
+  router.post('/skills/install', (req, res) => {
+    const { token, ids } = req.body ?? {};
+    if (typeof token !== 'string') return res.status(400).json({ error: 'invalid_request', detail: 'token must be a string' });
+    if (ids !== undefined && ids !== null && !(Array.isArray(ids) && ids.every((id) => typeof id === 'string'))) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'ids must be an array of strings' });
+    }
+    try {
+      const installed = commitSkills(token, { skillsDir: skillsDirectory(), skills: ctx.skills.skills, ids: ids ?? null });
+      reloadSkills();
+      log.info('skills_installed', { ids: installed });
+      res.status(201).json({ installed });
+    } catch (err) {
+      reloadSkills();
+      installFailed(res, err);
+    }
+  });
+
+  router.delete('/skills/:id', (req, res) => {
+    try {
+      removeSkill(req.params.id, { skills: ctx.skills.skills });
+      reloadSkills();
+      log.info('skill_removed', { id: req.params.id });
+      res.json({ removed: req.params.id });
+    } catch (err) {
+      installFailed(res, err);
+    }
   });
 
   router.get('/sessions', (_req, res) => {

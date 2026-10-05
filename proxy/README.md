@@ -3,7 +3,7 @@
 `capture.mjs` records the HTTP and HTTPS traffic of anything running on this
 machine, through [mitmproxy](https://mitmproxy.org). It is the counterpart of
 `cdp/` — machinery the repository ships so a skill can be a page of instructions
-rather than a program. The skill that drives it is `skills/traffic-capture`.
+rather than a program. The skill that drives it is `capabilities/traffic-capture`.
 
 **The skill is off by default.** It has no `auto` block, so no model switches it
 on by being capable enough — using it puts a certificate authority in the user's

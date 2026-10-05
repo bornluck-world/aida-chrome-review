@@ -20,3 +20,9 @@ scratch-*.mjs
 
 # mitmproxy compiles proxy/passthrough.py when a capture loads it
 __pycache__/
+
+# Skills installed from the panel land in skills/<id>/ beside the two this
+# repository ships; they are the user's, not the repository's.
+/skills/*
+!/skills/machine-facts/
+!/skills/machine-facts-unix/

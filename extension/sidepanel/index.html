@@ -826,7 +826,7 @@
         <button class="chat-tab" id="chatTabAgents" type="button" aria-selected="false">Agents</button>
         <button class="chat-tab" id="chatTabInstruction" type="button" aria-selected="false">Instruction</button>
         <button class="chat-tab" id="chatTabTools" type="button" aria-selected="false">Tools</button>
-        <button class="chat-tab" id="chatTabSkill" type="button" aria-selected="false">Skill</button>
+        <button class="chat-tab" id="chatTabSkill" type="button" aria-selected="false">Capabilities/Skills</button>
         <button class="chat-tab" id="chatTabMemory" type="button" aria-selected="false">Memory</button>
         <button class="chat-tab" id="chatTabOverview" type="button" aria-selected="false">Overview</button>
       </nav>
@@ -1055,17 +1055,48 @@
         <div class="section-list" id="toolList"></div>
       </section>
 
+      <!--
+        Two shelves over one mechanism. Capabilities are AIDA's own; skills are
+        everything else, including any installed here. Ticking works the same on
+        both, and Overview shows what either adds.
+      -->
       <section class="chat-section" id="chatSkillPanel" hidden>
         <div class="section-head">
-          <span>Skills</span>
+          <span>Capabilities &amp; skills</span>
           <span class="section-count" id="skillCount"></span>
         </div>
+        <nav class="skill-tabs" aria-label="Capabilities or skills">
+          <button type="button" class="chat-tab active" id="skillTabCapabilities" aria-selected="true">Capabilities</button>
+          <button type="button" class="chat-tab" id="skillTabSkills" aria-selected="false">Skills</button>
+        </nav>
         <p class="section-note">
-          A skill adds instructions, and may <em>ask</em> for a tool it can never grant.
-          Unticking narrows what this conversation loads; it cannot switch on a skill
+          Each adds instructions, and may <em>ask</em> for a tool it can never grant.
+          Unticking narrows what this conversation loads; it cannot switch on one
           this surface does not declare.
         </p>
-        <div class="section-list" id="skillList"></div>
+        <div class="section-list" id="capabilityList"></div>
+        <div id="skillShelf" hidden>
+          <div class="section-list" id="skillList"></div>
+          <details class="skill-install" id="skillInstall">
+            <summary>Install a skill</summary>
+            <p class="section-note">
+              A GitHub link — a repository, or a folder in one — a folder or <code>.zip</code>
+              on the machine running AIDA, or a zip file. Every folder holding a
+              <code>SKILL.md</code> becomes its own skill. Read each before installing:
+              installed skills are off until ticked, and stay at the version installed.
+            </p>
+            <div class="skill-install-row">
+              <input type="text" id="skillSource" spellcheck="false" autocomplete="off"
+                placeholder="https://github.com/owner/repo, or a folder or .zip path" />
+              <button type="button" class="secondary" id="skillPreview">Preview</button>
+            </div>
+            <label class="skill-install-row skill-zip">
+              <span>or a zip file</span>
+              <input type="file" id="skillZip" accept=".zip,application/zip" />
+            </label>
+            <div class="skill-staged" id="skillStaged" hidden></div>
+          </details>
+        </div>
       </section>
 
       <section class="chat-section" id="chatMemoryPanel" hidden>

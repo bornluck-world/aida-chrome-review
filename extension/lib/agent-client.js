@@ -694,6 +694,24 @@ export async function listSkills() {
   return request('/skills');
 }
 
+export async function getSkill(id) {
+  return request(`/skills/${encodeURIComponent(id)}`);
+}
+
+/** Fetch and unpack a source, and say which skills are in it. Nothing is installed. */
+export async function previewSkills({ url, path, zip, name }) {
+  return request('/skills/preview', { method: 'POST', body: { url, path, zip, name } });
+}
+
+/** Install what a preview found — all of it, or the ids named. */
+export async function installSkills({ token, ids }) {
+  return request('/skills/install', { method: 'POST', body: { token, ids } });
+}
+
+export async function removeSkill(id) {
+  return request(`/skills/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
 /*
  * Tabs, read by the agent over the debug port.
  *

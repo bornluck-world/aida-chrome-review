@@ -10275,7 +10275,7 @@ async function loadSkills() {
     agentShellMode = shellPolicy.shellMode ?? null;
   }
   if (!res.ok) {
-    showError(el('skillList'), `Could not load skills: ${explainReply(res)}`);
+    showError(el(skillShelf === 'capability' ? 'capabilityList' : 'skillList'), `Could not load skills: ${explainReply(res)}`);
     return;
   }
   skillCatalog = res.data;
@@ -10283,11 +10283,27 @@ async function loadSkills() {
   renderTools();
 }
 
-function renderSkills() {
-  const host = el('skillList');
-  if (!host || !skillCatalog) return;
-  host.replaceChildren();
+/**
+ * Which shelf the Capabilities/Skills section is showing. Capabilities are
+ * AIDA's own; skills are everything else, and where installing happens.
+ */
+let skillShelf = 'capability';
 
+function setSkillShelf(kind) {
+  skillShelf = kind;
+  for (const [id, shelf] of [['skillTabCapabilities', 'capability'], ['skillTabSkills', 'skill']]) {
+    el(id)?.classList.toggle('active', shelf === kind);
+    el(id)?.setAttribute('aria-selected', String(shelf === kind));
+  }
+  el('capabilityList').hidden = kind !== 'capability';
+  el('skillShelf').hidden = kind !== 'skill';
+  renderSkills();
+}
+el('skillTabCapabilities')?.addEventListener('click', () => setSkillShelf('capability'));
+el('skillTabSkills')?.addEventListener('click', () => setSkillShelf('skill'));
+
+function renderSkills() {
+  if (!skillCatalog) return;
   const disabled = new Set(skillCatalog.disabled ?? []);
   const chosen = session?.skills ?? null;
   const forChat = (skillCatalog.skills ?? []).filter((s) => s.surfaces.includes('chat'));
@@ -10296,64 +10312,289 @@ function renderSkills() {
   // `auto` skills. An off-by-default skill is not in it, and must not be drawn
   // as though it were.
   const onByDefault = (skill) => skill.chatDefault !== null && skill.chatDefault !== undefined;
-  el('skillCount').textContent = chosen
-    ? `${chosen.length} of ${forChat.length} chosen`
-    : `${forChat.filter(onByDefault).length} of ${forChat.length} on by default`;
 
-  if (forChat.length === 0) {
-    host.textContent = 'No skills declare the chat surface.';
-    return;
+  for (const [kind, hostId, none] of [
+    ['capability', 'capabilityList', 'No capabilities declare the chat surface.'],
+    ['skill', 'skillList', 'No skills yet. Install one below.'],
+  ]) {
+    const host = el(hostId);
+    if (!host) continue;
+    host.replaceChildren();
+    const shelf = forChat.filter((s) => (s.kind ?? 'skill') === kind);
+    if (kind === skillShelf) {
+      el('skillCount').textContent = chosen
+        ? `${shelf.filter((s) => chosen.includes(s.id)).length} of ${shelf.length} chosen`
+        : `${shelf.filter(onByDefault).length} of ${shelf.length} on by default`;
+    }
+    if (shelf.length === 0) {
+      host.textContent = none;
+      continue;
+    }
+    for (const skill of shelf) host.append(skillRow(skill, { chosen, disabled, onByDefault }));
+  }
+}
+
+function skillRow(skill, { chosen, disabled, onByDefault }) {
+  const row = document.createElement('label');
+  row.className = 'section-item';
+
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  // Null means "no opinion": config and `auto` decide, so an untouched list
+  // ticks exactly those. It used to tick *everything*, which drew an
+  // off-by-default skill as on — `traffic-capture` looked enabled and never
+  // loaded — and meant the first click saved every skill as chosen.
+  box.checked = chosen ? chosen.includes(skill.id) : onByDefault(skill);
+  // A skill switched off in config is off everywhere, and no session may
+  // revive it. Offering a box that cannot do anything would be a lie.
+  box.disabled = disabled.has(skill.id);
+  box.addEventListener('change', () => chooseSkills());
+
+  const text = document.createElement('span');
+  text.className = 'section-item-text';
+  const name = document.createElement('strong');
+  name.textContent = skill.name;
+  const why = document.createElement('span');
+  why.className = 'section-item-note';
+  // A skill can be ticked and still not apply — it may be pinned to models
+  // this one is not. Said here because the alternative is what happened
+  // during development: a ticked skill missing from Overview reads as a bug
+  // in the tick, and the answer is one line of the manifest.
+  const model = selectedProvider ?? defaultProvider;
+  const wrongModel = skill.providers && model && !skill.providers.includes(model);
+  why.textContent = [
+    skill.description,
+    disabled.has(skill.id) ? 'switched off in config' : '',
+    wrongModel ? `only on ${skill.providers.join(', ')} — not the model in use` : '',
+    skill.tools?.length ? `asks for ${skill.tools.join(', ')}` : '',
+    skill.auto ? 'loads automatically when the model qualifies' : '',
+    skill.installed ? `installed from ${installedFrom(skill.installed)}` : '',
+    // Said on the row because it is the one fact about this skill the box
+    // cannot show: ticking it is what turns it on, here and nowhere else.
+    skill.chatDefault === null && !disabled.has(skill.id) ? 'off by default — tick to use it in this conversation' : '',
+  ].filter(Boolean).join(' · ');
+  if (wrongModel) row.classList.add('is-inapplicable');
+
+  // Its text, on request: what a tick would add to every turn's prompt.
+  const actions = document.createElement('span');
+  actions.className = 'skill-actions';
+  const read = document.createElement('button');
+  read.type = 'button';
+  read.className = 'linky skill-read';
+  read.textContent = 'Read';
+  read.addEventListener('click', (event) => {
+    event.preventDefault();
+    toggleSkillText(row, skill.id, read);
+  });
+  actions.append(read);
+  if (skill.installed) {
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'linky skill-remove';
+    remove.textContent = 'Remove';
+    remove.title = `Delete ${skill.name}'s folder; installing it again fetches it afresh`;
+    // Two presses, as Remove does for an endpoint: the folder is deleted.
+    let armed = false;
+    const disarm = () => {
+      armed = false;
+      remove.textContent = 'Remove';
+      remove.classList.remove('is-armed');
+    };
+    remove.addEventListener('blur', disarm);
+    remove.addEventListener('click', (event) => {
+      event.preventDefault();
+      if (!armed) {
+        armed = true;
+        remove.textContent = 'Confirm';
+        remove.classList.add('is-armed');
+        return;
+      }
+      disarm();
+      removeInstalledSkill(skill, remove);
+    });
+    actions.append(remove);
   }
 
-  for (const skill of forChat) {
-    const row = document.createElement('label');
-    row.className = 'section-item';
+  text.append(name, why, actions);
+  row.dataset.skill = skill.id;
+  row.append(box, text);
+  return row;
+}
 
+/** Where an installed skill came from, in a few words. */
+function installedFrom(source) {
+  if (source.type === 'github') return `${source.owner}/${source.repo}${source.path ? `/${source.path}` : ''}`;
+  if (source.type === 'folder') return source.path;
+  return source.path ?? source.name ?? 'a zip';
+}
+
+/*
+ * The text goes under the row rather than inside it: the row is a <label>,
+ * and a click anywhere in a label toggles its box.
+ */
+async function toggleSkillText(row, id, button) {
+  const open = row.nextElementSibling?.classList.contains('skill-text') ? row.nextElementSibling : null;
+  if (open) {
+    open.remove();
+    button.textContent = 'Read';
+    return;
+  }
+  button.disabled = true;
+  const res = await send(MSG.SKILL_GET, { id });
+  button.disabled = false;
+  const pre = document.createElement('pre');
+  pre.className = 'skill-text';
+  if (res.ok) pre.textContent = res.data.body;
+  else showError(pre, `Could not read it: ${explainReply(res)}`);
+  row.after(pre);
+  button.textContent = 'Hide';
+}
+
+async function removeInstalledSkill(skill, button) {
+  button.disabled = true;
+  const res = await send(MSG.SKILL_REMOVE, { id: skill.id });
+  if (!res.ok) {
+    button.disabled = false;
+    notice(`Could not remove ${skill.name}: ${explainReply(res)}`);
+    return;
+  }
+  await loadSkills();
+  if (overviewOpen()) refreshSentBody();
+}
+
+/* ---------- installing ---------- */
+
+/** The preview on screen: its token, and what it found. */
+let stagedSkills = null;
+
+async function previewSkills(source) {
+  const host = el('skillStaged');
+  const button = el('skillPreview');
+  host.hidden = false;
+  host.textContent = 'Fetching and reading…';
+  button.disabled = true;
+  stagedSkills = null;
+  const res = await send(MSG.SKILL_PREVIEW, source);
+  button.disabled = false;
+  if (!res.ok) {
+    showError(host, `Could not read that: ${explainReply(res)}`);
+    return;
+  }
+  stagedSkills = res.data;
+  renderStaged();
+}
+
+/**
+ * What a preview found, each with its whole text. The text is what installing
+ * puts in front of the model, so it is shown before the button, not after.
+ */
+function renderStaged() {
+  const host = el('skillStaged');
+  host.replaceChildren();
+  if (!stagedSkills) return;
+  const ok = stagedSkills.skills.filter((s) => !s.problem);
+  const head = document.createElement('p');
+  head.className = 'section-note';
+  head.textContent = `Found ${stagedSkills.skills.length} skill${stagedSkills.skills.length === 1 ? '' : 's'}`
+    + (ok.length < stagedSkills.skills.length ? `; ${stagedSkills.skills.length - ok.length} cannot be installed.` : '.');
+  host.append(head);
+
+  for (const found of stagedSkills.skills) {
+    const item = document.createElement('div');
+    item.className = 'skill-found';
+    const label = document.createElement('label');
+    label.className = 'section-item';
     const box = document.createElement('input');
     box.type = 'checkbox';
-    // Null means "no opinion": config and `auto` decide, so an untouched list
-    // ticks exactly those. It used to tick *everything*, which drew an
-    // off-by-default skill as on — `traffic-capture` looked enabled and never
-    // loaded — and meant the first click saved every skill as chosen.
-    box.checked = chosen ? chosen.includes(skill.id) : onByDefault(skill);
-    // A skill switched off in config is off everywhere, and no session may
-    // revive it. Offering a box that cannot do anything would be a lie.
-    box.disabled = disabled.has(skill.id);
-    box.addEventListener('change', () => chooseSkills());
-
+    box.checked = !found.problem;
+    box.disabled = Boolean(found.problem);
+    box.dataset.id = found.id;
     const text = document.createElement('span');
     text.className = 'section-item-text';
     const name = document.createElement('strong');
-    name.textContent = skill.name;
-    const why = document.createElement('span');
-    why.className = 'section-item-note';
-    // A skill can be ticked and still not apply — it may be pinned to models
-    // this one is not. Said here because the alternative is what happened
-    // during development: a ticked skill missing from Overview reads as a bug
-    // in the tick, and the answer is one line of the manifest.
-    const model = selectedProvider ?? defaultProvider;
-    const wrongModel = skill.providers && model && !skill.providers.includes(model);
-    why.textContent = [
-      skill.description,
-      disabled.has(skill.id) ? 'switched off in config' : '',
-      wrongModel ? `only on ${skill.providers.join(', ')} — not the model in use` : '',
-      skill.tools?.length ? `asks for ${skill.tools.join(', ')}` : '',
-      skill.auto ? 'loads automatically when the model qualifies' : '',
-      // Said on the row because it is the one fact about this skill the box
-      // cannot show: ticking it is what turns it on, here and nowhere else.
-      skill.chatDefault === null && !disabled.has(skill.id) ? 'off by default — tick to use it in this conversation' : '',
-    ].filter(Boolean).join(' · ');
-    if (wrongModel) row.classList.add('is-inapplicable');
-    text.append(name, why);
-
-    row.dataset.skill = skill.id;
-    row.append(box, text);
-    host.append(row);
+    name.textContent = `${found.name ?? found.id} → skills/${found.id}`;
+    const note = document.createElement('span');
+    note.className = 'section-item-note';
+    note.textContent = found.problem
+      ?? [found.description, found.tools?.length ? `asks for ${found.tools.join(', ')}` : '', `${found.files} file${found.files === 1 ? '' : 's'}`]
+        .filter(Boolean).join(' · ');
+    if (found.problem) note.classList.add('is-bad');
+    text.append(name, note);
+    label.append(box, text);
+    item.append(label);
+    if (found.body) {
+      const details = document.createElement('details');
+      details.open = stagedSkills.skills.length === 1;
+      const summary = document.createElement('summary');
+      summary.textContent = 'What it tells the model';
+      const pre = document.createElement('pre');
+      pre.className = 'skill-text';
+      pre.textContent = found.body;
+      details.append(summary, pre);
+      item.append(details);
+    }
+    host.append(item);
   }
+
+  const install = document.createElement('button');
+  install.type = 'button';
+  install.id = 'skillInstallBtn';
+  install.textContent = 'Install';
+  install.disabled = ok.length === 0;
+  install.addEventListener('click', () => installStaged(install));
+  host.append(install);
+}
+
+async function installStaged(button) {
+  if (!stagedSkills) return;
+  const ids = [...el('skillStaged').querySelectorAll('input[type="checkbox"]')]
+    .filter((box) => box.checked && !box.disabled)
+    .map((box) => box.dataset.id);
+  if (ids.length === 0) return;
+  button.disabled = true;
+  button.textContent = 'Installing…';
+  const res = await send(MSG.SKILL_INSTALL, { token: stagedSkills.token, ids });
+  stagedSkills = null;
+  if (!res.ok) {
+    showError(el('skillStaged'), `Could not install: ${explainReply(res)}`);
+    return;
+  }
+  const host = el('skillStaged');
+  host.textContent = `Installed ${res.data.installed.join(', ')}. Tick one to use it in this conversation.`;
+  el('skillSource').value = '';
+  el('skillZip').value = '';
+  await loadSkills();
+}
+
+el('skillPreview')?.addEventListener('click', () => {
+  const text = el('skillSource').value.trim();
+  if (!text) return;
+  previewSkills(/^https?:\/\//i.test(text) ? { url: text } : { path: text });
+});
+el('skillSource')?.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') el('skillPreview').click();
+});
+el('skillZip')?.addEventListener('change', async () => {
+  const file = el('skillZip').files?.[0];
+  if (!file) return;
+  previewSkills({ zip: base64Of(await file.arrayBuffer()), name: file.name });
+});
+
+/** An ArrayBuffer as base64, in chunks: one spread of a large file overflows the call stack. */
+function base64Of(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
 }
 
 /**
  * Read the boxes and store the selection on the session.
+ *
+ * Both shelves, because a selection is one list: ticking a skill must not
+ * forget the capabilities chosen on the other tab.
  *
  * Refuses with no session rather than storing nowhere: the boxes are drawn
  * all-ticked when nothing has an opinion yet, so a click at that moment would
@@ -10361,7 +10602,7 @@ function renderSkills() {
  */
 async function chooseSkills() {
   if (!session) return;
-  const picked = [...document.querySelectorAll('#skillList .section-item')]
+  const picked = [...document.querySelectorAll('#capabilityList .section-item, #skillList .section-item')]
     .filter((row) => row.querySelector('input').checked)
     .map((row) => row.dataset.skill);
   session = { ...session, skills: picked };

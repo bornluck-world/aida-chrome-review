@@ -269,6 +269,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D270](#d270) | Overview reports the request a turn sends: Codex and Claude build it from `describe()`, and the subs store invents no rung | 2026-10-06 |
 | [D271](#d271) | Claude asks for prompt caching, and its system prompt reaches the model | 2026-10-06 |
 | [D272](#d272) | Loading covers for sign-in, the first view and a conversation switch; agents are `#aN`; the Chat tabs reordered | 2026-10-05 |
+| [D273](#d273) | Capabilities and skills on two shelves, and skills installed from GitHub, a folder or a zip | 2026-10-05 |
 | [D274](#d274) | OpenRouter caches the prefix, keyed by the conversation, and the gateway counts the cache once | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
@@ -14633,6 +14634,86 @@ gap. Three mutations — the login flag, the latest-open guard, the numbering �
 each caught.
 
 Root `npm test`: 1,535 total, 1,503 passing, 7 failing. The failing set is a
+clean `master` worktree's, by name, with no additions.
+
+## D273
+
+### Capabilities and skills on two shelves, and skills installed from GitHub, a folder or a zip
+
+**Two shelves over one mechanism.** `browser-control` and `traffic-capture`
+moved to `capabilities/` — AIDA's own. `skills/` keeps `machine-facts` and
+`machine-facts-unix`, and is where installed skills land. `loadSkills()` reads
+both, capabilities first, and tags each `kind`; a skill folder with a
+capability's id is listed as broken rather than loaded, so nothing installed
+can stand in for one of AIDA's own. Ids did not change, so config names and
+saved ticks still match. Gating and composition are untouched: a capability is
+a skill on another shelf.
+
+The panel's tab is **Capabilities/Skills**, with two inner tabs over the same
+tick logic. A selection is still one list on the session — ticking on one tab
+reads both, or it would forget what the other had.
+
+**A bare `SKILL.md` loads.** Published skills carry `name` and `description` in
+YAML frontmatter and no `skill.json`. `parseFrontmatter` reads `key: value`
+lines one level deep, strips one pair of quotes and folds indented
+continuations (`description: >`) — not a YAML parser, which the repository
+still does not have; anything richer belongs in `skill.json`. The frontmatter is
+stripped from what the model gets. With no `skill.json` a skill is chat only, has
+no `auto`, and asks for `run_shell` (with `requires.requiresTools`) only when
+its folder carries files besides `SKILL.md`.
+
+**A skill that carries files is told where they are.** Published skills name
+their scripts by relative path, which is wrong relative to a conversation's
+working directory. `{{SKILL_DIR}}` fills in the folder, and a bundled skill
+whose text does not already name it gets one line above its text saying so.
+The four shipped ones carry no files, so their composed text is unchanged.
+
+**Installing is two steps, and the second installs exactly what the first
+showed** (`skills/install.js`):
+
+- `POST /skills/preview` takes `{ url }` (GitHub only: a repository, a `tree`
+  folder or a `blob` file), `{ path }` (a folder or `.zip` on the agent's
+  machine) or `{ zip, name }` (an upload, base64). It unpacks into a scratch
+  folder, finds every folder holding a `SKILL.md`, reads each the way the
+  loader will, and returns each one's whole text with a token.
+- `POST /skills/install` copies the staged folders — it never fetches again, so
+  a repository that moved on in between cannot put unread text on disk. The
+  token is spent either way and expires after 15 minutes.
+- Flat result: `skills/<id>/`, one per skill found, with `.aida-source.json`
+  recording where from and when. No update: remove and install again.
+- `DELETE /skills/:id` removes only a folder with that marker; a shipped skill
+  is refused. `GET /skills/:id` returns the text, for the panel's **Read**.
+
+GitHub is fetched as the API's tarball and read by a small `untar` (ustar, pax
+`path`, GNU long names); zips by a small `unzip` over the central directory
+(stored and deflated; Zip64 and encryption refused by name). No dependency was
+added. Links are dropped, any path leaving the archive is refused, and the
+limits are 25 MB per download, 5 MB and 500 files per skill, and the existing
+64,000-character backstop on the text.
+
+**Safety is the same as a shipped skill's, and one stricter thing.** An
+installed skill's `auto` is ignored — it is off until ticked whatever its own
+`skill.json` says, because `auto` is the one route to a model nobody asked for.
+Its scripts are only ever run by the model through `run_shell`, under the same
+approval policy; the loader's "a skill never defines a handler" still holds,
+reworded from "never ships executable code", which an installed skill may now
+carry. Installed folders are git-ignored (`/skills/*` except the two shipped).
+
+Checked against the real `anthropics/skills` repository (staged, not
+installed): 19 skills found from its `skills/` folder, two refused by name for
+size — one at 5.3 MB, one at 102,274 characters.
+
+Tests: `skills-install.test.js` (new, 13) — frontmatter; both shelves and the
+clash; bundled files and `{{SKILL_DIR}}`; `auto` ignored when installed;
+tar (with a pax path) and zip (deflated and stored) built in the test and read
+back; GitHub URL shapes; a multi-skill repository through a stubbed fetch,
+previewed then installed, token spent, reinstall refused; folder, zip path and
+upload; traversal and empty archives refused; the routes end to end against a
+scratch `AIDA_SKILLS_DIR`; and the panel's own `renderSkills` against a stub
+DOM. Four mutations — `auto` honoured when installed, the clash check, the
+traversal check, the token kept — each caught.
+
+Root `npm test`: 1,548 total, 1,516 passing, 7 failing. The failing set is a
 clean `master` worktree's, by name, with no additions.
 
 ## D274
