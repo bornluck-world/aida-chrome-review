@@ -44,20 +44,30 @@ function isApiKey(token) {
 }
 
 /**
- * The system text a subscription request actually carries.
+ * The system a subscription request actually carries.
  *
  * A subscription token is answered only beside the billing line the official
  * client sends, so it is put first unless the caller's text already has one.
  * Shared by `stream` and by Overview's preview (`wireSystem`), which showed
  * the system text without it — short by a line, and by that line's characters
  * in the count.
+ *
+ * **The billing line is a block of its own, never a prefix on the text.** It
+ * was prepended to the system string, and the backend discards a system block
+ * that carries the billing line — so it discarded the whole prompt with it.
+ * Measured: a 33,600-character system string counted as 16 input tokens, and
+ * asked about its own contents the model answered that it had been given no
+ * text. The same text as a second block counted 14,420 tokens, was answered
+ * from, and was read back from the cache on the next request. Claude Code
+ * sends the line as a separate first block, which is the shape kept here.
  */
 export function withBillingHeader(system, { viaKey, header }) {
   if (viaKey) return system;
   if (!system) return header;
   if (typeof system === 'string') {
-    return system.includes('x-anthropic-billing-header') ? system : `${header}
-${system}`;
+    return system.includes('x-anthropic-billing-header')
+      ? system
+      : [{ type: 'text', text: header }, { type: 'text', text: system }];
   }
   if (Array.isArray(system)) {
     const hasBilling = system.some((item) => typeof item?.text === 'string' && item.text.includes('x-anthropic-billing-header'));
@@ -105,6 +115,27 @@ export function thinksAdaptively(model) {
 }
 
 /**
+ * How many cache breakpoints a request already carries, wherever they sit.
+ *
+ * The wire allows four, and the top-level one asked for below takes a slot of
+ * its own — so a caller that already spent all four (Claude Code through the
+ * gateway does its own placement) has to be left alone, or the request is
+ * refused rather than cached.
+ */
+export function countCacheBreakpoints({ tools, system, messages } = {}) {
+  let n = 0;
+  const visit = (block) => { if (block && typeof block === 'object' && block.cache_control) n++; };
+  for (const tool of Array.isArray(tools) ? tools : []) visit(tool);
+  for (const block of Array.isArray(system) ? system : []) visit(block);
+  for (const m of Array.isArray(messages) ? messages : []) {
+    if (Array.isArray(m?.content)) m.content.forEach(visit);
+  }
+  return n;
+}
+
+const MAX_CACHE_BREAKPOINTS = 4;
+
+/**
  * The contract's tool choice on Anthropic's wire.
  *
  * Four spellings for the same four intentions; naming a tool is `type: 'tool'`
@@ -147,7 +178,9 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
    */
   function wireSystem(system) {
     const viaKey = isApiKey(readSub(SUB_ID, storeOpts)?.accessToken ?? '');
-    return withBillingHeader(system, { viaKey, header: billingHeader() });
+    const wire = withBillingHeader(system, { viaKey, header: billingHeader() });
+    // Overview shows text; the wire's blocks are read in order, one per line.
+    return Array.isArray(wire) ? wire.map((block) => block?.text ?? '').join('\n') : wire;
   }
 
   /**
@@ -283,7 +316,13 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
           if (part?.type === 'image' && part?.url) {
             return { type: 'image', source: { type: 'url', url: part.url } };
           }
-          if (part?.type === 'text') return { type: 'text', text: part.text };
+          // A caller's cache breakpoint survives the rebuild: dropping it moves
+          // where the cache ends without anyone asking.
+          if (part?.type === 'text') {
+            return part.cache_control
+              ? { type: 'text', text: part.text, cache_control: part.cache_control }
+              : { type: 'text', text: part.text };
+          }
           return part;
         });
       }
@@ -316,6 +355,18 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
       // them for Overview — see the reasoning there.
       ...params.thinkingFields,
     };
+    /*
+     * Prompt caching, the server's KV cache for the prefix.
+     *
+     * Without a breakpoint nothing is cached, and every turn of a conversation
+     * paid full input price for the whole history again. A top-level
+     * `cache_control` puts the breakpoint on the last cacheable block, so each
+     * turn writes the prefix and the next one reads it back at a tenth of the
+     * price. Skipped only when the caller has used every slot already.
+     */
+    if (countCacheBreakpoints(reqBody) < MAX_CACHE_BREAKPOINTS) {
+      reqBody.cache_control = { type: 'ephemeral' };
+    }
     const headers = {
       'anthropic-version': '2023-06-01',
       'content-type': 'application/json',
@@ -557,6 +608,8 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
               if (data.usage) {
                 if (Number.isFinite(data.usage.output_tokens)) usage.output_tokens = data.usage.output_tokens;
                 if (Number.isFinite(data.usage.input_tokens)) usage.input_tokens = data.usage.input_tokens;
+                if (Number.isFinite(data.usage.cache_creation_input_tokens)) usage.cache_creation_input_tokens = data.usage.cache_creation_input_tokens;
+                if (Number.isFinite(data.usage.cache_read_input_tokens)) usage.cache_read_input_tokens = data.usage.cache_read_input_tokens;
                 usage.reported = true;
               }
             }
@@ -565,7 +618,20 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
       }
       const finalUsage = usage.reported
         ? {
-            prompt_tokens: usage.input_tokens,
+            /*
+             * The whole prompt, cached parts included.
+             *
+             * Anthropic's `input_tokens` is only what was *not* read from or
+             * written to the cache, so once caching works it collapses to the
+             * last few hundred tokens of a turn. The panel's context meter and
+             * its auto-compaction read `prompt_tokens` as the prompt's size: a
+             * conversation 100,000 tokens deep would have read as nearly
+             * empty and never compacted. `input_tokens` stays Anthropic's own,
+             * for the gateway's Claude Code clients, which read it that way.
+             */
+            prompt_tokens: usage.input_tokens
+              + (usage.cache_creation_input_tokens ?? 0)
+              + (usage.cache_read_input_tokens ?? 0),
             completion_tokens: usage.output_tokens,
             input_tokens: usage.input_tokens,
             output_tokens: usage.output_tokens,

@@ -267,6 +267,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D268](#d268) | A row in the Tabs picker is as tall as its content | 2026-10-05 |
 | [D269](#d269) | The transcript zooms and pans, a switch leaves focus in the name box, and the machine name is not "model" | 2026-10-05 |
 | [D270](#d270) | Overview reports the request a turn sends: Codex and Claude build it from `describe()`, and the subs store invents no rung | 2026-10-06 |
+| [D271](#d271) | Claude asks for prompt caching, and its system prompt reaches the model | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -14508,5 +14509,76 @@ Tests:
   cases matched `describe()` field for field.
 
 Root `npm test`: 1,528 total, 1,513 passing, 4 failing, 7 cancelled, 4
+skipped. The failing set is the baseline's minus `turn-written`'s timing test,
+which is flaky.
+
+## D271
+
+### Claude asks for prompt caching, and its system prompt reaches the model
+
+**From the branch `claude/gallant-fermat-9h7x4c`** (one commit, built on
+`6ea02a4`). The Claude subscription sent no `cache_control`, so nothing was
+cached ([D270](#d270)'s first prompt-cache finding), and every turn and every
+tool round paid full price for the whole prefix again.
+
+- **A top-level `cache_control: { type: 'ephemeral' }`** puts the breakpoint on
+  the last cacheable block. Each request writes the prefix and the next one
+  reads it back.
+- **The wire allows four breakpoints, and this one takes a slot.**
+  `countCacheBreakpoints` counts those already on tools, system blocks and
+  message blocks, and the top-level marker is skipped when a caller has used
+  all four. Claude Code through the gateway places its own.
+- **A caller's `cache_control` on a text block survives** the content rebuild,
+  which used to drop it.
+- **Cache read and write counts are also taken from `message_delta`**, not only
+  from `message_start`.
+
+**Found while checking it, and fixed in the same commit.**
+
+1. **The system prompt never reached the model (pre-existing).** The billing
+   line was put in front of the system *string*, and the backend discards a
+   system block that carries the billing line, so it discarded the whole
+   prompt with it: the instruction, memory, skills and working directory.
+   Measured live on the subscription, with a 33,600-character system prompt
+   asked about its own contents:
+
+   | How the text was sent | Input counted | Answer | Cache, 2nd request |
+   |---|---|---|---|
+   | System string with the billing line in front (as sent until now) | 16–22 tokens | "I don't see any text" | nothing |
+   | As a user message, with the top-level marker | 14,422 | correct | read 14,420 |
+   | System as blocks, billing line on its own | 14,422 | correct | read 14,420 |
+
+   `withBillingHeader` now returns two blocks, the billing line and then the
+   text, which is the shape Claude Code sends. After the change the same
+   system string was answered from, and read from the cache. `wireSystem`
+   joins the blocks one per line, so Overview shows the same text as before.
+   Unchanged when there is no system text, where the line goes alone, and on
+   an API key, which carries no line.
+2. **`prompt_tokens` is the whole prompt.** It was Anthropic's `input_tokens`,
+   which counts only what was neither read from nor written to the cache. The
+   panel's context meter and auto-compaction (at 70%) read `prompt_tokens` as
+   the prompt's size, so once caching worked, a conversation 100,000 tokens
+   deep would have read as a few hundred and never compacted. It is now
+   `input + cache write + cache read`. `input_tokens` keeps Anthropic's
+   meaning for the gateway's Claude Code clients.
+3. The new `countCacheBreakpoints` comment block had landed between
+   `toAnthropicToolChoice` and its own comment; each now sits above its own
+   function.
+
+**Not shown in Overview.** The marker is a request field that does not vary
+between chat turns, so the parameters block has no line for it.
+
+Tests:
+- The branch's test: the top-level marker, a full set of four left alone, a
+  caller's block marker kept, and the cache counts. It now also pins
+  `prompt_tokens` as the sum and `input_tokens` as Anthropic's.
+- `overview-wire.test.js`: the system goes as two blocks, and Overview's text is
+  them joined.
+- Mutation check: 2 mutations, both caught (the prompt count back to
+  `input_tokens`, the billing line folded back into the text).
+- Live, on the subscription with `claude-sonnet-5`, the three rows above, and
+  the system-string case again after the fix.
+
+Root `npm test`: 1,529 total, 1,514 passing, 4 failing, 7 cancelled, 4
 skipped. The failing set is the baseline's minus `turn-written`'s timing test,
 which is flaky.

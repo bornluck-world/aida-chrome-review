@@ -217,8 +217,15 @@ test('Claude: the system text Overview shows is the one sent, billing line inclu
   const claude = claudeSignedIn(t);
   const system = 'You are AIDA.';
   const { body } = await sentBody(claude, { system });
-  assert.equal(claude.wireSystem(system), body.system);
-  assert.ok(body.system.startsWith(CLAUDE_BILLING_HEADER));
+  // Two blocks: the billing line, then the text. The backend drops a block
+  // that carries the billing line, so text folded into it was never read —
+  // measured live, a 33,600-character prompt counted as 16 tokens.
+  assert.deepEqual(body.system, [
+    { type: 'text', text: CLAUDE_BILLING_HEADER },
+    { type: 'text', text: system },
+  ]);
+  // Overview shows those blocks as text, in order.
+  assert.equal(claude.wireSystem(system), body.system.map((b) => b.text).join('\n'));
   // A turn with no system text of its own still carries the line, alone.
   assert.equal(claude.wireSystem(''), CLAUDE_BILLING_HEADER);
 });

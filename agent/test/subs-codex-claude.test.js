@@ -2757,3 +2757,48 @@ test('a fresh grant carries its own expiry, not the last sign-in own', async () 
     assert.ok(fresh > Date.now() + 3_000_000, 'and it is roughly an hour out, not one second');
   });
 });
+
+test('claude asks for prompt caching, leaves a full set of breakpoints alone, and reports cache usage', async (t) => {
+  const { createClaudeSubProvider } = await import('../src/providers/claude.js');
+  const originalFetch = globalThis.fetch;
+  const sent = [];
+  try {
+    globalThis.fetch = async (url, opts) => {
+      sent.push(JSON.parse(opts.body));
+      const sse = [
+        { type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 0, cache_read_input_tokens: 900 } } },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 3, cache_creation_input_tokens: 40 } },
+        { type: 'message_stop' },
+      ].map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
+      return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+
+    {
+      const claude = createClaudeSubProvider(signedInClaude(t));
+
+      let done;
+      for await (const ev of claude.stream({ messages: [{ role: 'user', content: 'hi' }] })) {
+        if (ev.type === 'done') done = ev;
+      }
+      assert.deepEqual(sent[0].cache_control, { type: 'ephemeral' });
+      assert.equal(done.usage.cache_read_input_tokens, 900);
+      assert.equal(done.usage.cache_creation_input_tokens, 40);
+      // The prompt's size is all of it: the context meter and auto-compaction
+      // read `prompt_tokens`, and the uncached 10 alone would read as empty.
+      assert.equal(done.usage.prompt_tokens, 10 + 40 + 900);
+      // Anthropic's own field keeps Anthropic's meaning, for the gateway.
+      assert.equal(done.usage.input_tokens, 10);
+
+      // A caller that placed its own breakpoints keeps them, and one that used
+      // all four is not given a fifth.
+      const mark = { type: 'ephemeral' };
+      const system = [1, 2, 3].map((i) => ({ type: 'text', text: `s${i}`, cache_control: mark }));
+      const messages = [{ role: 'user', content: [{ type: 'text', text: 'hi', cache_control: mark }] }];
+      for await (const _ of claude.stream({ system, messages })) {}
+      assert.equal(sent[1].cache_control, undefined);
+      assert.deepEqual(sent[1].messages[0].content[0].cache_control, mark);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
