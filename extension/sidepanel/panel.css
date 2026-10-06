@@ -432,20 +432,13 @@ body.panel {
 /* Disabled reads as "nothing to choose here" rather than as broken, so it keeps
    the field background and only dims its text. A subscription whose wire has no
    effort field lands here, showing `none`. */
-/* Codex's Fast switch: one word and a box, inside the same group, only on a
-   model the backend offers at its faster tier (D277). */
-.chat-model-fast {
+/* Codex's service tier, x1.0 or x1.5, beside the rung in the same group, only
+   on a model the backend offers at its priority tier (D277, D281). */
+#chatModelFast {
   flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 8px;
   border-left: 1px solid var(--line);
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
 }
-.chat-model-fast[hidden] { display: none; }
+#chatModelFast[hidden] { display: none; }
 #chatModelEffort:disabled {
   color: var(--muted);
   opacity: 1;

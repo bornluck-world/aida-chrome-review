@@ -145,38 +145,40 @@ test('a conversation keeps its own Fast, and a turn on Codex asks for it', async
   assert.equal(asked.serviceTier, null);
 });
 
-test('the panel offers the switch only where the tier is offered, and Overview names it', () => {
+test('the panel offers the tier dropdown only where the tier is offered, and Overview names it', () => {
   const js = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
   const html = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
-  assert.match(html, /id="chatModelFastWrap"[^>]*hidden/);
-  assert.match(html, /id="chatModelFast"/);
+  // A dropdown beside the rung, not a tick (D281): x1.0 sends nothing, x1.5 sends priority.
+  assert.match(html, /<select id="chatModelFast"[^>]*hidden>\s*<option value="">x1\.0<\/option>\s*<option value="priority">x1\.5<\/option>\s*<\/select>/);
+  assert.ok(html.indexOf('id="chatModelEffort"') < html.indexOf('id="chatModelFast"'), 'beside the rung, after it');
+  assert.doesNotMatch(html, /chatModelFastWrap|type="checkbox" id="chatModelFast"/);
   const fn = (name) => {
     const at = js.indexOf(`function ${name}(`);
     return js.slice(at, js.indexOf('\n}\n', at) + 2);
   };
 
   const parameterLines = new Function(`${fn('parameterLines')}; return parameterLines;`)();
-  assert.match(parameterLines({ model: 'm', serviceTier: 'priority' }), /^service tier: priority \(Fast\)$/m);
+  assert.match(parameterLines({ model: 'm', serviceTier: 'priority' }), /^service tier: priority \(x1\.5\)$/m);
   assert.doesNotMatch(parameterLines({ model: 'm' }), /service tier/);
 
-  const nodes = { chatModelFastWrap: { hidden: true }, chatModelFast: { checked: false } };
+  const nodes = { chatModelFast: { hidden: true, value: '' } };
   const make = new Function('el', 'session', `let appliedFast = false; ${fn('renderChatFast')} return { renderChatFast, applied: () => appliedFast };`);
   const providers = [{ name: 'codex', options: { fastModels: ['gpt-6-luna'] } }];
 
   const on = make((id) => nodes[id], { fast: true, provider: 'codex', model: 'gpt-6-luna' });
   on.renderChatFast(providers, 'codex', 'gpt-6-luna');
-  assert.equal(nodes.chatModelFastWrap.hidden, false);
-  assert.equal(nodes.chatModelFast.checked, true);
+  assert.equal(nodes.chatModelFast.hidden, false);
+  assert.equal(nodes.chatModelFast.value, 'priority', 'reads x1.5');
   assert.equal(on.applied(), true);
 
   on.renderChatFast(providers, 'codex', 'gpt-old');
-  assert.equal(nodes.chatModelFastWrap.hidden, true, 'no tier, no switch');
-  assert.equal(nodes.chatModelFast.checked, false);
+  assert.equal(nodes.chatModelFast.hidden, true, 'no tier, no dropdown');
+  assert.equal(nodes.chatModelFast.value, '', 'reads x1.0');
 
   // A model picked but not yet applied is a new decision, as it is for the rung.
   const other = make((id) => nodes[id], { fast: true, provider: 'codex', model: 'gpt-old' });
   other.renderChatFast(providers, 'codex', 'gpt-6-luna');
-  assert.equal(nodes.chatModelFast.checked, false);
+  assert.equal(nodes.chatModelFast.value, '');
 
   // And Apply carries it to the conversation record.
   assert.match(js, /send\(MSG\.SESSION_PATCH, \{ id: session\.id, provider, model, effort, fast \}\)/);

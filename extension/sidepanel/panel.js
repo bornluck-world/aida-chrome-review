@@ -6870,7 +6870,7 @@ function applySessionMeta(meta) {
     provider: meta.provider ?? null,
     model: meta.model ?? null,
     effort: meta.effort ?? null,
-    // Codex's Fast switch, part of the same row (D277).
+    // Codex's service tier, part of the same row (D277, D281).
     fast: meta.fast === true,
   };
   const modelMoved = next.provider !== (session.provider ?? null)
@@ -9535,10 +9535,10 @@ function syncChatModelButtons() {
   const effort = el('chatModelEffort');
   // Either half is a pending change: the row is one decision with two controls,
   // and an Apply that only watched the model left a changed rung unsaveable.
-  const fast = el('chatModelFast');
+  const tier = el('chatModelFast');
   const changed = (Boolean(select?.value) && select.value !== appliedChoice)
     || (Boolean(effort?.value) && !effort.disabled && effort.value !== appliedEffort)
-    || (Boolean(fast) && !el('chatModelFastWrap')?.hidden && fast.checked !== appliedFast);
+    || (Boolean(tier) && !tier.hidden && (tier.value === 'priority') !== appliedFast);
   el('chatModelApply').disabled = !changed;
   el('chatModelCancel').disabled = !changed;
 }
@@ -9565,7 +9565,8 @@ async function applyChatModel() {
   const effortSelect = el('chatModelEffort');
   const effort = effortSelect && !effortSelect.disabled ? effortSelect.value : null;
   // Only where it is offered; switching to a model without it turns it off.
-  const fast = !el('chatModelFastWrap')?.hidden && el('chatModelFast')?.checked === true;
+  const tier = el('chatModelFast');
+  const fast = Boolean(tier) && !tier.hidden && tier.value === 'priority';
   el('chatModelApply').disabled = true;
   el('chatModelCancel').disabled = true;
 
@@ -9705,19 +9706,21 @@ function renderChatEffort(providers) {
 }
 
 /**
- * Codex's Fast switch, shown only for a model the backend offers at its faster
- * tier (D277). Checked when this conversation has it on and is bound to this
- * model — a switch of model is a new decision, as it is for the rung.
+ * Codex's service tier, a dropdown beside the rung, shown only for a model the
+ * backend offers at its priority tier (D277). x1.0 sends no `service_tier`;
+ * x1.5 sends "priority" (D281). It reads x1.5 when this conversation has it on
+ * and is bound to this model — a switch of model is a new decision, as it is
+ * for the rung. Stored as the conversation's `fast`, as before.
  */
 function renderChatFast(providers, provider, model) {
-  const wrap = el('chatModelFastWrap');
-  const box = el('chatModelFast');
-  if (!wrap || !box) return;
+  const tier = el('chatModelFast');
+  if (!tier) return;
   const item = providers.find((p) => p.name === provider);
   const offered = Array.isArray(item?.options?.fastModels) && item.options.fastModels.includes(model);
-  wrap.hidden = !offered;
-  box.checked = offered && session?.fast === true && session.provider === provider && session.model === model;
-  appliedFast = box.checked;
+  tier.hidden = !offered;
+  const on = offered && session?.fast === true && session.provider === provider && session.model === model;
+  tier.value = on ? 'priority' : '';
+  appliedFast = on;
 }
 
 /* ---------- Chat: the instructions the model is given ---------- */
@@ -9894,7 +9897,7 @@ function parameterLines(p) {
   // re-read at full price every turn is the cost nobody sees otherwise (D276).
   lines.push(`cache: ${p.cache ?? 'none sent'}`);
   // Codex's Fast mode, named as the request names it (D277).
-  if (p.serviceTier) lines.push(`service tier: ${p.serviceTier} (Fast)`);
+  if (p.serviceTier) lines.push(`service tier: ${p.serviceTier} (x1.5)`);
   lines.push(`tools offered: ${p.tools ?? 0}`);
   lines.push(`stream: ${p.stream ? 'yes' : 'no'}`);
   return lines.join('\n');
