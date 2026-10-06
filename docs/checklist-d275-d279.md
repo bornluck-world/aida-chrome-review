@@ -64,11 +64,11 @@ Decisions this rests on (from the 2026-10-06 captures and the handover):
 
 ## D278 — compaction keeps the cache (K2–K4)
 
-- [ ] K2: tool results are not halved again on every round past half the window
-- [ ] K3: the OpenAI-dialect loops shorten aged results in batches
-- [ ] K4: Codex reads its context window from the model
-- [ ] Tests, mutation check, full suite
-- [ ] SUMMARIZE.md D278, PLAN.md
+- [x] K2: tool results are not halved again on every round past half the window
+- [x] K3: the OpenAI-dialect loops shorten aged results in batches
+- [x] K4: Codex reads its context window from the model
+- [x] Tests, mutation check, full suite
+- [x] SUMMARIZE.md D278, PLAN.md
 
 ## D279 — one retry rule
 

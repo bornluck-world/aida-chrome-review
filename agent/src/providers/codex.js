@@ -513,7 +513,9 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         }
 
         // Condense older tool results in-flight so long agentic loops stay within budget
-        const contextLimit = 1050000;
+        // The model's own window: a flat 1,050,000 put the half-window trigger
+        // at 525,000 tokens whatever the model was (D278).
+        const contextLimit = subLimits(SUB_ID, model, storeOpts)?.contextTokens ?? 272_000;
       compactResponsesTools(inputItems, { contextLimit });
       }
     } else {

@@ -274,6 +274,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D275](#d275) | The official clients' request fields: user agents, the billing line, and Antigravity's envelope, session and level | 2026-10-06 |
 | [D276](#d276) | Prompt caching: the system prompt from stable to changing, Claude's second breakpoint, every adapter's cache counts, and Overview's order | 2026-10-06 |
 | [D277](#d277) | Codex Fast mode is `service_tier: "priority"`, switched per conversation | 2026-10-06 |
+| [D278](#d278) | In-turn compaction changes each result as few times as it can, so the cached prefix holds | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -14977,3 +14978,40 @@ gains `fast`.
 Root `npm test`: 1,574 total, 1,559 passing, 4 failing, 7 cancelled, 4 skipped,
 before the sync list was updated; against the baseline the only other new
 failure is `turn-written`'s timing test, which fails on an unchanged HEAD.
+
+## D278
+
+### In-turn compaction changes each result as few times as it can, so the cached prefix holds
+
+Three of the KV findings listed with [D270](#d270), all in
+`chat/compact-tools.js` and its callers. Every vendor caches by prefix and
+misses from the first change, and compaction is a change.
+
+- **K2 — past half the window, every older result was halved again on every
+  round.** `condenseOlder` kept no memory of having done it, so each round
+  rewrote the request from the turn's first result — a cache miss there every
+  round — and old results wore down towards fifty tokens. Now a result that
+  already carries `condense`'s note is not halved again. Only when the turn is
+  still past half with every fresh result halved do the halved ones go, once,
+  to the fixed 800 characters, which is a no-op the second time. A result
+  changes at most twice.
+- **K3 — by budget, the result that had just aged out was condensed every
+  round** (the OpenAI-dialect loops and Codex's API key, which pass no window),
+  moving the cache point every round and re-reading the five whole results
+  after it. Now aged results are condensed in batches of three
+  (`AGED_BATCH`): two rounds in three only append, and the third re-reads
+  eight. At most two more results than the working set are whole.
+- **K4 — Codex compacted against a flat 1,050,000 tokens**, so its half-window
+  trigger sat at 525,000 whatever the model. It reads the model's own window
+  from the stored limits (272,000 when none is stated, the models list's own
+  default).
+
+Tests: `tool-compaction.test.js` — the batch rule round by round, with the
+first changed result on each (nothing earlier moves between batches), and a
+result past half the window changing at most twice and settling at the floor;
+the old "one per round" test is replaced by the first. `cache-order.test.js` —
+Codex condensing against a 4,000-token model window. Mutation check: 5
+mutations, all caught.
+
+Root `npm test`: 1,576 total, 1,562 passing, 3 failing, 7 cancelled, 4 skipped;
+no failure the baseline does not have.

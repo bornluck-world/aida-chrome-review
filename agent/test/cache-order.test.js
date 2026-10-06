@@ -236,10 +236,10 @@ function codexSignedIn(t, record = {}) {
   return createCodexProvider({ config: { home } });
 }
 
-const responsesRound = ({ call = false, cached, write = 0, input = 1000 }) => () => sse([
+const responsesRound = ({ call = false, cached, write = 0, input = 1000, command = 'dir' }) => () => sse([
   ...(call ? [
-    { type: 'response.output_item.added', item: { type: 'function_call', id: 'fc_1', call_id: 'c1', name: 'run_shell', arguments: '{"command":"dir"}' } },
-    { type: 'response.output_item.done', item: { type: 'function_call', id: 'fc_1', call_id: 'c1', name: 'run_shell', arguments: '{"command":"dir"}' } },
+    { type: 'response.output_item.added', item: { type: 'function_call', id: `fc_${command}`, call_id: `c_${command}`, name: 'run_shell', arguments: JSON.stringify({ command }) } },
+    { type: 'response.output_item.done', item: { type: 'function_call', id: `fc_${command}`, call_id: `c_${command}`, name: 'run_shell', arguments: JSON.stringify({ command }) } },
   ] : [{ type: 'response.output_text.delta', delta: 'ok' }]),
   // The plural name, as codex.exe's own ResponseCompletedUsage has it.
   { type: 'response.completed', response: { usage: { input_tokens: input, input_tokens_details: { cached_tokens: cached, cache_write_tokens: write }, output_tokens: 5, total_tokens: input + 5 } } },
@@ -250,7 +250,7 @@ test('Codex reads its cache from input_tokens_details, and banks it across a tur
   const { bodies, done } = await run(codex, {
     sessionId: 'c-abc',
     tools: [{ name: 'run_shell', description: 'Run.', input_schema: { type: 'object', properties: {} } }],
-    executeTool: async () => ({ output: 'files' }),
+    executeTool: async () => ({ content: 'files' }),
   }, [
     responsesRound({ call: true, cached: 0, write: 900 }),
     responsesRound({ cached: 900, input: 1100 }),
@@ -266,6 +266,26 @@ test('Codex reads its cache from input_tokens_details, and banks it across a tur
   assert.equal(u.turnCacheWrite, 900);
   assert.equal(u.turnPrompt, 2100);
   assert.equal(codex.describe().cache, 'prompt_cache_key = conversation id');
+});
+
+test("Codex compacts against its model's own window, not a flat 1,050,000", async (t) => {
+  // A 4,000-token window and results of ~2,500 tokens: past half by the third
+  // round, so the oldest result is condensed before the fourth request (D278).
+  const codex = codexSignedIn(t, { limits: { 'gpt-6-luna': { contextTokens: 4_000, maxOutputTokens: 1_000 } } });
+  const { bodies } = await run(codex, {
+    model: 'gpt-6-luna',
+    tools: [{ name: 'run_shell', description: 'Run.', input_schema: { type: 'object', properties: {} } }],
+    executeTool: async () => ({ content: 'line of output '.repeat(700) }),
+  }, [
+    responsesRound({ call: true, cached: 0, command: 'one' }),
+    responsesRound({ call: true, cached: 0, command: 'two' }),
+    responsesRound({ call: true, cached: 0, command: 'three' }),
+    responsesRound({ cached: 0 }),
+  ]);
+  const outputs = bodies[3].input.filter((item) => item.type === 'function_call_output').map((item) => item.output);
+  assert.equal(outputs.length, 3);
+  assert.match(outputs[0], /characters not kept/, 'the oldest result was condensed');
+  assert.doesNotMatch(outputs[2], /characters not kept/, 'the newest is whole');
 });
 
 test('Codex sends no cache key without a conversation', async (t) => {

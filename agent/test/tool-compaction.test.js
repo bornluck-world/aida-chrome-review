@@ -137,19 +137,48 @@ test('running the pass again changes nothing, because it runs on every round', (
   assert.ok(first.compacted > 0, 'the first pass did do something');
 });
 
-test('a growing loop compacts what has just aged out, and only that', () => {
+test('a growing loop compacts what has aged out in batches, so the cached prefix moves once in three rounds', () => {
   // What actually happens in the route: append a round, run the pass, repeat.
   const conversation = houseConversation(0);
   const seen = [];
-  for (let round = 0; round < 10; round += 1) {
+  const firstChanged = [];
+  for (let round = 0; round < 11; round += 1) {
     conversation.push(...houseRound(round));
+    const before = resultsOf(conversation).map((b) => b.content);
     seen.push(compactHouseTools(conversation).compacted);
+    const after = resultsOf(conversation).map((b) => b.content);
+    firstChanged.push(after.findIndex((text, i) => text !== before[i]));
   }
-  // Nothing until there are more than five, then exactly one per round as each
-  // falls out of the working set.
-  assert.deepEqual(seen, [0, 0, 0, 0, 0, 1, 1, 1, 1, 1]);
+  // Nothing until three have aged out of the working set of five; then the
+  // three at once, and the next three three rounds later (D278). It was one a
+  // round, which rewrote the request from that result every round.
+  assert.deepEqual(seen, [0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 3]);
+  // On the rounds between, nothing earlier changed: the request only grew.
+  assert.deepEqual(firstChanged, [-1, -1, -1, -1, -1, -1, -1, 0, -1, -1, 3]);
+  // At most two more than the working set are ever whole.
   const results = resultsOf(conversation);
   assert.equal(results.filter((b) => b.content.length === 5_000).length, KEEP_VERBATIM);
+});
+
+test('past half the window, a result is halved once, not again on every round', () => {
+  // Two whole results of 20,000 characters, ~5,000 tokens each, in a window of
+  // 12,000 tokens: past half from the first pass.
+  const conversation = [{ role: 'user', content: 'go' }];
+  const contextLimit = 12_000;
+  const sizes = [];
+  for (let round = 0; round < 6; round += 1) {
+    conversation.push(...houseRound(round, { output: long(20_000, 'ab ') }));
+    compactHouseTools(conversation, { contextLimit });
+    sizes.push(resultsOf(conversation).map((b) => b.content.length));
+  }
+  const first = sizes.map((row) => row[0]);
+  // Halved when it aged out, then once to the fixed floor when halving the
+  // fresh ones was not enough — and after that, never touched again.
+  const distinct = [...new Set(first.filter((n) => n !== 60_000))];
+  assert.ok(distinct.length <= 2, `the first result changed ${distinct.length} times: ${first.join(', ')}`);
+  assert.equal(first.at(-1), first.at(-2), 'settled');
+  assert.ok(first.at(-1) <= COMPACTED_RESULT_CHARS, 'at the floor, not worn down below it');
+  assert.ok(first.at(-1) > 100, 'and not towards nothing');
 });
 
 /* ---------- the OpenAI dialect ---------- */

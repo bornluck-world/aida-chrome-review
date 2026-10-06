@@ -67,6 +67,23 @@ export const KEEP_VERBATIM = 5;
 export const COMPACTED_RESULT_CHARS = 800;
 
 /**
+ * How many over-budget results may age out before they are condensed, all
+ * together (D278).
+ *
+ * Every vendor caches a prompt by its prefix, and condensing a result rewrites
+ * the request from that result on. Condensing each one the round it aged out
+ * moved that point every round, so each round re-read the five whole results
+ * after it at full price. In threes, two rounds in three are pure appends that
+ * read everything back, and the third re-reads eight. The cost is at most two
+ * more whole results in the window, a few thousand tokens at the 24,000-character
+ * cap.
+ */
+export const AGED_BATCH = 3;
+
+/** Text `condense` has already been through: it says what it cut. */
+const CONDENSED = /\n… [\d,]+ characters not kept …\n/;
+
+/**
  * Estimate approximate token volume of a conversation or item list.
  */
 export function estimateVolume(conversationOrItems) {
@@ -137,54 +154,74 @@ export function condense(text, keep) {
  * entry knows how to read and write one result's text; this decides *which* of
  * them to touch and leaves the how to the caller.
  *
- * Idempotent twice over: a result already at or under budget is skipped, and
- * `condense` is itself idempotent. So calling this once per round — rather than
- * counting to five and firing — is both simpler and correct, and the pass is a
- * no-op until there are more than `keep` results.
+ * Idempotent: a result already at or under budget is skipped, and `condense` is
+ * itself idempotent. So it runs once per round, and a round with nothing to do
+ * changes nothing.
+ *
+ * **Each result changes as few times as possible**, because every change moves
+ * the point a cached prefix ends (D278):
+ *
+ *   - By budget, aged results are condensed in batches of `AGED_BATCH`, not one
+ *     a round.
+ *   - By window — past half of it — a result is halved **once**. It used to be
+ *     halved again on every round, from the turn's first result, which broke
+ *     the cache there every round and wore old results down towards nothing.
+ *     Only when the turn is still past half with every fresh result halved do
+ *     the halved ones go, once, to the fixed `budget`; condensing to a fixed
+ *     size is a no-op the second time.
  */
 function condenseOlder(slots, { keep, budget, contextLimit, container, tokenBudget }) {
   let compacted = 0;
   let freed = 0;
+  const shrink = (slot, text, size) => {
+    const { text: kept, cut } = condense(text, size);
+    slot.write(kept);
+    compacted += 1;
+    freed += cut;
+  };
 
-  // Single mode: auto-compaction triggers only when context reaches or exceeds 1/2 of context window.
-  // If below 1/2 context, tools remain completely uncompacted.
+  // By window: nothing is touched until the turn reaches half of it.
   if (contextLimit && !isHalfContext(container, contextLimit)) {
     return { compacted: 0, freed: 0 };
   }
 
   const effectiveKeep = contextLimit ? Math.min(keep, 2) : keep;
+  const aged = slots.slice(0, Math.max(0, slots.length - effectiveKeep));
 
-  for (const slot of slots.slice(0, Math.max(0, slots.length - effectiveKeep))) {
-    const text = slot.read();
-    if (typeof text !== 'string') continue;
-
-    if (contextLimit || tokenBudget) {
+  if (contextLimit || tokenBudget) {
+    const halved = [];
+    for (const slot of aged) {
+      const text = slot.read();
+      if (typeof text !== 'string') continue;
+      if (CONDENSED.test(text)) { halved.push(slot); continue; }
       const currentTokens = estimateTokens(text);
       if (currentTokens <= 50) continue; // Already minimal, leave untouched
 
-      // True token budget: compact tool outputs to 1/2 in total tokens
+      // Half of it, in tokens, or the caller's budget if that is smaller.
       let targetTokens = Math.max(30, Math.floor(currentTokens / 2));
-      if (tokenBudget && tokenBudget < targetTokens) {
-        targetTokens = tokenBudget;
-      }
-
-      const ratio = targetTokens / currentTokens;
-      const targetChars = Math.max(40, Math.floor(text.length * ratio));
+      if (tokenBudget && tokenBudget < targetTokens) targetTokens = tokenBudget;
+      const targetChars = Math.max(40, Math.floor(text.length * (targetTokens / currentTokens)));
       if (text.length <= targetChars) continue;
-
-      const { text: kept, cut } = condense(text, targetChars);
-      slot.write(kept);
-      compacted += 1;
-      freed += cut;
-    } else {
-      if (text.length <= budget) continue;
-      const { text: kept, cut } = condense(text, budget);
-      slot.write(kept);
-      compacted += 1;
-      freed += cut;
+      shrink(slot, text, targetChars);
     }
+    // Still past half with everything fresh halved: the halved ones go to the
+    // fixed size, once.
+    if (contextLimit && halved.length && isHalfContext(container, contextLimit)) {
+      for (const slot of halved) {
+        const text = slot.read();
+        if (text.length > budget) shrink(slot, text, budget);
+      }
+    }
+    return { compacted, freed };
   }
 
+  // By budget, in batches.
+  const over = aged.filter((slot) => {
+    const text = slot.read();
+    return typeof text === 'string' && text.length > budget;
+  });
+  if (over.length < AGED_BATCH) return { compacted: 0, freed: 0 };
+  for (const slot of over) shrink(slot, slot.read(), budget);
   return { compacted, freed };
 }
 
