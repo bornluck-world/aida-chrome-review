@@ -16,10 +16,6 @@ Difficulty, on each point:
 
 ## decide
 
-- **medium** · Try GPT-5.6+ `prompt_cache_options` / `prompt_cache_breakpoint` on the Codex backend (not in `codex.exe`'s request schema) — D276. Only if a live request accepts them: `feat(cache)`.
-  - The shape, from notes not yet checked live: `prompt_cache_options: { mode, ttl }` at the root of the body; `mode` is `"implicit"` (the default, a breakpoint at the end of the latest eligible message) or `"explicit"` (cache only up to marked items; none marked caches nothing); `ttl` such as `"30m"` replaces `prompt_cache_retention`.
-  - Per item in `input`: `prompt_cache_breakpoint: { mode: "explicit" }`, best at the end of the instruction or the tool list. Lookup: at most 2 before the latest developer message, 50 in the whole prompt.
-  - Measure first: does the subscription backend answer 200 or 400 to each, and does a `ttl` or an explicit breakpoint raise cached tokens on a second turn over today's `prompt_cache_key` alone? Codex itself stays implicit, so if nothing improves, close this.
 - **medium** · Give a subagent call a token or cost cap; today it has none — D265. If added: `fix(subagents)`.
 - **medium** · Queue a call to a busy child instead of answering `busy` at once (declined in D265; D266 queues only a turn's own siblings for a slot) — D265. If queued: `feat(subagents)`.
 

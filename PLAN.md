@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Codex's cache options — 2026-10-06
+
+Closed in [D285](SUMMARIZE.md#d285): `prompt_cache_options` is refused on all
+seven models, `prompt_cache_breakpoint` and `prompt_cache_retention` are unknown
+parameters. Nothing to build; the cache stays best-effort.
+
 ### Antigravity's trajectory id — 2026-10-06
 
 Settled in [D284](SUMMARIZE.md#d284). `request.labels.trajectory_id`, a UUIDv4
@@ -2341,6 +2347,7 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 
 | Symptom | Cause | Where |
 | --- | --- | --- |
+| Codex answers 400 `prompt_cache_options is not supported on this model`, or `Unknown parameter … prompt_cache_breakpoint` | Notes for the platform API, not the subscription backend: neither field exists there, on any model, nor does `prompt_cache_retention`. Send `prompt_cache_key` alone | `codex.js` request body ([D285](SUMMARIZE.md#d285)) |
 | A test that two of a conversation's UUIDs are "hashed apart" passes even when they share a hash | Compared from the version digit, which differs between a v4 and a v7 on its own. Compare past it | `conversation-keys.test.js` ([D284](SUMMARIZE.md#d284)) |
 | A conversation's stored `promptCacheKey` and the one made from its id disagree by a millisecond | The key's time read `createdAt`, which is taken a moment after the id. Read the time in the id; `createdAt` only for an id without one | `promptCacheKeyFor` in `sessions/keys.js` ([D283](SUMMARIZE.md#d283)) |
 | Codex answers 400 `Unsupported service_tier`, or a subagent call runs at x1.5 nobody chose for it | The tier read from the conversation's provider alone. It belongs to a provider *and* a model, and only where `fastModels` offers it: decide it with `serviceTierFor` | `serviceTierFor` in `routes/chat.js` ([D282](SUMMARIZE.md#d282)) |

@@ -281,6 +281,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D282](#d282) | Codex's tier is asked for only on the model it was set for, and only where it is offered | 2026-10-06 |
 | [D283](#d283) | Codex's `prompt_cache_key` is a UUIDv7 made from the conversation id, kept on its record | 2026-10-06 |
 | [D284](#d284) | Antigravity's requests carry the conversation's `labels.trajectory_id`, a UUIDv4 kept on its record | 2026-10-06 |
+| [D285](#d285) | Codex's subscription refuses `prompt_cache_options`, `prompt_cache_breakpoint` and `prompt_cache_retention`; its cache stays best-effort | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -15335,3 +15336,30 @@ version digit, which differs on its own).
 Root `npm test`: 1,605 total, 1,589 passing, 2 failing, 14 skipped: the macOS
 `coveredByCapture` assertion, and `turn-written.test.js`'s known intermittent
 test, which passed three times out of three when run again alone.
+
+## D285
+
+### Codex's subscription refuses `prompt_cache_options`, `prompt_cache_breakpoint` and `prompt_cache_retention`; its cache stays best-effort
+
+The checklist's `decide` item from D276: notes said GPT-5.6 and later take
+`prompt_cache_options: { mode, ttl }` at the root and
+`prompt_cache_breakpoint: { mode: "explicit" }` on an input item, with `ttl`
+replacing `prompt_cache_retention`. None is in `codex.exe`'s request schema.
+Measured live on the subscription before building anything, on D283's UUIDv7
+key, an 8,000-token prompt, each arm under a fresh key:
+
+| Sent | Answer |
+|---|---|
+| `prompt_cache_options: { mode: "implicit", ttl: "30m" }` | 400 `prompt_cache_options is not supported on this model`, on all seven: `gpt-5.6-luna`, `-sol`, `-terra`, `gpt-6-luna`, `-sol`, `-astra`, `gpt-6.1-sol` |
+| the same, `mode: "explicit"`, and `prompt_cache_breakpoint` on the system item | 400 `Unknown parameter: 'input[0].prompt_cache_breakpoint'` |
+| `prompt_cache_retention: "24h"` | 400 `Unsupported parameter: prompt_cache_retention` |
+| the key alone, as sent today | 200; four identical requests read 0, 6,912, 0, 0 on `gpt-6-luna`, and 0 on all four on `gpt-6.1-sol` |
+| `instructions` in place of the system item, as the official client sends | 200; 0 on all eight |
+
+**Closed, no change.** The fields do not exist on this backend, whatever the
+model, and the one lever left — sending the instruction as `instructions` — is
+no better. The cache is the backend's best effort, as D276 found (one read of
+6,272, then 0). The item is off the checklist; a later model that answers 200
+to `prompt_cache_options` would reopen it.
+
+No code changed. Root `npm test` is D284's.
