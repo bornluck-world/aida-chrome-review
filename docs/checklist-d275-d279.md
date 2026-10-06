@@ -81,8 +81,37 @@ Decisions this rests on (from the 2026-10-06 captures and the handover):
 
 ## Later, no number yet
 
-- [ ] (later) K7: the panel re-sends a turn's tool rounds flattened, so the next turn misses the cache
-- [ ] (later) K8: local models share one slot
-- [ ] (later) The billing suffix formula
-- [ ] (later) The skills installer's three size fixes (D273), then force-push this branch
-- [ ] (later) Delete the remote `claude/gallant-fermat-9h7x4c`
+Everything still open after D275–D279, in one place. The `(later)` items in the
+sections above are repeated here.
+
+**Decisions**
+
+- [ ] (later) Whether 400, 404 and 422 stay retried (the shared rule's choice, ~2.4 s each) or are exempted — D279
+- [ ] (later) Whether to try GPT-5.6+ `prompt_cache_options` / `prompt_cache_breakpoint` on the Codex backend (not in `codex.exe`'s request schema) — D276
+
+**Prompt caching**
+
+- [ ] (later) `claude-opus-5` on the subscription reads its cache about one time in four (12 of 49) whatever is sent; Sonnet 9 of 9. Backend-side; re-measure later — D276
+- [ ] (later) K7: the panel re-sends a turn's tool rounds flattened to prose (`withEvidence`), so the next turn misses the cache from that turn's first reply
+- [ ] (later) K8: local models share one sequence, so a conversation switch or a subagent on the same model re-reads the whole prompt
+- [ ] (later) The billing line's suffix formula (derived from the first user message; a fixed `81d` is accepted) — D275
+
+**Codex Fast mode**
+
+- [ ] (later) Show on a turn which tier ran — the completion echoes `"default"` even when `priority` ran — D277
+
+**This branch**
+
+- [ ] (later) The skill installer's three size problems (D273): unbounded unpacking (a 25 MB zip can inflate to ~25 GB), a local folder copied whole before it is checked, a GitHub download read whole before the 25 MB check
+- [ ] (later) Land this branch on `master` once those are fixed
+- [ ] (later) Delete the remote `claude/gallant-fermat-9h7x4c` (its commit is on `master` as `dffa8e7`)
+
+**Tests**
+
+- [ ] (later) `turn-written.test.js`: "a question and its reply are written by the agent" and "the reply is on disk while it is still being written" fail intermittently, on an unchanged HEAD too
+- [ ] (later) The baseline's standing failures: the 0600 permission tests on Windows, the bridge tests, the MCP tests, `browser-tabs`, the late-reply-after-timeout test
+
+**Standing, from before this round**
+
+- [ ] (later) Rotate the Anthropic refresh token that was exposed earlier
+- [ ] (later) "limit reset command" — never clarified
