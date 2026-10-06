@@ -1114,10 +1114,20 @@ function agentCard(run) {
   return card;
 }
 
+/**
+ * The reply, whole, in a box that opens at its end: a long answer shows its
+ * last lines, where the conclusion is, and the rest is a scroll up (D281). The
+ * box is a reversed column, so it starts at the bottom without being scrolled
+ * there — a scroll set from here would be one more thing able to fight the
+ * reader.
+ */
 function setAgentReply(card, text) {
   const out = toolOutputEl(card);
   out.classList.add('agent-reply');
-  out.textContent = text;
+  const body = document.createElement('span');
+  body.className = 'agent-reply-text';
+  body.textContent = text;
+  out.replaceChildren(body);
   refreshToolSummary(card);
 }
 
@@ -1246,6 +1256,13 @@ function turnActions(wrap, bubble) {
  * existed in the first place.
  */
 const KEPT_OUTPUT_CHARS = 4_000;
+/**
+ * A subagent's reply is kept whole on the call's record, not cut to the 4,000 a
+ * command's output keeps: it is the answer the parent's model was handed, and
+ * the card shows its end with the rest above it (D281). Bounded only so one run
+ * stays inside the session route's 40,000 characters, with the task beside it.
+ */
+const KEPT_AGENT_REPLY_CHARS = 30_000;
 /** A command is short and *is* the record of what was done, so it is kept whole to here. */
 const KEPT_COMMAND_CHARS = 8_000;
 /**
@@ -1296,7 +1313,7 @@ function condense(text, keep) {
  */
 function condenseRun(run) {
   const command = condense(run.command ?? '', KEPT_COMMAND_CHARS);
-  const output = condense(run.output ?? '', KEPT_OUTPUT_CHARS);
+  const output = condense(run.output ?? '', run.agent ? KEPT_AGENT_REPLY_CHARS : KEPT_OUTPUT_CHARS);
   const cut = (run.clipped ?? 0) + command.cut + output.cut;
   return {
     // Carried, never regenerated: this function runs again on every save, and
@@ -10122,8 +10139,12 @@ const overviewOpen = () => chatSection === 'overview';
 
 /* ---------- Chat: agents ---------- */
 
-/** The agent's own ceiling (`config.agents.maxAttached`), as shipped. */
-const MAX_AGENTS = 8;
+/**
+ * How many agents a conversation may attach: `agents.maxAttached` in the
+ * agent's config.json, read from `/health`. It was a fixed 8 here, so raising
+ * the setting changed nothing on screen. 8 until the agent has said.
+ */
+let maxAgents = 8;
 
 /**
  * What one agent row may name: every other conversation, less the ones
@@ -10251,7 +10272,7 @@ function renderAgents() {
   if (!host) return;
   host.replaceChildren();
   const rows = Array.isArray(session?.agents) ? session.agents : [];
-  el('agentCount').textContent = rows.length ? `${rows.length} of ${MAX_AGENTS}` : 'None yet';
+  el('agentCount').textContent = rows.length ? `${rows.length} of ${maxAgents}` : 'None yet';
 
   rows.forEach((row, index) => {
     const line = document.createElement('div');
@@ -10313,9 +10334,9 @@ function renderAgents() {
   const add = el('agentAdd');
   if (add) {
     const left = agentChoices(rows).length;
-    add.disabled = !session || rows.length >= MAX_AGENTS || left === 0;
-    add.title = rows.length >= MAX_AGENTS
-      ? `At most ${MAX_AGENTS} agents`
+    add.disabled = !session || rows.length >= maxAgents || left === 0;
+    add.title = rows.length >= maxAgents
+      ? `At most ${maxAgents} agents`
       : left === 0 ? 'No other conversation to add' : '';
   }
 }
@@ -11285,6 +11306,12 @@ async function refresh() {
   if (state === 'ready') {
     dot.className = 'dot ok';
     renderMachineName(machine);
+    // An agent too old to say keeps the 8 it shipped with.
+    const ceiling = agent.agents?.maxAttached;
+    if (Number.isInteger(ceiling) && ceiling > 0 && ceiling !== maxAgents) {
+      maxAgents = ceiling;
+      if (chatSection === 'agents') renderAgents();
+    }
     defaultProvider = agent.defaultProvider ?? null;
     // Older agents report `browsers` only. Fall back rather than emptying the
     // dropdown, which would look like nothing is attached.

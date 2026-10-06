@@ -458,3 +458,21 @@ test('a child\'s approval is put to the parent\'s readers, and parks when they l
   assert.equal(parent.seen.result.status, 'done');
   await back.body.cancel().catch(() => {});
 });
+
+test('the parent keeps the whole reply on the call\'s record, not the 4,000 a command keeps', async (t) => {
+  const agent = await startTestAgent({ agents: { replyChars: 20_000 } });
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
+  const reply = `${'answer '.repeat(1_700)}the end`;
+  const child = childProvider({ reply });
+  withProviders(agent, [parent, child]);
+  const { a } = twoConversations(agent);
+
+  await ask(agent, a.id);
+  await agent.ctx.sessions.flushAll();
+  const run = agent.ctx.sessions.get(a.id).messages.at(-1).tools?.[0];
+  assert.ok(reply.length > 4_000);
+  assert.equal(run.output, reply, 'kept whole (D281)');
+  assert.equal(run.clipped, undefined);
+});
+

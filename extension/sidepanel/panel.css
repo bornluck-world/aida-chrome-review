@@ -3518,6 +3518,8 @@ html[data-web] body.panel {
 .agent-line:empty { display: none; }
 .agent-actions { display: flex; gap: 8px; }
 .tool-out.agent-reply { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; }
+/* Opens at its end: a reversed column starts scrolled to the bottom (D281). */
+.tool-out.agent-reply { display: flex; flex-direction: column-reverse; }
 .turn.asked-by .asked-by-link { font: inherit; padding: 0; }
 
 /*

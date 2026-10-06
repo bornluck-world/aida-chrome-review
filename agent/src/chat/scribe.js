@@ -30,6 +30,13 @@ import { log } from '../logger.js';
 
 /** What a run's output is kept at, matching the panel's own limit. */
 const KEPT_OUTPUT_CHARS = 4_000;
+/**
+ * A subagent's reply is kept whole on the call's record, not cut to the 4,000 a
+ * command's output keeps: it is the answer the parent's model was handed, and
+ * the card shows its end with the rest above it (D281). Bounded only so one run
+ * stays inside the session route's 40,000 characters, with the task beside it.
+ */
+const KEPT_AGENT_REPLY_CHARS = 30_000;
 const KEPT_COMMAND_CHARS = 8_000;
 const KEPT_THINKING_CHARS = 4_000;
 /** How often the file is rewritten while the reply is still arriving. */
@@ -65,7 +72,7 @@ function agentRecord(agent) {
 
 function runRecord(run, output) {
   const command = condense(run.command ?? '', KEPT_COMMAND_CHARS);
-  const kept = condense(output ?? '', KEPT_OUTPUT_CHARS);
+  const kept = condense(output ?? '', run.agent ? KEPT_AGENT_REPLY_CHARS : KEPT_OUTPUT_CHARS);
   const denied = run.state === 'denied';
   const bad = denied || (Number.isInteger(run.exitCode) && run.exitCode !== 0);
   return {

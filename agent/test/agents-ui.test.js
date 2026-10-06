@@ -62,7 +62,7 @@ function Option(text, value) {
 
 /* ---------- the Agents tab ---------- */
 
-function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true, data: {} }), session: own = {} }) {
+function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true, data: {} }), session: own = {}, maxAgents = null }) {
   const ids = {
     agentList: node('div'),
     agentCount: node('span'),
@@ -72,6 +72,7 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
   const sent = [];
   const notices = [];
   const scope = {
+    maxAgents,
     session: { id: 'c-a', agents, ...own },
     sessionList: list,
     providerCache: [],
@@ -88,7 +89,8 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
   };
   const renderAgents = new Function('document', 'Option', 'el', 'saveAgents', 'scope', `
     let { session, sessionList, providerCache, chatChoices, MSG, send, notice, explainReply, overviewOpen, refreshSentBody } = scope;
-    ${line(/^const MAX_AGENTS = .*$/m)}
+    ${line(/^let maxAgents = .*$/m)}
+    if (scope.maxAgents) maxAgents = scope.maxAgents;
     ${line(/^const choiceKey = .*$/m)}
     ${line(/^const draftingInstruction = .*$/m)}
     ${source('displayChoiceLabel')}
@@ -204,6 +206,17 @@ test('Add is off at eight, and when no conversation is left to add', () => {
   assert.equal(some.ids.agentCount.textContent, 'None yet');
 });
 
+test('the ceiling is the agent\'s config.json, not a number in the panel', () => {
+  // `agents.maxAttached` reaches the panel through /health; it was a fixed 8,
+  // so raising the setting changed nothing on screen.
+  const two = liftAgents({ agents: [{ id: 'c-b' }, { id: 'c-c' }], list, choices, maxAgents: 2 });
+  assert.equal(two.ids.agentCount.textContent, '2 of 2');
+  assert.equal(two.ids.agentAdd.disabled, true, 'stops at the configured 2, with Notes still free');
+  assert.equal(two.ids.agentAdd.title, 'At most 2 agents');
+  assert.doesNotMatch(panelJs, /const MAX_AGENTS = /);
+  assert.match(panelJs, /const ceiling = agent\.agents\?\.maxAttached;/);
+});
+
 /* ---------- the card in the turn that asked ---------- */
 
 function liftCard() {
@@ -249,7 +262,8 @@ test('a finished call shows the answer and how it ended, folded', () => {
   assert.equal(card.open, false);
   const reply = card.querySelector('.tool-out');
   assert.ok(reply.classList.contains('agent-reply'));
-  assert.equal(reply.textContent, 'it was busy');
+  assert.equal(reply.children[0].textContent, 'it was busy');
+  assert.equal(reply.children[0].className, 'agent-reply-text');
   assert.equal(card.querySelector('.tool-status').textContent, 'Agent: busy');
 });
 
@@ -269,12 +283,28 @@ test('the panel keeps who answered when it writes a call down', () => {
   const condenseRun = new Function(`
     ${line(/^const KEPT_COMMAND_CHARS = .*$/m)}
     ${line(/^const KEPT_OUTPUT_CHARS = .*$/m)}
+    ${line(/^const KEPT_AGENT_REPLY_CHARS = .*$/m)}
     ${source('condense')}
     ${source('condenseRun')}
     return condenseRun;
   `)();
   const kept = condenseRun({ id: 't-1', jobId: 'a-1', command: 'ask_agent b: go', output: '42', status: 'Agent: done', tone: 'ok', agent });
   assert.deepEqual(kept.agent, agent);
+
+  // And the reply whole (D281): a command's output is cut to 4,000, an agent's
+  // answer is not — the card shows its end and keeps the rest above it.
+  const long = 'x'.repeat(12_000);
+  const call = condenseRun({ jobId: 'a-2', command: 'ask_agent b: go', output: long, status: 'Agent: done', agent });
+  assert.equal(call.output, long);
+  assert.equal(call.clipped, undefined);
+  const command = condenseRun({ jobId: 'j-1', command: 'cat big.log', output: long, status: 'Exit 0' });
+  assert.ok(command.output.length <= 4_000, 'a command is still cut');
+});
+
+test('the reply box opens at its end without being scrolled there', () => {
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  assert.match(css, /\.tool-out\.agent-reply \{ display: flex; flex-direction: column-reverse; \}/);
+  assert.doesNotMatch(source('setAgentReply'), /scrollTop/);
 });
 
 test('a record with an agent on it is drawn as a call, not as a command', () => {

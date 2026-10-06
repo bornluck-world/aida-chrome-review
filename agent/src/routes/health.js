@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { acceleratorsNow } from '../providers/accelerators.js';
+import { agentLimits } from '../chat/delegate.js';
 
 /**
  * Unauthenticated by design (§5) — it's the "is the agent up" probe the
@@ -44,6 +45,9 @@ export function healthRoutes(ctx) {
       // making an unauthenticated caller wait on a device enumeration. Says
       // nothing sensitive: device names, not configuration.
       accelerators: acceleratorsNow(),
+      // How many agents a conversation may attach — `agents.maxAttached` in
+      // config.json — so the panel's Add agent stops where the agent does.
+      agents: { maxAttached: agentLimits(ctx.config).maxAttached },
     });
   });
 

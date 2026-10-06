@@ -138,3 +138,13 @@ test('only the agent writes "asked by": a question a caller sends with from is s
   assert.equal(question.content, 'hi');
   assert.equal(question.from, undefined);
 });
+
+test('/health says how many agents a conversation may attach, from config.json', async (t) => {
+  const shipped = await startTestAgent();
+  t.after(() => shipped.close());
+  assert.deepEqual((await (await shipped.fetch('/health')).json()).agents, { maxAttached: 8 });
+
+  const raised = await startTestAgent({ agents: { maxAttached: 12 } });
+  t.after(() => raised.close());
+  assert.deepEqual((await (await raised.fetch('/health')).json()).agents, { maxAttached: 12 });
+});
