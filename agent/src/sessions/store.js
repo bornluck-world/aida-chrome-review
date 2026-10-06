@@ -354,9 +354,22 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       return visible(id);
     },
 
-    /** Only opening a conversation refreshes it; turns and list stay cached. */
+    /**
+     * Only opening a conversation refreshes it; turns and list stay cached.
+     *
+     * **Not while a write of it is pending.** A turn writes its question and
+     * its reply in the background, and a reload that landed between a line
+     * and its write read the older file back over it — and the queued write
+     * then serialised that older copy, so the line was lost from memory and
+     * disk at once. Measured live: a scheduled turn's reply, gone within
+     * 200ms, because the panel opened the conversation on `turn_started`
+     * (D288). While a write is queued or under way, memory is newer than the
+     * file by definition, so it stands; a hand edit is read on the next open
+     * after the write lands.
+     */
     reload(id) {
       if (!isSessionId(id)) return null;
+      if (writer.pending(file(id))) return visible(id);
       try {
         const session = JSON.parse(readFileSync(file(id), 'utf8'));
         if (!isSessionId(session?.id) || session.id !== id) throw new Error('session id does not match file');

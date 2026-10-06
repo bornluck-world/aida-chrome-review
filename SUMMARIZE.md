@@ -284,6 +284,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D285](#d285) | Codex's subscription refuses `prompt_cache_options`, `prompt_cache_breakpoint` and `prompt_cache_retention`; its cache stays best-effort | 2026-10-06 |
 | [D286](#d286) | The Skills tab no longer shows the Capabilities list under it | 2026-10-06 |
 | [D287](#d287) | A conversation can hold scheduled tasks, sent by the agent when their time comes | 2026-10-06 |
+| [D288](#d288) | Opening a conversation no longer loses a line that is still being written | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -15493,3 +15494,34 @@ reopening; the agent stopped across a task's time, the task missed and its chip
 still `never`; a prompt edited while queued, the old one sent and the new one
 kept. Root `npm test`: 1,655 total, 1,647 passing, 3 failing, 0 cancelled, 5 skipped. None of the three is in a file this touched: two are Windows' `0o666 !== 0o600` (`endpoints.test.js`, `web-login-lock.test.js`, [D191](#d191)), and the third is the D265 stop test, recorded failing before this in D266, which passed on one of these runs and failed on the others.
 
+## D288
+### Opening a conversation no longer loses a line that is still being written
+
+Found while verifying [D287](#d287): in the first live runs, one line in three
+runs went missing — a reply once, a question once — moments after the agent
+had written it and announced it. No panel wrote anything; the agent's log
+showed the line written and nothing after.
+
+**The cause.** `GET /sessions/:id` calls `reload()`, which reads the file over
+the in-memory conversation. A turn writes its question and its reply in the
+background (`sessions/writer.js`), and a reload that landed between a line and
+its write read the older file back over it — and the queued write then
+serialised that older copy, because it serialises the conversation as it is
+when it runs. The line was lost from memory and disk at once. The panel opens
+the conversation on `turn_started` and `session_changed`, and a scheduled
+turn against a fast model is over in 40 ms, so the window was hit routinely.
+Any turn the panel did not start — another device's, a subagent's — could hit
+it; `PATCH` and `DELETE` already waited for their own writes for this reason.
+
+**The fix.** While a write of the file is queued or under way, `reload()`
+leaves the conversation in memory standing: memory is newer than the file by
+definition then. The writer says so with `pending(path)`. A hand edit is read
+on the next open after the write lands. One existing test asserted the
+opposite — a hand edit replacing memory mid-write — and was restated: its
+invariant, that the file and the map agree after the write, holds unchanged.
+
+**Verification.** `session-writer.test.js`: a line written and the
+conversation reloaded before the write lands is kept in memory and on disk,
+and a reload with nothing pending still reads a hand edit; it failed before the
+fix. Live: the fresh-load run that lost a line in 2 of 7 tries kept all 48
+lines in 6 of 6 afterwards.

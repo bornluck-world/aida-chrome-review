@@ -153,7 +153,7 @@ test('two conversations are written independently, not behind one another', asyn
   });
 });
 
-test('a queued write serialises the conversation as it is then, not as it was', async () => {
+test('a queued write serialises the conversation as it is then, and a reload does not replace it meanwhile', async () => {
   await withDir(async (dir) => {
     const store = createSessionStore({ home: dir });
     const s = store.create({ title: 'first' });
@@ -166,19 +166,51 @@ test('a queued write serialises the conversation as it is then, not as it was', 
     store.update(s.id, { shortMemory: 'one' });
     store.update(s.id, { shortMemory: 'two' });
 
-    // Meanwhile the file is edited by hand and re-read, which *replaces* the
-    // object in the store's map rather than mutating it.
+    // Meanwhile the file is edited by hand and the conversation is opened.
+    // With a write still pending, memory is newer than the file, so the
+    // reload leaves it standing (D288): reading the file back here is what
+    // used to lose a turn's reply. The hand edit is not read in this window.
     writeFileSync(file, JSON.stringify({ ...s, title: 'edited on disk', shortMemory: 'from disk' }), 'utf8');
     store.reload(s.id);
 
     await store.flushAll();
 
-    // The invariant is that the file mirrors the map. A queued write holding
-    // the object it was handed would write `first` over a store that now says
-    // `edited on disk`, and the next reload would put the stale title back.
+    // The invariant is still that the file mirrors the map: the queued write
+    // serialises the conversation as it is when it runs, and both say what
+    // was last saved here.
     const onDisk = JSON.parse(readFileSync(file, 'utf8'));
-    assert.equal(onDisk.title, 'edited on disk');
+    assert.equal(onDisk.title, 'first');
+    assert.equal(onDisk.shortMemory, 'two');
     assert.equal(onDisk.title, store.get(s.id).title, 'the file and the map agree');
     assert.equal(onDisk.shortMemory, store.get(s.id).shortMemory);
+  });
+});
+
+test('opening a conversation while a line is still being written does not lose the line', async () => {
+  // `GET /sessions/:id` reloads the file over the in-memory conversation. A
+  // line written by a turn is queued to disk in the background, so a reload
+  // that lands before it read the older file back — and the queued write then
+  // serialised that older copy, losing the line from memory and disk at once.
+  // Measured live: a scheduled turn's reply, gone within 200ms of being
+  // written, while the panel opened the conversation on `turn_started`.
+  await withDir(async (home) => {
+    const store = createSessionStore({ home });
+    const { id } = store.create({ title: 'race' });
+    store.writeMessage(id, { id: 'm-q', role: 'user', content: 'question' });
+    await store.flush(id);
+
+    store.writeMessage(id, { id: 'm-a', role: 'assistant', content: 'answer' });
+    // Before the write has landed: what opening the conversation does.
+    store.reload(id);
+    assert.deepEqual(store.get(id).messages.map((m) => m.id), ['m-q', 'm-a'], 'kept in memory');
+    await store.flush(id);
+    const onDisk = JSON.parse(readFileSync(join(home, 'sessions', `${id}.json`), 'utf8'));
+    assert.deepEqual(onDisk.messages.map((m) => m.id), ['m-q', 'm-a'], 'and on disk');
+
+    // With nothing pending, a reload still reads the file: a hand edit is seen.
+    onDisk.title = 'edited by hand';
+    writeFileSync(join(home, 'sessions', `${id}.json`), JSON.stringify(onDisk));
+    store.reload(id);
+    assert.equal(store.get(id).title, 'edited by hand');
   });
 });

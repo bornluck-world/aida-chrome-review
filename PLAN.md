@@ -24,6 +24,11 @@ once-a-second loop into that conversation; late is missed, never sent late;
 one at a time per conversation; `.aida/scheduler.json`. A **Scheduler** tab
 left of Overview. Not merged to `master` yet.
 
+### A reload no longer loses a line being written — 2026-10-06
+
+Settled in [D288](SUMMARIZE.md#d288). `reload()` leaves memory standing while
+a write of that conversation is pending.
+
 ### The Skills tab hides the Capabilities list — 2026-10-06
 
 Settled in [D286](SUMMARIZE.md#d286). `.section-list[hidden] { display: none; }`:
@@ -2360,6 +2365,7 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 
 | Symptom | Cause | Where |
 | --- | --- | --- |
+| A question or reply vanishes a moment after the agent wrote it; nothing in the log, no panel save | `GET /sessions/:id` reloaded the file over a line still queued to disk, and the queued write then saved the older copy. `reload()` now skips while `writer.pending(path)` ([D288](SUMMARIZE.md#d288)) | `agent/src/sessions/store.js` `reload`, `sessions/writer.js` |
 | A scheduled task never sent | Its time passed while the agent was off or asleep, or more than `graceSeconds` before a tick: missed by design, chip unchanged. A red chip is a fire that failed — hover for why ([D287](SUMMARIZE.md#d287)) | `agent/src/chat/scheduler.js` `tick` |
 | A list stays on screen after the script sets `hidden` on it | Its own `display` rule outranks the UA's `[hidden]`. Add `<selector>[hidden] { display: none; }` after that rule | `.section-list[hidden]` in `panel.css` ([D286](SUMMARIZE.md#d286)) |
 | Codex answers 400 `prompt_cache_options is not supported on this model`, or `Unknown parameter … prompt_cache_breakpoint` | Notes for the platform API, not the subscription backend: neither field exists there, on any model, nor does `prompt_cache_retention`. Send `prompt_cache_key` alone | `codex.js` request body ([D285](SUMMARIZE.md#d285)) |

@@ -176,6 +176,15 @@ export function createWriter() {
     },
 
     /**
+     * Whether a write of `path` is queued or under way: while one is, what
+     * is in memory is newer than what is on disk, and reading the file back
+     * would put the older state over it.
+     */
+    pending(path) {
+      return queued.has(path) || draining.has(path);
+    },
+
+    /**
      * Resolves when nothing is queued or in flight for `path`.
      *
      * The loop turns again because a write can arrive while the drain it is
