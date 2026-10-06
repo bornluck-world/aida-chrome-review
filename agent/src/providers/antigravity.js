@@ -1,3 +1,4 @@
+
 import { estimateTokens } from './tokenizer.js';
 import { waitFor, sleep, MAX_ATTEMPTS } from './rate-limit.js';
 import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
@@ -7,6 +8,40 @@ import { accessToken } from '../subs/antigravity/auth.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { flatten } from './content.js';
 import { parseSSE } from './sse.js';
+
+/**
+ * A conversation's id as the IDE's `request.sessionId`: a signed 64-bit
+ * integer, written as a decimal string (D275).
+ *
+ * The IDE sends the same one on every turn of a conversation, and the schema
+ * names it `LLM_SESSION_ID`. It is sent to match the IDE, not for caching:
+ * requests without it, or with a random one, still read the cached prefix, so
+ * the cache is Google's own prefix match. FNV-1a, so one conversation always
+ * hashes to the same number; an id that is already such a number is kept.
+ */
+export function sessionIdFor(id) {
+  if (typeof id !== 'string' || !id) return null;
+  if (/^-?\d{1,19}$/.test(id) && BigInt.asIntN(64, BigInt(id)) === BigInt(id)) return BigInt(id).toString();
+  let hash = 0xcbf29ce484222325n;
+  for (let i = 0; i < id.length; i += 1) {
+    hash ^= BigInt(id.charCodeAt(i));
+    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+  }
+  return BigInt.asIntN(64, hash).toString();
+}
+
+/**
+ * The `thinkingLevel` the IDE sends for a model, or null for none (D275).
+ *
+ * Only Claude models carry one, and it is the suffix of their name: the
+ * backend turns it into Anthropic's `effort`. A Gemini or GPT-OSS model with a
+ * `-low` or `-high` name sends a budget and no level — the capture shows
+ * `gemini-3.8-flash-low` with `thinkingBudget: 1000` and nothing else.
+ */
+export function thinkingLevelFor(model) {
+  if (typeof model !== 'string' || !/^claude-/.test(model)) return null;
+  return { low: 'LOW', medium: 'MEDIUM', high: 'HIGH' }[model.match(/-(low|medium|high)$/)?.[1]] ?? null;
+}
 
 /**
  * The Antigravity subscription, as a provider.
@@ -389,8 +424,12 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
      * gets `-1` — dynamic, the model's own choice, and the value the backend
      * itself publishes for every Gemini variant that states one.
      */
+    // A Claude model's depth is its name's level, and the IDE sends that with a
+    // budget of 0 — the level is the setting, not a number of tokens.
+    const thinkingLevel = stated.supportsThinking === false ? null : thinkingLevelFor(model);
     const thinkingBudget = stated.supportsThinking === false
       ? null
+      : thinkingLevel ? 0
       : (Number.isFinite(stated.thinkingBudget) ? stated.thinkingBudget : DYNAMIC_THINKING);
     const ceiling = Number.isFinite(stated.maxOutputTokens) ? stated.maxOutputTokens : null;
     const asked = maxTokens ?? config.maxTokens ?? ceiling ?? FALLBACK_MAX_OUTPUT;
@@ -418,8 +457,11 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       // cannot be turned off" are different facts about a request.
       thinking: thinkingBudget === null
         ? 'off · stated'
-        : `budget ${thinkingBudget === DYNAMIC_THINKING ? 'dynamic' : thinkingBudget} · signed`,
+        : thinkingLevel
+          ? `level ${thinkingLevel} · budget 0 · signed`
+          : `budget ${thinkingBudget === DYNAMIC_THINKING ? 'dynamic' : thinkingBudget} · signed`,
       thinkingBudget,
+      thinkingLevel,
       // Not sent alongside thinking, which is what the IDE does and what the
       // Anthropic side requires: a temperature other than 1 with thinking on is
       // a rejected request, not a cooler one.
@@ -428,7 +470,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     };
   }
 
-  async function* stream({ messages, system, tools, toolChoice, maxTokens, signal, model: reqModel, temperature: reqTemp } = {}) {
+  async function* stream({ messages, system, tools, toolChoice, maxTokens, signal, model: reqModel, temperature: reqTemp, sessionId = null } = {}) {
     if (!connected()) {
       // A turn to a signed-out subscription is a stated failure the panel can
       // read, not a throw that ends the turn without a reason.
@@ -450,21 +492,32 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     }
 
     const params = describe({ maxTokens, model });
+    const llmSession = sessionIdFor(sessionId);
     const body = {
       project: c.project,
       model,
+      // The envelope's own two fields, as the IDE sends them on every family (D275).
+      userAgent: 'antigravity',
+      requestType: 'agent',
       request: {
         contents: toContents(messages),
         // `role: 'user'` is what the IDE sends on every family.
         ...(system ? { systemInstruction: { role: 'user', parts: [{ text: system }] } } : {}),
         ...(tools?.length ? { tools: [{ functionDeclarations: toFunctionDeclarations(tools) }] } : {}),
         ...(tools?.length && toolChoice ? { toolConfig: toGeminiToolConfig(toolChoice) } : {}),
+        ...(llmSession ? { sessionId: llmSession } : {}),
         generationConfig: {
           ...(params.temperature === null ? {} : { temperature: reqTemp ?? params.temperature }),
           maxOutputTokens: params.maxOutputTokens,
           ...(params.thinkingBudget === null
             ? {}
-            : { thinkingConfig: { includeThoughts: true, thinkingBudget: params.thinkingBudget } }),
+            : {
+                thinkingConfig: {
+                  includeThoughts: true,
+                  thinkingBudget: params.thinkingBudget,
+                  ...(params.thinkingLevel ? { thinkingLevel: params.thinkingLevel } : {}),
+                },
+              }),
         },
       },
     };

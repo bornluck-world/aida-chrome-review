@@ -271,6 +271,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D272](#d272) | Loading covers for sign-in, the first view and a conversation switch; agents are `#aN`; the Chat tabs reordered | 2026-10-05 |
 | [D273](#d273) | Capabilities and skills on two shelves, and skills installed from GitHub, a folder or a zip | 2026-10-05 |
 | [D274](#d274) | OpenRouter caches the prefix, keyed by the conversation, and the gateway counts the cache once | 2026-10-06 |
+| [D275](#d275) | The official clients' request fields: user agents, the billing line, and Antigravity's envelope, session and level | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -14762,3 +14763,77 @@ normalized and banked across rounds; a text part's `cache_control` kept.
 `subs-codex-claude.test.js` — a cached OpenAI-dialect turn adds up to the
 prompt sent on `/v1/messages`, and is the whole prompt with its cached part on
 `/v1/responses`; restoring the old copy fails it.
+
+## D275
+
+### The official clients' request fields: user agents, the billing line, and Antigravity's envelope, session and level
+
+From the 2026-10-06 captures of Claude Code 2.1.289, the Codex extension
+26.930.51102 (CLI 0.160.0) and Antigravity 2.5.5, recorded in
+`docs/user-agent-findings.md`. Identity only: nothing here touches caching,
+which is [D276](#d276).
+
+**Detection is what was wrong, not `config.json`.** The pinned headers in
+`config.json` matched the captures; what detection wrote into the stored
+records, which win over config, did not:
+
+| Header | Detected before | Captured, and detected now |
+|---|---|---|
+| Codex | `… x86_64) vscode/1.140.0 (VS Code; 26.930.51102)` | `… x86_64) unknown (VS Code; 26.930.51102)` |
+| Claude, profile call | `claude-code/2.1.289` | `axios/1.15.2` |
+
+- **Codex says `unknown`** where 0.153 named the editor: both captures since
+  0.155 have it. `codexUserAgent` writes `unknown` unless an editor version is
+  passed, which only the old shape's test does.
+- **Claude's profile call is made by the bundle's axios**, whose default header
+  names axios. Its version is read from `extension.js` by following the
+  `"axios/"+<name>` the bundle sets the header with, because the minified name
+  changes per build; `axios/1.15.2`, as captured, when the bundle does not say.
+- **Codex's models request keeps the `(VS Code; …)` suffix.** 0.153 left it
+  off and `fetchModels` stripped it; 0.155 and 0.160 send it.
+- The stored records were re-recorded with `recordSubUserAgents` (what Refresh
+  does), so all four headers sent now equal the captured ones.
+- The `config.json` pins stay. They are the capture record the tests read
+  (`config-user-agents.js`), and the compiled fallbacks now agree with them —
+  which is also why "Claude without an extension uses full configured
+  fallbacks", failing before, passes.
+
+**The billing line** is `cc_version=2.1.289.81d; cc_entrypoint=claude-vscode;`.
+The three characters after the version are not part of it: one capture of
+2.1.289 sent `81d`, `f4d` and `69e`, the same one for the same first user
+message whatever the model. It is derived from that message by a formula not
+yet known; AIDA sends a fixed one, which the backend has accepted.
+
+**Antigravity, as the IDE sends it:**
+
+- `userAgent: "antigravity"` and `requestType: "agent"` at the top of the body.
+- `request.sessionId`: the conversation's id as a signed 64-bit integer in a
+  decimal string (FNV-1a, `sessionIdFor`), the same on every turn. Sent to
+  match the IDE, not for caching: requests without it still read the cached
+  prefix.
+- `thinkingLevel` for a Claude model, from its name: `-low`, `-medium`, `-high`
+  → `LOW`, `MEDIUM`, `HIGH`, with `thinkingBudget: 0` — what the IDE sent for
+  `claude-sonnet-5-5-low` and `-high`. The backend turns it into Anthropic's
+  effort. Gemini and GPT-OSS models with the same suffixes send their budget
+  and no level, as captured for `gemini-3.8-flash-low`. Through `describe()`,
+  so Overview reads `level LOW · budget 0 · signed`.
+
+Live, one turn each through AIDA's providers: Claude, Codex (`gpt-6-astra`),
+Antigravity `claude-sonnet-5-5-low` and `gemini-3.8-flash-low` — all 200 and
+"OK", each with the captured user agent; Antigravity's body carried the
+envelope, the session, and `{ includeThoughts, thinkingBudget: 0,
+thinkingLevel: "LOW" }` for Claude and `{ includeThoughts, thinkingBudget: 1000 }`
+for Gemini.
+
+Tests: `captured-user-agents.test.js` — Codex's `unknown`, the axios version
+followed through a renamed variable and its fallback, the models request's
+whole header; `subs.test.js` — the level table, the session id (pinned for one
+whose hash is negative, where signed and unsigned differ), the body to the
+field for both families, and `describe()` agreeing. Mutation check: 10
+mutations, all caught.
+
+Root `npm test`: 1,559 total, 1,544 passing, 4 failing, 7 cancelled, 4
+skipped. Against the baseline, "Claude without an extension uses full
+configured fallbacks" now passes, and `turn-written.test.js`'s "a question and
+its reply are written by the agent" fails — it fails on an unchanged HEAD
+worktree too, run three times.

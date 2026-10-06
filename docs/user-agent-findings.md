@@ -1,4 +1,168 @@
-# Findings: official client User-Agents and AIDA live verification
+# Findings: official client User-Agents, Cache-Control, and AIDA live verification
+
+## Latest capture: 2026-10-06
+
+These observations supersede the older Codex, Claude, and Antigravity findings in the historical sections below.
+
+Interception was performed with zero application restarts using process-scoped socket redirection (`proxy/capture.mjs`, mitmproxy 12.2.3) covering `codex.exe`, `claude.exe`, `Code.exe`, `Antigravity IDE.exe`, and `language_server_windows_x64.exe`. Requests, responses, unredacted headers, and streaming SSE tokens were recorded across multiple full turns in both VS Code and Antigravity IDE.
+
+### Claude Code VS Code extension (v2.1.289)
+
+The official Claude Code VS Code extension (`anthropic.claude-code-2.1.289-win32-x64`) was captured during multi-turn interactive conversation turns on `POST https://api.anthropic.com/v1/messages?beta=true`.
+
+| Method | Endpoint path | User-Agent |
+| --- | --- | --- |
+| POST | `/v1/messages?beta=true` | `claude-cli/2.1.289 (external, claude-vscode, agent-sdk/0.3.289)` |
+| GET | `/api/claude_cli/bootstrap` | `claude-code/2.1.289` |
+| GET | `/api/oauth/profile` | `axios/1.15.2` |
+| GET | `/mcp-registry/v0/servers` | `claude-cli/2.1.289 (external, claude-vscode, agent-sdk/0.3.289)` |
+| POST | `mcp-proxy.anthropic.com/v1/mcp/...` | `claude-cli/2.1.289 (external, claude-vscode, agent-sdk/0.3.289)` |
+
+#### Prompt Caching & Headers on `POST /v1/messages`
+- **Beta Headers:** The request included `anthropic-beta` with:
+  `claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,thinking-token-count-2026-05-13,context-management-2025-06-27,prompt-caching-scope-2026-01-05,extended-cache-ttl-2025-04-11,...`
+- **Cache-Control Structure:**
+  - Breakpoints are placed on system blocks and the latest user turn:
+    `cache_control: { "type": "ephemeral", "ttl": "1h" }`
+  - Global instructions include `scope: "global"`:
+    `cache_control: { "type": "ephemeral", "ttl": "1h", "scope": "global" }`
+- **Billing Header:**
+  Carried as `system[0]`:
+  `x-anthropic-billing-header: cc_version=2.1.289.81d; cc_entrypoint=claude-vscode; ...`
+- **Wire Cache Hit Evidence:**
+  Captured SSE responses proved 1-hour KV prompt caching:
+  - Turn 1 (`claude-sonnet-5-5`): `cache_creation: { "ephemeral_1h_input_tokens": 43415 }`, `input_tokens: 4`, `cache_read_input_tokens: 0`.
+  - Turn 2 (`claude-sonnet-5-5`): `cache_read_input_tokens: 43543`, `cache_creation: { "ephemeral_1h_input_tokens": 128 }`, `input_tokens: 4`.
+  - Opus turn (`claude-opus-5-5`): `cache_read_input_tokens: 28914`, `cache_creation: { "ephemeral_1h_input_tokens": 10180 }`.
+  - Agent turn (`claude-fable-5-1`): `cache_read_input_tokens: 26232`, `cache_creation: { "ephemeral_1h_input_tokens": 15433 }`.
+
+---
+
+### Antigravity IDE (Gemini, Claude, GPT-OSS)
+
+Multi-turn conversations were captured from Antigravity IDE across all model families calling `POST https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse`.
+
+#### Request Identity & Envelope
+- **User-Agent:** Identical across all model families:
+  `antigravity/ide/2.5.5 (aidev_client; os_type=windows; arch=amd64)`
+- **Top-Level Body Fields:**
+  `{ "project": "aicode-consumers", "userAgent": "antigravity", "requestType": "agent", "model": "...", "request": { ... } }`
+- **Session ID & KV Prompt Cache Binding:**
+  Every model turn carried an int64 session identifier inside the nested request:
+  `sessionId: -3750763034362895579`
+  Every captured turn carried the same `sessionId` (int64 string), and the IDE's analytics echo it back as `usage.responseHeader.sessionID`. In the binary's protobuf schema it is field 13 of `google.cloud.aiplatform.master.GenerateContentRequest`, tagged `LLM_SESSION_ID`. **Nothing shows that it controls caching.** Every captured request had it, so there is no request without it to compare. Cache hits fit Google's implicit prefix caching.
+
+#### Per-Model Wire Observations & Cache Hits
+1. **`claude-sonnet-5-5-low`**:
+   - Request `generationConfig`: `{ "maxOutputTokens": 128000, "thinkingConfig": { "includeThoughts": true, "thinkingBudget": 0, "thinkingLevel": "LOW" } }`
+   - Response `usageMetadata`: `promptTokenCount: 43864`, `candidatesTokenCount: 42`, **`cachedContentTokenCount: 14722`**
+2. **`claude-sonnet-5-5-high`**:
+   - Request `generationConfig`: `{ "maxOutputTokens": 128000, "thinkingConfig": { "includeThoughts": true, "thinkingBudget": 0, "thinkingLevel": "HIGH" } }`
+   - Response `usageMetadata`: `promptTokenCount: 44130`, `candidatesTokenCount: 33`, **`cachedContentTokenCount: 36333`** (Hit 36k cached prefix tokens)
+3. **`gemini-3.8-flash-high`**:
+   - Request `generationConfig`: `{ "maxOutputTokens": 65536, "thinkingConfig": { "includeThoughts": true, "thinkingBudget": -1 } }`
+   - Response `usageMetadata`: `promptTokenCount: 29787`, `candidatesTokenCount: 24`, `thoughtsTokenCount: 168`, **`cachedContentTokenCount: 20366`**
+4. **`gpt-oss-120b-medium`**:
+   - Request `generationConfig`: `{ "maxOutputTokens": 32768, "thinkingConfig": { "includeThoughts": true, "thinkingBudget": 8192 } }`
+   - Response `usageMetadata`: `promptTokenCount: 25483`, `candidatesTokenCount: 78`, **`cachedContentTokenCount: 256`**
+
+---
+
+### OpenAI Codex VS Code extension (v26.930.51102 / CLI v0.160.0)
+
+Traffic from the installed Codex extension (`openai.chatgpt-26.930.51102-win32-x64`, bundled CLI `codex-cli 0.160.0`) was captured on:
+- `GET https://chatgpt.com/backend-api/codex/models?client_version=0.160.0`
+- `POST https://chatgpt.com/backend-api/codex/analytics-events/events`
+- `POST https://chatgpt.com/backend-api/ps/mcp`
+
+#### Captured Identities & Headers
+- **Models & Telemetry User-Agent:**
+  `codex_vscode/0.160.0 (Windows 10.0.19045; x86_64) unknown (VS Code; 26.930.51102)`
+- **MCP User-Agent:**
+  `codex-mcp-client/0.160.0`
+- **Headers:** `ChatGPT-Account-Id` (the account's id, omitted here) and a Bearer OAuth JWT whose client is `app_EMoamEEZ73f0CkXaXp7hrann`.
+- **Transport details:**
+  VS Code's extension host (`Code.exe`) performs model listings and telemetry over HTTPS using the Windows system certificate store. The bundled backend client `codex.exe` uses direct TLS socket communication for inference (`/backend-api/codex/responses`). Neither capture contains any `/backend-api/codex/responses` traffic, because that connection was not intercepted. The cache counts that were captured come from turn telemetry: `cached_input_tokens` and `cache_write_input_tokens`. AIDA's parser (`codex.js`) reads `usage.input_token_details.cached_tokens`, but no capture has confirmed that field.
+
+---
+
+### Prompt caching: request keys, response fields, and AIDA comparison
+
+Flow numbers are per capture and are numbered independently, so each is prefixed with the capture (`224916` or `233338`).
+
+#### What turns caching on, per client (from the captures)
+
+| Client | Cache directive in request | Identifier sent | Cache reported in response |
+| --- | --- | --- | --- |
+| Claude Code | `cache_control` on blocks: `{type:"ephemeral", ttl:"1h"}`, plus `scope:"global"` on the global system block (`233338` Flow 19: `system[2]`, `system[3]`, `messages[45].content[0]`) | none: the cache key is a hash of the prefix | `input_tokens` (uncached only), `cache_creation_input_tokens`, `cache_read_input_tokens`, `cache_creation.ephemeral_1h_input_tokens` |
+| Codex | none captured (no `/responses` body in the captures) | n/a | telemetry: `cached_input_tokens`, `cache_write_input_tokens` |
+| Antigravity | **none**: `cachedContent` (field 9) and `implicitCacheConfig` (field 17) both exist in the schema and are never sent | `request.sessionId`, `labels.trajectory_id` (tracking; not shown to drive caching) | `usageMetadata.cachedContentTokenCount`; `promptTokenCount` is the total including cached tokens |
+
+`233338` Flow 19 (Claude, sonnet-5-5): `input_tokens 4`, `cache_creation_input_tokens 128`, `cache_read_input_tokens 43415`.
+
+Antigravity `recordTrajectoryAnalytics` reports which upstream served each turn, and every one shows cache reads (`233338`):
+
+| Flow | apiProvider | model enum | inputTokens | cacheReadTokens |
+| --- | --- | --- | --- | --- |
+| 2 | API_PROVIDER_ANTHROPIC_VERTEX | M403 (sonnet-5-5-low) | 29142 | 14722 |
+| 5 | API_PROVIDER_ANTHROPIC_VERTEX | M405 (sonnet-5-5-high) | 7797 | 36333 |
+| 13 | API_PROVIDER_OPENAI_VERTEX | GPT_OSS_120B_MEDIUM | 25227 | 256 |
+| 16 | API_PROVIDER_GOOGLE_GEMINI | M318 (gemini-3.8-flash-high) | 9421 | 20366 |
+
+Here `inputTokens + cacheReadTokens = promptTokenCount`, so the analytics `inputTokens` field counts uncached input only. In capture `224916`, Flow 12 had no cache count and Flow 15 had 14722.
+
+#### Cache invalidation and tool loops (from the vendor docs read on 2026-10-06)
+- Both vendors cache by prefix. Any change invalidates that point and everything after it. Claude's order is tools -> system -> messages; changing tools invalidates all of it.
+- Claude: writes happen only at breakpoints, reads look back at most 20 blocks, and there are at most 4 breakpoints. TTL is 5 min or 1 h, refreshed on each hit and counted from the start of the request.
+- OpenAI: from GPT-5.6 on, the controls are `prompt_cache_options.{mode,ttl}` and `prompt_cache_breakpoint`. `prompt_cache_key` is optional (routing and accounting); older models use `prompt_cache_retention`. Compaction, non-append tool changes, and extending the last message all break reuse.
+- Tool loops: each round resends the previous prompt plus `tool_use` and `tool_result`, so the earlier prefix is read from cache. In `233338`, Antigravity Flow 0 -> Flow 3 cache grew from 14722 to 36333. Keep the `tools` array fixed and append-only.
+
+#### Codex Fast mode (`service_tier`)
+- `233338` Flow 29 (`/codex/models`): `service_tiers: [{id:"priority", name:"Fast", description:"1.5x speed[, increased usage]"}]`, `additional_speed_tiers: ["fast"]`, `default_service_tier: null`. On gpt-6.1-sol and gpt-6-astra the description says "2x speed".
+- Telemetry `event_params.service_tier`: `233338` Flow 75 = `default`, Flow 76 = `fast` (same model, gpt-6.1-sol). Capture `224916` Flows 52 and 57 both show `default`.
+- **Not seen on the wire:** the request-body key. The text inside `codex.exe` names `service_tier: "fast"` / `"priority"`. The webview's ChatGPT conversation request sends `service_tier: u ?? void 0`, which leaves the key out when no tier is chosen. Treat "Fast -> `service_tier` in the body" as likely but unconfirmed until a `/responses` request is captured.
+
+#### AIDA vs upstream (code as of 2026-10-06, read-only review)
+
+| Provider file | Request | Usage mapping | Gap |
+| --- | --- | --- | --- |
+| `claude.js` | top-level `cache_control {ephemeral, ttl:1h}` when fewer than 4 breakpoints; caller's block marks kept | `prompt_tokens = input + creation + read`; Anthropic fields passed through | uses automatic placement, not Claude Code's block layout; no `scope:"global"` |
+| `codex.js` | no `prompt_cache_*`, no `service_tier` | `cache_read_input_tokens` <- `input_token_details.cached_tokens` | parser field not wire-verified; Fast not supported |
+| `antigravity.js` | `project:"aicode-consumers"` (`constants.js`, overridable via `subs.antigravity.project`), `userAgent`, `requestType:"agent"`, `sessionId` hashed to int64 (FNV-1a); Claude models get `thinkingLevel:"LOW"` | `cachedContentTokenCount` -> `cache_read_input_tokens` and `prompt_tokens_details.cached_tokens` | changes are **uncommitted** (`git diff`); `thinkingLevel` is fixed at LOW while the IDE sends HIGH for `-high` models |
+| `openai-compat.js` | OpenRouter only: `session_id` + `cache_control {ephemeral}` | `prompt_tokens_details.{cached_tokens,cache_write_tokens}` mapped to Anthropic names | OpenAI platform `prompt_cache_*` keys not sent |
+
+### Evidence Files (2026-10-06)
+
+Preserved in `<repo>\aida-temp-script\conversation-c-mttc2ev3-1hqc`:
+- `capture-20261005-224916\flows.mitm` (3.93 MB) & `capture.log` (3.57 MB) — Initial comprehensive capture across all three tools.
+- `capture-20261005-233338\` — the multi-turn capture behind the prompt-caching, Fast-mode and AIDA comparison findings above.
+
+  | File | Size | Contents |
+  | --- | --- | --- |
+  | `flows.mitm` | 3,370,199 B | **Use this one.** Full requests and responses, including SSE bodies. Read it with `mitmproxy.io.FlowReader`. |
+  | `capture.log` | 4,395,952 B | mitmdump text log. **Incomplete:** the dumper hit `UnicodeEncodeError: 'charmap'` (emoji in a response) and skipped printing some flows. |
+  | `mitmdump.err` | 0 B | empty |
+  | `state.json` | 536 B | capture settings (below) |
+
+  `state.json`: listen port `18889`; apps `codex.exe`, `claude.exe`, `Code.exe`, `Antigravity IDE.exe`, `language_server_windows_x64.exe`; hosts `chatgpt.com | api.openai.com | *.anthropic.com | (daily-)cloudcode-pa.googleapis.com`; `passthrough:false`, `redact:false`, `caInstalled:true`, `system:false`. It ran for about 6 minutes (started `1791243218173`, stopped `1791243580666`; the deadline was 30 min).
+
+  **Contains live credentials** (`redact:false`): unredacted `Authorization: Bearer` tokens and OAuth JWTs appear in both `capture.log` and `flows.mitm`. Do not share or commit either file.
+
+  Flows cited in this document:
+
+  | Flow | Request | Used for |
+  | --- | --- | --- |
+  | 0, 3, 11, 14 | Antigravity `POST /v1internal:streamGenerateContent?alt=sse` (sonnet-5-5-low, sonnet-5-5-high, gpt-oss-120b-medium, gemini-3.8-flash-high) | request shape, `sessionId -3750763034362895579`, `cachedContentTokenCount` 14722 / 36333 / 256 / 20366 |
+  | 2, 5, 13, 16 | Antigravity `POST /v1internal:recordTrajectoryAnalytics` | `apiProvider`, `inputTokens`, `cacheReadTokens`, `responseHeader.sessionID` |
+  | 17 | Claude `POST /api/event_logging/v2/batch` | — |
+  | 18 | Claude `POST /v1/messages?beta=true` -> 404 | `message[0].content[0].cache_control {ephemeral, 1h}` |
+  | 19 | Claude `POST /v1/messages?beta=true` -> 200 | block-level `cache_control` incl. `scope:"global"`; usage 4 / 128 / 43415 |
+  | 29 | Codex `GET /backend-api/codex/models?client_version=0.160.0` | `service_tiers`, `additional_speed_tiers`, `default_service_tier` |
+  | 75, 76 | Codex `POST /backend-api/codex/analytics-events/events` | `service_tier` `default` vs `fast`; `cached_input_tokens 8064`, `cache_write_input_tokens 0` (Flow 76) |
+
+  No `/backend-api/codex/responses` flow is in this capture.
+
+---
 
 ## Latest capture: 2026-09-24
 

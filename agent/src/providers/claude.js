@@ -11,8 +11,13 @@ const SUB_ID = 'claude';
 // Stable prefix observed in a decoded official /v1/messages request. The
 // official client appends per-request correlation fields; AIDA must not copy
 // identifiers captured from somebody else's turn.
+//
+// The three characters after the version are not part of the version: 2.1.289
+// sent `81d`, `f4d` and `69e` in one capture, the same one for the same first
+// user message whatever the model. It is derived from that message, by a
+// formula not yet known, and the backend has accepted a fixed one so far (D275).
 export const CLAUDE_BILLING_HEADER =
-  'x-anthropic-billing-header: cc_version=2.1.280.af7; cc_entrypoint=claude-vscode;';
+  'x-anthropic-billing-header: cc_version=2.1.289.81d; cc_entrypoint=claude-vscode;';
 
 const CLAUDE_ALIASES = {
   fable: 'claude-fable-5-1',

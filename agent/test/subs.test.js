@@ -11,7 +11,7 @@ import { subsExpanded, setSubExpanded } from '../src/panel-state.js';
 import { normaliseModels, normaliseQuota, normaliseLimits } from '../src/subs/antigravity/api.js';
 import { authUrl, accessToken, exchangeCode, forgetAccess } from '../src/subs/antigravity/auth.js';
 import { ideVersion, userAgent, resetUserAgentCache, idePaths, goPlatform, goArch, claimedVersion, MIN_VERSION } from '../src/subs/antigravity/constants.js';
-import { createAntigravityProvider, vendorOf } from '../src/providers/antigravity.js';
+import { createAntigravityProvider, vendorOf, sessionIdFor, thinkingLevelFor } from '../src/providers/antigravity.js';
 import { configUserAgent, shapeOf, withVersion } from './config-user-agents.js';
 
 /** The captured Antigravity header from config.json, for another version and platform. */
@@ -1727,3 +1727,65 @@ test('signing in clears the ticks before it seeds them, and signing out clears t
   assert.equal(hasSubSelection('antigravity', { home }), false, 'the ticks went with the sign-out');
 });
 
+
+/* ---------- D275: the IDE's envelope, session and level ---------- */
+
+test('a Claude model is asked at the level its name carries; no other family is', () => {
+  assert.equal(thinkingLevelFor('claude-sonnet-5-5-low'), 'LOW');
+  assert.equal(thinkingLevelFor('claude-opus-5-5-medium'), 'MEDIUM');
+  assert.equal(thinkingLevelFor('claude-opus-5-5-high'), 'HIGH');
+  assert.equal(thinkingLevelFor('claude-sonnet-4-6'), null, 'no suffix, no level');
+  // The IDE sends these a budget and nothing else.
+  assert.equal(thinkingLevelFor('gemini-3.8-flash-low'), null);
+  assert.equal(thinkingLevelFor('gemini-3.8-flash-high'), null);
+  assert.equal(thinkingLevelFor('gpt-oss-120b-medium'), null);
+  assert.equal(thinkingLevelFor(null), null);
+});
+
+test("a conversation's session id is one signed 64-bit number, the same every time", () => {
+  const id = sessionIdFor('c-mttc2ev3-1hqc');
+  assert.match(id, /^-?\d{1,19}$/);
+  assert.equal(sessionIdFor('c-mttc2ev3-1hqc'), id, 'stable across turns');
+  assert.notEqual(sessionIdFor('c-other-1234'), id);
+  // Pinned for one whose hash has its top bit set, where signed and unsigned
+  // differ: the IDE's own is negative, and so is this.
+  assert.equal(sessionIdFor('c-muvrmqag-m9ah'), '-6109469452641650453');
+  // The IDE's own form is kept as it is.
+  assert.equal(sessionIdFor('-3750763034362895579'), '-3750763034362895579');
+  assert.equal(sessionIdFor(''), null);
+  assert.equal(sessionIdFor(null), null);
+});
+
+test('the body is the IDE\'s: envelope fields, the session, and the level with budget 0', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    await withProvider(home, () => sse([frame([{ text: 'ok' }], { finishReason: 'STOP' })]), async (p, sent) => {
+      const models = {
+        'claude-sonnet-5-5-low': { contextTokens: 200_000, maxOutputTokens: 128_000, supportsThinking: true },
+        'gemini-3.8-flash-low': { contextTokens: 1_048_576, maxOutputTokens: 65_536, thinkingBudget: 1000, supportsThinking: true },
+      };
+      setSubModels('antigravity', Object.keys(models), { home });
+      setSubLimits('antigravity', models, { home });
+
+      await drain(p.stream({ model: 'claude-sonnet-5-5-low', sessionId: 'c-abc', messages: [{ role: 'user', content: 'hi' }] }));
+      assert.equal(sent[0].userAgent, 'antigravity');
+      assert.equal(sent[0].requestType, 'agent');
+      assert.equal(sent[0].request.sessionId, sessionIdFor('c-abc'));
+      assert.deepEqual(sent[0].request.generationConfig, {
+        maxOutputTokens: 128_000,
+        thinkingConfig: { includeThoughts: true, thinkingBudget: 0, thinkingLevel: 'LOW' },
+      }, 'what the IDE sent for this model, to the field');
+
+      await drain(p.stream({ model: 'gemini-3.8-flash-low', messages: [{ role: 'user', content: 'hi' }] }));
+      assert.deepEqual(sent[1].request.generationConfig.thinkingConfig, { includeThoughts: true, thinkingBudget: 1000 });
+      assert.equal('sessionId' in sent[1].request, false, 'no conversation, no session');
+
+      // Overview reads the same resolution.
+      const shown = p.describe({ model: 'claude-sonnet-5-5-low' });
+      assert.equal(shown.thinkingLevel, 'LOW');
+      assert.equal(shown.thinkingBudget, 0);
+      assert.equal(shown.thinking, 'level LOW · budget 0 · signed');
+      assert.equal(p.describe({ model: 'gemini-3.8-flash-low' }).thinkingLevel, null);
+    });
+  });
+});

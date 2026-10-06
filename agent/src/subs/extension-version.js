@@ -3,7 +3,7 @@ import { homedir, release } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-const FALLBACK = { codex: '0.153.0', claude: '2.1.280' };
+const FALLBACK = { codex: '0.153.0', claude: '2.1.289' };
 const IDS = { codex: 'openai.chatgpt', claude: 'anthropic.claude-code' };
 const cache = new Map();
 const validVersion = (v) => typeof v === 'string' && /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(v);
@@ -108,16 +108,25 @@ export function vscodeVersion({ env = process.env, platform = process.platform, 
   return null;
 }
 
+/**
+ * The Codex client's identity, as the bundled CLI writes it.
+ *
+ * The segment after the platform is the terminal the CLI thinks it runs in.
+ * Launched by the VS Code extension it has said `unknown` since 0.155 (captures
+ * of 2026-09-24 and 2026-10-06); 0.153 said `vscode/<editor version>`. So it is
+ * `unknown` unless an editor version is passed, which only the older shape's
+ * test does (D275).
+ */
 export function codexUserAgent(version = extensionVersion('codex'), {
   platform = process.platform, arch = process.arch, osRelease = release(),
-  editorVersion = vscodeVersion(), extensionPackageVersion = extensionInstalls('codex')[0]?.version,
+  editorVersion = null, extensionPackageVersion = extensionInstalls('codex')[0]?.version,
   includeExtension = true,
 } = {}) {
   const os = { win32: 'Windows', darwin: 'Mac OS', linux: 'Linux' }[platform] || platform;
   const cpu = { x64: 'x86_64', arm64: 'aarch64' }[arch] || arch;
-  const editor = editorVersion ? ` vscode/${editorVersion}` : '';
+  const terminal = editorVersion ? `vscode/${editorVersion}` : 'unknown';
   const extension = includeExtension && extensionPackageVersion ? ` (VS Code; ${extensionPackageVersion})` : '';
-  return `codex_vscode/${version} (${os} ${osRelease}; ${cpu})${editor}${extension}`;
+  return `codex_vscode/${version} (${os} ${osRelease}; ${cpu}) ${terminal}${extension}`;
 }
 
 export function claudeUserAgent({ auth = false, config = {}, ...scan } = {}) {
@@ -129,10 +138,26 @@ export function claudeUserAgent({ auth = false, config = {}, ...scan } = {}) {
     const stated = config.subs?.claude?.[field];
     if (typeof stated === 'string' && /^[\x20-\x7E]+$/.test(stated.trim())) return stated.trim();
     return auth ? 'axios/1.15.2'
-      : 'claude-cli/2.1.280 (external, claude-vscode, agent-sdk/0.3.280)';
+      : 'claude-cli/2.1.289 (external, claude-vscode, agent-sdk/0.3.289)';
   }
   const version = installs[0].version;
-  if (auth) return `claude-code/${version}`;
+  // The profile request goes out through the bundle's axios, whose own default
+  // header names axios and its version — not the client. Read the version from
+  // the bundle: the minified name it is kept under changes with every build,
+  // so it is found through the header line that uses it (D275).
+  if (auth) {
+    for (const candidate of installs) {
+      if (candidate.version !== version) continue;
+      try {
+        const source = readFileSync(join(candidate.path, 'extension.js'), 'utf8');
+        const name = source.match(/"axios\/"\+([\w$]+)/)?.[1];
+        const escaped = name?.replace(/\$/g, '\\$');
+        const axios = name && source.match(new RegExp(`[^\\w$]${escaped}="(\\d+\\.\\d+\\.\\d+)"`))?.[1];
+        if (axios) return `axios/${axios}`;
+      } catch { /* Unreadable bundle: the captured version below. */ }
+    }
+    return 'axios/1.15.2';
+  }
   let sdk = '';
   for (const candidate of installs) {
     if (candidate.version !== version) continue;

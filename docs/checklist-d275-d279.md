@@ -1,0 +1,87 @@
+# Checklist: D275–D279 (wire parity, prompt caching, Fast mode, compaction, retries)
+
+Worked on `claude/panel-capabilities-skills`. `[x]` is done and verified; `[ ]` is
+not done yet; `[ ] (later)` is deliberately left for a later round, and stays
+unticked until it is done.
+
+Decisions this rests on (from the 2026-10-06 captures and the handover):
+
+| # | Item | Decision |
+|---|---|---|
+| 1 | Claude billing suffix | Derived from the first user message (`81d`, `f4d`, `69e` seen); keep a fixed `81d` for now |
+| 2 | Antigravity `sessionId` | Send it per the API spec; it does not control caching |
+| 3 | Antigravity `thinkingLevel` | `-low`/`-medium`/`-high` → `LOW`/`MEDIUM`/`HIGH`, Claude models only, budget 0; others send a budget and no level |
+| 4 | Codex cached-token field | `input_tokens_details` (plural): `cached_tokens`, `cache_write_tokens` |
+| 5 | Codex `prompt_cache_key` | Accepted; send the conversation id |
+| 6 | GPT-5.6+ `prompt_cache_options` | Only if a live request accepts it |
+| 7 | Codex Fast mode | `service_tier`, omitted when off; value settled live |
+| 8 | Claude `scope: global` | Not sent |
+| 9 | Claude TTL | 5 minutes everywhere |
+| 10 | 1-hour markers on the API-key path | Not needed |
+| 11 | Flow 18's 404 | No action; unexplained one-message `POST /v1/messages` |
+
+## Step 0
+
+- [x] Commit the popover row-height change on its own (`4ffae86`)
+- [x] Remove the `ChatGPT-Account-Id` and plan type from `docs/user-agent-findings.md`
+
+## D275 — the official clients' request fields
+
+- [x] Claude fallback version and default user agent `2.1.289` / `agent-sdk/0.3.289`
+- [x] Claude billing line `cc_version=2.1.289.81d; cc_entrypoint=claude-vscode;`, with the suffix's origin in its comment
+- [x] Codex fallback package version `26.930.51102`
+- [x] Antigravity envelope `userAgent: 'antigravity'`, `requestType: 'agent'`
+- [x] Antigravity `request.sessionId`: signed 64-bit hash of the conversation id, as a string
+- [x] Antigravity `thinkingLevel` from the model suffix, Claude models only, budget 0, through `describe()`
+- [x] Detection yields the captured strings (Codex `unknown`, Claude profile `axios/1.15.2`, models request keeps the suffix); stored records re-recorded. `config.json` pins kept: they are the capture record the tests read
+- [x] Tests, mutation check, full suite against the baseline
+- [x] Live turn on Claude, Codex, Antigravity (Claude `-low` and Gemini)
+- [x] SUMMARIZE.md D275, PLAN.md
+
+## D276 — cache control, and Overview's order
+
+- [ ] System order: instruction → skills → working directory, then long memory → conversation summary
+- [ ] Claude: stable system block with `{type:'ephemeral'}`, memory its own block after it, top-level marker kept; no `ttl`, no `scope`, no extra beta flags
+- [ ] Claude: the uncommitted 1-hour usage parsing dropped
+- [ ] Antigravity: `cachedContentTokenCount` reported as cache reads
+- [ ] Codex: `input_tokens_details` read (old name as fallback), cached reads and writes banked across rounds
+- [ ] Codex: `prompt_cache_key` = conversation id
+- [ ] Overview: system shown as labelled parts in wire order with the cache marker; a `cache` parameter line
+- [ ] Tests, mutation check, full suite against the baseline
+- [ ] Live: Claude second request reads the cache, and after a memory edit still reads the stable part; Codex accepted with the key and reports cached tokens; Antigravity reports cache reads
+- [ ] SUMMARIZE.md D276, PLAN.md
+- [ ] (later) GPT-5.6+ `prompt_cache_options` / `prompt_cache_breakpoint`, only if the backend accepts them
+
+## D277 — Codex Fast mode
+
+- [ ] Live: `"fast"` vs `"priority"` — accepted, and the `service_tier` echoed
+- [ ] `codex.js` sends `service_tier` only when on; `describe()` reports it
+- [ ] Panel: Fast toggle per conversation on Codex models that offer a speed tier
+- [ ] Transcript shows the tier the response echoes
+- [ ] Tests, mutation check, full suite
+- [ ] SUMMARIZE.md D277, PLAN.md
+
+## D278 — compaction keeps the cache (K2–K4)
+
+- [ ] K2: tool results are not halved again on every round past half the window
+- [ ] K3: the OpenAI-dialect loops shorten aged results in batches
+- [ ] K4: Codex reads its context window from the model
+- [ ] Tests, mutation check, full suite
+- [ ] SUMMARIZE.md D278, PLAN.md
+
+## D279 — one retry rule
+
+- [ ] Antigravity and the Claude subscription retry on the shared ladder, connection errors included
+- [ ] Antigravity refreshes and resends on a 401
+- [ ] Claude's fallback to Haiku is said in the transcript; the "Claude Pro tier" wording goes
+- [ ] Tests, mutation check, full suite
+- [ ] SUMMARIZE.md D279, PLAN.md
+- [ ] (later) Decide whether 400, 404 and 422 stay retried (the current rule) or are exempted
+
+## Later, no number yet
+
+- [ ] (later) K7: the panel re-sends a turn's tool rounds flattened, so the next turn misses the cache
+- [ ] (later) K8: local models share one slot
+- [ ] (later) The billing suffix formula
+- [ ] (later) The skills installer's three size fixes (D273), then force-push this branch
+- [ ] (later) Delete the remote `claude/gallant-fermat-9h7x4c`

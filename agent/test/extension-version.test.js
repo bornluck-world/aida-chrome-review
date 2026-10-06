@@ -64,7 +64,7 @@ test('Codex uses bundled client, never marketplace package version', t => {
 test('missing extensions retain safe fallback versions', t => {
   const { opts } = fixture(t);
   assert.equal(extensionVersion('codex', opts), '0.153.0');
-  assert.equal(extensionVersion('claude', opts), '2.1.280');
+  assert.equal(extensionVersion('claude', opts), '2.1.289');
   assert.throws(() => extensionVersion('unknown', opts));
 });
 

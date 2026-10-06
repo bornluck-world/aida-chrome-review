@@ -548,7 +548,7 @@ test('Claude subscription sends the captured billing prefix and permits a config
   const { CLAUDE_BILLING_HEADER, createClaudeSubProvider } = await import('../src/providers/claude.js');
   assert.equal(
     CLAUDE_BILLING_HEADER,
-    'x-anthropic-billing-header: cc_version=2.1.280.af7; cc_entrypoint=claude-vscode;',
+    'x-anthropic-billing-header: cc_version=2.1.289.81d; cc_entrypoint=claude-vscode;',
   );
 
   const originalFetch = globalThis.fetch;

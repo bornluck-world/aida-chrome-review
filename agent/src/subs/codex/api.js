@@ -69,7 +69,10 @@ export async function fetchModels(token, opts = {}) {
 
   if (token) {
     try {
-      const ua = subUserAgent('codex', opts)?.replace(/ (\(VS Code; [^)]+\))$/, '');
+      // The whole identity, extension suffix included: the official models
+      // request has carried it since 0.155 (captures of 2026-09-24 and
+      // 2026-10-06), where 0.153 left it off (D275).
+      const ua = subUserAgent('codex', opts);
       const version = clientVersion(ua);
       const headers = {
         'Authorization': `Bearer ${token}`,
