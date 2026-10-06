@@ -62,8 +62,8 @@ the stored records were re-recorded, so all four headers sent are the captured
 ones. The billing line is `2.1.289.81d` (the suffix is derived from the first
 message; AIDA keeps a fixed one). Antigravity sends the IDE's envelope fields,
 the conversation as a 64-bit `sessionId`, and a Claude model's `thinkingLevel`
-from its name with budget 0. Work through D279 is tracked in
-[docs/checklist-d275-d279.md](docs/checklist-d275-d279.md).
+from its name with budget 0. Open work is tracked in [CHECKLIST.md](CHECKLIST.md), by
+category, one commit per category.
 
 ### OpenRouter caches the prefix, keyed by the conversation — 2026-10-06
 
