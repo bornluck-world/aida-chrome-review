@@ -720,6 +720,9 @@ body.panel {
 .section-note code { font-family: var(--mono); font-size: 10px; }
 
 .section-list { display: flex; flex-direction: column; gap: 2px; }
+/* `display: flex` outranks the UA's `[hidden]`, so the Capabilities list stayed
+   on screen under the Skills tab although the script hid it (D286). */
+.section-list[hidden] { display: none; }
 
 /* A tick-box, a name, and why it matters — on one row that wraps its note
    underneath rather than truncating it. A description cut off at the panel

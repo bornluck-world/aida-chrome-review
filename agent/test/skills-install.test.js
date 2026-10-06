@@ -341,6 +341,12 @@ test('the panel lists the two shelves on two tabs, and a tick saves both togethe
   assert.match(js, /querySelectorAll\('#capabilityList \.section-item, #skillList \.section-item'\)/);
   // The text sits under the row, not inside its <label>, or reading it would toggle the box.
   assert.match(js, /row\.after\(pre\);/);
+
+  // Hidden must win over the list's own `display: flex`, or the Capabilities
+  // list stays on screen under the Skills tab (D286).
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  assert.match(css, /\.section-list\[hidden\] \{ display: none; \}/);
+  assert.ok(css.indexOf('.section-list[hidden]') > css.indexOf('.section-list { display: flex'), 'after the rule it overrides');
 });
 
 test('the panel draws each shelf into its own list, with Read on every row and Remove only on an installed one', () => {

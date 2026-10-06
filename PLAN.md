@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The Skills tab hides the Capabilities list — 2026-10-06
+
+Settled in [D286](SUMMARIZE.md#d286). `.section-list[hidden] { display: none; }`:
+the list's `display: flex` had been outranking `[hidden]`.
+
 ### Codex's cache options — 2026-10-06
 
 Closed in [D285](SUMMARIZE.md#d285): `prompt_cache_options` is refused on all
@@ -2347,6 +2352,7 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 
 | Symptom | Cause | Where |
 | --- | --- | --- |
+| A list stays on screen after the script sets `hidden` on it | Its own `display` rule outranks the UA's `[hidden]`. Add `<selector>[hidden] { display: none; }` after that rule | `.section-list[hidden]` in `panel.css` ([D286](SUMMARIZE.md#d286)) |
 | Codex answers 400 `prompt_cache_options is not supported on this model`, or `Unknown parameter … prompt_cache_breakpoint` | Notes for the platform API, not the subscription backend: neither field exists there, on any model, nor does `prompt_cache_retention`. Send `prompt_cache_key` alone | `codex.js` request body ([D285](SUMMARIZE.md#d285)) |
 | A test that two of a conversation's UUIDs are "hashed apart" passes even when they share a hash | Compared from the version digit, which differs between a v4 and a v7 on its own. Compare past it | `conversation-keys.test.js` ([D284](SUMMARIZE.md#d284)) |
 | A conversation's stored `promptCacheKey` and the one made from its id disagree by a millisecond | The key's time read `createdAt`, which is taken a moment after the id. Read the time in the id; `createdAt` only for an id without one | `promptCacheKeyFor` in `sessions/keys.js` ([D283](SUMMARIZE.md#d283)) |

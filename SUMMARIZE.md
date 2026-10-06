@@ -282,6 +282,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D283](#d283) | Codex's `prompt_cache_key` is a UUIDv7 made from the conversation id, kept on its record | 2026-10-06 |
 | [D284](#d284) | Antigravity's requests carry the conversation's `labels.trajectory_id`, a UUIDv4 kept on its record | 2026-10-06 |
 | [D285](#d285) | Codex's subscription refuses `prompt_cache_options`, `prompt_cache_breakpoint` and `prompt_cache_retention`; its cache stays best-effort | 2026-10-06 |
+| [D286](#d286) | The Skills tab no longer shows the Capabilities list under it | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -15364,3 +15365,24 @@ Codex sends `prompt_cache_key` alone, and neither the options nor a breakpoint
 are wanted, even on a later model that would take them.
 
 No code changed. Root `npm test` is D284's.
+
+## D286
+
+### The Skills tab no longer shows the Capabilities list under it
+
+On the Capabilities & skills section, picking **Skills** (`#skillTabSkills`)
+left the Capabilities list (`#capabilityList`) on screen above the skills and
+the installer (`fix(styles)`).
+
+**The script was right; the stylesheet won.** `setSkillShelf` already set
+`capabilityList.hidden` for the Skills tab, but `.section-list { display: flex; }`
+outranks the browser's own `[hidden] { display: none; }`, so the attribute
+changed nothing on screen. The same trap as the endpoint form's labels.
+
+**The fix** is `.section-list[hidden] { display: none; }`, placed after the rule
+it overrides. It covers every `.section-list`, so any other list hidden the same
+way now hides too.
+
+Tests: `skills-install.test.js` pins the rule and that it comes after
+`.section-list { display: flex`. 1 mutation (the rule removed), caught. Not
+checked in Chrome.
