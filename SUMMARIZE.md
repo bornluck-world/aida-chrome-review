@@ -277,6 +277,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D278](#d278) | In-turn compaction changes each result as few times as it can, so the cached prefix holds | 2026-10-06 |
 | [D279](#d279) | The Claude subscription and Antigravity retry on the shared rule; Claude's 401 refresh runs; a fallback to Haiku is said beside the reply | 2026-10-06 |
 | [D280](#d280) | On a phone Enter adds a line, and no Enter that picks an input-method candidate sends | 2026-10-06 |
+| [D281](#d281) | The agent limit comes from config.json, a subagent's reply is kept whole, 400/404/422 retry once, and Codex's tier is a dropdown | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -15094,4 +15095,72 @@ Live, in Chrome with touch emulation on a separate agent:
   lines.
 
 Root `npm test`: 1,589 total, 1,574 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
+
+## D281
+
+### The agent limit comes from config.json, a subagent's reply is kept whole, 400/404/422 retry once, and Codex's tier is a dropdown
+
+Five of the checklist's easy items, each settled by a decision.
+
+**The panel's agent limit is `agents.maxAttached` in config.json** (D265's
+limit, `fix(subagents)`). The panel capped Add agent at a fixed 8, so raising
+the setting changed nothing on screen. `/health` now reports
+`agents: { maxAttached }`, the panel reads it on connect, and it redraws the
+Agents tab if it is open. An agent too old to report it leaves the panel at 8.
+
+**A subagent call still has no time limit, by decision.** It runs until Stop.
+The checklist's `agents.maxSeconds` item is withdrawn, not done.
+
+**A subagent's reply is kept whole, and the card opens at its end**
+(`fix(subagents)`).
+- **Kept whole.** The call's record cut the reply to 4,000 characters, a
+  command's output budget, while the parent's model had been handed up to
+  8,000 (`agents.replyChars`). An agent run now keeps up to
+  `KEPT_AGENT_REPLY_CHARS`, 30,000, in both the scribe and the panel's
+  `condenseRun`. That bound only keeps one run inside the session route's
+  40,000 characters with its task beside it. A command's output is still cut
+  to 4,000.
+- **Opens at its end.** The reply box is a reversed flex column
+  (`.tool-out.agent-reply { display: flex; flex-direction: column-reverse; }`
+  with the text in an inner span), so it shows the last lines, where the
+  conclusion is, with the rest a scroll up. No script scrolls it, so nothing
+  here can fight the reader.
+
+**400, 404 and 422 get one retry** (D279's open decision, `fix(providers)`).
+They are about the request itself, so asking twice more rarely changes the
+answer and costs about 2.4 s each time. `attemptsFor(status)` in
+`rate-limit.js` gives these three 2 attempts in all and everything else
+`MAX_ATTEMPTS` (3). The last-try check uses it in every adapter on the shared
+rule: the Claude subscription, Antigravity, the Anthropic API,
+OpenAI-compatible endpoints, and both Codex loops. A dropped connection, which
+has no status, keeps the full count.
+
+**Codex's tier is a dropdown beside the rung, per conversation**
+(`feat(codex)`). It replaces D277's Fast tick, in the same place and on the
+same models: `x1.0` sends no `service_tier`, and `x1.5` sends `"priority"`. It is
+still stored as the conversation's `fast` and followed across devices.
+Overview says `service tier: priority (x1.5)`. D277's item to show which tier
+ran is withdrawn: the backend echoes `"default"` either way, and the dropdown
+now says what was asked for. `"fast"` is not offered, because D277 measured it
+as HTTP 400.
+
+Tests:
+- `agents-attach.test.js`: `/health` reports 8, and 12 when configured.
+- `agents-ui.test.js`: the ceiling follows a configured 2; a 12,000-character
+  agent reply survives `condenseRun` while a command's is cut; the
+  reversed-column rule, with no `scrollTop` in `setAgentReply`.
+- `ask-agent.test.js`: a 12,000-character reply is stored whole through the
+  real route.
+- `retry-rule.test.js`: `attemptsFor` for every status class; Claude sends a
+  400 twice and a 503 three times; Antigravity sends a 404 twice; every
+  adapter decides its last try with `attemptsFor`.
+- `fast-mode.test.js`: rewritten for the dropdown, which sits after the effort
+  select and reads x1.0 or x1.5 from the conversation.
+
+10 mutations, all caught. Live in Chrome: the dropdown sits inside the model
+group, after the effort select, at its height; an 81-line reply opens with its
+last line in view and its first scrolled out.
+
+Root `npm test`: 1,597 total, 1,582 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.

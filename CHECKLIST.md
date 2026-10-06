@@ -16,7 +16,6 @@ Difficulty, on each point:
 
 ## decide
 
-- **easy** · Retry 400, 404 and 422 (the shared rule's choice, about 2.4 s each) or exempt them — D279. If exempted: `fix(providers)`.
 - **medium** · Try GPT-5.6+ `prompt_cache_options` / `prompt_cache_breakpoint` on the Codex backend (not in `codex.exe`'s request schema) — D276. Only if a live request accepts them: `feat(cache)`.
 - **medium** · Give a subagent call a token or cost cap; today it has none — D265. If added: `fix(subagents)`.
 - **medium** · Queue a call to a busy child instead of answering `busy` at once (declined in D265; D266 queues only a turn's own siblings for a slot) — D265. If queued: `feat(subagents)`.
@@ -26,10 +25,6 @@ Difficulty, on each point:
 - **hard** · Fork mode: run a call on a copy of the child, so its history is left alone and a busy child can still be asked — D265
 - **medium** · Per-agent "ask me first" (a card to allow each call) and "only when mentioned" (`@name`) modes; today every call is automatic — D265
 - **hard** · `ask_agent` for an MCP peer — D265
-
-## feat(codex)
-
-- **easy, blocked** · Show on a turn which tier ran. Blocked: the completion echoes `"default"` even when `priority` ran, so there is nothing true to show yet — D277
 
 ## perf(cache)
 
@@ -43,12 +38,6 @@ Difficulty, on each point:
   - a local folder copied whole before it is checked (`cpSync`)
   - a GitHub download read whole before the 25 MB check (`arrayBuffer()`)
 
-## fix(subagents)
-
-- **easy** · The panel caps Add agent at a fixed 8 (`MAX_AGENTS` in `panel.js`), so raising `agents.maxAttached` changes nothing on screen; read the limit from the agent — D265
-- **easy** · No time limit on a call, so a stuck child holds the parent's turn until Stop; add `agents.maxSeconds` — D265
-- **easy** · The parent's saved card keeps 4,000 characters of the reply (`KEPT_OUTPUT_CHARS`) while its model received up to 8,000 (`agents.replyChars`) — D265
-
 ## fix(subs)
 
 - **hard** · The Claude billing line's suffix: derived from the first user message; a fixed `81d` is sent for now — D275
@@ -57,10 +46,6 @@ Difficulty, on each point:
 
 - **medium** · `turn-written.test.js`: "a question and its reply are written by the agent" and "the reply is on disk while it is still being written" fail intermittently, on an unchanged HEAD too
 - **hard** · The standing failures: the 0600 permission tests on Windows, the bridge tests, the MCP tests, `browser-tabs`, the late-reply-after-timeout test
-
-## chore
-
-- **easy** · Rotate the Anthropic refresh token that was exposed earlier (by hand, outside the repo)
 
 ## watch
 
