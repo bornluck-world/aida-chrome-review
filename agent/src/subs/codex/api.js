@@ -92,7 +92,14 @@ export async function fetchModels(token, opts = {}) {
             models.push(slug);
             const ctx = m.context_window || m.max_context_window || 272000;
             const out = m.max_output_tokens || 128000;
-            limits[slug] = { contextTokens: ctx, maxOutputTokens: out };
+            limits[slug] = {
+              contextTokens: ctx,
+              maxOutputTokens: out,
+              // Whether the backend offers this model at its faster tier
+              // (`additional_speed_tiers: ["fast"]`), which a request asks for
+              // as `service_tier: "priority"` (D277).
+              ...(Array.isArray(m.additional_speed_tiers) && m.additional_speed_tiers.includes('fast') ? { fast: true } : {}),
+            };
           }
           return { models, limits };
         }

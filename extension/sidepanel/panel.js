@@ -6810,10 +6810,13 @@ function applySessionMeta(meta) {
     provider: meta.provider ?? null,
     model: meta.model ?? null,
     effort: meta.effort ?? null,
+    // Codex's Fast switch, part of the same row (D277).
+    fast: meta.fast === true,
   };
   const modelMoved = next.provider !== (session.provider ?? null)
     || next.model !== (session.model ?? null)
-    || next.effort !== (session.effort ?? null);
+    || next.effort !== (session.effort ?? null)
+    || next.fast !== (session.fast === true);
   const titleMoved = next.title !== session.title;
   if (!titleMoved && !modelMoved && !renamed) return;
   session = { ...session, ...next };
@@ -9472,14 +9475,18 @@ function syncChatModelButtons() {
   const effort = el('chatModelEffort');
   // Either half is a pending change: the row is one decision with two controls,
   // and an Apply that only watched the model left a changed rung unsaveable.
+  const fast = el('chatModelFast');
   const changed = (Boolean(select?.value) && select.value !== appliedChoice)
-    || (Boolean(effort?.value) && !effort.disabled && effort.value !== appliedEffort);
+    || (Boolean(effort?.value) && !effort.disabled && effort.value !== appliedEffort)
+    || (Boolean(fast) && !el('chatModelFastWrap')?.hidden && fast.checked !== appliedFast);
   el('chatModelApply').disabled = !changed;
   el('chatModelCancel').disabled = !changed;
 }
 
 /** The rung actually in force, against which a pending change is measured. */
 let appliedEffort = null;
+/** Codex's Fast mode as this conversation has it (D277). */
+let appliedFast = false;
 
 /**
  * Apply the picker to *this conversation*.
@@ -9497,10 +9504,12 @@ async function applyChatModel() {
   const [provider, model] = select.value.split('::');
   const effortSelect = el('chatModelEffort');
   const effort = effortSelect && !effortSelect.disabled ? effortSelect.value : null;
+  // Only where it is offered; switching to a model without it turns it off.
+  const fast = !el('chatModelFastWrap')?.hidden && el('chatModelFast')?.checked === true;
   el('chatModelApply').disabled = true;
   el('chatModelCancel').disabled = true;
 
-  const res = await send(MSG.SESSION_PATCH, { id: session.id, provider, model, effort });
+  const res = await send(MSG.SESSION_PATCH, { id: session.id, provider, model, effort, fast });
   if (!res.ok) {
     notice(`Could not set the model: ${explainReply(res)}`);
     syncChatModelButtons();
@@ -9510,9 +9519,11 @@ async function applyChatModel() {
   selectedProvider = provider;
   selectedModel = model;
   appliedEffort = effort;
+  appliedFast = fast;
   session.provider = provider;
   session.model = model;
   session.effort = effort;
+  session.fast = fast;
   // The seed for the next New, which is the one thing about a model choice that
   // is still panel-wide. Kept apart from the binding on purpose: this is "what
   // you were last using", not "what this conversation is".
@@ -9542,6 +9553,7 @@ el('chatModel')?.addEventListener('change', () => {
   syncChatModelButtons();
 });
 el('chatModelEffort')?.addEventListener('change', syncChatModelButtons);
+el('chatModelFast')?.addEventListener('change', syncChatModelButtons);
 el('chatModelApply')?.addEventListener('click', applyChatModel);
 el('chatModelCancel')?.addEventListener('click', () => {
   const select = el('chatModel');
@@ -9597,6 +9609,7 @@ function renderChatEffort(providers) {
     select.append(new Option('none', 'none'));
     select.disabled = true;
     appliedEffort = 'none';
+    renderChatFast(providers, null, null);
     return;
   }
 
@@ -9628,6 +9641,23 @@ function renderChatEffort(providers) {
     ? 'This model has no reasoning effort to set'
     : `Reasoning effort for ${model}`;
   appliedEffort = select.value;
+  renderChatFast(providers, provider, model);
+}
+
+/**
+ * Codex's Fast switch, shown only for a model the backend offers at its faster
+ * tier (D277). Checked when this conversation has it on and is bound to this
+ * model — a switch of model is a new decision, as it is for the rung.
+ */
+function renderChatFast(providers, provider, model) {
+  const wrap = el('chatModelFastWrap');
+  const box = el('chatModelFast');
+  if (!wrap || !box) return;
+  const item = providers.find((p) => p.name === provider);
+  const offered = Array.isArray(item?.options?.fastModels) && item.options.fastModels.includes(model);
+  wrap.hidden = !offered;
+  box.checked = offered && session?.fast === true && session.provider === provider && session.model === model;
+  appliedFast = box.checked;
 }
 
 /* ---------- Chat: the instructions the model is given ---------- */
@@ -9803,6 +9833,8 @@ function parameterLines(p) {
   // How this request is cached, named even when nothing asks for it: a prompt
   // re-read at full price every turn is the cost nobody sees otherwise (D276).
   lines.push(`cache: ${p.cache ?? 'none sent'}`);
+  // Codex's Fast mode, named as the request names it (D277).
+  if (p.serviceTier) lines.push(`service tier: ${p.serviceTier} (Fast)`);
   lines.push(`tools offered: ${p.tools ?? 0}`);
   lines.push(`stream: ${p.stream ? 'yes' : 'no'}`);
   return lines.join('\n');

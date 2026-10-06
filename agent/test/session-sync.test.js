@@ -314,10 +314,11 @@ test('the sync route says what the end of the transcript looks like', async (t) 
   // a timer, and a reply travelling in it would make the cheap question dear.
   assert.equal(grown.messages, undefined);
   // Plus the name and the model (D225), four short strings a panel on the poll
-  // needs to follow a rename; still nothing that grows with the conversation.
+  // needs to follow a rename, and Codex's Fast switch beside them (D277);
+  // still nothing that grows with the conversation.
   assert.deepEqual(
     Object.keys(grown).sort(),
-    ['at', 'compacting', 'count', 'effort', 'id', 'lastId', 'lastLen', 'metaAt', 'model', 'provider', 'title', 'updatedAt'],
+    ['at', 'compacting', 'count', 'effort', 'fast', 'id', 'lastId', 'lastLen', 'metaAt', 'model', 'provider', 'title', 'updatedAt'],
   );
   // Both timecodes, from the one clock, so a panel on the poll orders a
   // transcript change and a rename against what it already has (D233).

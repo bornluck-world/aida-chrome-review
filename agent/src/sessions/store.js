@@ -169,6 +169,12 @@ function emptySession(id, now) {
     provider: null,
     model: null,
     effort: null,
+    /**
+     * Codex's Fast mode for this conversation: `service_tier: "priority"` on
+     * its requests (D277). Beside the model and the rung, and for the same
+     * reason — it is how this conversation is answered, not how every one is.
+     */
+    fast: false,
     /** This session's own running summary. Long-term memory is shared and lives elsewhere. */
     shortMemory: '',
     /**
@@ -222,6 +228,7 @@ const metaOf = (s) => JSON.stringify([
   s.title ?? null, s.provider ?? null, s.model ?? null, s.effort ?? null,
   s.instruction ?? null, s.skills ?? null, s.tools ?? null,
   s.shortMemory ?? null, s.useLongMemory ?? null, s.agents ?? null,
+  s.fast ?? null,
 ]);
 
 function summarise(session) {
@@ -473,6 +480,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       }
       if (typeof patch.shortMemory === 'string') session.shortMemory = patch.shortMemory;
       if (typeof patch.useLongMemory === 'boolean') session.useLongMemory = patch.useLongMemory;
+      if (typeof patch.fast === 'boolean') session.fast = patch.fast;
       /*
        * The transcript's timecode (D216, D233), which moves on **changes and
        * not on writes**.

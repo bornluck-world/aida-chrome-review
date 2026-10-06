@@ -108,7 +108,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
    * backend rejects `max_output_tokens` outright and the Chat Completions branch
    * never set a cap. A field that is not on the wire is not reported as if it were.
    */
-  function describe({ effort: reqEffort = null, model: forModel = null, temperature = undefined, viaKey = null } = {}) {
+  function describe({ effort: reqEffort = null, model: forModel = null, temperature = undefined, viaKey = null, serviceTier = null } = {}) {
     // `stream` passes the answer its real token gave. A preview has no token,
     // so it reads the one `accessToken` would return, in its order: a stored
     // access token first, then an API key.
@@ -138,6 +138,8 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       // OpenAI caches a matching prefix on its own; the key keeps a
       // conversation's requests together, so its prefix is found again (D276).
       cache: 'prompt_cache_key = conversation id',
+      // Fast mode, on the subscription backend only (D277).
+      serviceTier: !viaKey && serviceTier ? serviceTier : null,
       contextSize: null,
     };
   }
@@ -146,7 +148,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     return estimateTokens(text);
   }
 
-  async function* stream({ messages = [], system, tools, toolChoice, executeTool, effort: turnEffort, signal, model: reqModel, maxTokens, temperature, thinkingBudget, sessionId = null } = {}) {
+  async function* stream({ messages = [], system, tools, toolChoice, executeTool, effort: turnEffort, signal, model: reqModel, maxTokens, temperature, thinkingBudget, sessionId = null, serviceTier = null } = {}) {
     if (!connected()) {
       yield errorEvent(new ProviderError('not_connected', 'Not signed in to Codex — connect it on the Subs tab.'));
       return;
@@ -165,7 +167,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     const accountId = stored?.accountId;
     // One resolution for the body and for Overview: the model, the rung and the
     // temperature are read off `describe`, never worked out again here.
-    const params = describe({ model: reqModel, effort: turnEffort, temperature, viaKey });
+    const params = describe({ model: reqModel, effort: turnEffort, temperature, viaKey, serviceTier });
     const { model, effort } = params;
     // Two questions, and they had one answer between them. *Whether to send the
     // tools* is about the request; *who runs them* is about who owns the
@@ -299,6 +301,15 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           ...(sendTools ? { tools: asResponsesTools(tools) } : {}),
           ...(sendTools && toolChoice ? { tool_choice: toResponsesToolChoice(toolChoice) } : {}),
           ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
+          /*
+           * Fast mode (D277). The tier the models list calls `priority`, which
+           * the extension shows as "Fast": `"fast"` itself is refused, HTTP
+           * 400 `Unsupported service_tier: fast`. Measured live, four pairs
+           * each, `priority` answered in 10.7 s at the median against 14.4 s
+           * — though the completion echoes `service_tier: "default"` either
+           * way, so the echo cannot say which tier ran. Left out when off.
+           */
+          ...(params.serviceTier ? { service_tier: params.serviceTier } : {}),
         };
         if (effort && effort !== 'none') {
           reqBody.reasoning = { effort, summary: 'auto' };
@@ -737,7 +748,15 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     // The same shape `openai-compat` publishes, so a surface draws one effort
     // control for both kinds. A subscription's rung is per subscription rather
     // than per model, which is why there is no `byModel` here.
-    get options() { return { efforts: EFFORTS, effort: currentEffort() }; },
+    // `fastModels`: the ticked models the backend offers at its faster tier,
+    // which is where the panel offers the Fast switch (D277).
+    get options() {
+      return {
+        efforts: EFFORTS,
+        effort: currentEffort(),
+        fastModels: offered().filter((id) => subLimits(SUB_ID, id, storeOpts)?.fast === true),
+      };
+    },
     describe,
     stream,
     test,

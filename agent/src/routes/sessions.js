@@ -65,6 +65,7 @@ function invalidPatch(body) {
       return `${field} must be a string or null`;
     }
   }
+  if (body.fast !== undefined && typeof body.fast !== 'boolean') return 'fast must be true or false';
   for (const field of ['skills', 'tools']) {
     if (body[field] === undefined || body[field] === null) continue;
     if (!Array.isArray(body[field]) || body[field].some((x) => typeof x !== 'string')) {
@@ -324,6 +325,7 @@ function sessionMeta(session) {
     provider: session.provider ?? null,
     model: session.model ?? null,
     effort: session.effort ?? null,
+    fast: session.fast === true,
   };
 }
 

@@ -55,12 +55,12 @@ Decisions this rests on (from the 2026-10-06 captures and the handover):
 
 ## D277 — Codex Fast mode
 
-- [ ] Live: `"fast"` vs `"priority"` — accepted, and the `service_tier` echoed
-- [ ] `codex.js` sends `service_tier` only when on; `describe()` reports it
-- [ ] Panel: Fast toggle per conversation on Codex models that offer a speed tier
-- [ ] Transcript shows the tier the response echoes
-- [ ] Tests, mutation check, full suite
-- [ ] SUMMARIZE.md D277, PLAN.md
+- [x] Live: `"fast"` vs `"priority"` — `"fast"` is HTTP 400, `"priority"` accepted and faster (10.7 s vs 14.4 s median); the echo says `"default"` either way
+- [x] `codex.js` sends `service_tier: "priority"` only when on; `describe()` reports it
+- [x] Panel: Fast toggle per conversation on Codex models that offer a speed tier; followed across devices
+- [ ] (later) Transcript shows the tier that ran — the echo says `"default"` even when `priority` ran, so there is nothing true to show yet
+- [x] Tests, mutation check, full suite
+- [x] SUMMARIZE.md D277, PLAN.md
 
 ## D278 — compaction keeps the cache (K2–K4)
 

@@ -901,6 +901,10 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         // nothing was naming one.
         model,
         effort: body.effort,
+        // Codex's Fast mode, when this conversation has it on and is on this
+        // provider (D277). Read from the record, which Apply writes before any
+        // turn; only Codex reads it.
+        serviceTier: session?.fast === true && session.provider === provider.name ? 'priority' : null,
         signal: turn.signal,
         sessionId: session?.id ?? body.sessionId ?? null,
         // For adapters whose runtime calls the tool itself rather than
@@ -1147,7 +1151,7 @@ export function chatRoutes(ctx) {
    * an unreported parameter must not read as an absent one
    * ([D73](../../../SUMMARIZE.md#d73)).
    */
-  function describeTurn(provider, tools, model = null, effort = null) {
+  function describeTurn(provider, tools, model = null, effort = null, serviceTier = null) {
     // For the model and the rung the turn names — an adapter serving several
     // sizes the request per model, and describing the active one showed its
     // numbers. The rung likewise: without it Codex and Claude reported the
@@ -1156,6 +1160,7 @@ export function chatRoutes(ctx) {
     const asked = {};
     if (model) asked.model = model;
     if (effort) asked.effort = effort;
+    if (serviceTier) asked.serviceTier = serviceTier;
     const described = provider.describe?.(Object.keys(asked).length ? asked : undefined);
     if (!described) return null;
     // The tool count belongs to the composition, not to the adapter: it is
@@ -1205,7 +1210,7 @@ export function chatRoutes(ctx) {
       // reasoning effort actually being sent, the thinking toggle. Resolved by
       // the same code the turn runs, so this is a view of the request rather
       // than a second opinion about it.
-      parameters: describeTurn(provider, tools, model, effort),
+      parameters: describeTurn(provider, tools, model, effort, onThisProvider && session?.fast === true ? 'priority' : null),
       // As it goes out. An adapter that adds to the system text on the way —
       // Claude's subscription puts its billing line first — says so through
       // `wireSystem`, or this pane, its count and the token count beside it

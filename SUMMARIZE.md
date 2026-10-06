@@ -273,6 +273,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D274](#d274) | OpenRouter caches the prefix, keyed by the conversation, and the gateway counts the cache once | 2026-10-06 |
 | [D275](#d275) | The official clients' request fields: user agents, the billing line, and Antigravity's envelope, session and level | 2026-10-06 |
 | [D276](#d276) | Prompt caching: the system prompt from stable to changing, Claude's second breakpoint, every adapter's cache counts, and Overview's order | 2026-10-06 |
+| [D277](#d277) | Codex Fast mode is `service_tier: "priority"`, switched per conversation | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -14928,3 +14929,51 @@ Root `npm test`: 1,569 total, 1,554 passing, 4 failing, 7 cancelled, 4 skipped.
 Against the baseline: the two `turn-written.test.js` timing tests fail (both
 fail on an unchanged HEAD), the D275-fixed Claude fallback test and the D265
 stop test pass.
+
+## D277
+
+### Codex Fast mode is `service_tier: "priority"`, switched per conversation
+
+The extension's "Fast" (1.5–2× speed, more of the plan) is a request field
+whose value the captures did not show: telemetry said `fast`, the models list
+names the tier `priority`. Settled live before anything was built:
+
+| `service_tier` sent | Answer |
+|---|---|
+| left out, or `"default"` | answered |
+| `"fast"`, `"flex"` | HTTP 400 `Unsupported service_tier: fast` (and `flex`) |
+| `"priority"` | answered — and faster in each of four interleaved pairs, 10.7 s against 14.4 s at the median for a 603-token reply |
+
+So Fast is `"priority"`. The completion echoes `service_tier: "default"` either
+way, so the echo cannot say which tier ran, and nothing reads it.
+
+- **Which models have it**: the models list marks them with
+  `additional_speed_tiers: ["fast"]`, now kept in the limits as `fast: true`
+  (all ten listed today); `options.fastModels` is the ticked ones.
+- **Per conversation**, beside the model and the rung: a `fast` flag on the
+  record, written by Apply and checked as a boolean. The route reads it at the
+  start of a turn — the way it reads memory and skills, so the chat relay's
+  four field lists are untouched — and passes `serviceTier: 'priority'` when the
+  conversation is on the provider being asked. Only Codex reads it, and only on
+  the subscription backend; an API key is sent no tier.
+- **The panel** shows a Fast switch in the model row only for a model that has
+  the tier, checked when this conversation has it on for that model. A model
+  picked but not applied is a new decision, as it is for the rung.
+- **Overview** says `service tier: priority (Fast)` when it is on.
+- **Other devices follow it**: the flag rides in the sync frame beside the model
+  and the rung, and a panel on the poll redraws the switch when it moves.
+
+Live through AIDA's own code, nothing injected: `service_tier: "priority"` in
+the body, "OK" back, and `describe()` saying so; off, no field.
+
+Not done: showing on a turn which tier ran — the echo does not know.
+
+Tests: `fast-mode.test.js` (5) — the field on and off, none on an API key, the
+models list read into limits and the switch's models, the record and the turn
+and the preview through the agent, and the panel's switch and Overview line.
+Mutation check: 12 mutations, all caught. `session-sync.test.js`'s field list
+gains `fast`.
+
+Root `npm test`: 1,574 total, 1,559 passing, 4 failing, 7 cancelled, 4 skipped,
+before the sync list was updated; against the baseline the only other new
+failure is `turn-written`'s timing test, which fails on an unchanged HEAD.
