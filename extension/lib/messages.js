@@ -75,6 +75,14 @@ export const MSG = {
   SESSION_NEW: 'aida/sessionNew',
   SESSION_GET: 'aida/sessionGet',
   SESSION_PATCH: 'aida/sessionPatch',
+  // A conversation's scheduled tasks: a prompt and a time each, sent by the
+  // agent when the time comes, so a closed panel misses nothing.
+  SCHEDULER_LIST: 'aida/schedulerList',
+  SCHEDULER_ADD: 'aida/schedulerAdd',
+  SCHEDULER_PATCH: 'aida/schedulerPatch',
+  SCHEDULER_COPY: 'aida/schedulerCopy',
+  SCHEDULER_SEND_NOW: 'aida/schedulerSendNow',
+  SCHEDULER_REMOVE: 'aida/schedulerRemove',
   // How far a conversation's transcript has got, polled by an idle panel so a
   // message sent from another device shows up (D216).
   SESSION_SYNC: 'aida/sessionSync',

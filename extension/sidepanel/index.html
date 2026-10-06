@@ -823,10 +823,11 @@
         outgoing body, and two rows of controls — none of which change more
         than once a session.
 
-        Seven, and each answers one question: what did we say (Conversation),
+        Eight, and each answers one question: what did we say (Conversation),
         what am I telling it (Instruction), what does it know how to do
         (Skill), what may it use (Tools), what does it remember (Memory), whom
-        may it ask (Agents), and what exactly goes out (Overview).
+        may it ask (Agents), what will be said to it later (Scheduler), and
+        what exactly goes out (Overview).
       -->
       <nav class="chat-tabs" aria-label="Chat sections">
         <button class="chat-tab active" id="chatTabConversation" type="button" aria-selected="true">Conversation</button>
@@ -835,6 +836,7 @@
         <button class="chat-tab" id="chatTabTools" type="button" aria-selected="false">Tools</button>
         <button class="chat-tab" id="chatTabSkill" type="button" aria-selected="false">Capabilities/Skills</button>
         <button class="chat-tab" id="chatTabMemory" type="button" aria-selected="false">Memory</button>
+        <button class="chat-tab" id="chatTabScheduler" type="button" aria-selected="false">Scheduler</button>
         <button class="chat-tab" id="chatTabOverview" type="button" aria-selected="false">Overview</button>
       </nav>
 
@@ -1134,6 +1136,28 @@
           Short-term — this conversation only
         </label>
         <textarea id="memoryShort" rows="6" spellcheck="false"></textarea>
+      </section>
+
+      <!--
+        Tasks: a prompt and a time each, sent into this conversation by the
+        agent when the time comes, as if typed then. One row per task, and in
+        each only the prompt, the time, when it last fired, and three actions.
+        The agent sends them, so a closed panel misses nothing; a time that
+        passes while the agent is off is missed, never sent late.
+      -->
+      <section class="chat-section" id="chatSchedulerPanel" hidden>
+        <div class="models-head scheduler-head">
+          <div>
+            <strong>Scheduler <span class="section-count" id="schedulerCount"></span></strong>
+            <span class="models-caption">
+              Prompts sent into this conversation at a time you choose, answered by its own model.
+              A time that passes while the agent is off is skipped, never sent late.
+            </span>
+          </div>
+          <button type="button" class="icon-button" id="schedulerAdd"
+            aria-label="Add a scheduled task" data-balloon-pos="left">Add task</button>
+        </div>
+        <div class="section-list" id="schedulerList"></div>
       </section>
 
       <!--

@@ -92,10 +92,12 @@ export function createWriter() {
    */
   const failures = new Map();
 
-  async function writeOnce(path, produce) {
+  async function writeOnce(path, produce, mode) {
     const temp = tempName(path);
     try {
-      await writeFile(temp, produce(), 'utf8');
+      // The temporary carries the mode, and the rename keeps it, so the file
+      // is never readable more widely for a moment in between.
+      await writeFile(temp, produce(), mode === undefined ? 'utf8' : { encoding: 'utf8', mode });
       await rename(temp, path);
     } catch (err) {
       // Best effort: a failed rename leaves the temporary behind, and leaving
@@ -108,11 +110,11 @@ export function createWriter() {
   /** Write everything queued for one path, including whatever arrives meanwhile. */
   async function drain(path) {
     while (queued.has(path)) {
-      const { produce, waiters } = queued.get(path);
+      const { produce, waiters, mode } = queued.get(path);
       queued.delete(path);
       let failure = null;
       try {
-        await writeOnce(path, produce);
+        await writeOnce(path, produce, mode);
       } catch (err) {
         failure = err;
         failures.set(path, err);
@@ -157,11 +159,16 @@ export function createWriter() {
      * answers *this* call has been attempted, with the error if there was one.
      * Callers that do not care need not await it, which is most of them;
      * `flush` is where a failure is raised.
+     *
+     * `mode` is the file's permission bits, for a file that must not be read
+     * by other accounts (`0o600`). Left out, the process default applies, as
+     * it always has for a session file.
      */
-    write(path, produce) {
+    write(path, produce, { mode } = {}) {
       const entry = queued.get(path) ?? { produce, waiters: [] };
       // The newest state wins; the waiters behind it are all answered by it.
       entry.produce = produce;
+      entry.mode = mode;
       const settled = new Promise((resolve) => entry.waiters.push({ resolve }));
       queued.set(path, entry);
       kick(path);

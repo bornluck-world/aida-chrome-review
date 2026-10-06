@@ -680,6 +680,32 @@ export async function sessionSync(id) {
   return request(`/sessions/${encodeURIComponent(id)}/sync`);
 }
 
+/** A conversation's scheduled tasks, with the limits the Add button answers to. */
+export async function listTasks(sessionId) {
+  return request(`/scheduler?sessionId=${encodeURIComponent(sessionId)}`);
+}
+
+export async function addTask({ sessionId, prompt, at }) {
+  return request('/scheduler', { method: 'POST', body: { sessionId, prompt, at } });
+}
+
+/** Change a task's prompt, its time, or both: only the fields given are sent. */
+export async function patchTask(id, fields) {
+  return request(`/scheduler/${encodeURIComponent(id)}`, { method: 'PATCH', body: fields });
+}
+
+export async function copyTask(id) {
+  return request(`/scheduler/${encodeURIComponent(id)}/copy`, { method: 'POST' });
+}
+
+export async function sendTaskNow(id) {
+  return request(`/scheduler/${encodeURIComponent(id)}/send-now`, { method: 'POST' });
+}
+
+export async function removeTask(id) {
+  return request(`/scheduler/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
 export async function deleteSession(id) {
   return request(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

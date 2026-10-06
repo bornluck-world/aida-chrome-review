@@ -7259,6 +7259,7 @@ async function openSessionNow(id, { inPlace = false } = {}) {
   resumeLiveRuns();
   if (chatSection === 'memory') renderMemory();
   if (chatSection === 'agents') renderAgents();
+  if (chatSection === 'scheduler') loadScheduler();
   if (overviewOpen()) refreshSentBody();
 
   /*
@@ -8666,6 +8667,14 @@ function startLive() {
       // read again; what is open stays open, unless it is the one deleted.
       liveNote(`Conversation ${event.change ?? 'changed'} elsewhere: ${liveWhich(event.id)}`);
       loadSessions();
+      return;
+    }
+    if (event?.type === 'scheduler_changed') {
+      // A task in the conversation on screen was added, edited, fired, or
+      // finished sending. Read again only while the tab is showing: opening it
+      // reads the list anyway.
+      liveNote(`Scheduled tasks changed in ${liveWhich(event.id)}`);
+      if (event.id && event.id === session?.id && chatSection === 'scheduler') loadScheduler();
       return;
     }
     if (event?.type === 'session_meta') {
@@ -10100,6 +10109,7 @@ const CHAT_SECTIONS = [
   ['tools', 'chatTabTools', 'chatToolsPanel'],
   ['skill', 'chatTabSkill', 'chatSkillPanel'],
   ['memory', 'chatTabMemory', 'chatMemoryPanel'],
+  ['scheduler', 'chatTabScheduler', 'chatSchedulerPanel'],
   ['overview', 'chatTabOverview', 'chatOverviewPanel'],
 ];
 
@@ -10123,6 +10133,7 @@ function setChatSection(name) {
   if (name === 'skill' || name === 'tools') loadSkills();
   if (name === 'memory') renderMemory();
   if (name === 'agents') renderAgents();
+  if (name === 'scheduler') loadScheduler();
 }
 
 for (const [id, tabId] of CHAT_SECTIONS) {
@@ -10366,6 +10377,357 @@ el('agentAdd')?.addEventListener('click', () => {
   const rows = Array.isArray(session?.agents) ? session.agents : [];
   const first = agentChoices(rows)[0];
   if (first) saveAgents([...rows, { id: first.id, provider: null, model: null }]);
+});
+
+/* ---------- Chat: scheduler ---------- */
+
+/**
+ * The open conversation's scheduled tasks, as the agent last said.
+ *
+ * Read when the tab opens, when another conversation is opened with it open,
+ * and on `scheduler_changed` — which the agent sends for every change,
+ * including the ones its own loop makes. The agent sends the tasks; this tab
+ * only edits them.
+ */
+let schedulerTasks = [];
+/** Which conversation `schedulerTasks` belongs to. */
+let schedulerFor = null;
+/** `scheduler.maxPerConversation`, from the list's answer. 20 until it has said. */
+let schedulerLimit = 20;
+/**
+ * The row Add task made, not yet saved.
+ *
+ * The agent refuses a task with no prompt, so a new row lives only here until
+ * its prompt has words; it carries its own conversation so a save that lands
+ * after a switch still goes where it was typed.
+ */
+let draftTask = null;
+let draftSaving = false;
+/** The pending save per row, 500 ms after its last keystroke. */
+const taskTimers = new Map();
+
+/** `<input type="datetime-local">` speaks local time; the agent speaks epoch milliseconds. */
+function toLocalInput(ms) {
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function fromLocalInput(value) {
+  // A date-time with no offset is read as local time, which is what the
+  // control shows. Seconds may be absent when they are zero.
+  const t = value ? new Date(value).getTime() : NaN;
+  return Number.isFinite(t) ? t : null;
+}
+
+/** What the chip says: when the task last fired, `14:03:22 · 6 Oct`, or `never`. */
+function firedLabel(ms) {
+  if (!Number.isFinite(ms)) return 'never';
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  const date = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  return `${time} · ${date}`;
+}
+
+async function loadScheduler() {
+  const id = session?.id ?? null;
+  if (!id) {
+    schedulerTasks = [];
+    schedulerFor = null;
+    renderScheduler();
+    return;
+  }
+  const res = await send(MSG.SCHEDULER_LIST, { sessionId: id });
+  if (session?.id !== id) return;
+  if (!res.ok) {
+    showError(el('schedulerList'), `Could not load the scheduled tasks: ${explainReply(res)}`);
+    return;
+  }
+  schedulerTasks = Array.isArray(res.data?.tasks) ? res.data.tasks : [];
+  schedulerFor = id;
+  const limit = res.data?.limits?.maxPerConversation;
+  if (Number.isInteger(limit) && limit > 0) schedulerLimit = limit;
+  renderScheduler();
+}
+
+/** Say why a row's last change was refused, under the row; `''` clears it. */
+function taskProblem(row, text) {
+  let note = row.querySelector('.task-error');
+  if (!text) {
+    note?.remove();
+    return;
+  }
+  if (!note) {
+    note = document.createElement('p');
+    note.className = 'task-error';
+    row.append(note);
+  }
+  note.textContent = text;
+}
+
+/** Fill in what a row shows that is not typed into: the chip and the buttons. */
+function paintTaskStatus(row, task) {
+  const draft = !task.id;
+  const chip = row.querySelector('.task-chip');
+  chip.textContent = firedLabel(task.lastFiredAt);
+  chip.classList.toggle('is-error', Boolean(task.lastError));
+  chip.title = task.lastError
+    ? `Last fire failed: ${task.lastError}`
+    : (Number.isFinite(task.lastFiredAt) ? 'When it last fired' : 'It has not fired yet');
+
+  const now = row.querySelector('.task-send');
+  now.textContent = task.state === 'running' ? 'Sending' : (task.state === 'queued' ? 'Queued' : 'Send now');
+  now.disabled = draft || Boolean(task.state);
+  now.title = draft ? 'Give it a prompt first' : (task.state ? 'It will send when the conversation is free' : 'Send its prompt now; the time still fires');
+
+  const copy = row.querySelector('.task-copy');
+  copy.disabled = draft || schedulerTasks.length >= schedulerLimit;
+}
+
+/** One row: the prompt, the time, the chip, Send now, Copy and ×. Nothing else. */
+function taskRow(task) {
+  const row = document.createElement('div');
+  row.className = 'task-row';
+  row.dataset.task = task.id ?? 'draft';
+
+  const prompt = document.createElement('textarea');
+  prompt.className = 'task-prompt';
+  prompt.rows = 2;
+  prompt.placeholder = 'What to send';
+  prompt.setAttribute('aria-label', 'Prompt');
+  prompt.value = task.prompt ?? '';
+
+  const when = document.createElement('input');
+  when.type = 'datetime-local';
+  when.step = '1';
+  when.className = 'task-time';
+  when.setAttribute('aria-label', 'When to send it');
+  when.value = toLocalInput(task.at);
+
+  const chip = document.createElement('span');
+  chip.className = 'task-chip';
+
+  const now = document.createElement('button');
+  now.type = 'button';
+  now.className = 'linky task-send';
+
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'linky task-copy';
+  copy.textContent = 'Copy';
+  copy.title = 'Add a copy of this task to this conversation';
+
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'linky task-remove';
+  remove.textContent = '×';
+  remove.title = 'Remove this task';
+  remove.setAttribute('aria-label', 'Remove this task');
+
+  const edited = () => scheduleTaskSave(row);
+  prompt.addEventListener('input', edited);
+  when.addEventListener('input', edited);
+  now.addEventListener('click', () => sendTaskNow(row));
+  copy.addEventListener('click', () => copyTask(row));
+  remove.addEventListener('click', () => removeTask(row));
+
+  const actions = document.createElement('span');
+  actions.className = 'task-actions';
+  actions.append(chip, now, copy, remove);
+  row.append(prompt, when, actions);
+  paintTaskStatus(row, task);
+  return row;
+}
+
+/**
+ * Draw the tasks, keyed by id.
+ *
+ * Rows are updated in place rather than rebuilt, so a redraw from outside —
+ * another device, or the loop firing a task — never takes focus away from a
+ * row being typed in or puts its old text back over the new. The row with
+ * focus keeps its prompt and time until it loses focus; its chip and buttons
+ * still move, because nobody types into those.
+ */
+function renderScheduler() {
+  const host = el('schedulerList');
+  if (!host) return;
+  // A failed read left its message in the list's place; a redraw replaces it.
+  if (host.classList.contains('has-error')) showError(host, '');
+  if (draftTask && draftTask.sessionId !== session?.id) draftTask = null;
+  const tasks = schedulerFor === session?.id ? schedulerTasks : [];
+  const rows = [...tasks, ...(draftTask ? [draftTask] : [])];
+
+  const existing = new Map([...host.querySelectorAll(':scope > .task-row')].map((r) => [r.dataset.task, r]));
+  let previous = null;
+  for (const task of rows) {
+    const key = task.id ?? 'draft';
+    let row = existing.get(key);
+    existing.delete(key);
+    if (row) {
+      if (!row.contains(document.activeElement)) {
+        row.querySelector('.task-prompt').value = task.prompt ?? '';
+        row.querySelector('.task-time').value = toLocalInput(task.at);
+      }
+      paintTaskStatus(row, task);
+    } else {
+      row = taskRow(task);
+    }
+    const want = previous ? previous.nextSibling : host.firstChild;
+    if (row !== want) host.insertBefore(row, want);
+    previous = row;
+  }
+  for (const gone of existing.values()) gone.remove();
+
+  const count = tasks.length;
+  el('schedulerCount').textContent = count ? `${count} task${count === 1 ? '' : 's'}` : 'None yet';
+  const add = el('schedulerAdd');
+  if (add) {
+    add.disabled = !session || Boolean(draftTask) || count >= schedulerLimit;
+    add.title = count >= schedulerLimit ? `At most ${schedulerLimit} tasks in a conversation` : '';
+  }
+}
+
+function scheduleTaskSave(row) {
+  const key = row.dataset.task;
+  clearTimeout(taskTimers.get(key));
+  taskTimers.set(key, setTimeout(() => saveTaskRow(row), 500));
+}
+
+/** Save a row now if it has a save pending: Send now must send what is typed. */
+async function flushTaskRow(row) {
+  const key = row.dataset.task;
+  if (!taskTimers.has(key)) return;
+  clearTimeout(taskTimers.get(key));
+  await saveTaskRow(row);
+}
+
+function replaceTask(task) {
+  if (task.sessionId !== schedulerFor) return;
+  const at = schedulerTasks.findIndex((t) => t.id === task.id);
+  if (at === -1) schedulerTasks = [...schedulerTasks, task];
+  else schedulerTasks = schedulerTasks.map((t, i) => (i === at ? task : t));
+}
+
+/**
+ * Save what a row holds, 500 ms after the last keystroke.
+ *
+ * A draft becomes a task the first time its prompt has words. A refused time
+ * says why and puts the stored one back; an emptied prompt is simply not
+ * saved — a task cannot have none, and putting the old text back under
+ * somebody clearing it to retype would fight them.
+ */
+async function saveTaskRow(row) {
+  const key = row.dataset.task;
+  taskTimers.delete(key);
+  const prompt = row.querySelector('.task-prompt').value;
+  const at = fromLocalInput(row.querySelector('.task-time').value);
+
+  if (key === 'draft') {
+    if (!draftTask || !prompt.trim() || draftSaving) return;
+    draftSaving = true;
+    const sessionId = draftTask.sessionId;
+    const res = await send(MSG.SCHEDULER_ADD, { sessionId, prompt, at: at ?? draftTask.at });
+    draftSaving = false;
+    if (!res.ok) {
+      taskProblem(row, explainReply(res));
+      return;
+    }
+    taskProblem(row, '');
+    draftTask = null;
+    // The same row, now the task's: it keeps its focus and its text.
+    row.dataset.task = res.data.id;
+    replaceTask(res.data);
+    renderScheduler();
+    // Typed on while the add was on its way.
+    if (row.querySelector('.task-prompt').value !== res.data.prompt) scheduleTaskSave(row);
+    return;
+  }
+
+  const task = schedulerTasks.find((t) => t.id === key);
+  if (!task) return;
+  const fields = {};
+  if (prompt !== task.prompt && prompt.trim()) fields.prompt = prompt;
+  // Compared to the second, which is all the time box shows: a stored time
+  // carrying milliseconds would otherwise read as changed on every save.
+  if (at !== null && Math.floor(at / 1_000) !== Math.floor(task.at / 1_000)) fields.at = at;
+  if (Object.keys(fields).length === 0) {
+    taskProblem(row, prompt.trim() ? '' : 'A task needs a prompt; this one is not saved until it has one.');
+    return;
+  }
+  const res = await send(MSG.SCHEDULER_PATCH, { id: key, ...fields });
+  if (!res.ok) {
+    taskProblem(row, explainReply(res));
+    if (fields.at !== undefined) row.querySelector('.task-time').value = toLocalInput(task.at);
+    return;
+  }
+  taskProblem(row, '');
+  replaceTask(res.data);
+  renderScheduler();
+}
+
+async function sendTaskNow(row) {
+  await flushTaskRow(row);
+  const id = row.dataset.task;
+  if (id === 'draft') return;
+  const res = await send(MSG.SCHEDULER_SEND_NOW, { id });
+  if (!res.ok) {
+    taskProblem(row, `Could not send it: ${explainReply(res)}`);
+    return;
+  }
+  replaceTask(res.data);
+  renderScheduler();
+}
+
+async function copyTask(row) {
+  await flushTaskRow(row);
+  const id = row.dataset.task;
+  if (id === 'draft') return;
+  const res = await send(MSG.SCHEDULER_COPY, { id });
+  if (!res.ok) {
+    taskProblem(row, `Could not copy it: ${explainReply(res)}`);
+    return;
+  }
+  replaceTask(res.data);
+  renderScheduler();
+}
+
+async function removeTask(row) {
+  const id = row.dataset.task;
+  clearTimeout(taskTimers.get(id));
+  taskTimers.delete(id);
+  if (id === 'draft') {
+    draftTask = null;
+    renderScheduler();
+    return;
+  }
+  const res = await send(MSG.SCHEDULER_REMOVE, { id });
+  if (!res.ok) {
+    taskProblem(row, `Could not remove it: ${explainReply(res)}`);
+    return;
+  }
+  schedulerTasks = schedulerTasks.filter((t) => t.id !== id);
+  renderScheduler();
+}
+
+el('schedulerAdd')?.addEventListener('click', () => {
+  if (!session || draftTask) return;
+  // A minute ahead, to the second: soon enough to try it, far enough to type.
+  const at = Math.floor((Date.now() + 60_000) / 1_000) * 1_000;
+  draftTask = { id: null, sessionId: session.id, prompt: '', at, lastFiredAt: null, lastError: null, state: null };
+  renderScheduler();
+  el('schedulerList')?.querySelector('.task-row[data-task="draft"] .task-prompt')?.focus();
+});
+
+/*
+ * A row typed in keeps its text through a redraw; once focus leaves it, the
+ * stored values are drawn again, so a change another device made to that row
+ * meanwhile is not left hidden behind the old text.
+ */
+el('schedulerList')?.addEventListener('focusout', (event) => {
+  const row = event.target.closest?.('.task-row');
+  if (!row || row.contains(event.relatedTarget)) return;
+  if (taskTimers.has(row.dataset.task)) return;
+  renderScheduler();
 });
 
 /* ---------- Chat: skills and tools ---------- */

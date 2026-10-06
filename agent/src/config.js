@@ -228,6 +228,20 @@ function validate(config) {
       }
     }
   }
+  // The scheduler's limits (chat/scheduler.js). Optional, and each key on its
+  // own: a typo here is refused at startup rather than read as "no limit".
+  if (config.scheduler !== undefined) {
+    if (typeof config.scheduler !== 'object' || config.scheduler === null || Array.isArray(config.scheduler)) {
+      problems.push('scheduler must be an object, e.g. { "maxPerConversation": 20, "maxTasks": 200, "graceSeconds": 60 }');
+    } else {
+      for (const key of ['maxPerConversation', 'maxTasks', 'graceSeconds']) {
+        const value = config.scheduler[key];
+        if (value !== undefined && !(Number.isInteger(value) && value > 0)) {
+          problems.push(`scheduler.${key} must be a whole number above 0, got ${JSON.stringify(value)}`);
+        }
+      }
+    }
+  }
   if (typeof config.flowKeepAwake !== 'boolean') {
     problems.push(`flowKeepAwake must be true or false, got ${JSON.stringify(config.flowKeepAwake)}`);
   }

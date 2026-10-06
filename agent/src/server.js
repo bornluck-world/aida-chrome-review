@@ -3,7 +3,7 @@ import express from 'express';
 import { hostname } from 'node:os';
 import { healthRoutes } from './routes/health.js';
 import { pairRoutes } from './routes/pair.js';
-import { chatRoutes } from './routes/chat.js';
+import { chatRoutes, runChatTurn, validateBody } from './routes/chat.js';
 import { providerRoutes } from './routes/providers.js';
 import { panelRoutes } from './routes/panel.js';
 import { requireAuth } from './middleware/auth.js';
@@ -43,6 +43,8 @@ import { createFlow } from './flow/flow.js';
 import { flowRoutes } from './routes/flow.js';
 import { createSubs } from './subs/index.js';
 import { subsRoutes, subsCallbackRoutes } from './routes/subs.js';
+import { createScheduler } from './chat/scheduler.js';
+import { schedulerRoutes } from './routes/scheduler.js';
 
 export const VERSION = '0.0.1';
 
@@ -184,6 +186,14 @@ export function createContext(config, { pairing, shells, peerAddress } = {}) {
    * test therefore has `admit` and `announce` without opening a port.
    */
   ctx.live = createWsServer(ctx, { peerAddress });
+  /**
+   * Scheduled tasks, sent into their conversations by the agent rather than
+   * by a panel. Built here, after the sessions, the providers and the live
+   * announcer it uses, and **not started**: `index.js` starts the loop once
+   * the agent is listening, so an in-process test has the routes and steps
+   * the loop itself, one tick at a time.
+   */
+  ctx.scheduler = createScheduler(ctx, { runTurn: (options) => runChatTurn(ctx, options), validate: validateBody });
   // Tests connect over loopback and describe a network caller through this;
   // production never passes it and the socket decides.
   ctx.peerAddress = peerAddress;
@@ -254,6 +264,7 @@ export function createApp(ctx) {
   app.use(providerRoutes(ctx));
   app.use(panelRoutes(ctx));
   app.use(sessionRoutes(ctx));
+  app.use(schedulerRoutes(ctx));
   app.use(browserRoutes(ctx));
   app.use(fileRoutes(ctx));
   app.use(desktopRoutes(ctx));

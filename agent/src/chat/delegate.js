@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
-import { wireMessages } from './wire.js';
 import { DEFAULT_INSTRUCTION } from './default-instruction.js';
+import { headlessBody, runHeadless } from './headless-turn.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 import { log } from '../logger.js';
 
@@ -182,6 +182,34 @@ function runningCalls(ctx) {
 }
 
 /**
+ * Whether a conversation is held by a subagent call or a scheduled turn.
+ *
+ * One set for both, because both start a turn in a conversation nobody is
+ * driving, and each must see the other: a subagent call into a conversation a
+ * scheduled task is running in answers `busy`, and a waiting task does not
+ * start under a subagent call.
+ */
+export function isClaimed(ctx, id) {
+  return runningCalls(ctx).claimed.has(id);
+}
+
+/**
+ * Hold a conversation, or say it is already held. Checking and taking are one
+ * synchronous step, for the reason `runningCalls` gives.
+ */
+export function claim(ctx, id) {
+  const { claimed } = runningCalls(ctx);
+  if (claimed.has(id)) return false;
+  claimed.add(id);
+  return true;
+}
+
+/** Let go of a conversation taken with `claim`. */
+export function unclaim(ctx, id) {
+  runningCalls(ctx).claimed.delete(id);
+}
+
+/**
  * Give back a slot, and the claim on a conversation when this call held one.
  *
  * `childId` is null for a call that took a slot and then never started — it
@@ -229,21 +257,6 @@ async function takeSlot(state, callId, parentTurn, maxRunning) {
     });
     if (parentTurn.stopped) return 'stopped';
   }
-}
-
-/**
- * A stream nobody reads.
- *
- * `runChatTurn` writes to one, and a child turn has no reader of its own: who
- * is watching it is decided by the parent's readers, which `askAgent` mirrors.
- */
-function headlessStream() {
-  return {
-    signal: new AbortController().signal,
-    closed: false,
-    send() {},
-    close() { this.closed = true; },
-  };
 }
 
 /**
@@ -335,20 +348,17 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
     return finish({ status: 'busy', agent: who.name, detail: `"${child.title}" is busy with a turn or a compaction. Try again later, or do it another way.` });
   }
 
-  const instruction = typeof child.instruction === 'string' ? child.instruction : DEFAULT_INSTRUCTION;
   const parentTitle = parentSession?.title ?? 'another conversation';
   const framed = `${task}\n\n(Asked by another of the user's conversations, "${parentTitle}". `
     + 'Do the task, then end with a short answer for it: the result, not how you got there.)';
-  const body = {
-    sessionId: child.id,
-    messageId: `m-${randomUUID()}`,
-    question: { id: `m-${randomUUID()}`, content: task, from: { sessionId: parentSession.id, title: parentTitle } },
-    messages: [...wireMessages(child), { role: 'user', content: framed }],
-    provider: provider.name,
+  const body = headlessBody(child, {
+    provider,
     model,
-    ...(own && child.effort ? { effort: child.effort } : {}),
-    ...(instruction.trim() ? { system: instruction.trim() } : {}),
-  };
+    effort: own ? child.effort : null,
+    ask: task,
+    wire: framed,
+    question: { from: { sessionId: parentSession.id, title: parentTitle } },
+  });
   const invalid = validate(body);
   if (invalid) {
     release(state, callId);
@@ -425,10 +435,10 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   parentTurn.events.on('readers', mirror);
   parentTurn.signal.addEventListener('abort', stopChild, { once: true });
   try {
-    await runTurn({
+    await runHeadless({
       body,
       provider,
-      stream: headlessStream(),
+      runTurn,
       delegated: { parentTurnId: parentTurn.id, parentTools },
       onTurn: (turn) => {
         childTurn = turn;

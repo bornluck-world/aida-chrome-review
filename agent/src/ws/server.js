@@ -438,6 +438,28 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
     },
 
     /**
+     * Tell the room a conversation's scheduled tasks changed: one was added,
+     * edited, copied or removed, or one fired, started or finished.
+     *
+     * Everyone in the room, the device that made the change included, because
+     * the loop makes changes no device asked for and the frame is the same
+     * either way. It names the conversation and nothing else: the list is
+     * short and a panel reads it again, which is cheaper than keeping two
+     * copies in step.
+     */
+    announceScheduler(sessionId) {
+      if (!sessionId) return 0;
+      const frame = JSON.stringify({ type: 'scheduler_changed', id: sessionId });
+      let told = 0;
+      for (const member of rooms.others(sessionId)) {
+        if (member.readyState !== 1) continue;
+        member.send(frame);
+        told += 1;
+      }
+      return told;
+    },
+
+    /**
      * Tell every device what a conversation is now called and which model it
      * is on.
      *

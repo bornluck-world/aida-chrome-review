@@ -1,7 +1,9 @@
 # Scheduler — plan
 
-Status: **planned, not built.** To be recorded as D287 when it lands, on the
-branch `feat/scheduler`.
+Status: **built**, on the branch `feat/scheduler`, and recorded as
+[D287](../SUMMARIZE.md#d287) — which also lists where the build departs from
+this plan. A store race found while verifying it is
+[D288](../SUMMARIZE.md#d288).
 
 ## What it is
 

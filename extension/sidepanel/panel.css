@@ -3508,6 +3508,59 @@ html[data-web] body.panel {
   .agent-row .agent-model { grid-column: 2; grid-row: 2; }
 }
 
+/*
+  Scheduler: one task per row — the prompt across the top, then the time, and
+  the chip and three actions on the right. The head is the Agents head.
+*/
+.scheduler-head { margin: -10px -14px 4px; align-items: flex-start; }
+.scheduler-head .models-caption { line-height: 1.45; }
+.scheduler-head .icon-button { flex: none; white-space: nowrap; }
+.scheduler-head .icon-button:disabled { opacity: 0.4; cursor: default; border-color: transparent; color: var(--muted); }
+.task-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 8px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.task-prompt {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  font: inherit;
+}
+.task-time { min-width: 0; font: inherit; }
+.task-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; }
+/* When it last fired, or `never`: a fact about the task, not a control. */
+.task-chip {
+  margin-right: auto;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+/* The last fire failed; the reason is on hover. */
+.task-chip.is-error { color: var(--bad); border-color: var(--bad); }
+.task-send, .task-copy { font-size: 12px; padding: 2px 6px; white-space: nowrap; }
+.task-send:disabled, .task-copy:disabled { opacity: 0.5; cursor: default; }
+.task-remove { font-size: 16px; line-height: 1; padding: 2px 6px; }
+.task-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--bad);
+}
+@media (max-width: 420px) {
+  .task-row { grid-template-columns: minmax(0, 1fr); }
+  .task-actions { justify-content: flex-start; }
+}
+
 /* A subagent call in the turn that asked: who, with which model, and how far. */
 .tool.agent-call .agent-model-name { color: var(--muted); font-weight: normal; }
 .agent-line { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }

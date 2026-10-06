@@ -1014,6 +1014,31 @@ final reply comes back.
 - **Limits**, all optional in `config.json`:
   `"agents": { "maxAttached": 8, "maxRunning": 3, "replyChars": 8000 }`.
 
+### Scheduler
+
+A conversation can hold **tasks**: a prompt and a time each. Open **Scheduler**
+(left of Overview), press **Add task**, type the prompt and pick the time, to
+the second. When the time comes, the agent sends the prompt into that
+conversation as an ordinary message, answered by the conversation's own model,
+instruction, skills, tools, memory and working directory, as if you had typed
+it then. **Send now** sends it at once and leaves the time as it is.
+
+- **The agent sends it, not the panel.** A loop in the agent ticks every
+  second, so a task fires with every panel closed; open the conversation later
+  and the question and the reply are there.
+- **Late is skipped, never sent late.** A time that passes while the agent is
+  off or the machine is asleep, or more than `graceSeconds` before a tick, is
+  missed. A task fires once per time; moving the time later arms it again.
+- **One at a time per conversation.** Tasks queue behind a running turn, a
+  compaction or a subagent call, and behind each other, in time order. A queued
+  task sends its prompt as it was when it fired.
+- **The chip shows when it last fired**, or `never`. Red means the last fire
+  failed, with the reason on hover: no model chosen, say, or the provider
+  refusing the turn.
+- **Stored in `.aida/scheduler.json`**, written for its owner only.
+- **Limits**, all optional in `config.json`:
+  `"scheduler": { "maxPerConversation": 20, "maxTasks": 200, "graceSeconds": 60 }`.
+
 > **A GPU device loss poisons the process.** Seen once with Qwen3.5 on Vulkan:
 > after `ErrorDeviceLost`, every later turn failed instantly with "Eval has
 > failed" until the agent was restarted. A failed generation now disposes the

@@ -8,6 +8,7 @@ import { agentLimits } from '../chat/delegate.js';
 import { log } from '../logger.js';
 import { loadSkills, skillsDirectory } from '../skills/index.js';
 import { stageSkills, commitSkills, removeSkill, InstallError } from '../skills/install.js';
+import { isTaskId } from '../chat/scheduler.js';
 
 /**
  * What a turn may carry about how it was produced.
@@ -162,6 +163,11 @@ function invalidPatch(body) {
           return 'message from title must be a short string';
         }
       }
+      // The scheduled task that sent this question, which the agent writes
+      // (chat/scheduler.js) and a panel saves back unchanged. Accepted here
+      // because a save sends the whole archive: refusing a line the agent
+      // wrote would refuse every save of the conversation after it (D254).
+      if (m.scheduled !== undefined && !isTaskId(m.scheduled)) return 'message scheduled must be a task id';
       // How long the turn took to produce it, in milliseconds, measured end to
       // end on the agent's own clock. A duration, not a timestamp — the panel
       // can derive one from two stamps and does for every line written before

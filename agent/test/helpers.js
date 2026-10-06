@@ -113,6 +113,9 @@ export async function startTestAgent(overrides = {}, ctxOptions = {}) {
       await new Promise((resolve) => server.close(resolve));
       // Conversations are written in the background; the home goes next line.
       await ctx.sessions.flushAll?.().catch(() => {});
+      // And the scheduler's file, for the same reason.
+      ctx.scheduler?.stop?.();
+      await ctx.scheduler?.flush?.().catch(() => {});
       if (ownHome) rmSync(ownHome, { recursive: true, force: true });
     },
   };

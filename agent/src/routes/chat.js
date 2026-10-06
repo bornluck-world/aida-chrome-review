@@ -149,7 +149,7 @@ function validateTranscript(body) {
   return null;
 }
 
-function validateBody(body) {
+export function validateBody(body) {
   const invalid = validateTranscript(body);
   if (invalid) return invalid;
   // A turn is a question: the model answers whatever came last, so the last
@@ -641,7 +641,7 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
  * because those two are answered differently on each transport: a route
  * has a status code to refuse with, and a socket has only a frame.
  */
-export async function runChatTurn(ctx, { body, provider, stream, client = null, delegated = null, onTurn = null }) {
+export async function runChatTurn(ctx, { body, provider, stream, client = null, delegated = null, headless = false, scheduled = null, onTurn = null }) {
 
   /**
    * The turn owns the loop; this response only watches it.
@@ -708,9 +708,13 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
   // Every event the loop produces goes to the turn, which records it and
   // fans it out. The response is one subscriber among however many attach.
   //
-  // Except a subagent's: it has no reader of its own, and whoever reads its
-  // parent reads it, which `askAgent` arranges once it has the turn.
-  if (!delegated) ctx.turns.attach(turn);
+  // Except a turn with no panel driving it: a subagent's, whose readers are
+  // its parent's, which `askAgent` arranges once it has the turn; and a
+  // scheduled one, whose readers are whichever panels open its conversation.
+  // Counting the caller as a reader would keep a turn that needs an approval
+  // from parking when nobody is there to give it.
+  const detached = headless || Boolean(delegated);
+  if (!detached) ctx.turns.attach(turn);
   onTurn?.(turn);
 
   /*
@@ -731,9 +735,14 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
     try {
       // `from` — "asked by another conversation" — is the agent's to write,
       // never a caller's: a panel could otherwise label its own question as
-      // somebody else's.
-      const { from, ...asked } = body.question;
-      const line = delegated && from ? { ...asked, from } : asked;
+      // somebody else's. `scheduled` — the task that sent it — likewise, and
+      // it comes from the scheduler's own argument, never from the body.
+      const { from, scheduled: _claimed, ...asked } = body.question;
+      const line = {
+        ...asked,
+        ...(delegated && from ? { from } : {}),
+        ...(scheduled ? { scheduled } : {}),
+      };
       const written = ctx.sessions.writeMessage(turn.sessionId, { ...line, role: 'user' });
       if (written) {
         await ctx.sessions.flush(turn.sessionId);
@@ -768,7 +777,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
    * for the whole of a detached run and `attached` in the finished log would
    * always say true, which is exactly the question it exists to answer.
    */
-  let reading = !delegated;
+  let reading = !detached;
   const leave = () => {
     turn.events.off('event', onEvent);
     if (!reading) return;

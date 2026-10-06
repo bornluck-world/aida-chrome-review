@@ -283,6 +283,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D284](#d284) | Antigravity's requests carry the conversation's `labels.trajectory_id`, a UUIDv4 kept on its record | 2026-10-06 |
 | [D285](#d285) | Codex's subscription refuses `prompt_cache_options`, `prompt_cache_breakpoint` and `prompt_cache_retention`; its cache stays best-effort | 2026-10-06 |
 | [D286](#d286) | The Skills tab no longer shows the Capabilities list under it | 2026-10-06 |
+| [D287](#d287) | A conversation can hold scheduled tasks, sent by the agent when their time comes | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -15386,3 +15387,109 @@ way now hides too.
 Tests: `skills-install.test.js` pins the rule and that it comes after
 `.section-list { display: flex`. 1 mutation (the rule removed), caught. Not
 checked in Chrome.
+
+## D287
+### A conversation can hold scheduled tasks, sent by the agent when their time comes
+
+Requested: build `docs/feat-scheduler.md`, on the branch `feat/scheduler`.
+The plan is the specification; this records what was built against it and
+where the build departs from it.
+
+**What it is.** A task is a prompt and a time, in one conversation and sent
+nowhere else. When the time comes the agent sends the prompt into that
+conversation as an ordinary user message, through the conversation's own
+model, effort, instruction, skills, tools, memory and working directory.
+**Send now** sends it at once and leaves the time to fire as well.
+
+**The agent sends it.** `chat/scheduler.js` holds the tasks, a queue per
+conversation and a loop that `index.js` starts once the agent is listening,
+ticking every second. A task fires on the tick whose window — after the
+previous tick, at or before now — holds its `at`, and only within
+`graceSeconds` (60). The first window opens when the agent starts, so a time
+that passed while it was off, or while the machine slept, is **missed**, never
+sent late, and nothing on the task changes. `firedFor` records the time fired
+for, so a clock set back cannot fire it twice and a time moved later arms it
+again.
+
+**The queue.** Firing copies the prompt into the conversation's queue and
+stamps `lastFiredAt`, which is what the chip shows; the message goes when the
+conversation is free — no turn running or paused, not compacting, not held by
+a subagent call. One entry runs at a time per conversation, in fire order, by
+`at` then `createdAt` on the same tick; Send now goes to the front; a task has
+at most one entry waiting; removing a task drops its waiting entry; a hidden or
+deleted conversation's tasks stop firing and its waiting entry is dropped. A
+queued entry sends the prompt as it was when it fired. A scheduled turn
+**claims** its conversation as a subagent call does — the claims are one set
+in `delegate.js` now — so `ask_agent` into it answers `busy`.
+
+**One runner for both.** The part of `askAgent` that runs a turn with no panel
+is `chat/headless-turn.js`: the body a panel would send, built from the
+conversation's record, and `runChatTurn` with a stream nobody reads.
+`runChatTurn` gains `headless`, so such a turn **does not count itself as a
+reader** — with nobody attached, an approval parks it, as a detached turn's
+always has — and `scheduled`, the task id, which it writes on the stored
+question. Like `from`, `scheduled` is the agent's to write: one sent in a
+`/chat` body is dropped, and the session route accepts it back on a save only
+as a task id, so a re-saved conversation keeps it ([D254](#d254)).
+`ask_agent` runs on the shared runner unchanged; its tests pass as they were.
+
+**Stored** in `.aida/scheduler.json`, written atomically by the session
+writer, which gains an optional mode for it: `0600`, because a prompt is the
+user's own words. A file that will not parse is moved aside as
+`scheduler.json.unreadable-<time>` rather than thrown — and rather than
+skipped, because the next save would write over the only copy. Queue entries
+are not stored; after a restart a waiting entry is gone, the same rule as
+missed. Limits in `config.json`, validated:
+`"scheduler": { "maxPerConversation": 20, "maxTasks": 200, "graceSeconds": 60 }`.
+
+**Routes**: `GET /scheduler?sessionId=`, `POST /scheduler`, `PATCH`,
+`POST …/copy`, `POST …/send-now`, `DELETE`, each answering with the task's
+live state (`queued`, `running` or null), each refusal with its own code.
+Every change — the routes' and the loop's — is announced as
+`scheduler_changed` to the conversation's room.
+
+**The panel.** A **Scheduler** tab, one row per task with exactly the prompt,
+a `datetime-local` to the second, the chip (last fire time, `never`, red with
+the reason on a failure), Send now (Queued / Sending while an entry waits or
+runs), Copy and ×. Edits save 500 ms after the last keystroke; Send now saves
+what is typed first. Rows are redrawn **in place, keyed by id**: a row being
+typed in keeps its focus and its text through a redraw from outside, and its
+chip and buttons still move. The requests go through the shared handler
+table, so the web panel has them too.
+
+**Where the build departs from the plan.**
+
+- **The tab sits after Memory.** The plan says "directly left of Overview" and
+  draws the bar as "… Agents · Scheduler · Overview", which was not the bar:
+  Memory sits between Agents and Overview. Directly left of Overview won.
+- **Add task makes a row only the panel has** until its prompt has words. The
+  plan has Add make a row with an empty prompt and the route refuse an empty
+  prompt; both stand, so the row is saved the first time it has something to
+  send, into the conversation it was made in.
+- **A provider failure leaves no reply on disk when the turn said nothing.**
+  The plan has "the reply records the failure, as for a typed message". The
+  scribe writes a reply once it has words, runs or reasoning, so a turn that
+  fails before any of those leaves only the question — which is what a typed
+  message that fails that way leaves too. The reason is on the task's chip.
+- **A store race was found and fixed** on the way, as [D288](#d288): it lost
+  one line in three of the first live runs.
+
+**Verification.** Lift-and-run tests with a fake clock that steps the loop one
+tick at a time and stub providers that can be held mid-reply: `scheduler-fire`
+(12), `scheduler-queue` (11), `scheduler-store` (7, the 0600 check skipped on
+Windows, [D191](#d191)), `scheduler-routes` (6) and `scheduler-ui` (13, against a small
+DOM). The tab-order test in `agents-ui.test.js` names the new tab. **Nineteen
+mutations, each caught** — two only after a test was written for them: one
+waiting entry per task on a scheduled fire, and the scheduled turn's claim,
+which no outcome showed because the turn is created in the same synchronous
+step, so its test pins the claim itself. Live, on a separate agent with a temporary
+home, a fake OpenAI-compatible gateway and headless Chrome on 9337, all six of
+the plan's checks: four tasks added in the web panel, two 10 s apart and two at
+one second, all sent within a second of their time, the pair one after the
+other; a task due mid-turn shown **Queued** and asked 1 s after the slow reply;
+Send now in the transcript 0.8 s after the press and the time firing later as
+well; a task fired with no panel connected, its question and reply drawn on
+reopening; the agent stopped across a task's time, the task missed and its chip
+still `never`; a prompt edited while queued, the old one sent and the new one
+kept. Root `npm test`: 1,655 total, 1,647 passing, 3 failing, 0 cancelled, 5 skipped. None of the three is in a file this touched: two are Windows' `0o666 !== 0o600` (`endpoints.test.js`, `web-login-lock.test.js`, [D191](#d191)), and the third is the D265 stop test, recorded failing before this in D266, which passed on one of these runs and failed on the others.
+
