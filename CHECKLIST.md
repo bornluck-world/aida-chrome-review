@@ -38,7 +38,7 @@ Difficulty, on each point:
 
 ## fix(skills)
 
-- **medium** · The installer's three size problems (D273), all still in `agent/src/skills/install.js`:
+- **medium** · The installer's three size problems (D273), all still in `agent/src/skills/install.js`, and now on `master`:
   - unbounded unpacking: a 25 MB zip can inflate to about 25 GB (`inflateRawSync` with no output cap)
   - a local folder copied whole before it is checked (`cpSync`)
   - a GitHub download read whole before the 25 MB check (`arrayBuffer()`)
@@ -60,7 +60,6 @@ Difficulty, on each point:
 
 ## chore
 
-- **easy** · Land `claude/panel-capabilities-skills` on `master` (8 commits ahead, none behind), after `fix(skills)` above
 - **easy** · Rotate the Anthropic refresh token that was exposed earlier (by hand, outside the repo)
 
 ## watch
