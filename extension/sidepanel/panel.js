@@ -9896,6 +9896,8 @@ function parameterLines(p) {
   // How this request is cached, named even when nothing asks for it: a prompt
   // re-read at full price every turn is the cost nobody sees otherwise (D276).
   lines.push(`cache: ${p.cache ?? 'none sent'}`);
+  // Antigravity's request labels, as far as AIDA sends them (D284).
+  if (p.labels) lines.push(`labels: ${p.labels}`);
   // Codex's Fast mode, named as the request names it (D277).
   if (p.serviceTier) lines.push(`service tier: ${p.serviceTier} (x1.5)`);
   lines.push(`tools offered: ${p.tools ?? 0}`);

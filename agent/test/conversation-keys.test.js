@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { promptCacheKeyFor, isUuid, conversationKeys } from '../src/sessions/keys.js';
+import { promptCacheKeyFor, trajectoryIdFor, isUuid, conversationKeys } from '../src/sessions/keys.js';
 import { createSessionStore } from '../src/sessions/store.js';
 import { startTestAgent } from './helpers.js';
 
+const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+
 /**
  * The upstream ids a conversation carries on its record, made from its AIDA id
- * (D283): Codex's `prompt_cache_key` as a UUIDv7.
+ * (D283, D284): Codex's `prompt_cache_key` as a UUIDv7, Antigravity's
+ * `labels.trajectory_id` as a UUIDv4.
  */
 
 function home(t) {
@@ -36,6 +39,16 @@ test('the cache key is a UUIDv7 made from the id alone, with the time the id car
   assert.ok(!isUuid('c-mta0aq10-mzdj', 7), 'the raw id is not one');
 });
 
+test('the trajectory is a UUIDv4 made from the id, and not the cache key', () => {
+  const id = 'c-mta0aq10-mzdj';
+  const trajectory = trajectoryIdFor(id);
+  assert.ok(isUuid(trajectory, 4), trajectory);
+  assert.equal(trajectoryIdFor(id), trajectory, 'fixed for the conversation, as the IDE keeps it');
+  assert.notEqual(trajectoryIdFor('c-mta0aq10-mzdk'), trajectory);
+  assert.notEqual(trajectory.slice(15), promptCacheKeyFor(id).slice(15), 'each purpose hashed apart, past the version digit');
+  assert.equal(trajectoryIdFor(''), null);
+});
+
 test('a new conversation is written with its key, and a patch cannot set it', async (t) => {
   const dir = home(t);
   const store = createSessionStore({ home: dir });
@@ -44,9 +57,11 @@ test('a new conversation is written with its key, and a patch cannot set it', as
   await store.flush(s.id);
   const onDisk = JSON.parse(readFileSync(join(dir, 'sessions', `${s.id}.json`), 'utf8'));
   assert.equal(onDisk.promptCacheKey, s.promptCacheKey, 'on the record in .aida/sessions/<id>.json');
+  assert.equal(onDisk.trajectoryId, trajectoryIdFor(s.id));
 
-  store.update(s.id, { promptCacheKey: '01a03dd8-6433-7e61-addc-63bc0058f9bf', title: 'Renamed' });
+  store.update(s.id, { promptCacheKey: '01a03dd8-6433-7e61-addc-63bc0058f9bf', trajectoryId: 'c0646383-fa7c-408e-b79e-e923988d2da3', title: 'Renamed' });
   assert.equal(store.get(s.id).promptCacheKey, promptCacheKeyFor(s.id), 'the agent writes it, not a patch');
+  assert.equal(store.get(s.id).trajectoryId, trajectoryIdFor(s.id));
 });
 
 test('a branch is a new conversation, so it gets a key of its own', () => {
@@ -59,6 +74,8 @@ test('a branch is a new conversation, so it gets a key of its own', () => {
   assert.notEqual(branch.id, source.id);
   assert.equal(store.get(branch.id).promptCacheKey, promptCacheKeyFor(branch.id), 'made from the branch id');
   assert.notEqual(store.get(branch.id).promptCacheKey, source.promptCacheKey);
+  assert.equal(store.get(branch.id).trajectoryId, trajectoryIdFor(branch.id));
+  assert.notEqual(store.get(branch.id).trajectoryId, source.trajectoryId, 'a new trajectory too');
 });
 
 test('an older conversation gets its key on its next turn, and its timecodes stay put', async (t) => {
@@ -76,15 +93,20 @@ test('an older conversation gets its key on its next turn, and its timecodes sta
   const before = { at: store.get(id).at, metaAt: store.get(id).metaAt };
   const s = store.ensureKeys(id);
   assert.equal(s.promptCacheKey, promptCacheKeyFor(id), 'the same key it would have been made with');
+  assert.equal(s.trajectoryId, trajectoryIdFor(id));
   assert.deepEqual({ at: s.at, metaAt: s.metaAt }, before, 'neither a setting nor a line');
   await store.flush(id);
-  assert.equal(JSON.parse(readFileSync(join(dir, 'sessions', `${id}.json`), 'utf8')).promptCacheKey, s.promptCacheKey);
+  const written = JSON.parse(readFileSync(join(dir, 'sessions', `${id}.json`), 'utf8'));
+  assert.equal(written.promptCacheKey, s.promptCacheKey);
+  assert.equal(written.trajectoryId, s.trajectoryId);
 
   // A hand edit that broke it is mended the same way.
   s.promptCacheKey = 'not-a-uuid';
+  s.trajectoryId = promptCacheKeyFor(id);
   assert.equal(store.ensureKeys(id).promptCacheKey, promptCacheKeyFor(id));
+  assert.equal(store.ensureKeys(id).trajectoryId, trajectoryIdFor(id), 'a v7 where a v4 belongs is mended');
   assert.equal(store.ensureKeys('c-nothere-0000'), null);
-  assert.deepEqual(conversationKeys(id), { promptCacheKey: promptCacheKeyFor(id) });
+  assert.deepEqual(conversationKeys(id), { promptCacheKey: promptCacheKeyFor(id), trajectoryId: trajectoryIdFor(id) });
 });
 
 test('a turn hands the provider the key on the record, and fills it in for an older one', async (t) => {
@@ -109,12 +131,24 @@ test('a turn hands the provider the key on the record, and fills it in for an ol
   const s = agent.ctx.sessions.create();
   await chat(s.id);
   assert.equal(asked.promptCacheKey, promptCacheKeyFor(s.id));
+  assert.equal(asked.trajectoryId, trajectoryIdFor(s.id));
 
   delete agent.ctx.sessions.get(s.id).promptCacheKey;
+  delete agent.ctx.sessions.get(s.id).trajectoryId;
   await chat(s.id);
   assert.equal(asked.promptCacheKey, promptCacheKeyFor(s.id), 'made on the turn, not left out');
+  assert.equal(asked.trajectoryId, trajectoryIdFor(s.id));
   assert.equal(agent.ctx.sessions.get(s.id).promptCacheKey, promptCacheKeyFor(s.id), 'and kept on the record');
+  assert.equal(agent.ctx.sessions.get(s.id).trajectoryId, trajectoryIdFor(s.id));
 
   await chat(null);
   assert.equal(asked.promptCacheKey, null, 'no conversation, no key');
+  assert.equal(asked.trajectoryId, null);
+});
+
+test("Overview names Antigravity's labels, and nothing for a provider that sends none", () => {
+  const at = panelJs.indexOf('function parameterLines(');
+  const parameterLines = new Function(`${panelJs.slice(at, panelJs.indexOf('\n}\n', at) + 2)}\nreturn parameterLines;`)();
+  assert.match(parameterLines({ model: 'm', labels: 'trajectory_id = UUIDv4 of the conversation' }), /^labels: trajectory_id = UUIDv4 of the conversation$/m);
+  assert.doesNotMatch(parameterLines({ model: 'm' }), /labels:/);
 });

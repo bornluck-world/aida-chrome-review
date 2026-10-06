@@ -143,9 +143,10 @@ function emptySession(id, now) {
     createdAt: now,
     updatedAt: now,
     /**
-     * Codex's `prompt_cache_key`, a UUIDv7 made from this id (D283). The
-     * agent's to write: a patch never sets it, so a branch, which copies
-     * lines into a new conversation, gets its own rather than its source's.
+     * Codex's `prompt_cache_key`, a UUIDv7 made from this id (D283), and
+     * Antigravity's `labels.trajectory_id`, a UUIDv4 (D284). The agent's to
+     * write: a patch never sets them, so a branch, which copies lines into a
+     * new conversation, gets its own rather than its source's.
      */
     ...conversationKeys(id, now),
     /** The transcript's timecode: a new one on every write that changed what was said (D233). */
@@ -384,6 +385,10 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       let changed = false;
       if (!isUuid(session.promptCacheKey, 7)) {
         session.promptCacheKey = keys.promptCacheKey;
+        changed = true;
+      }
+      if (!isUuid(session.trajectoryId, 4)) {
+        session.trajectoryId = keys.trajectoryId;
         changed = true;
       }
       if (changed) persist(session);

@@ -927,6 +927,8 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         sessionId: session?.id ?? body.sessionId ?? null,
         // Codex's `prompt_cache_key`, as the record holds it (D283).
         promptCacheKey: session?.promptCacheKey ?? null,
+        // Antigravity's `labels.trajectory_id`, likewise (D284).
+        trajectoryId: session?.trajectoryId ?? null,
         // For adapters whose runtime calls the tool itself rather than
         // handing back a `tool_use` event to be looped on. Anthropic ignores
         // this and keeps its own loop below; the local adapter closes over it

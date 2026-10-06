@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 
 /**
  * The ids a conversation is known by upstream, made from its own AIDA id
- * (D283).
+ * (D283, D284).
  *
- * Stored on the record (`promptCacheKey`) so the file says what was sent, and
+ * Stored on the record (`promptCacheKey`, `trajectoryId`) so the file says what was sent, and
  * derived rather than drawn so they never need syncing: the same conversation
  * gives the same ids on every device, and a branch — which is a new
  * conversation with an id of its own — gives new ones. Each purpose hashes the
@@ -55,6 +55,16 @@ export function promptCacheKeyFor(id, createdAt = null) {
   return stamp(bytes, 7);
 }
 
+/**
+ * Antigravity's `labels.trajectory_id`: a UUIDv4 from the id. The IDE keeps one
+ * trajectory for a cascade's life — through hours and model switches — and a
+ * cascade is a conversation, so this is fixed per conversation too (D284).
+ */
+export function trajectoryIdFor(id) {
+  if (typeof id !== 'string' || !id) return null;
+  return stamp(bytesFor(id, 'trajectory'), 4);
+}
+
 /** Whether a stored value is a UUID of this version. */
 export function isUuid(value, version) {
   return typeof value === 'string' && UUID.exec(value)?.[1] === String(version);
@@ -62,5 +72,5 @@ export function isUuid(value, version) {
 
 /** What a record carries, for a conversation with this id. */
 export function conversationKeys(id, createdAt = null) {
-  return { promptCacheKey: promptCacheKeyFor(id, createdAt) };
+  return { promptCacheKey: promptCacheKeyFor(id, createdAt), trajectoryId: trajectoryIdFor(id) };
 }

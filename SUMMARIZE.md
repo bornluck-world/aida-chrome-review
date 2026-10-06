@@ -280,6 +280,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D281](#d281) | The agent limit comes from config.json, a subagent's reply is kept whole, 400/404/422 retry once, and Codex's tier is a dropdown | 2026-10-06 |
 | [D282](#d282) | Codex's tier is asked for only on the model it was set for, and only where it is offered | 2026-10-06 |
 | [D283](#d283) | Codex's `prompt_cache_key` is a UUIDv7 made from the conversation id, kept on its record | 2026-10-06 |
+| [D284](#d284) | Antigravity's requests carry the conversation's `labels.trajectory_id`, a UUIDv4 kept on its record | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -15275,3 +15276,62 @@ Tests:
 
 Root `npm test`: 1,603 total, 1,588 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.
+
+## D284
+
+### Antigravity's requests carry the conversation's `labels.trajectory_id`, a UUIDv4 kept on its record
+
+The IDE labels every `streamGenerateContent` with a trajectory id inside
+`request`, beside `sessionId`; AIDA sent none (`feat(subs)`).
+
+**Fixed per conversation, by the capture.** Six requests (`224916` Flows 12,
+15; `233338` Flows 00, 03, 11, 14) carry one cascade (`280947c9-…`) and one
+trajectory (`c0646383-…`) across two sessions 45 minutes apart and four model
+switches — Gemini, Claude low and high, GPT-OSS. Neither time nor a model change
+starts a new trajectory. A cascade is the conversation itself, so the trajectory
+is one per conversation.
+
+**Made and kept as D283's key is.** `trajectoryIdFor(id)` in `sessions/keys.js`:
+SHA-256 of the conversation id under its own label, as a UUIDv4, so it never
+matches the cache key past the version digit. `trajectoryId` on the record
+beside `promptCacheKey`, by the same rules: written by `create()`, by
+`ensureKeys` on the next turn of an older conversation (a value that is not a
+v4 is made again), never from a patch, so a branch gets its own. A subagent's
+child has its own.
+
+**Sent** as `request.labels.trajectory_id`: the turn hands the adapter the
+record's; a turn naming a conversation with no record gets the same one made
+from the id; a turn naming none sends no labels. Overview has a `labels:` line,
+`trajectory_id = UUIDv4 of the conversation`, for a provider that says it sends
+some.
+
+**Live, on the subscription**, two requests each with an 8,000-token prompt, the
+label stripped in one arm:
+
+| Model | Without the label | With it |
+|---|---|---|
+| `gemini-3.8-flash-low` | 200; second read 4,081 of 9,800 | 200; second read 4,081 of 9,799 |
+| `claude-sonnet-5-5-low` | 200; second read 11,221 of 11,237 | 200; second read 11,220 of 11,236 |
+
+Accepted inside `request`, the same on both requests, and the cache is
+untouched, which fits D276: Google's cache is its own prefix match.
+
+Still open, on the checklist: `requestId`, `last_step_index`, `used_claude`,
+`model_enum`, and whether a compaction starts a new trajectory.
+
+Tests:
+- `conversation-keys.test.js` (7): a v4 from the id, fixed, apart from the
+  cache key; on the record at creation and on disk; not from a patch; a branch
+  gets its own; an older conversation gets it from `ensureKeys`, and a v7 in
+  its place is mended; a turn hands it over, fills a missing one in, and sends
+  none without a conversation; Overview's `labels:` line, and none when a
+  provider sends none.
+- `subs.test.js`: the label inside `request`, not on the envelope; none without
+  a conversation; a stored one sent as stored; `describe()` names it.
+
+9 mutations, all caught (one only after the hash-apart check compared past the
+version digit, which differs on its own).
+
+Root `npm test`: 1,605 total, 1,589 passing, 2 failing, 14 skipped: the macOS
+`coveredByCapture` assertion, and `turn-written.test.js`'s known intermittent
+test, which passed three times out of three when run again alone.

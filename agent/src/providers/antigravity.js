@@ -4,6 +4,7 @@ import { waitFor, retryWaitFor, sleep, MAX_ATTEMPTS, attemptsFor } from './rate-
 import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
 import { antigravityConfig, DEFAULT_EFFORT, EFFORTS } from '../subs/antigravity/constants.js';
 import { subUserAgent } from '../subs/user-agent.js';
+import { trajectoryIdFor } from '../sessions/keys.js';
 import { accessToken, forgetAccess } from '../subs/antigravity/auth.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { flatten } from './content.js';
@@ -469,11 +470,13 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       // Nothing in the body asks for it: Google matches the prefix itself,
       // and `sessionId` is the IDE's, not a cache key (D275, D276).
       cache: 'implicit prefix match',
+      // What the IDE labels a request with, as far as AIDA sends it (D284).
+      labels: 'trajectory_id = UUIDv4 of the conversation',
       contextSize: null,
     };
   }
 
-  async function* stream({ messages, system, tools, toolChoice, maxTokens, signal, model: reqModel, temperature: reqTemp, sessionId = null } = {}) {
+  async function* stream({ messages, system, tools, toolChoice, maxTokens, signal, model: reqModel, temperature: reqTemp, sessionId = null, trajectoryId = null } = {}) {
     if (!connected()) {
       // A turn to a signed-out subscription is a stated failure the panel can
       // read, not a throw that ends the turn without a reason.
@@ -496,6 +499,10 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
 
     const params = describe({ maxTokens, model });
     const llmSession = sessionIdFor(sessionId);
+    // The conversation's trajectory, as the IDE labels every request of a
+    // cascade with one (D284): the record's, else the same one made from the
+    // id; none without a conversation.
+    const trajectory = (typeof trajectoryId === 'string' && trajectoryId) || trajectoryIdFor(sessionId);
     const body = {
       project: c.project,
       model,
@@ -509,6 +516,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         ...(tools?.length ? { tools: [{ functionDeclarations: toFunctionDeclarations(tools) }] } : {}),
         ...(tools?.length && toolChoice ? { toolConfig: toGeminiToolConfig(toolChoice) } : {}),
         ...(llmSession ? { sessionId: llmSession } : {}),
+        // Beside `sessionId`, inside `request`, as captured (D284).
+        ...(trajectory ? { labels: { trajectory_id: trajectory } } : {}),
         generationConfig: {
           ...(params.temperature === null ? {} : { temperature: reqTemp ?? params.temperature }),
           maxOutputTokens: params.maxOutputTokens,

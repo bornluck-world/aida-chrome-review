@@ -12,6 +12,7 @@ import { normaliseModels, normaliseQuota, normaliseLimits } from '../src/subs/an
 import { authUrl, accessToken, exchangeCode, forgetAccess } from '../src/subs/antigravity/auth.js';
 import { ideVersion, userAgent, resetUserAgentCache, idePaths, goPlatform, goArch, claimedVersion, MIN_VERSION } from '../src/subs/antigravity/constants.js';
 import { createAntigravityProvider, vendorOf, sessionIdFor, thinkingLevelFor } from '../src/providers/antigravity.js';
+import { trajectoryIdFor } from '../src/sessions/keys.js';
 import { configUserAgent, shapeOf, withVersion } from './config-user-agents.js';
 
 /** The captured Antigravity header from config.json, for another version and platform. */
@@ -1771,6 +1772,9 @@ test('the body is the IDE\'s: envelope fields, the session, and the level with b
       assert.equal(sent[0].userAgent, 'antigravity');
       assert.equal(sent[0].requestType, 'agent');
       assert.equal(sent[0].request.sessionId, sessionIdFor('c-abc'));
+      // Inside `request`, beside `sessionId`, as captured; not on the envelope (D284).
+      assert.deepEqual(sent[0].request.labels, { trajectory_id: trajectoryIdFor('c-abc') });
+      assert.equal('labels' in sent[0], false);
       assert.deepEqual(sent[0].request.generationConfig, {
         maxOutputTokens: 128_000,
         thinkingConfig: { includeThoughts: true, thinkingBudget: 0, thinkingLevel: 'LOW' },
@@ -1779,6 +1783,12 @@ test('the body is the IDE\'s: envelope fields, the session, and the level with b
       await drain(p.stream({ model: 'gemini-3.8-flash-low', messages: [{ role: 'user', content: 'hi' }] }));
       assert.deepEqual(sent[1].request.generationConfig.thinkingConfig, { includeThoughts: true, thinkingBudget: 1000 });
       assert.equal('sessionId' in sent[1].request, false, 'no conversation, no session');
+      assert.equal('labels' in sent[1].request, false, 'and no trajectory');
+
+      // The record's trajectory, when the turn hands one over, as stored.
+      const stored = 'c0646383-fa7c-408e-b79e-e923988d2da3';
+      await drain(p.stream({ model: 'gemini-3.8-flash-low', sessionId: 'c-abc', trajectoryId: stored, messages: [{ role: 'user', content: 'hi' }] }));
+      assert.equal(sent[2].request.labels.trajectory_id, stored);
 
       // Overview reads the same resolution.
       const shown = p.describe({ model: 'claude-sonnet-5-5-low' });
@@ -1786,6 +1796,7 @@ test('the body is the IDE\'s: envelope fields, the session, and the level with b
       assert.equal(shown.thinkingBudget, 0);
       assert.equal(shown.thinking, 'level LOW · budget 0 · signed');
       assert.equal(p.describe({ model: 'gemini-3.8-flash-low' }).thinkingLevel, null);
+      assert.equal(shown.labels, 'trajectory_id = UUIDv4 of the conversation');
     });
   });
 });

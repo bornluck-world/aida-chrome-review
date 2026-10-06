@@ -43,14 +43,13 @@ Difficulty, on each point:
 
 ## feat(subs)
 
-- **medium** · Antigravity's conversation ids, as the IDE sends them on `streamGenerateContent`; stored beside `promptCacheKey` (D283). Derived from the conversation id beside `sessionIdFor` (no migration; a subagent's child gets its own); `sessionId` stays the int64.
-  - `request.labels.trajectory_id`: a UUIDv4 of the conversation, fixed for its life — settled. Six captured requests (`224916` Flows 12, 15; `233338` Flows 00, 03, 11, 14) carry one cascade (`280947c9-…`) and one trajectory (`c0646383-…`) across two sessions 45 minutes apart and four model switches, so neither time nor a model change starts a new one. The cascade is the conversation itself; the trajectory a second UUIDv4 derived from it, never the cascade's. Stored on the record as `trajectoryId` beside `promptCacheKey`, by the same rules: written at creation (or on the next turn for an older conversation), derived from the AIDA id, never from a patch, new for a branch. Not captured: whether a compaction starts a new trajectory — if it does, add the compaction count to what it is derived from.
-  - `requestId`, at the top of the body: `agent/<cascade_uuid>/<timestamp_ms>/<trajectory_uuid>/<step_index>`, the cascade a second UUIDv4 of the conversation.
+- **medium** · The rest of Antigravity's request ids, as the IDE sends them on `streamGenerateContent`. `labels.trajectory_id` is sent since D284, which also confirmed live that `request.labels` is the right place. Each new id is made from the conversation id beside `promptCacheKey` and `trajectoryId`, kept on the record by the same rules, and `sessionId` stays the int64.
+  - **`requestId`**, at the top of the body: `agent/<cascade_uuid>/<timestamp_ms>/<trajectory_uuid>/<step_index>`. The cascade is a second UUIDv4 of the conversation, and the trajectory is `trajectoryId`. The step index goes up by 2 per tool-free turn (71, 73, 75…) and is the number of steps already in the trajectory; how tool rounds count is not captured, so settle that first. Placement is from the six-request table, not yet sent live.
+  - `request.labels.last_step_index`: the step index minus 1 (`"74"` beside step 75).
   - `request.labels.used_claude: "true"` on a Claude model; whether a Gemini turn sends `"false"` or nothing is not captured.
-  - `request.labels.last_step_index`: settle what a step is first (AIDA's nearest is its count of model rounds).
-  - Not `labels.model_enum` (`MODEL_PLACEHOLDER_M403`) unless `fetchAvailableModels` gives each model its enum. Not the telemetry calls (`recordCodeAssistMetrics`, `recordTrajectoryAnalytics`), nor the bootstrap ones (`listExperiments`, `loadCodeAssist`, `fetchUserInfo`, `fetchAdminControls`).
-  - First check these lines against the raw body of Flow 00 (`capture-20261005-233338`): the summary they came from disagrees with D275's capture on `userAgent` (`"antigravity"` in the body; the long `antigravity/ide/2.5.5 (…)` is the header) and leaves out `requestType` and `systemInstruction.role`, so the placement is not yet trusted.
-  - Overview lists the ids sent. Tests: stable per conversation, distinct across, valid v4, the `requestId` shape; on the wire through a stubbed `fetch`; live two-turn run, cached tokens no worse.
+  - Not `labels.model_enum` (`MODEL_PLACEHOLDER_M403`, and it differs per variant: M403 low, M405 high) unless `fetchAvailableModels` gives each model its enum — check by logging one entry's keys. Not the telemetry calls (`recordCodeAssistMetrics`, `recordTrajectoryAnalytics`), nor the bootstrap ones (`listExperiments`, `loadCodeAssist`, `fetchUserInfo`, `fetchAdminControls`).
+  - Not captured: whether a compaction starts a new trajectory — if it does, add the compaction count to what `trajectoryId` is made from.
+  - Tests: the `requestId` shape and step count; on the wire through a stubbed `fetch`; live two-turn run, cached tokens no worse.
 
 ## fix(subs)
 
