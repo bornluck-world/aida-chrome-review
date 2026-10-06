@@ -1,10 +1,10 @@
 
 import { estimateTokens } from './tokenizer.js';
-import { waitFor, sleep, MAX_ATTEMPTS } from './rate-limit.js';
+import { waitFor, retryWaitFor, sleep, MAX_ATTEMPTS } from './rate-limit.js';
 import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
 import { antigravityConfig, DEFAULT_EFFORT, EFFORTS } from '../subs/antigravity/constants.js';
 import { subUserAgent } from '../subs/user-agent.js';
-import { accessToken } from '../subs/antigravity/auth.js';
+import { accessToken, forgetAccess } from '../subs/antigravity/auth.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { flatten } from './content.js';
 import { parseSSE } from './sse.js';
@@ -525,9 +525,22 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       },
     };
 
-    let res;
-    let attempt = 0;
-    for (;;) {
+    /*
+     * One rule for every failure, the shared one in `rate-limit.js` (D279):
+     * three attempts, a 429 or 529 waiting what the server asks or 15 s then
+     * 30 s, anything else 0.4 s then 2 s, a dropped connection included. It
+     * retried a limit and nothing else — a 503 or a dropped connection ended
+     * the turn, though the error it gave said "retryable".
+     *
+     * Two exceptions, each a fact rather than a preference. A refusal that
+     * says the quota is exhausted is a daily quota, which no wait inside a turn
+     * answers. And a 401 first refreshes the token and sends again at once, as
+     * the Claude and Codex subscriptions do.
+     */
+    let res = null;
+    let refreshed = false;
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+      let dropped = null;
       try {
         res = await fetch(`${c.apiBase}/v1internal:streamGenerateContent?alt=sse`, {
           method: 'POST',
@@ -542,32 +555,53 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         });
       } catch (err) {
         if (signal?.aborted) { yield doneEvent('aborted'); return; }
-        yield errorEvent(new ProviderError('connection_failed', err.message, { retryable: true }));
-        return;
+        dropped = err;
+        res = null;
       }
 
-      if (res.ok) break;
+      if (res?.ok) break;
 
-      const raw = await res.text().catch(() => '');
-      let detail = raw.slice(0, 300);
-      try { detail = JSON.parse(raw)?.error?.message || detail; } catch {}
+      let detail = dropped?.message ?? '';
+      if (res) {
+        const raw = await res.text().catch(() => '');
+        detail = raw.slice(0, 300);
+        try { detail = JSON.parse(raw)?.error?.message || detail; } catch {}
+      }
 
-      const isQuotaRefusal = /quota exhausted/i.test(detail);
-      if (!isQuotaRefusal && (res.status === 429 || res.status === 529)) {
-        const wait = waitFor(res, attempt);
-        if (wait && attempt < MAX_ATTEMPTS - 1) {
-          yield { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated };
-          try {
-            await sleep(wait.ms, signal);
-            attempt++;
+      if (res?.status === 401 && !refreshed) {
+        refreshed = true;
+        try {
+          forgetAccess({ home });
+          const fresh = await accessToken({ home });
+          if (fresh && fresh !== token) {
+            token = fresh;
+            attempt -= 1;
             continue;
-          } catch {
-            yield doneEvent('aborted');
-            return;
           }
+        } catch { /* The refresh failed: the ladder below decides. */ }
+      }
+
+      const limited = res?.status === 429 || res?.status === 529;
+      const quota = /quota exhausted/i.test(detail);
+      const last = attempt >= MAX_ATTEMPTS - 1;
+      const wait = last || quota ? null : (limited ? waitFor(res, attempt) : retryWaitFor(res, attempt));
+      if (wait) {
+        yield limited
+          ? { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated }
+          : { type: 'retrying', status: res?.status ?? null, attempt: attempt + 1, waitMs: wait.ms, ...(detail ? { message: detail } : {}) };
+        try {
+          await sleep(wait.ms, signal);
+          continue;
+        } catch {
+          yield doneEvent('aborted');
+          return;
         }
       }
 
+      if (dropped) {
+        yield errorEvent(new ProviderError('connection_failed', dropped.message, { retryable: true }));
+        return;
+      }
       const code = res.status === 401 || res.status === 403 ? 'unauthorized'
         : res.status === 429 ? 'rate_limited'
         : 'backend_error';

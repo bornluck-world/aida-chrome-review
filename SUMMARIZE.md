@@ -275,6 +275,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D276](#d276) | Prompt caching: the system prompt from stable to changing, Claude's second breakpoint, every adapter's cache counts, and Overview's order | 2026-10-06 |
 | [D277](#d277) | Codex Fast mode is `service_tier: "priority"`, switched per conversation | 2026-10-06 |
 | [D278](#d278) | In-turn compaction changes each result as few times as it can, so the cached prefix holds | 2026-10-06 |
+| [D279](#d279) | The Claude subscription and Antigravity retry on the shared rule; Claude's 401 refresh runs; a fallback to Haiku is said beside the reply | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -15015,3 +15016,46 @@ mutations, all caught.
 
 Root `npm test`: 1,576 total, 1,562 passing, 3 failing, 7 cancelled, 4 skipped;
 no failure the baseline does not have.
+
+## D279
+
+### The Claude subscription and Antigravity retry on the shared rule; Claude's 401 refresh runs; a fallback to Haiku is said beside the reply
+
+The rule in `rate-limit.js` is "retry every 4xx and 5xx, three attempts": a
+429 or 529 waits what the server asks or 15 s then 30 s, anything else 0.4 s
+then 2 s. The OpenAI-compatible adapter and Codex followed it. The other two did
+not:
+
+| | Before | Now |
+|---|---|---|
+| Claude subscription, 4xx other than 429 | failed at once | retried on the ladder |
+| Claude subscription, dropped connection | failed at once | retried |
+| Claude subscription, 401 | meant to refresh and resend — but tested the helper `isApiKey`, not its answer, so it never ran | refreshes once and resends at once |
+| Antigravity, 5xx and other 4xx | failed at once, with an error saying "retryable" | retried on the ladder |
+| Antigravity, dropped connection | failed at once | retried |
+| Antigravity, 401 | no refresh | the cached token is dropped and a fresh one sent, once, at once |
+| Antigravity, "quota exhausted" | not retried | still not: a daily quota is not a window a turn can wait through |
+
+**Claude's fallback to Haiku** (still limited after the waits: once, three
+attempts of its own) was announced by writing `*[Anthropic capacity limit on
+claude-opus-5 - fell back to Claude Haiku 4.5]*` into the reply. That saved it
+as something the model said, sent it back to the model on the next turn, and
+left the reply under Opus's name. Now a `model_fallback` event says it: the
+panel restamps the row with the model that answered — and saves the reply under
+it — and adds a line beside the reply, "claude-opus-5 stayed rate limited —
+answered by claude-haiku-4-5-20251001". The last error on a limit names the
+model and the attempts, and no longer a plan ("your Claude Pro tier").
+
+Left as it is, for a later decision: 400, 404 and 422 are retried like every
+other 4xx, which is the rule's own choice and costs 2.4 s on a request that
+cannot succeed.
+
+Tests: `retry-rule.test.js` (9) — each row above, the bearer before and after
+the refresh, the fallback's models and event, the last error's wording, and the
+panel's handling. Mutation check: 9 mutations, all caught. Live: one turn each
+on Claude, Codex and Antigravity (Claude and Gemini) after the change, all
+answered.
+
+Root `npm test`: 1,585 total, 1,571 passing, 3 failing, 7 cancelled, 4 skipped;
+the only failure the baseline does not have is `turn-written`'s timing test,
+which fails on an unchanged HEAD too.

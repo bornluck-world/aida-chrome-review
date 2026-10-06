@@ -3628,6 +3628,22 @@ function runTurn({ followId = null } = {}) {
       }
 
       /*
+       * The model picked stayed rate limited, and the turn went to another
+       * (D279). The row is restamped with the one that answered — it is saved
+       * with the reply, so the transcript names who said it — and a line says
+       * why, so a reply from Haiku under an Opus conversation is not a mystery.
+       */
+      case 'model_fallback': {
+        turnModel = event.to ?? turnModel;
+        stampWho(target(), { provider: turnProvider, model: turnModel, effort: turnEffort });
+        const note = document.createElement('div');
+        note.className = 'turn-note';
+        note.textContent = `${event.from} stayed rate limited — answered by ${event.to}`;
+        target().wrap?.append(note);
+        break;
+      }
+
+      /*
        * A reply that met the output cap and is being asked for the rest.
        *
        * In the hint rather than in the transcript, because the answer is one

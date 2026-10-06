@@ -1960,6 +1960,12 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   the request was fine and the timing was not, and it is about to be sent
   again.
 */
+/* A fact about how a turn was answered, kept with it: the model it fell back to (D279). */
+.turn-note {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--warn);
+}
 .turn-wait {
   margin-top: 4px;
   font-size: 11px;

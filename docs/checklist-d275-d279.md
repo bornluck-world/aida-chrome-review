@@ -72,11 +72,11 @@ Decisions this rests on (from the 2026-10-06 captures and the handover):
 
 ## D279 — one retry rule
 
-- [ ] Antigravity and the Claude subscription retry on the shared ladder, connection errors included
-- [ ] Antigravity refreshes and resends on a 401
-- [ ] Claude's fallback to Haiku is said in the transcript; the "Claude Pro tier" wording goes
-- [ ] Tests, mutation check, full suite
-- [ ] SUMMARIZE.md D279, PLAN.md
+- [x] Antigravity and the Claude subscription retry on the shared ladder, connection errors included
+- [x] Antigravity refreshes and resends on a 401; Claude's refresh, which never ran (`!isApiKey` tested the function), now does
+- [x] Claude's fallback to Haiku is said beside the reply (a `model_fallback` event; the row restamped) instead of written into it; the "Claude Pro tier" wording goes
+- [x] Tests, mutation check, full suite
+- [x] SUMMARIZE.md D279, PLAN.md
 - [ ] (later) Decide whether 400, 404 and 422 stay retried (the current rule) or are exempted
 
 ## Later, no number yet

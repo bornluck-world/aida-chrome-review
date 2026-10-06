@@ -7,6 +7,8 @@ import { estimateTokens } from './tokenizer.js';
 import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS } from './rate-limit.js';
 
 const SUB_ID = 'claude';
+// Where a turn goes when its own model stays rate limited (D279).
+const HAIKU = 'claude-haiku-4-5-20251001';
 
 // Stable prefix observed in a decoded official /v1/messages request. The
 // official client appends per-request correlation fields; AIDA must not copy
@@ -417,14 +419,22 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
       headers['user-agent'] = subUserAgent(SUB_ID, { config, home });
     }
 
-    let res;
+    let res = null;
     let fallbackUsed = false;
+    let refreshed = false;
     let attemptedModel = model;
 
+    /*
+     * One rule for every failure, the shared one in `rate-limit.js` (D279):
+     * three attempts, a 429 or 529 waiting what the server asks or 15 s then
+     * 30 s, anything else 0.4 s then 2 s, a dropped connection included. It
+     * retried a 5xx and a limit and nothing else — a dropped connection or a
+     * 4xx ended the turn on the first try.
+     */
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      let dropped = null;
       try {
-        const endpointUrl = 'https://api.anthropic.com/v1/messages';
-        res = await fetch(endpointUrl, {
+        res = await fetch('https://api.anthropic.com/v1/messages', {
           method: 'POST',
           headers,
           body: JSON.stringify(reqBody),
@@ -432,83 +442,78 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
         });
       } catch (err) {
         if (signal?.aborted) { yield doneEvent('aborted'); return; }
-        yield errorEvent(new ProviderError('connection_failed', err.message));
-        return;
+        dropped = err;
+        res = null;
       }
+      if (res?.ok) break;
 
-      // If 401 token revoked/expired, refresh token and retry turn once
-      if (res.status === 401 && attempt === 0 && !isApiKey) {
+      // An expired or revoked session token: refresh it and send again at
+      // once, the first time. This tested the helper `isApiKey` rather than
+      // its answer, which is always truthy, so it never ran (D279).
+      if (res?.status === 401 && !viaKey && !refreshed) {
+        refreshed = true;
         try {
           const freshToken = await accessToken({ home, forceRefresh: true });
           if (freshToken && freshToken !== token) {
             token = freshToken;
             headers['authorization'] = `Bearer ${freshToken}`;
+            attempt -= 1;
             continue;
           }
-        } catch {}
+        } catch { /* The refresh failed: the ladder below decides. */ }
       }
 
-      if (res.ok) break;
-
-      // Rate limit or server overload (429 / 529): wait according to server guidance or ladder
-      if (res.status === 429 || res.status === 529) {
-        const wait = waitFor(res, attempt);
-        if (wait && attempt < MAX_ATTEMPTS - 1) {
-          yield { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated };
-          try {
-            await sleep(wait.ms, signal);
-            continue;
-          } catch {
-            yield doneEvent('aborted');
-            return;
-          }
-        }
-
-        // If rate limit persists on primary model, fallback to Haiku
-        if (attemptedModel !== 'claude-haiku-4-5-20251001' && !fallbackUsed) {
-          fallbackUsed = true;
-          attemptedModel = 'claude-haiku-4-5-20251001';
-          reqBody.model = attemptedModel;
-          const haikuMax = subLimits(SUB_ID, attemptedModel, storeOpts)?.maxOutputTokens ?? 64000;
-          if (reqBody.max_tokens > haikuMax) {
-            reqBody.max_tokens = haikuMax;
-          }
-          attempt = -1; // reset attempts for fallback model
+      const limited = res?.status === 429 || res?.status === 529;
+      const last = attempt >= MAX_ATTEMPTS - 1;
+      const wait = last ? null : (limited ? waitFor(res, attempt) : retryWaitFor(res, attempt));
+      if (wait) {
+        yield limited
+          ? { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated }
+          : { type: 'retrying', status: res?.status ?? null, attempt: attempt + 1, waitMs: wait.ms, ...(dropped ? { message: dropped.message } : {}) };
+        try {
+          await sleep(wait.ms, signal);
           continue;
+        } catch {
+          yield doneEvent('aborted');
+          return;
         }
       }
 
-      // 5xx transient server errors
-      if (res.status >= 500 && attempt < MAX_ATTEMPTS - 1) {
-        const retryWait = retryWaitFor(res, attempt);
-        if (retryWait) {
-          yield { type: 'retrying', status: res.status, attempt: attempt + 1, waitMs: retryWait.ms };
-          try {
-            await sleep(retryWait.ms, signal);
-            continue;
-          } catch {
-            yield doneEvent('aborted');
-            return;
-          }
-        }
+      /*
+       * Still limited after the waits: once, on Haiku, and **said** — the
+       * transcript names the model that answered, and a reply from another
+       * model under the one picked is the surprise this used to be (D279).
+       */
+      if (limited && attemptedModel !== HAIKU && !fallbackUsed) {
+        fallbackUsed = true;
+        yield { type: 'model_fallback', from: attemptedModel, to: HAIKU, reason: `HTTP ${res.status}` };
+        attemptedModel = HAIKU;
+        reqBody.model = attemptedModel;
+        const haikuMax = subLimits(SUB_ID, attemptedModel, storeOpts)?.maxOutputTokens ?? 64000;
+        if (reqBody.max_tokens > haikuMax) reqBody.max_tokens = haikuMax;
+        attempt = -1; // three attempts of its own
+        continue;
       }
 
+      if (dropped) {
+        yield errorEvent(new ProviderError('connection_failed', dropped.message));
+        return;
+      }
       break;
     }
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      let friendlyMessage = `Anthropic: HTTP ${res.status} ${text.slice(0, 200)}`;
-      if (res.status === 429) {
-        friendlyMessage = `Anthropic: HTTP 429 Rate Limit on ${model}. Frontier models (Sonnet/Opus) are currently capacity-limited on your Claude Pro tier. Switch to Claude Haiku or retry later.`;
-      }
-      yield errorEvent(new ProviderError('backend_error', friendlyMessage));
+      const message = res.status === 429
+        ? `Anthropic: HTTP 429 — ${attemptedModel} is rate limited and did not clear after ${MAX_ATTEMPTS} attempts${fallbackUsed ? ', on Haiku too' : ''}. ${text.slice(0, 200)}`.trim()
+        : `Anthropic: HTTP ${res.status} ${text.slice(0, 200)}`;
+      yield errorEvent(new ProviderError(res.status === 429 ? 'rate_limited' : 'backend_error', message));
       return;
     }
 
-    if (fallbackUsed) {
-      yield textEvent(`*[Anthropic capacity limit on ${model} - fell back to Claude Haiku 4.5]*\n\n`);
-    }
+    // A fallback is said by the `model_fallback` event above, beside the reply.
+    // It was written into the reply itself, where it was saved as something
+    // the model said, sent back to it next turn, and left under Opus's name (D279).
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
