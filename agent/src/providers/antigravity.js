@@ -1,6 +1,6 @@
 
 import { estimateTokens } from './tokenizer.js';
-import { waitFor, retryWaitFor, sleep, MAX_ATTEMPTS } from './rate-limit.js';
+import { waitFor, retryWaitFor, sleep, MAX_ATTEMPTS, attemptsFor } from './rate-limit.js';
 import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
 import { antigravityConfig, DEFAULT_EFFORT, EFFORTS } from '../subs/antigravity/constants.js';
 import { subUserAgent } from '../subs/user-agent.js';
@@ -583,7 +583,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
 
       const limited = res?.status === 429 || res?.status === 529;
       const quota = /quota exhausted/i.test(detail);
-      const last = attempt >= MAX_ATTEMPTS - 1;
+      const last = attempt >= attemptsFor(res?.status) - 1;
       const wait = last || quota ? null : (limited ? waitFor(res, attempt) : retryWaitFor(res, attempt));
       if (wait) {
         yield limited

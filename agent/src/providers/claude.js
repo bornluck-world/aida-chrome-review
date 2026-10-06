@@ -4,7 +4,7 @@ import { accessToken } from '../subs/claude/auth.js';
 import { DEFAULT_EFFORT, EFFORTS } from '../subs/claude/constants.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { estimateTokens } from './tokenizer.js';
-import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS } from './rate-limit.js';
+import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS, attemptsFor } from './rate-limit.js';
 
 const SUB_ID = 'claude';
 // Where a turn goes when its own model stays rate limited (D279).
@@ -464,7 +464,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
       }
 
       const limited = res?.status === 429 || res?.status === 529;
-      const last = attempt >= MAX_ATTEMPTS - 1;
+      const last = attempt >= attemptsFor(res?.status) - 1;
       const wait = last ? null : (limited ? waitFor(res, attempt) : retryWaitFor(res, attempt));
       if (wait) {
         yield limited

@@ -3,7 +3,7 @@ import { flatten } from './content.js';
 import {
   ProviderError, textEvent, thinkingEvent, doneEvent, retryableStatus, describeHttpError,
 } from './base.js';
-import { waitFor, retryWaitFor, sleep, MAX_ATTEMPTS } from './rate-limit.js';
+import { waitFor, retryWaitFor, sleep, MAX_ATTEMPTS, attemptsFor } from './rate-limit.js';
 
 const DEFAULT_MODEL = 'claude-opus-5';
 // Streaming, so HTTP timeouts aren't the constraint — give the model room.
@@ -166,7 +166,7 @@ export function createAnthropicProvider({ name, config, apiKey }) {
    */
   function nextWait(failure, err, attempt) {
     if (!failure.retryable) return null;
-    if (attempt >= MAX_ATTEMPTS - 1) return null;
+    if (attempt >= attemptsFor(err?.status) - 1) return null;
     // The SDK hands its headers back on the error. On a version where they are
     // a plain object rather than a `Headers`, `retryAfterMs` finds no `get`
     // and falls through to the blind wait, which is the right answer anyway.

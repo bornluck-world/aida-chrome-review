@@ -4,7 +4,7 @@ import {
   retryableStatus, keyEnvVar, describeHttpError, describeBody,
 } from './base.js';
 import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard.js';
-import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS } from './rate-limit.js';
+import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS, attemptsFor } from './rate-limit.js';
 import { flatten } from './content.js';
 import { log } from '../logger.js';
 import { parseSSE } from './sse.js';
@@ -237,7 +237,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       }
 
       const limited = res?.status === 429;
-      const last = attempt >= MAX_ATTEMPTS - 1;
+      const last = attempt >= attemptsFor(res?.status) - 1;
       // `Retry-After` wins in both ladders. A 503 that sends one knows
       // something we do not, and the ladder is only for the silence.
       const wait = last ? null : (limited ? waitFor(res, attempt) : retryWaitFor(res, attempt));

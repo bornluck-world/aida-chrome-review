@@ -5,7 +5,7 @@ import { DEFAULT_EFFORT, EFFORTS } from '../subs/codex/constants.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { estimateTokens } from './tokenizer.js';
 import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard.js';
-import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS } from './rate-limit.js';
+import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS, attemptsFor } from './rate-limit.js';
 import { compactResponsesTools, compactOpenAiTools } from '../chat/compact-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
 
@@ -349,7 +349,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
 
           const limited = res.status === 429;
           const wait = limited ? waitFor(res, attempt) : retryWaitFor(res, attempt);
-          if (!wait || attempt >= MAX_ATTEMPTS - 1) {
+          if (!wait || attempt >= attemptsFor(res.status) - 1) {
             const text = await res.text().catch(() => '');
             const how = limited ? tooLong(res) : null;
             const msg = how
@@ -569,7 +569,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
 
           const limited = res.status === 429;
           const wait = limited ? waitFor(res, attempt) : retryWaitFor(res, attempt);
-          if (!wait || attempt >= MAX_ATTEMPTS - 1) {
+          if (!wait || attempt >= attemptsFor(res.status) - 1) {
             const text = await res.text().catch(() => '');
             yield errorEvent(new ProviderError(limited ? 'rate_limited' : 'backend_error', `OpenAI: HTTP ${res.status} ${text.slice(0, 200)}`));
             return;

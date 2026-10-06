@@ -36,6 +36,21 @@ export const MAX_WAIT_MS = 10 * 60_000;
 export const MAX_ATTEMPTS = 3;
 
 /**
+ * How many tries a failed answer gets in all.
+ *
+ * 400, 404 and 422 are about the request itself — a body the server will not
+ * read, a model or path that is not there, a value it refuses — so asking again
+ * almost never changes the answer, and two more asks cost about 2.4 s each
+ * time. They get **one** retry, in case a proxy or a deploy blipped, and then
+ * the error (D281). Everything else that is retried keeps `MAX_ATTEMPTS`.
+ */
+export const ONE_RETRY_STATUSES = new Set([400, 404, 422]);
+
+export function attemptsFor(status) {
+  return ONE_RETRY_STATUSES.has(status) ? 2 : MAX_ATTEMPTS;
+}
+
+/**
  * What to wait when the server says nothing useful.
  *
  * Per-minute windows are the common case, and a reset is on average half a

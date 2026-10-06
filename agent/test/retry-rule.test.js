@@ -8,6 +8,7 @@ import { createClaudeSubProvider } from '../src/providers/claude.js';
 import { createAntigravityProvider } from '../src/providers/antigravity.js';
 import { forgetAccess as forgetAntigravity } from '../src/subs/antigravity/auth.js';
 import { forgetAccess as forgetClaude, emailFingerprint } from '../src/subs/claude/auth.js';
+import { attemptsFor, MAX_ATTEMPTS, ONE_RETRY_STATUSES } from '../src/providers/rate-limit.js';
 
 /**
  * One retry rule for the Claude subscription and Antigravity (D279): the
@@ -209,4 +210,39 @@ test('the panel names the model that answered after a fallback, and says why', (
   assert.match(body, /turnModel = event\.to \?\? turnModel;/, 'the reply is saved under the model that answered');
   assert.match(body, /stampWho\(target\(\)/);
   assert.match(body, /stayed rate limited — answered by/);
+});
+
+/* ---------- 400, 404 and 422: one retry (D281) ---------- */
+
+test('400, 404 and 422 get one retry; everything else keeps the ladder', () => {
+  assert.deepEqual([...ONE_RETRY_STATUSES], [400, 404, 422]);
+  for (const status of [400, 404, 422]) assert.equal(attemptsFor(status), 2, `${status}: one retry`);
+  for (const status of [401, 403, 408, 429, 500, 502, 503, 529, undefined, null]) {
+    assert.equal(attemptsFor(status), MAX_ATTEMPTS, `${status}: the whole ladder`);
+  }
+});
+
+test('Claude asks a 400 twice and stops; a 503 still gets three', async (t) => {
+  const claude = claudeSignedIn(t);
+  const bad = await run(claude, {}, [() => json(400, { error: { message: 'malformed' } })]);
+  assert.equal(bad.sent.length, 2, 'the first ask and one retry');
+  assert.ok(bad.events.some((e) => e.type === 'error'));
+  const down = await run(claudeSignedIn(t), {}, [() => json(503, { error: { message: 'unavailable' } })]);
+  assert.equal(down.sent.length, MAX_ATTEMPTS);
+});
+
+test('Antigravity asks a 404 twice and stops', async (t) => {
+  const ag = antigravitySignedIn(t);
+  const { sent, events } = await run(ag, {}, [() => json(404, { error: { message: 'no such model' } })]);
+  assert.equal(sent.length, 2);
+  assert.ok(events.some((e) => e.type === 'error'));
+});
+
+test('every adapter on the shared rule decides its last try with attemptsFor', () => {
+  for (const file of ['claude', 'antigravity', 'openai-compat', 'anthropic', 'codex']) {
+    const src = readFileSync(new URL(`../src/providers/${file}.js`, import.meta.url), 'utf8');
+    assert.match(src, /attemptsFor\(/, `${file} uses the shared count`);
+    assert.doesNotMatch(src, /const last = attempt >= MAX_ATTEMPTS - 1;/, `${file} no longer counts a status-carrying failure against MAX_ATTEMPTS`);
+    assert.doesNotMatch(src, /if \(!wait \|\| attempt >= MAX_ATTEMPTS - 1\)/, `${file}: nor the Codex form of it`);
+  }
 });
