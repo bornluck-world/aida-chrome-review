@@ -15192,6 +15192,22 @@ conversation's own provider and model, and the provider's
 `options.fastModels` includes that model. Otherwise nothing is sent. The API
 key path still drops it, as before.
 
+**`"fast"` re-measured, still refused.** A sample request said to come from a
+capture sent `service_tier: "fast"`. Sent live through AIDA's own adapter on
+the subscription, a one-word prompt each:
+
+| Model | `service_tier` sent | Answer |
+|---|---|---|
+| `gpt-6.1-sol` | `"fast"` | HTTP 400 `Unsupported service_tier: fast`, on the try and on D281's one retry |
+| `gpt-6.1-sol` | `"priority"`, or left out | 200 |
+| `gpt-6-luna` | `"fast"` | HTTP 400, the same, twice |
+| `gpt-6-luna` | `"priority"`, or left out | 200 |
+
+So D277 stands: `"fast"` is only the tier's name in the models list
+(`additional_speed_tiers`) and in telemetry; the request asks for it as
+`"priority"`. The sample was not what goes on the wire. No change to what is
+sent.
+
 Tests:
 - `fast-mode.test.js`: another model named for the turn (turn and Overview),
   the record moved to another model with `fast` left on, a model no longer
