@@ -2606,7 +2606,21 @@ async function refreshLiveTurns() {
   }
 }
 
-const COMPOSER_HINT = 'Enter sends · Shift+Enter adds a line';
+/**
+ * Whether Enter is the only key there is (D280).
+ *
+ * A phone's keyboard has no Shift+Enter, so "Enter sends" left it no way to
+ * write a second line. Where the only pointer is a finger, Enter adds a line
+ * and Send sends. A tablet with a trackpad or mouse has a fine pointer too, and
+ * most likely a keyboard with it, so it keeps Enter to send.
+ */
+function enterAddsLine() {
+  return matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
+}
+
+const COMPOSER_HINT = enterAddsLine()
+  ? 'Send sends · Enter adds a line'
+  : 'Enter sends · Shift+Enter adds a line';
 
 /**
  * The rate-limit countdown, which outlives the event that started it.
@@ -4236,12 +4250,25 @@ new ResizeObserver(() => {
   setSettings({ composerHeight: height });
 }).observe(input);
 
+/**
+ * Enter sends, except where it is the only way to start a new line (a phone),
+ * and never while an input method is still composing: the Enter that picks a
+ * Chinese or Japanese candidate is not the Enter that sends (D280).
+ */
+function enterSends(e) {
+  if (e.key !== 'Enter' || e.shiftKey) return false;
+  if (e.isComposing || e.keyCode === 229) return false;
+  return !enterAddsLine();
+}
+
 input.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey) {
+  if (enterSends(e)) {
     e.preventDefault();
     el('composer').requestSubmit();
   }
 });
+// The page is written with the desktop line; a phone gets its own from the start.
+for (const hint of document.querySelectorAll('.composer-hint')) hint.textContent = COMPOSER_HINT;
 
 el('composer').addEventListener('submit', (e) => {
   e.preventDefault();

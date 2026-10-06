@@ -276,6 +276,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D277](#d277) | Codex Fast mode is `service_tier: "priority"`, switched per conversation | 2026-10-06 |
 | [D278](#d278) | In-turn compaction changes each result as few times as it can, so the cached prefix holds | 2026-10-06 |
 | [D279](#d279) | The Claude subscription and Antigravity retry on the shared rule; Claude's 401 refresh runs; a fallback to Haiku is said beside the reply | 2026-10-06 |
+| [D280](#d280) | On a phone Enter adds a line, and no Enter that picks an input-method candidate sends | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -15059,3 +15060,38 @@ answered.
 Root `npm test`: 1,585 total, 1,571 passing, 3 failing, 7 cancelled, 4 skipped;
 the only failure the baseline does not have is `turn-written`'s timing test,
 which fails on an unchanged HEAD too.
+
+## D280
+
+### On a phone Enter adds a line, and no Enter that picks an input-method candidate sends
+
+**A phone could not write a second line.** Enter sent, and the hint said
+Shift+Enter adds a line, but a phone keyboard has no Shift+Enter. Every message
+from a phone was one line.
+
+**Now Enter adds a line wherever the only pointer is a finger, and Send sends.**
+The test is `matchMedia('(pointer: coarse)')` without `(any-pointer: fine)`, in
+`enterAddsLine()`. A tablet with a trackpad or a mouse has a fine pointer, and
+most likely the keyboard that comes with it, so it keeps Enter to send. The
+hint follows: "Send sends · Enter adds a line" on a phone. It is set at load,
+because the page is written with the desktop line. The textarea carries
+`enterkeyhint="enter"`, so the phone keyboard shows a return key rather than
+"Go".
+
+**Enter never sends while an input method is composing,** on any device. The
+Enter that picks a Chinese or Japanese candidate arrived as an ordinary Enter
+and sent a half-typed message. `enterSends()` now returns false for
+`isComposing`, and for `keyCode` 229, which some browsers report instead.
+
+Tests: `composer-enter.test.js` (5), lifted and run against a stand-in
+`matchMedia`. It covers a desktop, a phone, a tablet with a trackpad, the
+composing Enter, the hint, and the markup. Three mutations, all caught.
+
+Live, in Chrome with touch emulation on a separate agent:
+- the desktop hint, and Enter sending;
+- the phone media query matching, and the phone hint;
+- Enter giving `line one⏎line two` without sending, and Send sending both
+  lines.
+
+Root `npm test`: 1,589 total, 1,574 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
