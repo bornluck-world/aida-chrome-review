@@ -108,6 +108,7 @@ test('a conversation keeps its own Fast, and a turn on Codex asks for it', async
   let shown = null;
   const provider = {
     name: 'codex', type: 'codex', model: 'gpt-6-luna', supportsTools: true,
+    options: { fastModels: ['gpt-6-luna', 'gpt-6-sol'] },
     describe: (args) => { shown = args ?? null; return { model: 'gpt-6-luna', stream: true, effort: null, thinking: null, serviceTier: args?.serviceTier ?? null }; },
     async *stream(request) {
       asked = request;
@@ -133,6 +134,28 @@ test('a conversation keeps its own Fast, and a turn on Codex asks for it', async
   assert.equal(asked.serviceTier, 'priority');
   await call('POST', '/chat/preview', { provider: 'codex', sessionId: s.id });
   assert.equal(shown.serviceTier, 'priority', 'and Overview describes the same request');
+
+  // On another model it is not either, though that model has the tier: the
+  // switch is bound to the model, as the dropdown is (D282). A subagent call
+  // that names another model is this case.
+  await call('POST', '/chat', { provider: 'codex', model: 'gpt-6-sol', sessionId: s.id, messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(asked.serviceTier, null, 'another model named for the turn');
+  await call('POST', '/chat/preview', { provider: 'codex', model: 'gpt-6-sol', sessionId: s.id });
+  assert.equal(shown.serviceTier ?? null, null, 'and Overview agrees');
+  agent.ctx.sessions.update(s.id, { model: 'gpt-6-sol' });
+  await call('POST', '/chat', { provider: 'codex', model: 'gpt-6-luna', sessionId: s.id, messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(asked.serviceTier, null, 'the record moved to another model, Fast left on');
+  agent.ctx.sessions.update(s.id, { model: 'gpt-6-luna' });
+
+  // Nor where the provider no longer offers it: a model without the tier
+  // answers 400 `Unsupported service_tier`.
+  provider.options = { fastModels: ['gpt-6-sol'] };
+  await call('POST', '/chat', { provider: 'codex', model: 'gpt-6-luna', sessionId: s.id, messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(asked.serviceTier, null, 'no longer offered for this model');
+  provider.options = {};
+  await call('POST', '/chat', { provider: 'codex', model: 'gpt-6-luna', sessionId: s.id, messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(asked.serviceTier, null, 'a provider that offers no tier at all');
+  provider.options = { fastModels: ['gpt-6-luna', 'gpt-6-sol'] };
 
   // On another provider it is not this conversation's to ask for.
   agent.ctx.sessions.update(s.id, { provider: 'claude' });

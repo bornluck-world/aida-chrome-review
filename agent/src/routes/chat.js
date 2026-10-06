@@ -466,6 +466,20 @@ function namedModel(body, provider) {
 }
 
 /**
+ * The service tier a turn asks for: Codex's `priority`, only when this
+ * conversation has it on for **this provider and this model**, and the
+ * provider still offers it there (D277, D282). The panel's dropdown is bound
+ * to the model the same way; reading the provider alone sent `priority` to a
+ * subagent call made on another model, or after the model changed by any path
+ * but Apply — and a model without the tier answers 400.
+ */
+function serviceTierFor(session, provider, model) {
+  if (session?.fast !== true || session.provider !== provider.name || session.model !== model) return null;
+  const offered = provider.options?.fastModels;
+  return Array.isArray(offered) && offered.includes(model) ? 'priority' : null;
+}
+
+/**
  * How much this turn's model can hold, for the in-turn tool compaction.
  *
  * This used to read `describe().contextSize || describe().maxTokens || 128000`,
@@ -901,10 +915,10 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         // nothing was naming one.
         model,
         effort: body.effort,
-        // Codex's Fast mode, when this conversation has it on and is on this
-        // provider (D277). Read from the record, which Apply writes before any
-        // turn; only Codex reads it.
-        serviceTier: session?.fast === true && session.provider === provider.name ? 'priority' : null,
+        // Codex's Fast mode, when this conversation has it on for this
+        // provider and model (D277, D282). Read from the record, which Apply
+        // writes before any turn; only Codex reads it.
+        serviceTier: serviceTierFor(session, provider, model),
         signal: turn.signal,
         sessionId: session?.id ?? body.sessionId ?? null,
         // For adapters whose runtime calls the tool itself rather than
@@ -1210,7 +1224,7 @@ export function chatRoutes(ctx) {
       // reasoning effort actually being sent, the thinking toggle. Resolved by
       // the same code the turn runs, so this is a view of the request rather
       // than a second opinion about it.
-      parameters: describeTurn(provider, tools, model, effort, onThisProvider && session?.fast === true ? 'priority' : null),
+      parameters: describeTurn(provider, tools, model, effort, serviceTierFor(session, provider, model)),
       // As it goes out. An adapter that adds to the system text on the way —
       // Claude's subscription puts its billing line first — says so through
       // `wireSystem`, or this pane, its count and the token count beside it

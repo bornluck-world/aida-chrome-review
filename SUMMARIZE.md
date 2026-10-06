@@ -278,6 +278,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D279](#d279) | The Claude subscription and Antigravity retry on the shared rule; Claude's 401 refresh runs; a fallback to Haiku is said beside the reply | 2026-10-06 |
 | [D280](#d280) | On a phone Enter adds a line, and no Enter that picks an input-method candidate sends | 2026-10-06 |
 | [D281](#d281) | The agent limit comes from config.json, a subagent's reply is kept whole, 400/404/422 retry once, and Codex's tier is a dropdown | 2026-10-06 |
+| [D282](#d282) | Codex's tier is asked for only on the model it was set for, and only where it is offered | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -15161,6 +15162,42 @@ Tests:
 10 mutations, all caught. Live in Chrome: the dropdown sits inside the model
 group, after the effort select, at its height; an 81-line reply opens with its
 last line in view and its first scrolled out.
+
+Root `npm test`: 1,597 total, 1,582 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
+
+## D282
+
+### Codex's tier is asked for only on the model it was set for, and only where it is offered
+
+A recheck of D281's dropdown found the agent less careful than the panel
+(`fix(codex)`).
+
+**The bug.** The panel binds x1.5 to a provider *and* a model: it reads x1.5
+only when the conversation has `fast` on and is bound to the model shown. The
+agent checked only the provider, so `service_tier: "priority"` went out in
+three cases the dropdown would show as x1.0:
+- **A subagent call naming another Codex model.** The child conversation's
+  `fast` went along to the model the attachment chose.
+- **A model changed by any path but Apply** (another device, a direct
+  `PATCH`). `fast` stayed on and followed the new model.
+- **A model the tier is no longer offered for.** Codex answers
+  `Unsupported service_tier` with HTTP 400, which after D281's one retry fails
+  the turn.
+
+**The fix.** One rule, `serviceTierFor(session, provider, model)` in
+`routes/chat.js`, decides the tier for both the turn and Overview. It is
+`"priority"` only when the conversation has `fast` on, the turn runs on the
+conversation's own provider and model, and the provider's
+`options.fastModels` includes that model. Otherwise nothing is sent. The API
+key path still drops it, as before.
+
+Tests:
+- `fast-mode.test.js`: another model named for the turn (turn and Overview),
+  the record moved to another model with `fast` left on, a model no longer
+  offered, and a provider offering no tier all send nothing.
+
+2 mutations (drop the model check, drop the offered check), both caught.
 
 Root `npm test`: 1,597 total, 1,582 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.
