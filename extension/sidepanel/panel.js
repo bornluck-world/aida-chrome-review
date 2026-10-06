@@ -9800,6 +9800,9 @@ function parameterLines(p) {
     : p.thinking === true ? 'on' : p.thinking === false ? 'off' : String(p.thinking);
   lines.push(`thinking: ${thinking}`);
   if (Number.isFinite(p.temperature)) lines.push(`temperature: ${p.temperature}`);
+  // How this request is cached, named even when nothing asks for it: a prompt
+  // re-read at full price every turn is the cost nobody sees otherwise (D276).
+  lines.push(`cache: ${p.cache ?? 'none sent'}`);
   lines.push(`tools offered: ${p.tools ?? 0}`);
   lines.push(`stream: ${p.stream ? 'yes' : 'no'}`);
   return lines.join('\n');
@@ -9811,7 +9814,24 @@ function renderSentBody() {
   const { system, tools, skills, trimmedSkills, parameters } = lastPreview;
 
   const blocks = [];
-  if (system) blocks.push(['system', system]);
+  /*
+   * The system prompt as the parts it is sent in, in that order, with a
+   * breakpoint drawn where the adapter puts one (D276). The order is the
+   * point: a cached prefix ends at the first part that changes, so what
+   * changes least goes first and memory goes last. An agent too old to send
+   * the parts still gets the one block.
+   */
+  const parts = Array.isArray(lastPreview.systemParts) && lastPreview.systemParts.length ? lastPreview.systemParts : null;
+  const markers = Array.isArray(parameters?.cacheMarkers) ? parameters.cacheMarkers : [];
+  if (parts) {
+    const lastStable = parts.reduce((at, part, i) => (part.stable ? i : at), -1);
+    parts.forEach((part, i) => {
+      blocks.push([`system · ${part.label}`, part.text]);
+      if (i === lastStable && markers.includes('stable')) blocks.push(['◆ cache breakpoint · end of stable system', '']);
+    });
+  } else if (system) {
+    blocks.push(['system', system]);
+  }
   // The live portion, which is what a turn sends. The archive behind it is not
   // on the wire, and a preview that showed it would report a request several
   // times the size of the one that goes out — the compaction summary standing
@@ -9834,6 +9854,8 @@ function renderSentBody() {
    * moment the pane opens, which is the only moment there is.
    */
   if (draft) blocks.push(['you · unsent', draft]);
+  // The other breakpoint is on whatever is last when the turn goes out.
+  if (markers.includes('end')) blocks.push(['◆ cache breakpoint · end of request', '']);
 
   const body = blocks.map(([label, text]) => `── ${label} ──\n${text}`).join('\n\n');
   /*

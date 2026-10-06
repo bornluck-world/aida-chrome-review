@@ -554,6 +554,11 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       effort: body.reasoning?.effort ?? null,
       thinking: body.chat_template_kwargs?.enable_thinking ?? null,
       temperature: null,
+      // OpenRouter's own two (D274): the conversation as `session_id`, and a
+      // top-level breakpoint at the end of the request. Elsewhere, nothing.
+      ...(isOpenRouter
+        ? { cache: 'ephemeral · end of request · session_id = conversation id', cacheMarkers: ['end'] }
+        : {}),
       contextSize: null,
     };
   }

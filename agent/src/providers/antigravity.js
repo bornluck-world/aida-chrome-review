@@ -466,6 +466,9 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       // Anthropic side requires: a temperature other than 1 with thinking on is
       // a rejected request, not a cooler one.
       temperature: thinkingBudget === null ? temperature : null,
+      // Nothing in the body asks for it: Google matches the prefix itself,
+      // and `sessionId` is the IDE's, not a cache key (D275, D276).
+      cache: 'implicit prefix match',
       contextSize: null,
     };
   }
@@ -658,6 +661,11 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       ...doneEvent(stopReasonOf(finishReason), {
         prompt_tokens: usage.promptTokenCount,
         completion_tokens: completion || usage.candidatesTokenCount,
+        // The part of the prompt Google served from its cache. A breakdown of
+        // `promptTokenCount`, which already counts it, so the prompt's size
+        // stays as it was (D276).
+        ...(Number.isFinite(usage.cachedContentTokenCount)
+          ? { cache_read_input_tokens: usage.cachedContentTokenCount } : {}),
       }),
       // The verbatim replay, for the next round of a tool loop.
       content: modelParts,

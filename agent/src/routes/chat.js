@@ -258,13 +258,37 @@ function workdirBlock(ctx, session, tools) {
   ].join('\n');
 }
 
-function memoryBlock(ctx, sessionId) {
-  if (!sessionId || !ctx.sessions) return '';
+/** What AIDA remembers, and the summary of what the conversation dropped, as two parts. */
+function memoryParts(ctx, sessionId) {
+  if (!sessionId || !ctx.sessions) return { long: '', short: '' };
   const { long, short } = ctx.sessions.memoryFor(sessionId);
-  return [
-    long ? `## What AIDA remembers\n\n${long}` : '',
-    short ? `## Conversation so far\n\n${short}` : '',
-  ].filter(Boolean).join('\n\n');
+  return {
+    long: long ? `## What AIDA remembers\n\n${long}` : '',
+    short: short ? `## Conversation so far\n\n${short}` : '',
+  };
+}
+
+/**
+ * The system prompt as the parts it is made of, in the order they are sent.
+ *
+ * **From what changes least to what changes most** (D276). Every vendor caches
+ * a prompt by its prefix, and a change anywhere is a miss from there on. Memory
+ * changes on every compaction and every long-memory edit — long memory is
+ * shared, so an edit anywhere is a change in every conversation — and it used
+ * to sit ahead of the skills, so each of those re-read the skills and the
+ * working directory at full price. Now the instruction, the skills and the
+ * working directory are one stable prefix, and memory follows it.
+ *
+ * `stable` marks the prefix. Claude puts a cache breakpoint at its end, so a
+ * memory change still reads it back; Overview draws the breakpoint there.
+ */
+function systemPartsOf(parts) {
+  return parts.filter((part) => part.text);
+}
+
+/** The parts joined, as every adapter but Claude's sends them. */
+function joinParts(parts) {
+  return parts.map((part) => part.text).join('\n\n');
 }
 
 /**
@@ -337,23 +361,35 @@ function composeSystem(ctx, provider, requestSystem, session = null, model = nul
     },
   });
 
-  // Order matters, and it is: what the caller asked for, then what AIDA
-  // remembers, then how to do things. The caller's text stays first so nothing
-  // added here can quietly override it; memory is *facts* and sits next to
-  // them; skills are procedure and come last, as they always have.
-  const memory = memoryBlock(ctx, session?.id);
+  // Order matters, and it is: what the caller asked for, then how to do
+  // things, then what AIDA remembers. The caller's text stays first so nothing
+  // added here can quietly override it. Memory comes last because it changes
+  // most, and a cached prefix ends at the first change (D276); the working
+  // directory joins the stable part in `composeTurn`.
+  const memory = memoryParts(ctx, session?.id);
+  const tail = [
+    { label: 'memory', text: memory.long, stable: false },
+    { label: 'conversation so far', text: memory.short, stable: false },
+  ];
   if (chosen.length === 0) {
-    return { system: [requestSystem, memory].filter(Boolean).join('\n\n'), tools: null, used: [], trimmed: [] };
+    const parts = systemPartsOf([{ label: 'instruction', text: requestSystem ?? '', stable: true }, ...tail]);
+    return { system: joinParts(parts), parts, tools: null, used: [], trimmed: [] };
   }
 
   const { text, tools, trimmed } = composeSkills(chosen);
-  const system = [requestSystem, memory, text].filter(Boolean).join('\n\n');
+  const parts = systemPartsOf([
+    { label: 'instruction', text: requestSystem ?? '', stable: true },
+    { label: 'skills', text, stable: true },
+    ...tail,
+  ]);
+  const system = joinParts(parts);
   // `used` is what actually went in, not what was chosen. A skill over the
   // character budget is skipped whole — `composeSkills` does not truncate it —
   // so reporting the chosen list made Overview name a skill that was not in the
   // prompt it claimed to be showing. A preview that lies is worse than none.
   return {
     system,
+    parts,
     tools,
     used: chosen.map((sk) => sk.id).filter((id) => !trimmed.includes(id)),
     trimmed,
@@ -379,7 +415,7 @@ function sessionOf(ctx, id) {
  * offered, and it is never offered `ask_agent` itself — depth one.
  */
 function composeTurn(ctx, provider, requestSystem, session, model = null, { delegated = null } = {}) {
-  const { system, tools: requested, used, trimmed } = composeSystem(ctx, provider, requestSystem, session, model);
+  const { parts: composed, tools: requested, used, trimmed } = composeSystem(ctx, provider, requestSystem, session, model);
   let shellTools = toolsFor(ctx, provider, requested, session?.tools ?? null);
   if (delegated) {
     const allowed = new Set(delegated.parentTools ?? []);
@@ -390,7 +426,15 @@ function composeTurn(ctx, provider, requestSystem, session, model = null, { dele
   const workdir = workdirBlock(ctx, session, shellTools);
   const agents = agentTool(ctx, session, { delegated: Boolean(delegated), provider });
   const tools = agents ? [...shellTools, agents] : shellTools;
-  return { system: [system, workdir].filter(Boolean).join('\n\n'), tools, used, trimmed };
+  // The working directory is part of the stable prefix: it is fixed for the
+  // conversation. It goes after the last stable part, ahead of memory.
+  const lastStable = composed.reduce((at, part, i) => (part.stable ? i : at), -1);
+  const parts = systemPartsOf([
+    ...composed.slice(0, lastStable + 1),
+    { label: 'working directory', text: workdir, stable: true },
+    ...composed.slice(lastStable + 1),
+  ]);
+  return { system: joinParts(parts), systemParts: parts, tools, used, trimmed };
 }
 
 /**
@@ -721,7 +765,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
 
   const started = turn.startedAt;
   const session = sessionOf(ctx, body.sessionId);
-  const { system, tools, used: skillsUsed } = composeTurn(ctx, provider, body.system, session, model, { delegated });
+  const { system, systemParts, tools, used: skillsUsed } = composeTurn(ctx, provider, body.system, session, model, { delegated });
   // Every command this turn runs lands in the conversation's own directory,
   // which is also what the prompt above told the model.
   const cwd = session ? sessionWorkdir(ctx.config, session.id) : null;
@@ -848,6 +892,9 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
       for await (const event of provider.stream({
         messages: conversation,
         system,
+        // The same text as its parts, for an adapter that marks where the
+        // stable prefix ends (Claude, D276). Every other adapter sends `system`.
+        systemParts,
         tools,
         // Every round of this loop, from the one decision above. This is the
         // whole of the fix: the adapters already honour a named model, and
@@ -1146,7 +1193,10 @@ export function chatRoutes(ctx) {
     const effort = typeof req.body?.effort === 'string' && req.body.effort
       ? req.body.effort
       : (onThisProvider && typeof session?.effort === 'string' && session.effort ? session.effort : null);
-    const { system, tools, used, trimmed } = composeTurn(ctx, provider, req.body?.system, session, model);
+    const { system, systemParts, tools, used, trimmed } = composeTurn(ctx, provider, req.body?.system, session, model);
+    // A line the adapter puts ahead of everything — Claude's billing line on
+    // its subscription — is the first part, and it is stable.
+    const lead = provider.wireSystem ? provider.wireSystem('') : '';
     res.json({
       provider: provider.name,
       model,
@@ -1161,6 +1211,10 @@ export function chatRoutes(ctx) {
       // `wireSystem`, or this pane, its count and the token count beside it
       // are short by what was added.
       system: (provider.wireSystem ? provider.wireSystem(system ?? '') : system) ?? '',
+      // The same text as the parts it is sent in, in order, each labelled and
+      // marked stable or not, so Overview can show where the cached prefix
+      // ends (D276).
+      systemParts: [...(lead ? [{ label: 'billing line', text: lead, stable: true }] : []), ...systemParts],
       skills: used,
       // Chosen for this turn and then dropped for want of room. Named rather
       // than swallowed: a skill that is enabled, applies, and still is not in

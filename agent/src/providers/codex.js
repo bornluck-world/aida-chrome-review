@@ -135,6 +135,9 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       // Forwarded on the Responses path when a caller names one; the route
       // never does, so a chat turn carries none.
       temperature: !viaKey && Number.isFinite(temperature) ? temperature : null,
+      // OpenAI caches a matching prefix on its own; the key keeps a
+      // conversation's requests together, so its prefix is found again (D276).
+      cache: 'prompt_cache_key = conversation id',
       contextSize: null,
     };
   }
@@ -143,7 +146,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     return estimateTokens(text);
   }
 
-  async function* stream({ messages = [], system, tools, toolChoice, executeTool, effort: turnEffort, signal, model: reqModel, maxTokens, temperature, thinkingBudget } = {}) {
+  async function* stream({ messages = [], system, tools, toolChoice, executeTool, effort: turnEffort, signal, model: reqModel, maxTokens, temperature, thinkingBudget, sessionId = null } = {}) {
     if (!connected()) {
       yield errorEvent(new ProviderError('not_connected', 'Not signed in to Codex — connect it on the Subs tab.'));
       return;
@@ -171,6 +174,39 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     // model was never told they existed and the turn could only be prose.
     const sendTools = Boolean(tools?.length);
     const runTools = sendTools && typeof executeTool === 'function';
+    // The conversation, as OpenAI's `prompt_cache_key` (D276).
+    const cacheKey = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+
+    /*
+     * What the whole turn cost, over every round this adapter runs itself —
+     * cache reads and writes included, the way D274 banks them for
+     * OpenRouter. Declared here because both branches bank into it: it sat
+     * inside the subscription branch, so the API-key branch's first finished
+     * round threw a ReferenceError (D276).
+     */
+    const spent = { prompt: 0, completion: 0, calls: 0, reported: false };
+    const bank = (u) => {
+      if (!u) return;
+      spent.calls += 1;
+      const p = u.turnPrompt ?? u.prompt_tokens ?? u.input_tokens;
+      const c = u.turnCompletion ?? u.completion_tokens ?? u.output_tokens;
+      if (Number.isFinite(p)) { spent.prompt += p; spent.reported = true; }
+      if (Number.isFinite(c)) { spent.completion += c; spent.reported = true; }
+      if (Number.isFinite(u.cache_read_input_tokens)) spent.cached = (spent.cached ?? 0) + u.cache_read_input_tokens;
+      if (Number.isFinite(u.cache_creation_input_tokens)) spent.cacheWrite = (spent.cacheWrite ?? 0) + u.cache_creation_input_tokens;
+    };
+    const turnTotals = (roundUsage) => (spent.reported
+      ? {
+          ...roundUsage,
+          prompt_tokens: roundUsage?.prompt_tokens ?? spent.prompt,
+          completion_tokens: roundUsage?.completion_tokens ?? spent.completion,
+          turnPrompt: spent.prompt,
+          turnCompletion: spent.completion,
+          turnCalls: spent.calls,
+          ...(spent.cached !== undefined ? { turnCached: spent.cached } : {}),
+          ...(spent.cacheWrite !== undefined ? { turnCacheWrite: spent.cacheWrite } : {}),
+        }
+      : roundUsage);
 
     if (!viaKey) {
       // ChatGPT subscription backend (Responses API)
@@ -242,15 +278,6 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       if (accountId) headers['ChatGPT-Account-Id'] = accountId;
 
       const guard = createLoopGuard(REPEAT_LIMIT);
-      const spent = { prompt: 0, completion: 0, calls: 0, reported: false };
-      const bank = (u) => {
-        if (!u) return;
-        spent.calls += 1;
-        const p = u.turnPrompt ?? u.prompt_tokens ?? u.input_tokens;
-        const c = u.turnCompletion ?? u.completion_tokens ?? u.output_tokens;
-        if (Number.isFinite(p)) { spent.prompt += p; spent.reported = true; }
-        if (Number.isFinite(c)) { spent.completion += c; spent.reported = true; }
-      };
 
       while (true) {
         const reqBody = {
@@ -271,6 +298,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           ...(params.temperature !== null ? { temperature: params.temperature } : {}),
           ...(sendTools ? { tools: asResponsesTools(tools) } : {}),
           ...(sendTools && toolChoice ? { tool_choice: toResponsesToolChoice(toolChoice) } : {}),
+          ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
         };
         if (effort && effort !== 'none') {
           reqBody.reasoning = { effort, summary: 'auto' };
@@ -357,12 +385,20 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
                 if (data.type === 'response.done' || data.type === 'response.completed') {
                   const u = data.response?.usage || data.usage;
                   if (u) {
+                    // `input_tokens_details`, plural, as codex.exe's own
+                    // `ResponseCompletedUsage` reads it; this read the
+                    // singular, so a cached prefix was never seen (D276).
+                    // `input_tokens` is the whole prompt, the cache a
+                    // breakdown inside it.
+                    const details = u.input_tokens_details ?? u.input_token_details;
                     roundUsage = {
                       prompt_tokens: u.input_tokens ?? u.prompt_tokens,
                       completion_tokens: u.output_tokens ?? u.completion_tokens,
                       total_tokens: u.total_tokens,
-                      input_token_details: u.input_token_details,
-                      output_token_details: u.output_token_details,
+                      input_tokens_details: details,
+                      output_tokens_details: u.output_tokens_details ?? u.output_token_details,
+                      ...(Number.isFinite(details?.cached_tokens) ? { cache_read_input_tokens: details.cached_tokens } : {}),
+                      ...(Number.isFinite(details?.cache_write_tokens) ? { cache_creation_input_tokens: details.cache_write_tokens } : {}),
                     };
                   }
                 } else if (data.type === 'response.reasoning_summary_text.delta' && data.delta) {
@@ -417,17 +453,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         }
 
         if (currentCalls.length === 0 || !runTools) {
-          const finalUsage = spent.reported
-            ? {
-                ...roundUsage,
-                prompt_tokens: roundUsage?.prompt_tokens ?? spent.prompt,
-                completion_tokens: roundUsage?.completion_tokens ?? spent.completion,
-                turnPrompt: spent.prompt,
-                turnCompletion: spent.completion,
-                turnCalls: spent.calls,
-              }
-            : roundUsage;
-          yield doneEvent('end_turn', finalUsage);
+          yield doneEvent('end_turn', turnTotals(roundUsage));
           return;
         }
 
@@ -496,6 +522,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           model,
           messages: conversation,
           stream: true,
+          ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
           ...(sendTools ? { tools: asChatCompletionsTools(tools) } : {}),
           ...(sendTools && toolChoice ? { tool_choice: toResponsesToolChoice(toolChoice) } : {}),
         };
@@ -589,9 +616,11 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
                   }
                 }
                 if (data.usage) {
+                  const cached = data.usage.prompt_tokens_details?.cached_tokens;
                   roundUsage = {
                     prompt_tokens: data.usage.prompt_tokens ?? data.usage.input_tokens,
                     completion_tokens: data.usage.completion_tokens ?? data.usage.output_tokens,
+                    ...(Number.isFinite(cached) ? { cache_read_input_tokens: cached } : {}),
                   };
                 }
               } catch {}
@@ -619,17 +648,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         }
 
         if (validCalls.length === 0 || !runTools) {
-          const finalUsage = spent.reported
-            ? {
-                ...roundUsage,
-                prompt_tokens: roundUsage?.prompt_tokens ?? spent.prompt,
-                completion_tokens: roundUsage?.completion_tokens ?? spent.completion,
-                turnPrompt: spent.prompt,
-                turnCompletion: spent.completion,
-                turnCalls: spent.calls,
-              }
-            : roundUsage;
-          yield doneEvent('end_turn', finalUsage);
+          yield doneEvent('end_turn', turnTotals(roundUsage));
           return;
         }
 

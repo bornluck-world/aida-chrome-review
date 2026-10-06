@@ -40,16 +40,17 @@ Decisions this rests on (from the 2026-10-06 captures and the handover):
 
 ## D276 — cache control, and Overview's order
 
-- [ ] System order: instruction → skills → working directory, then long memory → conversation summary
-- [ ] Claude: stable system block with `{type:'ephemeral'}`, memory its own block after it, top-level marker kept; no `ttl`, no `scope`, no extra beta flags
-- [ ] Claude: the uncommitted 1-hour usage parsing dropped
-- [ ] Antigravity: `cachedContentTokenCount` reported as cache reads
-- [ ] Codex: `input_tokens_details` read (old name as fallback), cached reads and writes banked across rounds
-- [ ] Codex: `prompt_cache_key` = conversation id
-- [ ] Overview: system shown as labelled parts in wire order with the cache marker; a `cache` parameter line
-- [ ] Tests, mutation check, full suite against the baseline
-- [ ] Live: Claude second request reads the cache, and after a memory edit still reads the stable part; Codex accepted with the key and reports cached tokens; Antigravity reports cache reads
-- [ ] SUMMARIZE.md D276, PLAN.md
+- [x] System order: instruction → skills → working directory, then long memory → conversation summary
+- [x] Claude: stable system block with `{type:'ephemeral'}`, memory its own block after it, top-level marker kept; no `ttl`, no `scope`, no extra beta flags
+- [x] Claude: the uncommitted 1-hour usage parsing dropped
+- [x] Antigravity: `cachedContentTokenCount` reported as cache reads
+- [x] Codex: `input_tokens_details` read (old name as fallback), cached reads and writes banked across rounds; the API-key path's `ReferenceError` fixed
+- [x] Codex: `prompt_cache_key` = conversation id
+- [x] Overview: system shown as labelled parts in wire order with the cache marker; a `cache` parameter line
+- [x] Tests, mutation check, full suite against the baseline
+- [x] Live: Claude second request reads the cache, and after a memory edit still reads the stable part; Codex accepted with the key and reports cached tokens; Antigravity reports cache reads
+- [x] SUMMARIZE.md D276, PLAN.md
+- [ ] (later) `claude-opus-5` reads its cache about one time in four whatever is sent (Sonnet every time); backend-side, re-measure later
 - [ ] (later) GPT-5.6+ `prompt_cache_options` / `prompt_cache_breakpoint`, only if the backend accepts them
 
 ## D277 — Codex Fast mode

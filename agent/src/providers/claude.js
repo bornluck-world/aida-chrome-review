@@ -66,6 +66,31 @@ function isApiKey(token) {
  * from, and was read back from the cache on the next request. Claude Code
  * sends the line as a separate first block, which is the shape kept here.
  */
+/**
+ * The system prompt's parts as Claude's system blocks, with a cache breakpoint
+ * at the end of the stable prefix (D276).
+ *
+ * The parts come from the route in the order they are sent: the instruction,
+ * the skills and the working directory, which hold for the whole conversation,
+ * then memory, which changes on every compaction and every long-memory edit.
+ * A breakpoint is only written where a marker is, so with one at the end of
+ * the request alone a memory change missed everything after the tools. With
+ * one here too, it still reads the stable part back. Plain `ephemeral`: five
+ * minutes, no `ttl` and no `scope`, by decision.
+ *
+ * Returns null for no text at all, which leaves `system` off the request.
+ */
+export function systemBlocks(parts) {
+  const text = (list) => list.map((part) => part.text).filter(Boolean).join('\n\n');
+  const stable = text(parts.filter((part) => part.stable));
+  const changing = text(parts.filter((part) => !part.stable));
+  const blocks = [
+    ...(stable ? [{ type: 'text', text: stable, cache_control: { type: 'ephemeral' } }] : []),
+    ...(changing ? [{ type: 'text', text: changing }] : []),
+  ];
+  return blocks.length ? blocks : null;
+}
+
 export function withBillingHeader(system, { viaKey, header }) {
   if (viaKey) return system;
   if (!system) return header;
@@ -276,6 +301,10 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
        * caller passed: the route passes none, so a chat turn carries none.
        */
       temperature: !thinks && Number.isFinite(temperature) ? temperature : null,
+      // Two five-minute breakpoints: the end of the stable system prefix, and
+      // the end of the request (D271, D276).
+      cache: 'ephemeral 5m · end of stable system, end of request',
+      cacheMarkers: ['stable', 'end'],
       contextSize: null,
     };
   }
@@ -284,7 +313,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     return estimateTokens(text);
   }
 
-  async function* stream({ messages = [], system, tools, toolChoice, effort: turnEffort, signal, model: reqModel, maxTokens, temperature, thinkingBudget } = {}) {
+  async function* stream({ messages = [], system, systemParts = null, tools, toolChoice, effort: turnEffort, signal, model: reqModel, maxTokens, temperature, thinkingBudget } = {}) {
     if (!connected()) {
       yield errorEvent(new ProviderError('not_connected', 'Not signed in to Claude — connect it on the Subs tab.'));
       return;
@@ -345,7 +374,10 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     const thinkingAsked = params.thinkingFields.thinking;
     const wantsReasoning = thinkingAsked?.type === 'enabled' || thinkingAsked?.display === 'summarized';
     const viaKey = isApiKey(token);
-    const effectiveSystem = withBillingHeader(system, { viaKey, header: billingHeader() });
+    // The route's parts when it sent them, so the stable prefix carries its
+    // own breakpoint; a gateway caller's `system` goes as it came.
+    const composed = Array.isArray(systemParts) && systemParts.length ? systemBlocks(systemParts) : system;
+    const effectiveSystem = withBillingHeader(composed, { viaKey, header: billingHeader() });
 
     const reqBody = {
       model,
@@ -367,7 +399,8 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
      * paid full input price for the whole history again. A top-level
      * `cache_control` puts the breakpoint on the last cacheable block, so each
      * turn writes the prefix and the next one reads it back at a tenth of the
-     * price. Skipped only when the caller has used every slot already.
+     * price. Skipped only when the caller has used every slot already. The
+     * stable system block carries the other one (`systemBlocks`, D276).
      */
     if (countCacheBreakpoints(reqBody) < MAX_CACHE_BREAKPOINTS) {
       reqBody.cache_control = { type: 'ephemeral' };

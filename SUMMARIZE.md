@@ -272,6 +272,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D273](#d273) | Capabilities and skills on two shelves, and skills installed from GitHub, a folder or a zip | 2026-10-05 |
 | [D274](#d274) | OpenRouter caches the prefix, keyed by the conversation, and the gateway counts the cache once | 2026-10-06 |
 | [D275](#d275) | The official clients' request fields: user agents, the billing line, and Antigravity's envelope, session and level | 2026-10-06 |
+| [D276](#d276) | Prompt caching: the system prompt from stable to changing, Claude's second breakpoint, every adapter's cache counts, and Overview's order | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -14837,3 +14838,93 @@ skipped. Against the baseline, "Claude without an extension uses full
 configured fallbacks" now passes, and `turn-written.test.js`'s "a question and
 its reply are written by the agent" fails — it fails on an unchanged HEAD
 worktree too, run three times.
+
+## D276
+
+### Prompt caching: the system prompt from stable to changing, Claude's second breakpoint, every adapter's cache counts, and Overview's order
+
+The cache work deferred from [D270](#d270) (K5, K6) and [D275](#d275), with the
+decisions taken on 2026-10-06: Claude stays on five-minute breakpoints with no
+`ttl` and no `scope`; Antigravity's caching is Google's own prefix match;
+Codex sends `prompt_cache_key`.
+
+**The system prompt goes from what changes least to what changes most.** It was
+instruction → memory → conversation summary → skills → working directory.
+Every vendor caches by prefix and misses from the first change, and memory
+changes on every compaction and every long-memory edit — long memory is shared,
+so an edit anywhere is a change in every conversation. Each of those re-read the
+skills and the working directory at full price. Now: instruction → skills →
+working directory, the stable part, then memory → conversation summary.
+`composeTurn` returns the same text as labelled parts (`systemParts`), each
+marked stable or not, and the turn hands both to the provider.
+
+**Claude marks the end of the stable part.** A breakpoint is only written where
+a marker is, so with D271's one at the end of the request a memory change
+missed everything after the tools. `systemBlocks` sends the stable part as one
+block with `cache_control: { type: 'ephemeral' }` and memory as the next; the
+top-level marker stays. Two breakpoints of four, both five-minute. A gateway
+caller's plain `system` goes as it came.
+
+**Codex:**
+
+- **Its cache count was never read.** The usage block says
+  `input_tokens_details` (plural) — codex.exe's own `ResponseCompletedUsage`,
+  and confirmed live — and the parser read `input_token_details`. It now reads
+  both `cached_tokens` and `cache_write_tokens` into the Anthropic names the
+  gateway reads, and the API-key path reads `prompt_tokens_details.cached_tokens`.
+- **Banked across a turn's rounds** into `turnCached` / `turnCacheWrite`, as D274
+  does for OpenRouter.
+- **`prompt_cache_key`** is the conversation id, on both paths.
+- **The API-key path threw on every turn.** `spent` and `bank` were declared
+  inside the subscription branch, and the API-key branch called them: a
+  `ReferenceError` as its first round finished. Both now sit above the branch.
+
+**Antigravity** reports `cachedContentTokenCount` as `cache_read_input_tokens`.
+`promptTokenCount` already includes it, so the prompt's size is unchanged.
+
+**Overview** draws the system prompt as its parts, in the order they are sent —
+`system · billing line`, `· instruction`, `· skills`, `· working directory`,
+then `◆ cache breakpoint · end of stable system`, then `· memory` and
+`· conversation so far` — and `◆ cache breakpoint · end of request` after the
+messages, where the adapter places one. A **cache** line under parameters says
+how each request is cached, and `none sent` when nothing asks: Claude
+`ephemeral 5m · end of stable system, end of request`; Codex
+`prompt_cache_key = conversation id`; Antigravity `implicit prefix match`;
+OpenRouter `ephemeral · end of request · session_id = conversation id`.
+
+**Measured live, and what is not AIDA's to fix:**
+
+| Subscription | Identical second request |
+|---|---|
+| Claude, `claude-sonnet-5` and `-5-5`, `claude-haiku-4-5` | read the whole prefix, every time (9 of 9 on Sonnet) |
+| Claude, `claude-opus-5` | read it about one time in four (12 of 49), whatever was sent |
+| Codex, `gpt-6-astra` | read 6,272 of 6,424 once, then 0 on the next — best-effort |
+| Antigravity, `gemini-3.8-flash-low` | read 3,973 of 8,210 |
+| Antigravity, `claude-sonnet-5-5-low` | read 10,435 of 10,451 |
+
+**What the second breakpoint buys**, on Sonnet, with memory changed between two
+requests that are otherwise the same:
+
+| Layout | After the memory change |
+|---|---|
+| D276: breakpoint at the end of the stable part | read 7,624, wrote 35 |
+| D271: breakpoint at the end of the request only | read 0, wrote 7,660 |
+
+Opus was checked against the request, not assumed: the bodies of two missing
+requests are byte-identical; D271's single marker, the old billing line,
+`X-Claude-Code-Session-Id` held fixed (1 of 6 against 3 of 6 without, run
+interleaved) and one-hour markers (0 of 6 against 0 of 6) make no difference.
+The same requests read every time on Sonnet. So it is the backend's, and the
+five-minute decision stands.
+
+Tests: `cache-order.test.js` (10) — the order through the preview and through a
+real turn; Claude's blocks and markers, no `ttl` or `scope` anywhere, a gateway
+string left alone; Codex reading the plural, banking across a tool round, the
+key on every round and none without a conversation, and the API-key path
+finishing; Antigravity's count; Overview's cache line and breakpoints. Mutation
+check: 14 mutations, all caught.
+
+Root `npm test`: 1,569 total, 1,554 passing, 4 failing, 7 cancelled, 4 skipped.
+Against the baseline: the two `turn-written.test.js` timing tests fail (both
+fail on an unchanged HEAD), the D275-fixed Claude fallback test and the D265
+stop test pass.
