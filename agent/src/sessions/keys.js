@@ -1,0 +1,66 @@
+import { createHash } from 'node:crypto';
+
+/**
+ * The ids a conversation is known by upstream, made from its own AIDA id
+ * (D283).
+ *
+ * Stored on the record (`promptCacheKey`) so the file says what was sent, and
+ * derived rather than drawn so they never need syncing: the same conversation
+ * gives the same ids on every device, and a branch — which is a new
+ * conversation with an id of its own — gives new ones. Each purpose hashes the
+ * id with its own label, so no two of a conversation's ids are alike.
+ */
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-([47])[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+function bytesFor(id, purpose) {
+  return Buffer.from(createHash('sha256').update(`${purpose}\0${id}`).digest().subarray(0, 16));
+}
+
+function format(bytes) {
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function stamp(bytes, version) {
+  bytes[6] = (bytes[6] & 0x0f) | (version << 4);
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  return format(bytes);
+}
+
+/** When a `c-<base36 ms>-…` id was made, or null for an id that does not say. */
+function madeAt(id) {
+  const ms = /^c-([a-z0-9]{1,12})-/.exec(id ?? '')?.[1];
+  const n = ms ? parseInt(ms, 36) : NaN;
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Codex's `prompt_cache_key`: a UUIDv7, as the official client sends. Its
+ * time is the one in the id (`c-<base36 ms>-…`), when the conversation was
+ * made, and the rest comes from the id — so the id alone decides it.
+ * `createdAt` stands in only for an id that carries no time; it is not read
+ * otherwise, because it is taken a moment after the id and can differ by a
+ * millisecond.
+ */
+export function promptCacheKeyFor(id, createdAt = null) {
+  if (typeof id !== 'string' || !id) return null;
+  const at = madeAt(id) ?? (Number.isFinite(createdAt) && createdAt >= 0 ? createdAt : 0);
+  const bytes = bytesFor(id, 'prompt-cache-key');
+  let ms = BigInt(Math.floor(at)) & 0xffffffffffffn;
+  for (let i = 5; i >= 0; i -= 1) {
+    bytes[i] = Number(ms & 0xffn);
+    ms >>= 8n;
+  }
+  return stamp(bytes, 7);
+}
+
+/** Whether a stored value is a UUID of this version. */
+export function isUuid(value, version) {
+  return typeof value === 'string' && UUID.exec(value)?.[1] === String(version);
+}
+
+/** What a record carries, for a conversation with this id. */
+export function conversationKeys(id, createdAt = null) {
+  return { promptCacheKey: promptCacheKeyFor(id, createdAt) };
+}

@@ -31,7 +31,6 @@ Difficulty, on each point:
 
 ## perf(cache)
 
-- **easy** · Codex's `prompt_cache_key` is a UUIDv7, not the raw `c-…` conversation id, as the official client sends — decided. Stored on the conversation's record as `promptCacheKey` (`.aida/sessions/<id>.json`), and derived from its AIDA id: the timestamp from `createdAt`, the rest from a hash of the id, so it is the same on every device. Written when the conversation is created; one written before this gets its key on its next turn, derived the same way. A subagent's child has its own. A branch is a new conversation with its own id, so it gets a new key, derived from that id; the key is the agent's to write, never taken from a patch, so the copied lines do not carry the source's. Both Codex paths (subscription and API key) send it. Nothing else: no `thread_id`, `session_id` or `turn_id` on Codex — decided. Existing conversations miss the cache once. Overview's `cache:` line says `prompt_cache_key = UUIDv7 of the conversation`. Tests: stable, distinct, valid v7 with the right timestamp; on the wire through a stubbed `fetch`; live two-turn run, cached tokens on the second no worse.
 - **hard** · K7: the panel re-sends a turn's tool rounds flattened to prose (`withEvidence`), so the next turn misses the cache from that turn's first reply
 - **hard** · K8: local models share one sequence, so a conversation switch or a subagent on the same model re-reads the whole prompt
 
@@ -44,7 +43,7 @@ Difficulty, on each point:
 
 ## feat(subs)
 
-- **medium** · Antigravity's conversation ids, as the IDE sends them on `streamGenerateContent`. Derived from the conversation id beside `sessionIdFor` (no migration; a subagent's child gets its own); `sessionId` stays the int64.
+- **medium** · Antigravity's conversation ids, as the IDE sends them on `streamGenerateContent`; stored beside `promptCacheKey` (D283). Derived from the conversation id beside `sessionIdFor` (no migration; a subagent's child gets its own); `sessionId` stays the int64.
   - `request.labels.trajectory_id`: a UUIDv4 of the conversation, fixed for its life — settled. Six captured requests (`224916` Flows 12, 15; `233338` Flows 00, 03, 11, 14) carry one cascade (`280947c9-…`) and one trajectory (`c0646383-…`) across two sessions 45 minutes apart and four model switches, so neither time nor a model change starts a new one. The cascade is the conversation itself; the trajectory a second UUIDv4 derived from it, never the cascade's. Stored on the record as `trajectoryId` beside `promptCacheKey`, by the same rules: written at creation (or on the next turn for an older conversation), derived from the AIDA id, never from a patch, new for a branch. Not captured: whether a compaction starts a new trajectory — if it does, add the compaction count to what it is derived from.
   - `requestId`, at the top of the body: `agent/<cascade_uuid>/<timestamp_ms>/<trajectory_uuid>/<step_index>`, the cascade a second UUIDv4 of the conversation.
   - `request.labels.used_claude: "true"` on a Claude model; whether a Gemini turn sends `"false"` or nothing is not captured.

@@ -778,7 +778,11 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
   stream.signal.addEventListener('abort', leave, { once: true });
 
   const started = turn.startedAt;
-  const session = sessionOf(ctx, body.sessionId);
+  // A conversation from before the upstream ids existed gets them here, on
+  // its first turn since (D283).
+  const session = body.sessionId && ctx.sessions?.ensureKeys
+    ? ctx.sessions.ensureKeys(body.sessionId)
+    : sessionOf(ctx, body.sessionId);
   const { system, systemParts, tools, used: skillsUsed } = composeTurn(ctx, provider, body.system, session, model, { delegated });
   // Every command this turn runs lands in the conversation's own directory,
   // which is also what the prompt above told the model.
@@ -921,6 +925,8 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         serviceTier: serviceTierFor(session, provider, model),
         signal: turn.signal,
         sessionId: session?.id ?? body.sessionId ?? null,
+        // Codex's `prompt_cache_key`, as the record holds it (D283).
+        promptCacheKey: session?.promptCacheKey ?? null,
         // For adapters whose runtime calls the tool itself rather than
         // handing back a `tool_use` event to be looped on. Anthropic ignores
         // this and keeps its own loop below; the local adapter closes over it

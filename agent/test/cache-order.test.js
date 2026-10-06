@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { saveSub, setSubModels, setSubLimits } from '../src/subs/store.js';
 import { createCodexProvider } from '../src/providers/codex.js';
+import { promptCacheKeyFor } from '../src/sessions/keys.js';
 import { createClaudeSubProvider, CLAUDE_BILLING_HEADER, systemBlocks } from '../src/providers/claude.js';
 import { createAntigravityProvider } from '../src/providers/antigravity.js';
 import { forgetAccess } from '../src/subs/antigravity/auth.js';
@@ -256,8 +257,8 @@ test('Codex reads its cache from input_tokens_details, and banks it across a tur
     responsesRound({ cached: 900, input: 1100 }),
   ]);
   assert.equal(bodies.length, 2, 'a tool round, then the answer');
-  assert.equal(bodies[0].prompt_cache_key, 'c-abc');
-  assert.equal(bodies[1].prompt_cache_key, 'c-abc', 'the same key on every round');
+  assert.equal(bodies[0].prompt_cache_key, promptCacheKeyFor('c-abc'), 'a UUIDv7 made from the conversation (D283)');
+  assert.equal(bodies[1].prompt_cache_key, promptCacheKeyFor('c-abc'), 'the same key on every round');
 
   const u = done.usage;
   assert.equal(u.cache_read_input_tokens, 900, 'the last round, under the name the gateway reads');
@@ -265,7 +266,7 @@ test('Codex reads its cache from input_tokens_details, and banks it across a tur
   assert.equal(u.turnCached, 900);
   assert.equal(u.turnCacheWrite, 900);
   assert.equal(u.turnPrompt, 2100);
-  assert.equal(codex.describe().cache, 'prompt_cache_key = conversation id');
+  assert.equal(codex.describe().cache, 'prompt_cache_key = UUIDv7 of the conversation');
 });
 
 test("Codex compacts against its model's own window, not a flat 1,050,000", async (t) => {
@@ -288,6 +289,15 @@ test("Codex compacts against its model's own window, not a flat 1,050,000", asyn
   assert.doesNotMatch(outputs[2], /characters not kept/, 'the newest is whole');
 });
 
+test("Codex sends the key on the conversation's record when the turn hands it one", async (t) => {
+  // The record is what was sent: a valid key already there is kept and sent,
+  // even one not made here (D283).
+  const codex = codexSignedIn(t);
+  const stored = '01a03dd8-6433-7e61-addc-63bc0058f9bf';
+  const { bodies } = await run(codex, { sessionId: 'c-abc', promptCacheKey: stored }, [responsesRound({ cached: 0 })]);
+  assert.equal(bodies[0].prompt_cache_key, stored);
+});
+
 test('Codex sends no cache key without a conversation', async (t) => {
   const codex = codexSignedIn(t);
   const { bodies } = await run(codex, {}, [responsesRound({ cached: 0 })]);
@@ -303,7 +313,7 @@ test('Codex on an API key finishes its turn, sends the key, and reads its cache'
     { choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 1000, completion_tokens: 2, prompt_tokens_details: { cached_tokens: 768 } } },
   ]);
   const { bodies, done } = await run(codex, { sessionId: 'c-key' }, [reply]);
-  assert.equal(bodies[0].prompt_cache_key, 'c-key');
+  assert.equal(bodies[0].prompt_cache_key, promptCacheKeyFor('c-key'));
   assert.ok(done, 'the turn ended with done, not a thrown error');
   assert.equal(done.usage.cache_read_input_tokens, 768);
   assert.equal(done.usage.turnCached, 768);

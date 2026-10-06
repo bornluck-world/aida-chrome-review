@@ -279,6 +279,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D280](#d280) | On a phone Enter adds a line, and no Enter that picks an input-method candidate sends | 2026-10-06 |
 | [D281](#d281) | The agent limit comes from config.json, a subagent's reply is kept whole, 400/404/422 retry once, and Codex's tier is a dropdown | 2026-10-06 |
 | [D282](#d282) | Codex's tier is asked for only on the model it was set for, and only where it is offered | 2026-10-06 |
+| [D283](#d283) | Codex's `prompt_cache_key` is a UUIDv7 made from the conversation id, kept on its record | 2026-10-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -15216,4 +15217,61 @@ Tests:
 2 mutations (drop the model check, drop the offered check), both caught.
 
 Root `npm test`: 1,597 total, 1,582 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
+
+## D283
+
+### Codex's `prompt_cache_key` is a UUIDv7 made from the conversation id, kept on its record
+
+The official client sends a UUIDv7 as `prompt_cache_key`; AIDA sent its own
+conversation id, `c-mta0aq10-mzdj` (D276). Decided: a UUIDv7, and nothing else
+on Codex — no `thread_id`, `session_id` or `turn_id` (`perf(cache)`).
+
+**Made from the id, so it never needs syncing.** `promptCacheKeyFor(id)` in
+`sessions/keys.js`: the first 48 bits are the time in the id
+(`c-<base36 ms>-…`, when the conversation was made), the version 7, the rest
+SHA-256 of the id under its own label. The same conversation gives the same key
+on every device. `createdAt` stands in only for an id that carries no time: it
+is taken a moment after the id is, and differed from it by a millisecond, which
+would have made a record's key and the one made from its name disagree.
+
+**Kept on the record** as `promptCacheKey` in `.aida/sessions/<id>.json`, so the
+file says what was sent:
+- written by `create()`;
+- for a conversation from before, written by `ensureKeys(id)` on its next
+  turn — not by rewriting every file at startup — and neither timecode moves,
+  because it is neither a setting nor a line;
+- a value that is not a UUIDv7 (a broken hand edit) is made again; a valid one
+  is kept and sent;
+- **never from a patch**: `update` copies fields one by one and this is not
+  one. So a branch, which is a new conversation with the source's lines patched
+  in, gets a key made from its own id. A subagent's child has its own.
+
+**Sent** by the turn: `runChatTurn` takes the session through `ensureKeys` and
+hands the adapter `promptCacheKey`. Codex sends it on both paths, subscription
+and API key; a turn naming a conversation with no record gets the same key made
+from the id, and a turn naming none sends none. Overview's cache line says
+`prompt_cache_key = UUIDv7 of the conversation`.
+
+**Live, on the subscription:** the UUIDv7 key answers 200 and is the same on
+every request of a conversation. Cache reads are no worse than with the old key
+— both 0 — and the raw usage shows why: the backend reported
+`cache_write_tokens: 0` and `cached_tokens: 0` on every request, four each on
+`gpt-6-astra` and on `gpt-6-luna` with an 8,000-token prompt, so nothing was
+cached under either key. D276 had already found Codex's cache best-effort (one
+read of 6,272, then 0).
+
+Tests:
+- `conversation-keys.test.js` (5): a v7 with the id's time, the same for the
+  same id, unmoved by `createdAt`, another for another id; on the record at
+  creation and on disk; a patch cannot set it; a branch gets its own; an older
+  conversation gets it from `ensureKeys` with its timecodes unmoved, and a
+  broken one is mended; a turn hands the provider the record's key, fills in a
+  missing one, and sends none without a conversation.
+- `cache-order.test.js`: the key on every round is the UUIDv7; the API-key path
+  sends it too; a valid stored key is sent as stored.
+
+9 mutations, all caught (one only after the stored-key test was added).
+
+Root `npm test`: 1,603 total, 1,588 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.

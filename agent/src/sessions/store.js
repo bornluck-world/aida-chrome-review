@@ -5,6 +5,7 @@ import { aidaHome } from '../config.js';
 import { log } from '../logger.js';
 import { createWriter } from './writer.js';
 import { isStamp, nextStamp, observeStamp, stampAt } from './stamp.js';
+import { conversationKeys, isUuid } from './keys.js';
 
 /**
  * Sessions — a conversation and everything chosen for it.
@@ -141,6 +142,12 @@ function emptySession(id, now) {
     title: 'New session',
     createdAt: now,
     updatedAt: now,
+    /**
+     * Codex's `prompt_cache_key`, a UUIDv7 made from this id (D283). The
+     * agent's to write: a patch never sets it, so a branch, which copies
+     * lines into a new conversation, gets its own rather than its source's.
+     */
+    ...conversationKeys(id, now),
     /** The transcript's timecode: a new one on every write that changed what was said (D233). */
     at: nextStamp(),
     /** The settings' timecode: a new one on every rename or model pick (D233). */
@@ -360,6 +367,27 @@ export function createSessionStore({ home = aidaHome() } = {}) {
         log.warn('session_unreadable', { file: id + '.json', message: err?.message });
       }
       return visible(id);
+    },
+
+    /**
+     * Give a conversation the upstream ids it lacks (D283).
+     *
+     * One created before they existed has none, and gets them on its next turn
+     * rather than in a rewrite of every file at startup. Made the same way as
+     * at creation, so a conversation has the same ids whichever way it got
+     * them. Neither timecode moves: the ids are neither a setting nor a line.
+     */
+    ensureKeys(id) {
+      const session = visible(id);
+      if (!session) return null;
+      const keys = conversationKeys(session.id, session.createdAt);
+      let changed = false;
+      if (!isUuid(session.promptCacheKey, 7)) {
+        session.promptCacheKey = keys.promptCacheKey;
+        changed = true;
+      }
+      if (changed) persist(session);
+      return session;
     },
 
     create({ title } = {}) {

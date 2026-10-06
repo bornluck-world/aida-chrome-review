@@ -8,6 +8,7 @@ import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard
 import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS, attemptsFor } from './rate-limit.js';
 import { compactResponsesTools, compactOpenAiTools } from '../chat/compact-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
+import { promptCacheKeyFor } from '../sessions/keys.js';
 
 const SUB_ID = 'codex';
 const ROUNDS_WORTH_SAYING = 8;
@@ -137,7 +138,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       temperature: !viaKey && Number.isFinite(temperature) ? temperature : null,
       // OpenAI caches a matching prefix on its own; the key keeps a
       // conversation's requests together, so its prefix is found again (D276).
-      cache: 'prompt_cache_key = conversation id',
+      cache: 'prompt_cache_key = UUIDv7 of the conversation',
       // Fast mode, on the subscription backend only (D277).
       serviceTier: !viaKey && serviceTier ? serviceTier : null,
       contextSize: null,
@@ -148,7 +149,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     return estimateTokens(text);
   }
 
-  async function* stream({ messages = [], system, tools, toolChoice, executeTool, effort: turnEffort, signal, model: reqModel, maxTokens, temperature, thinkingBudget, sessionId = null, serviceTier = null } = {}) {
+  async function* stream({ messages = [], system, tools, toolChoice, executeTool, effort: turnEffort, signal, model: reqModel, maxTokens, temperature, thinkingBudget, sessionId = null, promptCacheKey = null, serviceTier = null } = {}) {
     if (!connected()) {
       yield errorEvent(new ProviderError('not_connected', 'Not signed in to Codex — connect it on the Subs tab.'));
       return;
@@ -176,8 +177,12 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     // model was never told they existed and the turn could only be prose.
     const sendTools = Boolean(tools?.length);
     const runTools = sendTools && typeof executeTool === 'function';
-    // The conversation, as OpenAI's `prompt_cache_key` (D276).
-    const cacheKey = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+    // The conversation, as OpenAI's `prompt_cache_key` (D276): a UUIDv7, as
+    // the official client sends, the one on the conversation's record (D283).
+    // A turn that names a conversation without a record gets the same key,
+    // made from the id; a turn that names none sends no key.
+    const cacheKey = (typeof promptCacheKey === 'string' && promptCacheKey)
+      || (typeof sessionId === 'string' && sessionId.trim() ? promptCacheKeyFor(sessionId.trim()) : null);
 
     /*
      * What the whole turn cost, over every round this adapter runs itself —
