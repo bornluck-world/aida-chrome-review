@@ -15359,7 +15359,8 @@ key, an 8,000-token prompt, each arm under a fresh key:
 **Closed, no change.** The fields do not exist on this backend, whatever the
 model, and the one lever left — sending the instruction as `instructions` — is
 no better. The cache is the backend's best effort, as D276 found (one read of
-6,272, then 0). The item is off the checklist; a later model that answers 200
-to `prompt_cache_options` would reopen it.
+6,272, then 0). The item is off the checklist, and by decision stays off:
+Codex sends `prompt_cache_key` alone, and neither the options nor a breakpoint
+are wanted, even on a later model that would take them.
 
 No code changed. Root `npm test` is D284's.
