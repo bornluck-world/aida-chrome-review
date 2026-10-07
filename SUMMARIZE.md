@@ -296,6 +296,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D297](#d297) | Manage: every conversation and every scheduled task in one tab; a new task starts off; Duplicate | 2026-10-08 |
 | [D298](#d298) | A task whose time has passed can still be saved; it never fires, and its row says so | 2026-10-08 |
 | [D299](#d299) | TeX in an answer is drawn: `$$`, `$`, `\[ \]`, `\( \)`, as Unicode and nodes, no library | 2026-10-08 |
+| [D300](#d300) | A round's reasoning sits in the turn's box, right before the command it produced | 2026-10-08 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -16104,3 +16105,61 @@ still the text it is, `<br class=…>` included, and code spans stay literal.
 `markdown.test.js` covers the spellings, the cell and the refusals; the
 reported lines and a table cell checked in headless Chrome beside a
 `<script>` that stays text.
+
+## D300
+### A round's reasoning sits in the turn's box, right before the command it produced
+
+From the user, choosing between two layouts after asking how a turn's
+reasoning and its box of commands are drawn.
+
+**Before.** Every command of a turn went in one box in its first bubble
+([D226](#d226)), but each round's reasoning stayed above its own round's
+bubble ([D172](#d172)). From round 2 on, the reasoning that produced a command
+was drawn *below* the box holding that command. On a reread it was worse: the
+record kept one `thinking` string for the whole turn, drawn as one block above
+the box.
+
+**Now.** The box reads in the order the turn happened — thought, command,
+thought, command — and only the reasoning behind the reply stays above the
+reply's bubble.
+
+- **Agent.** `turns.js` gives each command, when it is first seen, everything
+  thought since the last command was (`reasonedFor`, a `thoughtMark` into
+  `thoughts`); a second command in the same round gets none. The snapshot
+  says what no command has claimed as `replyThinking`; `thinking` stays the
+  whole turn's. The scribe writes `thought` on each run and, once any run
+  carries one, `replyThinking` on the message. `PATCH /sessions/:id` takes
+  both as strings within the thinking limit.
+- **Panel, live.** The round's block is moved into the box, before the first
+  card the round places (`placeCard(card, jobId)`), and the run keeps its
+  text; reasoning arriving after the card lands in the same block. A later
+  round left with nothing of its own goes quiet again. The record gets
+  `replyThinking` beside the whole-turn `thinking`, which compaction still
+  reads.
+- **Panel, picked up.** Runs carrying `thought` are drawn with it in the box;
+  only `replyThinking` goes above the bubble. An older agent's snapshot is
+  drawn as before.
+- **Panel, reread.** `drawRuns` puts each run's `thought` before its card (a
+  summarised batch gets its runs' thoughts before it); `drawTurns` puts
+  `replyThinking` above the bubble when the runs carry thoughts, and the old
+  whole-turn block otherwise — so a conversation saved before this reads as it
+  did.
+- The rails' `reasoningFor` finds a command's reasoning as the block right
+  before its card in the box.
+
+Blocks in the box are open like every reasoning block ([D239](#d239)), and
+the box itself still shuts when the turn ends, so a finished turn's working
+is one click away and its reply's reasoning stays in view.
+
+**Tests.** `thinking-rounds.test.js`: the registry's assignment across rounds
+and a command first seen finishing; the scribe's record, and none written
+when no command carries reasoning; the session route's acceptance and
+refusals; a reread's box order (thought, ls, pwd, thought, cat), the box still
+counting commands only, and `reasoningFor`; the live path's shape. Five
+mutations, each caught. Source-shape tests in `chat-ui.test.js` and
+`switch-mid-turn.test.js` updated for `thinkingDetails`, the block arrays and
+`placeCard`'s job id. Root `npm test`: 1,752 total, 1,735 passing, 4 failing
+— the two from before, the D265 timing flake, and a Windows `EPERM` removing
+a temp directory (`scheduler-every.test.js`, which passes alone 3 of 3).
+
+Not checked live: the agent was not restarted from here.

@@ -78,6 +78,8 @@ function runRecord(run, output) {
   return {
     jobId: run.jobId,
     command: command.text,
+    // The reasoning this command came from, drawn above its card (turns.js).
+    ...(run.thought ? { thought: condense(run.thought, KEPT_THINKING_CHARS).text } : {}),
     ...(kept.text ? { output: kept.text } : {}),
     ...(command.cut + kept.cut ? { clipped: command.cut + kept.cut } : {}),
     // Only a run that has ended carries a status, which is what tells a
@@ -132,6 +134,11 @@ export function startScribe(ctx, turn, { client = null } = {}) {
   function message() {
     const prose = turn.segments.join('');
     const thinking = condense(turn.thoughts.join(''), KEPT_THINKING_CHARS).text;
+    // Once a command carries its own reasoning, the reply's is kept apart, so
+    // a reread draws each where it was thought. `thinking` stays the whole
+    // turn's, which is what a compaction reads.
+    const claimed = [...runs.values()].some((r) => r.thought);
+    const replyThinking = claimed ? condense(turn.thoughts.slice(turn.thoughtMark ?? 0).join(''), KEPT_THINKING_CHARS).text : '';
     return {
       id: messageId,
       role: 'assistant',
@@ -149,6 +156,7 @@ export function startScribe(ctx, turn, { client = null } = {}) {
       ...(Number.isFinite(took) ? { took } : {}),
       ...(ending ? { ending } : {}),
       ...(thinking ? { thinking } : {}),
+      ...(claimed ? { replyThinking } : {}),
       ...(spend ? { spend } : {}),
       ...(runs.size ? { tools: [...runs.values()] } : {}),
     };

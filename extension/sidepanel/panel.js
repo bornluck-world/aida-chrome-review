@@ -686,14 +686,21 @@ function renderContextLimit(provider, model) {
  * can disagree with what is on screen.
  */
 function thinkingBlock(wrap) {
+  const think = thinkingDetails();
+  wrap.querySelector('.bubble').before(think.details);
+  return think;
+}
+
+/** A reasoning block, not yet anywhere: above a bubble, or in the box before a command. */
+function thinkingDetails(text = null) {
   const details = document.createElement('details');
   details.className = 'thinking';
   details.open = true;
   const summary = document.createElement('summary');
-  summary.textContent = 'Thinking…';
+  summary.textContent = text === null ? 'Thinking…' : 'Thinking';
   const body = document.createElement('div');
+  if (text !== null) body.textContent = text;
   details.append(summary, body);
-  wrap.querySelector('.bubble').before(details);
   return { details, summary, body };
 }
 
@@ -708,6 +715,11 @@ function thinkingBlock(wrap) {
  * Found or made, and always in the same place — after the reasoning, before
  * the bubble — so the live turn, a turn picked up from another device and a
  * turn read back from disk all put their cards in the same box.
+ *
+ * A round's reasoning goes in the box too, directly before the first command
+ * it produced, so the box reads in the order the turn happened: thought,
+ * command, thought, command. Only the reasoning behind the reply stays above
+ * the reply's bubble.
  */
 function toolGroup(wrap, { open = false } = {}) {
   let group = wrap.querySelector(':scope > .tool-group');
@@ -1325,6 +1337,8 @@ function condenseRun(run) {
     // would un-collapse the run the next time the turn was written down.
     ...(run.compactId ? { compactId: run.compactId } : {}),
     command: command.text,
+    // The reasoning that produced it, drawn before its card in the box.
+    ...(run.thought ? { thought: condense(run.thought, KEPT_THINKING_CHARS).text } : {}),
     ...(run.purpose ? { purpose: run.purpose } : {}),
     ...(output.text ? { output: output.text } : {}),
     ...(cut ? { clipped: cut } : {}),
@@ -1906,6 +1920,11 @@ function reasoningFor(card) {
     // Another command's card, or the question that started the exchange.
     // Anything past either belongs to a different round.
     if (n.matches?.('.tool, .tool-collapsed') || n.classList?.contains('user')) break;
+    // In the turn's box, the block right before a card is the round's own
+    // reasoning, put there for the command it produced.
+    if (n.classList?.contains('thinking') && n.parentElement?.classList?.contains('tool-group-body')) {
+      return n.querySelector(':scope > div')?.textContent ?? null;
+    }
     // A block that is a direct sibling: the card was drawn from the record,
     // into a turn holding one block for the whole reply. Tested *before* the
     // descendant search below, because `querySelector('.thinking div')` called
@@ -3040,7 +3059,18 @@ function runTurn({ followId = null } = {}) {
    * `approvalCard` appends to the log, which is where a card went when each
    * round's card stood on its own between the round's bubbles.
    */
-  const placeCard = (card) => {
+  const placeCard = (card, jobId = null) => {
+    // This round's reasoning first, the first time one of its commands is
+    // placed: into the box, directly before the command it produced. The
+    // block is moved, not copied, so reasoning still arriving lands in it, and
+    // the run carries it so a reread puts it back in the same place.
+    if (think && !think.placed && jobId) {
+      think.placed = jobId;
+      addToGroup(first.wrap, think.details, { open: true });
+      runFor(jobId).thought = think.body.textContent;
+      // A later round's bubble shows only once it has something of its own.
+      if (target() !== first && !answer) target().wrap.classList.add('is-quiet');
+    }
     // Open: the turn is running, and these are what it is doing.
     return addToGroup(first.wrap, card, { open: true });
   };
@@ -3094,6 +3124,9 @@ function runTurn({ followId = null } = {}) {
     // the second command arrived with nothing visible in front of it.
     if (think) {
       if (think.body.textContent) thoughts.push(think.body.textContent);
+      // Placed in the box with a command: the run keeps all of it, including
+      // whatever arrived after the command was drawn.
+      if (think.placed) runFor(think.placed).thought = think.body.textContent;
       // Named in the past tense on the way out, and left open (D239): this
       // round's reasoning is what the command under it came from, and it is
       // read beside the command rather than after clicking for it.
@@ -3136,6 +3169,11 @@ function runTurn({ followId = null } = {}) {
     // `storableRuns`. A block that did end was condensed when it did, and this
     // reaches the same answer.
     keepThinking();
+    if (think?.placed) runFor(think.placed).thought = think.body.textContent;
+    // Once a command carries its round's reasoning, the reply's is kept on its
+    // own, so a reread draws each where it was thought (`drawTurns`).
+    const claimed = [...toolRuns.values()].some((r) => r.thought);
+    const replyThinking = claimed && think && !think.placed ? condense(think.body.textContent, KEPT_THINKING_CHARS).text : '';
     const prose = [...segments, answer].filter(Boolean).join('\n\n');
     if (!prose && toolRuns.size === 0) return null;
     const at = Date.now();
@@ -3170,6 +3208,7 @@ function runTurn({ followId = null } = {}) {
       // conversation is the same conversation. Panel bookkeeping like `model`
       // and `at` — stored on disk, stripped before the wire.
       ...(thinkingKept ? { thinking: thinkingKept } : {}),
+      ...(replyThinking ? { replyThinking } : {}),
       ...(turnSpend ? { spend: turnSpend } : {}),
       ...(toolRuns.size ? { tools: storableRuns(toolRuns) } : {}),
     };
@@ -3262,9 +3301,23 @@ function runTurn({ followId = null } = {}) {
         // Onto the bubble this turn is writing into, not the first one: a
         // reattach mid-run happens after any number of round boundaries.
         stampWho(target(), { provider: turnProvider, model: turnModel, effort: turnEffort });
-        if (snap.thinking) {
+        /*
+         * The reasoning. An agent that gives each command its round's reasoning
+         * (`thought` on the run) also says what no command has claimed yet —
+         * the round being thought now, or the reply's — and only that goes
+         * above the bubble; the rest goes in the box with the runs below. An
+         * older agent sends the whole turn's as one block, drawn as before.
+         */
+        const claimed = (snap.runs ?? []).filter((r) => r.thought);
+        const above = claimed.length ? (snap.replyThinking ?? '') : snap.thinking;
+        if (claimed.length) {
+          // Banked for the record's whole-turn `thinking`, in the order thought.
+          thoughts.length = 0;
+          thoughts.push(...claimed.map((r) => r.thought));
+        }
+        if (above) {
           think ??= thinkingBlock(target().wrap);
-          think.body.textContent = snap.thinking;
+          think.body.textContent = above;
         }
         /*
          * The message this turn is writing, named by the turn itself.
@@ -3326,7 +3379,10 @@ function runTurn({ followId = null } = {}) {
             ...ended,
             ...(run.agent ? { agent: run.agent, output: run.output ?? '' } : {}),
           });
+          const thought = run.thought ?? kept?.thought;
+          if (thought) runFor(run.jobId).thought = thought;
           if (cards.has(run.jobId)) continue;
+          if (thought) addToGroup(first.wrap, thinkingDetails(thought).details, { open: snap.state === 'running' || snap.state === 'paused' });
           // Still waiting for an answer: the question, with its buttons, not a
           // receipt of it (D257).
           const question = pendingQuestion(run, snap);
@@ -3445,7 +3501,7 @@ function runTurn({ followId = null } = {}) {
         const drawn = cards.get(event.jobId);
         if (!drawn?.querySelector('.tool-actions')) {
           drawn?.remove();
-          cards.set(event.jobId, placeCard(approvalCard(event)));
+          cards.set(event.jobId, placeCard(approvalCard(event), event.jobId));
         }
         Object.assign(runFor(event.jobId), { command: event.command, purpose: event.purpose ?? '' });
         working.set('Waiting for your approval');
@@ -3453,7 +3509,7 @@ function runTurn({ followId = null } = {}) {
       }
 
       case 'tool_denied': {
-        const card = cards.get(event.jobId) ?? placeCard(approvalCard({ ...event, mode: 'approve' }));
+        const card = cards.get(event.jobId) ?? placeCard(approvalCard({ ...event, mode: 'approve' }), event.jobId);
         card.querySelector('.tool-actions')?.remove();
         const why = event.reason === 'execution_disabled'
           ? 'Not run — execution is disabled.'
@@ -3475,7 +3531,7 @@ function runTurn({ followId = null } = {}) {
         if (event.agent) {
           let asked = cards.get(event.jobId);
           if (!asked) {
-            asked = placeCard(agentCard({ jobId: event.jobId, command: event.command, agent: event.agent }));
+            asked = placeCard(agentCard({ jobId: event.jobId, command: event.command, agent: event.agent }), event.jobId);
             cards.set(event.jobId, asked);
           }
           setAgentLine(asked, `Asking ${event.agent.name}…`);
@@ -3490,7 +3546,7 @@ function runTurn({ followId = null } = {}) {
         // output and exit events find nothing to write into.
         let card = cards.get(event.jobId);
         if (!card) {
-          card = placeCard(approvalCard(event));
+          card = placeCard(approvalCard(event), event.jobId);
           cards.set(event.jobId, card);
         }
         // Whatever built it, the command is running now; offering to approve
@@ -7220,6 +7276,7 @@ async function openSessionNow(id, { inPlace = false } = {}) {
       // tests could not see it, because each half was correct on its own.
       ...(Number.isInteger(m.rounds) ? { rounds: m.rounds } : {}),
       ...(m.thinking ? { thinking: m.thinking } : {}),
+      ...(m.replyThinking ? { replyThinking: m.replyThinking } : {}),
       // The cumulative figure is summed straight off these, so a reopened
       // conversation that dropped them here would report having spent nothing
       // and then start counting again from the next reply.
@@ -7657,18 +7714,24 @@ function compactionBoundaries() {
  * that is usable at that scale.
  */
 function drawRuns(t, runs) {
+  // Each block is the card and, before it, the reasoning that produced it
+  // when the run carries one: the box reads thought, command, thought, command.
   const blocks = [];
   const done = new Set();
+  const reasoned = (list) => {
+    const thought = list.map((r) => r.thought).filter(Boolean).join('\n\n');
+    return thought ? [thinkingDetails(thought).details] : [];
+  };
   for (const run of runs) {
     if (run.id && done.has(run.id)) continue;
     const group = groupCovering(run);
     if (group) {
       const mates = runs.filter((r) => r.compactId === group.id);
       for (const r of mates) done.add(r.id);
-      blocks.push(collapsedToolCard(mates, group.summary));
+      blocks.push([...reasoned(mates), collapsedToolCard(mates, group.summary)]);
       continue;
     }
-    blocks.push(replayToolCard(run));
+    blocks.push([...reasoned([run]), replayToolCard(run)]);
   }
 
   const shown = blocks.slice(-RUNS_DRAWN);
@@ -7687,12 +7750,12 @@ function drawRuns(t, runs) {
     more.dataset.count = String(hidden);
     more.addEventListener('click', () => {
       const group = more.closest('.tool-group');
-      more.replaceWith(...blocks.slice(0, hidden));
+      more.replaceWith(...blocks.slice(0, hidden).flat().filter(Boolean));
       refreshGroupSummary(group);
     });
     addToGroup(t.wrap, more);
   }
-  for (const block of shown) addToGroup(t.wrap, block);
+  for (const node of shown.flat().filter(Boolean)) addToGroup(t.wrap, node);
 
   // Whatever is still carried whole, offered as one gesture.
   const whole = runs.filter((run) => run.id && run.status && !groupCovering(run));
@@ -7701,7 +7764,7 @@ function drawRuns(t, runs) {
       // Redrawn rather than patched in place: what was several cards is now
       // one block, and there is no single node to swap.
       redraw: () => {
-        for (const node of t.wrap.querySelectorAll('.tool, .tool-summarize, .show-runs')) node.remove();
+        for (const node of t.wrap.querySelectorAll('.tool, .tool-summarize, .show-runs, .tool-group-body > .thinking')) node.remove();
         drawRuns(t, runs);
       },
     }));
@@ -7775,9 +7838,16 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
       setBubble(t.bubble, 'This turn ended before the reply was written.', { plain: true });
       t.bubble.classList.add('bubble-cut');
     }
-    if (m.thinking) {
+    /*
+     * Above the bubble, the reasoning behind the reply. Once the runs carry
+     * their own (`thought`), that is `replyThinking` and the rest is drawn in
+     * the box by `drawRuns`; a turn written before then has only the whole
+     * turn's `thinking`, drawn here as it always was.
+     */
+    const above = (m.tools ?? []).some((r) => r.thought) ? m.replyThinking : m.thinking;
+    if (above) {
       const think = thinkingBlock(t.wrap);
-      think.body.textContent = m.thinking;
+      think.body.textContent = above;
       // Open, like every other reasoning block (D239). It was folded here
       // because a reread is history and forty open blocks is a wall — but a
       // reread is also the one time the reasoning can be checked against the

@@ -1380,7 +1380,7 @@ test('a turn of hundreds of rounds collapses in one gesture, and draws in one sc
   const body = draw.slice(0, draw.indexOf('\n}\n'));
   // Runs covered by one record are one block, not one fold each.
   assert.match(body, /runs\.filter\(\(r\) => r\.compactId === group\.id\)/);
-  assert.match(body, /blocks\.push\(collapsedToolCard\(mates, group\.summary\)\)/);
+  assert.match(body, /blocks\.push\(\[\.\.\.reasoned\(mates\), collapsedToolCard\(mates, group\.summary\)\]\)/);
   // The rest are counted and offered, never quietly dropped.
   assert.match(body, /const shown = blocks\.slice\(-RUNS_DRAWN\)/);
   assert.match(body, /Show \$\{hidden\.toLocaleString\(\)\} earlier command/);
@@ -1619,7 +1619,7 @@ test('the working is tighter than the finding, and set apart from it', () => {
   // "show earlier" button go in the turn's one box of commands (D226), which
   // sits before the bubble, and the Summarise control goes in beside it.
   assert.ok(panelJs.includes('addToGroup(t.wrap, more)'));
-  assert.ok(panelJs.includes('for (const block of shown) addToGroup(t.wrap, block);'));
+  assert.ok(panelJs.includes('for (const node of shown.flat().filter(Boolean)) addToGroup(t.wrap, node);'));
   // The Summarise control goes in the box too, not beside it (D232).
   assert.match(panelJs, /setGroupSummarize\(t\.wrap, collapseTurnControl\(/);
   const group = panelJs.slice(panelJs.indexOf('function toolGroup('));
@@ -2241,8 +2241,10 @@ test('reasoning is open, everywhere, and nothing folds it back', () => {
   // at every round boundary, and on a conversation read back from disk — so
   // the one thing that says what the model is doing was taken away at exactly
   // the point it became checkable against the answer (D239).
-  const block = panelJs.slice(panelJs.indexOf('function thinkingBlock('));
+  // Made in one place, wherever it is put: above a bubble or in the box.
+  const block = panelJs.slice(panelJs.indexOf('function thinkingDetails('));
   assert.match(block.slice(0, block.indexOf('\n}\n')), /details\.open = true;/);
+  assert.match(panelJs, /function thinkingBlock\(wrap\) \{\n {2}const think = thinkingDetails\(\);/);
 
   // Not one fold left against a thinking block, on any of the three roads.
   assert.doesNotMatch(panelJs, /think\??\.details\.open = false/);

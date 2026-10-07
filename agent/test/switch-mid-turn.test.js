@@ -45,7 +45,7 @@ test('the snapshot draws that question, and a re-ask does not draw a second card
   assert.ok(snapshot.indexOf('pendingQuestion(run, snap)') < snapshot.indexOf('replayToolCard('), 'asked before any receipt is drawn');
 
   const ask = panelJs.slice(panelJs.indexOf("case 'approval_required': {"), panelJs.indexOf("case 'tool_denied': {"));
-  assert.match(ask, /const drawn = cards\.get\(event\.jobId\);\s*if \(!drawn\?\.querySelector\('\.tool-actions'\)\) \{\s*drawn\?\.remove\(\);\s*cards\.set\(event\.jobId, placeCard\(approvalCard\(event\)\)\);/);
+  assert.match(ask, /const drawn = cards\.get\(event\.jobId\);\s*if \(!drawn\?\.querySelector\('\.tool-actions'\)\) \{\s*drawn\?\.remove\(\);\s*cards\.set\(event\.jobId, placeCard\(approvalCard\(event\), event\.jobId\)\);/);
 });
 
 test('another conversation\'s working dot is re-read while it shows, and only then', async () => {

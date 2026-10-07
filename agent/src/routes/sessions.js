@@ -200,6 +200,12 @@ function invalidPatch(body) {
         if (typeof m.thinking !== 'string') return 'message thinking must be a string';
         if (m.thinking.length > THINKING_LIMIT) return `message thinking must be at most ${THINKING_LIMIT} characters`;
       }
+      // The reply's own reasoning, once each command carries its round's as
+      // `thought`: where a reread draws each block. `thinking` stays whole.
+      if (m.replyThinking !== undefined) {
+        if (typeof m.replyThinking !== 'string') return 'message replyThinking must be a string';
+        if (m.replyThinking.length > THINKING_LIMIT) return `message replyThinking must be at most ${THINKING_LIMIT} characters`;
+      }
       /**
        * What the turn cost, as its provider counted it.
        *
@@ -243,9 +249,10 @@ function invalidPatch(body) {
             if (typeof run[field] !== 'string' || !run[field]) return `tool run ${field} must be a non-empty string`;
             if (run[field].length > ID_LIMIT) return `tool run ${field} must be at most ${ID_LIMIT} characters`;
           }
-          for (const field of ['purpose', 'output', 'status', 'tone']) {
+          for (const field of ['purpose', 'output', 'status', 'tone', 'thought']) {
             if (run[field] !== undefined && typeof run[field] !== 'string') return `tool run ${field} must be a string`;
           }
+          if ((run.thought?.length ?? 0) > THINKING_LIMIT) return `tool run thought must be at most ${THINKING_LIMIT} characters`;
           if (run.clipped !== undefined && !Number.isFinite(run.clipped)) return 'tool run clipped must be a number';
           const size = (run.command?.length ?? 0) + (run.output?.length ?? 0);
           if (size > TOOL_RUN_LIMIT) return `each tool run must be at most ${TOOL_RUN_LIMIT} characters`;

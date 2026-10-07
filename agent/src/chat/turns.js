@@ -178,6 +178,9 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
       // fresh bubble each round.
       text: turn.segments.join(''),
       thinking: turn.thoughts.join(''),
+      // The part of it no command has claimed: the round still being thought,
+      // or the reply's. Each command's own is on its run, as `thought`.
+      replyThinking: turn.thoughts.slice(turn.thoughtMark).join(''),
       runs: [...turn.runs.values()],
       // Subagent calls still going, each with the approval it is waiting on if
       // any — so a panel arriving mid-call can draw the card it would have seen.
@@ -190,6 +193,19 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
       // at 3am with `unavailable` on the record is answerable.
       keepAwake: turn.keepAwake ?? null,
     };
+  }
+
+  /**
+   * The reasoning a command came from: everything thought since the last
+   * command was first seen, given to the first command after it — the one
+   * the round's thinking produced. Read once, when a run first appears; a
+   * second command in the same round finds nothing new and carries none.
+   * Whatever is thought after the last command is the reply's (`replyThinking`).
+   */
+  function reasonedFor(turn) {
+    const thought = turn.thoughts.slice(turn.thoughtMark).join('');
+    turn.thoughtMark = turn.thoughts.length;
+    return thought ? { thought } : {};
   }
 
   /**
@@ -222,7 +238,7 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
         if (event.jobId) {
           turn.runs.set(event.jobId, {
             round: turn.rounds,
-            ...(turn.runs.get(event.jobId) ?? {}),
+            ...(turn.runs.get(event.jobId) ?? reasonedFor(turn)),
             jobId: event.jobId,
             ...(event.command ? { command: event.command } : {}),
             ...(event.shellLabel ? { shellLabel: event.shellLabel } : {}),
@@ -239,7 +255,7 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
         if (event.jobId) {
           turn.runs.set(event.jobId, {
             round: turn.rounds,
-            ...(turn.runs.get(event.jobId) ?? { jobId: event.jobId }),
+            ...(turn.runs.get(event.jobId) ?? { jobId: event.jobId, ...reasonedFor(turn) }),
             ...(event.command ? { command: event.command } : {}),
             exitCode: event.exitCode ?? null,
             ...(event.reason ? { reason: event.reason } : {}),
@@ -354,6 +370,8 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
       rounds: 0,
       segments: [],
       thoughts: [],
+      // How far into `thoughts` a command has already claimed (`reasonedFor`).
+      thoughtMark: 0,
       textChars: 0,
       runs: new Map(),
       agentCalls: new Map(),
