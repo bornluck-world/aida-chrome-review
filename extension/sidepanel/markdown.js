@@ -20,7 +20,9 @@
  * what stands there.
  *
  * The subset is what a model actually emits: fences, headings, lists, quotes,
- * rules, pipe tables, and inline code, emphasis and links. Deliberately absent —
+ * rules, pipe tables, inline code, emphasis and links, and TeX between `$$`,
+ * `$`, `\[ \]` or `\( \)` — drawn by math.js as Unicode and nodes, not
+ * typeset, and never as HTML. Deliberately absent —
  *
  *   - **raw HTML**, which is shown as the text it is. A transcript is not a
  *     document renderer, and the moment it becomes one every rule above is one
@@ -31,6 +33,8 @@
  *   - **indented code blocks**, because four spaces is also how a list
  *     continues, and models fence their code.
  */
+
+import { parseTex } from './math.js';
 
 /* ---------- links ---------- */
 
@@ -59,7 +63,7 @@ export function safeHref(raw) {
 /* ---------- inline ---------- */
 
 /** Punctuation a backslash may escape, from the CommonMark set. */
-const ESCAPABLE = /[\\`*_{}[\]()#+\-.!>~|]/;
+const ESCAPABLE = /[\\`*_{}[\]()#+\-.!>~|$]/;
 
 /** `[label](url)` and `![alt](url)`, with an optional "title" nobody reads. */
 const LINK = /^(!?)\[([^\]]*)\]\(\s*<?([^\s<>)]*)>?(?:\s+"[^"]*")?\s*\)/;
@@ -112,6 +116,17 @@ export function parseInline(src) {
   while (i < text.length) {
     const ch = text[i];
     const rest = text.slice(i);
+
+    // Maths before escapes: `\(` and `\[` open it rather than escaping a bracket.
+    if (ch === '$' || (ch === '\\' && (text[i + 1] === '(' || text[i + 1] === '['))) {
+      const m = mathAt(text, i);
+      if (m) {
+        flush();
+        out.push({ type: 'math', tex: m.tex, display: m.display });
+        i = m.end;
+        continue;
+      }
+    }
 
     if (ch === '\\' && ESCAPABLE.test(text[i + 1] ?? '')) {
       plain += text[i + 1];
@@ -182,6 +197,35 @@ export function parseInline(src) {
   }
   flush();
   return out;
+}
+
+/**
+ * TeX starting at `i`, or null when this is not the start of any.
+ *
+ * `$$…$$` and `\[…\]` are display maths, `\(…\)` and `$…$` inline. A single
+ * `$` is held to the rule pandoc uses, because a dollar is far more often money
+ * than maths: the opening one has no space after it, the closing one no space
+ * before it and no digit after it, so "costs $5 and $10" stays prose. An
+ * unclosed one is text — a reply mid-stream shows the source until the close
+ * arrives.
+ */
+function mathAt(text, i) {
+  for (const [open, close, display] of [['$$', '$$', true], ['\\[', '\\]', true], ['\\(', '\\)', false]]) {
+    if (!text.startsWith(open, i)) continue;
+    const at = text.indexOf(close, i + open.length);
+    if (at === -1) return null;
+    const tex = text.slice(i + open.length, at).trim();
+    return tex ? { tex, display, end: at + close.length } : null;
+  }
+  if (text[i] !== '$' || text[i - 1] === '\\') return null;
+  if (!text[i + 1] || /\s/.test(text[i + 1])) return null;
+  for (let at = text.indexOf('$', i + 1); at !== -1; at = text.indexOf('$', at + 1)) {
+    if (text[at - 1] === '\\' || /\s/.test(text[at - 1]) || /\d/.test(text[at + 1] ?? '')) continue;
+    const tex = text.slice(i + 1, at);
+    // One line at most: a `$` further down the paragraph is another dollar.
+    return tex.includes('\n') ? null : { tex, display: false, end: at + 1 };
+  }
+  return null;
 }
 
 /**
@@ -259,6 +303,33 @@ function parseBlocks(lines) {
       // what makes code look like code while it is still being written.
       out.push({ type: 'code', lang: info.trim().split(/\s+/)[0] ?? '', text: body.join('\n'), closed });
       continue;
+    }
+
+    // `$$` or `\[` opening a block closed further down — across blank lines
+    // too, which a paragraph would stop at. Closed on its own line, it is a
+    // paragraph, and the inline parser draws it.
+    const mathOpen = /^ {0,3}(\$\$|\\\[)(.*)$/.exec(line);
+    if (mathOpen) {
+      const close = mathOpen[1] === '$$' ? '$$' : '\\]';
+      if (!mathOpen[2].includes(close)) {
+        const body = [mathOpen[2]];
+        let j = i + 1;
+        let closed = false;
+        for (; j < lines.length; j += 1) {
+          const at = lines[j].indexOf(close);
+          if (at !== -1) {
+            body.push(lines[j].slice(0, at));
+            closed = lines[j].slice(at + close.length).trim() === '';
+            break;
+          }
+          body.push(lines[j]);
+        }
+        if (closed && body.join('').trim()) {
+          out.push({ type: 'math', tex: body.join('\n').trim() });
+          i = j + 1;
+          continue;
+        }
+      }
     }
 
     const heading = HEADING.exec(line);
@@ -418,6 +489,10 @@ function inlineInto(host, spans) {
         break;
       }
 
+      case 'math':
+        host.append(mathNode(span.tex, span.display));
+        break;
+
       case 'link': {
         // Checked at parse time and again here, because this is the only
         // attribute in the file that carries a value from the message.
@@ -441,6 +516,40 @@ function inlineInto(host, spans) {
         inlineInto(node, span.spans ?? []);
         host.append(node);
       }
+    }
+  }
+  return host;
+}
+
+/**
+ * TeX, drawn from math.js's tree: text nodes, `<sup>`, `<sub>`, and spans for
+ * a fraction and a root. The source is the tooltip, so what the model wrote is
+ * one hover away from what it was turned into.
+ */
+export function mathNode(tex, display = false) {
+  const host = el('span', display ? 'md-math is-display' : 'md-math');
+  host.title = tex;
+  return mathInto(host, parseTex(tex));
+}
+
+function mathInto(host, nodes) {
+  for (const node of nodes) {
+    if (node.t === 'text') host.append(document.createTextNode(node.text));
+    else if (node.t === 'br') host.append(el('br'));
+    else if (node.t === 'sup' || node.t === 'sub') host.append(mathInto(el(node.t), node.nodes));
+    else if (node.t === 'subsup') {
+      const both = el('span', 'md-subsup');
+      both.append(mathInto(el('sup'), node.sup), mathInto(el('sub'), node.sub));
+      host.append(both);
+    }
+    else if (node.t === 'frac') {
+      const frac = el('span', node.bare ? 'md-frac is-bare' : 'md-frac');
+      frac.append(mathInto(el('span', 'md-num'), node.num), mathInto(el('span', 'md-den'), node.den));
+      host.append(frac);
+    } else if (node.t === 'sqrt') {
+      if (node.index?.length) host.append(mathInto(el('sup', 'md-root-index'), node.index));
+      host.append(document.createTextNode('√'));
+      host.append(mathInto(el('span', 'md-sqrt'), node.nodes));
     }
   }
   return host;
@@ -524,6 +633,12 @@ function blockNode(block) {
 
     case 'rule':
       return el('hr', 'md-rule');
+
+    case 'math': {
+      const p = el('p', 'md-p');
+      p.append(mathNode(block.tex, true));
+      return p;
+    }
 
     case 'quote': {
       const quote = el('blockquote', 'md-quote');

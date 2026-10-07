@@ -1193,6 +1193,38 @@ body.panel {
 
 .md-p { margin: 0 0 8px; }
 
+/*
+ * TeX from math.js: a serif face, as maths is set, and a display formula on a
+ * line of its own, centred, scrolling sideways inside itself if it is wider
+ * than the bubble rather than widening it.
+ */
+.md-math { font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", Cambria, "Times New Roman", serif; font-size: 1.05em; }
+.md-math.is-display {
+  display: block;
+  margin: 4px 0;
+  text-align: center;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.md-math sup, .md-math sub { font-size: 0.75em; line-height: 0; }
+/* Both scripts on one base: stacked, the superscript over the subscript. */
+.md-subsup { display: inline-flex; flex-direction: column; vertical-align: middle; line-height: 1; margin-left: 1px; }
+.md-subsup > sup, .md-subsup > sub { line-height: 1; vertical-align: baseline; }
+.md-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 2px;
+  font-size: 0.9em;
+  line-height: 1.15;
+}
+.md-frac > .md-num { border-bottom: 1px solid currentColor; padding: 0 2px; }
+.md-frac.is-bare > .md-num { border-bottom: 0; }
+.md-frac > .md-den { padding: 0 2px; }
+.md-sqrt { border-top: 1px solid currentColor; padding: 0 1px; }
+.md-root-index { margin-right: -0.35em; }
+
 .md-h {
   margin: 14px 0 6px;
   font-weight: 700;

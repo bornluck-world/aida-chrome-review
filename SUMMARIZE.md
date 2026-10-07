@@ -295,6 +295,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D296](#d296) | A scheduled command's window shows on Windows: opened by `cmd /c start`, not spawned detached | 2026-10-08 |
 | [D297](#d297) | Manage: every conversation and every scheduled task in one tab; a new task starts off; Duplicate | 2026-10-08 |
 | [D298](#d298) | A task whose time has passed can still be saved; it never fires, and its row says so | 2026-10-08 |
+| [D299](#d299) | TeX in an answer is drawn: `$$`, `$`, `\[ \]`, `\( \)`, as Unicode and nodes, no library | 2026-10-08 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -16057,3 +16058,40 @@ prompt); `scheduler-routes.test.js` (201 and 200 for a past time);
 line shown, and hidden for a task that fired at that time). Two mutations —
 the refusal put back, the line never shown — each caught. Scheduler and
 Manage tests: 108 passing.
+
+## D299
+### TeX in an answer is drawn: `$$`, `$`, `\[ \]`, `\( \)`, as Unicode and nodes, no library
+
+From the user: a reply's `$$\text{84} \longrightarrow \text{86} …$$` showed
+as its source in the Conversation tab. The markdown renderer had no maths.
+
+**What it does.** `markdown.js` finds maths and `math.js` draws it.
+
+- **Delimiters.** `$$…$$` and `\[…\]` are display maths (a centred line of
+  their own), `\(…\)` and `$…$` inline. A lone `$` follows pandoc's rule —
+  no space after the opening, none before the closing, no digit after it,
+  one line at most — so "costs $5 and $10" stays prose; `\$` is a dollar.
+  An unclosed delimiter is shown as written, which is what a reply
+  mid-stream shows until the close arrives. A `$$` or `\[` block on lines of
+  its own may span blank lines. Code spans stay literal.
+- **TeX.** Not typeset: the subset that carries the meaning. Symbols as
+  Unicode (Greek, arrows, relations, operators, `\infty`, `\sum`…), spaced
+  as TeX spaces relations and operators, with a minus told apart from a
+  sign; `\text` and its kin as words; `^` and `_` as `<sup>`/`<sub>`, stacked
+  when both are on one base; `\frac` stacked; `\sqrt` with an index;
+  `\mathbb`, accents, named functions, `cases` and matrix brackets; sizing
+  (`\left`, `\big`…) dropped. An unknown command is left as written, braces
+  and all, and nothing throws.
+- **Nodes, never HTML**, as the file has always required: text nodes and
+  elements, the TeX source as the tooltip. No library: KaTeX would be about
+  a megabyte with its fonts, would build its own markup, and would need
+  vendoring into the extension; this handles what models write in answers.
+
+**Verification.** The reported text, rendered in headless Chrome at panel
+width with the real `markdown.js`, `panel.css` and `ui.css`: both arrow lines
+centred and read "85 ⟶ 87 ⟶ …"; `$O(n^2)$`, a fraction, a stacked `\sum`,
+a cube root, and "$5 and $10" left as money — screenshot checked.
+`math.test.js`: symbols and spacing, signs, structure (sup, sub, subsup,
+fraction, root), unknown commands and broken input, the reported list item,
+the delimiters and money, a block across a blank line, and the node tree with
+no HTML in either file. The inline hook removed: caught.
