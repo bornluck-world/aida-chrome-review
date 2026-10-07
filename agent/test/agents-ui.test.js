@@ -157,7 +157,8 @@ test('a row lists every other conversation, less this one and those another row 
 test('the model list starts with the conversation\'s own, then the chat picker\'s', () => {
   const { rows } = liftAgents({ agents: [{ id: 'c-b' }, { id: 'c-c', provider: 'other', model: 'o-9' }], list, choices });
   const own = rows[0].children[2];
-  assert.equal(own.children[0].textContent, 'Its own model (child · c-1)');
+  // No model name beside it: it would go stale when the child's model changes.
+  assert.equal(own.children[0].textContent, 'Its own model');
   assert.equal(own.children[0].value, '');
   assert.deepEqual(own.children.slice(1).map((o) => o.value), ['child::c-1', 'other::o-9']);
   assert.equal(own.value, '', 'no model chosen: its own');

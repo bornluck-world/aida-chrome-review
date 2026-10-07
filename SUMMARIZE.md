@@ -290,6 +290,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D291](#d291) | A scheduled task can be switched off, moved with ▲ ▼, and given a description; its head is one line | 2026-10-07 |
 | [D292](#d292) | An open chat panel keeps the screen on; closing it falls back to a run's hold | 2026-10-07 |
 | [D293](#d293) | A chat API, `/api/conversation-list` and `/api/<chat-id>/conversation`, on the aida password | 2026-10-07 |
+| [D294](#d294) | The Agents tab's first model option reads "Its own model", with no model named beside it | 2026-10-07 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -15870,3 +15871,21 @@ check, failure counting, the claim), all caught.
 Root `npm test`: 1,717 total, 1,701 passing, 2 failing (the macOS
 `coveredByCapture` assertion; `ask-agent`'s "stopping the child alone" timing
 test, which passes alone), 14 skipped.
+
+## D294
+
+**The Agents tab's first model option reads "Its own model", with no model
+named beside it.** 2026-10-07.
+
+It read "Its own model (‹provider · model›)", from the child's record as the
+row was drawn. The row is not redrawn when the child's own model changes —
+changing it in the child's own picker left the old name in brackets — so the
+label said one model while the call would use another. "Its own" already says
+which: whatever the child has bound when it is called ([D265](#d265)), so the
+name is dropped rather than kept in step. `agentModelSelect` no longer takes
+the listed conversation.
+
+Tests: `agents-ui.test.js` — the first option's text is "Its own model".
+
+Root `npm test`: 1,717 total, 1,702 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.

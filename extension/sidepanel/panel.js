@@ -10209,17 +10209,20 @@ function agentChoices(rows, own = null) {
 }
 
 /**
- * Which model the agent answers with here: its own, or any the chat picker
+ * Which model the agent answers with here: its own (whatever the child has
+ * bound when it is called), or any the chat picker
  * offers — the same list, from the same function, so the two never disagree
  * about what can be picked. A choice no longer offered stays shown as
  * unavailable, as the chat picker shows it.
  */
-function agentModelSelect(row, listed) {
+function agentModelSelect(row) {
   const select = document.createElement('select');
   select.className = 'agent-model';
   select.setAttribute('aria-label', 'Model this agent answers with');
-  const own = listed?.model ? displayChoiceLabel(`${listed.provider ?? ''}::${listed.model}`) : 'none chosen yet';
-  select.append(new Option(`Its own model (${own})`, ''));
+  // No model named beside it: the row is not redrawn when the child's own
+  // model changes, so a name here goes stale (D294). Its own is whatever the
+  // child has bound when the call is made.
+  select.append(new Option('Its own model', ''));
   const choices = chatChoices(providerCache);
   const current = row.provider ? `${row.provider}::${row.model ?? ''}` : '';
   if (current && !choices.some((c) => choiceKey(c) === current)) {
@@ -10348,7 +10351,7 @@ function renderAgents() {
     pick.addEventListener('change', () => saveAgents(rows.map((r, i) => (
       i === index ? { id: pick.value, provider: null, model: null } : r))));
 
-    const model = agentModelSelect(row, listed);
+    const model = agentModelSelect(row);
     model.addEventListener('change', () => {
       const [provider, chosen] = model.value ? model.value.split('::') : [null, null];
       saveAgents(rows.map((r, i) => (i === index ? { ...r, provider, model: chosen || null } : r)));
