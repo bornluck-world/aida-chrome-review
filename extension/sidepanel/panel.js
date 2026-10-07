@@ -10647,9 +10647,16 @@ function moveTaskRow(row, step) {
   row.querySelector('.task-handle').focus();
 }
 
-/** When an `every` task fires next, as the chip writes a time: `next 2026-10-08 (Thu) 09:00:00`; `off` while it is off. */
+/**
+ * When an `every` task fires next, as the chip writes a time: `next 2026-10-08
+ * (Thu) 09:00:00`; `off` while it is off. An `at` task says something only
+ * when its time has gone by unsent: it is saved, and it will not fire.
+ */
 function nextLabel(task) {
-  if (task.when !== 'every') return '';
+  if (task.when !== 'every') {
+    const missed = Number.isFinite(task.at) && task.at <= Date.now() && task.firedFor !== task.at;
+    return missed ? 'time passed; set a later one to send it' : '';
+  }
   if (task.enabled === false) return 'off';
   return Number.isFinite(task.next) ? `next ${firedLabel(task.next)}` : 'never fires';
 }
@@ -10710,7 +10717,10 @@ function paintTaskStatus(row, task) {
   const copy = row.querySelector('.task-copy');
   copy.disabled = draft || schedulerTasks.length >= schedulerLimit;
 
-  row.querySelector('.task-next').textContent = nextLabel(task);
+  const next = row.querySelector('.task-next');
+  next.textContent = nextLabel(task);
+  // An `at` row shows the line only to say its time has passed.
+  if (task.when !== 'every') next.hidden = !next.textContent;
 
   // A command waiting on the shell approval settings: Allow or Deny, here.
   let approval = row.querySelector('.task-approval');

@@ -294,6 +294,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D295](#d295) | Add task stays on screen at any panel size, and with the list scrolled | 2026-10-07 |
 | [D296](#d296) | A scheduled command's window shows on Windows: opened by `cmd /c start`, not spawned detached | 2026-10-08 |
 | [D297](#d297) | Manage: every conversation and every scheduled task in one tab; a new task starts off; Duplicate | 2026-10-08 |
+| [D298](#d298) | A task whose time has passed can still be saved; it never fires, and its row says so | 2026-10-08 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -16030,3 +16031,29 @@ dragged order followed (mutation caught).
 Not checked live: the running agent was not restarted from here, so the
 panel against the real agent and a real turn's dot are for the user to see
 after a restart and an extension reload. PLAN.md is not updated.
+
+## D298
+### A task whose time has passed can still be saved; it never fires, and its row says so
+
+From the user: saving a prompt was refused with "That time has already
+passed." once its time had gone by — which a draft's does if it takes more
+than a minute to type, since Add task starts it a minute ahead.
+
+`checkAt` no longer refuses a past time (`time_in_past` is gone); it keeps it
+to the whole second. Nothing else had to change for it to stay harmless: a
+tick fires only what came due since the tick before ([D289](#d289)), so a time
+already behind it is never sent — the "late is missed" rule. A later time
+arms the task again, as any change of `at` does.
+
+The Scheduler tab says it on the row: an `at` task whose time has passed
+without firing for it shows "time passed; set a later one to send it" on its
+next-time line, hidden otherwise. Manage already shows "nothing ahead" and
+leaves it out of Queue.
+
+Tests: `scheduler-fire.test.js` (a past time added and edited, the prompt
+saved, nothing fired over five ticks, then a later time fires the edited
+prompt); `scheduler-routes.test.js` (201 and 200 for a past time);
+`scheduler-ui.test.js` (the prompt saved with a past time, no refusal, the
+line shown, and hidden for a task that fired at that time). Two mutations —
+the refusal put back, the line never shown — each caught. Scheduler and
+Manage tests: 108 passing.

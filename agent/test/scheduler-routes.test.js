@@ -70,7 +70,7 @@ test('each refusal has its own code', async (t) => {
 
   assert.deepEqual([(await add({ sessionId: 'c-nope-0000' })).status, (await add({ sessionId: 'c-nope-0000' })).body.error], [404, 'unknown_conversation']);
   assert.equal((await add({ prompt: '' })).body.error, 'empty_prompt');
-  assert.equal((await add({ at: kit.clock.t - 1_000 })).body.error, 'time_in_past');
+  assert.equal((await add({ at: kit.clock.t - 1_000 })).status, 201, 'a past time is saved, and never fires');
   assert.equal((await add({ at: 'tomorrow' })).body.error, 'invalid_time');
 
   const hidden = kit.conversation('Hidden');
@@ -84,7 +84,7 @@ test('each refusal has its own code', async (t) => {
 
   const ok = await add({});
   assert.equal((await call('PATCH', `/scheduler/${ok.body.id}`, {})).body.error, 'nothing_to_change');
-  assert.equal((await call('PATCH', `/scheduler/${ok.body.id}`, { at: kit.clock.t })).body.error, 'time_in_past');
+  assert.equal((await call('PATCH', `/scheduler/${ok.body.id}`, { at: kit.clock.t })).status, 200);
 });
 
 test('the routes need the token like every other', async (t) => {

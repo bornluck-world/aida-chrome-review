@@ -269,16 +269,16 @@ test('edits save after 500 ms of quiet, once, with only what changed', async () 
   assert.match(source('scheduleTaskSave'), /setTimeout\(\(\) => saveTaskRow\(row\), 500\)/);
 });
 
-test('a refused past time says why and puts the stored time back', async () => {
+test('a refused time says why and puts the stored time back', async () => {
   const stored = task();
-  const t = tab({ tasks: [stored], replies: { patch: { ok: false, error: 'time_in_past', detail: 'That time has already passed.' } } });
+  const t = tab({ tasks: [stored], replies: { patch: { ok: false, error: 'invalid_time', detail: 'The time must be a moment in milliseconds.' } } });
   t.api.renderScheduler();
   const row = t.row('t-a-0001');
   const when = row.querySelector('.task-time');
   when.value = '2001-01-01T00:00:00';
   when.handlers.input();
   await t.quiet();
-  assert.equal(row.querySelector('.task-error').textContent, 'That time has already passed.');
+  assert.equal(row.querySelector('.task-error').textContent, 'The time must be a moment in milliseconds.');
   assert.equal(when.value, t.api.toLocalInput(stored.at));
 });
 
@@ -665,4 +665,24 @@ test('Add task is on a row of its own that stays at the top, and the cron help c
   assert.match(rule('.scheduler-about .cron-help'), /overflow-x: auto;/);
   assert.match(rule('.scheduler-about .cron-help'), /max-width: 100%;/);
   assert.match(css, /\.scheduler-about \{[^}]*min-width: 0;/, 'the help may be narrower than its diagram');
+});
+
+test('a prompt whose time has passed is still saved, and the row says it will not send', async () => {
+  const past = Date.now() - HOUR;
+  const t = tab({ tasks: [task()], replies: { patch: (body) => ({ ok: true, data: task({ text: body.text, at: body.at }) }) } });
+  t.api.renderScheduler();
+  const row = t.row('t-a-0001');
+  assert.equal(row.querySelector('.task-next').hidden, true, 'a time ahead says nothing');
+  row.querySelector('.task-time').value = t.api.toLocalInput(past);
+  row.querySelector('.task-prompt').value = 'still saved';
+  row.querySelector('.task-prompt').handlers.input();
+  await t.quiet();
+  assert.equal(t.sent[0].type, 'patch');
+  assert.equal(t.sent[0].body.text, 'still saved');
+  assert.equal(row.querySelector('.task-error'), null, 'no refusal');
+  assert.equal(row.querySelector('.task-next').hidden, false);
+  assert.equal(row.querySelector('.task-next').textContent, 'time passed; set a later one to send it');
+  t.api.tasks = [task({ at: past, firedFor: past, lastFiredAt: past })];
+  t.api.renderScheduler();
+  assert.equal(row.querySelector('.task-next').hidden, true, 'one that fired at that time has nothing to say');
 });

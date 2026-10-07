@@ -170,13 +170,23 @@ test('a provider failure is handled as for a typed message, and written on the t
   assert.match(kit.scheduler.list(kit.sessionId)[0].lastError, /vendor is down/);
 });
 
-test('a time in the past is refused when it is set', async (t) => {
+test('a time already past is saved, never fires, and a later time arms it again', async (t) => {
   const kit = await schedulerAgent();
   t.after(() => kit.close());
-  assert.throws(() => kit.scheduler.add({ sessionId: kit.sessionId, prompt: 'p', at: kit.clock.t - 1 }), { code: 'time_in_past' });
-  const task = kit.scheduler.add({ sessionId: kit.sessionId, prompt: 'p', at: kit.clock.t + 5_500 });
-  assert.throws(() => kit.scheduler.update(task.id, { at: kit.clock.t }), { code: 'time_in_past' });
-  assert.equal(task.at % 1_000, 0, 'kept to the whole second');
+  kit.advance(1_000);
+  const past = kit.scheduler.add({ sessionId: kit.sessionId, prompt: 'p', at: kit.clock.t - 30_000 });
+  assert.equal(past.at % 1_000, 0, 'kept to the whole second');
+  assert.equal(past.next, null, 'nothing ahead');
+  const task = kit.scheduler.add({ sessionId: kit.sessionId, prompt: 'q', at: kit.clock.t + 5_500 });
+  const edited = kit.scheduler.update(task.id, { at: kit.clock.t - 10_000, text: 'q, edited' });
+  assert.equal(edited.text, 'q, edited', 'the prompt is saved although its time has passed');
+  for (let i = 0; i < 5; i += 1) kit.advance(1_000);
+  await kit.drain();
+  assert.equal(kit.asked().length, 0, 'neither fired');
+  kit.scheduler.update(task.id, { at: kit.clock.t + 2_000 });
+  kit.advance(3_000);
+  await kit.drain();
+  assert.deepEqual(kit.asked().map((m) => m.content), ['q, edited']);
 });
 
 test('a clock set back does not fire the same time twice', async (t) => {

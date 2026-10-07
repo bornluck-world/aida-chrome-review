@@ -26,7 +26,9 @@ import { sessionWorkdir, ensureWorkdir } from '../sessions/workdir.js';
  *   - **Late is missed, never sent late.** A tick fires what came due since
  *     the tick before, and only within `graceSeconds`. A time that passed
  *     while the agent was off, or the machine asleep, is simply not sent: a
- *     message about "today" arriving tomorrow is worse than none.
+ *     message about "today" arriving tomorrow is worse than none. A time
+ *     already past when it is saved is kept and, for the same reason, never
+ *     sent.
  *   - **One at a time per conversation.** Firing puts a copy of the prompt in
  *     the conversation's queue, and an entry runs only when the conversation
  *     is free — no turn running or paused, not compacting, not held by a
@@ -538,14 +540,14 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
   }
 
   /**
-   * A time to the second, and in the future. A past one could only ever be
-   * missed, so it is refused when it is set rather than kept to do nothing.
+   * A time to the second. A past one is kept, not refused: refusing it meant a
+   * prompt could not be saved once its time had gone by while it was typed —
+   * and a draft starts a minute ahead. It never fires, because a tick fires
+   * only what came due since the tick before; a later time arms it.
    */
   function checkAt(at) {
     if (!Number.isFinite(at)) throw new SchedulerError('invalid_time', 'The time must be a moment in milliseconds.');
-    const whole = Math.floor(at / 1_000) * 1_000;
-    if (whole <= now()) throw new SchedulerError('time_in_past', 'That time has already passed.');
-    return whole;
+    return Math.floor(at / 1_000) * 1_000;
   }
 
   function checkConversation(sessionId) {
