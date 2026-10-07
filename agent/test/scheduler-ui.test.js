@@ -623,3 +623,28 @@ test('the head is one line', () => {
   assert.match(rule, /flex-wrap: nowrap;/);
   assert.match(css, /\.task-head select \{[^}]*min-width: 0;[^}]*text-overflow: ellipsis;/);
 });
+
+test('Add task is on a row of its own that stays at the top, and the cron help cannot widen it', () => {
+  // Measured before this: below about 480px wide the button was pushed past
+  // the edge by the cron diagram beside it, and once the list scrolled it was
+  // gone at every size. Re-measured after: reachable at eight sizes, scrolled
+  // to the top and to the bottom.
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  const head = /<div class="models-head scheduler-head">([\s\S]*?)<\/div>/.exec(panelHtml)?.[1] ?? '';
+  assert.match(head, /id="schedulerAdd"/, 'Add task is in the head');
+  assert.match(head, /id="schedulerCount"/, 'beside the title');
+  assert.doesNotMatch(head, /cron-help|models-caption/, 'and nothing that cannot wrap is beside it');
+  assert.ok(panelHtml.indexOf('class="scheduler-about"') > panelHtml.indexOf('class="models-head scheduler-head"'), 'the help comes after the row');
+
+  // The body of the rule whose selector is exactly this, at the start of a line.
+  const rule = (selector) => {
+    const at = css.indexOf(`\n${selector} {`);
+    return at === -1 ? '' : css.slice(at, css.indexOf('}', at));
+  };
+  assert.match(rule('.scheduler-head'), /position: sticky;/);
+  assert.match(rule('.scheduler-head'), /top: -10px;/, 'level with the section edge, past its padding');
+  assert.match(rule('.scheduler-head'), /background: var\(--bg\);/, 'opaque over the tasks');
+  assert.match(rule('.scheduler-about .cron-help'), /overflow-x: auto;/);
+  assert.match(rule('.scheduler-about .cron-help'), /max-width: 100%;/);
+  assert.match(css, /\.scheduler-about \{[^}]*min-width: 0;/, 'the help may be narrower than its diagram');
+});

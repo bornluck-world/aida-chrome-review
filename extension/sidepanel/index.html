@@ -1146,16 +1146,25 @@
         passes while the agent is off is missed, never sent late.
       -->
       <section class="chat-section" id="chatSchedulerPanel" hidden>
+        <!--
+          The title and Add task, alone on one row that stays at the top of the
+          section while the tasks scroll under it. The help below scrolls away:
+          it is read once, and the button is used every time. Kept apart so the
+          cron diagram, which cannot wrap, never sets the row's width either.
+        -->
         <div class="models-head scheduler-head">
-          <div>
-            <strong>Scheduler <span class="section-count" id="schedulerCount"></span></strong>
-            <span class="models-caption">
-              Prompts sent into this conversation, answered by its own model, or commands run in
-              a window under your shell approval settings — at a time, or every so often (cron, this
-              machine's local time). A time that passes while the agent is off is skipped, never run late.
-            </span>
-            <!-- What each of the five cron fields is, for the Every box (D289). -->
-            <pre class="models-caption cron-help" aria-label="Cron: minute, hour, day of month, month, day of week">*/15 9-18 * * 1-5
+          <strong>Scheduler <span class="section-count" id="schedulerCount"></span></strong>
+          <button type="button" class="icon-button" id="schedulerAdd"
+            aria-label="Add a scheduled task" data-balloon-pos="left">Add task</button>
+        </div>
+        <div class="scheduler-about">
+          <span class="models-caption">
+            Prompts sent into this conversation, answered by its own model, or commands run in
+            a window under your shell approval settings — at a time, or every so often (cron, this
+            machine's local time). A time that passes while the agent is off is skipped, never run late.
+          </span>
+          <!-- What each of the five cron fields is, for the Every box (D289). -->
+          <pre class="models-caption cron-help" aria-label="Cron: minute, hour, day of month, month, day of week">*/15 9-18 * * 1-5
 │    │    │ │ └ day of week   0-7 or SUN-SAT (0 and 7 are Sunday)
 │    │    │ └── month         1-12 or JAN-DEC
 │    │    └──── day of month  1-31
@@ -1164,9 +1173,6 @@
 = every 15 min, 09:00-18:45, Monday to Friday
 * any   1,15 list   9-17 range   */15 step
 @hourly @daily @weekly @monthly @yearly</pre>
-          </div>
-          <button type="button" class="icon-button" id="schedulerAdd"
-            aria-label="Add a scheduled task" data-balloon-pos="left">Add task</button>
         </div>
         <div class="section-list" id="schedulerList"></div>
       </section>

@@ -291,6 +291,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D292](#d292) | An open chat panel keeps the screen on; closing it falls back to a run's hold | 2026-10-07 |
 | [D293](#d293) | A chat API, `/api/conversation-list` and `/api/<chat-id>/conversation`, on the aida password | 2026-10-07 |
 | [D294](#d294) | The Agents tab's first model option reads "Its own model", with no model named beside it | 2026-10-07 |
+| [D295](#d295) | Add task stays on screen at any panel size, and with the list scrolled | 2026-10-07 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -15889,3 +15890,42 @@ Tests: `agents-ui.test.js` — the first option's text is "Its own model".
 
 Root `npm test`: 1,717 total, 1,702 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.
+
+## D295
+### Add task stays on screen at any panel size, and with the list scrolled
+
+From the checklist: the Add task button (`#schedulerAdd`) could not be seen
+when the panel was too small.
+
+**Measured first**, in the web panel in headless Chrome, at eight sizes from
+900×1200 to 260×700 and 300×300, with the list scrolled to the top and to the
+bottom: the button was on screen and clickable in **2 of 16**. Two causes:
+
+- **Narrow.** The head was one flex row: the title, the caption and the cron
+  diagram in one column, Add beside it. The diagram is a `<pre>` that cannot
+  wrap, and the column had no `min-width: 0`, so the head could not be
+  narrower than about 480px. At every width up to 420 the button sat at
+  x = 422, past the section's edge, and `overflow-x: hidden` clipped it.
+- **Short, or just long.** The head scrolled with the tasks. It is a dozen
+  lines with the diagram, and once the list scrolled, Add was gone — at every
+  size, 900×1200 included.
+
+**The fix.** The title and Add task are a row of their own, `position:
+sticky` at the top of the section, opaque, with the tasks scrolling under it.
+`top: -10px`, because the row's negative margin cancels the section's 10px
+top padding — stuck at 0 it would hang below the edge with tasks showing above
+it. The caption and the diagram move into `.scheduler-about` under the row:
+read once, so they scroll away, and `min-width: 0` lets the block be
+narrower than the diagram, which scrolls sideways inside itself
+(`max-width: 100%`, `overflow-x: auto`) rather than widening the panel.
+
+**Verification.** The same measurement after: **16 of 16**, the button
+clickable (`elementFromPoint` lands on it) at every size and both scroll
+positions, and the section no longer wider than itself at any width. At
+300px the diagram shows 257 of its 400px and scrolls; the page stays 300px.
+Screenshots checked at 360×640 scrolled down (title row above the tasks) and
+at 300 and 900 wide at the top. `scheduler-ui.test.js`: the head holds the
+title and Add and nothing that cannot wrap, the help comes after it, and the
+four rules that make it work. Four mutations — not sticky, the diagram
+allowed to widen, the help unable to shrink, Add put back beside the help —
+each caught. Root `npm test`: 1,718 total, 1,710 passing, 2 failing, 6 skipped. Both failures are Windows' `0o666 !== 0o600` (`endpoints.test.js`, `web-login-lock.test.js`), the NTFS mode class of [D191](#d191); neither touches the scheduler.
