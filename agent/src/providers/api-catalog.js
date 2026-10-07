@@ -148,6 +148,26 @@ export const API_CATALOG = {
         pricePerM: { in: 0.08, out: 0.18 },
         pricedAt: '2026-08-22',
       },
+      {
+        id: 'deepseek/deepseek-v4.1-flash',
+        // Read from `GET /models` on the date below: 1,048,576 of context and
+        // 943,718 of output — the refresh keeps the cap current.
+        maxOutputTokens: 943_718,
+        label: 'DeepSeek V4.1 Flash',
+        vendor: 'deepseek',
+        contextTokens: 1_048_576,
+        // `input_modalities` is `['text', 'image']`: unlike V4 Flash, it sees.
+        images: true,
+        // `tools` and `reasoning_effort` are both in `supported_parameters`.
+        tools: true,
+        // The listing says it takes `reasoning_effort`, not which rungs; these
+        // are V4 Flash's, the same family with the same parameters. Not yet
+        // confirmed by a live turn.
+        efforts: ['low', 'high', 'max'],
+        defaultEffort: 'max',
+        pricePerM: { in: 0.3, out: 1.2 },
+        pricedAt: '2026-10-08',
+      },
     ],
     model: DEFAULT_API_MODEL,
     // Optional on OpenRouter's side, and only ever identifying — they title

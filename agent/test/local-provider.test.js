@@ -463,6 +463,7 @@ test('only a model the provider offers can be chosen', () => {
     'openai/gpt-5.6-luna-pro',
     'google/gemini-3.7-flash',
     'deepseek/deepseek-v4-flash-0731',
+    'deepseek/deepseek-v4.1-flash',
   ]);
   assert.ok(offered.includes(API_CATALOG.openrouter.model), 'the default is one of them');
 });
