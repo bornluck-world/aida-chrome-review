@@ -51,6 +51,18 @@ Difficulty, on each point:
 
 - **hard** · The Claude billing line's suffix: derived from the first user message; a fixed `81d` is sent for now — D275
 
+## feat(chat)
+
+Markdown in replies (`extension/sidepanel/markdown.js`, `math.js`), parked from the review of `36256b9`. Each item stays within the renderer's rule: nodes only, never HTML.
+
+- **medium** · Syntax highlighting for fenced code: a small tokenizer of our own (JS/TS, Python, shell, PowerShell, JSON) emitting spans, because the usual libraries build HTML strings
+- **hard** · Mermaid diagrams: the library is several MB and renders through HTML/SVG markup, so it needs a sandboxed frame; today the source stays a code block
+- **medium** · Footnotes (`[^1]` with numbered references and backlinks) and reference-style links and images (`[text][id]` with `[id]: url` definitions)
+- **easy** · Heading anchors, so a `[see](#section)` link in a reply scrolls to that heading
+- **easy** · Setext headings (`Title` over `===` or `---`); today `---` under a line is a rule
+- **easy** · Hard line breaks by the standard rules (two trailing spaces, a trailing `\`). A single newline stays a break, deliberately
+- **medium** · Advanced math in `math.js`. Shown as written today: `\overset`, `\underset`, `\stackrel`, `\overbrace`, `\underbrace`, `\xrightarrow`, `\boxed`, `\color`, `\arg`. Drawn but not laid out: matrix and `aligned` cells are separated by spaces with no column alignment, brackets and `\left`/`\right` do not stretch over several rows, and `\lim`/`\sum`/`\int` limits sit beside the symbol rather than under and over it. Full typesetting means KaTeX (about 1 MB with fonts, vendored, its own markup) — decide first
+
 ## test
 
 - **medium** · `turn-written.test.js`: "a question and its reply are written by the agent" and "the reply is on disk while it is still being written" fail intermittently, on an unchanged HEAD too
@@ -60,3 +72,4 @@ Difficulty, on each point:
 
 - `claude-opus-5` on the subscription reads its cache about one time in four (12 of 49) whatever is sent; Sonnet 9 of 9. Backend-side; re-measure later — D276
 - "limit reset command" — never clarified; ask what was meant
+- Markdown parsing compatibility (emphasis nesting, list indentation, blockquote boundaries, table edge cases, inline-code whitespace): fix from real replies that render wrong, not toward CommonMark in the abstract — the parsers are tuned to how models write
