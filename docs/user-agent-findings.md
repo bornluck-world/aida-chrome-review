@@ -52,6 +52,8 @@ Multi-turn conversations were captured from Antigravity IDE across all model fam
   `sessionId: -3750763034362895579`
   Every captured turn carried the same `sessionId` (int64 string), and the IDE's analytics echo it back as `usage.responseHeader.sessionID`. In the binary's protobuf schema it is field 13 of `google.cloud.aiplatform.master.GenerateContentRequest`, tagged `LLM_SESSION_ID`. **Nothing shows that it controls caching.** Every captured request had it, so there is no request without it to compare. Cache hits fit Google's implicit prefix caching.
 
+  **It is a constant (2026-10-07 captures).** `-3750763034362895579` is `0xcbf29ce484222325` read as a signed 64-bit integer: the FNV-1a 64-bit offset basis, which is what FNV-1a returns for an empty input. Two unrelated conversations (no history in common, different conversation and trajectory ids) sent this same value on all 12 generation requests across the three captures, on Gemini and Claude alike. So the IDE hashes nothing, and the value names no conversation, window or install. AIDA sends FNV-1a of the conversation id (`sessionIdFor`, D275) — a different number per conversation, which the IDE never sends. D275 measured that the field does not affect caching, so the difference is fidelity only.
+
 #### Per-Model Wire Observations & Cache Hits
 1. **`claude-sonnet-5-5-low`**:
    - Request `generationConfig`: `{ "maxOutputTokens": 128000, "thinkingConfig": { "includeThoughts": true, "thinkingBudget": 0, "thinkingLevel": "LOW" } }`
@@ -67,6 +69,58 @@ Multi-turn conversations were captured from Antigravity IDE across all model fam
    - Response `usageMetadata`: `promptTokenCount: 25483`, `candidatesTokenCount: 78`, **`cachedContentTokenCount: 256`**
 
 ---
+
+### Antigravity follow-up captures (2026-10-07)
+
+Three captures of Antigravity IDE, two conversations, 12 `streamGenerateContent` requests. Flow numbers count from 0, as `mitmproxy.io.FlowReader` yields them (the convention of the evidence table below). Every turn was a short text prompt; **no reply in any of the three called a tool.**
+
+- **Chat A**: conversation `280947c9-d590-4740-b020-17cb34be73ab`, trajectory `c0646383-fa7c-408e-b79e-e923988d2da3` (the same conversation as D284's captures).
+- **Chat B**: conversation `a8a002c4-4e39-46d7-8083-4082876b7cee`, trajectory `7a490d37-3e89-42fe-9a10-d18f5dcd1c4e`.
+
+| Capture | Flow | Chat | Model | Step | Prompt | Cached | Thoughts |
+| --- | ---: | :---: | --- | ---: | ---: | ---: | ---: |
+| `183427` | 05 | A | `gemini-3.8-flash-high` | 83 | 30,059 | 0 | 163 |
+| `183427` | 09 | B | `claude-sonnet-5-5-high` | 83 | 50,902 | 0 | — |
+| `185430` | 01 | A | `gemini-3.8-flash-high` | 85 | 30,334 | 0 | 166 |
+| `185430` | 08 | A | `gemini-3.8-flash-high` | 87 | 30,621 | 28,505 | 62 |
+| `185430` | 11 | A | `gemini-3.8-flash-high` | 89 | 30,793 | 28,495 | 84 |
+| `185430` | 14 | B | `claude-sonnet-5-5-high` | 85 | 51,255 | 14,722 | — |
+| `185430` | 17 | B | `claude-sonnet-5-5-high` | 87 | 51,560 | 51,143 | — |
+| `185430` | 20 | B | `claude-sonnet-5-5-high` | 89 | 51,746 | 51,448 | — |
+| `190457` | 01 | A | `gemini-3.8-flash-high` | 91 | 31,305 | 0 | 80 |
+| `190457` | 03 | A | `gemini-3.8-flash-high` | 93 | 31,497 | 28,477 | 60 |
+| `190457` | 06 | B | `gemini-3.8-flash-high` | 91 | 36,712 | 0 | 123 |
+| `190457` | 08 | B | `gemini-3.8-flash-high` | 93 | 36,959 | 32,484 | 35 |
+
+"Cached" is `cachedContentTokenCount`, 0 where the response left it out; "Step" is the last segment of `requestId`.
+
+#### Matches what AIDA sends
+- Envelope `userAgent: "antigravity"`, `requestType: "agent"`, `project`; `systemInstruction.role: "user"`.
+- Flash: `{ "maxOutputTokens": 65536, "thinkingConfig": { "includeThoughts": true, "thinkingBudget": -1 } }`. `-1` is the budget `fetchAvailableModels` states for `gemini-3.8-flash-high`; `-low` states 1000 and `-medium` 4000.
+- Claude: `{ "maxOutputTokens": 128000, "thinkingConfig": { "includeThoughts": true, "thinkingBudget": 0, "thinkingLevel": "HIGH" } }`. The model list states no budget for Claude, and a numeric `thinkingLevel` per variant (1 low, 2 medium, 3 high) that agrees with the name's suffix, which AIDA reads.
+- `labels.trajectory_id`, one per conversation (D284).
+
+#### Differs from what AIDA sends
+1. **`sessionId`** — the constant above; AIDA sends a per-conversation hash.
+2. **`toolConfig: { "functionCallingConfig": { "mode": "VALIDATED" } }`** on every request. AIDA sends no `toolConfig` unless a turn sets a tool choice, which leaves the backend default (`AUTO`). Untested whether AIDA's requests accept it.
+3. **`tools`**: 14 entries, one function declaration each. AIDA sends one entry holding every declaration. Both are valid.
+4. **`requestId`** at the top of the body, which AIDA does not send:
+   `agent/<conversationId>/<timestampMs>/<trajectoryId>/<step>`
+   - `conversationId`: the conversation's UUID, also its `brain/<id>` directory named in the system prompt.
+   - `trajectoryId`: the same value as `labels.trajectory_id`.
+   - `step`: +2 per turn without tools (83 → 85 → … → 93 in both chats), each chat keeping its own count while the two were interleaved. `labels.last_step_index` is always `step − 1`.
+   - **How a tool round counts is not known.** The two chats are unrelated (no history in common; Chat B's history as sent to Flash holds 23 function calls, Chat A's holds 1), yet both stood at step 83 when first captured. Either tool calls do not advance the step or the equality is a coincidence. A capture of a turn that runs a tool would settle it.
+5. **The rest of `labels`**, which AIDA does not send:
+   - `last_execution_id`: a new UUID on every request.
+   - `model_enum`: the model's `model` field from `fetchAvailableModels` (`MODEL_PLACEHOLDER_M318` flash-high; Claude M400–M402 opus low/medium/high, M403–M405 sonnet low/medium/high).
+   - `used_claude`, `used_claude_conservative`, `used_non_gemini_model`: `"true"` on Flash turns as well as Claude ones — they record that the conversation has used such a model, not what this request runs.
+
+#### Cache behaviour
+- **Gemini caches a fixed prefix, not the previous prompt.** From the second turn on, about 2,100–4,500 tokens at the end stayed uncached, and the cached count did not grow turn to turn (28,505 → 28,495 → 28,477 in Chat A). Google's implicit cache decides where it stops; nothing in the body moves it.
+- **Claude through Antigravity caches nearly the whole previous prompt**: 99.2% and 99.4% on turns 2 and 3.
+- **Switching model starts over**: Chat B's first Flash turn (`190457` Flow 06) read 0, the next 32,484 of 36,959.
+- **A resumed conversation starts cold**: Chat A after a gap (`183427` Flow 05, `190457` Flow 01) read 0.
+- Chat B's first Sonnet turn in `185430` read 14,722 tokens left by an earlier Claude call; which one is not shown.
 
 ### OpenAI Codex VS Code extension (v26.930.51102 / CLI v0.160.0)
 
@@ -161,6 +215,16 @@ Preserved in `<repo>\aida-temp-script\conversation-c-mttc2ev3-1hqc`:
   | 75, 76 | Codex `POST /backend-api/codex/analytics-events/events` | `service_tier` `default` vs `fast`; `cached_input_tokens 8064`, `cache_write_input_tokens 0` (Flow 76) |
 
   No `/backend-api/codex/responses` flow is in this capture.
+
+- `capture-20261007-183427\`, `capture-20261007-185430\`, `capture-20261007-190457\` — the Antigravity follow-up captures above (two conversations, 2 + 6 + 4 generation requests). `183427` scoped to `Antigravity IDE.exe` and `language_server_windows_x64.exe`; the other two also had `Code.exe`, `claude.exe` and `codex.exe` in scope, and only Antigravity flows are cited. Read with `mitmproxy.io.FlowReader`: each `capture.log` is incomplete (the same `charmap` error), and in `183427` it printed neither generation body.
+
+  | Capture | `flows.mitm` | `capture.log` |
+  | --- | ---: | ---: |
+  | `183427` | 939,700 B | 1,303,214 B |
+  | `185430` | 2,485,418 B | 2,092,613 B |
+  | `190457` | 687,424 B | 580,001 B |
+
+  Also `redact:false`: **they contain live credentials.** Do not share or commit them.
 
 ---
 
