@@ -1115,6 +1115,39 @@ variable it wants, rather than passing and 401-ing on the first message.
 > On Windows the `0600` mode on those files is a no-op — NTFS uses ACLs, so
 > they land as `644`.
 
+## Chat API
+
+Talk to a conversation from a script, a shortcut or another program. **Set the
+aida password first** (extension → Options → web panel password); until one is
+set every call answers `503 password_not_set`.
+
+Send the password as `X-Aida-Password` on every call. It is the web panel's
+password, with the web panel's lock: a wrong one counts toward the five that
+lock the login, and a locked login refuses here too. The bearer token is not
+accepted in its place. With `"host": "0.0.0.0"` these routes are reachable from
+other machines as well.
+
+```sh
+# Conversations, newest first: id, title, provider, model, messageCount, createdAt, updatedAt
+curl -s http://127.0.0.1:8787/api/conversation-list -H "X-Aida-Password: $AIDA_PASSWORD"
+
+# Send a message; the reply comes back once the turn ends
+curl -s -X POST http://127.0.0.1:8787/api/<chat-id>/conversation \
+  -H "X-Aida-Password: $AIDA_PASSWORD" -H 'content-type: application/json' \
+  -d '{"message":"Summarise what we did today"}'
+# → { "status": "done", "reply": "…", "conversation": { "id", "title" }, "provider", "model", "turnId" }
+```
+
+A message goes in exactly as if it were typed: the conversation's own model,
+effort, instruction and transcript, and the question and reply are written into
+it, live in any open panel. A conversation that is running a turn, compacting,
+or held by a scheduled task or a subagent call answers `409 busy` — nothing is
+queued. Other refusals: `400 invalid_conversation_id` / `invalid_request`,
+`404 conversation_not_found`, `409 no_model` / `model_unavailable`; a turn that
+fails is `502` with `status: "failed"`. Hanging up does not stop the turn, and a
+command waiting for approval holds the reply until it is answered from a panel
+([D293](SUMMARIZE.md#d293)).
+
 ## Configuration
 
 `config.json` lives at the **repository root and is committed**. It holds no
@@ -1269,8 +1302,8 @@ derived from `--fg`/`--bg` in `ui.css`, so the bubble inverts with the theme.
 
 This is a localhost port that will eventually run shell commands, so a few things are load-bearing rather than incidental:
 
-- Binds **`127.0.0.1`** by default. `"host": "0.0.0.0"` is an opt-in for reaching the web panel over Tailscale, and then a caller from another address gets **the web panel and nothing else** — refused the bearer token even when correct, and refused pairing, the password routes, MCP and the bridge ([D210](SUMMARIZE.md#d210)). Config rejects any other host at startup.
-- Every route except `/health`, `/pair` and the web panel's pages and login needs a bearer token (or a web-panel session plus its CSRF header).
+- Binds **`127.0.0.1`** by default. `"host": "0.0.0.0"` is an opt-in for reaching the web panel over Tailscale, and then a caller from another address gets **the web panel and the password-guarded chat API, nothing else** — refused the bearer token even when correct, and refused pairing, the password routes, MCP and the bridge ([D210](SUMMARIZE.md#d210)). Config rejects any other host at startup.
+- Every route except `/health`, `/pair`, the web panel's pages and login, and the chat API under `/api/` needs a bearer token (or a web-panel session plus its CSRF header). `/api/` takes the aida password instead, and nothing else ([D293](SUMMARIZE.md#d293)).
 - **The web panel is locked until you set a password**, from the extension's Options page and never from the port. It is stored as an scrypt hash in `.aida/web-password`; five wrong tries lock the login; changing or removing it signs everyone out.
 - Requests carrying an `Origin` must match a paired origin. Pairing **pins** one extension rather than opening the door to all. A pinned origin re-pairs without the code ([D49](SUMMARIZE.md#d49)) — the decision was made once, and a second profile is a missing token copy, not a new extension.
 - **Site access is granted at install** ([D49](SUMMARIZE.md#d49)). Installing AIDA carries consent to read and modify pages on all seven chat origins with your logged-in sessions. This was opt-in until the click-per-site cost outweighed it; it is a deliberate widening, not an oversight.

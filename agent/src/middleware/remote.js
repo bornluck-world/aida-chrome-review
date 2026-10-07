@@ -8,6 +8,7 @@
  *
  *   - the panel's pages and its login, which are public by design;
  *   - the API, only on the cookie session that login issues;
+ *   - the chat API under `/api/`, on the aida password it checks itself;
  *   - never the bearer token — a token is the extension's and a CLI's
  *     credential, and neither is on another machine;
  *   - never pairing. The pairing code is eight characters, about 40 bits, with
@@ -31,6 +32,8 @@ export function isLoopback(address) {
 function isPublic(req) {
   if (req.method === 'GET' && req.path === '/') return true;
   if (req.method === 'POST' && (req.path === '/web/login' || req.path === '/web/logout')) return true;
+  // The chat API checks the aida password on every call itself (`routes/api.js`).
+  if (req.path.startsWith('/api/')) return true;
   // The extension files answer 401 without a session on their own.
   return req.path.startsWith('/ext/');
 }

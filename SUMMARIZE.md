@@ -289,6 +289,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D290](#d290) | Scheduled tasks are named `#t1`, `#t2`… and can be dragged into any order, for display only | 2026-10-07 |
 | [D291](#d291) | A scheduled task can be switched off, moved with ▲ ▼, and given a description; its head is one line | 2026-10-07 |
 | [D292](#d292) | An open chat panel keeps the screen on; closing it falls back to a run's hold | 2026-10-07 |
+| [D293](#d293) | A chat API, `/api/conversation-list` and `/api/<chat-id>/conversation`, on the aida password | 2026-10-07 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -15802,3 +15803,70 @@ or to a release; the port wiring in the worker and the panel.
 
 Root `npm test`: 1,710 total, 1,695 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.
+
+## D293
+
+**A chat API: `GET /api/conversation-list` and `POST /api/<chat-id>/conversation`,
+answering to the aida password and nothing else.** 2026-10-07.
+
+For a script, a shortcut or another program to talk to a conversation the way
+a person at the panel would. The spec for callers is
+[docs/aida-api.md](docs/aida-api.md); the route is
+`agent/src/routes/api.js`.
+
+**The aida password is the key**, sent as `X-Aida-Password` on every call. Until
+one is set (extension → Options) every call is `503 password_not_set`. It is the
+web panel's password with the web panel's lock ([D248](#d248)): the lock is read
+first, a wrong password counts toward the same five and is logged
+(`api_password_rejected`), a right one clears the count, and a missing header is
+`401 password_required` without counting. The bearer token is deliberately not
+accepted: it is the extension's credential and never leaves this machine; a
+password is something a person chose to hand out. A header rather than a
+cookie, so there is no CSRF to answer for — a browser cannot send it
+cross-site without a preflight, which is never granted.
+
+**Mounted before the origin and token gates** (`server.js`, after the web
+panel's public routes), since a caller here has neither. `remoteGuard` lets
+`/api/` through for a network caller ([D210](#d210)), so with
+`"host": "0.0.0.0"` the API is reachable over Tailscale on the password alone;
+a bearer from the network is still refused there.
+
+**The list** is `ctx.sessions.list()` cut to `id`, `title`, `provider`,
+`model`, `messageCount`, `createdAt`, `updatedAt` — newest first, hidden ones
+out, no transcripts.
+
+**A message is sent as a scheduled task's is** ([D287](#d287)):
+`headlessBody` with the conversation's own model, effort, instruction and
+transcript plus one new user line, run by `runHeadless`. The scribe writes the
+question and the reply, and open panels see them live. The response waits for
+the turn's end: `{ status, conversation, provider, model, turnId, reply }`,
+`200` for `done` or `stopped`, `502` for `failed`.
+
+**Busy is said, not queued.** Free (`isFree`), not claimed (`isClaimed`), then
+`claim` — one synchronous step — or `409 busy`. The claim is held for the turn,
+so a scheduled task that comes due waits for the API's turn, and a subagent
+call into it answers busy. Other refusals: `400 invalid_conversation_id` /
+`invalid_request` (a blank, non-string or over-100,000-character `message`),
+`404 conversation_not_found`, `409 no_model` ([D188](#d188)) /
+`model_unavailable`. Nothing refused is written.
+
+**The turn is the agent's once started:** a caller that hangs up does not stop
+it. A command needing approval parks it until a panel answers, as any headless
+turn's does, and the HTTP request stays open until then.
+
+Not in v1: streaming, creating or reading conversations, a per-message model,
+attachments, answering approvals, per-caller keys.
+
+Tests: `chat-api.test.js` (7) — refused until a password is set; missing,
+wrong, then locked, sharing the web panel's count, and a bearer not accepted;
+the list's fields with a hidden conversation left out; a message written and
+its reply returned, the next carrying the transcript; a bad id, an unknown one,
+a blank or non-string message, no model, busy with a turn and busy under a
+claim, with nothing refused written; a scheduled task queued behind an API
+turn; `remoteGuard` passing `/api/` from the network while the rest still
+needs a session and a bearer is refused. 4 mutations (no-password gate, lock
+check, failure counting, the claim), all caught.
+
+Root `npm test`: 1,717 total, 1,701 passing, 2 failing (the macOS
+`coveredByCapture` assertion; `ask-agent`'s "stopping the child alone" timing
+test, which passes alone), 14 skipped.

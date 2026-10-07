@@ -45,6 +45,7 @@ import { createSubs } from './subs/index.js';
 import { subsRoutes, subsCallbackRoutes } from './routes/subs.js';
 import { createScheduler } from './chat/scheduler.js';
 import { schedulerRoutes } from './routes/scheduler.js';
+import { apiRoutes } from './routes/api.js';
 
 export const VERSION = '0.0.1';
 
@@ -237,6 +238,9 @@ export function createApp(ctx) {
   // The OAuth callback carries no bearer token — it is Google's browser
   // redirect — so it is public like the pairing routes it sits beside.
   app.use(subsCallbackRoutes(ctx));
+  // The chat API answers to the aida password, not to a paired origin or the
+  // token, so it sits out here and checks the password itself.
+  app.use(apiRoutes(ctx));
 
   // Everything below requires a paired origin *and* a valid token. Order
   // matters — reject an unknown origin before doing any token work.
