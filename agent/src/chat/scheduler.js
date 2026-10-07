@@ -6,6 +6,9 @@ import { log } from '../logger.js';
 import { createWriter } from '../sessions/writer.js';
 import { isFree, isClaimed, claim, unclaim } from './delegate.js';
 import { headlessBody, runHeadless } from './headless-turn.js';
+import { parseCron, matches, nextAfter, CronError } from './cron.js';
+import { STATE } from '../shell/jobs.js';
+import { sessionWorkdir, ensureWorkdir } from '../sessions/workdir.js';
 
 /**
  * Tasks: a prompt and a time, sent into a conversation when the time comes.
@@ -33,6 +36,25 @@ import { headlessBody, runHeadless } from './headless-turn.js';
  *     not this one.
  *   - **A failure is written down, not thrown.** It lands on the task as
  *     `lastError`, which the panel shows in red on the task's chip.
+ *
+ * Two kinds of time and two kinds of text (D289):
+ *
+ *   - **`when: "at"`** fires once, at `at`. **`when: "every"`** fires on each
+ *     minute its `cron` line names, in the machine's local time
+ *     (`cron.js`), at second 0, under the same window and grace — an
+ *     occurrence that passed while the agent was off is missed, and the next
+ *     one fires as usual. An occurrence that comes while the task's last one
+ *     is still waiting is skipped, not queued behind it.
+ *   - **`enabled: false`** stops a task firing on its time (D291) — Send now
+ *     still sends it. Turned back on, it fires from then on; what passed
+ *     while it was off is missed, the same rule as the agent being off.
+ *   - **`kind: "prompt"`** is sent into the conversation as a user message.
+ *     **`kind: "command"`** is run by the chosen shell, with no model, in a
+ *     window the user can see, under the shell approval settings — fire and
+ *     forget: once the window is open the agent is done with it, and nothing
+ *     of it is written to the conversation. A command waits its turn in the
+ *     task's queue but not for the conversation to be free — it never
+ *     touches the transcript.
  */
 
 const FILE = 'scheduler.json';
@@ -43,6 +65,8 @@ const FILE = 'scheduler.json';
  */
 export const PROMPT_LIMIT = 4_000_000;
 const TICK_MS = 1_000;
+/** A task's description: a label for the person, never sent anywhere (D291). */
+export const DESCRIPTION_LIMIT = 200;
 
 /** The limits, with `config.scheduler` able to move each. */
 export function schedulerLimits(config) {
@@ -74,13 +98,22 @@ export function isTaskId(id) {
   return typeof id === 'string' && /^t-[a-z0-9]{1,12}-[a-z0-9]{1,8}$/.test(id);
 }
 
+export const KINDS = ['prompt', 'command'];
+export const WHENS = ['at', 'every'];
+
 /** A task as stored: these fields and no others. */
 function stored(task) {
   return {
     id: task.id,
     sessionId: task.sessionId,
-    prompt: task.prompt,
-    at: task.at,
+    kind: task.kind,
+    text: task.text,
+    shell: task.kind === 'command' ? (task.shell ?? null) : null,
+    when: task.when,
+    at: task.when === 'at' ? task.at : null,
+    cron: task.when === 'every' ? task.cron : null,
+    enabled: task.enabled !== false,
+    description: typeof task.description === 'string' ? task.description : '',
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
     firedFor: task.firedFor ?? null,
@@ -89,15 +122,29 @@ function stored(task) {
   };
 }
 
-/** A task read from disk, or null when it is not one. */
+/**
+ * A task read from disk, or null when it is not one. A task saved before
+ * D289 has `prompt` and `at` and nothing else: it reads as a prompt at a time.
+ */
 function readTask(raw) {
   if (!raw || typeof raw !== 'object') return null;
   if (!isTaskId(raw.id) || typeof raw.sessionId !== 'string' || !raw.sessionId) return null;
-  if (typeof raw.prompt !== 'string' || !raw.prompt.trim()) return null;
-  if (!Number.isFinite(raw.at) || !Number.isFinite(raw.createdAt)) return null;
+  const kind = KINDS.includes(raw.kind) ? raw.kind : 'prompt';
+  const text = typeof raw.text === 'string' ? raw.text : raw.prompt;
+  if (typeof text !== 'string' || !text.trim()) return null;
+  const when = WHENS.includes(raw.when) ? raw.when : 'at';
+  if (when === 'at' && !Number.isFinite(raw.at)) return null;
+  if (when === 'every') {
+    try {
+      parseCron(raw.cron);
+    } catch {
+      return null;
+    }
+  }
+  if (!Number.isFinite(raw.createdAt)) return null;
   const stamp = (v) => (Number.isFinite(v) ? v : null);
   return {
-    ...stored(raw),
+    ...stored({ ...raw, kind, text, when }),
     updatedAt: stamp(raw.updatedAt) ?? raw.createdAt,
     firedFor: stamp(raw.firedFor),
     lastFiredAt: stamp(raw.lastFiredAt),
@@ -176,9 +223,37 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
   const waitingFor = (task) => (queues.get(task.sessionId) ?? []).some((e) => e.taskId === task.id);
   const runningFor = (task) => running.get(task.sessionId)?.taskId === task.id;
 
-  /** A task as the routes answer with it: stored fields and its live state. */
+  /** Parsed cron lines, by line: a tick reads every `every` task's. */
+  const specs = new Map();
+  function specOf(line) {
+    let spec = specs.get(line);
+    if (!spec) {
+      spec = parseCron(line);
+      specs.set(line, spec);
+    }
+    return spec;
+  }
+
+  /** When it fires next, or null: an `at` not yet fired and ahead, or the cron line's next minute; never while it is off. */
+  function nextFire(task, t = now()) {
+    if (task.enabled === false) return null;
+    if (task.when === 'every') return nextAfter(specOf(task.cron), t);
+    return task.firedFor !== task.at && task.at > t ? task.at : null;
+  }
+
+  /**
+   * A task as the routes answer with it: stored fields, its live state, when
+   * it fires next, and — for a command waiting on the shell approval
+   * settings — the job the Allow and Deny buttons decide.
+   */
   function view(task) {
-    return { ...stored(task), state: runningFor(task) ? 'running' : (waitingFor(task) ? 'queued' : null) };
+    const entry = runningFor(task) ? running.get(task.sessionId) : null;
+    return {
+      ...stored(task),
+      state: entry ? 'running' : (waitingFor(task) ? 'queued' : null),
+      next: nextFire(task),
+      approval: entry?.approval ?? null,
+    };
   }
 
   /**
@@ -189,10 +264,18 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
    * is the answer to that, not the timestamp. A task already waiting is not
    * queued twice: one waiting entry per task.
    */
-  function fire(task, how) {
+  function fire(task, how, dueAt = task.at) {
     const t = now();
+    if (how === 'scheduled' && waitingFor(task)) {
+      // Its last fire has not run yet: this one is skipped rather than queued
+      // behind it, and only marked as seen so it is not tried again.
+      task.firedFor = dueAt;
+      log.info('scheduler_skipped', { id: task.id, sessionId: task.sessionId });
+      save();
+      return;
+    }
     if (!waitingFor(task)) {
-      const entry = { taskId: task.id, sessionId: task.sessionId, prompt: task.prompt, how, firedAt: t };
+      const entry = { taskId: task.id, sessionId: task.sessionId, kind: task.kind, text: task.text, shell: task.shell ?? null, how, firedAt: t };
       const queue = queues.get(task.sessionId) ?? [];
       // Send now goes to the front: it was asked for by somebody watching.
       if (how === 'now') queue.unshift(entry);
@@ -201,7 +284,7 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
     }
     task.lastFiredAt = t;
     task.lastError = null;
-    if (how === 'scheduled') task.firedFor = task.at;
+    if (how === 'scheduled') task.firedFor = dueAt;
     log.info('scheduler_fired', { id: task.id, sessionId: task.sessionId, how });
     save();
     announce(task.sessionId);
@@ -224,7 +307,7 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
    * record so a message can be traced to the task that sent it, and drawn no
    * differently from a typed one.
    */
-  async function run(entry) {
+  async function runPrompt(entry) {
     const session = ctx.sessions?.get(entry.sessionId);
     if (!session) return failed(entry, 'The conversation is gone.');
     // Nothing is answered on a guess (D188): a conversation with no model of
@@ -240,7 +323,7 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
       provider,
       model: session.model ?? provider.model,
       effort: session.effort ?? null,
-      ask: entry.prompt,
+      ask: entry.text,
     });
     const invalid = validate(body);
     if (invalid) return failed(entry, `It could not be sent: ${invalid}.`);
@@ -260,6 +343,62 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
   }
 
   /**
+   * Run a command: the chosen shell, in a window, under the shell approval
+   * settings, with no model and nothing written to the conversation (D289).
+   *
+   * Origin `local`, so the user's own `shellMode` decides — off, approve,
+   * allowlist or auto — as for a command they would run themselves. When it
+   * asks, the job id goes on the running entry and the task's row shows
+   * Allow and Deny; an approval nobody answers is denied after the usual five
+   * minutes. Fire and forget: once the window is open the queue moves on,
+   * and how the command ends is the window's business, not the task's.
+   */
+  async function runCommand(entry) {
+    const session = ctx.sessions?.get(entry.sessionId);
+    if (!session) return failed(entry, 'The conversation is gone.');
+    if (!ctx.jobs) return failed(entry, 'Commands cannot run on this agent.');
+    const cwd = sessionWorkdir(ctx.config, session.id);
+    try {
+      ensureWorkdir(cwd);
+    } catch (err) {
+      return failed(entry, `Its working directory could not be made: ${err.message}`);
+    }
+    const job = ctx.jobs.create({
+      command: entry.text,
+      shell: entry.shell ?? null,
+      origin: 'local',
+      cwd,
+      scriptDirectory: cwd,
+      scriptName: 'scheduled',
+      visibleTerminal: true,
+    });
+    if (job.state === STATE.RUNNING) ctx.jobs.start(job);
+    if (job.state === STATE.DENIED) {
+      return failed(entry, job.reason === 'execution_disabled'
+        ? 'Not run: running commands is turned off in the shell settings.'
+        : `Not run: ${job.reason}.`);
+    }
+    if (job.state === STATE.FAILED) return failed(entry, `Not run: ${job.error}.`);
+    if (job.state === STATE.AWAITING_APPROVAL) {
+      entry.approval = { jobId: job.id, command: entry.text, shell: job.shellId, shellLabel: job.shellLabel };
+      announce(entry.sessionId);
+      const approved = await ctx.jobs.awaitDecision(job);
+      entry.approval = null;
+      announce(entry.sessionId);
+      if (!approved) {
+        const by = job.buffer?.find((e) => e.type === 'denied')?.by;
+        return failed(entry, by === 'timeout' ? 'Not run: nobody answered the approval in time.' : 'Not run: the approval was denied.');
+      }
+    }
+    // Resolves as soon as the window is open: there is no exit code to wait for.
+    const result = await ctx.jobs.awaitCommandExit(job);
+    if (result.error) return failed(entry, `It could not run: ${result.error}.`);
+    return undefined;
+  }
+
+  const run = (entry) => (entry.kind === 'command' ? runCommand(entry) : runPrompt(entry));
+
+  /**
    * Start the next entry in a conversation if it is free.
    *
    * The check and the claim are one synchronous step, and `runChatTurn`
@@ -276,16 +415,19 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
       announce(sessionId);
       return;
     }
-    if (!isFree(ctx, sessionId) || isClaimed(ctx, sessionId)) return;
+    // A command never touches the conversation, so it needs it free of
+    // nothing but the task before it; a prompt needs it free and holds it.
+    const holds = queue[0].kind !== 'command';
+    if (holds && (!isFree(ctx, sessionId) || isClaimed(ctx, sessionId))) return;
     const entry = queue.shift();
     if (queue.length === 0) queues.delete(sessionId);
-    claim(ctx, sessionId);
+    if (holds) claim(ctx, sessionId);
     running.set(sessionId, entry);
     announce(sessionId);
     run(entry)
       .catch((err) => failed(entry, err?.message ?? 'The turn did not run.'))
       .finally(() => {
-        unclaim(ctx, sessionId);
+        if (holds) unclaim(ctx, sessionId);
         running.delete(sessionId);
         announce(sessionId);
       });
@@ -299,18 +441,35 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
   function tick() {
     const t = now();
     const { graceSeconds } = schedulerLimits(ctx.config);
-    const due = [...tasks.values()]
-      .filter((task) => task.firedFor !== task.at && previousTick < task.at && task.at <= t)
-      .sort((a, b) => (a.at - b.at) || (a.createdAt - b.createdAt));
+    // The minute this tick is in, at second 0: what an `every` line names.
+    const minute = Math.floor(t / 60_000) * 60_000;
+    const due = [];
+    for (const task of tasks.values()) {
+      // Off: its time passes unfired, and stays passed once it is back on.
+      if (task.enabled === false) continue;
+      const dueAt = task.when === 'every' ? minute : task.at;
+      if (task.firedFor === dueAt || !(previousTick < dueAt && dueAt <= t)) continue;
+      if (task.when === 'every') {
+        let spec;
+        try {
+          spec = specOf(task.cron);
+        } catch {
+          continue;
+        }
+        if (!matches(spec, dueAt)) continue;
+      }
+      due.push({ task, dueAt });
+    }
+    due.sort((a, b) => (a.dueAt - b.dueAt) || (a.task.createdAt - b.task.createdAt));
     previousTick = t;
-    for (const task of due) {
+    for (const { task, dueAt } of due) {
       // Late past the grace: missed, and nothing on the task changes.
-      if (t - task.at > graceSeconds * 1_000) {
-        log.info('scheduler_missed', { id: task.id, late: t - task.at });
+      if (t - dueAt > graceSeconds * 1_000) {
+        log.info('scheduler_missed', { id: task.id, late: t - dueAt });
         continue;
       }
       if (!ctx.sessions?.get(task.sessionId)) continue;
-      fire(task, 'scheduled');
+      fire(task, 'scheduled', dueAt);
     }
     for (const sessionId of [...queues.keys()]) startNext(sessionId);
   }
@@ -323,12 +482,56 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
     return task;
   }
 
-  function checkPrompt(prompt) {
-    if (typeof prompt !== 'string' || !prompt.trim()) throw new SchedulerError('empty_prompt', 'The prompt is empty.');
-    if (prompt.length > PROMPT_LIMIT) {
-      throw new SchedulerError('prompt_too_long', `The prompt is longer than ${PROMPT_LIMIT.toLocaleString('en-US')} characters.`);
+  function checkText(text, kind = 'prompt') {
+    const what = kind === 'command' ? 'command' : 'prompt';
+    if (typeof text !== 'string' || !text.trim()) throw new SchedulerError(`empty_${what}`, `The ${what} is empty.`);
+    if (text.length > PROMPT_LIMIT) {
+      throw new SchedulerError(`${what}_too_long`, `The ${what} is longer than ${PROMPT_LIMIT.toLocaleString('en-US')} characters.`);
     }
-    return prompt;
+    return text;
+  }
+
+  function checkEnabled(enabled) {
+    if (typeof enabled !== 'boolean') throw new SchedulerError('invalid_enabled', 'enabled must be true or false.');
+    return enabled;
+  }
+
+  function checkDescription(description) {
+    if (typeof description !== 'string') throw new SchedulerError('invalid_description', 'The description must be text.');
+    if (description.length > DESCRIPTION_LIMIT) {
+      throw new SchedulerError('description_too_long', `The description is longer than ${DESCRIPTION_LIMIT} characters.`);
+    }
+    return description;
+  }
+
+  function checkKind(kind) {
+    if (!KINDS.includes(kind)) throw new SchedulerError('invalid_kind', 'A task is a prompt or a command.');
+    return kind;
+  }
+
+  /** A shell this machine has, or null for its default. Only a command has one. */
+  function checkShell(shell) {
+    if (shell === null || shell === undefined || shell === '') return null;
+    if (typeof shell !== 'string' || !ctx.shells?.found?.[shell]) {
+      const have = (ctx.shells?.ids ?? []).join(', ') || 'none';
+      throw new SchedulerError('unknown_shell', `That shell is not on this machine. Shells here: ${have}.`);
+    }
+    return shell;
+  }
+
+  function checkCron(cron) {
+    try {
+      return parseCron(cron).line;
+    } catch (err) {
+      if (err instanceof CronError) throw new SchedulerError('invalid_cron', err.message);
+      throw err;
+    }
+  }
+
+  /** `when` and its time: an `at` in the future, or a cron line that parses. */
+  function checkWhen(when, { at, cron }) {
+    if (!WHENS.includes(when)) throw new SchedulerError('invalid_when', 'A task runs at a time or every so often.');
+    return when === 'at' ? { when, at: checkAt(at), cron: null } : { when, at: null, cron: checkCron(cron) };
   }
 
   /**
@@ -357,9 +560,9 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
     if (tasks.size >= maxTasks) throw new SchedulerError('limit_reached', `At most ${maxTasks} tasks in all.`, 409);
   }
 
-  function created(sessionId, prompt, at) {
+  function created(sessionId, fields) {
     const t = now();
-    const task = { id: newTaskId(now), sessionId, prompt, at, createdAt: t, updatedAt: t, firedFor: null, lastFiredAt: null, lastError: null };
+    const task = { id: newTaskId(now), sessionId, ...fields, createdAt: t, updatedAt: t, firedFor: null, lastFiredAt: null, lastError: null };
     while (tasks.has(task.id)) task.id = newTaskId(now);
     tasks.set(task.id, task);
     save();
@@ -378,38 +581,56 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
         .map(view);
     },
 
-    add({ sessionId, prompt, at } = {}) {
+    /**
+     * Add a task. `kind` (prompt, the default, or command), `text` — or
+     * `prompt`, the name before D289 — `shell` for a command, and `when` (at,
+     * the default, or every) with `at` or `cron`.
+     */
+    add({ sessionId, kind = 'prompt', text, prompt, shell = null, when = 'at', at, cron, enabled = true, description = '' } = {}) {
       checkConversation(sessionId);
-      checkPrompt(prompt);
-      const when = checkAt(at);
+      checkKind(kind);
+      const words = checkText(text ?? prompt, kind);
+      const timing = checkWhen(when, { at, cron });
+      const picked = kind === 'command' ? checkShell(shell) : null;
+      const on = checkEnabled(enabled);
+      const label = checkDescription(description);
       checkRoom(sessionId);
-      return created(sessionId, prompt, when);
+      return created(sessionId, { kind, text: words, shell: picked, ...timing, enabled: on, description: label });
     },
 
     /**
-     * Change the prompt, the time, or both. A later time arms the task again,
-     * because `firedFor` no longer matches it — including a task that fired.
+     * Change any of it: the kind, the text, the shell, when it runs. A later
+     * time, or a different line, arms the task again, because `firedFor` no
+     * longer matches — including a task that fired.
      */
     update(id, patch = {}) {
       const task = find(id);
       const has = (k) => Object.hasOwn(patch ?? {}, k);
-      if (!has('prompt') && !has('at')) throw new SchedulerError('nothing_to_change', 'Send prompt, at, or both.');
-      const prompt = has('prompt') ? checkPrompt(patch.prompt) : task.prompt;
-      const at = has('at') ? checkAt(patch.at) : task.at;
-      task.prompt = prompt;
-      task.at = at;
+      const keys = ['kind', 'text', 'prompt', 'shell', 'when', 'at', 'cron', 'enabled', 'description'];
+      if (!keys.some(has)) throw new SchedulerError('nothing_to_change', `Send any of ${keys.join(', ')}.`);
+      const kind = has('kind') ? checkKind(patch.kind) : task.kind;
+      const text = has('text') || has('prompt') ? checkText(has('text') ? patch.text : patch.prompt, kind) : task.text;
+      const shell = kind === 'command' ? (has('shell') ? checkShell(patch.shell) : (task.shell ?? null)) : null;
+      const when = has('when') ? patch.when : task.when;
+      const timing = has('when') || has('at') || has('cron')
+        ? checkWhen(when, { at: has('at') ? patch.at : task.at, cron: has('cron') ? patch.cron : task.cron })
+        : { when: task.when, at: task.at, cron: task.cron };
+      const enabled = has('enabled') ? checkEnabled(patch.enabled) : task.enabled !== false;
+      const description = has('description') ? checkDescription(patch.description) : (task.description ?? '');
+      Object.assign(task, { kind, text, shell, ...timing, enabled, description });
       task.updatedAt = now();
       save();
       announce(task.sessionId);
       return view(task);
     },
 
-    /** A new task in the same conversation, with the same prompt and time, never fired. */
+    /** A new task in the same conversation, the same in every field, never fired. */
     copy(id) {
       const task = find(id);
       checkConversation(task.sessionId);
       checkRoom(task.sessionId);
-      return created(task.sessionId, task.prompt, task.at);
+      const { kind, text, shell, when, at, cron } = task;
+      return created(task.sessionId, { kind, text, shell, when, at, cron, enabled: task.enabled !== false, description: task.description ?? '' });
     },
 
     /**
@@ -440,6 +661,15 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
 
     limits() {
       return schedulerLimits(ctx.config);
+    },
+
+    /** The shells a command task can pick, and which one it gets when none is picked. */
+    shells() {
+      const found = ctx.shells?.found ?? {};
+      return {
+        options: (ctx.shells?.ids ?? []).map((id) => ({ id, label: found[id]?.label ?? id })),
+        defaultId: ctx.shells?.defaultId ?? null,
+      };
     },
 
     start() {

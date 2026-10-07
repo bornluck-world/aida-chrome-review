@@ -10394,6 +10394,8 @@ let schedulerTasks = [];
 let schedulerFor = null;
 /** `scheduler.maxPerConversation`, from the list's answer. 20 until it has said. */
 let schedulerLimit = 20;
+/** The shells a command task can pick, and the machine's default, from the list's answer (D289). */
+let schedulerShells = { options: [], defaultId: null };
 /**
  * The row Add task made, not yet saved.
  *
@@ -10420,13 +10422,17 @@ function fromLocalInput(value) {
   return Number.isFinite(t) ? t : null;
 }
 
-/** What the chip says: when the task last fired, `14:03:22 · 6 Oct`, or `never`. */
+/**
+ * What the chip says: when the task last fired, `2026-10-07 (Wed) 14:03:22`,
+ * in local time, or `never`. The day name is spelled here rather than asked
+ * of the locale, so it is the same three letters on every machine.
+ */
 function firedLabel(ms) {
   if (!Number.isFinite(ms)) return 'never';
   const d = new Date(ms);
-  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-  const date = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-  return `${time} · ${date}`;
+  const pad = (n) => String(n).padStart(2, '0');
+  const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} (${day}) ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 async function loadScheduler() {
@@ -10447,7 +10453,145 @@ async function loadScheduler() {
   schedulerFor = id;
   const limit = res.data?.limits?.maxPerConversation;
   if (Number.isInteger(limit) && limit > 0) schedulerLimit = limit;
+  if (Array.isArray(res.data?.shells?.options)) schedulerShells = res.data.shells;
   renderScheduler();
+}
+
+/*
+ * The order the rows are shown in, as this viewer dragged them (D290).
+ *
+ * Display only: it says nothing about when or how a task runs, which the agent
+ * decides from each task's own time. Kept per conversation in this browser's
+ * storage, a convenience that may come back empty — a private window, cleared
+ * site data — and then the rows are simply in the order they were added.
+ */
+function taskOrderKey(sessionId) {
+  return `aida.schedulerOrder.${sessionId}`;
+}
+
+function readTaskOrder(sessionId) {
+  try {
+    const ids = JSON.parse(localStorage.getItem(taskOrderKey(sessionId)) ?? '[]');
+    return Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeTaskOrder(sessionId, ids) {
+  try {
+    localStorage.setItem(taskOrderKey(sessionId), JSON.stringify(ids));
+  } catch { /* storage refused: the order lasts until the next redraw */ }
+}
+
+/** The tasks in the dragged order; any it does not name (new ones) after, oldest first. */
+function orderedTasks(tasks, order) {
+  const rank = new Map(order.map((id, i) => [id, i]));
+  const at = (t) => (rank.has(t.id) ? rank.get(t.id) : Number.MAX_SAFE_INTEGER);
+  return [...tasks].sort((a, b) => (at(a) - at(b)) || (a.createdAt - b.createdAt));
+}
+
+/**
+ * `#t1`, `#t2`… by row, as the Agents tab names `#a1`: a drag renumbers. The
+ * ▲ and ▼ are switched off where they would go nowhere: the top, the bottom,
+ * and the unsaved row, which always stays last.
+ */
+function numberTasks() {
+  const rows = [...(el('schedulerList')?.querySelectorAll(':scope > .task-row') ?? [])];
+  const saved = rows.filter((r) => r.dataset.task !== 'draft');
+  rows.forEach((row, i) => {
+    const handle = row.querySelector('.task-handle');
+    handle.textContent = `#t${i + 1}`;
+    handle.setAttribute('aria-label', `Task ${i + 1}. Drag, or press the up and down arrows, to move it; the order is for display only`);
+    const at = saved.indexOf(row);
+    row.querySelector('.task-up').disabled = at <= 0;
+    row.querySelector('.task-down').disabled = at < 0 || at === saved.length - 1;
+  });
+}
+
+/** Save the rows' order as they now stand on screen, draft left out. */
+function saveTaskOrderFromRows() {
+  if (!session) return;
+  const ids = [...(el('schedulerList')?.querySelectorAll(':scope > .task-row') ?? [])]
+    .map((r) => r.dataset.task)
+    .filter((id) => id && id !== 'draft');
+  writeTaskOrder(session.id, ids);
+}
+
+/** Put `row` before `before` (or last), never below the unsaved draft. */
+function placeTaskRow(row, before) {
+  const host = el('schedulerList');
+  const draft = host.querySelector('.task-row[data-task="draft"]');
+  const target = before ?? (draft && draft !== row ? draft : null);
+  if (target !== row && target !== row.nextSibling) host.insertBefore(row, target);
+}
+
+/**
+ * Drag a row by its `#tN` handle, with a mouse or a finger: pointer events,
+ * captured on the handle, so the drag follows wherever the pointer goes. The
+ * row moves live, in front of the first other row whose middle is below the
+ * pointer; letting go keeps the order.
+ */
+function startTaskDrag(row, handle, event) {
+  if (row.dataset.task === 'draft' || (event.button !== undefined && event.button !== 0)) return;
+  event.preventDefault?.();
+  handle.setPointerCapture?.(event.pointerId);
+  row.classList.add('is-dragging');
+  const host = el('schedulerList');
+  const move = (e) => {
+    const others = [...host.querySelectorAll(':scope > .task-row')].filter((r) => r !== row && r.dataset.task !== 'draft');
+    const before = others.find((r) => {
+      const box = r.getBoundingClientRect();
+      return e.clientY < box.top + box.height / 2;
+    }) ?? null;
+    placeTaskRow(row, before);
+    numberTasks();
+  };
+  const end = () => {
+    handle.removeEventListener?.('pointermove', move);
+    handle.removeEventListener?.('pointerup', end);
+    handle.removeEventListener?.('pointercancel', end);
+    row.classList.remove('is-dragging');
+    saveTaskOrderFromRows();
+    numberTasks();
+  };
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+}
+
+/** The keyboard's drag: up or down one row from the focused handle. */
+function moveTaskRow(row, step) {
+  if (row.dataset.task === 'draft') return;
+  const rows = [...el('schedulerList').querySelectorAll(':scope > .task-row')].filter((r) => r.dataset.task !== 'draft');
+  const at = rows.indexOf(row);
+  const to = at + step;
+  if (at < 0 || to < 0 || to >= rows.length) return;
+  placeTaskRow(row, step < 0 ? rows[to] : (rows[to + 1] ?? null));
+  saveTaskOrderFromRows();
+  numberTasks();
+  row.querySelector('.task-handle').focus();
+}
+
+/** When an `every` task fires next, as the chip writes a time: `next 2026-10-08 (Thu) 09:00:00`; `off` while it is off. */
+function nextLabel(task) {
+  if (task.when !== 'every') return '';
+  if (task.enabled === false) return 'off';
+  return Number.isFinite(task.next) ? `next ${firedLabel(task.next)}` : 'never fires';
+}
+
+/**
+ * Show the controls this row's kind and timing use, and hide the rest: the
+ * shell only for a command, the date for `at`, the cron line and its next
+ * time for `every`.
+ */
+function paintTaskShape(row, { kind, when }) {
+  row.querySelector('.task-shell').hidden = kind !== 'command';
+  row.querySelector('.task-time').hidden = when !== 'at';
+  row.querySelector('.task-cron').hidden = when !== 'every';
+  row.querySelector('.task-next').hidden = when !== 'every';
+  row.querySelector('.task-prompt').placeholder = kind === 'command' ? 'Command to run' : 'What to send';
+  row.querySelector('.task-prompt').setAttribute('aria-label', kind === 'command' ? 'Command' : 'Prompt');
 }
 
 /** Say why a row's last change was refused, under the row; `''` clears it. */
@@ -10468,6 +10612,8 @@ function taskProblem(row, text) {
 /** Fill in what a row shows that is not typed into: the chip and the buttons. */
 function paintTaskStatus(row, task) {
   const draft = !task.id;
+  // Off: drawn dimmed, and its time passes unfired (D291).
+  row.classList.toggle('is-disabled', task.enabled === false);
   const chip = row.querySelector('.task-chip');
   chip.textContent = firedLabel(task.lastFiredAt);
   chip.classList.toggle('is-error', Boolean(task.lastError));
@@ -10475,34 +10621,167 @@ function paintTaskStatus(row, task) {
     ? `Last fire failed: ${task.lastError}`
     : (Number.isFinite(task.lastFiredAt) ? 'When it last fired' : 'It has not fired yet');
 
+  const command = task.kind === 'command';
   const now = row.querySelector('.task-send');
-  now.textContent = task.state === 'running' ? 'Sending' : (task.state === 'queued' ? 'Queued' : 'Send now');
+  now.textContent = task.approval
+    ? 'Waiting'
+    : task.state === 'running' ? (command ? 'Running' : 'Sending') : (task.state === 'queued' ? 'Queued' : (command ? 'Run now' : 'Send now'));
   now.disabled = draft || Boolean(task.state);
-  now.title = draft ? 'Give it a prompt first' : (task.state ? 'It will send when the conversation is free' : 'Send its prompt now; the time still fires');
+  now.title = draft
+    ? `Give it ${command ? 'a command' : 'a prompt'} first`
+    : (task.state
+      ? (command ? 'It runs when the task before it is done' : 'It will send when the conversation is free')
+      : (command ? 'Run it now, in a window; its time still fires' : 'Send its prompt now; the time still fires'));
 
   const copy = row.querySelector('.task-copy');
   copy.disabled = draft || schedulerTasks.length >= schedulerLimit;
+
+  row.querySelector('.task-next').textContent = nextLabel(task);
+
+  // A command waiting on the shell approval settings: Allow or Deny, here.
+  let approval = row.querySelector('.task-approval');
+  if (!task.approval) {
+    approval?.remove();
+    return;
+  }
+  if (!approval || approval.dataset.job !== task.approval.jobId) {
+    approval?.remove();
+    approval = document.createElement('div');
+    approval.className = 'task-approval';
+    approval.dataset.job = task.approval.jobId;
+    const what = document.createElement('span');
+    what.className = 'task-approval-text';
+    what.textContent = `Run in ${task.approval.shellLabel ?? task.approval.shell ?? 'the shell'}?`;
+    const allow = document.createElement('button');
+    allow.type = 'button';
+    allow.className = 'linky task-allow';
+    allow.textContent = 'Allow';
+    const deny = document.createElement('button');
+    deny.type = 'button';
+    deny.className = 'linky task-deny';
+    deny.textContent = 'Deny';
+    const decide = (approved) => decideTask(row, task.approval.jobId, approved);
+    allow.addEventListener('click', () => decide(true));
+    deny.addEventListener('click', () => decide(false));
+    approval.append(what, allow, deny);
+    row.append(approval);
+  }
 }
 
-/** One row: the prompt, the time, the chip, Send now, Copy and ×. Nothing else. */
+/** Answer a scheduled command's approval, through the same route as the chat's card. */
+async function decideTask(row, jobId, approved) {
+  for (const b of row.querySelectorAll('.task-approval button')) b.disabled = true;
+  const res = await send(MSG.EXEC_DECISION, { jobId, approved });
+  if (!res.ok) taskProblem(row, `Could not answer it: ${explainReply(res)}`);
+}
+
+/** A `<select>` with these `[value, label]` options and this one chosen. */
+function taskSelect(className, label, options, value) {
+  const select = document.createElement('select');
+  select.className = className;
+  select.setAttribute('aria-label', label);
+  for (const [v, text] of options) {
+    const option = document.createElement('option');
+    option.value = v;
+    option.textContent = text;
+    select.append(option);
+  }
+  select.value = value;
+  return select;
+}
+
+/**
+ * One row: what it is (prompt or command, and the shell), when it runs (at a
+ * time or every so often), the text, the time or the cron line, and the chip,
+ * Send now, Copy and ×.
+ */
 function taskRow(task) {
   const row = document.createElement('div');
   row.className = 'task-row';
   row.dataset.task = task.id ?? 'draft';
 
+  const kind = taskSelect('task-kind', 'Prompt or command', [['prompt', 'Prompt'], ['command', 'Command']], task.kind ?? 'prompt');
+  const shell = taskSelect('task-shell', 'Shell', [
+    ['', schedulerShells.defaultId ? `Default (${schedulerShells.options.find((o) => o.id === schedulerShells.defaultId)?.label ?? schedulerShells.defaultId})` : 'Default'],
+    ...schedulerShells.options.map((o) => [o.id, o.label]),
+  ], task.shell ?? '');
+  const whenKind = taskSelect('task-when', 'At a time or every so often', [['at', 'At'], ['every', 'Every']], task.when ?? 'at');
+  // `#tN`, and the grip a row is dragged by (D290). Numbered by `numberTasks`.
+  const handle = document.createElement('button');
+  handle.type = 'button';
+  handle.className = 'task-handle';
+  handle.title = 'Drag to reorder (display only)';
+  handle.addEventListener('pointerdown', (event) => startTaskDrag(row, handle, event));
+  handle.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault?.();
+    moveTaskRow(row, event.key === 'ArrowUp' ? -1 : 1);
+  });
+  // On or off: an off task does not fire on its time; Send now still sends it (D291).
+  const enabled = document.createElement('input');
+  enabled.type = 'checkbox';
+  enabled.className = 'task-enabled';
+  enabled.checked = task.enabled !== false;
+  enabled.title = 'On: it fires on its time. Off: it does not (Send now still works)';
+  enabled.setAttribute('aria-label', 'Fires on its time');
+  enabled.addEventListener('change', () => {
+    row.classList.toggle('is-disabled', !enabled.checked);
+    // At once, not after the typing pause; a pending edit rides along, since a
+    // save reads the whole row.
+    clearTimeout(taskTimers.get(row.dataset.task));
+    saveTaskRow(row);
+  });
+  // ▲ and ▼: the order one place at a time, display only, as the drag is (D290).
+  const up = document.createElement('button');
+  up.type = 'button';
+  up.className = 'linky task-up';
+  up.textContent = '▲';
+  up.title = 'Move up (display only)';
+  up.setAttribute('aria-label', 'Move this task up');
+  up.addEventListener('click', () => moveTaskRow(row, -1));
+  const down = document.createElement('button');
+  down.type = 'button';
+  down.className = 'linky task-down';
+  down.textContent = '▼';
+  down.title = 'Move down (display only)';
+  down.setAttribute('aria-label', 'Move this task down');
+  down.addEventListener('click', () => moveTaskRow(row, 1));
+  const head = document.createElement('div');
+  head.className = 'task-head';
+  head.append(handle, enabled, kind, shell, whenKind, up, down);
+
+  // What it is for, in the person's words; optional, and never sent (D291).
+  const desc = document.createElement('input');
+  desc.type = 'text';
+  desc.className = 'task-desc';
+  desc.maxLength = 200;
+  desc.placeholder = 'Description (optional)';
+  desc.setAttribute('aria-label', 'Description');
+  desc.value = task.description ?? '';
+
   const prompt = document.createElement('textarea');
   prompt.className = 'task-prompt';
   prompt.rows = 2;
-  prompt.placeholder = 'What to send';
-  prompt.setAttribute('aria-label', 'Prompt');
-  prompt.value = task.prompt ?? '';
+  prompt.value = task.text ?? '';
 
   const when = document.createElement('input');
   when.type = 'datetime-local';
   when.step = '1';
   when.className = 'task-time';
   when.setAttribute('aria-label', 'When to send it');
-  when.value = toLocalInput(task.at);
+  when.value = Number.isFinite(task.at) ? toLocalInput(task.at) : '';
+
+  // Standard five-field cron, in the agent machine's local time (D289).
+  const cron = document.createElement('input');
+  cron.type = 'text';
+  cron.className = 'task-cron';
+  cron.placeholder = 'm h dom mon dow — */15 9-18 * * 1-5';
+  cron.spellcheck = false;
+  cron.setAttribute('aria-label', 'Cron line: minute hour day-of-month month day-of-week');
+  cron.value = task.cron ?? '';
+
+  const next = document.createElement('span');
+  next.className = 'task-next';
 
   const chip = document.createElement('span');
   chip.className = 'task-chip';
@@ -10525,16 +10804,36 @@ function taskRow(task) {
   remove.setAttribute('aria-label', 'Remove this task');
 
   const edited = () => scheduleTaskSave(row);
+  desc.addEventListener('input', edited);
   prompt.addEventListener('input', edited);
   when.addEventListener('input', edited);
+  cron.addEventListener('input', edited);
+  shell.addEventListener('change', edited);
+  kind.addEventListener('change', () => {
+    paintTaskShape(row, { kind: kind.value, when: whenKind.value });
+    edited();
+  });
+  whenKind.addEventListener('change', () => {
+    // Switching gives the new box something to start from: a minute ahead,
+    // or the top of every hour.
+    if (whenKind.value === 'at' && !when.value) when.value = toLocalInput(Math.floor((Date.now() + 60_000) / 1_000) * 1_000);
+    if (whenKind.value === 'every' && !cron.value.trim()) cron.value = '0 * * * *';
+    paintTaskShape(row, { kind: kind.value, when: whenKind.value });
+    edited();
+  });
   now.addEventListener('click', () => sendTaskNow(row));
   copy.addEventListener('click', () => copyTask(row));
   remove.addEventListener('click', () => removeTask(row));
 
+  const timing = document.createElement('div');
+  timing.className = 'task-timing';
+  timing.append(when, cron, next);
   const actions = document.createElement('span');
   actions.className = 'task-actions';
   actions.append(chip, now, copy, remove);
-  row.append(prompt, when, actions);
+  // When before what: the timing sits under the head, above the text.
+  row.append(head, desc, timing, prompt, actions);
+  paintTaskShape(row, { kind: task.kind ?? 'prompt', when: task.when ?? 'at' });
   paintTaskStatus(row, task);
   return row;
 }
@@ -10554,7 +10853,7 @@ function renderScheduler() {
   // A failed read left its message in the list's place; a redraw replaces it.
   if (host.classList.contains('has-error')) showError(host, '');
   if (draftTask && draftTask.sessionId !== session?.id) draftTask = null;
-  const tasks = schedulerFor === session?.id ? schedulerTasks : [];
+  const tasks = schedulerFor === session?.id ? orderedTasks(schedulerTasks, readTaskOrder(session.id)) : [];
   const rows = [...tasks, ...(draftTask ? [draftTask] : [])];
 
   const existing = new Map([...host.querySelectorAll(':scope > .task-row')].map((r) => [r.dataset.task, r]));
@@ -10565,8 +10864,15 @@ function renderScheduler() {
     existing.delete(key);
     if (row) {
       if (!row.contains(document.activeElement)) {
-        row.querySelector('.task-prompt').value = task.prompt ?? '';
-        row.querySelector('.task-time').value = toLocalInput(task.at);
+        row.querySelector('.task-enabled').checked = task.enabled !== false;
+        row.querySelector('.task-desc').value = task.description ?? '';
+        row.querySelector('.task-kind').value = task.kind ?? 'prompt';
+        row.querySelector('.task-shell').value = task.shell ?? '';
+        row.querySelector('.task-when').value = task.when ?? 'at';
+        row.querySelector('.task-prompt').value = task.text ?? '';
+        row.querySelector('.task-time').value = Number.isFinite(task.at) ? toLocalInput(task.at) : '';
+        row.querySelector('.task-cron').value = task.cron ?? '';
+        paintTaskShape(row, { kind: task.kind ?? 'prompt', when: task.when ?? 'at' });
       }
       paintTaskStatus(row, task);
     } else {
@@ -10577,6 +10883,7 @@ function renderScheduler() {
     previous = row;
   }
   for (const gone of existing.values()) gone.remove();
+  numberTasks();
 
   const count = tasks.length;
   el('schedulerCount').textContent = count ? `${count} task${count === 1 ? '' : 's'}` : 'None yet';
@@ -10619,14 +10926,29 @@ function replaceTask(task) {
 async function saveTaskRow(row) {
   const key = row.dataset.task;
   taskTimers.delete(key);
-  const prompt = row.querySelector('.task-prompt').value;
+  const enabled = row.querySelector('.task-enabled').checked;
+  const description = row.querySelector('.task-desc').value;
+  const kind = row.querySelector('.task-kind').value;
+  const shell = row.querySelector('.task-shell').value || null;
+  const when = row.querySelector('.task-when').value;
+  const text = row.querySelector('.task-prompt').value;
   const at = fromLocalInput(row.querySelector('.task-time').value);
+  const cron = row.querySelector('.task-cron').value.trim();
+  const timing = when === 'every' ? { when, cron } : { when, at };
 
   if (key === 'draft') {
-    if (!draftTask || !prompt.trim() || draftSaving) return;
+    if (!draftTask || !text.trim() || draftSaving) return;
     draftSaving = true;
     const sessionId = draftTask.sessionId;
-    const res = await send(MSG.SCHEDULER_ADD, { sessionId, prompt, at: at ?? draftTask.at });
+    const res = await send(MSG.SCHEDULER_ADD, {
+      sessionId,
+      enabled,
+      description,
+      kind,
+      text,
+      ...(kind === 'command' ? { shell } : {}),
+      ...(when === 'every' ? timing : { when, at: at ?? draftTask.at }),
+    });
     draftSaving = false;
     if (!res.ok) {
       taskProblem(row, explainReply(res));
@@ -10639,25 +10961,32 @@ async function saveTaskRow(row) {
     replaceTask(res.data);
     renderScheduler();
     // Typed on while the add was on its way.
-    if (row.querySelector('.task-prompt').value !== res.data.prompt) scheduleTaskSave(row);
+    if (row.querySelector('.task-prompt').value !== res.data.text) scheduleTaskSave(row);
     return;
   }
 
   const task = schedulerTasks.find((t) => t.id === key);
   if (!task) return;
   const fields = {};
-  if (prompt !== task.prompt && prompt.trim()) fields.prompt = prompt;
+  if (enabled !== (task.enabled !== false)) fields.enabled = enabled;
+  if (description !== (task.description ?? '')) fields.description = description;
+  if (kind !== task.kind) fields.kind = kind;
+  if (text !== task.text && text.trim()) fields.text = text;
+  if (kind === 'command' && shell !== (task.shell ?? null)) fields.shell = shell;
+  if (when !== task.when) Object.assign(fields, timing);
+  else if (when === 'every' && cron !== task.cron) fields.cron = cron;
   // Compared to the second, which is all the time box shows: a stored time
   // carrying milliseconds would otherwise read as changed on every save.
-  if (at !== null && Math.floor(at / 1_000) !== Math.floor(task.at / 1_000)) fields.at = at;
+  else if (when === 'at' && at !== null && Math.floor(at / 1_000) !== Math.floor(task.at / 1_000)) fields.at = at;
   if (Object.keys(fields).length === 0) {
-    taskProblem(row, prompt.trim() ? '' : 'A task needs a prompt; this one is not saved until it has one.');
+    taskProblem(row, text.trim() ? '' : `A task needs ${kind === 'command' ? 'a command' : 'a prompt'}; this one is not saved until it has one.`);
     return;
   }
   const res = await send(MSG.SCHEDULER_PATCH, { id: key, ...fields });
   if (!res.ok) {
     taskProblem(row, explainReply(res));
-    if (fields.at !== undefined) row.querySelector('.task-time').value = toLocalInput(task.at);
+    // A refused time is put back; a cron line being typed is left alone to fix.
+    if (fields.at !== undefined && fields.when === undefined) row.querySelector('.task-time').value = toLocalInput(task.at);
     return;
   }
   taskProblem(row, '');
@@ -10713,7 +11042,7 @@ el('schedulerAdd')?.addEventListener('click', () => {
   if (!session || draftTask) return;
   // A minute ahead, to the second: soon enough to try it, far enough to type.
   const at = Math.floor((Date.now() + 60_000) / 1_000) * 1_000;
-  draftTask = { id: null, sessionId: session.id, prompt: '', at, lastFiredAt: null, lastError: null, state: null };
+  draftTask = { id: null, sessionId: session.id, enabled: true, description: '', kind: 'prompt', text: '', shell: null, when: 'at', at, cron: null, lastFiredAt: null, lastError: null, state: null };
   renderScheduler();
   el('schedulerList')?.querySelector('.task-row[data-task="draft"] .task-prompt')?.focus();
 });

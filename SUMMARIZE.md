@@ -285,6 +285,9 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D286](#d286) | The Skills tab no longer shows the Capabilities list under it | 2026-10-06 |
 | [D287](#d287) | A conversation can hold scheduled tasks, sent by the agent when their time comes | 2026-10-06 |
 | [D288](#d288) | Opening a conversation no longer loses a line that is still being written | 2026-10-06 |
+| [D289](#d289) | A scheduled task can repeat on a cron line, and can be a command run in a window | 2026-10-07 |
+| [D290](#d290) | Scheduled tasks are named `#t1`, `#t2`… and can be dragged into any order, for display only | 2026-10-07 |
+| [D291](#d291) | A scheduled task can be switched off, moved with ▲ ▼, and given a description; its head is one line | 2026-10-07 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -15525,3 +15528,210 @@ conversation reloaded before the write lands is kept in memory and on disk,
 and a reload with nothing pending still reads a hand edit; it failed before the
 fix. Live: the fresh-load run that lost a line in 2 of 7 tries kept all 48
 lines in 6 of 6 afterwards.
+
+## D289
+
+### A scheduled task can repeat on a cron line, and can be a command run in a window
+
+D287's tasks were a prompt at a time. Each now has two choices beside its text
+(`feat(scheduler)`):
+
+| | Choices |
+|---|---|
+| **When** | `at`, once, as before; or `every`, on each minute a standard five-field cron line names, in the agent machine's local time |
+| **Kind** | `prompt`, sent into the conversation as a user message, as before; or `command`, run by a shell with no model, in a window the user can see |
+
+**Cron, without a dependency** (`chat/cron.js`). `minute hour day-of-month month
+day-of-week`, with `*`, lists, ranges, steps (`*/15`, `10-50/10`, and `5/20`
+running to the end), month and day names, Sunday as 0 or 7, and the `@hourly`
+… `@yearly` shortcuts. When day-of-month and day-of-week are both restricted,
+either matching is enough, as in standard cron; when one is `*`, only the other
+counts. A bad line is refused in words (`hour 25 is out of range (0-23).`).
+`nextAfter` walks forward a day, then an hour, at a time past what cannot
+match, and answers null for a date that never comes (`0 0 30 2 *`).
+
+**`every` under D287's rules.** A tick looks at the minute it is in: an `every`
+task fires when that minute is new since the last tick, is named by its line,
+and is within the grace. So it fires at second 0, once a minute however many
+ticks fall in it. After a sleep, only the minute the loop wakes in can fire;
+the ones slept through are missed. `firedFor` holds the minute it fired for. An
+occurrence that comes while the task's last one is still waiting is **skipped**,
+not queued behind it, and is not a fire: `lastFiredAt` does not move. The view
+carries `next`, which the row shows under the cron box.
+
+**Commands, under the shell approval settings.** `runCommand` in the scheduler
+makes a job with origin `local`, so the user's own `shellMode` decides: off
+refuses it, `approve` asks, the allowlist and `auto` let it through. It runs
+the picked shell (any the machine has, or its default) in the conversation's
+working directory, from a saved script there. When the job asks, the running
+entry carries `approval: { jobId, command, shell, shellLabel }`, and the row
+shows **Allow** and **Deny**, which answer through `/exec/:id/decision`, the chat
+card's route. An approval nobody answers is denied after the usual five
+minutes. **Fire and forget**: once the window is open the agent is done with
+it — no output captured, no exit code, nothing waited for. Refused, denied,
+unanswered, or a window that could not open lands on `lastError`; how the
+command ends does not, because it is not known. **Nothing is recorded**: no
+message, no tool card, no output in the conversation, and no model. Since it
+never touches the transcript, a command does not wait for the conversation to
+be free, or claim it; it still waits its turn in the task queue, which moves on
+as soon as the window is open.
+
+**A window on every platform** (`shell/terminal.js`). The job system takes
+`visibleTerminal`, and the runner sends such a job there before anything else —
+the older Windows-PowerShell visible console, which captures and holds, is left
+to the callers that use it:
+- macOS: Terminal.app, by `open -a Terminal` on a `.command` file, which needs
+  no Automation permission, unlike `osascript`;
+- Linux: the first of `x-terminal-emulator`, `gnome-terminal`, `konsole`,
+  `xfce4-terminal`, `kitty`, `alacritty`, `xterm` on the path;
+- Windows: the shell started detached, which gives it a console of its own —
+  PowerShell runs the script with `-NoExit`, bash through the wrapper.
+
+The wrapper is POSIX `sh`: `cd` to the directory, run the script in the chosen
+shell, then `exec "${SHELL:-/bin/sh}"` — the window stays open as the user's own
+shell, the output above a prompt. **It never exits.** The first build held the
+window on "Press Enter to close" and then exited, and macOS's zsh, which
+Terminal runs a `.command` in, printed "Saving session… copying shared history…
+saving history… truncating history files… completed." under the output — its
+session-restore hook runs on exit. A Linux terminal would instead have closed
+and taken the output with it. The job ends with `exit` (`exitCode: null`) as soon
+as the launch has had 50 ms to fail.
+
+**Stored** as `kind`, `text`, `shell`, `when`, `at`, `cron` in place of
+`prompt` and `at`. A task saved before this is read as a prompt at a time, and
+written back in the new shape on its next change.
+
+**Panel.** Each row is now the head — Prompt or Command, the shell (commands
+only), At or Every — then the timing line, then the text, then the actions:
+when before what. The timing line shows the date box, or the cron box with its
+next time. The chip, and the next time, read `2026-10-07 (Wed) 14:03:22` in
+local time, the day spelled out rather than taken from the locale. The tab's
+caption draws the five cron fields as the classic diagram under an example
+(`*/15 9-18 * * 1-5`, every 15 minutes 09:00-18:45 Monday to Friday), with what
+each field takes, the four field forms and the shortcuts. Switching to Every starts the box at `0 * * * *`, and to At at a
+minute ahead. A command reads **Run now**, **Running** and **Waiting** (on an
+approval). The worker and the client pass the new fields; the route's list
+answer carries `shells: { options, defaultId }` for the picker.
+
+Tests:
+- `scheduler-cron.test.js` (8): each field form, strictly-after at second 0,
+  Sunday as 0 and 7, the day rule both ways, the shortcuts, a date that never
+  comes, local-time matching, and fifteen refusals in words.
+- `scheduler-every.test.js` (8): once a minute however many ticks; an unnamed
+  minute does not fire; missed across a restart and the next fires; after a
+  sleep one fire, not four; past a smaller grace, missed; an occurrence while
+  the last waits is skipped and not a fire; a bad line refused and switching
+  `at` ↔ `every`; a pre-D289 file loads and is written back new.
+- `scheduler-command.test.js` (7), on a fake `ctx.jobs` so no window opens: the
+  job's command, origin, `visibleTerminal`, directory and default shell, no
+  model and nothing written; a picked shell used and an absent one refused;
+  Allow carried on the row and then run; denied and unanswered said apart;
+  off and a non-zero exit written down; a command runs while the conversation is
+  claimed and a prompt still waits; kind switching and copies.
+- `terminal.test.js` (6): quoting; the wrapper line by line, ending in the
+  user's shell with no `read` and no `exit`; the window chosen per platform,
+  PowerShell with `-NoExit`; the wrapper **run for real** by `sh` in the
+  terminal's place, the job over before a slower command finishes, the command
+  still run in its directory; a launch error, no terminal, or no script is an
+  exit with the reason, never a throw; the runner sends terminal jobs here
+  first.
+- `scheduler-ui.test.js` (+4), `scheduler-routes.test.js` (+1),
+  `scheduler-store.test.js` (the stored keys).
+
+20 mutations, all caught (one only after a cron-edit UI test was added): 15
+on the first build, 5 on fire and forget.
+
+Not checked live: the rows in Chrome, and a real Terminal.app window — the
+browser harness was not rebuilt for this.
+
+Root `npm test`: 1,688 total, 1,673 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped. A first run also failed
+`ask-agent.test.js`'s "stopping the child alone" — 200 chunks 20 ms apart,
+timing under load — which passed three times out of three alone, with and
+without this change.
+
+## D290
+
+### Scheduled tasks are named `#t1`, `#t2`… and can be dragged into any order, for display only
+
+Each Scheduler row's head now starts with a **`#tN` handle** (`feat(scheduler)`).
+
+**Numbered by row,** as the Agents tab names `#a1`, `#a2`: `#t1` is the top
+row, and a drag renumbers. `numberTasks` runs after every redraw and during a
+drag. The unsaved new row is numbered too, last.
+
+**Dragged by the handle, with a mouse or a finger.** Pointer events captured on
+the handle, so the drag follows the pointer wherever it goes and works on a
+phone, where HTML drag-and-drop does not; the handle has `touch-action: none`
+so a drag is not taken as a scroll. The row moves live, in front of the first
+other row whose middle is below the pointer, and is dimmed while held. It never
+goes below the unsaved new row, and the new row cannot be dragged. With the
+handle focused, the up and down arrows move it one place, stopping at the ends.
+
+**Display only.** Nothing is sent to the agent: when and how a task runs is its
+own time's business, and the queue's order is still by due time. The order is
+kept per conversation in this browser's storage
+(`aida.schedulerOrder.<conversation id>`), read and written inside try/catch: a
+private window or cleared site data gives back the order the tasks were added
+in, which is also where a task the stored order does not name goes — last,
+oldest first. It does not follow to another device.
+
+Tests: `scheduler-ui.test.js` (+5): the names by row; a pointer drag moving
+live, renumbering, letting go of the pointer, saving the order, sending
+nothing, and surviving a redraw; the arrow keys and their ends; a task the order
+does not name going last and the new row staying last and undraggable; storage
+refused. The fake DOM gained row boxes 100 px tall, `removeEventListener`, and a
+`localStorage`. 8 mutations, all caught.
+
+Not checked in Chrome.
+
+Root `npm test`: 1,694 total, 1,678 passing, 2 failing, 14 skipped: the macOS
+`coveredByCapture` assertion, and D289's timing-sensitive `ask-agent` test
+again.
+
+## D291
+
+### A scheduled task can be switched off, moved with ▲ ▼, and given a description; its head is one line
+
+Four changes to a Scheduler row (`feat(scheduler)`).
+
+**On and off.** A checkbox right after `#tN`, stored as `enabled` (true unless
+said; a task saved before reads as on). An off task is skipped by the tick, so
+its time passes unfired, and it has no `next`; the row dims everything below
+the head, and an Every task's next time reads `off`. **Send now still sends
+it.** Turned back on, it fires from then on: an `at` whose time passed while it
+was off stays missed, the same rule as the agent being off. The checkbox saves
+at once, not after the typing pause, and a pending edit rides along because a
+save reads the whole row. A copy keeps it.
+
+**▲ and ▼** at the right end of the head move the row one place, the same
+display-only order as D290's drag, saved in the browser. They are off at the
+ends, and on the unsaved row, which always stays last.
+
+**A description**, optional: a one-line box under the head, up to 200
+characters, stored as `description` (`''` by default). A label for the person,
+never sent to the model or the shell. Unlike an emptied prompt, an emptied
+description is saved. A copy keeps it.
+
+**The head is one line:** `flex-wrap: nowrap`, and its selects shrink and
+truncate rather than wrap.
+
+The row is now: head (`#tN`, on/off, kind, shell, when, ▲, ▼), description,
+timing, text, actions.
+
+Tests: `scheduler-every.test.js` (+3) — an off task skipped by the tick and
+Send now still sending, back on firing from then while a passed `at` stays
+missed; `enabled` and `description` checked, defaulted and copied;
+`scheduler-ui.test.js` (+6) — the checkbox beside `#tN` saving at once, dimming
+and reading `off`, redrawn from elsewhere; a new row added as on; ▲ ▼ moving,
+renumbering, saving the order, sending nothing, off at the ends and on the new
+row; a description saved and cleared; the head's one-line rule;
+`scheduler-routes.test.js` (+1); `scheduler-store.test.js` (the stored keys).
+11 mutations on on/off and ▲ ▼, all caught. Scheduler tests: 93 passing.
+
+Checked in headless Chrome with `panel.css` at 360 and 300 px, a command task on
+Every: the head stays one line, the selects shrink (to 49, 75 and 34 px at
+300), and ▲ ▼ stay inside the row.
+
+Root `npm test`: 1,705 total, 1,690 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.

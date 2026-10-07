@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SHELLS, PS_CAPTURE_PREAMBLE, PS_UTF8_PREAMBLE, psPath, visibleFor } from './shells.js';
+import { runTerminalCommand } from './terminal.js';
 
 /**
  * Shell process runner.
@@ -38,8 +39,13 @@ const DEFAULT_MAX_OUTPUT = 256 * 1024;
  * @param {{
  *   shell?: object, bin?: string, command: string, cwd?: string,
  *   timeoutMs?: number, maxOutputBytes?: number, env?: object,
- *   visible?: boolean, scriptPath?: string|null,
+ *   visible?: boolean, terminal?: boolean, scriptPath?: string|null,
  * }} options
+ *
+ * `terminal` opens a window on any platform and forgets it (D289,
+ * `terminal.js`): for a command a person scheduled, nothing is captured or
+ * waited for. `visible` is the older, Windows-PowerShell-only window that
+ * captures and holds, left exactly as it was.
  *
  * `shell` defaults to PowerShell so that a caller written before this existed —
  * and every test that passes a bare `bin` — keeps working unchanged.
@@ -53,6 +59,7 @@ export function runCommand({
   maxOutputBytes = DEFAULT_MAX_OUTPUT,
   env = process.env,
   visible = false,
+  terminal = false,
   scriptPath = null,
 }) {
   // A visible console is a Windows PowerShell feature and says so, rather than
@@ -60,6 +67,7 @@ export function runCommand({
   // conditions — the shell has such a runner, and this is the platform it was
   // written for — and a bash job simply runs hidden, which is what it would
   // have done anyway.
+  if (terminal) return runTerminalCommand({ shell, bin, cwd, scriptPath, env });
   if (visibleFor(shell, visible)) {
     return runVisibleCommand({ bin, command, cwd, timeoutMs, maxOutputBytes, env, scriptPath });
   }

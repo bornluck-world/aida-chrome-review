@@ -156,7 +156,7 @@ test('a hidden conversation stops firing, and its waiting entry is dropped', asy
   await kit.drain();
   assert.equal(provider.asked.length, 0, 'nothing was sent');
   assert.equal(queued(kit).length, 0, 'the waiting entry is gone');
-  const due = kit.scheduler.list(kit.sessionId).find((x) => x.prompt === 'due later');
+  const due = kit.scheduler.list(kit.sessionId).find((x) => x.text === 'due later');
   assert.equal(due.lastFiredAt, null, 'a task in a hidden conversation does not fire');
 });
 

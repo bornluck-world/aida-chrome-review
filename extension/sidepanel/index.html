@@ -1150,9 +1150,20 @@
           <div>
             <strong>Scheduler <span class="section-count" id="schedulerCount"></span></strong>
             <span class="models-caption">
-              Prompts sent into this conversation at a time you choose, answered by its own model.
-              A time that passes while the agent is off is skipped, never sent late.
+              Prompts sent into this conversation, answered by its own model, or commands run in
+              a window under your shell approval settings — at a time, or every so often (cron, this
+              machine's local time). A time that passes while the agent is off is skipped, never run late.
             </span>
+            <!-- What each of the five cron fields is, for the Every box (D289). -->
+            <pre class="models-caption cron-help" aria-label="Cron: minute, hour, day of month, month, day of week">*/15 9-18 * * 1-5
+│    │    │ │ └ day of week   0-7 or SUN-SAT (0 and 7 are Sunday)
+│    │    │ └── month         1-12 or JAN-DEC
+│    │    └──── day of month  1-31
+│    └───────── hour          0-23
+└────────────── minute        0-59
+= every 15 min, 09:00-18:45, Monday to Friday
+* any   1,15 list   9-17 range   */15 step
+@hourly @daily @weekly @monthly @yearly</pre>
           </div>
           <button type="button" class="icon-button" id="schedulerAdd"
             aria-label="Add a scheduled task" data-balloon-pos="left">Add task</button>

@@ -3,7 +3,9 @@
 Status: **built**, on the branch `feat/scheduler`, and recorded as
 [D287](../SUMMARIZE.md#d287) — which also lists where the build departs from
 this plan. A store race found while verifying it is
-[D288](../SUMMARIZE.md#d288).
+[D288](../SUMMARIZE.md#d288). Repeating times (cron) and command tasks run in
+a window were added after, as [D289](../SUMMARIZE.md#d289): see
+[Every, and commands](#every-and-commands-d289).
 
 ## What it is
 
@@ -29,12 +31,68 @@ every second, so tasks fire whether or not a side panel is open.
 | Clashing times | A queue per conversation: one task runs at a time, in order |
 | Missed while the agent was off or asleep | **Missed**: never sent late |
 | What the chip shows | Only the **last fire time**, or `never` |
-| Repeating | No. One task, one time |
+| Repeating | `at` fires once; `every` repeats on a standard cron line (D289) |
+| What a task holds | A **prompt** sent to the model, or a **command** run in a window (D289) |
 | Copying | **Copy** duplicates a task, in the same conversation only |
 | Editing | Any time, saved as you type |
 | Send now | Sends immediately; the scheduled time is left as it is and still fires |
 | What a queued task sends | The prompt **as it was when it fired**, not as it is when its turn in the queue comes |
 | Finished tasks | Kept until removed; nothing is cleared automatically |
+
+## Every, and commands (D289)
+
+Each task now has two choices beside its text.
+
+| | Choices |
+|---|---|
+| **When** | `at` — once, at a date and time, as before. `every` — on each minute a standard five-field cron line names, in the agent machine's **local time** |
+| **Kind** | `prompt` — sent into the conversation as a user message, as before. `command` — run directly by a shell, with no model, in a window the user can see |
+
+### Every
+
+- **Cron:** `minute hour day-of-month month day-of-week`, with `*`, lists,
+  ranges, steps (`*/15`, `10-50/10`, `5/20`), month and day names, Sunday as `0`
+  or `7`, and `@hourly` / `@daily` (`@midnight`) / `@weekly` / `@monthly` /
+  `@yearly` (`@annually`). When day-of-month and day-of-week are both
+  restricted, either matching is enough, as in standard cron. Parsed by
+  `agent/src/chat/cron.js`, with no dependency.
+- **Fires at second 0** of each named minute, under the same window and grace
+  as `at`. After a sleep, only the minute the loop wakes in can fire; the ones
+  slept through are missed, never caught up.
+- **No overlap:** an occurrence that comes while the task's last one still
+  waits in the queue is skipped, not queued behind it, and is not a fire.
+- **The row shows the next fire time** under the cron box; a bad line is
+  refused with the reason (`hour 25 is out of range (0-23).`).
+
+### Commands
+
+- **Run by the picked shell** — any shell the machine has, or its default —
+  in the conversation's working directory, from a saved script there.
+- **Under the shell approval settings** (`shellMode`, origin `local`): off
+  refuses it, `approve` asks, the allowlist and `auto` let it through. When it
+  asks, the task's row shows **Allow** and **Deny**, answered through the same
+  route as the chat's approval card; an approval nobody answers is denied
+  after the usual five minutes.
+- **Fire and forget, in a visible window, on every platform.** The window opens
+  and the agent is done: no output captured, no exit code, nothing waited for.
+  After the command the window stays open as the user's own shell, so the output
+  sits above a prompt and nothing is printed after it:
+  - macOS: Terminal.app, by opening a `.command` file (`open -a Terminal`, no
+    Automation permission needed);
+  - Linux: the first of `x-terminal-emulator`, `gnome-terminal`, `konsole`,
+    `xfce4-terminal`, `kitty`, `alacritty`, `xterm` found;
+  - Windows: a console window of its own — PowerShell with `-NoExit`, bash
+    through the same wrapper.
+
+  Written as `agent/src/shell/terminal.js`, reached through the job system's
+  new `visibleTerminal` option.
+- **Nothing is recorded:** no message, no tool card, no output in the
+  conversation, and the model never sees it. The chip shows the fire time, red
+  with the reason when it was refused, denied, unanswered, or the window could
+  not open. How the command ends is not known, so it is never an error.
+- **It does not wait for the conversation to be free:** it never touches the
+  transcript. It still waits its turn behind the task before it in the queue,
+  which moves on as soon as the window is open.
 
 ## Behaviour
 
@@ -122,8 +180,12 @@ conversation.
     {
       "id": "t-mtb1x2y3-4k5m",
       "sessionId": "c-mta0aq10-mzdj",
-      "prompt": "Summarise what changed in the repo today.",
+      "kind": "prompt",
+      "text": "Summarise what changed in the repo today.",
+      "shell": null,
+      "when": "at",
       "at": 1791280800000,
+      "cron": null,
       "createdAt": 1791240601471,
       "updatedAt": 1791240601471,
       "firedFor": null,
@@ -138,9 +200,13 @@ conversation.
 |---|---|
 | `id` | `t-` plus the time in base 36, then four random characters, the same shape as a conversation id |
 | `sessionId` | The conversation it sends into. Set at creation and never changed |
-| `prompt` | What it sends. Not empty, and capped at the length `/chat` accepts for a question |
-| `at` | When, as epoch milliseconds, in whole seconds. The panel converts from local time |
-| `firedFor` | The `at` it last fired on time for. A different `at` arms it again |
+| `kind` | `prompt` or `command` (D289) |
+| `text` | The prompt it sends, or the command it runs. Not empty, and capped at the length `/chat` accepts for a question. A task saved before D289 has `prompt` instead, and is read as a prompt |
+| `shell` | A command's shell, or null for the machine's default. Always null on a prompt |
+| `when` | `at` or `every` (D289) |
+| `at` | For `at`: when, as epoch milliseconds, in whole seconds. The panel converts from local time. Null for `every` |
+| `cron` | For `every`: the cron line, as typed. Null for `at` |
+| `firedFor` | The `at`, or the cron minute, it last fired on time for. A different `at` arms it again |
 | `lastFiredAt` | When it last fired, on time or by Send now. The chip shows this |
 | `lastError` | Why the last fire failed, or null |
 
@@ -319,7 +385,6 @@ and headless Chrome on 9337. Never 8787 or 19222.
 
 ## Not in v1
 
-- Repeating tasks.
 - Copying a task into another conversation.
 - Running a missed task late.
 - A queue that survives a restart.

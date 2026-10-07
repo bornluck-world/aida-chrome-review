@@ -27,7 +27,7 @@ test('add, list, edit, copy, send now and remove, each answered with live state'
 
   const added = await call('POST', '/scheduler', { sessionId: kit.sessionId, prompt: 'hello', at });
   assert.equal(added.status, 201);
-  assert.equal(added.body.prompt, 'hello');
+  assert.equal(added.body.text, 'hello');
   assert.equal(added.body.state, null);
   assert.equal(added.body.lastFiredAt, null);
 
@@ -38,14 +38,14 @@ test('add, list, edit, copy, send now and remove, each answered with live state'
 
   const edited = await call('PATCH', `/scheduler/${added.body.id}`, { prompt: 'hello again', sessionId: 'c-ignored-0000' });
   assert.equal(edited.status, 200);
-  assert.equal(edited.body.prompt, 'hello again');
+  assert.equal(edited.body.text, 'hello again');
   assert.equal(edited.body.sessionId, kit.sessionId, 'the conversation is set once and never changed');
 
   const copied = await call('POST', `/scheduler/${added.body.id}/copy`);
   assert.equal(copied.status, 201);
   assert.notEqual(copied.body.id, added.body.id);
   assert.equal(copied.body.sessionId, kit.sessionId);
-  assert.equal(copied.body.prompt, 'hello again');
+  assert.equal(copied.body.text, 'hello again');
   assert.equal(copied.body.lastFiredAt, null, 'a copy has never fired');
 
   const sent = await call('POST', `/scheduler/${added.body.id}/send-now`);
@@ -138,4 +138,48 @@ test('a caller cannot mark its own question as scheduled', async (t) => {
   const line = kit.asked().find((m) => m.id === 'm-ask-1');
   assert.equal(line?.content, 'typed');
   assert.equal(line.scheduled, undefined, 'only the scheduler writes it');
+});
+
+test('the routes take a command, a shell, and a cron line, and list the shells to pick from (D289)', async (t) => {
+  const { kit, call } = await routes();
+  t.after(() => kit.close());
+  kit.ctx.shells = { found: { bash: { label: 'bash 5.2' } }, ids: ['bash'], defaultId: 'bash' };
+  const added = await call('POST', '/scheduler', { sessionId: kit.sessionId, kind: 'command', text: 'make test', shell: 'bash', when: 'every', cron: '0 9 * * 1-5' });
+  assert.equal(added.status, 201);
+  assert.deepEqual([added.body.kind, added.body.text, added.body.shell, added.body.when, added.body.cron, added.body.at],
+    ['command', 'make test', 'bash', 'every', '0 9 * * 1-5', null]);
+  assert.ok(Number.isFinite(added.body.next));
+
+  const listed = await call('GET', `/scheduler?sessionId=${kit.sessionId}`);
+  assert.deepEqual(listed.body.shells, { options: [{ id: 'bash', label: 'bash 5.2' }], defaultId: 'bash' });
+
+  const edited = await call('PATCH', `/scheduler/${added.body.id}`, { cron: '*/5 * * * *' });
+  assert.equal(edited.body.cron, '*/5 * * * *');
+  const bad = await call('PATCH', `/scheduler/${added.body.id}`, { cron: '* * *' });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.body.error, 'invalid_cron');
+  const shell = await call('POST', '/scheduler', { sessionId: kit.sessionId, kind: 'command', text: 'x', shell: 'zsh', when: 'at', at: kit.clock.t + 60_500 });
+  assert.equal(shell.body.error, 'unknown_shell');
+});
+
+test('the routes carry enabled, both ways (D291)', async (t) => {
+  const { kit, call } = await routes();
+  t.after(() => kit.close());
+  const added = await call('POST', '/scheduler', { sessionId: kit.sessionId, text: 'x', at: kit.clock.t + 60_500, enabled: false });
+  assert.equal(added.body.enabled, false);
+  const on = await call('PATCH', `/scheduler/${added.body.id}`, { enabled: true });
+  assert.equal(on.body.enabled, true);
+  const bad = await call('PATCH', `/scheduler/${added.body.id}`, { enabled: 'yes' });
+  assert.equal(bad.body.error, 'invalid_enabled');
+});
+
+test('the routes carry enabled and description (D291)', async (t) => {
+  const { kit, call } = await routes();
+  t.after(() => kit.close());
+  const added = await call('POST', '/scheduler', { sessionId: kit.sessionId, text: 'x', at: kit.clock.t + 60_500, enabled: false, description: 'tag' });
+  assert.deepEqual([added.body.enabled, added.body.description], [false, 'tag']);
+  const edited = await call('PATCH', `/scheduler/${added.body.id}`, { enabled: true, description: '' });
+  assert.deepEqual([edited.body.enabled, edited.body.description], [true, '']);
+  const bad = await call('PATCH', `/scheduler/${added.body.id}`, { enabled: 'yes' });
+  assert.equal(bad.body.error, 'invalid_enabled');
 });

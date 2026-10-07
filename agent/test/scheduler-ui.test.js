@@ -89,6 +89,12 @@ function makeDocument() {
       setAttribute(k, v) { n.attrs[k] = String(v); },
       getAttribute(k) { return n.attrs[k] ?? null; },
       addEventListener(type, fn) { n.handlers[type] = fn; },
+      removeEventListener(type, fn) { if (n.handlers[type] === fn) delete n.handlers[type]; },
+      // Rows 100 px tall, stacked in the order they stand.
+      getBoundingClientRect() {
+        const i = n.parentNode ? n.parentNode.children.indexOf(n) : 0;
+        return { top: i * 100, height: 100, bottom: i * 100 + 100 };
+      },
       focus() { doc.activeElement = n; },
       querySelector(selector) { return query(n, selector)[0] ?? null; },
       querySelectorAll(selector) { return query(n, selector); },
@@ -102,12 +108,14 @@ function makeDocument() {
 /* ---------- the tab, lifted ---------- */
 
 const LIFTED = [
-  'toLocalInput', 'fromLocalInput', 'firedLabel', 'taskProblem', 'paintTaskStatus', 'taskRow',
+  'toLocalInput', 'fromLocalInput', 'firedLabel', 'nextLabel', 'paintTaskShape', 'taskProblem', 'paintTaskStatus',
+  'decideTask', 'taskSelect', 'taskOrderKey', 'readTaskOrder', 'writeTaskOrder', 'orderedTasks', 'numberTasks',
+  'saveTaskOrderFromRows', 'placeTaskRow', 'startTaskDrag', 'moveTaskRow', 'taskRow',
   'renderScheduler', 'scheduleTaskSave', 'flushTaskRow', 'replaceTask', 'saveTaskRow',
   'sendTaskNow', 'copyTask', 'removeTask',
 ];
 
-function tab({ tasks = [], limit = 20, replies = {} } = {}) {
+function tab({ tasks = [], limit = 20, replies = {}, storage = new Map() } = {}) {
   const document = makeDocument();
   const ids = {};
   for (const id of ['schedulerList', 'schedulerCount', 'schedulerAdd']) ids[id] = document.createElement(id === 'schedulerAdd' ? 'button' : 'div');
@@ -120,6 +128,7 @@ function tab({ tasks = [], limit = 20, replies = {} } = {}) {
     MSG: {
       SCHEDULER_LIST: 'list', SCHEDULER_ADD: 'add', SCHEDULER_PATCH: 'patch',
       SCHEDULER_COPY: 'copy', SCHEDULER_SEND_NOW: 'now', SCHEDULER_REMOVE: 'remove',
+      EXEC_DECISION: 'decide',
     },
     send: async (type, body) => {
       sent.push({ type, body });
@@ -130,6 +139,10 @@ function tab({ tasks = [], limit = 20, replies = {} } = {}) {
     showError: (host, text) => { host.textContent = text ?? ''; host.classList.toggle('has-error', Boolean(text)); },
     setTimeout: (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id; },
     clearTimeout: (id) => { timers.delete(id); },
+    localStorage: storage === null
+      ? { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } }
+      : { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)) },
+    JSON,
     Date,
     Number,
     String,
@@ -143,6 +156,7 @@ function tab({ tasks = [], limit = 20, replies = {} } = {}) {
     let schedulerTasks = [];
     let schedulerFor = 'c-open-0001';
     let schedulerLimit = 20;
+    let schedulerShells = { options: [{ id: 'bash', label: 'bash 5.2' }, { id: 'powershell', label: 'PowerShell 7' }], defaultId: 'bash' };
     let draftTask = null;
     let draftSaving = false;
     const taskTimers = new Map();
@@ -162,6 +176,7 @@ function tab({ tasks = [], limit = 20, replies = {} } = {}) {
   return {
     api,
     document,
+    storage,
     sent,
     ids,
     list,
@@ -180,7 +195,7 @@ function tab({ tasks = [], limit = 20, replies = {} } = {}) {
 
 const HOUR = 3_600_000;
 const task = (over = {}) => ({
-  id: 't-a-0001', sessionId: 'c-open-0001', prompt: 'summarise', at: Date.now() + HOUR,
+  id: 't-a-0001', sessionId: 'c-open-0001', kind: 'prompt', text: 'summarise', shell: null, when: 'at', at: Date.now() + HOUR, cron: null, next: null, approval: null,
   createdAt: 1, updatedAt: 1, firedFor: null, lastFiredAt: null, lastError: null, state: null, ...over,
 });
 
@@ -195,7 +210,7 @@ test('the Scheduler tab sits directly left of Overview, and its section follows 
   assert.match(panelJs, /if \(name === 'scheduler'\) loadScheduler\(\);/);
 });
 
-test('each row has exactly six controls: prompt, time, chip, Send now, Copy, ×', () => {
+test('each row: kind, shell, when; the text; the time or cron line; chip, Send now, Copy, ×', () => {
   const t = tab({ tasks: [task()] });
   t.api.renderScheduler();
   const [row] = t.rows();
@@ -207,7 +222,12 @@ test('each row has exactly six controls: prompt, time, chip, Send now, Copy, ×'
   assert.equal(when.step, '1', 'to the second');
   const actions = row.querySelector('.task-actions').children.map((c) => c.className.split(' ').find((k) => k.startsWith('task-')));
   assert.deepEqual(actions, ['task-chip', 'task-send', 'task-copy', 'task-remove']);
-  assert.equal(row.children.length, 3, 'prompt, time, and the four on the right; nothing else');
+  const head = row.querySelector('.task-head').children.map((c) => c.className);
+  assert.deepEqual(head, ['task-handle', 'task-enabled', 'task-kind', 'task-shell', 'task-when', 'linky task-up', 'linky task-down']);
+  const timing = row.querySelector('.task-timing').children.map((c) => c.className);
+  assert.deepEqual(timing, ['task-time', 'task-cron', 'task-next']);
+  assert.deepEqual(row.children.map((c) => c.className), ['task-head', 'task-desc', 'task-timing', 'task-prompt', 'task-actions'],
+    'the head, the description, the timing, the text, the actions; nothing else');
 });
 
 test('the chip shows the last fire time, or never, and red with the reason on a failure', () => {
@@ -216,7 +236,7 @@ test('the chip shows the last fire time, or never, and red with the reason on a 
   t.api.renderScheduler();
   const chip = (id) => t.row(id).querySelector('.task-chip');
   assert.equal(chip('t-a-0001').textContent, 'never');
-  assert.equal(chip('t-b-0002').textContent, '14:03:22 · 6 Oct');
+  assert.equal(chip('t-b-0002').textContent, '2026-10-06 (Tue) 14:03:22');
   assert.equal(chip('t-b-0002').classList.contains('is-error'), false);
   assert.equal(chip('t-c-0003').classList.contains('is-error'), true);
   assert.match(chip('t-c-0003').title, /no model/);
@@ -232,7 +252,7 @@ test('Send now reads Queued or Sending, and is off, while an entry waits or runs
 });
 
 test('edits save after 500 ms of quiet, once, with only what changed', async () => {
-  const t = tab({ tasks: [task()], replies: { patch: (body) => ({ ok: true, data: task({ prompt: body.prompt }) }) } });
+  const t = tab({ tasks: [task()], replies: { patch: (body) => ({ ok: true, data: task({ text: body.text }) }) } });
   t.api.renderScheduler();
   const row = t.row('t-a-0001');
   const prompt = row.querySelector('.task-prompt');
@@ -244,7 +264,7 @@ test('edits save after 500 ms of quiet, once, with only what changed', async () 
   assert.equal(t.pending(), 1, 'one save pending, the earlier one replaced');
   await t.quiet();
   // As JSON: the body was built inside the vm, so its prototype is that realm's.
-  assert.equal(JSON.stringify(t.sent), JSON.stringify([{ type: 'patch', body: { id: 't-a-0001', prompt: 'summarise the repo' } }]));
+  assert.equal(JSON.stringify(t.sent), JSON.stringify([{ type: 'patch', body: { id: 't-a-0001', text: 'summarise the repo' } }]));
   // And the debounce is 500 ms.
   assert.match(source('scheduleTaskSave'), /setTimeout\(\(\) => saveTaskRow\(row\), 500\)/);
 });
@@ -263,9 +283,9 @@ test('a refused past time says why and puts the stored time back', async () => {
 });
 
 test('a new row is not saved until its prompt has words, then is added to its own conversation', async () => {
-  const t = tab({ replies: { add: (body) => ({ ok: true, data: task({ id: 't-new-0001', prompt: body.prompt, at: body.at, sessionId: body.sessionId }) }) } });
+  const t = tab({ replies: { add: (body) => ({ ok: true, data: task({ id: 't-new-0001', text: body.text, at: body.at, sessionId: body.sessionId }) }) } });
   const at = Date.now() + 60_000;
-  t.api.draft = { id: null, sessionId: 'c-open-0001', prompt: '', at, lastFiredAt: null, lastError: null, state: null };
+  t.api.draft = { id: null, sessionId: 'c-open-0001', kind: 'prompt', text: '', shell: null, when: 'at', at, cron: null, lastFiredAt: null, lastError: null, state: null };
   t.api.renderScheduler();
   const row = t.row('draft');
   assert.ok(row, 'drawn');
@@ -284,7 +304,9 @@ test('a new row is not saved until its prompt has words, then is added to its ow
   assert.equal(t.sent.length, 1);
   assert.equal(t.sent[0].type, 'add');
   assert.equal(t.sent[0].body.sessionId, 'c-open-0001');
-  assert.equal(t.sent[0].body.prompt, 'check the build');
+  assert.equal(t.sent[0].body.text, 'check the build');
+  assert.equal(t.sent[0].body.kind, 'prompt');
+  assert.equal(t.sent[0].body.when, 'at');
   // The same row became the task's, and kept its focus.
   assert.equal(row.dataset.task, 't-new-0001');
   assert.equal(t.rows().length, 1);
@@ -301,7 +323,7 @@ test('Add is disabled at the limit, and so is Copy', () => {
 });
 
 test('a row being typed in is not overwritten from outside until it loses focus', () => {
-  const t = tab({ tasks: [task(), task({ id: 't-b-0002', prompt: 'other' })] });
+  const t = tab({ tasks: [task(), task({ id: 't-b-0002', text: 'other' })] });
   t.api.renderScheduler();
   const row = t.row('t-a-0001');
   const prompt = row.querySelector('.task-prompt');
@@ -309,7 +331,7 @@ test('a row being typed in is not overwritten from outside until it loses focus'
   prompt.value = 'what I am typing';
 
   // Another device edits it, and it fires.
-  t.api.tasks = [task({ prompt: 'from elsewhere', lastFiredAt: Date.now() }), task({ id: 't-b-0002', prompt: 'other, edited' })];
+  t.api.tasks = [task({ text: 'from elsewhere', lastFiredAt: Date.now() }), task({ id: 't-b-0002', text: 'other, edited' })];
   t.api.renderScheduler();
   assert.equal(t.row('t-a-0001'), row, 'the same row, not a new one');
   assert.equal(t.document.activeElement, prompt, 'focus kept');
@@ -327,8 +349,8 @@ test('Send now saves what is typed first, so it sends that', async () => {
   const t = tab({
     tasks: [task()],
     replies: {
-      patch: (body) => ({ ok: true, data: task({ prompt: body.prompt }) }),
-      now: () => ({ ok: true, data: task({ prompt: 'typed just now', state: 'queued', lastFiredAt: Date.now() }) }),
+      patch: (body) => ({ ok: true, data: task({ text: body.text }) }),
+      now: () => ({ ok: true, data: task({ text: 'typed just now', state: 'queued', lastFiredAt: Date.now() }) }),
     },
   });
   t.api.renderScheduler();
@@ -363,4 +385,241 @@ test('every scheduler request goes through the shared handler table, so the web 
   for (const msg of ['SCHEDULER_LIST', 'SCHEDULER_ADD', 'SCHEDULER_PATCH', 'SCHEDULER_COPY', 'SCHEDULER_SEND_NOW', 'SCHEDULER_REMOVE']) {
     assert.match(handlers, new RegExp(`\\[MSG\\.${msg}\\]`), msg);
   }
+});
+
+test('kind and timing pick the controls: the shell for a command, the cron line and its next time for every (D289)', async () => {
+  const next = new Date(2026, 9, 8, 9, 0, 0).getTime();
+  const t = tab({
+    tasks: [task(), task({ id: 't-b-0002', kind: 'command', text: 'make', shell: 'powershell', when: 'every', at: null, cron: '0 9 * * 1-5', next })],
+    replies: { patch: (body) => ({ ok: true, data: task({ ...body, id: 't-a-0001' }) }) },
+  });
+  t.api.renderScheduler();
+  const a = t.row('t-a-0001');
+  const b = t.row('t-b-0002');
+  const hidden = (row) => ['.task-shell', '.task-time', '.task-cron', '.task-next'].map((s) => Boolean(row.querySelector(s).hidden));
+  assert.deepEqual(hidden(a), [true, false, true, true], 'a prompt at a time');
+  assert.deepEqual(hidden(b), [false, true, false, false], 'a command every so often');
+  assert.equal(b.querySelector('.task-shell').value, 'powershell');
+  assert.equal(b.querySelector('.task-cron').value, '0 9 * * 1-5');
+  assert.equal(b.querySelector('.task-next').textContent, 'next 2026-10-08 (Thu) 09:00:00');
+  assert.equal(b.querySelector('.task-send').textContent, 'Run now');
+  assert.equal(b.querySelector('.task-prompt').placeholder, 'Command to run');
+
+  // Switch the first to every: the cron box gets a line to start from, and it saves.
+  const when = a.querySelector('.task-when');
+  when.value = 'every';
+  when.handlers.change();
+  assert.deepEqual(hidden(a), [true, true, false, false]);
+  assert.equal(a.querySelector('.task-cron').value, '0 * * * *');
+  await t.quiet();
+  assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', when: 'every', cron: '0 * * * *' } }));
+
+  // And to a command: the shell shows.
+  const kind = a.querySelector('.task-kind');
+  kind.value = 'command';
+  kind.handlers.change();
+  assert.equal(a.querySelector('.task-shell').hidden, false);
+});
+
+test('a command waiting on the shell settings shows Allow and Deny, which answer through the chat card route', async () => {
+  const t = tab({ tasks: [task({ kind: 'command', text: 'rm -rf build', state: 'running', approval: { jobId: 'job-9', command: 'rm -rf build', shell: 'bash', shellLabel: 'bash 5.2' } })] });
+  t.api.renderScheduler();
+  const row = t.row('t-a-0001');
+  assert.equal(row.querySelector('.task-send').textContent, 'Waiting');
+  assert.equal(row.querySelector('.task-approval-text').textContent, 'Run in bash 5.2?');
+  await row.querySelector('.task-allow').handlers.click();
+  assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'decide', body: { jobId: 'job-9', approved: true } }));
+  // Answered: the agent's next list has no approval, and the line goes.
+  t.api.tasks = [task({ kind: 'command', text: 'rm -rf build', state: 'running', approval: null })];
+  t.api.renderScheduler();
+  assert.equal(row.querySelector('.task-approval'), null);
+});
+
+test('editing an every task saves its cron line alone', async () => {
+  const t = tab({
+    tasks: [task({ when: 'every', at: null, cron: '0 9 * * *' })],
+    replies: { patch: (body) => ({ ok: true, data: task({ when: 'every', at: null, cron: body.cron }) }) },
+  });
+  t.api.renderScheduler();
+  const cron = t.row('t-a-0001').querySelector('.task-cron');
+  cron.value = '30 9 * * 1-5';
+  cron.handlers.input();
+  await t.quiet();
+  assert.equal(JSON.stringify(t.sent), JSON.stringify([{ type: 'patch', body: { id: 't-a-0001', cron: '30 9 * * 1-5' } }]));
+});
+
+test('the caption draws what each of the five cron fields is', () => {
+  const help = /<pre class="models-caption cron-help"[^>]*>([\s\S]*?)<\/pre>/.exec(panelHtml)?.[1] ?? '';
+  const lines = help.split('\n');
+  assert.equal(lines[0], '*/15 9-18 * * 1-5');
+  for (const [field, range] of [['day of week', '0-7 or SUN-SAT'], ['month', '1-12 or JAN-DEC'], ['day of month', '1-31'], ['hour', '0-23'], ['minute', '0-59']]) {
+    assert.match(help, new RegExp(`${field} +${range.replace(/[-]/g, '\\-')}`), field);
+  }
+  assert.match(help, /\* any +1,15 list +9-17 range +\*\/15 step/);
+  assert.match(help, /@hourly @daily @weekly @monthly @yearly/);
+  // The diagram's columns meet the example's fields.
+  const at = (line, ch) => lines[line].indexOf(ch);
+  assert.equal(at(1, '└'), lines[0].lastIndexOf('1'), 'day of week under its field');
+  assert.equal(at(5, '└'), 0, 'minute under the first');
+});
+
+/* ---------- #tN, and dragging the order (D290) ---------- */
+
+const three = () => [task(), task({ id: 't-b-0002', text: 'b', createdAt: 2 }), task({ id: 't-c-0003', text: 'c', createdAt: 3 })];
+const order = (t) => t.rows().map((r) => r.dataset.task);
+const labels = (t) => t.rows().map((r) => r.querySelector('.task-handle').textContent);
+
+test('each task is named #t1, #t2… by its row', () => {
+  const t = tab({ tasks: three() });
+  t.api.renderScheduler();
+  assert.deepEqual(labels(t), ['#t1', '#t2', '#t3']);
+  assert.match(t.row('t-a-0001').querySelector('.task-handle').getAttribute('aria-label'), /Task 1\. Drag.*display only/);
+});
+
+test('a row dragged by its handle moves, renumbers, and keeps its place; nothing is sent', () => {
+  const t = tab({ tasks: three() });
+  t.api.renderScheduler();
+  const handle = t.row('t-c-0003').querySelector('.task-handle');
+  handle.handlers.pointerdown({ button: 0, pointerId: 1 });
+  assert.equal(t.row('t-c-0003').classList.contains('is-dragging'), true);
+  // Above the first row's middle (50): to the top.
+  handle.handlers.pointermove({ clientY: 10 });
+  assert.deepEqual(order(t), ['t-c-0003', 't-a-0001', 't-b-0002'], 'moves live');
+  assert.deepEqual(labels(t), ['#t1', '#t2', '#t3'], 'renumbered by row');
+  handle.handlers.pointerup({});
+  assert.equal(t.row('t-c-0003').classList.contains('is-dragging'), false);
+  assert.equal(handle.handlers.pointermove, undefined, 'the drag lets go of the pointer');
+  assert.equal(t.storage.get('aida.schedulerOrder.c-open-0001'), JSON.stringify(['t-c-0003', 't-a-0001', 't-b-0002']));
+  assert.equal(t.sent.length, 0, 'display only: the agent is not told');
+
+  // A redraw — from the agent, or a reload — keeps the dragged order.
+  t.api.tasks = three();
+  t.api.renderScheduler();
+  assert.deepEqual(order(t), ['t-c-0003', 't-a-0001', 't-b-0002']);
+});
+
+test('the arrow keys on a handle move its row one place, and stop at the ends', () => {
+  const t = tab({ tasks: three() });
+  t.api.renderScheduler();
+  const press = (id, key) => t.row(id).querySelector('.task-handle').handlers.keydown({ key });
+  press('t-a-0001', 'ArrowDown');
+  assert.deepEqual(order(t), ['t-b-0002', 't-a-0001', 't-c-0003']);
+  assert.equal(t.document.activeElement, t.row('t-a-0001').querySelector('.task-handle'), 'focus stays on the handle');
+  press('t-a-0001', 'ArrowDown');
+  press('t-a-0001', 'ArrowDown');
+  assert.deepEqual(order(t), ['t-b-0002', 't-c-0003', 't-a-0001'], 'no further than the last');
+  press('t-b-0002', 'ArrowUp');
+  assert.deepEqual(order(t), ['t-b-0002', 't-c-0003', 't-a-0001'], 'no further than the first');
+  assert.equal(t.storage.get('aida.schedulerOrder.c-open-0001'), JSON.stringify(['t-b-0002', 't-c-0003', 't-a-0001']));
+});
+
+test('a task the order does not name goes last, and the unsaved row stays below them all', () => {
+  const t = tab({ tasks: three(), storage: new Map([['aida.schedulerOrder.c-open-0001', JSON.stringify(['t-c-0003', 't-a-0001'])]]) });
+  t.api.draft = { id: null, sessionId: 'c-open-0001', kind: 'prompt', text: '', shell: null, when: 'at', at: Date.now() + 60_000, cron: null, lastFiredAt: null, lastError: null, state: null };
+  t.api.renderScheduler();
+  assert.deepEqual(order(t), ['t-c-0003', 't-a-0001', 't-b-0002', 'draft']);
+  assert.deepEqual(labels(t), ['#t1', '#t2', '#t3', '#t4']);
+  // Dragged below everything, a row still stops above the unsaved one.
+  const handle = t.row('t-a-0001').querySelector('.task-handle');
+  handle.handlers.pointerdown({ button: 0, pointerId: 1 });
+  handle.handlers.pointermove({ clientY: 999 });
+  handle.handlers.pointerup({});
+  assert.deepEqual(order(t), ['t-c-0003', 't-b-0002', 't-a-0001', 'draft']);
+  // The unsaved row cannot be dragged.
+  const draftHandle = t.row('draft').querySelector('.task-handle');
+  draftHandle.handlers.pointerdown({ button: 0, pointerId: 2 });
+  assert.equal(t.row('draft').classList.contains('is-dragging'), false);
+});
+
+test('with storage refused, the rows are in the order they were added, and a drag still moves them', () => {
+  const t = tab({ tasks: [task({ id: 't-c-0003', createdAt: 3 }), task({ id: 't-a-0001', createdAt: 1 })], storage: null });
+  t.api.renderScheduler();
+  assert.deepEqual(order(t), ['t-a-0001', 't-c-0003']);
+  t.row('t-c-0003').querySelector('.task-handle').handlers.keydown({ key: 'ArrowUp' });
+  assert.deepEqual(order(t), ['t-c-0003', 't-a-0001']);
+});
+
+/* ---------- on/off, and ▲ ▼ (D291) ---------- */
+
+test('the checkbox beside #tN turns a task off at once, dims it, and saves only that', async () => {
+  const t = tab({ tasks: [task({ when: 'every', at: null, cron: '0 9 * * *', next: Date.now() + HOUR })], replies: { patch: (body) => ({ ok: true, data: task({ when: 'every', at: null, cron: '0 9 * * *', enabled: body.enabled }) }) } });
+  t.api.renderScheduler();
+  const row = t.row('t-a-0001');
+  const box = row.querySelector('.task-enabled');
+  assert.equal(row.querySelector('.task-head').children[1], box, 'right beside #tN');
+  assert.equal(box.checked, true);
+  box.checked = false;
+  box.handlers.change();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(JSON.stringify(t.sent), JSON.stringify([{ type: 'patch', body: { id: 't-a-0001', enabled: false } }]), 'at once, not after a pause');
+  assert.equal(t.pending(), 0);
+  assert.equal(row.classList.contains('is-disabled'), true);
+  assert.equal(row.querySelector('.task-next').textContent, 'off');
+  // From another device: drawn as it is.
+  t.api.tasks = [task({ enabled: true })];
+  t.api.renderScheduler();
+  assert.equal(box.checked, true);
+  assert.equal(row.classList.contains('is-disabled'), false);
+});
+
+test('a new row starts on, and is added as on', async () => {
+  const t = tab({ replies: { add: (body) => ({ ok: true, data: task({ id: 't-new-0001', text: body.text, enabled: body.enabled }) }) } });
+  t.api.draft = { id: null, sessionId: 'c-open-0001', enabled: true, kind: 'prompt', text: '', shell: null, when: 'at', at: Date.now() + 60_000, cron: null, lastFiredAt: null, lastError: null, state: null };
+  t.api.renderScheduler();
+  const row = t.row('draft');
+  assert.equal(row.querySelector('.task-enabled').checked, true);
+  row.querySelector('.task-prompt').value = 'go';
+  row.querySelector('.task-prompt').handlers.input();
+  await t.quiet();
+  assert.equal(t.sent[0].body.enabled, true);
+});
+
+test('▲ and ▼ at the right of the head move a row one place, and are off at the ends', () => {
+  const t = tab({ tasks: three() });
+  t.api.renderScheduler();
+  const head = t.row('t-a-0001').querySelector('.task-head').children;
+  assert.deepEqual(head.slice(-2).map((c) => c.textContent), ['▲', '▼'], 'last in the head');
+  const arrows = (id) => ['.task-up', '.task-down'].map((s) => t.row(id).querySelector(s).disabled);
+  assert.deepEqual(arrows('t-a-0001'), [true, false], 'the top cannot go up');
+  assert.deepEqual(arrows('t-c-0003'), [false, true], 'the bottom cannot go down');
+  t.row('t-a-0001').querySelector('.task-down').handlers.click();
+  assert.deepEqual(order(t), ['t-b-0002', 't-a-0001', 't-c-0003']);
+  assert.deepEqual(labels(t), ['#t1', '#t2', '#t3']);
+  assert.deepEqual(arrows('t-b-0002'), [true, false], 'redrawn for the new ends');
+  t.row('t-c-0003').querySelector('.task-up').handlers.click();
+  assert.deepEqual(order(t), ['t-b-0002', 't-c-0003', 't-a-0001']);
+  assert.equal(t.storage.get('aida.schedulerOrder.c-open-0001'), JSON.stringify(['t-b-0002', 't-c-0003', 't-a-0001']));
+  assert.equal(t.sent.length, 0, 'display only');
+});
+
+test('the unsaved row has no ▲ ▼ to press', () => {
+  const t = tab({ tasks: [task()] });
+  t.api.draft = { id: null, sessionId: 'c-open-0001', enabled: true, kind: 'prompt', text: '', shell: null, when: 'at', at: Date.now() + 60_000, cron: null, lastFiredAt: null, lastError: null, state: null };
+  t.api.renderScheduler();
+  assert.deepEqual(['.task-up', '.task-down'].map((s) => t.row('draft').querySelector(s).disabled), [true, true]);
+  assert.equal(t.row('t-a-0001').querySelector('.task-down').disabled, true, 'nothing saved below it to swap with');
+});
+
+test('a description is optional, saved like any edit, and can be cleared (D291)', async () => {
+  const t = tab({ tasks: [task()], replies: { patch: (body) => ({ ok: true, data: task({ description: body.description }) }) } });
+  t.api.renderScheduler();
+  const desc = t.row('t-a-0001').querySelector('.task-desc');
+  assert.deepEqual([desc.value, desc.placeholder, desc.maxLength], ['', 'Description (optional)', 200]);
+  desc.value = 'morning summary';
+  desc.handlers.input();
+  await t.quiet();
+  desc.value = '';
+  desc.handlers.input();
+  await t.quiet();
+  assert.equal(JSON.stringify(t.sent.map((s) => s.body)), JSON.stringify([
+    { id: 't-a-0001', description: 'morning summary' },
+    { id: 't-a-0001', description: '' },
+  ]), 'emptied is saved, unlike an emptied prompt');
+});
+
+test('the head is one line', () => {
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  const rule = css.match(/\n\.task-head \{[^}]*\}/)?.[0] ?? '';
+  assert.match(rule, /flex-wrap: nowrap;/);
+  assert.match(css, /\.task-head select \{[^}]*min-width: 0;[^}]*text-overflow: ellipsis;/);
 });

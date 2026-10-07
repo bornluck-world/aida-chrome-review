@@ -67,6 +67,7 @@ export function createJobs({ config, policy, audit, shells }) {
       shell: job.shellId,
       shellLabel: job.shellLabel,
       visiblePowerShell: job.visiblePowerShell,
+      visibleTerminal: job.visibleTerminal,
       awaitingWindowClose: job.awaitingWindowClose,
       commandExitCode: job.commandExitCode,
       scriptPath: job.scriptPath,
@@ -88,6 +89,7 @@ export function createJobs({ config, policy, audit, shells }) {
     mode = null,
     shell = null,
     visiblePowerShell = null,
+    visibleTerminal = false,
     scriptDirectory = null,
     scriptName = null,
   }) {
@@ -132,6 +134,8 @@ export function createJobs({ config, policy, audit, shells }) {
       shellId: resolved?.id ?? shell ?? null,
       shellLabel: resolved?.label ?? null,
       visiblePowerShell: visibleFor(resolved, visiblePowerShell ?? config.visiblePowerShell ?? false),
+      // A window on any platform, for a command a person scheduled (D289).
+      visibleTerminal: Boolean(visibleTerminal),
       awaitingWindowClose: false,
       // The command's own exit, which for a visible job happens well before
       // the job's: the console stays alive at its "press Enter to close"
@@ -279,6 +283,7 @@ export function createJobs({ config, policy, audit, shells }) {
         timeoutMs: config.commandTimeoutMs ?? DEFAULT_TIMEOUT_MS,
         maxOutputBytes: config.maxOutputBytes ?? DEFAULT_MAX_OUTPUT,
         visible: job.visiblePowerShell,
+        terminal: job.visibleTerminal,
         scriptPath: job.scriptPath,
       });
     } catch (err) {

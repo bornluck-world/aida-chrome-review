@@ -685,11 +685,15 @@ export async function listTasks(sessionId) {
   return request(`/scheduler?sessionId=${encodeURIComponent(sessionId)}`);
 }
 
-export async function addTask({ sessionId, prompt, at }) {
-  return request('/scheduler', { method: 'POST', body: { sessionId, prompt, at } });
+/**
+ * Add a task: `kind` (prompt or command), `text`, `shell` for a command, and
+ * `when` (at or every) with `at` or `cron` (D289).
+ */
+export async function addTask({ sessionId, kind, text, shell, when, at, cron, enabled, description }) {
+  return request('/scheduler', { method: 'POST', body: { sessionId, kind, text, shell, when, at, cron, enabled, description } });
 }
 
-/** Change a task's prompt, its time, or both: only the fields given are sent. */
+/** Change any of a task's fields: only the fields given are sent. */
 export async function patchTask(id, fields) {
   return request(`/scheduler/${encodeURIComponent(id)}`, { method: 'PATCH', body: fields });
 }

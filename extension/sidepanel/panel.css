@@ -3514,6 +3514,14 @@ html[data-web] body.panel {
 */
 .scheduler-head { margin: -10px -14px 4px; align-items: flex-start; }
 .scheduler-head .models-caption { line-height: 1.45; }
+/* The five cron fields, drawn as the classic diagram: monospace, so the lines meet. */
+.scheduler-head .cron-help {
+  margin: 6px 0 0;
+  font-family: var(--mono);
+  line-height: 1.35;
+  white-space: pre;
+  overflow-x: auto;
+}
 .scheduler-head .icon-button { flex: none; white-space: nowrap; }
 .scheduler-head .icon-button:disabled { opacity: 0.4; cursor: default; border-color: transparent; color: var(--muted); }
 .task-row {
@@ -3531,8 +3539,53 @@ html[data-web] body.panel {
   resize: vertical;
   font: inherit;
 }
+/* `#tN`: the row's name and the grip it is dragged by (D290). */
+.task-handle {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.task-row.is-dragging { opacity: 0.6; }
+.task-enabled { flex: none; margin: 0; width: auto; }
+/* ▲ ▼ at the right of the head (D291). */
+.task-up { margin-left: auto; }
+.task-up, .task-down { flex: none; font-size: 10px; padding: 2px 5px; }
+.task-up:disabled, .task-down:disabled { opacity: 0.35; cursor: default; }
+/* Off: it does not fire on its time. The head stays bright, so it can be turned back on. */
+.task-row.is-disabled .task-timing,
+.task-row.is-disabled .task-prompt,
+.task-row.is-disabled .task-chip { opacity: 0.5; }
+.task-row.is-dragging .task-handle { cursor: grabbing; }
+/* Prompt or command, the shell for a command, at or every (D289). */
+/* One line, however narrow: the selects give way and truncate rather than wrap (D291). */
+.task-head { grid-column: 1 / -1; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.task-head select { font: inherit; font-size: 12px; min-width: 0; flex: 0 1 auto; text-overflow: ellipsis; }
+.task-desc { grid-column: 1 / -1; min-width: 0; font: inherit; font-size: 12px; }
+/* Under the head, above the text: when, then what. */
+.task-timing { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .task-time { min-width: 0; font: inherit; }
-.task-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; }
+.task-cron { min-width: 0; width: 16ch; font-family: var(--mono); font-size: 12px; }
+.task-next { font-family: var(--mono); font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+.task-head [hidden], .task-timing [hidden] { display: none; }
+/* A scheduled command waiting on the shell approval settings. */
+.task-approval {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--warn, var(--bad));
+}
+.task-approval-text { margin-right: auto; }
+.task-actions { grid-column: 1 / -1; display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; }
 /* When it last fired, or `never`: a fact about the task, not a control. */
 .task-chip {
   margin-right: auto;

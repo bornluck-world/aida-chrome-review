@@ -31,17 +31,19 @@ export function schedulerRoutes(ctx) {
     if (!sessionId || !ctx.sessions?.get(sessionId)) {
       return res.status(404).json({ error: 'unknown_conversation', detail: 'No such conversation.' });
     }
-    return res.json({ tasks: ctx.scheduler.list(sessionId), limits: ctx.scheduler.limits() });
+    return res.json({ tasks: ctx.scheduler.list(sessionId), limits: ctx.scheduler.limits(), shells: ctx.scheduler.shells() });
   }));
 
   router.post('/scheduler', handle((req, res) => {
-    const { sessionId, prompt, at } = req.body ?? {};
-    return res.status(201).json(ctx.scheduler.add({ sessionId, prompt, at }));
+    const { sessionId, kind, text, prompt, shell, when, at, cron, enabled, description } = req.body ?? {};
+    return res.status(201).json(ctx.scheduler.add({ sessionId, kind, text, prompt, shell, when, at, cron, enabled, description }));
   }));
 
   router.patch('/scheduler/:id', handle((req, res) => {
     const patch = {};
-    for (const key of ['prompt', 'at']) if (Object.hasOwn(req.body ?? {}, key)) patch[key] = req.body[key];
+    for (const key of ['kind', 'text', 'prompt', 'shell', 'when', 'at', 'cron', 'enabled', 'description']) {
+      if (Object.hasOwn(req.body ?? {}, key)) patch[key] = req.body[key];
+    }
     return res.json(ctx.scheduler.update(req.params.id, patch));
   }));
 
