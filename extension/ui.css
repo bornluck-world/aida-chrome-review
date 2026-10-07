@@ -26,6 +26,9 @@
   --warn: #8a5a12;
   --bad: #8c3230;
   --field: #fff;
+  /* A scheduled task that is on, or off: tinted rows, never dimmed text. */
+  --task-on: #e4f3e7;
+  --task-off: #fbe6ea;
 
   /*
     Terminal colours for rendered PowerShell output.
@@ -62,6 +65,8 @@
     --warn: #d9a441;
     --bad: #e0776f;
     --field: #232120;
+    --task-on: #1e3324;
+    --task-off: #3b2329;
 
     --ansi-black: #4a463f;
     --ansi-red: #e0776f;

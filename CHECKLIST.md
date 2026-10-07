@@ -25,11 +25,6 @@ Difficulty, on each point:
 - **medium** · Per-agent "ask me first" (a card to allow each call) and "only when mentioned" (`@name`) modes; today every call is automatic — D265
 - **hard** · `ask_agent` for an MCP peer — D265
 
-## feat(panel)
-
-- **medium** · Chat list: a panel listing the conversations
-- **medium** · Scheduler list: a panel listing the scheduled tasks
-
 ## perf(cache)
 
 - **hard** · K7: the panel re-sends a turn's tool rounds flattened to prose (`withEvidence`), so the next turn misses the cache from that turn's first reply

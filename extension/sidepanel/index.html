@@ -55,6 +55,7 @@
       <button class="workspace-tab active" id="flowBtn" type="button" aria-selected="true">Flow</button>
       <button class="workspace-tab" id="relayBtn" type="button" aria-selected="false">Relay</button>
       <button class="workspace-tab" id="chatBtn" type="button" aria-selected="false">Chat</button>
+      <button class="workspace-tab" id="manageBtn" type="button" aria-selected="false">Manage</button>
     </nav>
 
     <!--
@@ -1195,6 +1196,42 @@
              tables in here, and `pre` takes phrasing content. The source
              view keeps `white-space: pre-wrap` from the class. -->
         <div class="sent-text" id="sentText">…</div>
+      </section>
+    </section>
+
+    <!--
+      Manage: every conversation and every scheduled task at once, where the
+      Chat tab shows one conversation's. Read from the agent in one request and
+      read again on each `activity`, `sessions_changed` and `session_meta`
+      frame, so a turn starting on another device or a task firing shows here
+      as it happens. Editing stays where it was: a row opens its conversation.
+    -->
+    <section class="manage-panel" id="managePanel" hidden>
+      <nav class="chat-tabs" aria-label="Manage sections">
+        <button class="chat-tab active" id="manageTabChats" type="button" aria-selected="true">Chat List</button>
+        <button class="chat-tab" id="manageTabTasks" type="button" aria-selected="false">Scheduler List</button>
+      </nav>
+
+      <section class="chat-section" id="manageChatsPanel">
+        <div class="models-head">
+          <strong>Conversations <span class="section-count" id="manageChatCount"></span></strong>
+        </div>
+        <span class="models-caption">Running first, then the most recently active. A chip opens the conversation on that tab.</span>
+        <p class="task-error" id="manageChatNote" hidden></p>
+        <div class="section-list" id="manageChatList"></div>
+      </section>
+
+      <section class="chat-section" id="manageTasksPanel" hidden>
+        <div class="models-head">
+          <strong>Scheduled tasks <span class="section-count" id="manageTaskCount"></span></strong>
+          <nav class="manage-views" aria-label="How the tasks are listed">
+            <button class="models-tab active" id="manageViewQueue" type="button" aria-selected="true">Queue</button>
+            <button class="models-tab" id="manageViewByChat" type="button" aria-selected="false">By chat</button>
+          </nav>
+        </div>
+        <span class="models-caption" id="manageTaskCaption"></span>
+        <p class="task-error" id="manageTaskNote" hidden></p>
+        <div class="section-list" id="manageTaskList"></div>
       </section>
     </section>
 

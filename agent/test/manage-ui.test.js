@@ -1,0 +1,281 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+/**
+ * The panel's Manage tab, lifted out of panel.js and run (D139) against a
+ * small stand-in for the DOM: the Chat List, the Scheduler List's two views,
+ * and what a row's controls send.
+ */
+
+const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+const panelHtml = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
+const source = (name) => {
+  const at = panelJs.search(new RegExp(`\\n(async )?function ${name}\\(`));
+  assert.ok(at >= 0, `${name} is in panel.js`);
+  return panelJs.slice(at, panelJs.indexOf('\n}\n', at) + 2);
+};
+
+function makeDocument() {
+  const doc = { activeElement: null };
+  const has = (n, c) => n.className.split(' ').includes(c);
+  function node(tag) {
+    const n = {
+      tag, className: '', textContent: '', title: '', type: '', checked: false, disabled: false, hidden: false,
+      dataset: {}, children: [], attrs: {}, handlers: {},
+      classList: {
+        add(c) { if (!has(n, c)) n.className = [n.className, c].filter(Boolean).join(' '); },
+        remove(c) { n.className = n.className.split(' ').filter((x) => x && x !== c).join(' '); },
+        contains: (c) => has(n, c),
+        toggle(c, on) { if (on) n.classList.add(c); else n.classList.remove(c); },
+      },
+      append(...kids) { n.children.push(...kids); },
+      replaceChildren(...kids) { n.children = [...kids]; n.textContent = ''; },
+      setAttribute(k, v) { n.attrs[k] = String(v); },
+      getAttribute: (k) => n.attrs[k] ?? null,
+      addEventListener(type, fn) { n.handlers[type] = fn; },
+      focus() { doc.activeElement = n; },
+      /** `.a` only, anywhere below. */
+      querySelector(sel) {
+        const want = sel.slice(1);
+        const walk = (k) => (has(k, want) ? k : k.children.map(walk).find(Boolean) ?? null);
+        return n.children.map(walk).find(Boolean) ?? null;
+      },
+    };
+    return n;
+  }
+  doc.createElement = node;
+  return doc;
+}
+
+const LIFTED = [
+  'firedLabel', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageCount', 'manageChip', 'manageChatRow', 'manageTaskRow',
+  'renderManage', 'loadManage', 'refreshManageSoon', 'setManageTaskView', 'openFromManage', 'setManageTaskOn', 'runManageTask',
+  'askDeleteSession', 'closeDeleteConfirm', 'confirmDeleteSession',
+];
+
+function tab({ data = { sessions: [], tasks: [] }, replies = {}, open = 'c-a' } = {}) {
+  const document = makeDocument();
+  const ids = {};
+  for (const id of [
+    'manageChatList', 'manageChatCount', 'manageTaskList', 'manageTaskCount', 'manageTaskCaption', 'manageTaskNote', 'manageChatNote',
+    'manageViewQueue', 'manageViewByChat', 'sessionDeleteConfirm', 'sessionDeleteWhat', 'sessionDeleteDetail', 'sessionDeleteCancel',
+  ]) ids[id] = document.createElement('div');
+  ids.sessionDeleteConfirm.hidden = true;
+  const sent = [];
+  const steps = [];
+  const timers = [];
+  const context = {
+    document,
+    el: (id) => ids[id] ?? null,
+    MSG: { MANAGE: 'manage', SCHEDULER_PATCH: 'patch', SCHEDULER_SEND_NOW: 'now', SESSION_DELETE: 'delete' },
+    send: async (type, body) => {
+      sent.push({ type, body });
+      if (type === 'manage') return { ok: true, data: context.__data };
+      const reply = replies[type];
+      return typeof reply === 'function' ? reply(body) : (reply ?? { ok: true, data: {} });
+    },
+    explainReply: (res) => res.detail ?? res.error ?? 'failed',
+    showError: (host, text, { toggleHidden = false } = {}) => {
+      host.textContent = text ?? '';
+      host.classList.toggle('has-error', Boolean(text));
+      if (toggleHidden) host.hidden = !text;
+    },
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    clearTimeout: () => {},
+    setView: async (view) => { steps.push(['view', view]); context.__view = view; },
+    openSession: async (id) => { steps.push(['open', id]); context.__session = { id }; },
+    setChatSection: (name) => steps.push(['section', name]),
+    deleteCurrentSession: async () => steps.push(['deleteCurrent']),
+    __data: data,
+    __view: 'manage',
+    __session: { id: open, title: 'A' },
+    Date, Number, String, Map, Object, Array, Boolean, JSON,
+  };
+  const script = `
+    let manageData = { sessions: [], tasks: [] };
+    let manageTaskView = 'queue';
+    let manageLoading = null;
+    let manageAgain = false;
+    let manageTimer = null;
+    const MANAGE_POLL_MS = 30000;
+    let sessionList = [{ id: 'c-a' }, { id: 'c-b' }];
+    let messages = [];
+    let turnInFlight = false;
+    let deleteTarget = null;
+    Object.defineProperty(globalThis, 'activeView', { get: () => __view });
+    Object.defineProperty(globalThis, 'session', { get: () => __session, set: (v) => { __session = v; } });
+    ${LIFTED.map(source).join('\n')}
+    ({
+      ${LIFTED.join(', ')},
+      get data() { return manageData; },
+      set view(v) { manageTaskView = v; },
+      get sessionList() { return sessionList; },
+      get deleteTarget() { return deleteTarget; },
+    })`;
+  const api = runInNewContext(script, context);
+  return {
+    api, ids, sent, steps, timers, context,
+    chats: () => ids.manageChatList.children,
+    tasks: () => ids.manageTaskList.children,
+  };
+}
+
+const HOUR = 3_600_000;
+const T0 = Date.now();
+const chat = (over = {}) => ({ id: 'c-a', title: 'A', provider: 'codex', model: 'gpt-6-luna', updatedAt: T0, running: false, agents: 0, tasks: 0, tasksOn: 0, messageCount: 3, ...over });
+const task = (over = {}) => ({
+  id: 't-1', sessionId: 'c-a', sessionTitle: 'A', kind: 'prompt', text: 'summarise', description: '', when: 'at', at: T0 + HOUR, cron: null,
+  enabled: true, next: T0 + HOUR, lastFiredAt: null, lastError: null, state: null, approval: null, ...over,
+});
+
+/* ---------- the tests ---------- */
+
+test('Manage sits beside Chat, with Chat List and Scheduler List inside, and Queue and By chat views', () => {
+  const bar = panelHtml.slice(panelHtml.indexOf('<nav class="workspace-tabs"'), panelHtml.indexOf('</nav>', panelHtml.indexOf('<nav class="workspace-tabs"')));
+  const tabs = [...bar.matchAll(/id="(\w+)Btn"/g)].map((m) => m[1]);
+  assert.equal(tabs[tabs.indexOf('chat') + 1], 'manage');
+  assert.match(panelHtml, /id="manageTabChats"[^>]*>Chat List</);
+  assert.match(panelHtml, /id="manageTabTasks"[^>]*>Scheduler List</);
+  assert.match(panelHtml, /id="manageViewQueue"[^>]*>Queue</);
+  assert.match(panelHtml, /id="manageViewByChat"[^>]*>By chat</);
+  assert.match(panelJs, /\['manageBtn', 'manage'\]/);
+  assert.match(panelJs, /const WEB_PANEL_VIEWS = new Set\(\['chat', 'models', 'manage'\]\)/, 'on the web panel too');
+});
+
+test('Chat List: running first, then the most recent; dot, title, model, two chips with counts, Delete', async () => {
+  const t = tab({
+    data: {
+      sessions: [
+        chat({ id: 'c-old', title: 'Old', updatedAt: T0 - 2 * HOUR }),
+        chat({ id: 'c-new', title: 'New', updatedAt: T0 }),
+        chat({ id: 'c-run', title: 'Running', updatedAt: T0 - 5 * HOUR, running: true, agents: 1, tasks: 3, tasksOn: 2 }),
+      ],
+      tasks: [],
+    },
+  });
+  await t.api.loadManage();
+  assert.deepEqual(t.chats().map((r) => r.dataset.session), ['c-run', 'c-new', 'c-old']);
+  const [running, idle] = t.chats();
+  assert.equal(running.classList.contains('is-running'), true, 'the green dot');
+  assert.equal(idle.classList.contains('is-running'), false);
+  assert.equal(running.querySelector('.manage-title').textContent, 'Running');
+  assert.equal(running.querySelector('.manage-model').textContent, 'codex · gpt-6-luna');
+  assert.equal(running.querySelector('.manage-chip-agents').textContent, '1 agent');
+  assert.equal(running.querySelector('.manage-chip-tasks').textContent, '3 tasks · 2 on');
+  assert.equal(idle.querySelector('.manage-chip-agents').textContent, '0 agents', 'always shown, with a count');
+  assert.equal(idle.querySelector('.manage-chip-tasks').textContent, '0 tasks');
+  assert.equal(running.querySelector('.manage-delete').disabled, true, 'not while a turn writes into it');
+  assert.equal(idle.querySelector('.manage-delete').disabled, false);
+  assert.equal(t.ids.manageChatCount.textContent, '3 · 1 running');
+});
+
+test('a chip opens the conversation in Chat on that tab', async () => {
+  const t = tab({ data: { sessions: [chat({ id: 'c-a' }), chat({ id: 'c-b', title: 'B' })], tasks: [] } });
+  await t.api.loadManage();
+  const b = t.chats().find((r) => r.dataset.session === 'c-b');
+  await b.querySelector('.manage-chip-agents').handlers.click();
+  assert.deepEqual(t.steps, [['view', 'chat'], ['open', 'c-b'], ['section', 'agents']]);
+  t.steps.length = 0;
+  await b.querySelector('.manage-chip-tasks').handlers.click();
+  assert.deepEqual(t.steps, [['view', 'chat'], ['section', 'scheduler']], 'already open: not opened again');
+});
+
+test('Queue: only tasks that are on and due, soonest first, across conversations', async () => {
+  const t = tab({
+    data: {
+      sessions: [chat({ id: 'c-a' }), chat({ id: 'c-b', title: 'B' })],
+      tasks: [
+        task({ id: 't-1', next: T0 + 3 * HOUR }),
+        task({ id: 't-2', sessionId: 'c-b', sessionTitle: 'B', next: T0 + HOUR }),
+        task({ id: 't-3', enabled: false, next: null }),
+        task({ id: 't-4', next: null, lastFiredAt: T0 - HOUR }),
+      ],
+    },
+  });
+  await t.api.loadManage();
+  assert.deepEqual(t.tasks().map((r) => r.dataset.task), ['t-2', 't-1']);
+  assert.equal(t.ids.manageTaskCount.textContent, '2 of 4');
+  assert.equal(t.tasks()[0].querySelector('.manage-task-chat').textContent, 'B');
+});
+
+test('By chat: every task by conversation then task id, green on and pink off', async () => {
+  const t = tab({
+    data: {
+      sessions: [chat({ id: 'c-a' }), chat({ id: 'c-b', title: 'B' })],
+      tasks: [
+        task({ id: 't-2', sessionId: 'c-b', sessionTitle: 'B' }),
+        task({ id: 't-3', enabled: false, next: null }),
+        task({ id: 't-1' }),
+      ],
+    },
+  });
+  await t.api.loadManage();
+  t.api.setManageTaskView('bychat');
+  assert.deepEqual(t.tasks().map((r) => r.dataset.task), ['t-1', 't-3', 't-2']);
+  assert.deepEqual(t.tasks().map((r) => r.classList.contains('is-disabled')), [false, true, false]);
+  assert.equal(t.tasks()[1].querySelector('.manage-task-next').textContent, 'off');
+  assert.equal(t.ids.manageViewByChat.classList.contains('active'), true);
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  assert.match(css, /\.manage-task \{[^}]*background: var\(--task-on\)/);
+  assert.match(css, /\.manage-task\.is-disabled \{ background: var\(--task-off\); \}/);
+});
+
+test('On and Run now on a row send at once, and the list is read again', async () => {
+  const t = tab({ data: { sessions: [chat()], tasks: [task({ kind: 'command' })] } });
+  await t.api.loadManage();
+  const row = t.tasks()[0];
+  assert.equal(row.querySelector('.manage-run').textContent, 'Run now');
+  const box = row.querySelector('.task-enabled');
+  box.checked = false;
+  await box.handlers.change();
+  assert.deepEqual(t.sent.slice(1, 3).map((s) => s.type), ['patch', 'manage']);
+  assert.deepEqual({ ...t.sent[1].body }, { id: 't-1', enabled: false });
+  await t.tasks()[0].querySelector('.manage-run').handlers.click();
+  assert.deepEqual(t.sent.slice(3).map((s) => s.type), ['now', 'manage']);
+  assert.deepEqual({ ...t.sent[3].body }, { id: 't-1' });
+});
+
+test('a refused action is said in a note above the list, and the rows stay', async () => {
+  const t = tab({ data: { sessions: [chat()], tasks: [task()] }, replies: { now: { ok: false, error: 'not_found', detail: 'No such task.' } } });
+  await t.api.loadManage();
+  await t.tasks()[0].querySelector('.manage-run').handlers.click();
+  assert.equal(t.ids.manageTaskNote.textContent, 'Could not run it: No such task.');
+  assert.equal(t.ids.manageTaskNote.hidden, false);
+  assert.equal(t.tasks().length, 1);
+});
+
+test('a waiting or running task cannot be run again from the list', async () => {
+  const t = tab({ data: { sessions: [chat()], tasks: [task({ id: 't-1', state: 'queued' }), task({ id: 't-2', kind: 'command', approval: { jobId: 'j' } })] } });
+  await t.api.loadManage();
+  const [queued, waiting] = t.tasks();
+  assert.deepEqual([queued.querySelector('.manage-run').textContent, queued.querySelector('.manage-run').disabled], ['Queued', true]);
+  assert.deepEqual([waiting.querySelector('.manage-run').textContent, waiting.querySelector('.manage-run').disabled], ['Waiting', true]);
+});
+
+test('Delete from the list asks with that conversation named, and deletes that one', async () => {
+  const t = tab({ data: { sessions: [chat({ id: 'c-a' }), chat({ id: 'c-b', title: 'Bee', messageCount: 4 })], tasks: [] } });
+  await t.api.loadManage();
+  await t.chats().find((r) => r.dataset.session === 'c-b').querySelector('.manage-delete').handlers.click();
+  assert.equal(t.ids.sessionDeleteConfirm.hidden, false);
+  assert.equal(t.ids.sessionDeleteWhat.textContent, 'Bee');
+  assert.match(t.ids.sessionDeleteDetail.textContent, /Its 4 messages go with it/);
+  assert.equal(t.api.deleteTarget, 'c-b');
+  await t.api.confirmDeleteSession();
+  assert.deepEqual({ ...t.sent.find((s) => s.type === 'delete').body }, { id: 'c-b' }, 'the one named, not the one open');
+  assert.deepEqual([...t.api.sessionList.map((s) => s.id)], ['c-a']);
+  assert.equal(t.steps.some(([s]) => s === 'deleteCurrent'), false);
+  assert.equal(t.sent.at(-1).type, 'manage', 'and the list is read again');
+});
+
+test('a live frame redraws Manage only while it is showing, once for a burst', () => {
+  const t = tab();
+  t.api.refreshManageSoon();
+  t.api.refreshManageSoon();
+  assert.equal(t.timers.length, 2, 'each call re-arms the one timer');
+  t.context.__view = 'chat';
+  t.api.refreshManageSoon();
+  assert.equal(t.timers.length, 2, 'not while another tab is showing');
+  assert.match(panelJs, /if \(event\?\.type === 'activity'\) \{[\s\S]{0,300}?refreshManageSoon\(\);\s*return;/);
+});

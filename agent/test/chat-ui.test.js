@@ -282,10 +282,12 @@ test('a panel with nothing stored still opens a conversation', () => {
 test('Delete asks first, and names what goes', () => {
   // The one control in the tab with nothing behind it, two buttons from New.
   assert.match(panelHtml, /id="sessionDeleteConfirm"/);
-  assert.match(panelJs, /el\('sessionDelete'\)\?\.addEventListener\('click', askDeleteSession\)/);
-  assert.match(panelJs, /el\('sessionDeleteConfirmBtn'\)\?\.addEventListener\('click', deleteCurrentSession\)/);
+  assert.match(panelJs, /el\('sessionDelete'\)\?\.addEventListener\('click', \(\) => askDeleteSession\(\)\)/);
+  // The same dialog serves Manage's rows, so it deletes what it named, not only the one on screen.
+  assert.match(panelJs, /el\('sessionDeleteConfirmBtn'\)\?\.addEventListener\('click', confirmDeleteSession\)/);
   // "Are you sure?" on its own asks you to confirm something you cannot see.
-  assert.match(panelJs, /el\('sessionDeleteWhat'\)\.textContent = session\.title/);
+  assert.match(panelJs, /const item = target \?\? \{ id: session\.id, title: session\.title, messageCount: messages\.length \}/);
+  assert.match(panelJs, /el\('sessionDeleteWhat'\)\.textContent = item\.title/);
   assert.match(panelJs, /message\$\{count === 1 \? '' : 's'\} go with it/);
   // The button keeps the strong word and the agent hides, so the dialog is
   // where both halves have to be true: no way back from here, and nothing
@@ -2323,7 +2325,7 @@ test('another device starting or deleting a conversation re-reads the list (D258
   // The frame carries no list, so the list is read again — through
   // `loadSessions`, which keeps the conversation that is open unless it is
   // the one deleted.
-  assert.match(panelJs, /if \(event\?\.type === 'sessions_changed'\) \{[\s\S]{0,400}?loadSessions\(\);\s*return;/);
+  assert.match(panelJs, /if \(event\?\.type === 'sessions_changed'\) \{[\s\S]{0,400}?loadSessions\(\);\s*refreshManageSoon\(\);\s*return;/);
   const at = panelJs.indexOf('async function loadSessions(');
   const body = panelJs.slice(at, panelJs.indexOf('\n}\n', at));
   assert.match(body, /const wanted = \[prefer, session\?\.id, stored\]\.find\(\(id\) => id && sessionList\.some\(\(s\) => s\.id === id\)\)/,

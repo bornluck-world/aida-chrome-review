@@ -177,13 +177,14 @@ test('an off task does not fire on its time; Send now still sends it; back on, i
     'the every task fires again; the once task, whose time passed while off, stays missed');
 });
 
-test('enabled is true or false, an older task reads as on, and a copy keeps it', async (t) => {
+test('enabled is true or false, an older task reads as on, and a duplicate is always off', async (t) => {
   const kit = await schedulerAgent();
   t.after(() => kit.close());
   assert.throws(() => kit.scheduler.add({ sessionId: kit.sessionId, text: 'x', at: kit.clock.t + 60_500, enabled: 'no' }), (err) => err.code === 'invalid_enabled');
   const task = kit.scheduler.add({ sessionId: kit.sessionId, text: 'x', at: kit.clock.t + 60_500 });
   assert.equal(task.enabled, true, 'on unless said');
   assert.throws(() => kit.scheduler.update(task.id, { enabled: 1 }), (err) => err.code === 'invalid_enabled');
+  assert.equal(kit.scheduler.copy(task.id).enabled, false, 'a duplicate of an on task is off, as an added one is in the panel');
   kit.scheduler.update(task.id, { enabled: false });
   assert.equal(kit.scheduler.copy(task.id).enabled, false);
   const at = Math.floor((kit.clock.t + 60_500) / 1_000) * 1_000;

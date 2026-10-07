@@ -594,6 +594,9 @@ export function sessionRoutes(ctx) {
         req.get('x-aida-client') ?? null,
       );
     }
+    // Which conversations it may ask is not a setting `session_meta` carries,
+    // and Manage counts them on each row.
+    if (Object.hasOwn(req.body ?? {}, 'agents')) ctx.live?.announceActivity?.(req.params.id, 'agents');
     res.json(withWorkdir(ctx, session));
   });
 

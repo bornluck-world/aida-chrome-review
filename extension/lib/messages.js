@@ -83,6 +83,8 @@ export const MSG = {
   SCHEDULER_COPY: 'aida/schedulerCopy',
   SCHEDULER_SEND_NOW: 'aida/schedulerSendNow',
   SCHEDULER_REMOVE: 'aida/schedulerRemove',
+  // Manage: every conversation and every task, in one read.
+  MANAGE: 'aida/manage',
   // How far a conversation's transcript has got, polled by an idle panel so a
   // message sent from another device shows up (D216).
   SESSION_SYNC: 'aida/sessionSync',

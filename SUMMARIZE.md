@@ -292,6 +292,8 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D293](#d293) | A chat API, `/api/conversation-list` and `/api/<chat-id>/conversation`, on the aida password | 2026-10-07 |
 | [D294](#d294) | The Agents tab's first model option reads "Its own model", with no model named beside it | 2026-10-07 |
 | [D295](#d295) | Add task stays on screen at any panel size, and with the list scrolled | 2026-10-07 |
+| [D296](#d296) | A scheduled command's window shows on Windows: opened by `cmd /c start`, not spawned detached | 2026-10-08 |
+| [D297](#d297) | Manage: every conversation and every scheduled task in one tab; a new task starts off; Duplicate | 2026-10-08 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -15929,3 +15931,94 @@ title and Add and nothing that cannot wrap, the help comes after it, and the
 four rules that make it work. Four mutations — not sticky, the diagram
 allowed to widen, the help unable to shrink, Add put back beside the help —
 each caught. Root `npm test`: 1,718 total, 1,710 passing, 2 failing, 6 skipped. Both failures are Windows' `0o666 !== 0o600` (`endpoints.test.js`, `web-login-lock.test.js`), the NTFS mode class of [D191](#d191); neither touches the scheduler.
+
+## D296
+### A scheduled command's window shows on Windows: opened by `cmd /c start`, not spawned detached
+
+From the user: Run now on a PowerShell command task showed no window; on the
+Mac it opens Terminal, and Windows should match.
+
+**Cause.** `runTerminalCommand` ([D289](#d289)) spawned the shell itself with
+`detached: true`. On Windows Node starts a detached child with
+`DETACHED_PROCESS`, which is no console at all — not a new one — so
+PowerShell ran windowless and `-NoExit` had nothing to stay open in.
+Measured from Node on this machine: the detached `powershell -NoExit` was
+gone within a second and never had a window handle; the same command through
+`cmd /c start` had one, with the title it set.
+
+**Fix.** On Windows the window is opened by `cmd.exe /d /s /c "start "AIDA"
+"<shell>" <args…>"`, every part in double quotes and the line passed with
+`windowsVerbatimArguments`, so the title is not taken for the program and a
+space or `&` in a path stays in it. `start` gives the shell a console window
+of its own. PowerShell still runs the saved script with `-NoExit`; bash still
+runs the wrapper. macOS and Linux are unchanged. `ComSpec` names cmd, else
+`cmd.exe`.
+
+**Verification.** Live: a `.ps1` in a folder named `term dir&x`, run through
+`runTerminalCommand`, opened a PowerShell window (found by its title).
+`terminal.test.js`: the Windows launch for PowerShell and for bash, the
+quoting of a path with a space and `&`, and that `runTerminalCommand` passes
+the line verbatim, visible and detached.
+
+## D297
+### Manage: every conversation and every scheduled task in one tab; a new task starts off; Duplicate
+
+From the user, with the two `feat(panel)` checklist items.
+
+**Manage**, a workspace tab after Chat (and on the web panel), with two
+sections:
+
+- **Chat List.** Every conversation: a dot, green while a turn runs; the
+  title, which opens it; provider · model; when it was last active; an agent
+  chip and a scheduler chip, always shown with a count ("0 agents", "3 tasks
+  · 2 on"), opening the conversation in Chat on its Agents or Scheduler tab;
+  and Delete, through the same dialog as Chat's, naming that conversation.
+  Not while a turn runs in it, and never the last one. Running first, then
+  the most recently active (`updatedAt`).
+- **Scheduler List**, two views. **Queue**: tasks that are on with a next
+  fire time, across every conversation, soonest first. **By chat**: every
+  task, by conversation id and then task id. Each row: On, its
+  conversation (opens its Scheduler tab), kind and timing, the description or
+  text, next fire, last fire, and Run now / Send now. Editing stays in the
+  conversation's Scheduler tab.
+
+**Real time.** One read, `GET /manage` (`routes/manage.js`): each
+conversation's id, title, provider, model, times, message count, whether a
+turn is running (`ctx.turns`), its attached-agent count and its task counts,
+and every task (`scheduler.listAll()`) with its conversation's title. The
+panel reads it on entering the tab, every 30 s while it shows, and 150 ms
+after any of `activity`, `sessions_changed` or `session_meta`. `activity` is
+new and goes to **every** device, the one that caused it included
+(`announceActivity`), because the existing `turn_started` and
+`scheduler_changed` reach only the conversation's room. It is sent when a
+turn starts or ends (`createTurns({ onChange })`), when a task changes
+(beside `scheduler_changed`), and when a conversation's attached agents
+change (`PATCH /sessions/:id` with `agents`).
+
+**Scheduler tab.**
+
+- Add task starts **off**: the draft is `enabled: false`, so a half-written
+  task never fires on its time. The agent's own default for
+  `POST /scheduler` is unchanged (on).
+- **Duplicate**, not Copy, and the duplicate is always off, whatever the
+  original was.
+- Nothing is dimmed any more: an on row is light green, an off row light pink
+  (`--task-on`, `--task-off`, with dark-scheme values). Manage's task rows use
+  the same tints.
+
+**Tests.** `manage-routes.test.js` (the read, counts, running while a turn
+is held, deleted conversations dropped; `activity` for tasks, turn start and
+end, and agents but not a rename). `ws-rooms.test.js` (`activity` reaches a
+device in another room and the device that caused it).
+`manage-ui.test.js`, panel code lifted (D139): the tab's place, chat order
+and chips, chip navigation, both views, On and Run now, a refused action
+noted, Delete of a conversation that is not open, redraw only while showing.
+`scheduler-ui.test.js` (draft off, Duplicate, no opacity, the tints) and
+`scheduler-every.test.js` (a duplicate is off). Six mutations, each caught.
+Root `npm test`: 1,734 total, 1,719 passing, 2 failing, 13 skipped — the
+same two failing before the change (`browser-tabs.test.js` timing out
+against the live debug port, and its bridge assertions).
+
+Not checked live: the running agent was not restarted from here, so the
+panel against the real agent and a real turn's dot are for the user to see
+after a restart and an extension reload. PLAN.md is not updated.

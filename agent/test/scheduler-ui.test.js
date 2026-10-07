@@ -562,16 +562,34 @@ test('the checkbox beside #tN turns a task off at once, dims it, and saves only 
   assert.equal(row.classList.contains('is-disabled'), false);
 });
 
-test('a new row starts on, and is added as on', async () => {
+test('a new row starts off, pink, and is added as off', async () => {
+  // Add task makes the draft off: a half-written task never fires on its time.
+  assert.match(panelJs, /draftTask = \{ id: null, sessionId: session\.id, enabled: false,/);
   const t = tab({ replies: { add: (body) => ({ ok: true, data: task({ id: 't-new-0001', text: body.text, enabled: body.enabled }) }) } });
-  t.api.draft = { id: null, sessionId: 'c-open-0001', enabled: true, kind: 'prompt', text: '', shell: null, when: 'at', at: Date.now() + 60_000, cron: null, lastFiredAt: null, lastError: null, state: null };
+  t.api.draft = { id: null, sessionId: 'c-open-0001', enabled: false, kind: 'prompt', text: '', shell: null, when: 'at', at: Date.now() + 60_000, cron: null, lastFiredAt: null, lastError: null, state: null };
   t.api.renderScheduler();
   const row = t.row('draft');
-  assert.equal(row.querySelector('.task-enabled').checked, true);
+  assert.equal(row.querySelector('.task-enabled').checked, false);
+  assert.equal(row.classList.contains('is-disabled'), true);
   row.querySelector('.task-prompt').value = 'go';
   row.querySelector('.task-prompt').handlers.input();
   await t.quiet();
-  assert.equal(t.sent[0].body.enabled, true);
+  assert.equal(t.sent[0].body.enabled, false);
+});
+
+test('Duplicate, not Copy; and off is pink, on is green, and nothing is dimmed', () => {
+  const t = tab({ tasks: [task()] });
+  t.api.renderScheduler();
+  const button = t.row('t-a-0001').querySelector('.task-copy');
+  assert.equal(button.textContent, 'Duplicate');
+  assert.match(button.title, /duplicate/);
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(css, /\.task-row\.is-disabled[^{]*\{[^}]*opacity/, 'an off task is not greyed out');
+  assert.match(css, /\.task-row \{[^}]*background: var\(--task-on\)/);
+  assert.match(css, /\.task-row\.is-disabled \{ background: var\(--task-off\); \}/);
+  const ui = readFileSync(new URL('../../extension/ui.css', import.meta.url), 'utf8');
+  assert.equal((ui.match(/--task-on:/g) ?? []).length, 2, 'a light and a dark value');
+  assert.equal((ui.match(/--task-off:/g) ?? []).length, 2);
 });
 
 test('▲ and ▼ at the right of the head move a row one place, and are off at the ends', () => {

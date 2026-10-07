@@ -45,6 +45,7 @@ import { createSubs } from './subs/index.js';
 import { subsRoutes, subsCallbackRoutes } from './routes/subs.js';
 import { createScheduler } from './chat/scheduler.js';
 import { schedulerRoutes } from './routes/scheduler.js';
+import { manageRoutes } from './routes/manage.js';
 import { apiRoutes } from './routes/api.js';
 
 export const VERSION = '0.0.1';
@@ -153,7 +154,8 @@ export function createContext(config, { pairing, shells, peerAddress } = {}) {
     // It is given the job registry because a turn with a command awaiting
     // approval and no reader has to park it — nothing may run unattended that
     // needed a human, whatever else a detached turn is allowed to do.
-    turns: createTurns({ jobs, awake }),
+    // Every device hears a turn start and end, for Manage's running dot.
+    turns: createTurns({ jobs, awake, onChange: (sessionId) => ctx.live?.announceActivity?.(sessionId, 'turn') }),
     // Which conversations are being compacted. On the context because two
     // routes need it: `/chat/compact` holds one while it runs, and the
     // session sync route answers with it so a device that was not connected
@@ -269,6 +271,7 @@ export function createApp(ctx) {
   app.use(panelRoutes(ctx));
   app.use(sessionRoutes(ctx));
   app.use(schedulerRoutes(ctx));
+  app.use(manageRoutes(ctx));
   app.use(browserRoutes(ctx));
   app.use(fileRoutes(ctx));
   app.use(desktopRoutes(ctx));

@@ -512,6 +512,28 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
       return told;
     },
 
+    /**
+     * Tell every device a conversation's turn started or ended, its tasks
+     * changed, or the agents it may ask did — `change` is `turn`,
+     * `scheduler` or `agents`.
+     *
+     * Everyone, not only the room, and the device that caused it included:
+     * Manage lists every conversation, whichever one is open, and the loop
+     * makes changes no device asked for. It names the conversation and what
+     * kind of thing moved; a device on Manage reads the list again.
+     */
+    announceActivity(sessionId, change) {
+      if (!sessionId) return 0;
+      const frame = JSON.stringify({ type: 'activity', id: sessionId, change });
+      let told = 0;
+      for (const client of wss.clients) {
+        if (client.readyState !== 1 || !client.aidaReady) continue;
+        client.send(frame);
+        told += 1;
+      }
+      return told;
+    },
+
     get connections() {
       return wss.clients.size;
     },

@@ -461,3 +461,23 @@ test('a conversation started or deleted reaches every other device, whatever it 
 
   assert.deepEqual(desk.frames.filter((f) => f.type === 'sessions_changed'), [], 'the device that made the change has its list already');
 });
+
+test('activity reaches every device, whatever it has open and whoever caused it (Manage)', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  await pair(agent);
+  const watched = agent.ctx.sessions.create({ title: 'watched' });
+  const other = agent.ctx.sessions.create({ title: 'other' });
+
+  const desk = await open(agent);
+  const phone = await open(agent);
+  t.after(() => { desk.close(); phone.close(); });
+  phone.send({ type: 'watch', sessionId: watched.id });
+  await phone.until((f) => f.type === 'watching');
+
+  const headers = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json', 'x-aida-client': desk.clientId };
+  const res = await agent.fetch('/scheduler', { method: 'POST', headers, body: JSON.stringify({ sessionId: other.id, text: 'x', at: Date.now() + 120_000 }) });
+  assert.equal(res.status, 201);
+  assert.deepEqual(await phone.until((f) => f.type === 'activity'), { type: 'activity', id: other.id, change: 'scheduler' });
+  assert.deepEqual(await desk.until((f) => f.type === 'activity'), { type: 'activity', id: other.id, change: 'scheduler' }, 'the device that made it too');
+});

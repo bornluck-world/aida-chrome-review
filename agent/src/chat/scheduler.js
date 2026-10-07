@@ -216,8 +216,11 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
     return writer.write(path, () => `${JSON.stringify({ tasks: [...tasks.values()].map(stored) }, null, 2)}\n`, { mode: 0o600 });
   }
 
+  // The room hears it to redraw the conversation's own tab; everyone hears
+  // `activity`, because Manage lists every conversation's tasks.
   function announce(sessionId) {
     ctx.live?.announceScheduler?.(sessionId);
+    ctx.live?.announceActivity?.(sessionId, 'scheduler');
   }
 
   const waitingFor = (task) => (queues.get(task.sessionId) ?? []).some((e) => e.taskId === task.id);
@@ -581,6 +584,14 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
         .map(view);
     },
 
+    /** Every task of every conversation still listed, oldest first: what Manage shows. */
+    listAll() {
+      return [...tasks.values()]
+        .filter((t) => ctx.sessions?.get(t.sessionId))
+        .sort((a, b) => a.createdAt - b.createdAt)
+        .map(view);
+    },
+
     /**
      * Add a task. `kind` (prompt, the default, or command), `text` — or
      * `prompt`, the name before D289 — `shell` for a command, and `when` (at,
@@ -624,13 +635,17 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
       return view(task);
     },
 
-    /** A new task in the same conversation, the same in every field, never fired. */
+    /**
+     * Duplicate: a new task in the same conversation, the same in every field
+     * but one — it is off, as an added task is, so a duplicate never fires
+     * twice on the original's time before it has been edited.
+     */
     copy(id) {
       const task = find(id);
       checkConversation(task.sessionId);
       checkRoom(task.sessionId);
       const { kind, text, shell, when, at, cron } = task;
-      return created(task.sessionId, { kind, text, shell, when, at, cron, enabled: task.enabled !== false, description: task.description ?? '' });
+      return created(task.sessionId, { kind, text, shell, when, at, cron, enabled: false, description: task.description ?? '' });
     },
 
     /**

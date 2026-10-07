@@ -8072,13 +8072,25 @@ async function newSession() {
  * truth: it is the one place a person is deciding, and a warning that overstates
  * what happens is still a warning that is wrong.
  */
-function askDeleteSession() {
-  if (!session || sessionList.length <= 1 || turnInFlight) return;
-  const modal = el('sessionDeleteConfirm');
-  if (!modal) return void deleteCurrentSession();
+/*
+ * Which conversation the open dialog is about: the one on screen, or a row in
+ * Manage's list, which may be any of them.
+ */
+let deleteTarget = null;
 
-  const count = messages.length;
-  el('sessionDeleteWhat').textContent = session.title || 'Untitled conversation';
+function askDeleteSession(target = null) {
+  if (target) {
+    if (target.running === true || (manageData.sessions?.length ?? 0) <= 1) return;
+  } else if (!session || sessionList.length <= 1 || turnInFlight) {
+    return;
+  }
+  const item = target ?? { id: session.id, title: session.title, messageCount: messages.length };
+  deleteTarget = item.id;
+  const modal = el('sessionDeleteConfirm');
+  if (!modal) return void confirmDeleteSession();
+
+  const count = item.messageCount ?? 0;
+  el('sessionDeleteWhat').textContent = item.title || 'Untitled conversation';
   el('sessionDeleteDetail').textContent = [
     count === 0 ? 'It has no messages yet.' : `Its ${count} message${count === 1 ? '' : 's'} go with it,`,
     count === 0 ? 'Its instruction, skills and short-term memory go with it.'
@@ -8099,6 +8111,21 @@ function askDeleteSession() {
 function closeDeleteConfirm() {
   const modal = el('sessionDeleteConfirm');
   if (modal) modal.hidden = true;
+}
+
+/** Delete what the dialog named. The one on screen goes the way it always has; any other is just taken off the list. */
+async function confirmDeleteSession() {
+  const id = deleteTarget;
+  deleteTarget = null;
+  if (!id || id === session?.id) {
+    await deleteCurrentSession();
+  } else {
+    closeDeleteConfirm();
+    const res = await send(MSG.SESSION_DELETE, { id });
+    showError(el('manageChatNote'), res.ok ? '' : `Could not delete that conversation: ${explainReply(res)}`, { toggleHidden: true });
+    if (res.ok) sessionList = sessionList.filter((s) => s.id !== id);
+  }
+  if (activeView === 'manage') await loadManage();
 }
 
 async function deleteCurrentSession() {
@@ -8667,6 +8694,13 @@ function startLive() {
       // read again; what is open stays open, unless it is the one deleted.
       liveNote(`Conversation ${event.change ?? 'changed'} elsewhere: ${liveWhich(event.id)}`);
       loadSessions();
+      refreshManageSoon();
+      return;
+    }
+    if (event?.type === 'activity') {
+      // Any conversation's turn started or ended, its tasks changed, or its
+      // agents did: Manage's business, whatever is open here.
+      refreshManageSoon();
       return;
     }
     if (event?.type === 'scheduler_changed') {
@@ -8680,6 +8714,7 @@ function startLive() {
     if (event?.type === 'session_meta') {
       liveNote(`Title or model changed in ${liveWhich(event.id)}${liveAt(event.metaAt)}`);
       applySessionMeta(event);
+      refreshManageSoon();
       return;
     }
     if (event?.type === 'session_changed') {
@@ -8974,9 +9009,9 @@ el('sessionName')?.addEventListener('keydown', (event) => {
 });
 
 el('sessionNew')?.addEventListener('click', () => newSession());
-el('sessionDelete')?.addEventListener('click', askDeleteSession);
+el('sessionDelete')?.addEventListener('click', () => askDeleteSession());
 el('sessionDeleteCancel')?.addEventListener('click', closeDeleteConfirm);
-el('sessionDeleteConfirmBtn')?.addEventListener('click', deleteCurrentSession);
+el('sessionDeleteConfirmBtn')?.addEventListener('click', confirmDeleteSession);
 // Escape is the other Cancel. Only while it is open, so this cannot swallow an
 // Escape meant for the composer or the tab picker.
 document.addEventListener('keydown', (event) => {
@@ -10651,7 +10686,7 @@ function taskProblem(row, text) {
 /** Fill in what a row shows that is not typed into: the chip and the buttons. */
 function paintTaskStatus(row, task) {
   const draft = !task.id;
-  // Off: drawn dimmed, and its time passes unfired (D291).
+  // Off: drawn pink, on green, and an off task's time passes unfired (D291).
   row.classList.toggle('is-disabled', task.enabled === false);
   const chip = row.querySelector('.task-chip');
   chip.textContent = firedLabel(task.lastFiredAt);
@@ -10732,7 +10767,7 @@ function taskSelect(className, label, options, value) {
 /**
  * One row: what it is (prompt or command, and the shell), when it runs (at a
  * time or every so often), the text, the time or the cron line, and the chip,
- * Send now, Copy and ×.
+ * Send now, Duplicate and ×.
  */
 function taskRow(task) {
   const row = document.createElement('div');
@@ -10832,8 +10867,8 @@ function taskRow(task) {
   const copy = document.createElement('button');
   copy.type = 'button';
   copy.className = 'linky task-copy';
-  copy.textContent = 'Copy';
-  copy.title = 'Add a copy of this task to this conversation';
+  copy.textContent = 'Duplicate';
+  copy.title = 'Add a duplicate of this task to this conversation, turned off';
 
   const remove = document.createElement('button');
   remove.type = 'button';
@@ -11052,7 +11087,7 @@ async function copyTask(row) {
   if (id === 'draft') return;
   const res = await send(MSG.SCHEDULER_COPY, { id });
   if (!res.ok) {
-    taskProblem(row, `Could not copy it: ${explainReply(res)}`);
+    taskProblem(row, `Could not duplicate it: ${explainReply(res)}`);
     return;
   }
   replaceTask(res.data);
@@ -11081,7 +11116,8 @@ el('schedulerAdd')?.addEventListener('click', () => {
   if (!session || draftTask) return;
   // A minute ahead, to the second: soon enough to try it, far enough to type.
   const at = Math.floor((Date.now() + 60_000) / 1_000) * 1_000;
-  draftTask = { id: null, sessionId: session.id, enabled: true, description: '', kind: 'prompt', text: '', shell: null, when: 'at', at, cron: null, lastFiredAt: null, lastError: null, state: null };
+  // Off until it is turned on: a half-written task never fires on its time.
+  draftTask = { id: null, sessionId: session.id, enabled: false, description: '', kind: 'prompt', text: '', shell: null, when: 'at', at, cron: null, lastFiredAt: null, lastError: null, state: null };
   renderScheduler();
   el('schedulerList')?.querySelector('.task-row[data-task="draft"] .task-prompt')?.focus();
 });
@@ -12171,7 +12207,7 @@ let relayTranscriptRunId = null;
 // runs, and only there; the CSS hides the tabs, and this keeps a hidden view
 // from being the one that opens.
 const WEB_PANEL = document.documentElement.dataset.web === '1';
-const WEB_PANEL_VIEWS = new Set(['chat', 'models']);
+const WEB_PANEL_VIEWS = new Set(['chat', 'models', 'manage']);
 let activeView = WEB_PANEL ? 'chat' : 'flow';
 let modelsSource = 'subs';
 let currentRelayRun = null;
@@ -13394,6 +13430,285 @@ for (const [id, approved] of [
   });
 }
 
+/* ---------- Manage ---------- */
+
+/**
+ * Manage: every conversation and every scheduled task, from one read of
+ * `/manage`. What is on screen is drawn from `manageData`, and that is
+ * replaced whole on every read — the list is short, and a row is cheaper to
+ * draw again than to keep in step.
+ *
+ * Read on entering the tab, on `activity` (a turn started or ended, a task
+ * changed, agents attached), `sessions_changed` and `session_meta`, and every
+ * 30 seconds while it is showing, in case the socket is down.
+ */
+let manageData = { sessions: [], tasks: [] };
+let manageTaskView = 'queue';
+let manageLoading = null;
+let manageAgain = false;
+let manageTimer = null;
+let managePoll = null;
+const MANAGE_POLL_MS = 30_000;
+
+/** Running first, then the most recently active. */
+function manageChatOrder(sessions) {
+  return [...sessions].sort((a, b) => (Number(b.running === true) - Number(a.running === true)) || ((b.updatedAt ?? 0) - (a.updatedAt ?? 0)));
+}
+
+/** Queue: only tasks that are on and will fire, soonest first. */
+function manageQueue(tasks) {
+  return tasks
+    .filter((t) => t.enabled !== false && Number.isFinite(t.next))
+    .sort((a, b) => (a.next - b.next) || a.sessionId.localeCompare(b.sessionId) || a.id.localeCompare(b.id));
+}
+
+/** By chat: every task, on or off, by conversation id and then task id. */
+function manageByChat(tasks) {
+  return [...tasks].sort((a, b) => a.sessionId.localeCompare(b.sessionId) || a.id.localeCompare(b.id));
+}
+
+function manageCount(n, one) {
+  return `${n} ${one}${n === 1 ? '' : 's'}`;
+}
+
+/** A small button that reads as a tag: what it counts, and where it goes. */
+function manageChip(text, title, onClick) {
+  const chip = document.createElement('button');
+  chip.type = 'button';
+  chip.className = 'manage-chip';
+  chip.textContent = text;
+  chip.title = title;
+  chip.addEventListener('click', onClick);
+  return chip;
+}
+
+/** One conversation: the running dot, its title and model, its two chips, and Delete. */
+function manageChatRow(item) {
+  const row = document.createElement('div');
+  row.className = 'manage-chat';
+  row.dataset.session = item.id;
+  row.classList.toggle('is-running', item.running === true);
+
+  const dot = document.createElement('span');
+  dot.className = 'manage-dot';
+  dot.title = item.running ? 'A turn is running' : 'Idle';
+  dot.setAttribute('aria-label', dot.title);
+
+  const title = document.createElement('button');
+  title.type = 'button';
+  title.className = 'linky manage-title';
+  title.textContent = item.title || 'Untitled conversation';
+  title.title = 'Open this conversation';
+  title.addEventListener('click', () => openFromManage(item.id, 'conversation'));
+
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'linky manage-delete';
+  del.textContent = 'Delete';
+  // As in Chat: not while a turn writes into it, and never the last one.
+  del.disabled = item.running === true || (manageData.sessions?.length ?? 0) <= 1;
+  del.title = item.running ? 'A turn is running in it' : (del.disabled ? 'The last conversation stays' : 'Delete this conversation');
+  del.addEventListener('click', () => askDeleteSession(item));
+
+  const model = document.createElement('span');
+  model.className = 'manage-model';
+  model.textContent = [item.provider, item.model].filter(Boolean).join(' · ') || 'no model';
+
+  const when = document.createElement('span');
+  when.className = 'manage-when';
+  when.textContent = item.running ? 'running now' : `last ${firedLabel(item.updatedAt)}`;
+
+  const agents = manageChip(manageCount(item.agents ?? 0, 'agent'), 'Open its Agents tab', () => openFromManage(item.id, 'agents'));
+  agents.classList.add('manage-chip-agents');
+  const tasks = manageChip(
+    `${manageCount(item.tasks ?? 0, 'task')}${item.tasks ? ` · ${item.tasksOn ?? 0} on` : ''}`,
+    'Open its Scheduler tab',
+    () => openFromManage(item.id, 'scheduler'),
+  );
+  tasks.classList.add('manage-chip-tasks');
+
+  const head = document.createElement('div');
+  head.className = 'manage-chat-head';
+  head.append(dot, title, del);
+  const meta = document.createElement('div');
+  meta.className = 'manage-chat-meta';
+  meta.append(model, when);
+  const chips = document.createElement('div');
+  chips.className = 'manage-chips';
+  chips.append(agents, tasks);
+  row.append(head, meta, chips);
+  return row;
+}
+
+/** One task, from whichever conversation: On, its conversation, what it does, when, and Run now. */
+function manageTaskRow(task) {
+  const row = document.createElement('div');
+  row.className = 'manage-task';
+  row.dataset.task = task.id;
+  row.classList.toggle('is-disabled', task.enabled === false);
+  const command = task.kind === 'command';
+
+  const on = document.createElement('input');
+  on.type = 'checkbox';
+  on.className = 'task-enabled';
+  on.checked = task.enabled !== false;
+  on.title = 'On: it fires on its time. Off: it does not';
+  on.setAttribute('aria-label', 'Fires on its time');
+  on.addEventListener('change', () => setManageTaskOn(row, task, on.checked));
+
+  const chat = document.createElement('button');
+  chat.type = 'button';
+  chat.className = 'linky manage-task-chat';
+  chat.textContent = task.sessionTitle || 'Untitled conversation';
+  chat.title = 'Open its Scheduler tab';
+  chat.addEventListener('click', () => openFromManage(task.sessionId, 'scheduler'));
+
+  const kind = document.createElement('span');
+  kind.className = 'manage-task-kind';
+  kind.textContent = `${command ? 'Command' : 'Prompt'} · ${task.when === 'every' ? `every ${task.cron}` : 'once'}`;
+
+  const what = document.createElement('div');
+  what.className = 'manage-task-what';
+  what.textContent = task.description || task.text;
+  what.title = task.text;
+
+  const next = document.createElement('span');
+  next.className = 'manage-task-next';
+  next.textContent = task.enabled === false ? 'off' : (Number.isFinite(task.next) ? `next ${firedLabel(task.next)}` : 'nothing ahead');
+
+  const last = document.createElement('span');
+  last.className = 'task-chip';
+  last.textContent = firedLabel(task.lastFiredAt);
+  last.classList.toggle('is-error', Boolean(task.lastError));
+  last.title = task.lastError ? `Last fire failed: ${task.lastError}` : 'When it last fired';
+
+  const now = document.createElement('button');
+  now.type = 'button';
+  now.className = 'linky manage-run';
+  now.textContent = task.approval
+    ? 'Waiting'
+    : task.state === 'running' ? (command ? 'Running' : 'Sending') : (task.state === 'queued' ? 'Queued' : (command ? 'Run now' : 'Send now'));
+  now.disabled = Boolean(task.state) || Boolean(task.approval);
+  now.title = task.approval
+    ? 'Open it to allow or deny'
+    : (command ? 'Run it now, in a window; its time still fires' : 'Send its prompt now; the time still fires');
+  now.addEventListener('click', () => runManageTask(row, task));
+
+  const head = document.createElement('div');
+  head.className = 'manage-task-head';
+  head.append(on, chat, kind);
+  const foot = document.createElement('div');
+  foot.className = 'manage-task-foot';
+  foot.append(next, last, now);
+  row.append(head, what, foot);
+  return row;
+}
+
+function renderManage() {
+  const sessions = manageData.sessions ?? [];
+  const tasks = manageData.tasks ?? [];
+  const chats = el('manageChatList');
+  if (chats) {
+    if (chats.classList.contains('has-error')) showError(chats, '');
+    chats.replaceChildren(...manageChatOrder(sessions).map(manageChatRow));
+    if (!sessions.length) chats.textContent = 'No conversations yet.';
+  }
+  const running = sessions.filter((s) => s.running === true).length;
+  if (el('manageChatCount')) el('manageChatCount').textContent = `${sessions.length}${running ? ` · ${running} running` : ''}`;
+
+  const queue = manageTaskView === 'queue';
+  const shown = queue ? manageQueue(tasks) : manageByChat(tasks);
+  const list = el('manageTaskList');
+  if (list) {
+    if (list.classList.contains('has-error')) showError(list, '');
+    list.replaceChildren(...shown.map(manageTaskRow));
+    if (!shown.length) list.textContent = queue ? 'Nothing is due: no task is on with a time ahead.' : 'No scheduled tasks.';
+  }
+  if (el('manageTaskCount')) el('manageTaskCount').textContent = queue ? `${shown.length} of ${tasks.length}` : String(tasks.length);
+  if (el('manageTaskCaption')) {
+    el('manageTaskCaption').textContent = queue
+      ? 'Tasks that are on, soonest first, across every conversation.'
+      : 'Every task, by conversation and then task. Green is on, pink is off.';
+  }
+}
+
+/** Read it again. A call while a read is in flight is folded into one more read after it. */
+async function loadManage() {
+  if (manageLoading) {
+    manageAgain = true;
+    return manageLoading;
+  }
+  manageLoading = (async () => {
+    do {
+      manageAgain = false;
+      const res = await send(MSG.MANAGE);
+      if (!res.ok) {
+        showError(el('manageChatList'), `Could not load the conversations: ${explainReply(res)}`);
+        showError(el('manageTaskList'), `Could not load the scheduled tasks: ${explainReply(res)}`);
+        continue;
+      }
+      manageData = { sessions: res.data?.sessions ?? [], tasks: res.data?.tasks ?? [] };
+      renderManage();
+    } while (manageAgain);
+  })();
+  try {
+    await manageLoading;
+  } finally {
+    manageLoading = null;
+  }
+}
+
+/** Something moved: read again shortly, once for a burst, and only while Manage is showing. */
+function refreshManageSoon() {
+  if (activeView !== 'manage') return;
+  clearTimeout(manageTimer);
+  manageTimer = setTimeout(() => loadManage(), 150);
+}
+
+function setManageSection(name) {
+  for (const [id, tab, panel] of [['chats', 'manageTabChats', 'manageChatsPanel'], ['tasks', 'manageTabTasks', 'manageTasksPanel']]) {
+    const selected = id === name;
+    el(panel).hidden = !selected;
+    el(tab).classList.toggle('active', selected);
+    el(tab).setAttribute('aria-selected', String(selected));
+  }
+}
+
+function setManageTaskView(view) {
+  manageTaskView = view;
+  for (const [id, btn] of [['queue', 'manageViewQueue'], ['bychat', 'manageViewByChat']]) {
+    el(btn).classList.toggle('active', id === view);
+    el(btn).setAttribute('aria-selected', String(id === view));
+  }
+  renderManage();
+}
+
+/** Open a conversation in Chat, on one of its tabs. */
+async function openFromManage(id, section) {
+  await setView('chat');
+  if (session?.id !== id) await openSession(id);
+  if (session?.id === id) setChatSection(section);
+}
+
+async function setManageTaskOn(row, task, on) {
+  row.classList.toggle('is-disabled', !on);
+  const res = await send(MSG.SCHEDULER_PATCH, { id: task.id, enabled: on });
+  await loadManage();
+  showError(el('manageTaskNote'), res.ok ? '' : `Could not turn it ${on ? 'on' : 'off'}: ${explainReply(res)}`, { toggleHidden: true });
+}
+
+async function runManageTask(row, task) {
+  row.querySelector('.manage-run').disabled = true;
+  const res = await send(MSG.SCHEDULER_SEND_NOW, { id: task.id });
+  await loadManage();
+  showError(el('manageTaskNote'), res.ok ? '' : `Could not run it: ${explainReply(res)}`, { toggleHidden: true });
+}
+
+el('manageTabChats')?.addEventListener('click', () => setManageSection('chats'));
+el('manageTabTasks')?.addEventListener('click', () => setManageSection('tasks'));
+el('manageViewQueue')?.addEventListener('click', () => setManageTaskView('queue'));
+el('manageViewByChat')?.addEventListener('click', () => setManageTaskView('bychat'));
+
 async function setView(view) {
   if (WEB_PANEL && !WEB_PANEL_VIEWS.has(view)) view = 'chat';
   await flushSubModels();
@@ -13402,12 +13717,14 @@ async function setView(view) {
   el('flowPanel').hidden = view !== 'flow';
   el('chatPanel').hidden = view !== 'chat';
   el('modelsPanel').hidden = view !== 'models';
+  if (el('managePanel')) el('managePanel').hidden = view !== 'manage';
 
   for (const [id, name] of [
     ['relayBtn', 'relay'],
     ['flowBtn', 'flow'],
     ['modelsBtn', 'models'],
     ['chatBtn', 'chat'],
+    ['manageBtn', 'manage'],
   ]) {
     const selected = name === view;
     el(id).classList.toggle('active', selected);
@@ -13439,6 +13756,14 @@ async function setView(view) {
   // The web panel has no Web source to fill, and the probe injects into this
   // machine's tabs — not something a page on another device should set off.
   if (view === 'models') await Promise.all([WEB_PANEL ? null : refreshRelaySites(), loadProviders(), loadModelsTab()]);
+  // Manage reads on arrival and on every `activity`; the poll is the backstop
+  // for a socket that is down, and stops when the tab is left.
+  clearInterval(managePoll);
+  managePoll = null;
+  if (view === 'manage') {
+    managePoll = setInterval(() => loadManage(), MANAGE_POLL_MS);
+    await loadManage();
+  }
   if (view === 'chat') {
     // Which conversations are still working, before one is opened — a turn
     // outlives this page, so a panel that has just been opened has no memory of
@@ -14109,6 +14434,7 @@ el('relayBtn')?.addEventListener('click', () => setView('relay'));
 el('flowBtn')?.addEventListener('click', () => setView('flow'));
 el('modelsBtn')?.addEventListener('click', () => setView('models'));
 el('chatBtn')?.addEventListener('click', () => setView('chat'));
+el('manageBtn')?.addEventListener('click', () => setView('manage'));
 el('modelsRefresh')?.addEventListener('click', () => {
   if (!WEB_PANEL) refreshRelaySites();
   if (modelsSource === 'subs') loadSubs();

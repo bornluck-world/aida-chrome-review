@@ -64,6 +64,7 @@ export function createHandlers(extras = {}) {
     [MSG.SCHEDULER_COPY]: ({ id }) => agent.copyTask(id),
     [MSG.SCHEDULER_SEND_NOW]: ({ id }) => agent.sendTaskNow(id),
     [MSG.SCHEDULER_REMOVE]: ({ id }) => agent.removeTask(id),
+    [MSG.MANAGE]: () => agent.manage(),
     [MSG.SESSION_SYNC]: ({ id }) => agent.sessionSync(id),
     [MSG.SESSION_WATCH]: ({ id }) => agent.watchSession(id ?? null),
     [MSG.LIVE_POKE]: () => agent.pokeLive(),

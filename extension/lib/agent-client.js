@@ -710,6 +710,11 @@ export async function removeTask(id) {
   return request(`/scheduler/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
+/** Every conversation, with its counts and whether it is running, and every scheduled task (Manage). */
+export async function manage() {
+  return request('/manage');
+}
+
 export async function deleteSession(id) {
   return request(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

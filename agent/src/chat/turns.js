@@ -78,7 +78,9 @@ const SWEEP_MS = 60_000;
  */
 export const newTurnId = () => `n-${randomUUID()}`;
 
-export function createTurns({ jobs = null, awake = null } = {}) {
+// `onChange(sessionId)` is told when a conversation's turn starts or ends, so
+// a list of every conversation can show which ones are working (Manage).
+export function createTurns({ jobs = null, awake = null, onChange = null } = {}) {
   const turns = new Map();
 
   /**
@@ -316,6 +318,16 @@ export function createTurns({ jobs = null, awake = null } = {}) {
       ms: Math.max(0, turn.finishedAt - turn.startedAt),
     });
     turn.events.emit('end', snapshot(turn));
+    changed(turn);
+  }
+
+  function changed(turn) {
+    if (!turn.sessionId || !onChange) return;
+    try {
+      onChange(turn.sessionId);
+    } catch (err) {
+      log.warn('turn_change_not_told', { id: turn.id, message: err?.message });
+    }
   }
 
   function create({ sessionId = null, messageId = null, provider, model, effort = null }) {
@@ -391,6 +403,7 @@ export function createTurns({ jobs = null, awake = null } = {}) {
     turn.holdTimer.unref?.();
 
     turns.set(turn.id, turn);
+    changed(turn);
     return turn;
   }
 
