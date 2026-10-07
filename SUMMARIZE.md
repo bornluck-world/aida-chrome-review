@@ -16019,6 +16019,14 @@ Root `npm test`: 1,734 total, 1,719 passing, 2 failing, 13 skipped — the
 same two failing before the change (`browser-tabs.test.js` timing out
 against the live debug port, and its bridge assertions).
 
+**`#tN` on Manage's task rows** (follow-up, same day). Each row shows its
+`#tN` left of the description or text — the number the conversation's
+Scheduler tab gives it, its place in that conversation's order as dragged
+there ([D290](#d290)), read from the same storage — so the two agree. By chat
+sorts by conversation and then `#tN`, rather than by task id; Queue shows the
+same numbers. `manage-ui.test.js`: numbered within each conversation, and a
+dragged order followed (mutation caught).
+
 Not checked live: the running agent was not restarted from here, so the
 panel against the real agent and a real turn's dot are for the user to see
 after a restart and an extension reload. PLAN.md is not updated.

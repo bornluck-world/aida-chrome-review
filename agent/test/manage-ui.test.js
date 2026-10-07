@@ -50,12 +50,12 @@ function makeDocument() {
 }
 
 const LIFTED = [
-  'firedLabel', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageCount', 'manageChip', 'manageChatRow', 'manageTaskRow',
+  'firedLabel', 'taskOrderKey', 'readTaskOrder', 'orderedTasks', 'manageTaskNumbers', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageCount', 'manageChip', 'manageChatRow', 'manageTaskRow',
   'renderManage', 'loadManage', 'refreshManageSoon', 'setManageTaskView', 'openFromManage', 'setManageTaskOn', 'runManageTask',
   'askDeleteSession', 'closeDeleteConfirm', 'confirmDeleteSession',
 ];
 
-function tab({ data = { sessions: [], tasks: [] }, replies = {}, open = 'c-a' } = {}) {
+function tab({ data = { sessions: [], tasks: [] }, replies = {}, open = 'c-a', storage = new Map() } = {}) {
   const document = makeDocument();
   const ids = {};
   for (const id of [
@@ -88,6 +88,7 @@ function tab({ data = { sessions: [], tasks: [] }, replies = {}, open = 'c-a' } 
     openSession: async (id) => { steps.push(['open', id]); context.__session = { id }; },
     setChatSection: (name) => steps.push(['section', name]),
     deleteCurrentSession: async () => steps.push(['deleteCurrent']),
+    localStorage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)) },
     __data: data,
     __view: 'manage',
     __session: { id: open, title: 'A' },
@@ -187,7 +188,7 @@ test('Queue: only tasks that are on and due, soonest first, across conversations
     data: {
       sessions: [chat({ id: 'c-a' }), chat({ id: 'c-b', title: 'B' })],
       tasks: [
-        task({ id: 't-1', next: T0 + 3 * HOUR }),
+        task({ id: 't-1', next: T0 + 3 * HOUR, createdAt: 1 }),
         task({ id: 't-2', sessionId: 'c-b', sessionTitle: 'B', next: T0 + HOUR }),
         task({ id: 't-3', enabled: false, next: null }),
         task({ id: 't-4', next: null, lastFiredAt: T0 - HOUR }),
@@ -200,20 +201,22 @@ test('Queue: only tasks that are on and due, soonest first, across conversations
   assert.equal(t.tasks()[0].querySelector('.manage-task-chat').textContent, 'B');
 });
 
-test('By chat: every task by conversation then task id, green on and pink off', async () => {
+test('By chat: every task by conversation then #tN, the number left of the text, green on and pink off', async () => {
   const t = tab({
     data: {
       sessions: [chat({ id: 'c-a' }), chat({ id: 'c-b', title: 'B' })],
       tasks: [
-        task({ id: 't-2', sessionId: 'c-b', sessionTitle: 'B' }),
-        task({ id: 't-3', enabled: false, next: null }),
-        task({ id: 't-1' }),
+        task({ id: 't-2', sessionId: 'c-b', sessionTitle: 'B', createdAt: 2 }),
+        task({ id: 't-3', enabled: false, next: null, createdAt: 3, description: 'nightly' }),
+        task({ id: 't-1', createdAt: 1, kind: 'command', text: 'ls' }),
       ],
     },
   });
   await t.api.loadManage();
   t.api.setManageTaskView('bychat');
   assert.deepEqual(t.tasks().map((r) => r.dataset.task), ['t-1', 't-3', 't-2']);
+  const what = (r) => r.querySelector('.manage-task-what').children.map((c) => c.textContent);
+  assert.deepEqual(t.tasks().map(what), [['#t1', 'ls'], ['#t2', 'nightly'], ['#t1', 'summarise']], 'numbered within each conversation');
   assert.deepEqual(t.tasks().map((r) => r.classList.contains('is-disabled')), [false, true, false]);
   assert.equal(t.tasks()[1].querySelector('.manage-task-next').textContent, 'off');
   assert.equal(t.ids.manageViewByChat.classList.contains('active'), true);
@@ -278,4 +281,21 @@ test('a live frame redraws Manage only while it is showing, once for a burst', (
   t.api.refreshManageSoon();
   assert.equal(t.timers.length, 2, 'not while another tab is showing');
   assert.match(panelJs, /if \(event\?\.type === 'activity'\) \{[\s\S]{0,300}?refreshManageSoon\(\);\s*return;/);
+});
+
+test('#tN follows the order dragged in the Scheduler tab, as that tab numbers it', async () => {
+  const storage = new Map([['aida.schedulerOrder.c-a', JSON.stringify(['t-3', 't-1'])]]);
+  const t = tab({
+    storage,
+    data: {
+      sessions: [chat({ id: 'c-a' })],
+      tasks: [task({ id: 't-1', createdAt: 1 }), task({ id: 't-2', createdAt: 2 }), task({ id: 't-3', createdAt: 3, next: T0 + 2 * HOUR })],
+    },
+  });
+  await t.api.loadManage();
+  t.api.setManageTaskView('bychat');
+  const number = (r) => r.querySelector('.manage-task-number').textContent;
+  assert.deepEqual(t.tasks().map((r) => [r.dataset.task, number(r)]), [['t-3', '#t1'], ['t-1', '#t2'], ['t-2', '#t3']]);
+  t.api.setManageTaskView('queue');
+  assert.deepEqual(t.tasks().map((r) => [r.dataset.task, number(r)]), [['t-1', '#t2'], ['t-2', '#t3'], ['t-3', '#t1']], 'the same numbers in Queue');
 });

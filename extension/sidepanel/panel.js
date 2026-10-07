@@ -13462,9 +13462,23 @@ function manageQueue(tasks) {
     .sort((a, b) => (a.next - b.next) || a.sessionId.localeCompare(b.sessionId) || a.id.localeCompare(b.id));
 }
 
-/** By chat: every task, on or off, by conversation id and then task id. */
-function manageByChat(tasks) {
-  return [...tasks].sort((a, b) => a.sessionId.localeCompare(b.sessionId) || a.id.localeCompare(b.id));
+/**
+ * Each task's `#tN`, as its conversation's Scheduler tab numbers it: its place
+ * in that conversation's order, dragged or not (D290), so the two agree.
+ */
+function manageTaskNumbers(tasks) {
+  const bySession = new Map();
+  for (const t of tasks) bySession.set(t.sessionId, [...(bySession.get(t.sessionId) ?? []), t]);
+  const numbers = new Map();
+  for (const [sessionId, own] of bySession) {
+    orderedTasks(own, readTaskOrder(sessionId)).forEach((t, i) => numbers.set(t.id, i + 1));
+  }
+  return numbers;
+}
+
+/** By chat: every task, on or off, by conversation id and then `#tN`. */
+function manageByChat(tasks, numbers = manageTaskNumbers(tasks)) {
+  return [...tasks].sort((a, b) => a.sessionId.localeCompare(b.sessionId) || ((numbers.get(a.id) ?? 0) - (numbers.get(b.id) ?? 0)));
 }
 
 function manageCount(n, one) {
@@ -13540,8 +13554,8 @@ function manageChatRow(item) {
   return row;
 }
 
-/** One task, from whichever conversation: On, its conversation, what it does, when, and Run now. */
-function manageTaskRow(task) {
+/** One task, from whichever conversation: On, its conversation, `#tN` and what it does, when, and Run now. */
+function manageTaskRow(task, number = null) {
   const row = document.createElement('div');
   row.className = 'manage-task';
   row.dataset.task = task.id;
@@ -13569,8 +13583,15 @@ function manageTaskRow(task) {
 
   const what = document.createElement('div');
   what.className = 'manage-task-what';
-  what.textContent = task.description || task.text;
-  what.title = task.text;
+  // `#tN` on the left, as the Scheduler tab shows it on the row.
+  const label = document.createElement('span');
+  label.className = 'manage-task-number';
+  label.textContent = Number.isInteger(number) ? `#t${number}` : '';
+  const text = document.createElement('span');
+  text.className = 'manage-task-text';
+  text.textContent = task.description || task.text;
+  text.title = task.text;
+  what.append(label, text);
 
   const next = document.createElement('span');
   next.className = 'manage-task-next';
@@ -13617,18 +13638,19 @@ function renderManage() {
   if (el('manageChatCount')) el('manageChatCount').textContent = `${sessions.length}${running ? ` · ${running} running` : ''}`;
 
   const queue = manageTaskView === 'queue';
-  const shown = queue ? manageQueue(tasks) : manageByChat(tasks);
+  const numbers = manageTaskNumbers(tasks);
+  const shown = queue ? manageQueue(tasks) : manageByChat(tasks, numbers);
   const list = el('manageTaskList');
   if (list) {
     if (list.classList.contains('has-error')) showError(list, '');
-    list.replaceChildren(...shown.map(manageTaskRow));
+    list.replaceChildren(...shown.map((t) => manageTaskRow(t, numbers.get(t.id))));
     if (!shown.length) list.textContent = queue ? 'Nothing is due: no task is on with a time ahead.' : 'No scheduled tasks.';
   }
   if (el('manageTaskCount')) el('manageTaskCount').textContent = queue ? `${shown.length} of ${tasks.length}` : String(tasks.length);
   if (el('manageTaskCaption')) {
     el('manageTaskCaption').textContent = queue
       ? 'Tasks that are on, soonest first, across every conversation.'
-      : 'Every task, by conversation and then task. Green is on, pink is off.';
+      : 'Every task, by conversation and then #tN. Green is on, pink is off.';
   }
 }
 
