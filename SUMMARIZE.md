@@ -288,6 +288,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D289](#d289) | A scheduled task can repeat on a cron line, and can be a command run in a window | 2026-10-07 |
 | [D290](#d290) | Scheduled tasks are named `#t1`, `#t2`… and can be dragged into any order, for display only | 2026-10-07 |
 | [D291](#d291) | A scheduled task can be switched off, moved with ▲ ▼, and given a description; its head is one line | 2026-10-07 |
+| [D292](#d292) | An open chat panel keeps the screen on; closing it falls back to a run's hold | 2026-10-07 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -15757,4 +15758,47 @@ Every: the head stays one line, the selects shrink (to 49, 75 and 34 px at
 300), and ▲ ▼ stay inside the row.
 
 Root `npm test`: 1,705 total, 1,690 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
+
+## D292
+
+**An open chat panel keeps the screen on (`chrome.power` `display`); closing
+it falls back to a run's `system` hold, or to none.** 2026-10-07.
+
+[D57](#d57) held `system` only and left `display` out on purpose: a screen lit
+all night is too much to do to someone's machine for an unattended run. An open
+panel is different — someone is reading it — so it now holds `display` for as
+long as it is open.
+
+**One request per extension.** Chrome keeps a single keep-awake request per
+extension, so the run's hold and the panel's are never sent apart: both are
+stored (`keepAwake`, `panelAwake`) and every change goes through `settle` in
+`extension/lib/power.js`, which asks for `display` while a panel hold is live,
+else the run's level, else releases. A run refreshing `system` no longer dims
+a screen someone is reading, and a run letting go leaves the panel's hold in
+place.
+
+**The panel's own port, `aida/awake` (`PORT_AWAKE`).** The panel connects it
+when it opens and posts `awake` every 30 s; the worker takes the hold on
+connect and refreshes it on each `awake`. Each window has its own panel, so the
+worker counts open ports and drops the hold only when the last disconnects.
+The worker is killed routinely: its ports go with it, the panel reconnects
+after 2 s, and the new worker takes the hold again.
+
+**Expiry.** The panel's record lasts 90 s unrefreshed. A worker killed with the
+panel open never hears it close; the keepalive alarm's `restoreKeepAwake` then
+drops the lapsed record and falls back, as it already did for a run's hold.
+
+**Worker only.** `PORT_AWAKE` is served in `background.js`, not by the shared
+port runner, since `chrome.power` is the worker's. The web panel's shim leaves
+the port unserved, so it is a no-op there.
+
+Tests: `power.test.js` (+5) — `display` over a run's `system`, and kept when the
+run refreshes; closing falls back to `system` or releases; a run releasing
+leaves `display`; a lapsed panel record dropped on restore, to the run's level
+or to a release; the port wiring in the worker and the panel.
+`worker-handlers.test.js` — every panel port is in the shared runner except
+`PORT_AWAKE`, which the worker serves. 2 mutations on `settle`, both caught.
+
+Root `npm test`: 1,710 total, 1,695 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.

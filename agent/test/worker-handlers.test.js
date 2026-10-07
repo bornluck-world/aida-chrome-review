@@ -49,7 +49,11 @@ test('the shared table touches no chrome API', () => {
 test('every port the panel opens is served by the shared runner', () => {
   const panel = read('sidepanel', 'panel.js');
   const opened = new Set([...panel.matchAll(/PORT_[A-Z]+/g)].map((m) => m[0]));
+  // The one exception: the screen hold is `chrome.power`, which only the
+  // worker has. The web panel's shim leaves it unserved, so it is a no-op there.
+  opened.delete('PORT_AWAKE');
   for (const name of opened) assert.match(shared, new RegExp(`\\[${name}\\]:`), name);
+  assert.match(read('background.js'), /port\.name === PORT_AWAKE/);
 });
 
 test('the shim never stores the token and never sends a bearer', () => {

@@ -1,4 +1,4 @@
-import { MSG, PORT_BROWSER, PORT_CHAT, PORT_JOB, PORT_LIVE, PORT_TURN, send } from '../lib/messages.js';
+import { MSG, PORT_AWAKE, PORT_BROWSER, PORT_CHAT, PORT_JOB, PORT_LIVE, PORT_TURN, send } from '../lib/messages.js';
 import { getSettings, setSettings } from '../lib/storage.js';
 import { SITES } from '../lib/sites/index.js';
 import { copyText, renderMarkdown } from './markdown.js';
@@ -8707,6 +8707,42 @@ function startLive() {
   livePort.postMessage({ type: 'start' });
 }
 startLive();
+
+/**
+ * The screen stays on while this panel is open (`display`). The worker takes
+ * the hold when this port connects and drops back to a run's hold when it
+ * disconnects — which closing the panel does. `awake` every 30 seconds keeps
+ * the hold from expiring; a worker that died takes the port with it, so this
+ * reconnects, and the new worker takes the hold again.
+ */
+const AWAKE_REFRESH_MS = 30_000;
+const AWAKE_RETRY_MS = 2_000;
+let awakePort = null;
+
+function holdScreenAwake() {
+  if (awakePort) return;
+  try {
+    awakePort = chrome.runtime.connect({ name: PORT_AWAKE });
+  } catch {
+    awakePort = null;
+    setTimeout(holdScreenAwake, AWAKE_RETRY_MS);
+    return;
+  }
+  const port = awakePort;
+  const refresh = setInterval(() => {
+    try {
+      port.postMessage({ type: 'awake' });
+    } catch {
+      /* gone; onDisconnect reconnects */
+    }
+  }, AWAKE_REFRESH_MS);
+  port.onDisconnect.addListener(() => {
+    clearInterval(refresh);
+    if (awakePort === port) awakePort = null;
+    setTimeout(holdScreenAwake, AWAKE_RETRY_MS);
+  });
+}
+holdScreenAwake();
 
 /**
  * Somebody is at the panel.

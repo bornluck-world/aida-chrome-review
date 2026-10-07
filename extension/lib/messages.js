@@ -221,6 +221,15 @@ export const PORT_BROWSER = 'aida/browser';
  */
 export const PORT_LIVE = 'aida/live';
 
+/**
+ * The panel being open, and nothing else: while this port is connected the
+ * screen is kept on (`display`), and when it disconnects the hold falls back
+ * to whatever a run holds. The panel posts `awake` on it every 30 seconds so
+ * the hold outlives a worker that was killed under it, and reconnects when
+ * the worker goes.
+ */
+export const PORT_AWAKE = 'aida/awake';
+
 /** Every type this build of the extension knows how to send. */
 const KNOWN_TYPES = new Set(Object.values(MSG));
 

@@ -1,8 +1,8 @@
-import { MSG, PORT_CHAT, PORT_TURN } from './lib/messages.js';
+import { MSG, PORT_AWAKE, PORT_CHAT, PORT_TURN } from './lib/messages.js';
 import { createHandlers, dispatch, servePort } from './lib/worker-handlers.js';
 import * as agent from './lib/agent-client.js';
 import { startBridge, stopBridge } from './lib/bridge.js';
-import { keepAwake, restoreKeepAwake } from './lib/power.js';
+import { keepAwake, panelAwake, restoreKeepAwake } from './lib/power.js';
 // `page.js` still serves the bridge — Flow and the relay drive a page through
 // the extension, where a host permission is exactly what makes that possible.
 // What left is the panel's own Page and Tabs buttons, which now go through the
@@ -147,7 +147,27 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
  */
 const holdAwake = () => keepAwake({ level: 'system' }).catch((err) => console.warn('[aida] keepAwake', err));
 
+/**
+ * An open panel keeps the screen on (`display`). Counted, because each window
+ * has its own panel and one closing must not drop the others' hold. The count
+ * is lost with the worker, and so are the ports: every panel reconnects, which
+ * counts it again.
+ */
+const awakePanels = new Set();
+const panelHold = (open) => panelAwake({ open }).catch((err) => console.warn('[aida] panelAwake', err));
+
+function serveAwake(port) {
+  awakePanels.add(port);
+  panelHold(true);
+  port.onMessage.addListener((msg) => { if (msg?.type === 'awake') panelHold(true); });
+  port.onDisconnect.addListener(() => {
+    awakePanels.delete(port);
+    if (awakePanels.size === 0) panelHold(false);
+  });
+}
+
 chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === PORT_AWAKE) return serveAwake(port);
   const turnLike = port.name === PORT_CHAT || port.name === PORT_TURN;
   servePort(port, { onPing: turnLike ? holdAwake : null });
 });

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { keepAwake, restoreKeepAwake } from '../../extension/lib/power.js';
+import { readFileSync } from 'node:fs';
+import { keepAwake, panelAwake, restoreKeepAwake } from '../../extension/lib/power.js';
 
 /**
  * The keep-awake hold, which is the one feature here that reaches outside the
@@ -70,4 +71,56 @@ test('nothing is asserted when no hold was wanted', async () => {
   const stub = chromeStub();
   assert.equal(await restoreKeepAwake(), null);
   assert.deepEqual(stub.calls, [], 'a restore must not invent a hold');
+});
+
+test('an open panel keeps the screen on, over a run\'s system hold', async () => {
+  const stub = chromeStub({ store: { keepAwake: { level: 'system', until: Date.now() + 60_000 } } });
+  assert.equal(await panelAwake({ open: true }), 'display');
+  assert.deepEqual(stub.calls, [{ request: 'display' }]);
+  assert.ok(stub.store.panelAwake.until > Date.now(), 'recorded, so a restarted worker re-asserts it');
+  // A run refreshing its hold must not dim a screen someone is reading.
+  await keepAwake({ level: 'system' });
+  assert.deepEqual(stub.calls.at(-1), { request: 'display' });
+  assert.equal(await restoreKeepAwake(), 'display');
+});
+
+test('closing the panel falls back to the run\'s hold, or to none', async () => {
+  const withRun = chromeStub({ store: { keepAwake: { level: 'system', until: Date.now() + 60_000 } } });
+  await panelAwake({ open: true });
+  assert.equal(await panelAwake({ open: false }), 'system');
+  assert.deepEqual(withRun.calls.at(-1), { request: 'system' });
+  assert.equal(withRun.store.panelAwake, undefined);
+
+  const alone = chromeStub();
+  await panelAwake({ open: true });
+  assert.equal(await panelAwake({ open: false }), null);
+  assert.deepEqual(alone.calls, [{ request: 'display' }, { release: true }]);
+});
+
+test('a run letting go leaves an open panel\'s display in place', async () => {
+  const stub = chromeStub({ store: { panelAwake: { until: Date.now() + 60_000 } } });
+  await keepAwake({ level: 'system' });
+  await keepAwake({ level: null });
+  assert.deepEqual(stub.calls, [{ request: 'display' }, { request: 'display' }]);
+  assert.equal(stub.store.keepAwake, undefined);
+});
+
+test('a panel hold nobody refreshed — a worker killed with the panel open — is dropped', async () => {
+  const run = chromeStub({ store: { panelAwake: { until: Date.now() - 1 }, keepAwake: { level: 'system', until: Date.now() + 60_000 } } });
+  assert.equal(await restoreKeepAwake(), 'system');
+  assert.deepEqual(run.calls, [{ request: 'system' }]);
+  assert.equal(run.store.panelAwake, undefined);
+
+  const alone = chromeStub({ store: { panelAwake: { until: Date.now() - 1 } } });
+  assert.equal(await restoreKeepAwake(), null);
+  assert.deepEqual(alone.calls, [{ release: true }]);
+});
+
+test('the panel holds it over its own port; the worker counts panels and lets go after the last', () => {
+  const bg = readFileSync(new URL('../../extension/background.js', import.meta.url), 'utf8');
+  assert.match(bg, /if \(port\.name === PORT_AWAKE\) return serveAwake\(port\);/);
+  assert.match(bg, /awakePanels\.delete\(port\);\n\s+if \(awakePanels\.size === 0\) panelHold\(false\);/);
+  const panel = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  assert.match(panel, /chrome\.runtime\.connect\(\{ name: PORT_AWAKE \}\)/);
+  assert.match(panel, /\nholdScreenAwake\(\);\n/, 'taken as the panel opens');
 });

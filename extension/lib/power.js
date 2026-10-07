@@ -6,11 +6,15 @@
  * alternative is `SetThreadExecutionState`, which Node cannot reach without a
  * native addon or a PowerShell process held alive for the whole run.
  *
- * **`system`, not `display`.** The machine staying up is what an unattended run
- * needs; keeping the screen lit all night is a separate and far more intrusive
- * thing to do to someone's hardware. Whether Chrome throttles a tab hard enough
- * to matter once the monitor sleeps is not yet measured — until it is, offering
- * `display` would be guessing with the user's laptop.
+ * **`system` for a run, `display` while the panel is open.** The machine
+ * staying up is what an unattended run needs; keeping the screen lit all night
+ * is a separate and far more intrusive thing to do to someone's hardware. A
+ * panel that is open is different: someone is reading it, so the screen stays
+ * on for as long as it is open, and drops back to the run's hold (or none) the
+ * moment it closes.
+ *
+ * Chrome keeps one request per extension, so the two are never sent apart:
+ * every change goes through `settle`, which asks for the strongest live one.
  *
  * The hold is stored rather than kept in module scope. MV3 kills this worker
  * constantly, and a hold that quietly lapsed on the next termination would be a
@@ -18,6 +22,7 @@
  */
 
 const KEY = 'keepAwake';
+const PANEL_KEY = 'panelAwake';
 
 /**
  * How long a hold survives without being refreshed.
@@ -30,7 +35,43 @@ const KEY = 'keepAwake';
  */
 const HOLD_TTL_MS = 5 * 60_000;
 
+/**
+ * How long an open panel's hold lasts unrefreshed. The panel refreshes it
+ * every 30 seconds; this covers a worker killed with the panel open, which
+ * never hears the panel close — the keepalive alarm then drops it.
+ */
+export const PANEL_TTL_MS = 90_000;
+export const PANEL_REFRESH_MS = 30_000;
+
 const power = () => globalThis.chrome?.power ?? null;
+
+async function stored(key) {
+  return (await chrome.storage.local.get(key))?.[key] ?? null;
+}
+
+/**
+ * Ask Chrome for the strongest live hold — `display` for an open panel, else
+ * the run's level — or release when there is none. Records nobody refreshed
+ * are dropped on the way.
+ */
+async function settle(api) {
+  const now = Date.now();
+  let run = await stored(KEY);
+  let panel = await stored(PANEL_KEY);
+  if (run && (!run.level || !run.until || now > run.until)) {
+    await chrome.storage.local.remove(KEY);
+    console.info('[aida] keepAwake expired — nothing refreshed it');
+    run = null;
+  }
+  if (panel && (!panel.until || now > panel.until)) {
+    await chrome.storage.local.remove(PANEL_KEY);
+    panel = null;
+  }
+  const level = panel ? 'display' : run?.level ?? null;
+  if (level) api.requestKeepAwake(level);
+  else api.releaseKeepAwake();
+  return level;
+}
 
 /**
  * Take or drop the hold. `level: null` releases.
@@ -49,18 +90,32 @@ export async function keepAwake({ level = null } = {}) {
   }
 
   if (level) {
-    api.requestKeepAwake(level);
     await chrome.storage.local.set({ [KEY]: { level, until: Date.now() + HOLD_TTL_MS } });
+    await settle(api);
     return { level, expiresInMs: HOLD_TTL_MS };
   }
 
-  api.releaseKeepAwake();
+  // Releasing the run's hold leaves an open panel's `display` in place.
   await chrome.storage.local.remove(KEY);
+  await settle(api);
   return { level: null };
 }
 
 /**
- * Re-assert a live hold, or drop one nobody has refreshed.
+ * The side panel's hold: `display` while it is open. `open: true` takes or
+ * refreshes it, `open: false` drops it and falls back to the run's hold.
+ */
+export async function panelAwake({ open }) {
+  const api = power();
+  if (!api) return null;
+  if (open) await chrome.storage.local.set({ [PANEL_KEY]: { until: Date.now() + PANEL_TTL_MS } });
+  else await chrome.storage.local.remove(PANEL_KEY);
+  return settle(api);
+}
+
+/**
+ * Re-assert a live hold, or drop one nobody has refreshed — the run's or the
+ * panel's.
  *
  * Called on every worker start and on the keepalive alarm, which is the same
  * pair that revives the bridge — for the same reason. A worker that came back
@@ -71,16 +126,7 @@ export async function restoreKeepAwake() {
   const api = power();
   if (!api) return null;
 
-  const stored = (await chrome.storage.local.get(KEY))?.[KEY] ?? null;
-  if (!stored?.level) return null;
-
-  if (!stored.until || Date.now() > stored.until) {
-    api.releaseKeepAwake();
-    await chrome.storage.local.remove(KEY);
-    console.info('[aida] keepAwake expired — nothing refreshed it');
-    return null;
-  }
-
-  api.requestKeepAwake(stored.level);
-  return stored.level;
+  // Nothing was ever wanted: say nothing to Chrome rather than invent a release.
+  if (!(await stored(KEY)) && !(await stored(PANEL_KEY))) return null;
+  return settle(api);
 }
