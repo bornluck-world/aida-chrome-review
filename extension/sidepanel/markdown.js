@@ -35,7 +35,7 @@
  *     continues, and models fence their code.
  */
 
-import { parseTex } from './math.js';
+import { parseTex, texHeight } from './math.js';
 
 /* ---------- links ---------- */
 
@@ -66,20 +66,131 @@ export function safeHref(raw) {
 /** Punctuation a backslash may escape, from the CommonMark set. */
 const ESCAPABLE = /[\\`*_{}[\]()#+\-.!>~|$]/;
 
-/** `[label](url)` and `![alt](url)`, with an optional "title" nobody reads. */
-const LINK = /^(!?)\[([^\]]*)\]\(\s*<?([^\s<>)]*)>?(?:\s+"[^"]*")?\s*\)/;
-
 /** `<https://…>` — the pointed form, which is a link and its own label. */
 const AUTOLINK = /^<((?:https?|mailto):[^>\s]+)>/;
 
 /**
- * A url written on its own, which is how a model gives you a source.
- *
- * The tail is trimmed of the punctuation a sentence puts after a url — a
- * trailing full stop belongs to the prose, not to the address — and of a
- * closing bracket, so "(see https://x/y)" does not link the bracket.
+ * An address written on its own, which is how a model gives you a source:
+ * `https://…`, or `www.…` (linked as https). Taken to the next space, then
+ * trimmed of what a sentence puts after it — a full stop, a comma, a quote —
+ * and of a closing bracket only when the address does not open one, so
+ * "(see https://x/y)" leaves the bracket out and
+ * `https://en.wikipedia.org/wiki/Foo_(bar)` keeps its own.
  */
-const BARE_URL = /^https?:\/\/[^\s<]*[^\s<>()[\]{}.,;:!?'"]/;
+function bareUrlAt(text, i) {
+  const m = /^(?:https?:\/\/|www\.)[^\s<]*/i.exec(text.slice(i));
+  if (!m) return null;
+  const www = /^www\./i.test(m[0]);
+  // `www.` only where a word starts, and only before something like a domain.
+  if (www && i > 0 && !/[\s*_~(]/.test(text[i - 1])) return null;
+  let url = m[0];
+  const count = (c) => url.split(c).length - 1;
+  for (;;) {
+    const last = url.at(-1);
+    if (/[.,;:!?'"*_~]/.test(last)) { url = url.slice(0, -1); continue; }
+    const pair = { ')': '(', ']': '[', '}': '{' }[last];
+    if (pair && count(last) > count(pair)) { url = url.slice(0, -1); continue; }
+    break;
+  }
+  if (www ? !/^www\.[\w-]+\.[\w-]/i.test(url) : !/^https?:\/\/[^/?#]/i.test(url)) return null;
+  return { url, href: www ? `https://${url}` : url };
+}
+
+/** An email address written on its own, linked as `mailto:`. */
+const EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,}/;
+
+/**
+ * HTML entities, decoded to the character they name: `&amp;`, `&#39;`,
+ * `&#x2014;`. Decoding only — the result is text like any other, so `&lt;`
+ * becomes a `<` on screen and never markup. A name not in this list is left
+ * as written.
+ */
+const ENTITIES = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', copy: '©', reg: '®', trade: '™',
+  hellip: '…', mdash: '—', ndash: '–', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', laquo: '«', raquo: '»',
+  bull: '•', middot: '·', times: '×', divide: '÷', deg: '°', plusmn: '±', para: '¶', sect: '§',
+  euro: '€', pound: '£', yen: '¥', cent: '¢', micro: 'µ', frac12: '½', frac14: '¼', frac34: '¾', sup2: '²', sup3: '³',
+  larr: '←', rarr: '→', uarr: '↑', darr: '↓', harr: '↔', lArr: '⇐', rArr: '⇒', hArr: '⇔',
+  le: '≤', ge: '≥', ne: '≠', asymp: '≈', infin: '∞', minus: '−', check: '✓', ensp: '\u2002', emsp: '\u2003', thinsp: '\u2009',
+  zwj: '\u200d', zwnj: '\u200c', shy: '\u00ad', iexcl: '¡', iquest: '¿',
+};
+
+function entityAt(text, i) {
+  const m = /^&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]{1,31}));/.exec(text.slice(i, i + 40));
+  if (!m) return null;
+  if (m[3]) return Object.hasOwn(ENTITIES, m[3]) ? { char: ENTITIES[m[3]], end: i + m[0].length } : null;
+  const code = Number.parseInt(m[1] ?? m[2], m[1] ? 10 : 16);
+  // As HTML does: nothing, a surrogate or past Unicode is the replacement character.
+  const ok = code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff);
+  return { char: ok ? String.fromCodePoint(code) : '\ufffd', end: i + m[0].length };
+}
+
+/**
+ * `[label](url "title")` and `![alt](url)`, read by hand rather than by one
+ * pattern: a label may hold brackets (`[a [b] c]`, an image inside a link), a
+ * url may hold balanced parentheses, and a title may be in "double", 'single'
+ * or (round) quotes. Null when this is not one.
+ */
+function linkAt(text, i) {
+  const image = text[i] === '!';
+  let j = image ? i + 1 : i;
+  if (text[j] !== '[') return null;
+  let depth = 0;
+  const labelFrom = j + 1;
+  for (; j < text.length; j += 1) {
+    const c = text[j];
+    if (c === '\\') { j += 1; continue; }
+    if (c === '[') depth += 1;
+    else if (c === ']') {
+      depth -= 1;
+      if (depth === 0) break;
+    }
+  }
+  if (depth !== 0 || text[j + 1] !== '(') return null;
+  const label = text.slice(labelFrom, j);
+  j += 2;
+  while (/[ \t\n]/.test(text[j] ?? '')) j += 1;
+  let href;
+  if (text[j] === '<') {
+    const close = text.indexOf('>', j);
+    if (close === -1) return null;
+    href = text.slice(j + 1, close);
+    if (/[\n<]/.test(href)) return null;
+    j = close + 1;
+  } else {
+    let parens = 0;
+    const from = j;
+    for (; j < text.length; j += 1) {
+      const c = text[j];
+      if (c === '\\' && j + 1 < text.length) { j += 1; continue; }
+      if (/\s/.test(c)) break;
+      if (c === '(') parens += 1;
+      else if (c === ')') {
+        if (parens === 0) break;
+        parens -= 1;
+      }
+    }
+    if (parens !== 0) return null;
+    href = text.slice(from, j).replace(/\\([^\w\s])/g, '$1');
+  }
+  let title = null;
+  const space = /^[ \t\n]*/.exec(text.slice(j))[0];
+  let k = j + space.length;
+  const quote = text[k];
+  if (space && (quote === '"' || quote === "'" || quote === '(')) {
+    const close = text.indexOf(quote === '(' ? ')' : quote, k + 1);
+    if (close === -1) return null;
+    title = text.slice(k + 1, close);
+    k = close + 1 + /^[ \t\n]*/.exec(text.slice(close + 1))[0].length;
+  }
+  if (text[k] !== ')') return null;
+  return { image, label, href, title, end: k + 1 };
+}
+
+/** A link's label with any link inside it taken out: an anchor holds no anchor. */
+function unlinked(spans) {
+  return spans.flatMap((s) => (s.type === 'link' ? unlinked(s.spans) : [{ ...s, ...(s.spans ? { spans: unlinked(s.spans) } : {}) }]));
+}
 
 /**
  * Emphasis, longest first so `***x***` is not read as `*` then `**`.
@@ -106,12 +217,14 @@ export function parseInline(src) {
     if (plain) out.push({ type: 'text', text: plain });
     plain = '';
   };
-  const link = (href, spans) => {
+  const link = (href, spans, title = null) => {
     const safe = safeHref(href);
     // Refused, so it is drawn as what it is. `spans` already holds the label.
     if (!safe) { out.push(...spans); return; }
-    out.push({ type: 'link', href: safe, spans });
+    out.push({ type: 'link', href: safe, spans, ...(title ? { title } : {}) });
   };
+  // Worth looking for an address only in text that has an `@` at all.
+  const mayHoldEmail = text.includes('@');
 
   let i = 0;
   while (i < text.length) {
@@ -170,26 +283,47 @@ export function parseInline(src) {
     }
 
     if (ch === '[' || ch === '!') {
-      const m = LINK.exec(rest);
+      const m = linkAt(text, i);
       if (m) {
         flush();
-        if (m[1] === '!') {
+        if (m.image) {
           // An image, shown as its link. The alt text is what the model wrote
           // the picture to say, so it is the label; a nameless image says so.
-          link(m[3], [{ type: 'text', text: m[2] || 'image' }]);
+          link(m.href, [{ type: 'text', text: m.label || 'image' }], m.title);
         } else {
-          link(m[3], parseInline(m[2]));
+          link(m.href, unlinked(parseInline(m.label)), m.title);
         }
-        i += m[0].length;
+        i = m.end;
         continue;
       }
     }
 
-    if (ch === 'h') {
-      const m = BARE_URL.exec(rest);
+    if (ch === 'h' || ch === 'w' || ch === 'H' || ch === 'W') {
+      const m = bareUrlAt(text, i);
       if (m) {
         flush();
-        link(m[0], [{ type: 'text', text: m[0] }]);
+        link(m.href, [{ type: 'text', text: m.url }]);
+        i += m.url.length;
+        continue;
+      }
+    }
+
+    if (ch === '&') {
+      const m = entityAt(text, i);
+      if (m) {
+        plain += m.char;
+        i = m.end;
+        continue;
+      }
+    }
+
+    // An email address, from where a word starts: never from the middle of
+    // one, or of an address already being read.
+    if (mayHoldEmail && /[A-Za-z0-9]/.test(ch) && !/[A-Za-z0-9._%+\-/:@]/.test(text[i - 1] ?? '')) {
+      const m = EMAIL.exec(rest);
+      if (m) {
+        flush();
+        link(`mailto:${m[0]}`, [{ type: 'text', text: m[0] }]);
         i += m[0].length;
         continue;
       }
@@ -284,6 +418,10 @@ const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$/;
 const RULE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const QUOTE = /^ {0,3}>[ \t]?/;
 const ITEM = /^( {0,7})([-*+]|\d{1,9}[.)])([ \t]+)(.*)$/;
+/** `[!NOTE]` and its four siblings, opening a quote. */
+const ALERT = /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(.*)$/i;
+/** `[ ]` or `[x]` opening a list item: a task, done or not. */
+const TASK = /^\[([ xX])\](?:[ \t]+|$)/;
 const TABLE_RULE = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 
 /** The tree for a whole message. */
@@ -314,7 +452,14 @@ function parseBlocks(lines) {
       // An unclosed fence is the ordinary state of a reply mid-stream, not an
       // error: the block runs to the end of what has arrived so far, which is
       // what makes code look like code while it is still being written.
-      out.push({ type: 'code', lang: info.trim().split(/\s+/)[0] ?? '', text: body.join('\n'), closed });
+      const lang = info.trim().split(/\s+/)[0] ?? '';
+      // A `math` fence is display maths, as GitHub draws it — once it is
+      // closed; until then it is shown as the source being written.
+      if (closed && lang.toLowerCase() === 'math' && body.join('').trim()) {
+        out.push({ type: 'math', tex: body.join('\n').trim() });
+        continue;
+      }
+      out.push({ type: 'code', lang, text: body.join('\n'), closed });
       continue;
     }
 
@@ -366,6 +511,14 @@ function parseBlocks(lines) {
       while (i < lines.length && lines[i].trim() && !RULE.test(lines[i]) && !FENCE.test(lines[i])) {
         body.push(lines[i].replace(QUOTE, ''));
         i += 1;
+      }
+      // GitHub's callouts: `> [!NOTE]` on the quote's first line names its kind.
+      const alert = ALERT.exec(body[0] ?? '');
+      if (alert) {
+        body[0] = alert[2];
+        if (!body[0].trim()) body.shift();
+        out.push({ type: 'quote', alert: alert[1].toLowerCase(), blocks: parseBlocks(body) });
+        continue;
       }
       out.push({ type: 'quote', blocks: parseBlocks(body) });
       continue;
@@ -422,6 +575,7 @@ function parseList(lines, start) {
   const first = ITEM.exec(lines[start]);
   const ordered = /\d/.test(first[2]);
   const items = [];
+  const tasks = [];
   let loose = false;
   let i = start;
 
@@ -430,7 +584,10 @@ function parseList(lines, start) {
     if (!m || /\d/.test(m[2]) !== ordered) break;
 
     const indent = m[1].length + m[2].length + m[3].length;
-    const body = [m[4]];
+    // `- [ ] todo` and `- [x] done`: a task, drawn with its box.
+    const task = TASK.exec(m[4]);
+    tasks.push(task ? task[1] !== ' ' : null);
+    const body = [task ? m[4].slice(task[0].length) : m[4]];
     let blanks = 0;
     i += 1;
 
@@ -461,7 +618,9 @@ function parseList(lines, start) {
     }
   }
 
-  return [{ type: 'list', ordered, start: ordered ? Number.parseInt(first[2], 10) : 1, loose, items }, i];
+  const list = { type: 'list', ordered, start: ordered ? Number.parseInt(first[2], 10) : 1, loose, items };
+  if (tasks.some((t) => t !== null)) list.tasks = tasks;
+  return [list, i];
 }
 
 /** A table row's cells, with the outer pipes dropped and `\|` kept as text. */
@@ -481,6 +640,8 @@ export function renderMarkdown(host, src) {
   host.replaceChildren(...blocks.map(blockNode));
   return blocks;
 }
+
+const ALERT_TITLES = { note: 'Note', tip: 'Tip', important: 'Important', warning: 'Warning', caution: 'Caution' };
 
 function el(tag, className = '') {
   const node = document.createElement(tag);
@@ -520,8 +681,9 @@ function inlineInto(host, spans) {
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
         // The address on hover, because a label can say anything at all and
-        // the panel is too narrow to show both.
-        a.title = href;
+        // the panel is too narrow to show both — under the link's own title,
+        // when it has one.
+        a.title = span.title ? `${span.title}\n${href}` : href;
         inlineInto(a, span.spans);
         host.append(a);
         break;
@@ -546,7 +708,19 @@ function inlineInto(host, spans) {
 export function mathNode(tex, display = false) {
   const host = el('span', display ? 'md-math is-display' : 'md-math');
   host.title = tex;
-  return mathInto(host, parseTex(tex));
+  return mathInto(host, parseTex(tex, { display }));
+}
+
+/**
+ * A bracket drawn to the height of what it holds. A glyph stretched
+ * vertically: the height is the formula's own (`texHeight`), a number, so no
+ * text from the message reaches the style.
+ */
+function delimiterNode(glyph, height) {
+  const node = el('span', 'md-delim');
+  node.textContent = glyph;
+  if (height > 1.2) node.style.transform = `scaleY(${Math.min(height, 8).toFixed(2)})`;
+  return node;
 }
 
 function mathInto(host, nodes) {
@@ -567,6 +741,39 @@ function mathInto(host, nodes) {
       if (node.index?.length) host.append(mathInto(el('sup', 'md-root-index'), node.index));
       host.append(document.createTextNode('√'));
       host.append(mathInto(el('span', 'md-sqrt'), node.nodes));
+    } else if (node.t === 'stack') {
+      // Limits, labels and braces: over the base, the base, under it.
+      // Which sides it has decides how it sits on the line (panel.css).
+      const over = Boolean(node.over || node.brace === 'over');
+      const under = Boolean(node.under || node.brace === 'under');
+      const stack = el('span', ['md-stack', node.rel && 'is-rel', over && 'has-over', under && 'has-under'].filter(Boolean).join(' '));
+      if (node.over) stack.append(mathInto(el('span', 'md-over'), node.over));
+      if (node.brace === 'over') stack.append(el('span', 'md-brace is-over'));
+      stack.append(mathInto(el('span', 'md-base'), node.base));
+      if (node.brace === 'under') stack.append(el('span', 'md-brace is-under'));
+      if (node.under) stack.append(mathInto(el('span', 'md-under'), node.under));
+      host.append(stack);
+    } else if (node.t === 'box') {
+      host.append(mathInto(el('span', 'md-boxed'), node.nodes));
+    } else if (node.t === 'fence') {
+      const height = texHeight(node.nodes);
+      const fence = el('span', 'md-fence');
+      if (node.open) fence.append(delimiterNode(node.open, height));
+      fence.append(mathInto(el('span', 'md-fenced'), node.nodes));
+      if (node.close) fence.append(delimiterNode(node.close, height));
+      host.append(fence);
+    } else if (node.t === 'table') {
+      // A grid, one column per cell of the widest row, each aligned as the
+      // environment says (`aligned` right then left, `cases` left, a matrix centred).
+      // Aligned equations sit tight at their `&`; a matrix's columns stand apart.
+      const table = el('span', node.align.includes('r') && node.align.includes('l') ? 'md-grid is-aligned' : 'md-grid');
+      table.style.gridTemplateColumns = `repeat(${node.align.length}, auto)`;
+      for (const row of node.rows) {
+        node.align.forEach((align, n) => {
+          table.append(mathInto(el('span', `md-cell is-${align}`), row[n] ?? []));
+        });
+      }
+      host.append(table);
     }
   }
   return host;
@@ -658,7 +865,12 @@ function blockNode(block) {
     }
 
     case 'quote': {
-      const quote = el('blockquote', 'md-quote');
+      const quote = el('blockquote', block.alert ? `md-quote md-alert is-${block.alert}` : 'md-quote');
+      if (block.alert) {
+        const title = el('div', 'md-alert-title');
+        title.textContent = ALERT_TITLES[block.alert];
+        quote.append(title);
+      }
       quote.append(...block.blocks.map(blockNode));
       return quote;
     }
@@ -666,8 +878,19 @@ function blockNode(block) {
     case 'list': {
       const list = el(block.ordered ? 'ol' : 'ul', block.loose ? 'md-list md-loose' : 'md-list');
       if (block.ordered && block.start !== 1) list.start = block.start;
-      for (const item of block.items) {
+      if (block.tasks) list.classList.add('md-tasks');
+      for (const [n, item] of block.items.entries()) {
         const li = document.createElement('li');
+        const task = block.tasks?.[n] ?? null;
+        if (task !== null) {
+          // Shown, not used: ticking it would change nothing the model wrote.
+          li.classList.add('md-task');
+          const box = el('input', 'md-check');
+          box.type = 'checkbox';
+          box.checked = task;
+          box.disabled = true;
+          li.append(box);
+        }
         // A tight item is its paragraph's words, not a paragraph: wrapping
         // one-line bullets in `<p>` is where the vertical rhythm of a list
         // goes wrong, and a side panel has no room to spare for it.

@@ -297,6 +297,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D298](#d298) | A task whose time has passed can still be saved; it never fires, and its row says so | 2026-10-08 |
 | [D299](#d299) | TeX in an answer is drawn: `$$`, `$`, `\[ \]`, `\( \)`, as Unicode and nodes, no library | 2026-10-08 |
 | [D300](#d300) | A round's reasoning sits in the turn's box, right before the command it produced | 2026-10-08 |
+| [D301](#d301) | Markdown a model writes: links with brackets and titles, www and email, entities, tasks, callouts, `math` fences; TeX layout | 2026-10-08 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -16163,3 +16164,67 @@ mutations, each caught. Source-shape tests in `chat-ui.test.js` and
 a temp directory (`scheduler-every.test.js`, which passes alone 3 of 3).
 
 Not checked live: the agent was not restarted from here.
+
+## D301
+### Markdown a model writes: links with brackets and titles, www and email, entities, tasks, callouts, `math` fences; TeX layout
+
+From the user, after a review of `36256b9` listed nineteen markdown gaps: the
+seven that are small, safe and written by models, plus advanced maths. The
+rest are parked in CHECKLIST.md (`feat(chat)`); images, general HTML,
+relative links and indented code stay out, for the reasons the renderer's
+header gives.
+
+**Markdown** (`markdown.js`), nodes only as before:
+
+- **Links** are read by hand (`linkAt`) rather than by one pattern: a label
+  may hold brackets, a url balanced parentheses (`…/Foo_(bar)`), `<…>` is
+  accepted, and a title in `"…"`, `'…'` or `(…)` is kept and shown on hover
+  above the address. A link inside a label is unwrapped — an anchor holds no
+  anchor.
+- **Bare addresses** (`bareUrlAt`): `https://…` and now `www.…` (as https,
+  only where a word starts and before a domain), trimmed of a sentence's
+  punctuation and of a closing bracket only when the address does not open
+  one. **Email** addresses become `mailto:` links, never from the middle of
+  a word or a url.
+- **Entities**: named (a table of the common ones), decimal and hex, decoded
+  to text — `&lt;` is a `<` on screen, never markup; invalid code points are
+  U+FFFD; an unknown name and anything in code are left as written.
+- **Task lists**: `- [ ]` / `- [x]` items carry `tasks` on the list and are
+  drawn with a disabled checkbox where the bullet was.
+- **Callouts**: `> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION` — a
+  quote in the kind's colour (theme tokens, so dark mode follows) with its
+  kind named, text at full strength.
+- **`math` fences** are display maths once closed; an open one is code while
+  it streams, and a `latex` fence stays code (it is LaTeX source).
+
+**TeX layout** (`math.js`, rewritten, with escapes for every invisible
+character):
+
+- Limits under and over `\sum`, `\prod`, `\bigcup`… and `\lim`, `\max`,
+  `\operatorname*{…}` in display maths, beside them inline, as TeX does;
+  `\limits` forces it; `\int` keeps them beside.
+- `\overset`, `\underset`, `\stackrel`, `\overbrace`/`\underbrace` with
+  their label, `\xrightarrow[below]{above}` and kin (spaced as a relation),
+  `\boxed`/`\fbox`.
+- `\left…\right` fences what it holds with the delimiters asked for
+  (`\{`, `\langle`, `.`), stretched to the formula's height (`texHeight`, a
+  number — no message text reaches a style).
+- Matrices (`matrix`, `pmatrix`, `bmatrix`, `Bmatrix`, `vmatrix`, `Vmatrix`),
+  `cases`, `aligned`/`align`/`split`/`gather`, `array` with its column spec:
+  a CSS grid, one column per cell, aligned as the environment says, with
+  stretched brackets; cells parsed on their own; nested environments kept;
+  a trailing `\\` adds no row.
+- Dropped: colour (`\color`, `\textcolor` — a model's colour is not
+  meaning, and nothing from the message reaches a style), `\label`, `\tag`,
+  spacing commands. Unknown commands are still shown as written.
+- On the line: a stack's base sits on the baseline — measured in headless
+  Chrome, where centring every stack had lifted `lim` and `arg max` off it.
+
+**Verification.** A page with all of it, rendered in headless Chrome at panel
+width with the real `markdown.js`, `panel.css` and `ui.css`, screenshot
+checked: links, www and email, entities, the two task boxes, Note and
+Warning, the `math` fence, a stretched `pmatrix` and `cases`, aligned
+equations, display limits, a fenced fraction, an overbrace, a box, and the
+inline forms. `markdown-more.test.js` (17 tests) covers each, parsed and
+drawn; nine mutations, each caught. Root `npm test`: 1,769 total, 1,753
+passing, 3 failing — the two from before and the D265 timing flake.

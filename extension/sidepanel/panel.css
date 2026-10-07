@@ -1224,6 +1224,41 @@ body.panel {
 .md-frac > .md-den { padding: 0 2px; }
 .md-sqrt { border-top: 1px solid currentColor; padding: 0 1px; }
 .md-root-index { margin-right: -0.35em; }
+/* Limits, labels and braces over and under a base (`\sum`, `\overset`, `\xrightarrow`). */
+.md-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  line-height: 1.1;
+  margin: 0 0.15em;
+}
+.md-stack.is-rel { margin: 0 0.3em; }
+/*
+ * Where it sits on the line, so the base stays on the baseline. A column's
+ * baseline is its first item's: with nothing over the base that is the base
+ * itself; with only a label over it, the bottom is the base, so it sits on the
+ * text's bottom; with both, like `\sum`, it is centred, as TeX centres one.
+ */
+.md-stack:not(.has-over) { vertical-align: baseline; }
+.md-stack.has-over:not(.has-under) { vertical-align: text-bottom; }
+.md-over, .md-under { font-size: 0.7em; line-height: 1.1; }
+.md-stack > .md-base { line-height: 1.1; }
+/* A brace drawn as a bracket the width of the base, curled at its ends. */
+.md-brace { align-self: stretch; height: 0.3em; border: 1px solid currentColor; }
+.md-brace.is-over { border-bottom: 0; border-radius: 0.3em 0.3em 0 0; }
+.md-brace.is-under { border-top: 0; border-radius: 0 0 0.3em 0.3em; }
+.md-boxed { border: 1px solid currentColor; padding: 1px 4px; margin: 0 1px; }
+/* Brackets around what they hold, stretched to its height by `delimiterNode`. */
+.md-fence { display: inline-flex; align-items: center; vertical-align: middle; }
+.md-delim { display: inline-block; transform-origin: center; line-height: 1; padding: 0 1px; }
+.md-fenced { display: inline-flex; align-items: center; }
+/* Matrices, cases and aligned equations: a grid, columns set by the environment. */
+.md-grid { display: inline-grid; column-gap: 0.8em; row-gap: 0.15em; vertical-align: middle; align-items: baseline; }
+.md-grid.is-aligned { column-gap: 0.3em; }
+.md-cell.is-l { text-align: left; }
+.md-cell.is-c { text-align: center; }
+.md-cell.is-r { text-align: right; }
 
 .md-h {
   margin: 14px 0 6px;
@@ -1254,6 +1289,24 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   border-left: 2px solid var(--line);
   color: var(--muted);
 }
+
+/*
+ * GitHub's callouts (`> [!NOTE]`): a quote in the kind's colour, its kind
+ * named on top, and the text at full strength — it is the point, not an aside.
+ */
+.md-alert { --alert: var(--ansi-blue); border-left-color: var(--alert); color: var(--fg); padding: 4px 0 4px 10px; }
+.md-alert.is-tip { --alert: var(--ok); }
+.md-alert.is-important { --alert: var(--ansi-magenta); }
+.md-alert.is-warning { --alert: var(--warn); }
+.md-alert.is-caution { --alert: var(--bad); }
+.md-alert-title { color: var(--alert); font-weight: 650; font-size: 11.5px; margin-bottom: 2px; }
+.md-alert > :last-child { margin-bottom: 0; }
+
+/* Task lists: the box where the bullet was. */
+.md-list.md-tasks { padding-left: 4px; }
+.md-list.md-tasks > li.md-task { list-style: none; }
+.md-list.md-tasks > li:not(.md-task) { margin-left: 16px; }
+.md-check { margin: 0 6px 0 0; vertical-align: -1px; width: auto; }
 
 /* Inline code reads as a chip; the block below reads as a panel. */
 .md-code {

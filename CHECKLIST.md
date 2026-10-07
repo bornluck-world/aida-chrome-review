@@ -61,7 +61,7 @@ Markdown in replies (`extension/sidepanel/markdown.js`, `math.js`), parked from 
 - **easy** · Heading anchors, so a `[see](#section)` link in a reply scrolls to that heading
 - **easy** · Setext headings (`Title` over `===` or `---`); today `---` under a line is a rule
 - **easy** · Hard line breaks by the standard rules (two trailing spaces, a trailing `\`). A single newline stays a break, deliberately
-- **medium** · Advanced math in `math.js`. Shown as written today: `\overset`, `\underset`, `\stackrel`, `\overbrace`, `\underbrace`, `\xrightarrow`, `\boxed`, `\color`, `\arg`. Drawn but not laid out: matrix and `aligned` cells are separated by spaces with no column alignment, brackets and `\left`/`\right` do not stretch over several rows, and `\lim`/`\sum`/`\int` limits sit beside the symbol rather than under and over it. Full typesetting means KaTeX (about 1 MB with fonts, vendored, its own markup) — decide first
+- **hard** · Full typesetting of maths (KaTeX: about 1 MB with fonts, vendored, its own markup) if the Unicode drawing of D301 falls short on real replies — decide first
 
 ## test
 
