@@ -21,8 +21,11 @@ import { join } from 'node:path';
  *   - macOS: Terminal.app, by `open -a Terminal` on a `.command` file, which
  *     needs no Automation permission, unlike driving Terminal with `osascript`.
  *   - Linux: the first terminal found on the path.
- *   - Windows: the shell started detached, which gives it a console window of
- *     its own — PowerShell with `-NoExit`, bash through the same wrapper.
+ *   - Windows: `cmd /c start`, which opens a console window of its own for
+ *     the shell — PowerShell with `-NoExit`, bash through the same wrapper.
+ *     Not the shell spawned detached: Node starts a detached process with
+ *     `DETACHED_PROCESS`, which is no console at all, so PowerShell ran with
+ *     no window and exited at once — "Run now" showed nothing.
  */
 
 /** POSIX single quotes: the only character that needs care is the quote itself. */
@@ -53,6 +56,18 @@ export const LINUX_TERMINALS = [
   ['xterm', (w) => ['-e', w]],
 ];
 
+/**
+ * `cmd.exe`'s arguments for `start "AIDA" <bin> <args…>`, written out whole
+ * and passed verbatim, so every part is in double quotes — the title has to
+ * be, or `start` takes it for the program — and a path cmd would read `&` or
+ * `^` in is not split. `/s` strips the outer pair `/c` is given. A Windows
+ * path cannot hold `"`, so nothing inside needs escaping.
+ */
+export function startArgs(bin, args, title = 'AIDA') {
+  const quoted = [bin, ...args].map((part) => `"${part}"`).join(' ');
+  return ['/d', '/s', '/c', `"start "${title}" ${quoted}"`];
+}
+
 function onPath(name) {
   try {
     return spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8', timeout: 3000 }).status === 0;
@@ -67,17 +82,19 @@ function onPath(name) {
  * test can say what is installed. On Windows PowerShell runs the script
  * itself and needs no wrapper.
  */
-export function terminalLaunch({ platform = process.platform, shellId, shellBin, scriptPath, wrapperPath, found = onPath }) {
+export function terminalLaunch({ platform = process.platform, shellId, shellBin, scriptPath, wrapperPath, found = onPath, comspec = process.env.ComSpec }) {
   if (platform === 'win32') {
+    const cmd = comspec || 'cmd.exe';
     if (shellId === 'powershell') {
       return {
-        bin: shellBin,
-        args: ['-NoExit', '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
+        bin: cmd,
+        args: startArgs(shellBin, ['-NoExit', '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath]),
         label: 'a PowerShell window',
         wrapped: false,
+        verbatim: true,
       };
     }
-    return { bin: shellBin, args: [wrapperPath], label: 'a console window', wrapped: true };
+    return { bin: cmd, args: startArgs(shellBin, [wrapperPath]), label: 'a console window', wrapped: true, verbatim: true };
   }
   if (platform === 'darwin') return { bin: 'open', args: ['-a', 'Terminal', wrapperPath], label: 'Terminal', wrapped: true };
   for (const [name, argsFor] of LINUX_TERMINALS) {
@@ -128,7 +145,9 @@ export function runTerminalCommand({
     return handle;
   }
   try {
-    const child = launch(how.bin, how.args, { cwd, env, detached: true, stdio: 'ignore', windowsHide: false });
+    const child = launch(how.bin, how.args, {
+      cwd, env, detached: true, stdio: 'ignore', windowsHide: false, ...(how.verbatim ? { windowsVerbatimArguments: true } : {}),
+    });
     handle.pid = child.pid ?? null;
     let failed = false;
     child.on?.('error', (err) => {

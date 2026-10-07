@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { shQuote, wrapperScript, terminalLaunch, runTerminalCommand, LINUX_TERMINALS } from '../src/shell/terminal.js';
+import { shQuote, wrapperScript, terminalLaunch, runTerminalCommand, startArgs, LINUX_TERMINALS } from '../src/shell/terminal.js';
 import { SHELLS } from '../src/shell/shells.js';
 
 /**
@@ -39,10 +39,18 @@ test('the wrapper: the directory, the script in its shell, then the user\'s own 
 
 test('which window: Terminal.app by a .command file, the first Linux terminal found, a console on Windows', () => {
   assert.deepEqual(terminalLaunch({ platform: 'darwin', wrapperPath: '/t/aida.command' }), { bin: 'open', args: ['-a', 'Terminal', '/t/aida.command'], label: 'Terminal', wrapped: true });
-  assert.deepEqual(terminalLaunch({ platform: 'win32', shellId: 'powershell', shellBin: 'pwsh.exe', scriptPath: 'C:\\w\\s.ps1' }),
-    { bin: 'pwsh.exe', args: ['-NoExit', '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\\w\\s.ps1'], label: 'a PowerShell window', wrapped: false });
-  assert.deepEqual(terminalLaunch({ platform: 'win32', shellId: 'bash', shellBin: 'bash.exe', wrapperPath: 'C:\\t\\aida.sh' }),
-    { bin: 'bash.exe', args: ['C:\\t\\aida.sh'], label: 'a console window', wrapped: true });
+  // Through `cmd /c start`: a detached spawn gets no console on Windows, so the window never showed.
+  assert.deepEqual(terminalLaunch({ platform: 'win32', shellId: 'powershell', shellBin: 'pwsh.exe', scriptPath: 'C:\\w\\s.ps1', comspec: 'C:\\Windows\\system32\\cmd.exe' }), {
+    bin: 'C:\\Windows\\system32\\cmd.exe',
+    args: ['/d', '/s', '/c', '"start "AIDA" "pwsh.exe" "-NoExit" "-NoLogo" "-NoProfile" "-ExecutionPolicy" "Bypass" "-File" "C:\\w\\s.ps1""'],
+    label: 'a PowerShell window',
+    wrapped: false,
+    verbatim: true,
+  });
+  assert.deepEqual(terminalLaunch({ platform: 'win32', shellId: 'bash', shellBin: 'bash.exe', wrapperPath: 'C:\\t\\aida.sh', comspec: '' }),
+    { bin: 'cmd.exe', args: ['/d', '/s', '/c', '"start "AIDA" "bash.exe" "C:\\t\\aida.sh""'], label: 'a console window', wrapped: true, verbatim: true });
+  assert.deepEqual(startArgs('C:\\Program Files\\a&b\\x.exe', []), ['/d', '/s', '/c', '"start "AIDA" "C:\\Program Files\\a&b\\x.exe""'],
+    'every part quoted, so a space or & in a path stays in it');
   const linux = (have) => terminalLaunch({ platform: 'linux', wrapperPath: '/t/aida.sh', found: (n) => have.includes(n) });
   assert.deepEqual(linux(['xterm', 'konsole']), { bin: 'konsole', args: ['-e', '/t/aida.sh'], label: 'konsole', wrapped: true }, 'in the order tried');
   assert.deepEqual(linux(['gnome-terminal']).args, ['--', '/t/aida.sh']);
@@ -77,6 +85,24 @@ test('opened and forgotten: exit comes once the window is up, not when the comma
   // The command still ran, in its directory.
   for (let i = 0; i < 40 && !existsSync(join(dir, 'where.txt')); i += 1) await wait(50);
   assert.equal(readFileSync(join(dir, 'where.txt'), 'utf8').trim().replace(/^\/private/, ''), dir.replace(/^\/private/, ''));
+});
+
+test('on Windows the window is opened by cmd start, its line passed verbatim, and PowerShell needs no wrapper', async () => {
+  const seen = [];
+  const launch = (bin, args, options) => {
+    seen.push({ bin, args, options });
+    const c = new EventEmitter();
+    c.pid = 42;
+    return c;
+  };
+  const end = await exitOf(runTerminalCommand({
+    shell: { id: 'powershell', bin: 'powershell.exe', scriptArgs: (p) => ['-File', p] },
+    scriptPath: 'C:\\w\\s.ps1', platform: 'win32', launch,
+  }));
+  assert.equal(end.error, undefined);
+  assert.match(seen[0].bin, /cmd\.exe$/i);
+  assert.match(seen[0].args.at(-1), /^"start "AIDA" "powershell\.exe" "-NoExit" .* "-File" "C:\\w\\s\.ps1""$/);
+  assert.deepEqual([seen[0].options.windowsVerbatimArguments, seen[0].options.windowsHide, seen[0].options.detached], [true, false, true]);
 });
 
 test('a window that cannot open, no terminal, or no script is an exit with the reason, never a throw', async () => {
