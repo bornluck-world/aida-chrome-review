@@ -10845,7 +10845,7 @@ function taskRow(task) {
 
   const prompt = document.createElement('textarea');
   prompt.className = 'task-prompt';
-  prompt.rows = 2;
+  prompt.rows = 4;
   prompt.value = task.text ?? '';
 
   const when = document.createElement('input');

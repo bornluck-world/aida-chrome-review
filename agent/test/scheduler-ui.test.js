@@ -217,6 +217,7 @@ test('each row: kind, shell, when; the text; the time or cron line; chip, Send n
   const prompt = row.querySelector('.task-prompt');
   const when = row.querySelector('.task-time');
   assert.equal(prompt.tag, 'textarea');
+  assert.equal(prompt.rows, 4, 'four lines tall');
   assert.equal(prompt.value, 'summarise');
   assert.equal(when.type, 'datetime-local');
   assert.equal(when.step, '1', 'to the second');
