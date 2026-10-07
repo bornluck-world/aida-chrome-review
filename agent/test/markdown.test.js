@@ -30,6 +30,22 @@ test('html in an answer is shown, not run', () => {
   assert.ok(spans.every((s) => s.type === 'text'));
 });
 
+test('<br> is a line break, in any spelling, and the only tag that is drawn', () => {
+  const src = '• Model gemini-3.8-flash-low<br>• thinkingConfig: { includeThoughts: true }<br/>• userAgent<BR />end';
+  const spans = parseInline(src);
+  assert.deepEqual(spans.map((s) => s.type), ['text', 'br', 'text', 'br', 'text', 'br', 'text']);
+  assert.equal(words(spans), '• Model gemini-3.8-flash-low• thinkingConfig: { includeThoughts: true }• userAgentend');
+  const wrapped = parseInline('a<br>\nb');
+  assert.deepEqual(wrapped.map((s) => s.type), ['text', 'br', 'text']);
+  assert.equal(wrapped[2].text, 'b', 'a newline after it is not a second break');
+  assert.deepEqual(parseInline('a<br class="x">b').map((s) => s.type), ['text'], 'a br with anything in it is text');
+  assert.deepEqual(parseInline('`a<br>b`').map((s) => s.type), ['code'], 'literal in code');
+  // Where models write it most: inside a table cell, which is parsed inline.
+  const [table] = parseMarkdown('| a | b |\n|---|---|\n| one<br>two | x |');
+  assert.deepEqual([table.type, table.rows[0][0]], ['table', 'one<br>two']);
+  assert.deepEqual(parseInline(table.rows[0][0]).map((s) => s.type), ['text', 'br', 'text']);
+});
+
 test('a link keeps its label and its address', () => {
   const [link] = parseInline('see [the docs](https://example.com/a) now').filter((s) => s.type === 'link');
   assert.equal(link.href, 'https://example.com/a');

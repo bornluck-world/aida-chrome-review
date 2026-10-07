@@ -26,7 +26,8 @@
  *
  *   - **raw HTML**, which is shown as the text it is. A transcript is not a
  *     document renderer, and the moment it becomes one every rule above is one
- *     bug away from being untrue.
+ *     bug away from being untrue. The one exception is `<br>`, drawn as a
+ *     line break: it carries no attribute, no content and nothing to run.
  *   - **images**, drawn as a link rather than fetched. A `![](url)` in an
  *     answer is a remote request made by the panel on behalf of whoever wrote
  *     the url, which is a beacon with a picture in front of it.
@@ -147,6 +148,18 @@ export function parseInline(src) {
     }
 
     if (ch === '<') {
+      // The one tag that is drawn: a model breaks a line in a table cell or a
+      // bullet with `<br>`, and a break carries nothing but a break. Every
+      // other tag is still shown as the text it is.
+      const br = /^<br\s*\/?>/i.exec(rest);
+      if (br) {
+        flush();
+        out.push({ type: 'br' });
+        i += br[0].length;
+        // The break is drawn; a newline written after it is not a second one.
+        if (text[i] === '\n') i += 1;
+        continue;
+      }
       const m = AUTOLINK.exec(rest);
       if (m) {
         flush();
@@ -491,6 +504,10 @@ function inlineInto(host, spans) {
 
       case 'math':
         host.append(mathNode(span.tex, span.display));
+        break;
+
+      case 'br':
+        host.append(el('br'));
         break;
 
       case 'link': {

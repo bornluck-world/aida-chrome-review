@@ -16095,3 +16095,12 @@ a cube root, and "$5 and $10" left as money — screenshot checked.
 fraction, root), unknown commands and broken input, the reported list item,
 the delimiters and money, a block across a blank line, and the node tree with
 no HTML in either file. The inline hook removed: caught.
+
+**`<br>` too** (follow-up, same day). A model breaks lines with `<br>` —
+in a table cell, or a run of `•` lines — and it showed as the tag. `<br>`,
+`<br/>` and `<br />`, any case, with nothing else inside, are now a line
+break; a newline written right after one is not a second. Every other tag is
+still the text it is, `<br class=…>` included, and code spans stay literal.
+`markdown.test.js` covers the spellings, the cell and the refusals; the
+reported lines and a table cell checked in headless Chrome beside a
+`<script>` that stays text.
