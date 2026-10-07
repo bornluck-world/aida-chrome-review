@@ -20,7 +20,9 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 Settled in [D291](SUMMARIZE.md#d291). `enabled` stops a task firing on its time
 (Send now still works); ▲ ▼ reorder for display; `description` is an optional
-label, never sent. The row's head is one line.
+label, never sent. The row's head is one line. The Scheduler's plan doc
+(`docs/feat-scheduler.md`) is removed: [D287](SUMMARIZE.md#d287) holds its
+decisions, D289–D291 the rest, and the README how to use it.
 
 ### Scheduler: #tN and drag to reorder — 2026-10-07
 

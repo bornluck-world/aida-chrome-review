@@ -15395,9 +15395,32 @@ checked in Chrome.
 ## D287
 ### A conversation can hold scheduled tasks, sent by the agent when their time comes
 
-Requested: build `docs/feat-scheduler.md`, on the branch `feat/scheduler`.
-The plan is the specification; this records what was built against it and
-where the build departs from it.
+Requested: build the Scheduler from a plan, `docs/feat-scheduler.md`, on the
+branch `feat/scheduler`. The plan was removed after D291; this entry, with
+[D289](#d289), [D290](#d290) and [D291](#d291), is the record. What it decided:
+
+- **Where:** a Scheduler tab in the conversation's sections.
+- **What a task sends to:** the conversation it was added in, and no other —
+  a copy stays there too; a branch is a new conversation and carries none.
+- **How:** as a person would — a plain user message, no chip, through the
+  conversation's own model, effort, tier, skills, tools, memory and working
+  directory.
+- **What fires it:** a loop the agent starts at launch, ticking every second,
+  so a task fires with every panel closed.
+- **Where tasks live:** `.aida/scheduler.json`, one file for every
+  conversation; session records are not changed.
+- **Clashing times:** a queue per conversation, one at a time, in order.
+- **Missed** while the agent was off or asleep: never sent late.
+- **The chip:** only the last fire time, or `never`.
+- **Send now:** sends at once, and the scheduled time still fires.
+- **What a queued task sends:** the prompt as it was when it fired.
+- **Editing:** any time, saved as you type. **Finished tasks** are kept until
+  removed.
+- **Left out of v1, by decision:** copying a task into another conversation,
+  running a missed task late, a queue that survives a restart, and attachments
+  on a task. (Repeating, also left out then, came in D289.)
+
+Below: what was built against that, and where the build departs from it.
 
 **What it is.** A task is a prompt and a time, in one conversation and sent
 nowhere else. When the time comes the agent sends the prompt into that
