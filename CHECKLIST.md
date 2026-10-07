@@ -25,6 +25,19 @@ Difficulty, on each point:
 - **medium** · Per-agent "ask me first" (a card to allow each call) and "only when mentioned" (`@name`) modes; today every call is automatic — D265
 - **hard** · `ask_agent` for an MCP peer — D265
 
+## fix(subagents)
+
+- **easy** · Agents tab, model select: the first option reads "Its own model (‹model›)", and the name in brackets goes stale when the child's own model is changed — show "Its own model" alone (`panel.js`, the `Its own model (${own})` option)
+
+## fix(scheduler)
+
+- **easy** · The Add task button (`#schedulerAdd`) cannot be seen when the panel is too small — keep it reachable at narrow and short sizes
+
+## feat(panel)
+
+- **medium** · Chat list: a panel listing the conversations
+- **medium** · Scheduler list: a panel listing the scheduled tasks
+
 ## perf(cache)
 
 - **hard** · K7: the panel re-sends a turn's tool rounds flattened to prose (`withEvidence`), so the next turn misses the cache from that turn's first reply
