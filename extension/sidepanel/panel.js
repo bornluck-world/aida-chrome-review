@@ -8772,7 +8772,7 @@ function startLive() {
       // agents did: Manage's business, whatever is open here. Another
       // conversation's agents changing may make it this one's parent, or not.
       refreshManageSoon();
-      if (event.change === 'agents' && event.id !== session?.id && activeView === 'chat' && chatSection === 'agents') loadSessions();
+      if (event.change === 'agents' && activeView === 'chat' && chatSection === 'agents') refreshAgentLinks();
       return;
     }
     if (event?.type === 'scheduler_changed') {
@@ -10275,7 +10275,10 @@ function setChatSection(name) {
   if (name === 'overview') refreshSentBody();
   if (name === 'skill' || name === 'tools') loadSkills();
   if (name === 'memory') renderMemory();
-  if (name === 'agents') renderAgents();
+  if (name === 'agents') {
+    renderAgents();
+    refreshAgentLinks();
+  }
   if (name === 'scheduler') loadScheduler();
 }
 
@@ -10628,10 +10631,27 @@ async function saveAgents(next) {
     renderAgents();
     return;
   }
+  // The list's copy too: another conversation's "Used as an agent by" is
+  // drawn from it, and it is not read again until something says so.
+  const listed = sessionList.find((s) => s.id === id);
+  if (listed) listed.agents = agents.length ? agents : null;
   if (session?.id !== id) return;
   session = { ...session, agents: agents.length ? agents : null };
   renderAgents();
   if (overviewOpen()) refreshSentBody();
+}
+
+/**
+ * Read the conversation list again for the Agents tab: who has this one as
+ * an agent is in other conversations' `agents`, which the copy here may not
+ * have seen change. The list and the picker only — nothing is opened.
+ */
+async function refreshAgentLinks() {
+  const res = await send(MSG.SESSIONS);
+  if (!res.ok || !Array.isArray(res.data?.sessions)) return;
+  sessionList = res.data.sessions;
+  renderSessionPicker();
+  if (chatSection === 'agents') renderAgents();
 }
 
 el('agentAdd')?.addEventListener('click', () => {

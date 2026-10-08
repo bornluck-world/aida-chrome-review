@@ -594,6 +594,59 @@ test('Used as an agent by: every conversation that has this one, its #aN there a
   assert.match(panelHtml, /id="agentList"><\/div>\s*<!--[^>]*-->\s*<div class="agents-parents">[\s\S]*?id="agentParentList"/, 'under the agents');
 });
 
-test('another conversation attaching or dropping agents re-reads the list while Agents is showing', () => {
-  assert.match(panelJs, /if \(event\?\.type === 'activity'\) \{[\s\S]{0,400}?if \(event\.change === 'agents' && event\.id !== session\?\.id && activeView === 'chat' && chatSection === 'agents'\) loadSessions\(\);/);
+test('any conversation attaching or dropping agents re-reads the list while Agents is showing, and so does opening the tab', () => {
+  assert.match(panelJs, /if \(event\?\.type === 'activity'\) \{[\s\S]{0,400}?if \(event\.change === 'agents' && activeView === 'chat' && chatSection === 'agents'\) refreshAgentLinks\(\);/);
+  assert.match(panelJs, /if \(name === 'agents'\) \{\s*renderAgents\(\);\s*refreshAgentLinks\(\);\s*\}/);
+});
+
+/*
+ * Measured live: attach a child in the parent, follow → to the child, and its
+ * "Used as an agent by" said None — the panel's list still had the parent's
+ * agents from before the save.
+ */
+function liftSave({ list, own, reply = { ok: true, data: {} }, sessions = null }) {
+  const ids = { agentList: node('div') };
+  const scope = { session: own, sessionList: list, chatSection: 'agents', drawn: 0, picker: 0 };
+  const api = new Function('scope', 'el', `
+    let { session, sessionList, chatSection } = scope;
+    const MSG = { SESSION_PATCH: 'patch', SESSIONS: 'sessions' };
+    const send = async (type) => (type === 'sessions' ? ${JSON.stringify(sessions ? { ok: true, data: { sessions } } : { ok: false })} : ${JSON.stringify(reply)});
+    const notice = () => {};
+    const explainReply = () => '';
+    const overviewOpen = () => false;
+    const refreshSentBody = () => {};
+    const renderAgents = () => { scope.drawn += 1; };
+    const renderSessionPicker = () => { scope.picker += 1; };
+    ${source('saveAgents')}
+    ${source('refreshAgentLinks')}
+    return { saveAgents, refreshAgentLinks, get list() { return sessionList; } };
+  `)(scope, (id) => ids[id] ?? null);
+  return { api, scope };
+}
+
+test('saving agents updates the list\'s copy, so the child\'s "Used as an agent by" sees it at once', async () => {
+  const list = [{ id: 'c-a', title: 'Parent', agents: null }, { id: 'c-b', title: 'Child' }];
+  const { api } = liftSave({ list, own: { id: 'c-a', agents: null } });
+  await api.saveAgents([{ id: 'c-b' }]);
+  assert.deepEqual(list[0].agents, [{ id: 'c-b', provider: null, model: null }]);
+  await api.saveAgents([]);
+  assert.equal(list[0].agents, null, 'and dropping it too');
+
+  const refused = liftSave({ list: [{ id: 'c-a', agents: null }], own: { id: 'c-a', agents: null }, reply: { ok: false, error: 'x' } });
+  await refused.api.saveAgents([{ id: 'c-b' }]);
+  assert.equal(refused.api.list[0].agents, null, 'not when the save was refused');
+});
+
+test('opening Agents re-reads the list without opening anything; a failed read keeps the copy', async () => {
+  const fresh = [{ id: 'c-a', title: 'Parent', agents: [{ id: 'c-b' }] }, { id: 'c-b', title: 'Child' }];
+  const read = liftSave({ list: [{ id: 'c-a' }, { id: 'c-b' }], own: { id: 'c-b' }, sessions: fresh });
+  await read.api.refreshAgentLinks();
+  assert.deepEqual(read.api.list.map((s) => s.agents ?? null), [[{ id: 'c-b' }], null]);
+  assert.equal(read.scope.drawn, 1);
+  assert.equal(read.scope.picker, 1);
+
+  const failed = liftSave({ list: [{ id: 'c-a' }], own: { id: 'c-b' } });
+  await failed.api.refreshAgentLinks();
+  assert.deepEqual(failed.api.list, [{ id: 'c-a' }]);
+  assert.equal(failed.scope.drawn, 0);
 });
