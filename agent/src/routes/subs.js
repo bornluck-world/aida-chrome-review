@@ -37,10 +37,12 @@ async function ensureDefaultSelection(ctx, id, sub, token, available = null) {
     return existing;
   }
   try {
-    const { models, limits } = available ?? await sub.api.fetchModels(token, { config: ctx.config });
+    const fetched = available ?? await sub.api.fetchModels(token, { config: ctx.config });
+    const { models, limits } = fetched;
     // Recorded on the way past, so a connection made before the Subs tab is
-    // ever opened still knows what its models can hold.
-    setSubLimits(id, limits, { home });
+    // ever opened still knows what its models can hold — unless it is the
+    // hand-kept fallback (D307).
+    if (!fetched.fallback) setSubLimits(id, limits, { home });
     // The rung a fresh sign-in runs at, written once so it is a stored choice
     // like the models are rather than a default re-derived on every read.
     if (sub.defaultEffort) setSubEffort(id, sub.defaultEffort, { home, fallback: sub.defaultEffort });
@@ -237,7 +239,9 @@ export function subsRoutes(ctx) {
   router.get('/subs/:id/models', async (req, res) => {
     await withToken(ctx, req, res, async (sub, token) => {
       const available = await sub.api.fetchModels(token, { config: ctx.config });
-      setSubLimits(req.params.id, available.limits, { home: ctx.config.home });
+      // Not the hand-kept fallback: it has no speed tiers, and saving it over
+      // what the backend last said would take Fast away (D307).
+      if (!available.fallback) setSubLimits(req.params.id, available.limits, { home: ctx.config.home });
       // Covers a connection made before this default existed — the first read
       // of its models selects them all, so the dropdown fills in without the
       // person re-signing in. Idempotent: once chosen (even to empty), left be.

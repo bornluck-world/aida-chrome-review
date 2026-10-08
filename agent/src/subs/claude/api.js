@@ -52,7 +52,9 @@ export async function fetchModels(token, opts = {}) {
   const limits = Object.fromEntries(
     CLAUDE_MODELS.map((m) => [m.id, { contextTokens: m.maxTokens, maxOutputTokens: m.maxOutputTokens }]),
   );
-  return { models, limits };
+  // Marked, so nothing saves it over what the backend last said (D307): this
+  // list is hand-kept and carries no speed tiers.
+  return { models, limits, fallback: true };
 }
 
 export async function fetchQuota(token, opts = {}) {

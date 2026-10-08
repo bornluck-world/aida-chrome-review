@@ -45,6 +45,9 @@ export function providerRoutes(ctx) {
    */
   router.get('/providers', async (req, res) => {
     const home = ctx.config.home;
+    // Not awaited: a subscription whose saved list lacks a ticked model is
+    // fetched again in the background, and the next read shows it (D307).
+    ctx.subLimits?.check();
     /**
      * Which of this provider's models are offered in Chat.
      *

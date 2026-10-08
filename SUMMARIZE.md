@@ -303,6 +303,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D304](#d304) | "Always keep the display on" is on by default; unticking it is remembered | 2026-10-08 |
 | [D305](#d305) | The transcript magnifier enlarges the text and wraps it to the panel; no panning; buttons top left | 2026-10-08 |
 | [D306](#d306) | Claude's prompt-cache length per conversation: a 5m / 1h dropdown beside the rung | 2026-10-08 |
+| [D307](#d307) | A subscription's saved model list is fetched again when a ticked model is missing from it; a fallback list is never saved | 2026-10-08 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -16435,4 +16436,45 @@ on both breakpoints, `5m` sent with no ttl, Overview's line. `fast-mode` and
 provider binding after its direct test was added).
 
 Root `npm test`: 1,798 total, 1,783 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
+
+## D307
+
+**A subscription's saved model list is fetched again when a ticked model has
+no entry in it, and the hand-kept fallback list is never saved.** 2026-10-08.
+
+`gpt-6-luna` and `gpt-6.1-sol` showed no Fast switch ([D277](#d277)) though the
+backend offers both at its faster tier (`additional_speed_tiers: ["fast"]` on
+every Codex model, read 2026-10-08). Both were ticked, but the saved limits —
+context, output ceiling and `fast`, kept beside the subscription — had no entry
+for either: the list had last been saved from a fetch that did not include
+them, and it is only saved when the Subs tab loads the models or at sign-in.
+No entry, no `fast`, no switch, and a guessed context.
+
+**The refresh** (`subs/refresh.js`, `ctx.subLimits`): `check()` looks at every
+built, connected subscription; if a ticked model has no saved entry, it fetches
+the models with the subscription's own token and saves the limits. At most once
+per `REFRESH_EVERY_MS` (10 minutes) per subscription and one fetch at a time,
+so a backend that keeps leaving a model out is not asked on every read. Called
+at startup, after the scheduler starts, and on every `GET /providers`, not
+awaited — the panel's next read shows the result.
+
+**The fallback.** On a failed request Codex's and Claude's `fetchModels`
+returned their hand-kept catalogue, with no speed tiers, as if it were the
+backend's answer — and the Subs tab and sign-in saved it, which would take Fast
+from every model at once. It now comes back with `fallback: true`, and neither
+the refresh, nor `GET /subs/:id/models`, nor the sign-in default selection
+saves it. Antigravity's fetch throws instead and is unchanged.
+
+Not found: what saved the shorter list while those models were ticked; an
+older agent asking with an older client version, which the models endpoint may
+answer with fewer, fits. The refresh covers it either way.
+
+Tests: `sub-limits-refresh.test.js` (4) — the reported case: only `gpt-6-astra`
+has Fast before, all three after one `check()`; a complete list not fetched;
+a list still missing a model not asked again inside ten minutes, asked once it
+has passed; a fallback not saved, both adapters marking it and both route paths
+guarding it; called at startup and from `/providers`. 3 mutations, all caught.
+
+Root `npm test`: 1,802 total, 1,787 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.

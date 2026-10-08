@@ -45,6 +45,7 @@ import { createSubs } from './subs/index.js';
 import { subsRoutes, subsCallbackRoutes } from './routes/subs.js';
 import { createScheduler } from './chat/scheduler.js';
 import { schedulerRoutes } from './routes/scheduler.js';
+import { createLimitsRefresher } from './subs/refresh.js';
 import { manageRoutes } from './routes/manage.js';
 import { apiRoutes } from './routes/api.js';
 
@@ -196,6 +197,12 @@ export function createContext(config, { pairing, shells, peerAddress } = {}) {
    * the agent is listening, so an in-process test has the routes and steps
    * the loop itself, one tick at a time.
    */
+  /**
+   * A subscription's saved model list, fetched again when a ticked model has
+   * no entry in it (D307), so a model the backend added later gets its Fast
+   * switch and its context without a trip to the Subs tab.
+   */
+  ctx.subLimits = createLimitsRefresher(ctx);
   ctx.scheduler = createScheduler(ctx, { runTurn: (options) => runChatTurn(ctx, options), validate: validateBody });
   // Tests connect over loopback and describe a network caller through this;
   // production never passes it and the socket decides.

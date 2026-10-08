@@ -86,6 +86,8 @@ function main() {
   // window opens at this moment, so a task due while the agent was off is
   // missed rather than sent late.
   ctx.scheduler.start();
+  // Saved model lists missing a ticked model are fetched again (D307).
+  ctx.subLimits.check();
 
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {
