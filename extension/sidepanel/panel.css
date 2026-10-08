@@ -3560,13 +3560,44 @@ html[data-web] body.panel {
 .agent-row select { width: 100%; min-width: 0; }
 .agent-handle { font-family: var(--mono); font-size: 11px; font-weight: 600; color: var(--muted); }
 .agent-remove { font-size: 16px; line-height: 1; padding: 2px 6px; }
-/* ↻ and × together in the last column, so the grid keeps its three. */
+/* ↑ ↓ ↻ × together in the last column, so the grid keeps its three. */
 .agent-actions { display: flex; align-items: center; gap: 2px; }
+.agent-move { font-size: 13px; line-height: 1; padding: 2px 4px; }
+.agent-move:disabled { opacity: 0.3; cursor: default; }
 .agent-rebuild { font-size: 14px; line-height: 1; padding: 2px 6px; white-space: nowrap; }
 /* On a row with no instruction of its own, ↻ is the fix the flag points at. */
 .agent-rebuild.is-wanted { color: var(--accent); font-weight: 650; }
 .agent-rebuild.is-armed { font-size: 11px; color: var(--accent); }
 .agent-rebuild:disabled { opacity: 0.5; cursor: default; }
+/*
+ * Its instruction spans the row, under the two selects: three lines, all of
+ * it once clicked. Read here, written in its own Instruction tab.
+ */
+.agent-instruction {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-left: 2px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.45;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  cursor: pointer;
+}
+.agent-instruction.is-open { display: block; -webkit-line-clamp: unset; color: var(--fg); }
+.agent-instruction:hover,
+.agent-instruction:focus-visible { border-left-color: var(--accent); outline: none; }
 /* The flag spans the row, under the two selects. */
 .agent-flag {
   grid-column: 1 / -1;

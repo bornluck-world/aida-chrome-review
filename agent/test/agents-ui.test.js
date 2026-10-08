@@ -25,6 +25,7 @@ function node(tag) {
       add(c) { n.className = [n.className, c].filter(Boolean).join(' '); },
       remove(c) { n.className = n.className.split(' ').filter((x) => x && x !== c).join(' '); },
       contains(c) { return n.className.split(' ').includes(c); },
+      toggle(c, on) { if (on) n.classList.add(c); else n.classList.remove(c); },
     },
     append(...kids) { n.children.push(...kids); },
     prepend(...kids) { n.children.unshift(...kids); },
@@ -93,11 +94,14 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     if (scope.maxAgents) maxAgents = scope.maxAgents;
     ${line(/^const choiceKey = .*$/m)}
     ${line(/^const draftingInstruction = .*$/m)}
+    ${line(/^const instructionOpen = .*$/m)}
     ${source('displayChoiceLabel')}
     ${source('agentChoices')}
     ${source('agentModelSelect')}
     ${source('ownInstruction')}
     ${source('rebuildButton')}
+    ${source('moveButton')}
+    ${source('instructionView')}
     ${source('renderAgents')}
     return renderAgents;
   `)(document, Option, (id) => ids[id] ?? null, (next) => saved.push(next), scope);
@@ -141,8 +145,9 @@ test('each row is its #aN, a conversation and a model, then ↻ and ×', () => {
     // fifth child, when there is one, is the flag under the row.
     const actions = row.children[3];
     assert.equal(actions.className, 'agent-actions');
-    assert.deepEqual(actions.children.map((b) => b.className.replace(' is-wanted', '')), ['linky agent-rebuild', 'linky agent-remove'],
-      '↻ sits beside ×, before it');
+    assert.deepEqual(actions.children.map((b) => b.className.replace(' is-wanted', '')),
+      ['linky agent-move is-up', 'linky agent-move is-down', 'linky agent-rebuild', 'linky agent-remove'],
+      '↑ ↓, then ↻ beside ×, before it');
   }
 });
 
@@ -381,7 +386,7 @@ const withInstructions = [
   { id: 'c-b', title: 'Price Scout', provider: 'child', model: 'c-1', instruction: 'Find the cheapest price for a product.' },
   { id: 'c-d', title: 'Notes', provider: 'local', model: 'lfm' },
 ];
-const rebuildOf = (row) => row.children[3].children[0];
+const rebuildOf = (row) => row.children[3].children.find((b) => b.classList.contains('agent-rebuild'));
 
 test('a conversation with no instruction of its own is flagged, and ↻ is what the flag points at', () => {
   // The parent's model tells agents apart by title and the first line of each
@@ -391,7 +396,8 @@ test('a conversation with no instruction of its own is flagged, and ↻ is what 
   const [written, bare] = rows;
 
   assert.ok(!written.classList.contains('is-bare'));
-  assert.equal(written.children.length, 4, 'no flag on a row with an instruction');
+  assert.equal(written.children.length, 5, 'no flag on a row with an instruction');
+  assert.equal(written.children[4].className, 'agent-instruction', 'its instruction instead');
   assert.ok(!rebuildOf(written).classList.contains('is-wanted'));
 
   assert.ok(bare.classList.contains('is-bare'));
@@ -399,6 +405,7 @@ test('a conversation with no instruction of its own is flagged, and ↻ is what 
   assert.equal(flag.className, 'agent-flag');
   assert.match(flag.textContent, /No instruction of its own/);
   assert.match(flag.textContent, /only by its title/);
+  assert.equal(bare.children.length, 5, 'the flag, and no instruction to show');
   assert.ok(rebuildOf(bare).classList.contains('is-wanted'));
   assert.equal(rebuildOf(bare).textContent, '↻');
 });
@@ -484,4 +491,52 @@ test('the draft reaches the agent through every hop', () => {
   assert.match(client, /request\('\/chat\/draft-instruction', \{ method: 'POST', body: \{ sessionId, provider, model \} \}\)/);
   // One model call can outlast the worker's 30s idle timer, as a dialog can.
   assert.match(background, /\[MSG\.CHAT_DRAFT_INSTRUCTION\]: \(body\) => whileWaiting\(\(\) => agent\.draftInstruction\(body\)\)/);
+});
+
+/* ---------- order and instruction ---------- */
+
+test('↑ and ↓ swap a row with its neighbour and save the list, so #aN follows; the ends are off', () => {
+  const three = [{ id: 'c-b' }, { id: 'c-c', provider: 'other', model: 'o-9' }, { id: 'c-d' }];
+  const lifted = liftAgents({ agents: three, list, choices });
+  const move = (row, dir) => row.children[3].children.find((b) => b.classList.contains(dir));
+  const [first, middle, last] = lifted.rows;
+  assert.equal(move(first, 'is-up').disabled, true, 'the first cannot go up');
+  assert.equal(move(last, 'is-down').disabled, true, 'the last cannot go down');
+  assert.equal(move(middle, 'is-up').disabled, false);
+  assert.equal(move(middle, 'is-down').disabled, false);
+  assert.equal(move(middle, 'is-up').textContent, '↑');
+  assert.equal(move(middle, 'is-down').textContent, '↓');
+
+  move(middle, 'is-up').handlers.click();
+  assert.deepEqual(lifted.saved.at(-1).map((r) => r.id), ['c-c', 'c-b', 'c-d']);
+  assert.deepEqual(lifted.saved.at(-1)[0], { id: 'c-c', provider: 'other', model: 'o-9' }, 'its model goes with it');
+  move(middle, 'is-down').handlers.click();
+  assert.deepEqual(lifted.saved.at(-1).map((r) => r.id), ['c-b', 'c-d', 'c-c']);
+  move(first, 'is-up').handlers.click();
+  assert.equal(lifted.saved.length, 2, 'a move off the end saves nothing');
+});
+
+test("a row shows its conversation's instruction, three lines until clicked, and stays open across a redraw", () => {
+  const long = 'Find the cheapest price.\nCheck three shops.\nQuote the link.\nSay when it was checked.';
+  const lifted = liftAgents({
+    agents: [{ id: 'c-b' }],
+    list: [{ id: 'c-a', title: 'Planning' }, { id: 'c-b', title: 'Price Scout', instruction: `  ${long}\n` }],
+    choices,
+  });
+  const view = () => lifted.rows[0].children.find((c) => c.classList.contains('agent-instruction'));
+  assert.equal(view().textContent, long, 'the whole of it, trimmed; CSS clamps it to three lines');
+  assert.equal(view().tag, 'button', 'reachable by keyboard');
+  assert.equal(view().classList.contains('is-open'), false);
+  assert.equal(view().attrs['aria-expanded'], 'false');
+  view().handlers.click();
+  assert.equal(view().classList.contains('is-open'), true, 'redrawn open');
+  assert.equal(view().attrs['aria-expanded'], 'true');
+  lifted.render();
+  assert.equal(view().classList.contains('is-open'), true, 'and kept open by the next redraw');
+  view().handlers.click();
+  assert.equal(view().classList.contains('is-open'), false);
+
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  assert.match(css, /\.agent-instruction \{[^}]*-webkit-line-clamp: 3;/);
+  assert.match(css, /\.agent-instruction\.is-open \{[^}]*-webkit-line-clamp: unset;/);
 });

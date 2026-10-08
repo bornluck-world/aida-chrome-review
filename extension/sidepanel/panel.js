@@ -10345,6 +10345,52 @@ function ownInstruction(conversation) {
 
 /** Conversations whose instruction is being drafted, so a redraw keeps the row busy. */
 const draftingInstruction = new Set();
+/** Rows whose instruction is shown whole rather than in three lines, kept across redraws. */
+const instructionOpen = new Set();
+
+/**
+ * ↑ or ↓: the row trades places with its neighbour and the list is saved.
+ * The place is the name — `#a1`, `#a2` — so a move renames both rows.
+ */
+function moveButton(rows, index, step) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `linky agent-move ${step < 0 ? 'is-up' : 'is-down'}`;
+  button.textContent = step < 0 ? '↑' : '↓';
+  button.title = step < 0 ? 'Move up' : 'Move down';
+  button.setAttribute('aria-label', button.title);
+  const to = index + step;
+  button.disabled = to < 0 || to >= rows.length;
+  button.addEventListener('click', () => {
+    if (to < 0 || to >= rows.length) return;
+    const next = [...rows];
+    [next[index], next[to]] = [next[to], next[index]];
+    saveAgents(next);
+  });
+  return button;
+}
+
+/**
+ * The attached conversation's own instruction, under its row: three lines,
+ * and the whole of it on a click. Read-only — it is edited in that
+ * conversation's Instruction tab.
+ */
+function instructionView(id, text) {
+  const view = document.createElement('button');
+  view.type = 'button';
+  view.className = 'agent-instruction';
+  view.textContent = text;
+  const open = instructionOpen.has(id);
+  view.classList.toggle('is-open', open);
+  view.setAttribute('aria-expanded', String(open));
+  view.title = open ? 'Show less' : 'Show all of its instruction';
+  view.addEventListener('click', () => {
+    if (instructionOpen.has(id)) instructionOpen.delete(id);
+    else instructionOpen.add(id);
+    renderAgents();
+  });
+  return view;
+}
 
 /**
  * ↻ beside ×: draft an instruction for the attached conversation from what it
@@ -10473,10 +10519,12 @@ function renderAgents() {
     const actions = document.createElement('span');
     actions.className = 'agent-actions';
     const bare = Boolean(listed) && !ownInstruction(listed);
+    actions.append(moveButton(rows, index, -1), moveButton(rows, index, 1));
     if (listed) actions.append(rebuildButton(row, listed, bare));
     actions.append(remove);
 
     line.append(handle, pick, model, actions);
+    if (listed && !bare) line.append(instructionView(row.id, ownInstruction(listed)));
     if (bare) {
       // What the parent's model is told about this agent is its title and the
       // first line of its instruction. With no instruction of its own that
