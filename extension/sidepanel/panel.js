@@ -2068,28 +2068,11 @@ function syncToolRail() {
 }
 
 /** Every rail, from scratch. Called wherever the shape of the log can change. */
-/* ---------- Transcript: magnify and pan ---------- */
+/* ---------- Transcript: magnify ---------- */
 
 /** The steps − and + move through, as a browser's own zoom does. */
 const LOG_ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 let logZoom = 1;
-
-/** The width a line has at 100%, which a zoomed line is held at. */
-function measureLogWidth() {
-  const style = getComputedStyle(log);
-  const width = log.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-  if (width > 0) log.style.setProperty('--log-width', `${width}px`);
-}
-
-/**
- * Move the view where the reader put it — by zooming about the middle, or by
- * dragging. Every scroll the zoom makes goes through here and nowhere else, and
- * only ever on the reader's own input, so none of them can fight the poll.
- */
-function panLogTo(left, top) {
-  log.scrollLeft = left;
-  log.scrollTop = top;
-}
 
 /** The next step from `zoom` in `direction` (+1 or −1), or the same one at an end. */
 function nextLogZoom(zoom, direction) {
@@ -2100,19 +2083,30 @@ function nextLogZoom(zoom, direction) {
 }
 
 /**
- * Magnify the transcript, keeping whatever is in the middle of the view in the
- * middle — zooming about the top-left corner would throw away your place.
+ * Keep the reader's place across a zoom. The one scroll the magnifier makes,
+ * and only ever on the reader's own input, so it cannot fight the poll.
+ */
+function holdLogPlace(top) {
+  log.scrollTop = top;
+}
+
+/**
+ * Magnify the transcript: the text gets larger and wraps to the panel's width,
+ * as reading glasses would want it — no line wider than the panel, nothing to
+ * pan across (D305). It used to hold each line at its 100% width, which made
+ * a magnified transcript a strip to drag sideways through.
+ *
+ * Whatever is in the middle of the view stays in the middle, by height:
+ * zooming about the top would throw away your place.
  */
 function setLogZoom(next) {
   const zoom = Math.min(LOG_ZOOMS.at(-1), Math.max(LOG_ZOOMS[0], next));
   if (zoom === logZoom) return;
-  const midX = (log.scrollLeft + log.clientWidth / 2) / Math.max(1, log.scrollWidth);
   const midY = (log.scrollTop + log.clientHeight / 2) / Math.max(1, log.scrollHeight);
   logZoom = zoom;
-  measureLogWidth();
   log.style.setProperty('--log-zoom', String(zoom));
   log.classList.toggle('is-zoomed', zoom !== 1);
-  panLogTo(zoom === 1 ? 0 : midX * log.scrollWidth - log.clientWidth / 2, midY * log.scrollHeight - log.clientHeight / 2);
+  holdLogPlace(midY * log.scrollHeight - log.clientHeight / 2);
   renderLogZoom();
   renderRails();
 }
@@ -2142,46 +2136,6 @@ log.addEventListener('wheel', (event) => {
   setLogZoom(nextLogZoom(logZoom, zoomWheel < 0 ? 1 : -1));
   zoomWheel = 0;
 }, { passive: false });
-
-/*
- * Drag to pan, with a mouse, while zoomed. Touch and a trackpad already pan a
- * box that scrolls both ways. Not from a control — a button, a link, a field,
- * a fold — and not until the pointer has moved, so a click is still a click.
- * While zoomed a drag pans rather than selecting; a double-click still selects
- * a word, and 100% gives selection back whole.
- */
-const PAN_FROM = 'a, button, input, textarea, select, summary, label, [contenteditable="true"]';
-let pan = null;
-log.addEventListener('pointerdown', (event) => {
-  if (logZoom === 1 || event.pointerType !== 'mouse' || event.button !== 0) return;
-  if (event.target.closest?.(PAN_FROM)) return;
-  pan = { id: event.pointerId, x: event.clientX, y: event.clientY, left: log.scrollLeft, top: log.scrollTop, moved: false };
-});
-log.addEventListener('pointermove', (event) => {
-  if (!pan || event.pointerId !== pan.id) return;
-  const dx = event.clientX - pan.x;
-  const dy = event.clientY - pan.y;
-  if (!pan.moved) {
-    if (Math.hypot(dx, dy) < 4) return;
-    pan.moved = true;
-    log.setPointerCapture?.(pan.id);
-    log.classList.add('is-panning');
-    window.getSelection?.()?.removeAllRanges();
-  }
-  event.preventDefault();
-  panLogTo(pan.left - dx, pan.top - dy);
-});
-const endPan = (event) => {
-  if (!pan || event.pointerId !== pan.id) return;
-  if (pan.moved) log.releasePointerCapture?.(pan.id);
-  log.classList.remove('is-panning');
-  pan = null;
-};
-log.addEventListener('pointerup', endPan);
-log.addEventListener('pointercancel', endPan);
-
-// The panel resized: a zoomed line keeps the new 100% width.
-new ResizeObserver(() => { if (logZoom !== 1) measureLogWidth(); }).observe(log);
 renderLogZoom();
 
 function renderRails() {

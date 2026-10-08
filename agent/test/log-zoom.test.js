@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 /**
- * Magnifying and panning the transcript, the name box taking focus after a
+ * Magnifying the transcript, the name box taking focus after a
  * switch, and the machine name no longer called "model" (D269). Lifted and run
  * where there is behaviour to run (D139).
  */
@@ -44,8 +44,7 @@ function lift() {
   const api = new Function('log', 'el', 'getComputedStyle', 'renderRails', `
     ${ZOOMS}
     let logZoom = 1;
-    ${source('measureLogWidth')}
-    ${source('panLogTo')}
+    ${source('holdLogPlace')}
     ${source('nextLogZoom')}
     ${source('setLogZoom')}
     ${source('renderLogZoom')}
@@ -63,15 +62,16 @@ test('− and + step through the zooms and stop at the ends', () => {
   assert.equal(nextLogZoom(1.1, 1), 1.5, 'between steps, the next one up');
 });
 
-test('magnifying holds each line at its 100% width, so the transcript gets wider and can be panned', () => {
+test('magnifying makes the text larger and lets it wrap: nothing to pan across (D305)', () => {
   const { setLogZoom, log, ids, rails } = lift();
   setLogZoom(2);
   assert.equal(log.props['--log-zoom'], '2');
-  assert.equal(log.props['--log-width'], '338px', 'the width at 100%, less the padding');
+  assert.equal(log.props['--log-width'], undefined, 'no line held at its 100% width');
   assert.ok(log.classes.has('is-zoomed'));
-  assert.ok(log.scrollWidth > log.clientWidth, 'wider than the panel: there is somewhere to pan');
+  assert.equal(log.scrollLeft, 0, 'never scrolled sideways');
   assert.equal(ids.logZoomReset.textContent, '200%');
   assert.equal(rails(), 1, 'the rails are redrawn for the new positions');
+  assert.doesNotMatch(panelJs, /function (measureLogWidth|panLogTo)\(|is-panning|setPointerCapture\(pan/, 'no drag to pan');
 });
 
 test('the middle of the view stays in the middle', () => {
@@ -93,15 +93,15 @@ test('100% gives the transcript back as it was, and the buttons say where the en
   assert.equal(ids.logZoomOut.disabled, true);
 });
 
-test('zoom, not transform, so the scroll height and following the reply stay true', () => {
+test('zoom, not transform, so the scroll height and following the reply stay true; and it wraps', () => {
   const rule = panelCss.match(/\.log\.is-zoomed > \* \{[^}]*\}/s)?.[0] ?? '';
   assert.match(rule, /zoom: var\(--log-zoom, 1\);/);
-  assert.match(rule, /width: var\(--log-width, auto\);/);
-  assert.doesNotMatch(rule, /transform/);
-  assert.match(panelCss, /\.log\.is-zoomed \{ overflow-x: auto;/);
+  assert.doesNotMatch(rule, /width|transform/, 'left to wrap at the panel width');
+  assert.doesNotMatch(panelCss, /\.log\.is-zoomed \{ overflow-x: auto;/);
+  assert.match(panelCss, /\n\.log \{[^}]*overflow-x: hidden;/s, 'the transcript never scrolls sideways');
 });
 
-test('the buttons sit over the transcript, top right, and the rails stay unpositioned', () => {
+test('the buttons sit over the transcript, top left, and the rails stay unpositioned', () => {
   const frame = panelHtml.indexOf('<div class="log-frame">');
   const logAt = panelHtml.indexOf('<main id="log"');
   const zoom = panelHtml.indexOf('id="logZoom"');
@@ -111,7 +111,8 @@ test('the buttons sit over the transcript, top right, and the rails stay unposit
   const zoomRule = panelCss.match(/\n\.log-zoom \{[^}]*\}/s)?.[0] ?? '';
   assert.match(zoomRule, /position: absolute;/);
   assert.match(zoomRule, /top: 6px;/);
-  assert.match(zoomRule, /right: 16px;/);
+  assert.match(zoomRule, /left: 6px;/);
+  assert.doesNotMatch(zoomRule, /right:/);
 });
 
 test('focus in the name box no longer holds the conversation still; typing in it does', () => {

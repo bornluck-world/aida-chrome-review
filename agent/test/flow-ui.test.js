@@ -207,12 +207,13 @@ test('no polled list scrolls itself on every render', () => {
   const sentBody = panelJs.slice(sent, panelJs.indexOf('\n}\n', sent));
   assert.match(sentBody, /^\s*log\.scrollTop = log\.scrollHeight;$/m);
   assert.equal([...panelJs.matchAll(/readerSent\(\);/g)].length, 1, 'send is the only caller');
-  // And `panLogTo`, the transcript zoom's: it moves the view only where the
-  // reader puts it, from the zoom buttons and a drag, never from a render (D269).
-  const panAt = panelJs.indexOf('function panLogTo(');
+  // And `holdLogPlace`, the transcript zoom's: it keeps the reader's place
+  // across a zoom, from the zoom buttons and the wheel, never from a render
+  // (D269, D305 — there is no drag to pan any more).
+  const panAt = panelJs.indexOf('function holdLogPlace(');
   const panBody = panelJs.slice(panAt, panelJs.indexOf('\n}\n', panAt));
-  assert.equal([...panelJs.matchAll(/(?<!function )panLogTo\(/g)].length, 2, 'the zoom and the drag are the only callers');
-  assert.match(panelJs.slice(panelJs.indexOf('function setLogZoom(')).slice(0, 1200), /panLogTo\(/);
+  assert.equal([...panelJs.matchAll(/(?<!function )holdLogPlace\(/g)].length, 1, 'the zoom is the only caller');
+  assert.match(panelJs.slice(panelJs.indexOf('function setLogZoom(')).slice(0, 1200), /holdLogPlace\(/);
   const scrolls = [...panelJs.replace(sentBody, '').replace(panBody, '').matchAll(/^.*scrollTop = .*$/gm)].map((m) => m[0].trim());
   assert.ok(scrolls.length >= 3, 'expected the chat log and both histories');
   for (const line of scrolls) {

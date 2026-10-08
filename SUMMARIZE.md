@@ -301,6 +301,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D302](#d302) | The screen stays on while a turn runs, a scheduled command waits, the panel is open, or Setup says always | 2026-10-08 |
 | [D303](#d303) | Overview shows what the conversation is doing now, its subagent calls, and the agents it can ask | 2026-10-08 |
 | [D304](#d304) | "Always keep the display on" is on by default; unticking it is remembered | 2026-10-08 |
+| [D305](#d305) | The transcript magnifier enlarges the text and wraps it to the panel; no panning; buttons top left | 2026-10-08 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -16353,3 +16354,33 @@ waits for Allow, and only the machine otherwise.
 Tests: `power.test.js` — a fresh store holds display from the first restore and
 unticking is kept and released; the other power tests start unticked
 explicitly, since they are about the other holds; the box is drawn `checked`.
+
+## D305
+
+**The transcript magnifier makes the text larger and wraps it to the panel's
+width — no line wider than the panel, nothing to pan — and its buttons sit top
+left.** 2026-10-08.
+
+[D269](#d269) zoomed each line with CSS `zoom` and held it at its 100% width
+(`--log-width`), so a magnified transcript became a strip wider than the panel,
+panned by dragging. Read as a font-size change that then had to be scrolled
+sideways; what was wanted is larger text that still wraps.
+
+The width hold is gone: `.log.is-zoomed > *` keeps only
+`zoom: var(--log-zoom, 1)`, and an auto-width line wraps at the panel's width
+in its zoomed size. `.log` already hides the horizontal axis. `measureLogWidth`,
+`panLogTo`, the drag-to-pan pointer handlers and the resize observer are
+removed; the one scroll the zoom makes — keeping the middle of the view in the
+middle, by height — goes through `holdLogPlace`, which the auto-scroll guard
+test names as the only exemption besides `readerSent`. −, +, the level button
+and Ctrl/⌘ + wheel (a trackpad pinch) work as before; the level is per panel,
+not saved. The buttons moved from top right to top left (`left: 6px`).
+
+Checked in headless Chrome at 200% in a 300 px column: text 300 px wide and
+wrapped onto more lines, the transcript's scroll width equal to its client
+width, a code block keeping its own scroll inside the column.
+
+Tests: `log-zoom.test.js` — no width held, nothing scrolled sideways, no pan
+code; the CSS rule has `zoom` and no width or transform; the buttons top left.
+`flow-ui.test.js` — the auto-scroll guard names `holdLogPlace`, called only by
+the zoom.
