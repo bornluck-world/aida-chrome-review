@@ -8773,6 +8773,8 @@ function startLive() {
       // conversation's agents changing may make it this one's parent, or not.
       refreshManageSoon();
       if (event.change === 'agents' && activeView === 'chat' && chatSection === 'agents') refreshAgentLinks();
+      // A turn here starting or ending, or its agents changing, is Now's too.
+      if (activeView === 'chat' && overviewOpen()) refreshOverviewNow();
       return;
     }
     if (event?.type === 'scheduler_changed') {
@@ -9974,6 +9976,9 @@ let sentBlocks = [];
 async function refreshSentBody() {
   const pre = el('sentText');
   if (!pre) return;
+  // Every reason to recompose the request — another conversation opened, its
+  // agents or model changed — is a reason to read Now and Agents again.
+  refreshOverviewNow();
   const provider = selectedProvider ?? defaultProvider;
   if (!provider) {
     lastPreview = null;
@@ -10298,6 +10303,105 @@ el('sentView')?.addEventListener('click', () => {
 
 /** True when the Overview pane is the one on screen — the only time it is worth composing. */
 const overviewOpen = () => chatSection === 'overview';
+
+/*
+ * Overview's Now and Agents (D303).
+ *
+ * Now is this conversation's turn as the agent has it — running or parked,
+ * which model, how long, which round, the command running or waiting for
+ * Allow — and each subagent call it has out. Agents is who it can ask, with
+ * the model each answers with. Read from the agent's turn list rather than
+ * from this page's own stream, so a turn started on another device, by the
+ * scheduler or through the API shows here too.
+ */
+const OVERVIEW_TICK_MS = 2_000;
+let overviewTimer = null;
+
+function elapsedLabel(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+/** What a subagent call is doing, in words, from its last progress phase. */
+function agentCallPhase(call) {
+  if (call.request?.command) return `waiting for Allow: ${call.request.command}`;
+  switch (call.phase) {
+    case 'writing': return Number.isFinite(call.chars) ? `writing (${call.chars.toLocaleString()} chars)` : 'writing';
+    case 'tool': return 'running a command';
+    case 'error': return 'hit an error';
+    case 'started': return 'started';
+    default: return call.phase || 'starting';
+  }
+}
+
+/**
+ * The Now lines for one turn snapshot, or for none. Each is `[text, kind]`:
+ * `''` for the turn, `sub` for what is under it, `wait` for something waiting
+ * on a person, `idle` for nothing running.
+ */
+function overviewTurnLines(turn) {
+  if (!turn || (turn.state !== 'running' && turn.state !== 'paused')) return [['Idle — no turn running.', 'idle']];
+  const lines = [];
+  const took = Number.isFinite(turn.startedAt) ? elapsedLabel((turn.now ?? Date.now()) - turn.startedAt) : null;
+  const model = turn.model ? displayChoiceLabel(`${turn.provider ?? ''}::${turn.model}`) : null;
+  const head = turn.state === 'paused' ? 'Parked — waiting for someone to answer' : 'Running';
+  lines.push([[head, model, took, turn.rounds ? `round ${turn.rounds}` : null].filter(Boolean).join(' · '), turn.state === 'paused' ? 'wait' : '']);
+  for (const run of turn.runs ?? []) {
+    if (run.agent) continue;
+    if (run.state === 'awaiting_approval') lines.push([`Waiting for Allow: ${run.command ?? 'a command'}`, 'wait']);
+    else if (run.state === 'running') lines.push([`Running: ${run.command ?? 'a command'}`, 'sub']);
+  }
+  for (const call of turn.agents ?? []) {
+    const who = [call.agent?.name, call.agent?.title].filter(Boolean).join(' ');
+    lines.push([`Agent ${who || '?'} — ${agentCallPhase(call)}`, call.request?.command ? 'wait' : 'sub']);
+  }
+  return lines;
+}
+
+/** The Agents lines: each attached conversation and the model it answers with. */
+function overviewAgentLines(agents, list) {
+  if (!Array.isArray(agents) || !agents.length) return [['None attached — add one on the Agents tab.', 'idle']];
+  return agents.map((entry, index) => {
+    const found = list.find((s) => s.id === entry.id);
+    const title = found ? (found.title || 'Untitled') : 'a conversation that is gone';
+    const model = entry.provider ? displayChoiceLabel(`${entry.provider}::${entry.model ?? ''}`) : 'its own model';
+    return [`#a${index + 1} ${title} · ${model}`, found ? '' : 'idle'];
+  });
+}
+
+function paintNowLines(host, lines) {
+  if (!host) return;
+  host.replaceChildren(...lines.map(([text, kind]) => {
+    const row = document.createElement('div');
+    row.className = kind ? `now-line is-${kind}` : 'now-line';
+    row.textContent = text;
+    return row;
+  }));
+}
+
+/** Read this conversation's turn and draw Now and Agents; keep ticking while one runs. */
+async function refreshOverviewNow() {
+  clearTimeout(overviewTimer);
+  overviewTimer = null;
+  if (!overviewOpen()) return;
+  const id = session?.id ?? null;
+  paintNowLines(el('overviewAgents'), overviewAgentLines(session?.agents, sessionList));
+  if (!id) {
+    paintNowLines(el('overviewNow'), overviewTurnLines(null));
+    return;
+  }
+  const res = await send(MSG.TURNS);
+  if (!overviewOpen() || session?.id !== id) return;
+  const turns = res.ok ? (res.data?.turns ?? []) : [];
+  const live = turns
+    .filter((t) => t.sessionId === id && (t.state === 'running' || t.state === 'paused'))
+    .sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0] ?? null;
+  paintNowLines(el('overviewNow'), res.ok ? overviewTurnLines(live) : [['Could not ask the agent what is running.', 'idle']]);
+  if (live) overviewTimer = setTimeout(refreshOverviewNow, OVERVIEW_TICK_MS);
+}
 
 /* ---------- Chat: agents ---------- */
 

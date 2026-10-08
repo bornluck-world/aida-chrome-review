@@ -992,6 +992,20 @@ body.panel {
   color: var(--muted);
 }
 .sent-size { margin-left: auto; font-family: var(--mono); font-weight: 400; }
+/* Overview's Now and Agents (D303): one line each, the state first. */
+.overview-now {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 10px;
+  font-size: 12px;
+  word-break: break-word;
+}
+.overview-now .now-line { color: var(--fg); }
+.overview-now .now-line.is-sub { padding-left: 12px; color: var(--muted); }
+.overview-now .now-line.is-idle { color: var(--muted); }
+.overview-now .now-line.is-wait { color: var(--warn); }
+
 .sent-tools {
   margin-top: 4px;
   font-family: var(--mono);

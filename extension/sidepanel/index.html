@@ -1191,6 +1191,16 @@
         from the real request.
       -->
       <section class="chat-section" id="chatOverviewPanel" hidden>
+        <!-- What this conversation is doing now, and the agents it can ask
+             (D303): read from the agent's turn list while the tab is open. -->
+        <div class="section-head">
+          <span>Now</span>
+        </div>
+        <div class="overview-now" id="overviewNow">…</div>
+        <div class="section-head">
+          <span>Agents</span>
+        </div>
+        <div class="overview-now" id="overviewAgents">…</div>
         <div class="section-head">
           <span>Sent to the model</span>
           <button type="button" class="linky sent-view" id="sentView"

@@ -299,6 +299,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D300](#d300) | A round's reasoning sits in the turn's box, right before the command it produced | 2026-10-08 |
 | [D301](#d301) | Markdown a model writes: links with brackets and titles, www and email, entities, tasks, callouts, `math` fences; TeX layout | 2026-10-08 |
 | [D302](#d302) | The screen stays on while a turn runs, a scheduled command waits, the panel is open, or Setup says always | 2026-10-08 |
+| [D303](#d303) | Overview shows what the conversation is doing now, its subagent calls, and the agents it can ask | 2026-10-08 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -16290,4 +16291,46 @@ recorder, so no test starts a real `caffeinate`. 5 mutations, all caught (the
 late-exit one only after its test was added).
 
 Root `npm test`: 1,785 total, 1,770 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
+
+## D303
+
+**Overview shows Now and Agents above "Sent to the model": this
+conversation's turn as the agent has it, each subagent call it has out, and
+the agents it can ask.** 2026-10-08.
+
+Overview showed only the request the next send would make. A conversation
+mid-turn, or one with a subagent working for it, looked exactly like an idle
+one there.
+
+**Now** is read from the agent's turn list (`MSG.TURNS`), the newest running
+or parked turn of this conversation — not from this page's own stream, so a
+turn started on another device, by the scheduler ([D287](#d287)) or through the
+API ([D293](#d293)) shows as well. It reads `Running · ‹model› · 1m 23s · round
+3`, or `Parked — waiting for someone to answer`; under it the command running
+now, a command waiting for Allow (in the warning colour), and one line per
+subagent call from the snapshot's `agents` — `Agent #a1 Scout — writing (1,234
+chars)`, `running a command`, `waiting for Allow: ‹command›`. A subagent call's
+own `ask_agent` run is left out of the commands, since it has its line among
+the agents. Otherwise `Idle — no turn running.`
+
+**Agents** is `session.agents`, numbered `#a1`… by row as the Agents tab and the
+tool number them ([D265](#d265)), each with the model it answers with — "its
+own model" or the chosen one — and a greyed row for an attached conversation
+that is gone. `None attached` when empty.
+
+**When it is read:** whenever `refreshSentBody` runs (opening the tab,
+switching conversation, a model or agents change), on an `activity` frame
+while Overview is showing, and every 2 s while a turn is live — only then, so
+an idle Overview asks once.
+
+Tests: `overview-now.test.js` (7) — the markup's order; idle; a running turn's
+head, its running and waiting commands, a subagent call kept out of them; a
+parked turn; each subagent phase; the agents list with its own model, a chosen
+one and a gone one; the refresh reading this conversation's newest live turn,
+ticking only while one runs, not asking while Overview is hidden, and saying so
+when the agent cannot be asked. `manage-ui.test.js`: the `activity` handler's
+shape allows the added Overview line. 3 mutations, all caught.
+
+Root `npm test`: 1,792 total, 1,777 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.

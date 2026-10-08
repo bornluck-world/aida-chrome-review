@@ -1,0 +1,149 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+/**
+ * Overview's Now and Agents (D303): this conversation's turn as the agent
+ * has it, its subagent calls, and the agents it can ask. Lifted and run
+ * (D139) against a small stand-in for the DOM.
+ */
+
+const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+const panelHtml = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
+const source = (name) => {
+  const at = panelJs.indexOf(`function ${name}(`);
+  assert.ok(at >= 0, `${name} is in panel.js`);
+  const from = panelJs.slice(at - 6, at) === 'async ' ? at - 6 : at;
+  return panelJs.slice(from, panelJs.indexOf('\n}\n', at) + 2);
+};
+
+function node(tag) {
+  const n = { tag, className: '', textContent: '', children: [] };
+  n.replaceChildren = (...kids) => { n.children = kids; };
+  return n;
+}
+
+function lift({ session = null, sessionList = [], turns = [], ok = true, open = true } = {}) {
+  const ids = { overviewNow: node('div'), overviewAgents: node('div') };
+  const asked = [];
+  const timers = [];
+  const scope = {
+    document: { createElement: node },
+    el: (id) => ids[id],
+    displayChoiceLabel: (key) => key.replace('::', ' · '),
+    overviewOpen: () => open,
+    send: async (type) => { asked.push(type); return ok ? { ok: true, data: { turns } } : { ok: false }; },
+    MSG: { TURNS: 'turns' },
+    session,
+    sessionList,
+    OVERVIEW_TICK_MS: 2000,
+    overviewTimer: null,
+    setTimeout: (fn, ms) => { timers.push(ms); return 1; },
+    clearTimeout: () => {},
+  };
+  const names = ['elapsedLabel', 'agentCallPhase', 'overviewTurnLines', 'overviewAgentLines', 'paintNowLines', 'refreshOverviewNow'];
+  const code = `${names.map(source).join('\n')}\nreturn { ${names.join(', ')} };`;
+  // eslint-disable-next-line no-new-func
+  const fns = new Function(...Object.keys(scope), code)(...Object.values(scope));
+  const text = (id) => ids[id].children.map((c) => [c.textContent, c.className]);
+  return { ...fns, ids, asked, timers, text };
+}
+
+test('the Overview has Now and Agents above what is sent', () => {
+  const now = panelHtml.indexOf('id="overviewNow"');
+  const agents = panelHtml.indexOf('id="overviewAgents"');
+  const sent = panelHtml.indexOf('id="sentText"');
+  assert.ok(now > 0 && now < agents && agents < sent);
+  assert.match(panelJs, /async function refreshSentBody\(\) \{\n  const pre = el\('sentText'\);\n  if \(!pre\) return;\n[^]*?refreshOverviewNow\(\);/);
+});
+
+test('idle when no turn is running', () => {
+  const { overviewTurnLines } = lift();
+  assert.deepEqual(overviewTurnLines(null), [['Idle — no turn running.', 'idle']]);
+  assert.deepEqual(overviewTurnLines({ state: 'done' }), [['Idle — no turn running.', 'idle']]);
+});
+
+test('a running turn: model, time, round, the command running and the one waiting for Allow', () => {
+  const { overviewTurnLines } = lift();
+  const lines = overviewTurnLines({
+    state: 'running', provider: 'codex', model: 'gpt-5.5', startedAt: 0, now: 83_000, rounds: 3,
+    runs: [
+      { jobId: 'j1', state: 'done', command: 'ls' },
+      { jobId: 'j2', state: 'running', command: 'npm test' },
+      { jobId: 'j3', state: 'awaiting_approval', command: 'rm -rf build' },
+      { jobId: 'a-1', state: 'running', command: 'ask_agent #a1: x', agent: { name: '#a1' } },
+    ],
+  });
+  assert.deepEqual(lines, [
+    ['Running · codex · gpt-5.5 · 1m 23s · round 3', ''],
+    ['Running: npm test', 'sub'],
+    ['Waiting for Allow: rm -rf build', 'wait'],
+  ], 'a subagent call is listed with the agents, not as a command');
+});
+
+test('a parked turn says it is waiting for someone', () => {
+  const { overviewTurnLines } = lift();
+  const [head] = overviewTurnLines({ state: 'paused', startedAt: 0, now: 5_000 });
+  assert.deepEqual(head, ['Parked — waiting for someone to answer · 5s', 'wait']);
+});
+
+test('each subagent call out: which agent and what it is doing', () => {
+  const { overviewTurnLines } = lift();
+  const lines = overviewTurnLines({
+    state: 'running', startedAt: 0, now: 0,
+    agents: [
+      { callId: 'c1', agent: { name: '#a1', title: 'Scout' }, phase: 'writing', chars: 1234 },
+      { callId: 'c2', agent: { name: '#a2', title: 'Coder' }, phase: 'tool' },
+      { callId: 'c3', agent: { name: '#a3', title: 'Ops' }, phase: 'approval', request: { command: 'deploy' } },
+      { callId: 'c4', agent: { name: '#a4' }, phase: 'started' },
+    ],
+  });
+  assert.deepEqual(lines.slice(1), [
+    ['Agent #a1 Scout — writing (1,234 chars)', 'sub'],
+    ['Agent #a2 Coder — running a command', 'sub'],
+    ['Agent #a3 Ops — waiting for Allow: deploy', 'wait'],
+    ['Agent #a4 — started', 'sub'],
+  ]);
+});
+
+test('the attached agents, numbered as the Agents tab numbers them, with their model', () => {
+  const { overviewAgentLines } = lift();
+  const list = [{ id: 'c-b', title: 'Scout' }, { id: 'c-c', title: '' }];
+  assert.deepEqual(overviewAgentLines([
+    { id: 'c-b', provider: null, model: null },
+    { id: 'c-c', provider: 'codex', model: 'gpt-5.5' },
+    { id: 'c-gone', provider: null, model: null },
+  ], list), [
+    ['#a1 Scout · its own model', ''],
+    ['#a2 Untitled · codex · gpt-5.5', ''],
+    ['#a3 a conversation that is gone · its own model', 'idle'],
+  ]);
+  assert.deepEqual(overviewAgentLines(null, list), [['None attached — add one on the Agents tab.', 'idle']]);
+});
+
+test('refresh reads this conversation\'s live turn, newest first, and ticks only while one runs', async () => {
+  const turns = [
+    { sessionId: 'c-other', state: 'running', startedAt: 9 },
+    { sessionId: 'c-me', state: 'done', startedAt: 8 },
+    { sessionId: 'c-me', state: 'running', startedAt: 5, now: 5, model: 'm', provider: 'p' },
+  ];
+  const live = lift({ session: { id: 'c-me', agents: [{ id: 'c-b' }] }, sessionList: [{ id: 'c-b', title: 'Scout' }], turns });
+  await live.refreshOverviewNow();
+  assert.deepEqual(live.asked, ['turns']);
+  assert.equal(live.text('overviewNow')[0][0], 'Running · p · m · 0s');
+  assert.deepEqual(live.text('overviewAgents'), [['#a1 Scout · its own model', 'now-line']]);
+  assert.deepEqual(live.timers, [2000], 'read again while it runs');
+
+  const idle = lift({ session: { id: 'c-me' }, turns: [{ sessionId: 'c-me', state: 'done' }] });
+  await idle.refreshOverviewNow();
+  assert.deepEqual(idle.text('overviewNow'), [['Idle — no turn running.', 'now-line is-idle']]);
+  assert.deepEqual(idle.timers, [], 'nothing running: no ticking');
+
+  const shut = lift({ session: { id: 'c-me' }, turns, open: false });
+  await shut.refreshOverviewNow();
+  assert.deepEqual(shut.asked, [], 'not asked while Overview is not showing');
+
+  const down = lift({ session: { id: 'c-me' }, ok: false });
+  await down.refreshOverviewNow();
+  assert.match(down.text('overviewNow')[0][0], /Could not ask the agent/);
+});
