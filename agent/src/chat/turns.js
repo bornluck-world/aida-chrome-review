@@ -94,6 +94,16 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
   const HOLD_AFTER_MS = 15_000;
 
   /**
+   * The level a turn holds the machine at (D302): the screen stays on while it
+   * runs, and only the machine while it is parked on an approval nobody is
+   * reading. Only once the turn has taken its hold.
+   */
+  function holdAt(turn) {
+    if (!awake || !turn.holding || TERMINAL.has(turn.state)) return;
+    turn.keepAwake = awake.hold(turn.id, turn.state === TURN_STATE.PAUSED ? 'system' : 'display');
+  }
+
+  /**
    * Park or unpark a turn according to whether anyone is reading it.
    *
    * Only ever about a command awaiting approval. A turn with nothing pending
@@ -112,6 +122,8 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
       if (jobs.pauseApproval(pending.jobId)) {
         turn.state = TURN_STATE.PAUSED;
         log.info('turn_parked', { id: turn.id, jobId: pending.jobId });
+        // Nobody is there to answer, so nobody needs the screen (D302).
+        holdAt(turn);
       }
       return;
     }
@@ -119,6 +131,7 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
     if (turn.subscribers > 0 && turn.state === TURN_STATE.PAUSED) {
       jobs.resumeApproval(pending.jobId);
       turn.state = TURN_STATE.RUNNING;
+      holdAt(turn);
       log.info('turn_resumed', { id: turn.id, jobId: pending.jobId });
       // Asked again rather than left as a card that was drawn before you went
       // away: the reader coming back is a different person from the one who
@@ -401,7 +414,8 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
     Object.defineProperty(turn, 'stopped', { get: () => turn.controller.signal.aborted });
 
     /*
-     * Hold the machine up, once this turn has proved it is not a quick one.
+     * Hold the machine up — and the screen on, while it runs (D302) — once
+     * this turn has proved it is not a quick one.
      *
      * On a timer rather than at `start` so an ordinary question never touches
      * the power state, and taken by the *turn* rather than by whoever is
@@ -415,7 +429,7 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
     turn.holding = false;
     turn.holdTimer = setTimeout(() => {
       if (!awake || TERMINAL.has(turn.state)) return;
-      turn.keepAwake = awake.hold(turn.id);
+      turn.keepAwake = awake.hold(turn.id, turn.state === TURN_STATE.PAUSED ? 'system' : 'display');
       turn.holding = turn.keepAwake.held;
     }, HOLD_AFTER_MS);
     turn.holdTimer.unref?.();

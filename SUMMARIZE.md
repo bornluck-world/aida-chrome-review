@@ -298,6 +298,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D299](#d299) | TeX in an answer is drawn: `$$`, `$`, `\[ \]`, `\( \)`, as Unicode and nodes, no library | 2026-10-08 |
 | [D300](#d300) | A round's reasoning sits in the turn's box, right before the command it produced | 2026-10-08 |
 | [D301](#d301) | Markdown a model writes: links with brackets and titles, www and email, entities, tasks, callouts, `math` fences; TeX layout | 2026-10-08 |
+| [D302](#d302) | The screen stays on while a turn runs, a scheduled command waits, the panel is open, or Setup says always | 2026-10-08 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -16228,3 +16229,65 @@ equations, display limits, a fenced fraction, an overbrace, a box, and the
 inline forms. `markdown-more.test.js` (17 tests) covers each, parsed and
 drawn; nine mutations, each caught. Root `npm test`: 1,769 total, 1,753
 passing, 3 failing — the two from before and the D265 timing flake.
+
+## D302
+
+**The screen is kept on while aida is in use, and the Setup page can keep it
+on always; otherwise only the machine is held, and only while busy.**
+2026-10-08.
+
+[D57](#d57) and the agent's own hold (`desktop/awake.js`) were `system` only,
+on purpose; [D292](#d292) added `display` for an open panel. Closing the panel
+let the screen sleep under a turn that was still running, which is not what
+"keep it awake while it works" means to the person watching it.
+
+| When | Held at | By |
+| --- | --- | --- |
+| The panel is open | display | the extension (`chrome.power`, D292) |
+| A chat turn is running — panel, web panel, API or scheduled prompt — after its first 15 s | display | the agent |
+| A scheduled command is waiting for Allow | display | the agent |
+| "Always keep the display on" is ticked on Setup | display | the extension |
+| A long Flow run, a turn parked on an unread approval | system | either |
+| Nothing | none | — |
+
+**The agent's hold has levels.** `createKeepAwake` keeps a map of holder →
+`system` | `display` and runs one process at the strongest: `caffeinate -s` or
+`-d -s` on macOS, `SetThreadExecutionState` with or without
+`ES_DISPLAY_REQUIRED` on Windows (`windowsScript(level)`; `WINDOWS_SCRIPT` is
+still the system one), `systemd-inhibit --what=idle:sleep` on Linux, where idle
+covers the screen already. A level change kills the process and starts one at
+the new level. The old process exits *after* `kill()` returns, by signal, so
+each child's handlers check it is still the current one — without that the
+late exit read as the new hold lost.
+
+**Turns ask for display** at the 15 s mark, as they asked for system before: a
+quick question never touches power, and no screen sleeps inside 15 s. A turn
+parked on an approval nobody is reading (`reconsiderPause`) drops to `system` —
+a screen lit all night for a question nobody is there to answer is the
+intrusion D57 refused — and goes back to `display` when a reader returns.
+Scheduled and API turns are turns, so they are covered by the same rule, with
+or without Chrome.
+
+**A scheduled command's approval** holds `display` under
+`task:<taskId>:<jobId>` from the moment it asks until it is answered or times
+out, then gives it back.
+
+**The setting** is `keepDisplayOn` in the extension's storage, with no expiry:
+`settle` in `power.js` asks for `display` when it is set, whatever else holds.
+The Setup page applies it itself (`setKeepDisplayOn`; an extension page has
+`chrome.power` too), and every worker start and keepalive alarm re-asserts it.
+It lives in Chrome, so it holds only while Chrome runs; turns are the agent's
+and do not need Chrome.
+
+Tests: `keep-awake.test.js` (+4) — each platform's display form; the strongest
+level held, restarted on a change and back down on release; a replaced process
+exiting late not read as a lost hold; a turn held at display after 15 s, system
+when parked, display when read again. `power.test.js` (+3) — the setting over a
+run's hold and a closed panel, restored by the worker, unticked back to the run
+or to a release; the Setup page's box. `scheduler-command.test.js` (+1) —
+display while the Allow waits, released after; the kit's keep-awake is a
+recorder, so no test starts a real `caffeinate`. 5 mutations, all caught (the
+late-exit one only after its test was added).
+
+Root `npm test`: 1,785 total, 1,770 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.

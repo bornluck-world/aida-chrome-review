@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 
-import { createKeepAwake, WINDOWS_SCRIPT } from '../src/desktop/awake.js';
+import { createKeepAwake, WINDOWS_SCRIPT, windowsScript } from '../src/desktop/awake.js';
 
 /**
  * The agent's own hold on the machine.
@@ -47,17 +47,91 @@ test('each platform is held by a living process, not a flag', () => {
   }
 });
 
-test('system sleep only — never the display', () => {
-  // Keeping a machine up is what an unattended run needs; keeping the screen
-  // lit all night is a far more intrusive thing to do to someone's hardware,
-  // and `power.js` made the same call for the same reason.
+test('system by default; display keeps the screen on too (D302)', () => {
   const mac = fakeSpawn();
   createKeepAwake({ platform: 'darwin', spawnFn: mac.fn }).hold('n-1');
-  assert.deepEqual(mac.calls[0].args, ['-s'], 'caffeinate -s, not -d');
+  assert.deepEqual(mac.calls[0].args, ['-s'], 'caffeinate -s, not -d, unless asked');
+  const macDisplay = fakeSpawn();
+  createKeepAwake({ platform: 'darwin', spawnFn: macDisplay.fn }).hold('n-1', 'display');
+  assert.deepEqual(macDisplay.calls[0].args, ['-d', '-s']);
 
   const linux = fakeSpawn();
-  createKeepAwake({ platform: 'linux', spawnFn: linux.fn }).hold('n-1');
+  createKeepAwake({ platform: 'linux', spawnFn: linux.fn }).hold('n-1', 'display');
   assert.match(linux.calls[0].args.join(' '), /--what=idle:sleep/);
+
+  const win = fakeSpawn();
+  createKeepAwake({ platform: 'win32', spawnFn: win.fn }).hold('n-1', 'display');
+  // ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED.
+  assert.match(win.calls[0].args.at(-1), /SetThreadExecutionState\(2147483651\)/);
+  assert.equal(windowsScript('system'), WINDOWS_SCRIPT);
+});
+
+test('held at the strongest level anyone wants, and back down when they let go', () => {
+  const spawned = fakeSpawn();
+  const awake = createKeepAwake({ platform: 'darwin', spawnFn: spawned.fn });
+  awake.hold('flow', 'system');
+  assert.equal(awake.status().level, 'system');
+  awake.hold('n-1', 'display');
+  assert.equal(spawned.calls.length, 2, 'started over at the new level');
+  assert.deepEqual(spawned.calls[1].args, ['-d', '-s']);
+  assert.equal(spawned.children[0].killed, true, 'the old hold is given back');
+  assert.equal(awake.status().held, true, 'replacing is not losing it');
+  assert.equal(awake.status().level, 'display');
+  // Same level again: nothing restarts.
+  awake.hold('task:1', 'display');
+  assert.equal(spawned.calls.length, 2);
+  awake.release('n-1');
+  assert.equal(spawned.calls.length, 2, 'the task still wants the screen');
+  awake.release('task:1');
+  assert.deepEqual(spawned.calls.at(-1).args, ['-s'], 'down to system for the one left');
+  assert.equal(awake.status().level, 'system');
+  awake.release('flow');
+  assert.equal(awake.status().held, false);
+});
+
+test('a replaced hold exiting late is not the new hold lost', async () => {
+  // A real process exits after `kill()` returns, by signal (code null). The new
+  // level's process is already running by then, and must not be forgotten.
+  const children = [];
+  const spawnFn = () => {
+    const child = new EventEmitter();
+    child.kill = () => setImmediate(() => child.emit('exit', null));
+    child.unref = () => {};
+    children.push(child);
+    return child;
+  };
+  const awake = createKeepAwake({ platform: 'darwin', spawnFn });
+  awake.hold('flow', 'system');
+  awake.hold('n-1', 'display');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(children.length, 2);
+  assert.deepEqual([awake.status().held, awake.status().level], [true, 'display']);
+  awake.release('n-1');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual([awake.status().held, awake.status().level], [true, 'system']);
+});
+
+test('a running turn holds the screen on; parked on an unread approval, only the machine', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { createTurns } = await import('../src/chat/turns.js');
+  const spawned = fakeSpawn();
+  const awake = createKeepAwake({ platform: 'darwin', spawnFn: spawned.fn });
+  const jobs = { pauseApproval: () => true, resumeApproval: () => {} };
+  const turns = createTurns({ awake, jobs });
+  const turn = turns.create({ provider: 'p', model: 'm' });
+  t.mock.timers.tick(15_000);
+  assert.equal(awake.status().level, 'display', 'held at display once it is not a quick one');
+
+  turn.runs.set('j-1', { jobId: 'j-1', state: 'awaiting_approval', request: {} });
+  turns.attach(turn);
+  turns.detach(turn);
+  assert.equal(turn.state, 'paused');
+  assert.equal(awake.status().level, 'system', 'nobody there to answer: the screen may sleep');
+  turns.attach(turn);
+  assert.equal(turn.state, 'running');
+  assert.equal(awake.status().level, 'display', 'back when someone is');
+  turns.finish(turn, turns.STATE.DONE);
+  assert.equal(awake.status().held, false);
 });
 
 test('the hold is counted, so one turn finishing does not free it under another', () => {

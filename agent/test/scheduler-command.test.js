@@ -56,7 +56,10 @@ async function commandKit(t, jobsOptions) {
   const kit = await schedulerAgent({ providers: [provider] });
   t.after(() => kit.close());
   kit.ctx.jobs = fakeJobs(jobsOptions);
-  return { kit, provider, jobs: kit.ctx.jobs };
+  // Recorded, never a real caffeinate: a test must not hold the screen on.
+  const held = new Map();
+  kit.ctx.awake = { held, hold: (who, level) => { held.set(who, level); }, release: (who) => { held.delete(who); } };
+  return { kit, provider, jobs: kit.ctx.jobs, held };
 }
 
 test('a command runs in a window, in the conversation directory, as the user would run it; no model, no transcript', async (t) => {
@@ -110,6 +113,19 @@ test('under approve, the row carries the job to Allow; allowed, it runs', async 
   assert.deepEqual(jobs.started, ['job-1']);
   const after = kit.scheduler.list(kit.sessionId)[0];
   assert.deepEqual([after.approval, after.lastError], [null, null]);
+});
+
+test('the screen stays on while the Allow waits, and not after (D302)', async (t) => {
+  const { kit, jobs, held } = await commandKit(t, { decision: STATE.AWAITING_APPROVAL });
+  const task = kit.scheduler.add({ sessionId: kit.sessionId, kind: 'command', text: 'ls', at: kit.clock.t + 60_500 });
+  kit.scheduler.sendNow(task.id);
+  kit.scheduler.tick();
+  await kit.until(() => kit.scheduler.list(kit.sessionId)[0].approval);
+  assert.deepEqual([...held.values()], ['display']);
+  assert.match([...held.keys()][0], new RegExp(`^task:${task.id}:job-1$`));
+  jobs.decide(false);
+  await kit.drain();
+  assert.equal(held.size, 0, 'given back once answered, either way');
 });
 
 test('denied, or unanswered in time, it does not run, and the chip says which', async (t) => {

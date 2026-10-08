@@ -6,12 +6,16 @@
  * alternative is `SetThreadExecutionState`, which Node cannot reach without a
  * native addon or a PowerShell process held alive for the whole run.
  *
- * **`system` for a run, `display` while the panel is open.** The machine
+ * **`system` for a run, `display` while the panel is open or when the Setup
+ * page's "Always keep the display on" is ticked (D302).** The machine
  * staying up is what an unattended run needs; keeping the screen lit all night
  * is a separate and far more intrusive thing to do to someone's hardware. A
  * panel that is open is different: someone is reading it, so the screen stays
  * on for as long as it is open, and drops back to the run's hold (or none) the
  * moment it closes.
+ *
+ * The screen while a chat turn runs or a scheduled task fires is the agent's
+ * to hold (`agent/src/desktop/awake.js`), since those run without Chrome.
  *
  * Chrome keeps one request per extension, so the two are never sent apart:
  * every change goes through `settle`, which asks for the strongest live one.
@@ -23,6 +27,8 @@
 
 const KEY = 'keepAwake';
 const PANEL_KEY = 'panelAwake';
+/** The Setup page's "Always keep the display on" (D302). A setting: no expiry. */
+const DISPLAY_KEY = 'keepDisplayOn';
 
 /**
  * How long a hold survives without being refreshed.
@@ -50,7 +56,8 @@ async function stored(key) {
 }
 
 /**
- * Ask Chrome for the strongest live hold — `display` for an open panel, else
+ * Ask Chrome for the strongest live hold — `display` for the setting or an
+ * open panel, else
  * the run's level — or release when there is none. Records nobody refreshed
  * are dropped on the way.
  */
@@ -67,7 +74,8 @@ async function settle(api) {
     await chrome.storage.local.remove(PANEL_KEY);
     panel = null;
   }
-  const level = panel ? 'display' : run?.level ?? null;
+  const always = (await stored(DISPLAY_KEY)) === true;
+  const level = always || panel ? 'display' : run?.level ?? null;
   if (level) api.requestKeepAwake(level);
   else api.releaseKeepAwake();
   return level;
@@ -113,6 +121,26 @@ export async function panelAwake({ open }) {
   return settle(api);
 }
 
+/** Whether the Setup page's "Always keep the display on" is ticked. */
+export async function keepDisplayOn() {
+  return (await stored(DISPLAY_KEY)) === true;
+}
+
+/**
+ * Tick or untick "Always keep the display on" (D302), and apply it at once.
+ * Stored without an expiry — it is a setting, not a hold something has to
+ * refresh — and re-asserted by every worker start and keepalive alarm.
+ */
+export async function setKeepDisplayOn(on) {
+  const api = power();
+  if (!api) {
+    throw Object.assign(new Error('chrome.power is unavailable in this build.'), { code: 'power_unavailable' });
+  }
+  if (on) await chrome.storage.local.set({ [DISPLAY_KEY]: true });
+  else await chrome.storage.local.remove(DISPLAY_KEY);
+  return settle(api);
+}
+
 /**
  * Re-assert a live hold, or drop one nobody has refreshed — the run's or the
  * panel's.
@@ -127,6 +155,6 @@ export async function restoreKeepAwake() {
   if (!api) return null;
 
   // Nothing was ever wanted: say nothing to Chrome rather than invent a release.
-  if (!(await stored(KEY)) && !(await stored(PANEL_KEY))) return null;
+  if (!(await stored(KEY)) && !(await stored(PANEL_KEY)) && (await stored(DISPLAY_KEY)) !== true) return null;
   return settle(api);
 }

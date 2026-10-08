@@ -387,7 +387,15 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
     if (job.state === STATE.AWAITING_APPROVAL) {
       entry.approval = { jobId: job.id, command: entry.text, shell: job.shellId, shellLabel: job.shellLabel };
       announce(entry.sessionId);
-      const approved = await ctx.jobs.awaitDecision(job);
+      // The screen stays on while the Allow is waiting to be pressed (D302).
+      const holder = `task:${entry.taskId}:${job.id}`;
+      ctx.awake?.hold(holder, 'display');
+      let approved;
+      try {
+        approved = await ctx.jobs.awaitDecision(job);
+      } finally {
+        ctx.awake?.release(holder);
+      }
       entry.approval = null;
       announce(entry.sessionId);
       if (!approved) {

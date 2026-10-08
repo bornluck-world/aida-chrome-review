@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { keepAwake, panelAwake, restoreKeepAwake } from '../../extension/lib/power.js';
+import { keepAwake, panelAwake, restoreKeepAwake, keepDisplayOn, setKeepDisplayOn } from '../../extension/lib/power.js';
 
 /**
  * The keep-awake hold, which is the one feature here that reaches outside the
@@ -123,4 +123,37 @@ test('the panel holds it over its own port; the worker counts panels and lets go
   const panel = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
   assert.match(panel, /chrome\.runtime\.connect\(\{ name: PORT_AWAKE \}\)/);
   assert.match(panel, /\nholdScreenAwake\(\);\n/, 'taken as the panel opens');
+});
+
+test('"Always keep the display on": display whatever else holds, until it is unticked (D302)', async () => {
+  const stub = chromeStub({ store: { keepAwake: { level: 'system', until: Date.now() + 60_000 } } });
+  assert.equal(await keepDisplayOn(), false);
+  assert.equal(await setKeepDisplayOn(true), 'display');
+  assert.equal(await keepDisplayOn(), true);
+  // A run refreshing, the panel closing: neither dims it.
+  await keepAwake({ level: 'system' });
+  assert.equal(await panelAwake({ open: false }), 'display');
+  // A worker that restarts asks again — a setting has no expiry.
+  assert.equal(await restoreKeepAwake(), 'display');
+  // Unticked: back to the run's hold.
+  assert.equal(await setKeepDisplayOn(false), 'system');
+  assert.deepEqual(stub.calls.at(-1), { request: 'system' });
+  assert.equal(stub.store.keepDisplayOn, undefined);
+});
+
+test('the setting alone holds, and unticking it with nothing else running releases', async () => {
+  const stub = chromeStub();
+  await setKeepDisplayOn(true);
+  assert.equal(await restoreKeepAwake(), 'display', 'restored with no run and no panel');
+  await setKeepDisplayOn(false);
+  assert.deepEqual(stub.calls.at(-1), { release: true });
+  assert.equal(await restoreKeepAwake(), null);
+});
+
+test('the Setup page has the box, and applies it itself', () => {
+  const page = readFileSync(new URL('../../extension/options/index.html', import.meta.url), 'utf8');
+  assert.match(page, /id="keep-display-on" type="checkbox"/);
+  assert.match(page, /Always keep the display on/);
+  const script = readFileSync(new URL('../../extension/options/options.js', import.meta.url), 'utf8');
+  assert.match(script, /await setKeepDisplayOn\(displayBox\.checked\)/);
 });

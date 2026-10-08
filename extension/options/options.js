@@ -1,5 +1,6 @@
 import { MSG, send } from '../lib/messages.js';
 import { getSettings, setSettings } from '../lib/storage.js';
+import { keepDisplayOn, setKeepDisplayOn } from '../lib/power.js';
 
 const el = (id) => document.getElementById(id);
 const dot = el('dot');
@@ -286,4 +287,24 @@ getSettings().then(({ port, instance, chatTransport }) => {
   el('chat-transport').value = chatTransport === 'ws' ? 'ws' : 'sse';
   refresh();
   renderSites();
+});
+
+/*
+ * Always keep the display on (D302). Applied from here, not through the
+ * worker: this page has `chrome.power` too, and the setting is stored where
+ * the worker's restore reads it, so a restarted worker asks again.
+ */
+const displayBox = el('keep-display-on');
+const displayMsg = el('display-msg');
+keepDisplayOn().then((on) => { displayBox.checked = on; }).catch(() => {});
+displayBox.addEventListener('change', async () => {
+  try {
+    await setKeepDisplayOn(displayBox.checked);
+    displayMsg.textContent = displayBox.checked ? 'The display stays on.' : 'The display follows the panel and running work again.';
+    displayMsg.className = 'msg ok';
+  } catch (err) {
+    displayBox.checked = !displayBox.checked;
+    displayMsg.textContent = err?.message ?? 'Could not change it.';
+    displayMsg.className = 'msg bad';
+  }
 });
