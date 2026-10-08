@@ -14571,12 +14571,18 @@ async function renderSubQuota(box, id, already = null) {
   }
 }
 
-/** Fill a connected subscription's body: models into `body`, quota into `quotaBox`. */
-async function renderSubDetail(body, quotaBox, id) {
-  body.textContent = 'Loading models and quota…';
+/**
+ * Fill a connected subscription's body: models into `body`, quota into `quotaBox`.
+ *
+ * `saved` is a Refresh: the models are read from the subscription's file as it
+ * stands now, so an edit to it shows, without asking the backend. The list
+ * already drawn stays up until the answer replaces it.
+ */
+async function renderSubDetail(body, quotaBox, id, { saved = false } = {}) {
+  if (!body.children?.length) body.textContent = 'Loading models and quota…';
 
   const [models, quota] = await Promise.all([
-    send(MSG.SUB_MODELS, { id }),
+    send(MSG.SUB_MODELS, saved ? { id, saved: true } : { id }),
     send(MSG.SUB_QUOTA, { id }),
   ]);
 
@@ -14671,7 +14677,7 @@ function saveSubModels(id, models) {
 }
 
 /** One subscription's collapsible: connect/sign-out, and its models + quota. */
-function subCard(sub) {
+function subCard(sub, { saved = false } = {}) {
   const card = document.createElement('details');
   card.className = 'sub-card';
   card.dataset.sub = sub.id;
@@ -14797,7 +14803,7 @@ function subCard(sub) {
     refresh.type = 'button';
     refresh.className = 'secondary sub-btn sub-refresh';
     refresh.textContent = 'Refresh';
-    refresh.title = 'Re-read the quota from the subscription';
+    refresh.title = 'Re-read the quota, and the model list from the subscription’s saved file';
     refresh.addEventListener('click', async () => {
       refresh.disabled = true;
       refresh.textContent = 'Refreshing…';
@@ -14815,8 +14821,10 @@ function subCard(sub) {
             dot.title = freshSub.built && freshSub.connected ? 'Signed in' : 'Not signed in';
           }
         }
-        // 2. Re-read quota
-        await renderSubQuota(quota, sub.id);
+        // 2. Re-read the models from the saved file, and the quota. The pending
+        // tick was flushed above, so the boxes redraw from what was just saved.
+        detail.dataset.loaded = '1';
+        await renderSubDetail(detail, quota, sub.id, { saved: true });
       } finally {
         refresh.textContent = 'Refresh';
         refresh.disabled = false;
@@ -14847,17 +14855,19 @@ function subCard(sub) {
 
   // The models and quota are a network round trip, so they load once — the
   // first time the card is open — rather than on every list paint.
-  const loadDetail = () => {
+  const loadDetail = (opts = {}) => {
     if (detail.dataset.loaded) return;
     detail.dataset.loaded = '1';
-    renderSubDetail(detail, quota, sub.id).catch((err) => showError(detail, String(err?.message ?? err)));
+    renderSubDetail(detail, quota, sub.id, opts).catch((err) => showError(detail, String(err?.message ?? err)));
   };
 
   // A card that is painted open has a body to fill straight away. Still gated on
   // `connected`, because the models and the quota are a signed-in read: a
   // signed-out card left open shows its state line and its Connect button, and
   // asking for either would only put a 409 under them.
-  if (startOpen && sub.connected) loadDetail();
+  // Painted by the Subs tab's Refresh, it reads the saved file like the card's
+  // own Refresh does.
+  if (startOpen && sub.connected) loadDetail({ saved });
   card.addEventListener('toggle', () => { if (card.open) loadDetail(); });
 
   return card;
@@ -14963,8 +14973,8 @@ function pollSubs(id) {
   poll.timer = setTimeout(tick, 2_000);
 }
 
-/** Draw the subscription list from `/subs`. */
-async function loadSubs() {
+/** Draw the subscription list from `/subs`; `saved` is a Refresh (see `renderSubDetail`). */
+async function loadSubs({ saved = false } = {}) {
   const list = el('subsList');
   if (!list) return;
   if (!list.childElementCount) list.textContent = 'Loading subscriptions…';
@@ -14980,7 +14990,7 @@ async function loadSubs() {
   // the same shape the person left — this time across a reopened panel too, not
   // only across this paint.
   list.innerHTML = '';
-  for (const sub of res.data.subs) list.append(subCard(sub));
+  for (const sub of res.data.subs) list.append(subCard(sub, { saved }));
 }
 
 /**
@@ -15041,7 +15051,8 @@ el('chatBtn')?.addEventListener('click', () => setView('chat'));
 el('manageBtn')?.addEventListener('click', () => setView('manage'));
 el('modelsRefresh')?.addEventListener('click', () => {
   if (!WEB_PANEL) refreshRelaySites();
-  if (modelsSource === 'subs') loadSubs();
+  // A tick still on its debounce is saved first, or the redraw would undo it.
+  if (modelsSource === 'subs') flushSubModels().then(() => loadSubs({ saved: true }));
   loadProviders();
 });
 el('modelsWebBtn')?.addEventListener('click', () => setModelsSource('web'));

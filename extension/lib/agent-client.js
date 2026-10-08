@@ -239,9 +239,13 @@ export async function subLogout(id) {
   return request(`/subs/${encodeURIComponent(id)}/logout`, { method: 'POST' });
 }
 
-/** The models a connected subscription exposes. Display-only for now. */
-export async function subModels(id) {
-  return request(`/subs/${encodeURIComponent(id)}/models`);
+/**
+ * The models a connected subscription exposes. `saved` reads them from the
+ * subscription's file as it stands, without asking the backend — what a Refresh
+ * shows.
+ */
+export async function subModels(id, { saved = false } = {}) {
+  return request(`/subs/${encodeURIComponent(id)}/models${saved ? '?source=saved' : ''}`);
 }
 
 /** Remaining quota: the rolling windows and the per-model fractions. */

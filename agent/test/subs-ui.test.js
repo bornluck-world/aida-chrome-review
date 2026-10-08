@@ -33,6 +33,7 @@ function fakeDom() {
     style: {},
     children: [],
     append(...kids) { this.children.push(...kids); },
+    addEventListener() {},
     set innerHTML(v) {
       assert.equal(v, '', 'the panel clears nodes, it never assigns markup');
       this.children.length = 0;
@@ -114,23 +115,54 @@ test('a quota that cannot be read says so, in its own box', async () => {
   assert.match(note.textContent, /^Quota unavailable: /);
 });
 
-test('the refresh button re-reads the quota alone, not the whole card', () => {
-  // The wiring, which is not something the renderer above can show. Re-reading
-  // the models here would repaint the checkboxes from the last *stored*
-  // selection, and a tick is saved on a 400ms debounce — so a refresh pressed
-  // just after a tick would undo it on screen.
+test('the refresh button re-reads the quota and the saved model list, after the pending tick', () => {
+  // The wiring, which is not something the renderer above can show. The models
+  // are re-read from the subscription's file, so an edit to it shows. A tick is
+  // saved on a 400ms debounce, so it is flushed first — otherwise a refresh
+  // pressed just after one would repaint the box from the older stored set.
   const card = slice('subCard');
   const handler = card.slice(card.indexOf("refresh.addEventListener('click'"));
   const body = handler.slice(0, handler.indexOf('\n    });'));
 
-  assert.match(body, /renderSubQuota\(/, 'the button redraws the quota');
-  assert.doesNotMatch(body, /renderSubDetail\(/, 'and nothing else');
+  assert.match(body, /renderSubDetail\(detail, quota, sub\.id, \{ saved: true \}\)/, 'models from the saved file, and the quota');
+  assert.ok(body.indexOf('flushSubModels()') < body.indexOf('renderSubDetail('), 'the pending tick is saved first');
   // Pressed twice while the first is still out, the second read would land on a
   // box the first is about to clear.
   assert.match(body, /refresh\.disabled = true/);
   assert.match(body, /finally/, 'and it comes back even when the read fails');
   // A quota belongs to a connection: there is nothing to re-read without one.
   assert.match(card, /if \(sub\.connected\) \{\s+const refresh/);
+});
+
+test('the Subs tab Refresh repaints open cards from the saved file too', () => {
+  const at = panelJs.indexOf("el('modelsRefresh')?.addEventListener('click'");
+  const handler = panelJs.slice(at, panelJs.indexOf('\n});', at));
+  assert.match(handler, /flushSubModels\(\)\.then\(\(\) => loadSubs\(\{ saved: true \}\)\)/);
+  // And it reaches the read: loadSubs → subCard → the card painted open.
+  assert.match(slice('loadSubs'), /subCard\(sub, \{ saved \}\)/);
+  assert.match(slice('subCard'), /if \(startOpen && sub\.connected\) loadDetail\(\{ saved \}\)/);
+});
+
+test('a saved read asks for the file, and a first open asks the backend', async () => {
+  const document = fakeDom();
+  const calls = [];
+  const send = async (type, payload) => {
+    calls.push({ type, payload });
+    return type === 'aida/subModels'
+      ? { ok: true, data: { models: ['m1'], selected: ['m1'], limits: {} } }
+      : { ok: true, data: {} };
+  };
+  const renderSubDetail = new Function(
+    'document', 'send', 'MSG', 'explainReply', 'showError', 'loadProviders', 'saveSubModels', 'tokens',
+    `${slice('quotaBar')}\n${slice('resetHint')}\n${slice('renderSubQuota')}\n${slice('renderSubDetail')}\nreturn renderSubDetail;`,
+  )(document, send, { SUB_MODELS: 'aida/subModels', SUB_QUOTA: 'aida/subQuota' }, (r) => r.error, () => {}, () => {}, () => {}, () => null);
+
+  const body = document.createElement('div');
+  const quota = document.createElement('div');
+  await renderSubDetail(body, quota, 'codex');
+  await renderSubDetail(body, quota, 'codex', { saved: true });
+  const asked = calls.filter((c) => c.type === 'aida/subModels').map((c) => c.payload);
+  assert.deepEqual(asked, [{ id: 'codex' }, { id: 'codex', saved: true }]);
 });
 
 test('renderSubQuota renders quota buckets table when buckets array is present', async () => {

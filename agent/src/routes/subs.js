@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-import { subStatus, deleteSub, subSelection, setSubModels, setSubLimits, hasSubSelection, subEffort, setSubEffort, reconnectSub, clearSubSelection } from '../subs/store.js';
+import { subStatus, deleteSub, subSelection, setSubModels, setSubLimits, subLimits, hasSubSelection, subEffort, setSubEffort, reconnectSub, clearSubSelection } from '../subs/store.js';
 import { setSubExpanded } from '../panel-state.js';
 import { recordSubUserAgents } from '../subs/user-agent.js';
 import { log } from '../logger.js';
@@ -237,6 +237,32 @@ export function subsRoutes(ctx) {
    * store, so it survives a reopened panel and a restart.
    */
   router.get('/subs/:id/models', async (req, res) => {
+    // `?source=saved` is what both Refresh buttons ask for: the list as the
+    // subscription's file holds it now, edits included, with no call to the
+    // backend — so a hand-edited `limits` or `models` shows up, and is not
+    // written over by what the backend says. A file with no list yet has
+    // nothing to show, and takes the fetch below like a first open.
+    if (req.query.source === 'saved') {
+      const sub = ctx.subs.get(req.params.id);
+      if (!sub?.built) {
+        return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
+      }
+      const home = ctx.config.home;
+      if (!subStatus(req.params.id, { home }).connected) {
+        return res.status(409).json({ error: 'not_connected', detail: `Not signed in to ${sub.label}.` });
+      }
+      const limits = subLimits(req.params.id, null, { home }) ?? {};
+      if (Object.keys(limits).length) {
+        // A model ticked by hand with no limits entry is still listed, ticked,
+        // rather than dropped from the file for being unknown.
+        const ticked = subSelection(req.params.id, { home });
+        const models = [...Object.keys(limits), ...ticked.filter((m) => !(m in limits))];
+        // Seeds a selection the file has none of, as a first open would; with
+        // the list in hand it fetches nothing.
+        const selected = await ensureDefaultSelection(ctx, req.params.id, sub, null, { models, limits });
+        return res.json({ models, selected, limits, source: 'saved' });
+      }
+    }
     await withToken(ctx, req, res, async (sub, token) => {
       const available = await sub.api.fetchModels(token, { config: ctx.config });
       // Not the hand-kept fallback: it has no speed tiers, and saving it over
