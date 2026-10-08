@@ -480,6 +480,18 @@ function serviceTierFor(session, provider, model) {
 }
 
 /**
+ * The cache length a turn asks for: `1h` only when this conversation chose it
+ * for **this provider**, and the provider offers it (D306). Claude alone does.
+ * Bound to the provider as the service tier is to the model, so a subagent
+ * call answered elsewhere does not carry it there.
+ */
+function cacheTtlFor(session, provider) {
+  if (session?.cacheTtl !== '1h' || session.provider !== provider.name) return null;
+  const offered = provider.options?.cacheTtls;
+  return Array.isArray(offered) && offered.includes('1h') ? '1h' : null;
+}
+
+/**
  * How much this turn's model can hold, for the in-turn tool compaction.
  *
  * This used to read `describe().contextSize || describe().maxTokens || 128000`,
@@ -932,6 +944,8 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         // provider and model (D277, D282). Read from the record, which Apply
         // writes before any turn; only Codex reads it.
         serviceTier: serviceTierFor(session, provider, model),
+        // Claude's cache length, when this conversation chose an hour (D306).
+        cacheTtl: cacheTtlFor(session, provider),
         signal: turn.signal,
         sessionId: session?.id ?? body.sessionId ?? null,
         // Codex's `prompt_cache_key`, as the record holds it (D283).
@@ -1182,7 +1196,7 @@ export function chatRoutes(ctx) {
    * an unreported parameter must not read as an absent one
    * ([D73](../../../SUMMARIZE.md#d73)).
    */
-  function describeTurn(provider, tools, model = null, effort = null, serviceTier = null) {
+  function describeTurn(provider, tools, model = null, effort = null, serviceTier = null, cacheTtl = null) {
     // For the model and the rung the turn names — an adapter serving several
     // sizes the request per model, and describing the active one showed its
     // numbers. The rung likewise: without it Codex and Claude reported the
@@ -1192,6 +1206,7 @@ export function chatRoutes(ctx) {
     if (model) asked.model = model;
     if (effort) asked.effort = effort;
     if (serviceTier) asked.serviceTier = serviceTier;
+    if (cacheTtl) asked.cacheTtl = cacheTtl;
     const described = provider.describe?.(Object.keys(asked).length ? asked : undefined);
     if (!described) return null;
     // The tool count belongs to the composition, not to the adapter: it is
@@ -1241,7 +1256,7 @@ export function chatRoutes(ctx) {
       // reasoning effort actually being sent, the thinking toggle. Resolved by
       // the same code the turn runs, so this is a view of the request rather
       // than a second opinion about it.
-      parameters: describeTurn(provider, tools, model, effort, serviceTierFor(session, provider, model)),
+      parameters: describeTurn(provider, tools, model, effort, serviceTierFor(session, provider, model), cacheTtlFor(session, provider)),
       // As it goes out. An adapter that adds to the system text on the way —
       // Claude's subscription puts its billing line first — says so through
       // `wireSystem`, or this pane, its count and the token count beside it

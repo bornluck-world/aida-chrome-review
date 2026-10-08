@@ -213,6 +213,23 @@ test('Claude sends the billing line, the stable block with its breakpoint, then 
   assert.match(shown.cache, /5m/);
 });
 
+test('an hour, when the conversation chose it: ttl "1h" on both breakpoints, and Overview says so (D306)', async (t) => {
+  const claude = claudeSignedIn(t);
+  assert.deepEqual(claude.options.cacheTtls, ['5m', '1h'], 'offered, so the panel shows the switch');
+  const reply = () => sse([{ type: 'message_stop' }]);
+  const { bodies } = await run(claude, { system: PARTS.map((p) => p.text).join('\n\n'), systemParts: PARTS, effort: 'none', cacheTtl: '1h' }, [reply]);
+  const body = bodies[0];
+  assert.deepEqual(body.system[1].cache_control, { type: 'ephemeral', ttl: '1h' }, 'the stable prefix');
+  assert.deepEqual(body.cache_control, { type: 'ephemeral', ttl: '1h' }, 'the end of the request: the same length, so the two never mix');
+  assert.equal(JSON.stringify(body).match(/"scope"/g), null);
+  assert.deepEqual(systemBlocks(PARTS, '1h')[0].cache_control, { type: 'ephemeral', ttl: '1h' });
+  assert.deepEqual(systemBlocks(PARTS, '5m')[0].cache_control, { type: 'ephemeral' }, '5m is the default, sent with no ttl');
+  const shown = claude.describe({ cacheTtl: '1h' });
+  assert.match(shown.cache, /^ephemeral 1h · /);
+  assert.equal(shown.cacheTtl, '1h');
+  assert.equal(claude.describe().cacheTtl, '5m');
+});
+
 test('Claude, asked by a gateway caller with a plain system string, sends it as it came', async (t) => {
   const claude = claudeSignedIn(t);
   const reply = () => sse([{ type: 'message_stop' }]);

@@ -441,6 +441,12 @@ body.panel {
   border-left: 1px solid var(--line);
 }
 #chatModelFast[hidden] { display: none; }
+/* Claude's cache length, 5m or 1h, in the same group (D306). */
+#chatModelCache {
+  flex: 0 0 auto;
+  border-left: 1px solid var(--line);
+}
+#chatModelCache[hidden] { display: none; }
 #chatModelEffort:disabled {
   color: var(--muted);
   opacity: 1;

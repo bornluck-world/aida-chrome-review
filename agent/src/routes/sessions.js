@@ -67,6 +67,9 @@ function invalidPatch(body) {
     }
   }
   if (body.fast !== undefined && typeof body.fast !== 'boolean') return 'fast must be true or false';
+  if (body.cacheTtl !== undefined && body.cacheTtl !== null && body.cacheTtl !== '5m' && body.cacheTtl !== '1h') {
+    return 'cacheTtl must be "5m", "1h" or null';
+  }
   for (const field of ['skills', 'tools']) {
     if (body[field] === undefined || body[field] === null) continue;
     if (!Array.isArray(body[field]) || body[field].some((x) => typeof x !== 'string')) {
@@ -339,6 +342,7 @@ function sessionMeta(session) {
     model: session.model ?? null,
     effort: session.effort ?? null,
     fast: session.fast === true,
+    cacheTtl: session.cacheTtl === '1h' ? '1h' : null,
   };
 }
 

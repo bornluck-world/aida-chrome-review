@@ -77,20 +77,33 @@ function isApiKey(token) {
  * then memory, which changes on every compaction and every long-memory edit.
  * A breakpoint is only written where a marker is, so with one at the end of
  * the request alone a memory change missed everything after the tools. With
- * one here too, it still reads the stable part back. Plain `ephemeral`: five
- * minutes, no `ttl` and no `scope`, by decision.
+ * one here too, it still reads the stable part back. Five minutes by default,
+ * with no `ttl` sent; an hour when the conversation asks for it (D306), as
+ * `ttl: "1h"` on this breakpoint and on the request's, so the two never mix
+ * lengths. No `scope`.
  *
  * Returns null for no text at all, which leaves `system` off the request.
  */
-export function systemBlocks(parts) {
+export function systemBlocks(parts, cacheTtl = null) {
   const text = (list) => list.map((part) => part.text).filter(Boolean).join('\n\n');
   const stable = text(parts.filter((part) => part.stable));
   const changing = text(parts.filter((part) => !part.stable));
   const blocks = [
-    ...(stable ? [{ type: 'text', text: stable, cache_control: { type: 'ephemeral' } }] : []),
+    ...(stable ? [{ type: 'text', text: stable, cache_control: cacheControl(cacheTtl) }] : []),
     ...(changing ? [{ type: 'text', text: changing }] : []),
   ];
   return blocks.length ? blocks : null;
+}
+
+/** The cache lengths a conversation can choose (D306): five minutes, or an hour. */
+export const CACHE_TTLS = ['5m', '1h'];
+
+/**
+ * One breakpoint's `cache_control`. Five minutes is the wire's default and is
+ * sent as it always was, with no `ttl`; an hour says so.
+ */
+export function cacheControl(cacheTtl = null) {
+  return cacheTtl === '1h' ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' };
 }
 
 export function withBillingHeader(system, { viaKey, header }) {
@@ -230,7 +243,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
    * told not to reason — and nothing on a budget model, whose rung becomes
    * `budget_tokens` instead.
    */
-  function describe({ maxTokens = null, effort: reqEffort = null, model: forModel = null, thinkingBudget = null, temperature = undefined } = {}) {
+  function describe({ maxTokens = null, effort: reqEffort = null, model: forModel = null, thinkingBudget = null, temperature = undefined, cacheTtl = null } = {}) {
     const effort = reqEffort ?? currentEffort();
     const rung = effort && effort !== 'none' ? effort : null;
     const id = forModel || currentModel();
@@ -303,9 +316,11 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
        * caller passed: the route passes none, so a chat turn carries none.
        */
       temperature: !thinks && Number.isFinite(temperature) ? temperature : null,
-      // Two five-minute breakpoints: the end of the stable system prefix, and
-      // the end of the request (D271, D276).
-      cache: 'ephemeral 5m · end of stable system, end of request',
+      // Two breakpoints: the end of the stable system prefix, and the end of
+      // the request (D271, D276) — five minutes, or an hour when the
+      // conversation chose it (D306).
+      cache: `ephemeral ${cacheTtl === '1h' ? '1h' : '5m'} · end of stable system, end of request`,
+      cacheTtl: cacheTtl === '1h' ? '1h' : '5m',
       cacheMarkers: ['stable', 'end'],
       contextSize: null,
     };
@@ -315,7 +330,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     return estimateTokens(text);
   }
 
-  async function* stream({ messages = [], system, systemParts = null, tools, toolChoice, effort: turnEffort, signal, model: reqModel, maxTokens, temperature, thinkingBudget } = {}) {
+  async function* stream({ messages = [], system, systemParts = null, tools, toolChoice, effort: turnEffort, signal, model: reqModel, maxTokens, temperature, thinkingBudget, cacheTtl = null } = {}) {
     if (!connected()) {
       yield errorEvent(new ProviderError('not_connected', 'Not signed in to Claude — connect it on the Subs tab.'));
       return;
@@ -331,7 +346,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
 
     // One resolution for the body and for Overview: model, output cap, thinking
     // and temperature are all read off `describe`.
-    const params = describe({ maxTokens, effort: turnEffort, model: reqModel || currentModel(), thinkingBudget, temperature });
+    const params = describe({ maxTokens, effort: turnEffort, model: reqModel || currentModel(), thinkingBudget, temperature, cacheTtl });
     const { model } = params;
     function formatClaudeContent(content) {
       if (typeof content === 'string') return content;
@@ -378,7 +393,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     const viaKey = isApiKey(token);
     // The route's parts when it sent them, so the stable prefix carries its
     // own breakpoint; a gateway caller's `system` goes as it came.
-    const composed = Array.isArray(systemParts) && systemParts.length ? systemBlocks(systemParts) : system;
+    const composed = Array.isArray(systemParts) && systemParts.length ? systemBlocks(systemParts, cacheTtl) : system;
     const effectiveSystem = withBillingHeader(composed, { viaKey, header: billingHeader() });
 
     const reqBody = {
@@ -405,7 +420,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
      * stable system block carries the other one (`systemBlocks`, D276).
      */
     if (countCacheBreakpoints(reqBody) < MAX_CACHE_BREAKPOINTS) {
-      reqBody.cache_control = { type: 'ephemeral' };
+      reqBody.cache_control = cacheControl(cacheTtl);
     }
     const headers = {
       'anthropic-version': '2023-06-01',
@@ -724,7 +739,9 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     // The same shape `openai-compat` publishes, so a surface draws one effort
     // control for both kinds. A subscription's rung is per subscription rather
     // than per model, which is why there is no `byModel` here.
-    get options() { return { efforts: EFFORTS, effort: currentEffort() }; },
+    // `cacheTtls`: the cache lengths a conversation can pick for this
+    // subscription, which is where the panel offers the 5m / 1h switch (D306).
+    get options() { return { efforts: EFFORTS, effort: currentEffort(), cacheTtls: CACHE_TTLS }; },
     describe,
     wireSystem,
     stream,

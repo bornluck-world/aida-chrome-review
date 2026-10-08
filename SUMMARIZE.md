@@ -302,6 +302,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D303](#d303) | Overview shows what the conversation is doing now, its subagent calls, and the agents it can ask | 2026-10-08 |
 | [D304](#d304) | "Always keep the display on" is on by default; unticking it is remembered | 2026-10-08 |
 | [D305](#d305) | The transcript magnifier enlarges the text and wraps it to the panel; no panning; buttons top left | 2026-10-08 |
+| [D306](#d306) | Claude's prompt-cache length per conversation: a 5m / 1h dropdown beside the rung | 2026-10-08 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -16384,3 +16385,54 @@ Tests: `log-zoom.test.js` — no width held, nothing scrolled sideways, no pan
 code; the CSS rule has `zoom` and no width or transform; the buttons top left.
 `flow-ui.test.js` — the auto-scroll guard names `holdLogPlace`, called only by
 the zoom.
+
+## D306
+
+**Claude's prompt-cache length is chosen per conversation: a 5m / 1h dropdown
+beside the rung, like Codex's tier ([D281](#d281)).** 2026-10-08.
+
+[D276](#d276) sent both breakpoints as plain `ephemeral` — five minutes, no
+`ttl`, by decision. A conversation read in bursts with longer pauses missed the
+cache on every return, so the length is now a choice.
+
+**The wire.** `cacheControl(ttl)` gives `{ type: 'ephemeral' }` for five minutes
+— the same bytes as before, no `ttl` — and `{ type: 'ephemeral', ttl: '1h' }`
+for an hour. Both breakpoints, the end of the stable system block
+(`systemBlocks(parts, ttl)`) and the request's top-level `cache_control`, take
+the same length, so a longer one never follows a shorter one, which the API
+does not allow. No `scope`. `describe({ cacheTtl })` reports it: Overview's
+cache line reads `ephemeral 1h · end of stable system, end of request`, and
+`cacheTtl` is `5m` or `1h`.
+
+**Where it is offered.** The Claude subscription publishes
+`options.cacheTtls: ['5m', '1h']`; the panel shows `#chatModelCache` only for a
+provider that does. The Anthropic key adapter sends no breakpoints at all and
+is unchanged.
+
+**Stored and sent.** The session's `cacheTtl` is `null` (five minutes) or
+`'1h'`; a patch of `'5m'` is kept as `null`, anything else is a 400. It is in
+`metaOf` and `sessionMeta`, so a change on one device redraws the other's row.
+`cacheTtlFor(session, provider)` in `routes/chat.js` sends `'1h'` only to the
+conversation's **own provider** when it offers the hour — bound to the provider
+rather than the model, since the length is not a property of one model — so a
+subagent call answered elsewhere does not carry it. Scheduled and API turns
+read the same record. Apply saves it with the model and rung; a provider
+without the choice saves five minutes.
+
+**Cost.** Writing an hour-long cache is priced higher than a five-minute one;
+reading is the same. Worth it when the gaps between messages are longer than
+five minutes. Not yet sent live on the subscription: whether it is accepted as
+is, and counted as an hour (`cache_creation` by length in the usage), is still
+to be checked.
+
+Tests: `cache-ttl.test.js` (4) — stored, `5m` as null, a bad value refused,
+carried in the meta; a turn carrying the hour to its own provider and not to
+one without it; the hour not sent through another provider that offers it too;
+the panel's dropdown shown only where offered, reading 1h, enabling Apply,
+saved, and drawn from another device. `cache-order.test.js` (+1) — `ttl: "1h"`
+on both breakpoints, `5m` sent with no ttl, Overview's line. `fast-mode` and
+`session-sync` pins updated for the new field. 4 mutations, all caught (the
+provider binding after its direct test was added).
+
+Root `npm test`: 1,798 total, 1,783 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.

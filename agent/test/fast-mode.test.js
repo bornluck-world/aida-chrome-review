@@ -204,8 +204,8 @@ test('the panel offers the tier dropdown only where the tier is offered, and Ove
   assert.equal(nodes.chatModelFast.value, '');
 
   // And Apply carries it to the conversation record.
-  assert.match(js, /send\(MSG\.SESSION_PATCH, \{ id: session\.id, provider, model, effort, fast \}\)/);
+  assert.match(js, /send\(MSG\.SESSION_PATCH, \{ id: session\.id, provider, model, effort, fast, cacheTtl \}\)/);
   // Another device's switch is followed from the sync frame, like the rung.
   assert.match(js, /fast: meta\.fast === true,/);
-  assert.match(js, /\|\| next\.fast !== \(session\.fast === true\);/);
+  assert.match(js, /\|\| next\.fast !== \(session\.fast === true\)\n/);
 });

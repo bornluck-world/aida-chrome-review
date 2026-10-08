@@ -183,6 +183,11 @@ function emptySession(id, now) {
      * reason — it is how this conversation is answered, not how every one is.
      */
     fast: false,
+    /**
+     * Claude's prompt-cache length for this conversation (D306): `null` for
+     * the five minutes the wire defaults to, `'1h'` for an hour.
+     */
+    cacheTtl: null,
     /** This session's own running summary. Long-term memory is shared and lives elsewhere. */
     shortMemory: '',
     /**
@@ -236,7 +241,7 @@ const metaOf = (s) => JSON.stringify([
   s.title ?? null, s.provider ?? null, s.model ?? null, s.effort ?? null,
   s.instruction ?? null, s.skills ?? null, s.tools ?? null,
   s.shortMemory ?? null, s.useLongMemory ?? null, s.agents ?? null,
-  s.fast ?? null,
+  s.fast ?? null, s.cacheTtl ?? null,
 ]);
 
 function summarise(session) {
@@ -527,6 +532,9 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (typeof patch.shortMemory === 'string') session.shortMemory = patch.shortMemory;
       if (typeof patch.useLongMemory === 'boolean') session.useLongMemory = patch.useLongMemory;
       if (typeof patch.fast === 'boolean') session.fast = patch.fast;
+      // `'5m'` and `null` are the same choice, kept as `null`.
+      if (patch.cacheTtl === null || patch.cacheTtl === '5m') session.cacheTtl = null;
+      if (patch.cacheTtl === '1h') session.cacheTtl = '1h';
       /*
        * The transcript's timecode (D216, D233), which moves on **changes and
        * not on writes**.

@@ -6882,11 +6882,14 @@ function applySessionMeta(meta) {
     effort: meta.effort ?? null,
     // Codex's service tier, part of the same row (D277, D281).
     fast: meta.fast === true,
+    // Claude's cache length, likewise (D306).
+    cacheTtl: meta.cacheTtl === '1h' ? '1h' : null,
   };
   const modelMoved = next.provider !== (session.provider ?? null)
     || next.model !== (session.model ?? null)
     || next.effort !== (session.effort ?? null)
-    || next.fast !== (session.fast === true);
+    || next.fast !== (session.fast === true)
+    || next.cacheTtl !== (session.cacheTtl === '1h' ? '1h' : null);
   const titleMoved = next.title !== session.title;
   if (!titleMoved && !modelMoved && !renamed) return;
   session = { ...session, ...next };
@@ -9644,9 +9647,11 @@ function syncChatModelButtons() {
   // Either half is a pending change: the row is one decision with two controls,
   // and an Apply that only watched the model left a changed rung unsaveable.
   const tier = el('chatModelFast');
+  const cache = el('chatModelCache');
   const changed = (Boolean(select?.value) && select.value !== appliedChoice)
     || (Boolean(effort?.value) && !effort.disabled && effort.value !== appliedEffort)
-    || (Boolean(tier) && !tier.hidden && (tier.value === 'priority') !== appliedFast);
+    || (Boolean(tier) && !tier.hidden && (tier.value === 'priority') !== appliedFast)
+    || (Boolean(cache) && !cache.hidden && (cache.value === '1h') !== appliedCacheHour);
   el('chatModelApply').disabled = !changed;
   el('chatModelCancel').disabled = !changed;
 }
@@ -9655,6 +9660,8 @@ function syncChatModelButtons() {
 let appliedEffort = null;
 /** Codex's Fast mode as this conversation has it (D277). */
 let appliedFast = false;
+/** Whether this conversation has Claude's hour-long cache (D306). */
+let appliedCacheHour = false;
 
 /**
  * Apply the picker to *this conversation*.
@@ -9675,10 +9682,13 @@ async function applyChatModel() {
   // Only where it is offered; switching to a model without it turns it off.
   const tier = el('chatModelFast');
   const fast = Boolean(tier) && !tier.hidden && tier.value === 'priority';
+  // Likewise the cache length: a provider without it goes back to five minutes.
+  const cacheSelect = el('chatModelCache');
+  const cacheTtl = cacheSelect && !cacheSelect.hidden && cacheSelect.value === '1h' ? '1h' : null;
   el('chatModelApply').disabled = true;
   el('chatModelCancel').disabled = true;
 
-  const res = await send(MSG.SESSION_PATCH, { id: session.id, provider, model, effort, fast });
+  const res = await send(MSG.SESSION_PATCH, { id: session.id, provider, model, effort, fast, cacheTtl });
   if (!res.ok) {
     notice(`Could not set the model: ${explainReply(res)}`);
     syncChatModelButtons();
@@ -9689,6 +9699,8 @@ async function applyChatModel() {
   selectedModel = model;
   appliedEffort = effort;
   appliedFast = fast;
+  appliedCacheHour = cacheTtl === '1h';
+  session.cacheTtl = cacheTtl;
   session.provider = provider;
   session.model = model;
   session.effort = effort;
@@ -9723,6 +9735,7 @@ el('chatModel')?.addEventListener('change', () => {
 });
 el('chatModelEffort')?.addEventListener('change', syncChatModelButtons);
 el('chatModelFast')?.addEventListener('change', syncChatModelButtons);
+el('chatModelCache')?.addEventListener('change', syncChatModelButtons);
 el('chatModelApply')?.addEventListener('click', applyChatModel);
 el('chatModelCancel')?.addEventListener('click', () => {
   const select = el('chatModel');
@@ -9779,6 +9792,7 @@ function renderChatEffort(providers) {
     select.disabled = true;
     appliedEffort = 'none';
     renderChatFast(providers, null, null);
+    renderChatCache(providers, null);
     return;
   }
 
@@ -9811,6 +9825,7 @@ function renderChatEffort(providers) {
     : `Reasoning effort for ${model}`;
   appliedEffort = select.value;
   renderChatFast(providers, provider, model);
+  renderChatCache(providers, provider);
 }
 
 /**
@@ -9829,6 +9844,24 @@ function renderChatFast(providers, provider, model) {
   const on = offered && session?.fast === true && session.provider === provider && session.model === model;
   tier.value = on ? 'priority' : '';
   appliedFast = on;
+}
+
+/**
+ * Claude's prompt-cache length, a dropdown beside the rung, shown only for a
+ * provider that offers a choice (D306). 5m sends no `ttl`; 1h sends
+ * `ttl: "1h"`. Reads 1h when this conversation has it and is bound to this
+ * provider — any of its models, since the cache length is not a property of
+ * one. Stored as the conversation's `cacheTtl`.
+ */
+function renderChatCache(providers, provider) {
+  const cache = el('chatModelCache');
+  if (!cache) return;
+  const item = providers.find((p) => p.name === provider);
+  const offered = Array.isArray(item?.options?.cacheTtls) && item.options.cacheTtls.includes('1h');
+  cache.hidden = !offered;
+  const on = offered && session?.cacheTtl === '1h' && session.provider === provider;
+  cache.value = on ? '1h' : '';
+  appliedCacheHour = on;
 }
 
 /* ---------- Chat: the instructions the model is given ---------- */

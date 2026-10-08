@@ -70,6 +70,7 @@ Markdown in replies (`extension/sidepanel/markdown.js`, `math.js`), parked from 
 
 ## watch
 
+- Claude's `ttl: "1h"` (D306) not yet sent live on the subscription: check it is accepted without a beta header and that the usage counts the write as an hour
 - `claude-opus-5` on the subscription reads its cache about one time in four (12 of 49) whatever is sent; Sonnet 9 of 9. Backend-side; re-measure later — D276
 - "limit reset command" — never clarified; ask what was meant
 - Markdown parsing compatibility (emphasis nesting, list indentation, blockquote boundaries, table edge cases, inline-code whitespace): fix from real replies that render wrong, not toward CommonMark in the abstract — the parsers are tuned to how models write
