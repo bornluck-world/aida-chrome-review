@@ -283,7 +283,7 @@ test('a live frame redraws Manage only while it is showing, once for a burst', (
   t.context.__view = 'chat';
   t.api.refreshManageSoon();
   assert.equal(t.timers.length, 2, 'not while another tab is showing');
-  assert.match(panelJs, /if \(event\?\.type === 'activity'\) \{[\s\S]{0,300}?refreshManageSoon\(\);[^\n]*\n(?:[^\n]*\n){0,3}?\s*return;/);
+  assert.match(panelJs, /if \(event\?\.type === 'activity'\) \{[\s\S]{0,300}?refreshManageSoon\(\);[^\n]*\n(?:[^\n]*\n){0,8}?\s*return;/);
 });
 
 test('#tN follows the order dragged in the Scheduler tab, as that tab numbers it', async () => {

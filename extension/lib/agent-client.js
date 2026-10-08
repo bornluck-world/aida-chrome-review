@@ -1098,7 +1098,8 @@ export async function* chat({ messages, system, provider, model, effort, session
   if (!res.ok) {
     endedSession(res);
     const data = safeParse(await res.text());
-    throw new AgentError(data?.error ?? `http_${res.status}`, res.status);
+    // The detail too: a `busy` refusal says why, and the panel shows it (D310).
+    throw new AgentError(data?.error ?? `http_${res.status}`, res.status, typeof data?.detail === 'string' ? data.detail : null);
   }
 
   yield* sseEvents(res);

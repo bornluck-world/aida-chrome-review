@@ -15,7 +15,7 @@ import { compactHouseTools } from '../chat/compact-tools.js';
 import { isSessionId, MAX_MESSAGES } from '../sessions/store.js';
 import { lowestEffort } from '../providers/api-catalog.js';
 import { startScribe } from '../chat/scribe.js';
-import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS } from '../chat/delegate.js';
+import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed } from '../chat/delegate.js';
 import { runToolRound } from '../chat/tool-round.js';
 import { wireMessages } from '../chat/wire.js';
 import { log } from '../logger.js';
@@ -1159,6 +1159,29 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
  * on a normal close — so an ending turn would have left this listening to a
  * dead emitter with the subscriber count still counting it.
  */
+/**
+ * Why a panel's new turn in this conversation is refused, or null (D310).
+ *
+ * A conversation runs one turn at a time. The scheduler, the API and a
+ * subagent call already asked before starting one; a panel did not, so a
+ * device that had not been told the conversation was busy — on another
+ * conversation, on the fallback, or simply quicker — started a second turn
+ * beside the first, and the two wrote into one transcript at once. Asked of
+ * the panel's two ways in, `POST /chat` and the socket's `start`, and of
+ * nothing headless: those hold the conversation themselves.
+ *
+ * An id the agent does not have is not refused here; the turn reports that
+ * as it always has.
+ */
+export function busyReason(ctx, sessionId) {
+  if (!sessionId || !ctx.sessions?.get(sessionId)) return null;
+  if (ctx.compactions?.busy?.(sessionId)) return 'It is being compacted.';
+  if (!isFree(ctx, sessionId) || isClaimed(ctx, sessionId)) {
+    return 'It is already running a turn — from another device, a scheduled task, the API or another conversation.';
+  }
+  return null;
+}
+
 export function followTurn(ctx, turnId, stream) {
   const turn = ctx.turns.get(turnId);
   if (!turn) return false;
@@ -1763,6 +1786,10 @@ export function chatRoutes(ctx) {
     } catch (err) {
       return res.status(400).json({ error: err.code, detail: err.message });
     }
+
+    // One turn at a time in a conversation (D310).
+    const busy = busyReason(ctx, req.body.sessionId);
+    if (busy) return res.status(409).json({ error: 'busy', detail: busy });
 
     // Past this point the response is a stream, so errors are delivered as
     // events rather than status codes — the client has already had a 200.

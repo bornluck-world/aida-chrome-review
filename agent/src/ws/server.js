@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { WebSocketServer } from 'ws';
 
-import { runChatTurn, followTurn } from '../routes/chat.js';
+import { runChatTurn, followTurn, busyReason } from '../routes/chat.js';
 import { createRooms } from '../chat/rooms.js';
 import { isSameOrigin, isAllowed } from '../middleware/origin.js';
 import { isLoopback } from '../middleware/remote.js';
@@ -226,6 +226,9 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
             // here, so the refusal is a frame on the subscription that asked.
             return fail(sub, err.code ?? 'invalid_request', err.message);
           }
+          // One turn at a time in a conversation (D310): the socket's 409.
+          const busy = busyReason(ctx, frame.sessionId);
+          if (busy) return fail(sub, 'busy', busy);
           const channel = wsChannel(socket, sub, { onClose: () => subs.delete(sub) });
           subs.set(sub, channel);
           const { sub: _sub, type: _type, ...body } = frame;

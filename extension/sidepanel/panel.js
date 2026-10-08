@@ -2708,14 +2708,23 @@ function composeUserContent(text) {
   ];
 }
 
+/**
+ * The question just sent, until the agent takes it (D310): enough to take it
+ * back — the line, its bubble, the words and any pictures — if the agent
+ * answers that the conversation is busy. Cleared on `start`.
+ */
+let pendingAsk = null;
+
 async function ask(text) {
   const content = composeUserContent(text);
   messages.push({ id: newId('m'), role: 'user', content, at: Date.now() });
-  turn('user', content, '', messages.length - 1, messages.at(-1).at);
+  const drawn = turn('user', content, '', messages.length - 1, messages.at(-1).at);
+  pendingAsk = { id: messages.at(-1).id, wrap: drawn.wrap, text, images: [] };
   // Images are spent. They travel *in* the message rather than as a reference
   // in its text, so leaving them attached would re-send every picture on every
   // later turn — silently, and at full price each time.
   if (Array.isArray(content)) {
+    pendingAsk.images = attachedTabsContext.filter((item) => item.image);
     attachedTabsContext = attachedTabsContext.filter((item) => !item.image);
     updateAttachmentUI();
   }
@@ -3210,6 +3219,9 @@ function runTurn({ followId = null } = {}) {
       // because with three local models and two APIs configured, "who replied"
       // is not something you can infer from the reply.
       case 'start':
+        // Taken: the agent writes the question now, so there is nothing to
+        // take back (D310).
+        pendingAsk = null;
         // The name of the thing now running, so Stop can say what it means and
         // a panel that comes back can find it again.
         if (event.turnId) {
@@ -3897,6 +3909,32 @@ function runTurn({ followId = null } = {}) {
       }
 
       case 'error': {
+        /*
+         * Refused because the conversation is already running a turn (D310) —
+         * started on another device, by a scheduled task, through the API or
+         * by another conversation. Nothing was written: the question is taken
+         * back, the words and pictures go back in the box, and the turn that
+         * is running is picked up, so what is drawn is what is happening.
+         */
+        if ((event.code ?? event.error) === 'busy' && !answer) {
+          target().wrap.remove();
+          const taken = pendingAsk;
+          pendingAsk = null;
+          if (taken && own.messages.at(-1)?.id === taken.id) {
+            own.messages.pop();
+            taken.wrap.remove();
+            if (!input.value.trim()) input.value = taken.text;
+            if (taken.images.length) {
+              attachedTabsContext = [...attachedTabsContext, ...taken.images];
+              updateAttachmentUI();
+            }
+          }
+          notice(`Not sent: ${event.message ?? event.detail ?? 'this conversation is busy'} Your message is back in the box.`);
+          finish();
+          syncChatBar();
+          reattachLiveTurn();
+          break;
+        }
         // Drop the empty assistant turn and show why, so the transcript
         // doesn't keep a blank bubble that looks like a successful reply.
         const t = target();
@@ -8766,6 +8804,9 @@ function startLive() {
       if (event.change === 'agents' && activeView === 'chat' && chatSection === 'agents') refreshAgentLinks();
       // A turn here starting or ending, or its agents changing, is Now's too.
       if (activeView === 'chat' && overviewOpen()) refreshOverviewNow();
+      // And the picker's working dots, for every conversation (D310): a turn
+      // starting in one that is not on screen used to show nothing here.
+      if (event.change === 'turn') refreshTurnDotsSoon();
       return;
     }
     if (event?.type === 'scheduler_changed') {
@@ -9070,7 +9111,42 @@ el('liveMark')?.addEventListener('click', () => {
 setInterval(() => {
   if (socketAlive()) return;
   syncOpenSession();
+  // On the fallback nobody says a turn has started, so the poll asks (D310).
+  pollOpenTurn().catch(() => {});
 }, SYNC_EVERY_MS);
+
+/**
+ * The working dots, read again shortly after the agent says a turn started or
+ * ended somewhere (D310) — once for a burst, since a turn's start and the
+ * question written with it arrive together.
+ */
+let turnDotsTimer = null;
+function refreshTurnDotsSoon() {
+  clearTimeout(turnDotsTimer);
+  turnDotsTimer = setTimeout(async () => {
+    await refreshLiveTurns();
+    renderSessionPicker();
+  }, 150);
+}
+
+/**
+ * The fallback's half of being told a conversation is busy (D310).
+ *
+ * On the socket, `turn_started` puts a turn running elsewhere on screen and
+ * `activity` moves the dots. On the fallback neither arrives, so the poll
+ * asks: the dots are read again, and a turn running in the conversation on
+ * screen that this panel is not drawing is picked up — busy, with Stop.
+ * Only one still running: `liveTurns` also holds lately finished turns, and
+ * attaching one of those on every poll would redraw it every few seconds.
+ * A turn this panel is drawing is left alone; its own stream says when it
+ * ends.
+ */
+async function pollOpenTurn() {
+  if (port) return;
+  await refreshLiveTurns();
+  renderSessionPicker();
+  if (!port && session?.id && liveTurns.get(session.id)?.working) attachLiveTurn();
+}
 
 /**
  * Clear the working dot of a conversation whose turn ended while it was not

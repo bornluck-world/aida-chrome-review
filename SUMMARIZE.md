@@ -306,6 +306,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D307](#d307) | A subscription's saved model list is fetched again when a ticked model is missing from it; a fallback list is never saved | 2026-10-08 |
 | [D308](#d308) | A turn stopped from another device closes the stream of the device that started it at once | 2026-10-08 |
 | [D309](#d309) | Refresh (the live mark) makes this chat's turn agree with the agent, and reads the models, settings, left-behind commands and the open tab | 2026-10-08 |
+| [D310](#d310) | One turn at a time in a conversation, for panels too; every device is told a conversation is busy | 2026-10-08 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -16551,3 +16552,65 @@ ends with the turn and the extra reads. 6 mutations, all caught.
 Root `npm test` (D308 and D309): 1,811 total, 1,795 passing, 2 failing (the
 macOS `coveredByCapture` assertion; `ask-agent`'s "stopping the child alone",
 which passes alone, 5 of 5), 14 skipped.
+
+## D310
+
+**A conversation runs one turn at a time for panels too — a send into a busy
+one is refused as `busy` and taken back — and every device is told a
+conversation is busy: the picker's dots move on the agent's notice, and the
+fallback poll picks up a running turn.** 2026-10-08.
+
+What a device was told about a busy conversation, before this:
+
+| The other device is… | Told? |
+| --- | --- |
+| On the same conversation, on the socket | Yes: `turn_started`, picked up, `ended`/`closed` ([D308](#d308)) |
+| On the same conversation, on the fallback | Half: the poll brought the lines in, but no busy state, no Stop |
+| On another conversation | No: the dot waited for the next list read |
+| On Manage or Overview | Yes, on `activity` |
+
+And nothing stopped a panel's send from starting a second turn in a
+conversation already running one. The scheduler, the API ([D293](#d293)) and
+subagent calls already waited or said busy; a panel did not.
+
+**The agent refuses.** `busyReason(ctx, sessionId)` in `routes/chat.js`: a turn
+running or parked (`isFree`), a claim — a scheduled prompt, an API call, a
+subagent call (`isClaimed`) — or a compaction. Asked by the panel's two ways
+in only: `POST /chat` answers `409 { error: 'busy', detail }` before the stream
+opens, the socket's `start` answers an `error` frame with `code: 'busy'`.
+Headless turns are not asked; they hold the conversation themselves. An id the
+agent does not have is not refused here. Nothing is written for a refused send.
+
+**The panel takes it back.** `ask` keeps `pendingAsk` — the line's id, its
+bubble, the words and any pictures spent with it — until `start`. A `busy`
+error before any answer removes the empty reply and the question, puts the
+words back in the box (unless something new was typed) and the pictures back
+on the bar, says why in a notice, and picks up the turn that is running
+(`reattachLiveTurn`). Over HTTP the refusal's `detail` now travels on
+`AgentError`, so the notice reads the same on both transports.
+
+**Every device is told.** An `activity` frame with `change: 'turn'` reads the
+working turns again and redraws the picker (`refreshTurnDotsSoon`, once per
+burst), so a turn starting or ending in a conversation not on screen shows at
+once. On the fallback, where no frame arrives, the poll runs `pollOpenTurn`:
+the dots, and a turn running in the conversation on screen that this panel is
+not drawing is picked up — only one still running, since `liveTurns` also
+holds lately finished turns. A turn this panel is drawing is left to its own
+stream.
+
+So for the scheduler: a scheduled prompt already queued behind a running turn,
+and now a panel's send behind a scheduled one is told it is busy rather than
+running beside it. Several prompts due at once in one conversation run one
+after another in order of their time, then of when they were added.
+
+Tests: `chat-busy.test.js` (4) — a PC's turn held running, the phone's socket
+send refused `busy` with the reason, an HTTP send `409`, neither written, and
+the next send going once it is free; what counts as busy (turn, claim,
+compaction) and what does not (another conversation, none, an unknown id);
+the panel taking the question back, restoring words and pictures, and picking
+the turn up; the activity dots and the fallback poll, which attaches only a
+running turn and leaves a drawn one alone. `manage-ui.test.js`: the `activity`
+handler's shape allows the added lines. 4 mutations, all caught.
+
+Root `npm test`: 1,815 total, 1,800 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
