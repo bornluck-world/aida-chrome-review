@@ -50,7 +50,7 @@ function makeDocument() {
 }
 
 const LIFTED = [
-  'firedLabel', 'taskOrderKey', 'readTaskOrder', 'orderedTasks', 'manageMatches', 'manageChatFields', 'manageTaskFields', 'manageShown', 'manageTaskNumbers', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageCount', 'manageChip', 'manageChatRow', 'manageTaskRow',
+  'firedLabel', 'taskOrderKey', 'readTaskOrder', 'orderedTasks', 'manageMatches', 'manageChatFields', 'manageTaskFields', 'manageShown', 'manageTaskNumbers', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageGrouped', 'manageGroupHead', 'manageCount', 'manageChip', 'manageChatRow', 'manageTaskRow',
   'renderManage', 'loadManage', 'refreshManageSoon', 'setManageTaskView', 'openFromManage', 'setManageTaskOn', 'runManageTask',
   'askDeleteSession', 'closeDeleteConfirm', 'confirmDeleteSession',
 ];
@@ -121,7 +121,8 @@ function tab({ data = { sessions: [], tasks: [] }, replies = {}, open = 'c-a', s
   return {
     api, ids, sent, steps, timers, context,
     chats: () => ids.manageChatList.children,
-    tasks: () => ids.manageTaskList.children,
+    tasks: () => ids.manageTaskList.children.filter((c) => c.className === 'manage-task' || c.className.startsWith('manage-task ')),
+    groups: () => ids.manageTaskList.children.filter((c) => c.className === 'manage-group'),
   };
 }
 
@@ -345,7 +346,7 @@ test('both lists are searchable: every word typed, any case, any order; the coun
   assert.match(panelJs, /\['manageChatSearch', 'chats'\], \['manageTaskSearch', 'tasks'\][\s\S]{0,200}?renderManage\(\)/, 'typing filters at once, without a read');
 });
 
-test('Queue: a dot on each task, green while it runs and grey otherwise; By chat has none', async () => {
+test('a dot on each task, in Queue and By chat, green while it runs and grey otherwise', async () => {
   const t = tab({
     data: {
       sessions: [chat()],
@@ -360,8 +361,38 @@ test('Queue: a dot on each task, green while it runs and grey otherwise; By chat
   assert.equal(dot(t.tasks()[0]).title, 'Running now');
   assert.equal(dot(t.tasks()[1]).title, 'Not running');
   t.api.setManageTaskView('bychat');
-  assert.equal(t.tasks().some((r) => dot(r)), false);
+  assert.deepEqual(t.tasks().map((r) => [r.dataset.task, Boolean(dot(r)), r.classList.contains('is-running')]), [
+    ['t-1', true, true], ['t-2', true, false], ['t-3', true, false],
+  ], 'By chat too');
+  assert.equal(t.tasks()[0].querySelector('.manage-task-head').children[0], dot(t.tasks()[0]), 'first on the row');
   const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
   assert.match(css, /\.manage-task \.manage-dot \{ background: var\(--muted\); \}/, 'grey');
   assert.match(css, /\.manage-task\.is-running \.manage-dot \{\s*background: var\(--ok\)/, 'green');
+});
+
+test('By chat: a separator above each conversation\'s tasks, naming it, with its counts and a way to its Scheduler tab', async () => {
+  const t = tab({
+    data: {
+      sessions: [chat({ id: 'c-a' }), chat({ id: 'c-b', title: 'B' })],
+      tasks: [
+        task({ id: 't-2', sessionId: 'c-b', sessionTitle: 'B', createdAt: 2 }),
+        task({ id: 't-3', enabled: false, next: null, createdAt: 3 }),
+        task({ id: 't-1', createdAt: 1 }),
+      ],
+    },
+  });
+  await t.api.loadManage();
+  assert.equal(t.groups().length, 0, 'Queue has none');
+  t.api.setManageTaskView('bychat');
+  const order = t.ids.manageTaskList.children.map((c) => (c.className === 'manage-group' ? `[${c.dataset.session}]` : c.dataset.task));
+  assert.deepEqual(order, ['[c-a]', 't-1', 't-3', '[c-b]', 't-2'], 'each conversation\'s tasks under its own separator');
+  assert.deepEqual(t.groups().map((g) => g.children.map((c) => c.textContent)), [['A', '2 tasks · 1 on'], ['B', '1 task · 1 on']]);
+  await t.groups()[1].querySelector('.manage-group-title').handlers.click();
+  assert.deepEqual(t.steps, [['view', 'chat'], ['open', 'c-b'], ['section', 'scheduler']]);
+
+  t.api.search = { chats: '', tasks: '#t2' };
+  t.api.renderManage();
+  assert.deepEqual(t.ids.manageTaskList.children.map((c) => c.dataset.task ?? `[${c.dataset.session}]`), ['[c-a]', 't-3'],
+    'a search leaves a separator only over what it found');
+  assert.equal(t.groups()[0].children[1].textContent, '1 task · 0 on');
 });

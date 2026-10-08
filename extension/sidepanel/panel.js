@@ -10347,21 +10347,24 @@ function ownInstruction(conversation) {
 
 /** Conversations whose instruction is being drafted, so a redraw keeps the row busy. */
 const draftingInstruction = new Set();
-/** Open a conversation from the Agents tab, on its Conversation tab. */
-async function goToConversation(id) {
+/**
+ * Open a conversation from the Agents tab, on its own Agents tab: following
+ * the links from one conversation to the next stays on the same view.
+ */
+async function openAgentsOf(id) {
   if (session?.id !== id) await openSession(id);
-  if (session?.id === id) setChatSection('conversation');
+  if (session?.id === id) setChatSection('agents');
 }
 
-/** → on a row: go to that conversation. */
+/** → on a row: go to that conversation's Agents tab. */
 function openButton(id, title) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'linky agent-open';
   button.textContent = '→';
-  button.title = `Go to “${title || 'Untitled'}”`;
+  button.title = `Go to “${title || 'Untitled'}”, on its Agents tab`;
   button.setAttribute('aria-label', button.title);
-  button.addEventListener('click', () => goToConversation(id));
+  button.addEventListener('click', () => openAgentsOf(id));
   return button;
 }
 
@@ -10397,8 +10400,8 @@ function renderAgentParents() {
     name.type = 'button';
     name.className = 'linky agent-parent-title';
     name.textContent = p.title || 'Untitled';
-    name.title = `Go to “${p.title || 'Untitled'}”`;
-    name.addEventListener('click', () => goToConversation(p.id));
+    name.title = `Go to “${p.title || 'Untitled'}”, on its Agents tab`;
+    name.addEventListener('click', () => openAgentsOf(p.id));
     const model = document.createElement('span');
     model.className = 'agent-parent-model';
     model.textContent = p.row?.provider ? displayChoiceLabel(`${p.row.provider}::${p.row.model ?? ''}`) : 'its own model';
@@ -13704,6 +13707,36 @@ function manageByChat(tasks, numbers = manageTaskNumbers(tasks)) {
   return [...tasks].sort((a, b) => a.sessionId.localeCompare(b.sessionId) || ((numbers.get(a.id) ?? 0) - (numbers.get(b.id) ?? 0)));
 }
 
+/** Runs of tasks from one conversation, in the order given. */
+function manageGrouped(tasks) {
+  const groups = [];
+  for (const t of tasks) {
+    if (groups.at(-1)?.[0].sessionId === t.sessionId) groups.at(-1).push(t);
+    else groups.push([t]);
+  }
+  return groups;
+}
+
+/** By chat's separator: the conversation, how many of its tasks are shown and on, and a way to its Scheduler tab. */
+function manageGroupHead(group) {
+  const first = group[0];
+  const head = document.createElement('div');
+  head.className = 'manage-group';
+  head.dataset.session = first.sessionId;
+  const title = document.createElement('button');
+  title.type = 'button';
+  title.className = 'linky manage-group-title';
+  title.textContent = first.sessionTitle || 'Untitled conversation';
+  title.title = 'Open its Scheduler tab';
+  title.addEventListener('click', () => openFromManage(first.sessionId, 'scheduler'));
+  const count = document.createElement('span');
+  count.className = 'manage-group-count';
+  const on = group.filter((t) => t.enabled !== false).length;
+  count.textContent = `${manageCount(group.length, 'task')} · ${on} on`;
+  head.append(title, count);
+  return head;
+}
+
 function manageCount(n, one) {
   return `${n} ${one}${n === 1 ? '' : 's'}`;
 }
@@ -13779,10 +13812,10 @@ function manageChatRow(item) {
 
 /**
  * One task, from whichever conversation: On, its conversation, `#tN` and what
- * it does, when, and Run now. In Queue, a dot first: green while it runs,
- * grey otherwise.
+ * it does, when, and Run now. A dot first: green while it runs, grey
+ * otherwise.
  */
-function manageTaskRow(task, number = null, { dot = false } = {}) {
+function manageTaskRow(task, number = null) {
   const row = document.createElement('div');
   row.className = 'manage-task';
   row.dataset.task = task.id;
@@ -13845,14 +13878,11 @@ function manageTaskRow(task, number = null, { dot = false } = {}) {
 
   const head = document.createElement('div');
   head.className = 'manage-task-head';
-  if (dot) {
-    const mark = document.createElement('span');
-    mark.className = 'manage-dot';
-    mark.title = task.state === 'running' ? (command ? 'Running now' : 'Sending now') : 'Not running';
-    mark.setAttribute('aria-label', mark.title);
-    head.append(mark);
-  }
-  head.append(on, chat, kind);
+  const mark = document.createElement('span');
+  mark.className = 'manage-dot';
+  mark.title = task.state === 'running' ? (command ? 'Running now' : 'Sending now') : 'Not running';
+  mark.setAttribute('aria-label', mark.title);
+  head.append(mark, on, chat, kind);
   const foot = document.createElement('div');
   foot.className = 'manage-task-foot';
   foot.append(next, last, now);
@@ -13881,7 +13911,9 @@ function renderManage() {
   const list = el('manageTaskList');
   if (list) {
     if (list.classList.contains('has-error')) showError(list, '');
-    list.replaceChildren(...shown.map((t) => manageTaskRow(t, numbers.get(t.id), { dot: queue })));
+    list.replaceChildren(...(queue
+      ? shown.map((t) => manageTaskRow(t, numbers.get(t.id)))
+      : manageGrouped(shown).flatMap((group) => [manageGroupHead(group), ...group.map((t) => manageTaskRow(t, numbers.get(t.id)))])));
     if (!listed.length) list.textContent = queue ? 'Nothing is due: no task is on with a time ahead.' : 'No scheduled tasks.';
     else if (!shown.length) list.textContent = `No task matches “${manageSearch.tasks.trim()}”.`;
   }

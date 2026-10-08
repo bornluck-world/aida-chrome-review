@@ -3920,7 +3920,28 @@ html[data-web] body.panel {
   background: var(--task-on);
 }
 .manage-task.is-disabled { background: var(--task-off); }
-/* Queue's dot: grey, green while the task runs. Muted, since --line fades into the tint. */
+/* By chat: a rule and the conversation's name above each conversation's tasks. */
+.manage-group {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 0 2px 3px;
+  border-bottom: 1px solid var(--line);
+}
+.manage-group:first-child { margin-top: 0; }
+.manage-group-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--fg);
+}
+.manage-group-count { flex: none; margin-left: auto; color: var(--muted); font-size: 10.5px; }
+/* The dot: grey, green while the task runs. Muted, since --line fades into the tint. */
 .manage-task .manage-dot { background: var(--muted); }
 .manage-task.is-running .manage-dot {
   background: var(--ok);

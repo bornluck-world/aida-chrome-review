@@ -107,7 +107,7 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     ${source('agentModelSelect')}
     ${source('ownInstruction')}
     ${source('rebuildButton')}
-    ${source('goToConversation')}
+    ${source('openAgentsOf')}
     ${source('openButton')}
     ${source('agentParents')}
     ${source('renderAgentParents')}
@@ -554,14 +554,14 @@ test("a row shows its conversation's instruction, three lines until clicked, and
 
 /* ---------- going to a conversation, and who has this one ---------- */
 
-test('→ on a row goes to that conversation, on its Conversation tab', async () => {
+test('→ on a row goes to that conversation, on its Agents tab', async () => {
   const lifted = liftAgents({ agents: [{ id: 'c-b' }, { id: 'c-gone' }], list, choices });
   const open = (row) => row.children[3].children.find((b) => b.classList.contains('agent-open'));
   assert.equal(open(lifted.rows[0]).textContent, '→');
-  assert.equal(open(lifted.rows[0]).title, 'Go to “Price Scout”');
+  assert.equal(open(lifted.rows[0]).title, 'Go to “Price Scout”, on its Agents tab');
   assert.equal(open(lifted.rows[1]), undefined, 'a conversation that is gone has nowhere to go');
   await open(lifted.rows[0]).handlers.click();
-  assert.deepEqual(lifted.steps, [['open', 'c-b'], ['section', 'conversation']]);
+  assert.deepEqual(lifted.steps, [['open', 'c-b'], ['section', 'agents']]);
 });
 
 test('Used as an agent by: every conversation that has this one, its #aN there and the model it asks with, each one a way there', async () => {
@@ -583,9 +583,9 @@ test('Used as an agent by: every conversation that has this one, its #aN there a
   ]);
   assert.equal(lifted.ids.agentParentCount.textContent, '2');
   await rows[1].children[1].handlers.click();
-  assert.deepEqual(lifted.steps, [['open', 'c-c'], ['section', 'conversation']], 'the title goes there');
+  assert.deepEqual(lifted.steps, [['open', 'c-c'], ['section', 'agents']], 'the title goes there');
   await rows[0].children[3].handlers.click();
-  assert.deepEqual(lifted.steps.slice(2), [['open', 'c-b'], ['section', 'conversation']], 'and so does →');
+  assert.deepEqual(lifted.steps.slice(2), [['open', 'c-b'], ['section', 'agents']], 'and so does →');
 
   const alone = liftAgents({ agents: [], list, choices });
   assert.equal(alone.ids.agentParentList.children.length, 0);
