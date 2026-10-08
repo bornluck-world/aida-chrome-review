@@ -102,6 +102,28 @@ function getCached(home = null) {
   return null;
 }
 
+/**
+ * When a stored access token stops working, in ms — read from its own `exp`
+ * claim. `null` for a token that states none (an opaque one, or an API key),
+ * which is used as it is, as it always was.
+ */
+function tokenExpiry(token) {
+  const exp = Number(decodeJwt(token)?.exp);
+  return Number.isFinite(exp) && exp > 0 ? exp * 1000 : null;
+}
+
+/** One refresh at a time per home: a refresh token is spent by the first. */
+const refreshing = new Map();
+
+/**
+ * The bearer for a Codex request, from `.aida/subs/codex.json` alone.
+ *
+ * The stored access token is used until its `exp` (less a minute); after that,
+ * or when a 401 asks for `forceRefresh`, the stored refresh token buys a new
+ * one, and both — the refresh token rotates — are written back to the same
+ * file. Nothing is read from `~/.codex` here: that file seeds a record that
+ * does not exist yet, and is not consulted after.
+ */
 export async function accessToken({ config = {}, home, deps = {}, forceRefresh = false } = {}) {
   const cached = getCached(home);
   if (!forceRefresh && cached) return cached;
@@ -115,9 +137,11 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
     throw err;
   }
 
-  // If active accessToken is stored, use it directly
-  if (stored.accessToken) {
-    cacheAccess(stored.accessToken, 3600, home);
+  const expiresAt = tokenExpiry(stored.accessToken);
+  const usable = stored.accessToken && (expiresAt === null || Date.now() < expiresAt - SKEW_MS);
+  if (usable && !(forceRefresh && stored.refreshToken)) {
+    const left = expiresAt === null ? 3600 : (expiresAt - Date.now()) / 1000;
+    cacheAccess(stored.accessToken, Math.min(3600, left), home);
     const em = extractEmail({ access_token: stored.accessToken });
     if (em && stored.email !== em) {
       stored.email = em;
@@ -126,30 +150,49 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
     return stored.accessToken;
   }
 
-  if (stored.apiKey) return stored.apiKey;
+  if (!stored.accessToken && stored.apiKey) return stored.apiKey;
 
   if (stored.refreshToken) {
+    const key = cacheKey(home);
+    if (!refreshing.has(key)) {
+      refreshing.set(key, refreshInto(stored, { config, home, deps }).finally(() => refreshing.delete(key)));
+    }
     try {
-      const c = codexConfig(config);
-      const data = await tokenRequest(c, {
-        client_id: c.clientId,
-        grant_type: 'refresh_token',
-        refresh_token: stored.refreshToken,
-      }, deps);
-
-      cacheAccess(data.access_token, data.expires_in, home);
-      stored.accessToken = data.access_token;
-      saveSub(SUB_ID, stored, home ? { home } : {});
-      return data.access_token;
+      return await refreshing.get(key);
     } catch {
-      // If refresh fails, fall back to refreshToken as bearer if plausible
-      return stored.refreshToken;
+      // A refresh the backend refused: the stored access token, if any, goes
+      // out and its 401 says so; failing that, the old last resort.
+      return stored.accessToken || stored.refreshToken;
     }
   }
+
+  if (stored.accessToken) return stored.accessToken;
 
   const err = new Error('Not signed in to Codex.');
   err.code = 'not_connected';
   throw err;
+}
+
+async function refreshInto(stored, { config, home, deps }) {
+  const c = codexConfig(config);
+  const data = await tokenRequest(c, {
+    client_id: c.clientId,
+    grant_type: 'refresh_token',
+    refresh_token: stored.refreshToken,
+  }, deps);
+  if (!data.access_token) {
+    const err = new Error('Codex token refresh returned no access token.');
+    err.code = 'oauth_failed';
+    throw err;
+  }
+  const exp = tokenExpiry(data.access_token);
+  cacheAccess(data.access_token, data.expires_in || (exp ? (exp - Date.now()) / 1000 : 3600), home);
+  const next = { ...stored, accessToken: data.access_token };
+  if (data.refresh_token) next.refreshToken = data.refresh_token;
+  const email = extractEmail(data);
+  if (email) next.email = email;
+  saveSub(SUB_ID, next, home ? { home } : {});
+  return data.access_token;
 }
 
 export function forgetAccess({ home } = {}) {

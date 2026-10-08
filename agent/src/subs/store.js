@@ -193,34 +193,11 @@ function syncWithCliCredentials(id, raw, home) {
           write(id, raw, home);
         }
       }
-    } else if (id === 'codex') {
-      const p = join(userHome, '.codex', 'auth.json');
-      if (existsSync(p)) {
-        const cred = JSON.parse(readFileSync(p, 'utf8'));
-        const tokens = cred.tokens || {};
-        let changed = false;
-        if (tokens.access_token && tokens.access_token !== raw.accessToken) {
-          raw.accessToken = tokens.access_token;
-          changed = true;
-        }
-        if (tokens.refresh_token && tokens.refresh_token !== raw.refreshToken) {
-          raw.refreshToken = tokens.refresh_token;
-          changed = true;
-        }
-        if (tokens.account_id && tokens.account_id !== raw.accountId) {
-          raw.accountId = tokens.account_id;
-          changed = true;
-        }
-        const email = extractCodexEmail(tokens);
-        if (email && email !== raw.email) {
-          raw.email = email;
-          changed = true;
-        }
-        if (changed) {
-          write(id, raw, home);
-        }
-      }
     }
+    // Codex is not synced: once `.aida/subs/codex.json` exists, its tokens are
+    // the ones used, and `codex/auth.js` refreshes them into that file itself.
+    // `~/.codex/auth.json` is read only to seed a record that does not exist
+    // yet (`autoDiscoverSub`).
   } catch {}
   return raw;
 }
