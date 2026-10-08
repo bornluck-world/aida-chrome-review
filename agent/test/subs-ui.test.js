@@ -130,8 +130,14 @@ test('the refresh button re-reads the quota and the saved model list, after the 
   // box the first is about to clear.
   assert.match(body, /refresh\.disabled = true/);
   assert.match(body, /finally/, 'and it comes back even when the read fails');
-  // A quota belongs to a connection: there is nothing to re-read without one.
-  assert.match(card, /if \(sub\.connected\) \{\s+const refresh/);
+  // Drawn signed in or not: signed out, it is how a saved file placed by hand
+  // is noticed. But a quota and models belong to a connection, so a card still
+  // signed out stops before reading them...
+  assert.doesNotMatch(card, /if \(sub\.connected\) \{\s+const refresh/);
+  assert.ok(body.indexOf('if (!connected) return;') > 0);
+  assert.ok(body.indexOf('if (!connected) return;') < body.indexOf('renderSubDetail('));
+  // ...and one whose sign-in changed is drawn again whole, Sign out or Connect.
+  assert.match(body, /freshSub\.connected !== sub\.connected\) \{\s+loadSubs\(\{ saved: true \}\);/);
 });
 
 test('Refresh drops the agent’s token first, so it and the card read the saved file', () => {

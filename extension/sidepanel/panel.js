@@ -14798,7 +14798,9 @@ function subCard(sub, { saved = false } = {}) {
   status.className = 'sub-status';
   status.append(state);
 
-  if (sub.connected) {
+  // Signed in or not: on a signed-out card, Refresh is how a hand-placed saved
+  // file is noticed, and Refetch is how a CLI's sign-in is brought in.
+  {
     const refresh = document.createElement('button');
     refresh.type = 'button';
     refresh.className = 'secondary sub-btn sub-refresh';
@@ -14815,9 +14817,19 @@ function subCard(sub, { saved = false } = {}) {
         await send(MSG.SUB_RELOAD, { id: sub.id });
         // 1. Re-read subscription status and update email / account state line
         const subsRes = await send(MSG.SUBS);
+        let connected = sub.connected;
         if (subsRes.ok) {
           const freshSub = subsRes.data?.subs?.find((s) => s.id === sub.id);
+          // Signed in or out since this card was drawn: the card's whole shape
+          // changes (Sign out or Connect, models, quota), so the list is drawn
+          // again rather than this card patched.
+          if (freshSub && freshSub.connected !== sub.connected) {
+            loadSubs({ saved: true });
+            loadProviders();
+            return;
+          }
           if (freshSub) {
+            connected = freshSub.connected;
             const isEmail = typeof freshSub.email === 'string' && freshSub.email.includes('@');
             state.textContent = isEmail ? `Connected · ${freshSub.email}` : (freshSub.connected ? 'Connected' : 'Not connected');
             state.dataset.tone = freshSub.connected ? 'ok' : 'muted';
@@ -14827,6 +14839,8 @@ function subCard(sub, { saved = false } = {}) {
         }
         // 2. Re-read the models from the saved file, and the quota. The pending
         // tick was flushed above, so the boxes redraw from what was just saved.
+        // Both are a signed-in read: a signed-out card has neither.
+        if (!connected) return;
         detail.dataset.loaded = '1';
         await renderSubDetail(detail, quota, sub.id, { saved: true });
       } finally {
