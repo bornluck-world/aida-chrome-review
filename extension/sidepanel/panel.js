@@ -13529,6 +13529,35 @@ let manageAgain = false;
 let manageTimer = null;
 let managePoll = null;
 const MANAGE_POLL_MS = 30_000;
+/** What is typed in each list's search box; filtered here, so a read keeps it. */
+let manageSearch = { chats: '', tasks: '' };
+
+/** Every word typed is somewhere in the row's text, in any case and any order. */
+function manageMatches(query, fields) {
+  const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const text = fields.filter((f) => typeof f === 'string' && f).join('\n').toLowerCase();
+  return words.every((w) => text.includes(w));
+}
+
+/** What a conversation is found by: its title, provider, model and id. */
+function manageChatFields(item) {
+  return [item.title || 'Untitled conversation', item.provider, item.model, item.id];
+}
+
+/** What a task is found by: `#tN`, what it does, its conversation, its kind and schedule. */
+function manageTaskFields(task, number) {
+  return [
+    Number.isInteger(number) ? `#t${number}` : null,
+    task.description, task.text, task.sessionTitle || 'Untitled conversation',
+    task.kind === 'command' ? 'command' : 'prompt', task.cron,
+  ];
+}
+
+/** A count that says how much of the whole a search leaves. */
+function manageShown(shown, total, query) {
+  return String(query ?? '').trim() ? `${shown} of ${total}` : String(total);
+}
 
 /** Running first, then the most recently active. */
 function manageChatOrder(sessions) {
@@ -13634,12 +13663,17 @@ function manageChatRow(item) {
   return row;
 }
 
-/** One task, from whichever conversation: On, its conversation, `#tN` and what it does, when, and Run now. */
-function manageTaskRow(task, number = null) {
+/**
+ * One task, from whichever conversation: On, its conversation, `#tN` and what
+ * it does, when, and Run now. In Queue, a dot first: green while it runs,
+ * grey otherwise.
+ */
+function manageTaskRow(task, number = null, { dot = false } = {}) {
   const row = document.createElement('div');
   row.className = 'manage-task';
   row.dataset.task = task.id;
   row.classList.toggle('is-disabled', task.enabled === false);
+  row.classList.toggle('is-running', task.state === 'running');
   const command = task.kind === 'command';
 
   const on = document.createElement('input');
@@ -13697,6 +13731,13 @@ function manageTaskRow(task, number = null) {
 
   const head = document.createElement('div');
   head.className = 'manage-task-head';
+  if (dot) {
+    const mark = document.createElement('span');
+    mark.className = 'manage-dot';
+    mark.title = task.state === 'running' ? (command ? 'Running now' : 'Sending now') : 'Not running';
+    mark.setAttribute('aria-label', mark.title);
+    head.append(mark);
+  }
   head.append(on, chat, kind);
   const foot = document.createElement('div');
   foot.className = 'manage-task-foot';
@@ -13709,24 +13750,28 @@ function renderManage() {
   const sessions = manageData.sessions ?? [];
   const tasks = manageData.tasks ?? [];
   const chats = el('manageChatList');
+  const found = manageChatOrder(sessions).filter((s) => manageMatches(manageSearch.chats, manageChatFields(s)));
   if (chats) {
     if (chats.classList.contains('has-error')) showError(chats, '');
-    chats.replaceChildren(...manageChatOrder(sessions).map(manageChatRow));
+    chats.replaceChildren(...found.map(manageChatRow));
     if (!sessions.length) chats.textContent = 'No conversations yet.';
+    else if (!found.length) chats.textContent = `No conversation matches “${manageSearch.chats.trim()}”.`;
   }
   const running = sessions.filter((s) => s.running === true).length;
-  if (el('manageChatCount')) el('manageChatCount').textContent = `${sessions.length}${running ? ` · ${running} running` : ''}`;
+  if (el('manageChatCount')) el('manageChatCount').textContent = `${manageShown(found.length, sessions.length, manageSearch.chats)}${running ? ` · ${running} running` : ''}`;
 
   const queue = manageTaskView === 'queue';
   const numbers = manageTaskNumbers(tasks);
-  const shown = queue ? manageQueue(tasks) : manageByChat(tasks, numbers);
+  const listed = queue ? manageQueue(tasks) : manageByChat(tasks, numbers);
+  const shown = listed.filter((t) => manageMatches(manageSearch.tasks, manageTaskFields(t, numbers.get(t.id))));
   const list = el('manageTaskList');
   if (list) {
     if (list.classList.contains('has-error')) showError(list, '');
-    list.replaceChildren(...shown.map((t) => manageTaskRow(t, numbers.get(t.id))));
-    if (!shown.length) list.textContent = queue ? 'Nothing is due: no task is on with a time ahead.' : 'No scheduled tasks.';
+    list.replaceChildren(...shown.map((t) => manageTaskRow(t, numbers.get(t.id), { dot: queue })));
+    if (!listed.length) list.textContent = queue ? 'Nothing is due: no task is on with a time ahead.' : 'No scheduled tasks.';
+    else if (!shown.length) list.textContent = `No task matches “${manageSearch.tasks.trim()}”.`;
   }
-  if (el('manageTaskCount')) el('manageTaskCount').textContent = queue ? `${shown.length} of ${tasks.length}` : String(tasks.length);
+  if (el('manageTaskCount')) el('manageTaskCount').textContent = queue ? `${shown.length} of ${tasks.length}` : manageShown(shown.length, tasks.length, manageSearch.tasks);
   if (el('manageTaskCaption')) {
     el('manageTaskCaption').textContent = queue
       ? 'Tasks that are on, soonest first, across every conversation.'
@@ -13810,6 +13855,12 @@ el('manageTabChats')?.addEventListener('click', () => setManageSection('chats'))
 el('manageTabTasks')?.addEventListener('click', () => setManageSection('tasks'));
 el('manageViewQueue')?.addEventListener('click', () => setManageTaskView('queue'));
 el('manageViewByChat')?.addEventListener('click', () => setManageTaskView('bychat'));
+for (const [id, list] of [['manageChatSearch', 'chats'], ['manageTaskSearch', 'tasks']]) {
+  el(id)?.addEventListener('input', (e) => {
+    manageSearch = { ...manageSearch, [list]: e.target.value };
+    renderManage();
+  });
+}
 
 async function setView(view) {
   if (WEB_PANEL && !WEB_PANEL_VIEWS.has(view)) view = 'chat';

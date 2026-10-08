@@ -50,7 +50,7 @@ function makeDocument() {
 }
 
 const LIFTED = [
-  'firedLabel', 'taskOrderKey', 'readTaskOrder', 'orderedTasks', 'manageTaskNumbers', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageCount', 'manageChip', 'manageChatRow', 'manageTaskRow',
+  'firedLabel', 'taskOrderKey', 'readTaskOrder', 'orderedTasks', 'manageMatches', 'manageChatFields', 'manageTaskFields', 'manageShown', 'manageTaskNumbers', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageCount', 'manageChip', 'manageChatRow', 'manageTaskRow',
   'renderManage', 'loadManage', 'refreshManageSoon', 'setManageTaskView', 'openFromManage', 'setManageTaskOn', 'runManageTask',
   'askDeleteSession', 'closeDeleteConfirm', 'confirmDeleteSession',
 ];
@@ -101,6 +101,7 @@ function tab({ data = { sessions: [], tasks: [] }, replies = {}, open = 'c-a', s
     let manageAgain = false;
     let manageTimer = null;
     const MANAGE_POLL_MS = 30000;
+    let manageSearch = { chats: '', tasks: '' };
     let sessionList = [{ id: 'c-a' }, { id: 'c-b' }];
     let messages = [];
     let turnInFlight = false;
@@ -112,6 +113,7 @@ function tab({ data = { sessions: [], tasks: [] }, replies = {}, open = 'c-a', s
       ${LIFTED.join(', ')},
       get data() { return manageData; },
       set view(v) { manageTaskView = v; },
+      set search(v) { manageSearch = v; },
       get sessionList() { return sessionList; },
       get deleteTarget() { return deleteTarget; },
     })`;
@@ -298,4 +300,68 @@ test('#tN follows the order dragged in the Scheduler tab, as that tab numbers it
   assert.deepEqual(t.tasks().map((r) => [r.dataset.task, number(r)]), [['t-3', '#t1'], ['t-1', '#t2'], ['t-2', '#t3']]);
   t.api.setManageTaskView('queue');
   assert.deepEqual(t.tasks().map((r) => [r.dataset.task, number(r)]), [['t-1', '#t2'], ['t-2', '#t3'], ['t-3', '#t1']], 'the same numbers in Queue');
+});
+
+test('both lists are searchable: every word typed, any case, any order; the count says how many of all', async () => {
+  const t = tab({
+    data: {
+      sessions: [
+        chat({ id: 'c-a', title: 'Release notes', model: 'gpt-6-luna' }),
+        chat({ id: 'c-b', title: 'Billing bug', provider: 'claude', model: 'claude-opus-5' }),
+      ],
+      tasks: [
+        task({ id: 't-1', createdAt: 1, description: 'Nightly backup', kind: 'command', text: 'robocopy D: E:' }),
+        task({ id: 't-2', createdAt: 2, text: 'summarise the inbox', next: T0 + 2 * HOUR }),
+        task({ id: 't-3', sessionId: 'c-b', sessionTitle: 'Billing bug', createdAt: 3, enabled: false, next: null, text: 'check invoices' }),
+      ],
+    },
+  });
+  await t.api.loadManage();
+  t.api.search = { chats: 'OPUS billing', tasks: '' };
+  t.api.renderManage();
+  assert.deepEqual(t.chats().map((r) => r.dataset.session), ['c-b'], 'model and title, words in any order');
+  assert.equal(t.ids.manageChatCount.textContent, '1 of 2');
+  t.api.search = { chats: 'nothing like it', tasks: 'robocopy' };
+  t.api.renderManage();
+  assert.equal(t.chats().length, 0);
+  assert.equal(t.ids.manageChatList.textContent, 'No conversation matches “nothing like it”.');
+  assert.deepEqual(t.tasks().map((r) => r.dataset.task), ['t-1'], 'by the command, behind its description');
+
+  t.api.setManageTaskView('bychat');
+  t.api.search = { chats: '', tasks: '#t2' };
+  t.api.renderManage();
+  assert.deepEqual(t.tasks().map((r) => r.dataset.task), ['t-2'], 'by #tN');
+  assert.equal(t.ids.manageTaskCount.textContent, '1 of 3');
+  t.api.search = { chats: '', tasks: 'billing' };
+  t.api.renderManage();
+  assert.deepEqual(t.tasks().map((r) => r.dataset.task), ['t-3'], 'by its conversation, off ones too');
+  t.api.search = { chats: '', tasks: '  ' };
+  t.api.renderManage();
+  assert.equal(t.tasks().length, 3, 'blank is no search');
+  assert.equal(t.ids.manageTaskCount.textContent, '3');
+
+  assert.match(panelHtml, /id="manageChatSearch"/);
+  assert.match(panelHtml, /id="manageTaskSearch"/);
+  assert.match(panelJs, /\['manageChatSearch', 'chats'\], \['manageTaskSearch', 'tasks'\][\s\S]{0,200}?renderManage\(\)/, 'typing filters at once, without a read');
+});
+
+test('Queue: a dot on each task, green while it runs and grey otherwise; By chat has none', async () => {
+  const t = tab({
+    data: {
+      sessions: [chat()],
+      tasks: [task({ id: 't-1', state: 'running', kind: 'command' }), task({ id: 't-2', next: T0 + 2 * HOUR }), task({ id: 't-3', state: 'queued', next: T0 + 3 * HOUR })],
+    },
+  });
+  await t.api.loadManage();
+  const dot = (r) => r.querySelector('.manage-dot');
+  assert.deepEqual(t.tasks().map((r) => [r.dataset.task, Boolean(dot(r)), r.classList.contains('is-running')]), [
+    ['t-1', true, true], ['t-2', true, false], ['t-3', true, false],
+  ]);
+  assert.equal(dot(t.tasks()[0]).title, 'Running now');
+  assert.equal(dot(t.tasks()[1]).title, 'Not running');
+  t.api.setManageTaskView('bychat');
+  assert.equal(t.tasks().some((r) => dot(r)), false);
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  assert.match(css, /\.manage-task \.manage-dot \{ background: var\(--muted\); \}/, 'grey');
+  assert.match(css, /\.manage-task\.is-running \.manage-dot \{\s*background: var\(--ok\)/, 'green');
 });
