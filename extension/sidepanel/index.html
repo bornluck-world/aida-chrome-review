@@ -1024,6 +1024,12 @@
             aria-label="Add another conversation as an agent" data-balloon-pos="left">Add agent</button>
         </div>
         <div class="section-list" id="agentList"></div>
+        <!-- The other way round: conversations that have this one in their Agents tab. -->
+        <div class="agents-parents">
+          <strong>Used as an agent by <span class="section-count" id="agentParentCount"></span></strong>
+          <span class="models-caption">Conversations that may hand this one a task, and the name each calls it by there.</span>
+          <div class="section-list" id="agentParentList"></div>
+        </div>
       </section>
 
       <!--

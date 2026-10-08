@@ -13,7 +13,8 @@ const panelHtml = readFileSync(new URL('../../extension/sidepanel/index.html', i
 const source = (name) => {
   const at = panelJs.indexOf(`function ${name}(`);
   assert.ok(at >= 0, `${name} is in panel.js`);
-  return panelJs.slice(at, panelJs.indexOf('\n}\n', at) + 2);
+  const from = panelJs.slice(at - 6, at) === 'async ' ? at - 6 : at;
+  return panelJs.slice(from, panelJs.indexOf('\n}\n', at) + 2);
 };
 const line = (pattern) => panelJs.match(pattern)[0];
 
@@ -68,7 +69,10 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     agentList: node('div'),
     agentCount: node('span'),
     agentAdd: node('button'),
+    agentParentList: node('div'),
+    agentParentCount: node('span'),
   };
+  const steps = [];
   const saved = [];
   const sent = [];
   const notices = [];
@@ -87,11 +91,14 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     explainReply: (res) => res.detail ?? res.error,
     overviewOpen: () => false,
     refreshSentBody: () => {},
+    steps,
   };
   const renderAgents = new Function('document', 'Option', 'el', 'saveAgents', 'scope', `
     let { session, sessionList, providerCache, chatChoices, MSG, send, notice, explainReply, overviewOpen, refreshSentBody } = scope;
     ${line(/^let maxAgents = .*$/m)}
     if (scope.maxAgents) maxAgents = scope.maxAgents;
+    const openSession = async (id) => { scope.steps.push(['open', id]); session = { id }; };
+    const setChatSection = (name) => scope.steps.push(['section', name]);
     ${line(/^const choiceKey = .*$/m)}
     ${line(/^const draftingInstruction = .*$/m)}
     ${line(/^const instructionOpen = .*$/m)}
@@ -100,13 +107,17 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     ${source('agentModelSelect')}
     ${source('ownInstruction')}
     ${source('rebuildButton')}
+    ${source('goToConversation')}
+    ${source('openButton')}
+    ${source('agentParents')}
+    ${source('renderAgentParents')}
     ${source('moveButton')}
     ${source('instructionView')}
     ${source('renderAgents')}
     return renderAgents;
   `)(document, Option, (id) => ids[id] ?? null, (next) => saved.push(next), scope);
   renderAgents();
-  return { ids, saved, sent, notices, list, render: renderAgents, get rows() { return ids.agentList.children; } };
+  return { ids, saved, sent, notices, steps, list, render: renderAgents, get rows() { return ids.agentList.children; } };
 }
 
 const list = [
@@ -146,8 +157,8 @@ test('each row is its #aN, a conversation and a model, then ↻ and ×', () => {
     const actions = row.children[3];
     assert.equal(actions.className, 'agent-actions');
     assert.deepEqual(actions.children.map((b) => b.className.replace(' is-wanted', '')),
-      ['linky agent-move is-up', 'linky agent-move is-down', 'linky agent-rebuild', 'linky agent-remove'],
-      '↑ ↓, then ↻ beside ×, before it');
+      ['linky agent-move is-up', 'linky agent-move is-down', 'linky agent-open', 'linky agent-rebuild', 'linky agent-remove'],
+      '↑ ↓ →, then ↻ beside ×, before it');
   }
 });
 
@@ -539,4 +550,50 @@ test("a row shows its conversation's instruction, three lines until clicked, and
   const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
   assert.match(css, /\.agent-instruction \{[^}]*-webkit-line-clamp: 3;/);
   assert.match(css, /\.agent-instruction\.is-open \{[^}]*-webkit-line-clamp: unset;/);
+});
+
+/* ---------- going to a conversation, and who has this one ---------- */
+
+test('→ on a row goes to that conversation, on its Conversation tab', async () => {
+  const lifted = liftAgents({ agents: [{ id: 'c-b' }, { id: 'c-gone' }], list, choices });
+  const open = (row) => row.children[3].children.find((b) => b.classList.contains('agent-open'));
+  assert.equal(open(lifted.rows[0]).textContent, '→');
+  assert.equal(open(lifted.rows[0]).title, 'Go to “Price Scout”');
+  assert.equal(open(lifted.rows[1]), undefined, 'a conversation that is gone has nowhere to go');
+  await open(lifted.rows[0]).handlers.click();
+  assert.deepEqual(lifted.steps, [['open', 'c-b'], ['section', 'conversation']]);
+});
+
+test('Used as an agent by: every conversation that has this one, its #aN there and the model it asks with, each one a way there', async () => {
+  const lifted = liftAgents({
+    agents: [],
+    list: [
+      { id: 'c-a', title: 'Planning', agents: [{ id: 'c-x' }] },
+      { id: 'c-b', title: 'Price Scout', agents: [{ id: 'c-d' }, { id: 'c-a', provider: 'other', model: 'o-9' }] },
+      { id: 'c-c', title: 'Coder', agents: [{ id: 'c-a' }] },
+      { id: 'c-d', title: 'Notes', agents: null },
+    ],
+    choices,
+  });
+  const rows = lifted.ids.agentParentList.children;
+  assert.deepEqual(rows.map((r) => r.dataset.parent), ['c-b', 'c-c'], 'not itself, not one that has others only');
+  assert.deepEqual(rows.map((r) => r.children.map((c) => c.textContent)), [
+    ['#a2', 'Price Scout', 'other · o-9', '→'],
+    ['#a1', 'Coder', 'its own model', '→'],
+  ]);
+  assert.equal(lifted.ids.agentParentCount.textContent, '2');
+  await rows[1].children[1].handlers.click();
+  assert.deepEqual(lifted.steps, [['open', 'c-c'], ['section', 'conversation']], 'the title goes there');
+  await rows[0].children[3].handlers.click();
+  assert.deepEqual(lifted.steps.slice(2), [['open', 'c-b'], ['section', 'conversation']], 'and so does →');
+
+  const alone = liftAgents({ agents: [], list, choices });
+  assert.equal(alone.ids.agentParentList.children.length, 0);
+  assert.equal(alone.ids.agentParentList.textContent, 'No conversation has this one as an agent.');
+  assert.equal(alone.ids.agentParentCount.textContent, 'None');
+  assert.match(panelHtml, /id="agentList"><\/div>\s*<!--[^>]*-->\s*<div class="agents-parents">[\s\S]*?id="agentParentList"/, 'under the agents');
+});
+
+test('another conversation attaching or dropping agents re-reads the list while Agents is showing', () => {
+  assert.match(panelJs, /if \(event\?\.type === 'activity'\) \{[\s\S]{0,400}?if \(event\.change === 'agents' && event\.id !== session\?\.id && activeView === 'chat' && chatSection === 'agents'\) loadSessions\(\);/);
 });

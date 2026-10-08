@@ -8769,8 +8769,10 @@ function startLive() {
     }
     if (event?.type === 'activity') {
       // Any conversation's turn started or ended, its tasks changed, or its
-      // agents did: Manage's business, whatever is open here.
+      // agents did: Manage's business, whatever is open here. Another
+      // conversation's agents changing may make it this one's parent, or not.
       refreshManageSoon();
+      if (event.change === 'agents' && event.id !== session?.id && activeView === 'chat' && chatSection === 'agents') loadSessions();
       return;
     }
     if (event?.type === 'scheduler_changed') {
@@ -10345,6 +10347,67 @@ function ownInstruction(conversation) {
 
 /** Conversations whose instruction is being drafted, so a redraw keeps the row busy. */
 const draftingInstruction = new Set();
+/** Open a conversation from the Agents tab, on its Conversation tab. */
+async function goToConversation(id) {
+  if (session?.id !== id) await openSession(id);
+  if (session?.id === id) setChatSection('conversation');
+}
+
+/** → on a row: go to that conversation. */
+function openButton(id, title) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'linky agent-open';
+  button.textContent = '→';
+  button.title = `Go to “${title || 'Untitled'}”`;
+  button.setAttribute('aria-label', button.title);
+  button.addEventListener('click', () => goToConversation(id));
+  return button;
+}
+
+/**
+ * The conversations that have this one as an agent, each with the name it
+ * calls this one by (`#aN`, its row there) and the model it asks with.
+ */
+function agentParents(id = session?.id) {
+  if (!id) return [];
+  const parents = [];
+  for (const s of sessionList) {
+    if (s.id === id || !Array.isArray(s.agents)) continue;
+    const at = s.agents.findIndex((a) => a?.id === id);
+    if (at >= 0) parents.push({ id: s.id, title: s.title, handle: `#a${at + 1}`, row: s.agents[at] });
+  }
+  return parents;
+}
+
+function renderAgentParents() {
+  const host = el('agentParentList');
+  if (!host) return;
+  const parents = agentParents();
+  if (el('agentParentCount')) el('agentParentCount').textContent = parents.length ? String(parents.length) : 'None';
+  host.replaceChildren(...parents.map((p) => {
+    const line = document.createElement('div');
+    line.className = 'agent-parent';
+    line.dataset.parent = p.id;
+    const handle = document.createElement('span');
+    handle.className = 'agent-handle';
+    handle.textContent = p.handle;
+    handle.title = `What “${p.title || 'Untitled'}” calls this conversation`;
+    const name = document.createElement('button');
+    name.type = 'button';
+    name.className = 'linky agent-parent-title';
+    name.textContent = p.title || 'Untitled';
+    name.title = `Go to “${p.title || 'Untitled'}”`;
+    name.addEventListener('click', () => goToConversation(p.id));
+    const model = document.createElement('span');
+    model.className = 'agent-parent-model';
+    model.textContent = p.row?.provider ? displayChoiceLabel(`${p.row.provider}::${p.row.model ?? ''}`) : 'its own model';
+    line.append(handle, name, model, openButton(p.id, p.title));
+    return line;
+  }));
+  if (!parents.length) host.textContent = 'No conversation has this one as an agent.';
+}
+
 /** Rows whose instruction is shown whole rather than in three lines, kept across redraws. */
 const instructionOpen = new Set();
 
@@ -10520,6 +10583,7 @@ function renderAgents() {
     actions.className = 'agent-actions';
     const bare = Boolean(listed) && !ownInstruction(listed);
     actions.append(moveButton(rows, index, -1), moveButton(rows, index, 1));
+    if (listed) actions.append(openButton(row.id, listed.title));
     if (listed) actions.append(rebuildButton(row, listed, bare));
     actions.append(remove);
 
@@ -10538,6 +10602,8 @@ function renderAgents() {
     }
     host.append(line);
   });
+
+  renderAgentParents();
 
   const add = el('agentAdd');
   if (add) {
