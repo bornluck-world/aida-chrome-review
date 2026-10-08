@@ -370,7 +370,7 @@ test('a dot on each task, in Queue and By chat, green while it runs and grey oth
   assert.match(css, /\.manage-task\.is-running \.manage-dot \{\s*background: var\(--ok\)/, 'green');
 });
 
-test('By chat: a separator above each conversation\'s tasks, naming it, with its counts and a way to its Scheduler tab', async () => {
+test('By chat: a separator above each conversation\'s tasks, naming it, with its counts and a way to the conversation', async () => {
   const t = tab({
     data: {
       sessions: [chat({ id: 'c-a' }), chat({ id: 'c-b', title: 'B' })],
@@ -388,7 +388,10 @@ test('By chat: a separator above each conversation\'s tasks, naming it, with its
   assert.deepEqual(order, ['[c-a]', 't-1', 't-3', '[c-b]', 't-2'], 'each conversation\'s tasks under its own separator');
   assert.deepEqual(t.groups().map((g) => g.children.map((c) => c.textContent)), [['A', '2 tasks · 1 on'], ['B', '1 task · 1 on']]);
   await t.groups()[1].querySelector('.manage-group-title').handlers.click();
-  assert.deepEqual(t.steps, [['view', 'chat'], ['open', 'c-b'], ['section', 'scheduler']]);
+  assert.deepEqual(t.steps, [['view', 'chat'], ['open', 'c-b'], ['section', 'conversation']], 'the separator opens the conversation');
+  t.steps.length = 0;
+  await t.tasks()[2].querySelector('.manage-task-chat').handlers.click();
+  assert.deepEqual(t.steps, [['view', 'chat'], ['section', 'scheduler']], 'a task row still opens its Scheduler tab');
 
   t.api.search = { chats: '', tasks: '#t2' };
   t.api.renderManage();

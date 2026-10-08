@@ -13737,7 +13737,7 @@ function manageGrouped(tasks) {
   return groups;
 }
 
-/** By chat's separator: the conversation, how many of its tasks are shown and on, and a way to its Scheduler tab. */
+/** By chat's separator: the conversation, how many of its tasks are shown and on, and a way to the conversation itself. */
 function manageGroupHead(group) {
   const first = group[0];
   const head = document.createElement('div');
@@ -13747,8 +13747,8 @@ function manageGroupHead(group) {
   title.type = 'button';
   title.className = 'linky manage-group-title';
   title.textContent = first.sessionTitle || 'Untitled conversation';
-  title.title = 'Open its Scheduler tab';
-  title.addEventListener('click', () => openFromManage(first.sessionId, 'scheduler'));
+  title.title = 'Open this conversation';
+  title.addEventListener('click', () => openFromManage(first.sessionId, 'conversation'));
   const count = document.createElement('span');
   count.className = 'manage-group-count';
   const on = group.filter((t) => t.enabled !== false).length;
