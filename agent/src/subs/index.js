@@ -1,4 +1,4 @@
-import { subStatus, subEffort } from './store.js';
+import { subStatus, subEffort, cliCredentialLabel } from './store.js';
 import { subsExpanded } from '../panel-state.js';
 import * as antigravityAuth from './antigravity/auth.js';
 import * as antigravityApi from './antigravity/api.js';
@@ -100,6 +100,9 @@ export function createSubs(config = {}) {
           // The rungs this subscription actually has, so a surface draws the
           // choice rather than assuming every sub offers the same six.
           efforts: d.efforts ?? null,
+          // The CLI file a Refetch copies tokens from, as `~/…`; `null` for a
+          // subscription with none (Antigravity), which gets no such button.
+          cliFile: cliCredentialLabel(d.id),
         };
       });
     },

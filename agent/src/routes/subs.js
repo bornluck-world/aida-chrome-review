@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-import { subStatus, deleteSub, subSelection, setSubModels, setSubLimits, subLimits, hasSubSelection, subEffort, setSubEffort, reconnectSub, clearSubSelection } from '../subs/store.js';
+import { subStatus, deleteSub, subSelection, setSubModels, setSubLimits, subLimits, hasSubSelection, subEffort, setSubEffort, reconnectSub, clearSubSelection, importCliCredentials } from '../subs/store.js';
 import { setSubExpanded } from '../panel-state.js';
 import { recordSubUserAgents } from '../subs/user-agent.js';
 import { log } from '../logger.js';
@@ -211,6 +211,42 @@ export function subsRoutes(ctx) {
     }
     const url = sub.auth.authUrl({ redirectUri: redirectUri(ctx, req.params.id), config: ctx.config });
     res.json({ authUrl: url });
+  });
+
+  /**
+   * Refetch: copy the tokens from the subscription's CLI credential file
+   * (`~/.codex/auth.json`, `~/.claude/.credentials.json`) into its
+   * `.aida/subs/<id>.json`, then drop the cached token so the next request
+   * uses them. The only time that file is copied from; answers which fields
+   * changed, by name, never a value.
+   */
+  router.post('/subs/:id/refetch', (req, res) => {
+    const sub = ctx.subs.get(req.params.id);
+    if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
+    const home = ctx.config.home;
+    try {
+      const result = importCliCredentials(req.params.id, { home });
+      sub.auth.forgetAccess?.({ home });
+      log.info('sub_refetched', { id: req.params.id, from: result.from, created: result.created, changed: result.changed });
+      res.json({ ...result, ...subStatus(req.params.id, { home }) });
+    } catch (err) {
+      const status = err?.code === 'not_supported' ? 400 : err?.code === 'no_cli_credentials' ? 404 : 500;
+      log.warn('sub_refetch_failed', { id: req.params.id, code: err?.code ?? null });
+      res.status(status).json({ error: err?.code ?? 'refetch_failed', detail: err?.message ?? 'Refetch failed.' });
+    }
+  });
+
+  /**
+   * Reload: forget the access token held in memory, so the next request reads
+   * `.aida/subs/<id>.json` again — a hand edit or a Refetch takes effect now.
+   * No call to the provider: the token is refreshed only if the file's one has
+   * run out, as on any request.
+   */
+  router.post('/subs/:id/reload', (req, res) => {
+    const sub = ctx.subs.get(req.params.id);
+    if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
+    sub.auth.forgetAccess?.({ home: ctx.config.home });
+    res.json({ reloaded: true, ...subStatus(req.params.id, { home: ctx.config.home }) });
   });
 
   /** Sign out: drop the stored refresh token and the cached access token. */

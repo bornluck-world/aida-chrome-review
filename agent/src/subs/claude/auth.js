@@ -229,27 +229,14 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
   }
 
   if (stored.refreshToken) {
+    // One refresh at a time per home: the refresh token rotates, so a second
+    // grant racing the first would spend a token that is already gone.
+    const key = cacheKey(home);
+    if (!refreshing.has(key)) {
+      refreshing.set(key, refreshInto(stored, { config, home, deps }).finally(() => refreshing.delete(key)));
+    }
     try {
-      const c = claudeConfig(config);
-      const data = await tokenRequest(c, {
-        client_id: c.clientId,
-        grant_type: 'refresh_token',
-        refresh_token: stored.refreshToken,
-      }, deps);
-
-      cacheAccess(data.access_token, data.expires_in, home);
-      stored.accessToken = data.access_token;
-      if (data.refresh_token) stored.refreshToken = data.refresh_token;
-      stored.expiresAt = expiryFrom(data.expires_in);
-      if (emailIsStale(stored)) {
-        const em = await fetchEmail(data.access_token, { ...deps, config, home });
-        if (em) {
-          stored.email = em;
-          stored.emailFrom = emailFingerprint(stored.refreshToken || stored.accessToken);
-        }
-      }
-      saveSub(SUB_ID, stored, home ? { home } : {});
-      return data.access_token;
+      return await refreshing.get(key);
     } catch (refreshErr) {
       const reRead = readSub(SUB_ID, home ? { home } : {});
       if (reRead?.accessToken && reRead.accessToken !== stored.accessToken) {
@@ -268,6 +255,32 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
   const err = new Error('Not signed in to Claude.');
   err.code = 'not_connected';
   throw err;
+}
+
+const refreshing = new Map();
+
+/** Spend the stored refresh token, and write what comes back to `claude.json`. */
+async function refreshInto(stored, { config, home, deps }) {
+  const c = claudeConfig(config);
+  const data = await tokenRequest(c, {
+    client_id: c.clientId,
+    grant_type: 'refresh_token',
+    refresh_token: stored.refreshToken,
+  }, deps);
+
+  cacheAccess(data.access_token, data.expires_in, home);
+  stored.accessToken = data.access_token;
+  if (data.refresh_token) stored.refreshToken = data.refresh_token;
+  stored.expiresAt = expiryFrom(data.expires_in);
+  if (emailIsStale(stored)) {
+    const em = await fetchEmail(data.access_token, { ...deps, config, home });
+    if (em) {
+      stored.email = em;
+      stored.emailFrom = emailFingerprint(stored.refreshToken || stored.accessToken);
+    }
+  }
+  saveSub(SUB_ID, stored, home ? { home } : {});
+  return data.access_token;
 }
 
 export function forgetAccess({ home } = {}) {

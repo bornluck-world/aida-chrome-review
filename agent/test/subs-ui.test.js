@@ -134,6 +134,33 @@ test('the refresh button re-reads the quota and the saved model list, after the 
   assert.match(card, /if \(sub\.connected\) \{\s+const refresh/);
 });
 
+test('Refresh drops the agent’s token first, so it and the card read the saved file', () => {
+  const card = slice('subCard');
+  const handler = card.slice(card.indexOf("refresh.addEventListener('click'"));
+  const body = handler.slice(0, handler.indexOf('\n    });'));
+  const reload = body.indexOf('send(MSG.SUB_RELOAD, { id: sub.id })');
+  assert.ok(reload > 0, 'the token is reloaded');
+  assert.ok(reload < body.indexOf('send(MSG.SUBS)'), 'before the status is read');
+});
+
+test('Refetch is drawn only where there is a CLI file, and refreshes after a copy', () => {
+  const card = slice('subCard');
+  const at = card.indexOf('if (sub.cliFile) {');
+  assert.ok(at > 0, 'gated on the file the agent names');
+  const block = card.slice(at, card.indexOf('status.insertBefore(refetch, refresh);', at));
+  assert.match(block, /send\(MSG\.SUB_REFETCH, \{ id: sub\.id \}\)/);
+  assert.match(block, /if \(res\.ok\) refresh\.click\(\);/, 'a copy is followed by the Refresh');
+  assert.match(block, /finally/, 'and the button comes back even when it fails');
+});
+
+test('the Refetch note names what changed, never a value', () => {
+  const note = new Function(`${slice('subRefetchNote')}\nreturn subRefetchNote;`)();
+  assert.equal(note({ from: '~/.codex/auth.json', created: false, changed: ['accessToken', 'refreshToken'] }),
+    'Copied from ~/.codex/auth.json: access token, refresh token.');
+  assert.equal(note({ from: '~/.codex/auth.json', created: false, changed: [] }), 'Already the same as ~/.codex/auth.json.');
+  assert.equal(note({ from: '~/.claude/.credentials.json', created: true, changed: ['accessToken'] }), 'Signed in from ~/.claude/.credentials.json.');
+});
+
 test('the Subs tab Refresh repaints open cards from the saved file too', () => {
   const at = panelJs.indexOf("el('modelsRefresh')?.addEventListener('click'");
   const handler = panelJs.slice(at, panelJs.indexOf('\n});', at));

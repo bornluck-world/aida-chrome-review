@@ -14803,12 +14803,16 @@ function subCard(sub, { saved = false } = {}) {
     refresh.type = 'button';
     refresh.className = 'secondary sub-btn sub-refresh';
     refresh.textContent = 'Refresh';
-    refresh.title = 'Re-read the quota, and the model list from the subscription’s saved file';
+    refresh.title = 'Reload the token, the model list and the quota from the subscription’s saved file';
     refresh.addEventListener('click', async () => {
       refresh.disabled = true;
       refresh.textContent = 'Refreshing…';
       try {
         await flushSubModels();
+        // 0. Drop the token the agent holds in memory, so what follows — and
+        // every request after — reads the saved file's token again. Its answer
+        // is not waited on for anything but order; a failure shows below.
+        await send(MSG.SUB_RELOAD, { id: sub.id });
         // 1. Re-read subscription status and update email / account state line
         const subsRes = await send(MSG.SUBS);
         if (subsRes.ok) {
@@ -14838,8 +14842,37 @@ function subCard(sub, { saved = false } = {}) {
     // typing. Effort is chosen in Chat now; what is stored here still seeds a
     // conversation that has never chosen.
     status.append(refresh);
+
+    // Refetch: the one way tokens come in from the CLI's own file now — the
+    // saved file is the only source otherwise. Then the Refresh above, so the
+    // card and the agent both read what was copied.
+    if (sub.cliFile) {
+      const refetch = document.createElement('button');
+      refetch.type = 'button';
+      refetch.className = 'secondary sub-btn sub-refetch';
+      refetch.textContent = 'Refetch';
+      refetch.title = `Copy the tokens from ${sub.cliFile} into this subscription`;
+      refetch.addEventListener('click', async () => {
+        refetch.disabled = true;
+        refetch.textContent = 'Refetching…';
+        try {
+          const res = await send(MSG.SUB_REFETCH, { id: sub.id });
+          note.textContent = res.ok
+            ? subRefetchNote(res.data)
+            : `Refetch failed: ${explainReply(res)}`;
+          note.dataset.tone = res.ok ? 'ok' : 'bad';
+          if (res.ok) refresh.click();
+        } finally {
+          refetch.textContent = 'Refetch';
+          refetch.disabled = false;
+        }
+      });
+      status.insertBefore(refetch, refresh);
+    }
   }
-  bodyWrap.append(status);
+  const note = document.createElement('div');
+  note.className = 'sub-note';
+  bodyWrap.append(status, note);
 
   const detail = document.createElement('div');
   detail.className = 'sub-detail';
@@ -14971,6 +15004,14 @@ function pollSubs(id) {
     poll.timer = setTimeout(tick, 2_000);
   };
   poll.timer = setTimeout(tick, 2_000);
+}
+
+/** What a Refetch did, in a line: which tokens changed, by name only. */
+function subRefetchNote({ from, created, changed } = {}) {
+  if (created) return `Signed in from ${from}.`;
+  const names = { accessToken: 'access token', refreshToken: 'refresh token', expiresAt: 'expiry', accountId: 'account', email: 'email', subscriptionType: 'plan' };
+  const list = (changed ?? []).map((k) => names[k] ?? k);
+  return list.length ? `Copied from ${from}: ${list.join(', ')}.` : `Already the same as ${from}.`;
 }
 
 /** Draw the subscription list from `/subs`; `saved` is a Refresh (see `renderSubDetail`). */

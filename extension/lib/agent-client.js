@@ -248,6 +248,16 @@ export async function subModels(id, { saved = false } = {}) {
   return request(`/subs/${encodeURIComponent(id)}/models${saved ? '?source=saved' : ''}`);
 }
 
+/** Copy a subscription's tokens from its CLI's credential file into the agent's own. */
+export async function subRefetch(id) {
+  return request(`/subs/${encodeURIComponent(id)}/refetch`, { method: 'POST' });
+}
+
+/** Drop the agent's in-memory token, so the next request reads the saved file again. */
+export async function subReload(id) {
+  return request(`/subs/${encodeURIComponent(id)}/reload`, { method: 'POST' });
+}
+
 /** Remaining quota: the rolling windows and the per-model fractions. */
 export async function subQuota(id) {
   return request(`/subs/${encodeURIComponent(id)}/quota`);

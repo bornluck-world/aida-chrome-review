@@ -154,61 +154,83 @@ export function reconnectSub(id, { home = aidaHome() } = {}) {
   return autoDiscoverSub(id, home);
 }
 
-function syncWithCliCredentials(id, raw, home) {
-  const userHome = homedir();
+/** The CLI credential file each subscription can copy its tokens from. */
+const CLI_FILES = {
+  codex: ['.codex', 'auth.json'],
+  claude: ['.claude', '.credentials.json'],
+};
+
+/** Where a subscription's CLI keeps its sign-in, as `~/…` for a label; `null` when it has none. */
+export function cliCredentialLabel(id) {
+  return CLI_FILES[id] ? `~/${CLI_FILES[id].join('/')}` : null;
+}
+
+/** The fields of `raw` the CLI's file states differently, as a patch. */
+function cliPatch(id, cred, raw) {
+  const want = {};
+  if (id === 'claude') {
+    const oauth = cred.claudeAiOauth || {};
+    want.accessToken = oauth.accessToken;
+    want.refreshToken = oauth.refreshToken;
+    want.expiresAt = oauth.expiresAt;
+    want.subscriptionType = oauth.subscriptionType;
+    want.email = oauth.email || cred.email;
+  } else if (id === 'codex') {
+    const tokens = cred.tokens || {};
+    want.accessToken = tokens.access_token;
+    want.refreshToken = tokens.refresh_token;
+    want.accountId = tokens.account_id;
+    want.email = extractCodexEmail(tokens);
+  }
+  return Object.fromEntries(Object.entries(want).filter(([k, v]) => v && v !== raw[k]));
+}
+
+function coded(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
+/**
+ * Copy a subscription's tokens from its CLI's credential file into
+ * `.aida/subs/<id>.json` — the Refetch button, and nothing else.
+ *
+ * Reads used to do this on every call, so the CLI's file silently won over
+ * this one; now `.aida/subs/<id>.json` is the only source, and a copy happens
+ * when somebody asks for it. A subscription with no record yet is created from
+ * the file, as a first sign-in from it would be. Returns which fields changed,
+ * by name only.
+ */
+export function importCliCredentials(id, { home = aidaHome() } = {}) {
+  const label = cliCredentialLabel(id);
+  if (!label) throw coded('not_supported', `${id} has no CLI credential file to copy from.`);
+  const p = join(homedir(), ...CLI_FILES[id]);
+  if (!existsSync(p)) throw coded('no_cli_credentials', `No ${label} to copy from.`);
+  let cred;
   try {
-    if (id === 'claude') {
-      const p = join(userHome, '.claude', '.credentials.json');
-      if (existsSync(p)) {
-        const cred = JSON.parse(readFileSync(p, 'utf8'));
-        const oauth = cred.claudeAiOauth || {};
-        let changed = false;
-        if (oauth.accessToken && oauth.accessToken !== raw.accessToken) {
-          raw.accessToken = oauth.accessToken;
-          changed = true;
-        }
-        if (oauth.refreshToken && oauth.refreshToken !== raw.refreshToken) {
-          raw.refreshToken = oauth.refreshToken;
-          changed = true;
-        }
-        if (oauth.expiresAt && oauth.expiresAt !== raw.expiresAt) {
-          raw.expiresAt = oauth.expiresAt;
-          changed = true;
-        }
-        if (oauth.subscriptionType && oauth.subscriptionType !== raw.subscriptionType) {
-          raw.subscriptionType = oauth.subscriptionType;
-          changed = true;
-        }
-        // Kept for the day the CLI does state an address: it is cheaper than a
-        // round trip. Today it never fires — the file has no email field — so
-        // what actually keeps the label honest is `emailIsStale` in
-        // `claude/auth.js`, which re-reads the profile whenever the credential
-        // the address was derived from is no longer the credential in hand.
-        const email = oauth.email || cred.email;
-        if (email && email !== raw.email) {
-          raw.email = email;
-          changed = true;
-        }
-        if (changed) {
-          write(id, raw, home);
-        }
-      }
-    }
-    // Codex is not synced: once `.aida/subs/codex.json` exists, its tokens are
-    // the ones used, and `codex/auth.js` refreshes them into that file itself.
-    // `~/.codex/auth.json` is read only to seed a record that does not exist
-    // yet (`autoDiscoverSub`).
-  } catch {}
-  return raw;
+    cred = JSON.parse(readFileSync(p, 'utf8'));
+  } catch {
+    throw coded('no_cli_credentials', `${label} could not be read.`);
+  }
+  const offered = cliPatch(id, cred, {});
+  if (!offered.accessToken && !offered.refreshToken) throw coded('no_cli_credentials', `${label} holds no sign-in.`);
+  let stored = null;
+  try { stored = JSON.parse(readFileSync(file(id, home), 'utf8')); } catch { /* none yet */ }
+  if (!stored || (typeof stored.refreshToken !== 'string' && typeof stored.accessToken !== 'string')) {
+    clearSubDisconnected(id, { home });
+    if (!autoDiscoverSub(id, home)) throw coded('no_cli_credentials', `${label} holds no sign-in.`);
+    return { from: label, created: true, changed: ['accessToken', 'refreshToken'] };
+  }
+  const patch = cliPatch(id, cred, stored);
+  if (Object.keys(patch).length) write(id, { ...stored, ...patch }, home);
+  return { from: label, created: false, changed: Object.keys(patch) };
 }
 
 export function readSub(id, { home = aidaHome() } = {}) {
   if (!isSubId(id)) return null;
   try {
     const raw = JSON.parse(readFileSync(file(id, home), 'utf8'));
-    if (raw && (typeof raw.refreshToken === 'string' || typeof raw.accessToken === 'string')) {
-      return syncWithCliCredentials(id, raw, home);
-    }
+    // Read as it stands: nothing is copied in from a CLI's file on the way
+    // (that is `importCliCredentials`, on request), so this file is the source.
+    if (raw && (typeof raw.refreshToken === 'string' || typeof raw.accessToken === 'string')) return raw;
   } catch { /* no file or unreadable */ }
   if (existsSync(disconnectedFile(id, home))) return null;
   const discovered = autoDiscoverSub(id, home);
