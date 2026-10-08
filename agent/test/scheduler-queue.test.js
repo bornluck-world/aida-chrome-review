@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { schedulerAgent, stubProvider } from './scheduler-kit.js';
-import { claim, unclaim } from '../src/chat/delegate.js';
+import { claim, unclaim, isClaimed } from '../src/chat/delegate.js';
 import { headlessBody, headlessStream } from '../src/chat/headless-turn.js';
 import { runChatTurn } from '../src/routes/chat.js';
 
@@ -247,4 +247,33 @@ test('a scheduled turn holds its conversation while it runs, as a subagent call 
   provider.release();
   await kit.drain();
   assert.equal(isClaimed(kit.ctx, kit.sessionId), false, 'and lets go when it ends');
+});
+
+test('Stop on a scheduled turn lets go of the conversation at once, not when the model next speaks', async (t) => {
+  const provider = stubProvider();
+  const kit = await schedulerAgent({ providers: [provider] });
+  t.after(() => { provider.release(); kit.close(); });
+  const first = kit.scheduler.add({ sessionId: kit.sessionId, prompt: 'first', at: kit.clock.t + 2_500 });
+  kit.scheduler.add({ sessionId: kit.sessionId, prompt: 'second', at: kit.clock.t + 2_500 });
+
+  // Held inside the model, which ignores the abort until it next yields — as
+  // a real model awaiting its next chunk, or a running command, does.
+  provider.hold();
+  kit.advance(3_000);
+  await kit.until(() => provider.asked.length === 1);
+  const turn = kit.ctx.turns.list().find((x) => x.sessionId === kit.sessionId && x.state === 'running');
+  assert.ok(turn, 'the scheduled turn is running');
+  assert.equal(running(kit)[0]?.id, first.id);
+
+  kit.ctx.turns.stop(turn.id, { by: 'test' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(running(kit).length, 0, 'the stopped task no longer reads as running');
+  assert.equal(isClaimed(kit.ctx, kit.sessionId), false, 'and the conversation is not held');
+
+  // So the next waiting task starts, still without the model letting go.
+  kit.advance(1_000);
+  await kit.until(() => provider.asked.length === 2);
+  provider.release();
+  await kit.drain();
+  assert.deepEqual(kit.asked().map((m) => m.content), ['first', 'second']);
 });

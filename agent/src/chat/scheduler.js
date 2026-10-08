@@ -334,8 +334,27 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
     if (invalid) return failed(entry, `It could not be sent: ${invalid}.`);
 
     let turn = null;
+    // Stopped is over the moment it is stopped (D308): `stop` marks the turn
+    // finished at once, but the loop lets go only when the model next yields or
+    // a running command ends — which can be minutes. Waiting for that kept the
+    // task reading Running and the conversation held, so the person who
+    // pressed Stop could not send, and the next task could not start.
+    let stoppedNow;
+    const stopped = new Promise((resolve) => { stoppedNow = resolve; });
+    const going = runHeadless({
+      body,
+      provider,
+      runTurn,
+      scheduled: entry.taskId,
+      onTurn: (t) => {
+        turn = t;
+        t.events.once('end', (snap) => { if (snap?.state === ctx.turns.STATE.STOPPED) stoppedNow(); });
+      },
+    });
+    // Still unwinding after a stop: whatever it ends with is not this entry's.
+    going.catch(() => {});
     try {
-      await runHeadless({ body, provider, runTurn, scheduled: entry.taskId, onTurn: (t) => { turn = t; } });
+      await Promise.race([going, stopped]);
     } catch (err) {
       return failed(entry, err?.message ?? 'The turn did not run.');
     }
