@@ -304,6 +304,8 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D305](#d305) | The transcript magnifier enlarges the text and wraps it to the panel; no panning; buttons top left | 2026-10-08 |
 | [D306](#d306) | Claude's prompt-cache length per conversation: a 5m / 1h dropdown beside the rung | 2026-10-08 |
 | [D307](#d307) | A subscription's saved model list is fetched again when a ticked model is missing from it; a fallback list is never saved | 2026-10-08 |
+| [D308](#d308) | A turn stopped from another device closes the stream of the device that started it at once | 2026-10-08 |
+| [D309](#d309) | Refresh (the live mark) makes this chat's turn agree with the agent, and reads the models, settings, left-behind commands and the open tab | 2026-10-08 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -16478,3 +16480,74 @@ guarding it; called at startup and from `/providers`. 3 mutations, all caught.
 
 Root `npm test`: 1,802 total, 1,787 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.
+
+## D308
+
+**A turn stopped from elsewhere is over for the device that started it at
+once: its stream is closed when the turn is marked stopped, not when the loop
+lets go.** 2026-10-08.
+
+Reported over the WebSocket: Stop pressed on one device, and the other still
+showed the turn running. `turns.stop` marks the turn stopped and emits `ended`
+then `end`; every follower (`followTurn`) closes on `end`. The device that
+*started* the turn reads through `runChatTurn`'s own stream, which closed only
+in its `finally` — after the provider loop noticed the abort. A model still
+awaiting its next chunk, or a command still running, can take a long time to
+notice, and the panel clears "running" on `closed`, not on `ended`. So that
+device got `ended` and then nothing.
+
+`runChatTurn` now listens for the turn's `end`: on `stopped` it leaves the
+turn and closes this stream there and then (`onStopped`, removed again in the
+`finally`). Both transports' streams close idempotently, the scribe still
+writes the record when the loop ends, and a clean or failed turn closes as
+before — after the scribe — so nothing reads the transcript before its last
+write. It covers a Stop from another device, from `POST /chat/turns/:id/stop`,
+and a parent's stop of a subagent.
+
+Tests: `ws-chat.test.js` (+1) — a PC socket starts a turn whose model stream
+ignores the abort, a phone socket follows and stops it; both get `ended` with
+`stopped` and `closed` within a second while the model still holds its stream
+open. Failed before the fix with `["ready","start","text","ended"]`.
+
+## D309
+
+**Refresh — the live mark — makes this conversation's turn agree with the
+agent, and reads everything else on screen again: the models, this chat's
+settings, commands left behind, and the tab showing.** 2026-10-08.
+
+The mark already revived the worker's port, poked the socket, re-asserted the
+room, re-read the working dots and the conversation list, and caught the
+transcript up ([D259](#d259)). It never looked at the turn drawn here, so a
+turn stopped elsewhere ([D308](#d308)) or a stream that went quiet stayed
+drawn as running, and a turn running on the agent that this panel was not
+drawing was not picked up.
+
+**`reconcileOpenTurn`**, from `liveTurns` as `refreshLiveTurns` just read it:
+drawn and running with the same id, left alone; drawn but ended, gone, or
+replaced by another turn, ended here through `endDrawnTurn` — the drawn turn's
+own handle, set in `runTurn` and cleared by its `finish`, which paints what
+was said, records it and finishes, without the "cut" note — then the new one,
+if any, is picked up; not drawn and running, picked up (`attachLiveTurn`); a
+port with no turn id yet, still being sent, left alone. A turn ended here held
+the transcript still (`syncOpenSession` skips while a port is set), so the
+transcript is read again after it.
+
+**`refreshOnScreen`**, each the call opening it makes: `loadProviders` (new
+models, their Fast and cache options, [D307](#d307)'s refreshed limits, and the
+rows built from them); `refreshSessionSettings` (instruction, skills, tools,
+memory, agents; skipped while typing in those panels); `resumeLiveRuns`
+(commands finished turns left running or waiting); and the tab on screen —
+Scheduler, Agents and its "used as an agent by", Overview, Skill, Tools,
+Memory, or Manage's lists. `watchResumedRun` now follows a job once
+(`watchingRuns`), so pressing again does not attach a second watcher and draw
+its output twice. The balloon says what each step found.
+
+Tests: `refresh-turn.test.js` (8) — the five turn cases; Refresh's order and
+the second transcript read; the extra reads by view and tab, and none of a
+conversation when none is open; a left-behind command followed once and let
+go on its end or the worker's. `live-refresh.test.js` — the press's order now
+ends with the turn and the extra reads. 6 mutations, all caught.
+
+Root `npm test` (D308 and D309): 1,811 total, 1,795 passing, 2 failing (the
+macOS `coveredByCapture` assertion; `ask-agent`'s "stopping the child alone",
+which passes alone, 5 of 5), 14 skipped.

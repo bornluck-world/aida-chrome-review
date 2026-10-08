@@ -57,13 +57,17 @@ function panel({ alive = false, port = {}, session = { id: 's1' }, poke, watch }
     syncOpenSession: async (opts) => { calls.push(['syncOpenSession', opts]); },
     refreshLiveTurns: async () => { calls.push(['refreshLiveTurns']); },
     loadSessions: async () => { calls.push(['loadSessions']); },
+    // This conversation's turn, made to agree with the agent (D309); its own
+    // cases are in refresh-turn.test.js.
+    reconcileOpenTurn: () => { calls.push(['reconcileOpenTurn']); return stubs.turnState ?? 'idle'; },
+    refreshOnScreen: async () => { calls.push(['refreshOnScreen']); return ['models']; },
     liveNote: (text) => notes.push(text),
     liveWhich: () => 'this conversation',
     MSG: { LIVE_POKE: 'aida/livePoke', SESSION_WATCH: 'aida/sessionWatch' },
   };
   const made = new Function(
     'stubs', 'busyPeek',
-    `const { startLive, send, syncOpenSession, refreshLiveTurns, loadSessions, liveNote, liveWhich, MSG } = stubs;
+    `const { startLive, send, syncOpenSession, refreshLiveTurns, loadSessions, reconcileOpenTurn, refreshOnScreen, liveNote, liveWhich, MSG } = stubs;
      const session = stubs.session;
      const sessionList = [{ id: 's1' }, { id: 's2' }];
      const livePort = stubs.port;
@@ -82,7 +86,7 @@ test('a press revives the port, checks the socket, re-asserts the room, then cat
   const { refreshLive, calls } = panel();
   await refreshLive();
 
-  assert.deepEqual(kinds(calls), ['startLive', 'send', 'send', 'refreshLiveTurns', 'loadSessions', 'syncOpenSession']);
+  assert.deepEqual(kinds(calls), ['startLive', 'send', 'send', 'refreshLiveTurns', 'loadSessions', 'syncOpenSession', 'reconcileOpenTurn', 'refreshOnScreen']);
   // The port first: the two after it are messages to the worker, and a worker
   // Chrome has collected has to be woken before it can be asked anything.
   assert.equal(calls[1][1], 'aida/livePoke');
@@ -166,7 +170,7 @@ test('a conversation has to be open before there is a room to ask for', async ()
 
   // No room to ask for — but the list is still read, and reading it is what
   // opens a conversation when none is (D259).
-  assert.deepEqual(kinds(calls), ['startLive', 'send', 'refreshLiveTurns', 'loadSessions', 'syncOpenSession']);
+  assert.deepEqual(kinds(calls), ['startLive', 'send', 'refreshLiveTurns', 'loadSessions', 'syncOpenSession', 'reconcileOpenTurn', 'refreshOnScreen']);
   assert.equal(calls[1][1], 'aida/livePoke');
 });
 

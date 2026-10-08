@@ -102,6 +102,12 @@ let port = null;
  * to a turn still going.
  */
 let liveTurnId = null;
+/**
+ * Ends the turn this panel is drawing, from outside it (D309): Refresh found
+ * the agent no longer running it. Set while a turn is drawn, cleared by its
+ * own `finish`.
+ */
+let endDrawnTurn = null;
 
 /* ---------- rendering ---------- */
 
@@ -2980,6 +2986,7 @@ function runTurn({ followId = null } = {}) {
     setBusy(false);
     port = null;
     liveTurnId = null;
+    endDrawnTurn = null;
     if (own.session?.id) liveTurns.delete(own.session.id);
     renderSessionPicker();
     // The last answer only becomes a stop on AIDA's rail once there are words
@@ -3963,6 +3970,21 @@ function runTurn({ followId = null } = {}) {
    * `finish()` nulls `port`, and a clean end always arrives as `closed` first,
    * so a port still set here means the turn never got to say goodbye.
    */
+  // Refresh's way in (D309): the agent says this turn is over, and this panel
+  // never heard — the stream it was drawing from went quiet instead of
+  // closing. Ended the way a dropped stream is, minus the note: the agent has
+  // answered, so nothing was cut.
+  endDrawnTurn = () => {
+    if (port !== myPort) return;
+    try {
+      myPort.disconnect();
+    } catch {
+      /* already gone */
+    }
+    if (answer) paint(target().bubble, answer, { now: true });
+    recordTurn();
+    finish();
+  };
   port.onDisconnect.addListener(async () => {
     const cut = port !== null;
     finish();
@@ -7032,14 +7054,26 @@ function redrawRun(run) {
  * output that arrived while the panel was gone lands here too — the card fills
  * with the whole run, not the remainder of it.
  */
+/** Jobs a left-behind command card is already following (D309). */
+const watchingRuns = new Set();
+
 function watchResumedRun(run, opened) {
+  // Once per job: Refresh asks for every left-behind command again (D309),
+  // and a second watcher on the same job would draw its output twice.
+  if (watchingRuns.has(run.jobId)) return;
+  watchingRuns.add(run.jobId);
   const port = chrome.runtime.connect({ name: PORT_JOB });
+  const stop = () => {
+    watchingRuns.delete(run.jobId);
+    port.disconnect();
+  };
+  port.onDisconnect.addListener(() => watchingRuns.delete(run.jobId));
   let output = '';
   let card = redrawRun(run);
   const pane = () => card?.querySelector('.tool-out') ?? null;
 
   port.onMessage.addListener((event) => {
-    if (session?.id !== opened) { port.disconnect(); return; }
+    if (session?.id !== opened) { stop(); return; }
     switch (event.type) {
       case 'stdout':
       case 'stderr': {
@@ -7058,17 +7092,17 @@ function watchResumedRun(run, opened) {
           exitCode: event.exitCode,
           truncated: event.truncated,
         }, { output });
-        port.disconnect();
+        stop();
         break;
       case 'denied':
         run.status = 'Denied.';
         run.tone = 'bad';
         redrawRun(run);
-        port.disconnect();
+        stop();
         break;
       case 'error':
         markRunLost(run);
-        port.disconnect();
+        stop();
         break;
       default:
         break;
@@ -8919,6 +8953,15 @@ async function refreshLive() {
     // Last, so it reads the transcript after the connection has had its
     // chance to be repaired rather than before.
     await syncOpenSession({ now: true });
+    // And this conversation's turn, as the agent has it (D309). A turn ended
+    // here was holding the transcript still; read it again now that it is not.
+    const turnState = reconcileOpenTurn();
+    liveNote(`This conversation: ${turnState}`);
+    if (turnState.startsWith('ended')) await syncOpenSession({ now: true });
+    // Then everything else on screen another device or the agent may have
+    // moved: the models, this conversation's settings, commands its finished
+    // turns left running, and whichever tab is showing (D309).
+    liveNote(`Also read: ${(await refreshOnScreen()).join(', ') || 'nothing else showing'}`);
   } finally {
     liveBusy = false;
     // What it actually is now, not what it was before the press. `socketAlive`
@@ -8927,6 +8970,81 @@ async function refreshLive() {
     // in which case the next frame moves the mark without another press.
     renderLiveMark(socketAlive() ? 'live' : livePort ? 'connecting' : 'off');
   }
+}
+
+/**
+ * The rest of what Refresh reads again (D309), each the same call that
+ * opening it makes, so nothing here draws a second way:
+ *
+ * - the provider list — new models, their Fast and cache choices — and the
+ *   model row and Agents' model lists built from it;
+ * - this conversation's settings: instruction, skills, tools, memory, agents;
+ * - commands its finished turns left running or waiting, re-attached once;
+ * - the tab on screen: Scheduler, Agents, Overview, Skill, Tools, Memory, or
+ *   Manage's lists.
+ *
+ * Returns what it read, for the mark's balloon.
+ */
+async function refreshOnScreen() {
+  const read = [];
+  await loadProviders();
+  read.push('models');
+  if (session?.id) {
+    await refreshSessionSettings();
+    read.push('settings');
+    await resumeLiveRuns();
+    read.push('commands');
+  }
+  if (activeView === 'manage') {
+    await loadManage();
+    read.push('Manage');
+  } else if (activeView === 'chat') {
+    switch (chatSection) {
+      case 'scheduler': await loadScheduler(); break;
+      case 'agents': renderAgents(); await refreshAgentLinks(); break;
+      case 'overview': await refreshSentBody(); break;
+      case 'skill':
+      case 'tools': await loadSkills(); break;
+      case 'memory': renderMemory(); break;
+      default: break;
+    }
+    if (chatSection !== 'conversation') read.push(chatSection);
+  }
+  return read;
+}
+
+/**
+ * Make what this panel draws of the open conversation's turn agree with the
+ * agent (D309), from `liveTurns` as `refreshLiveTurns` just read it.
+ *
+ * - Drawn as running, and the agent has it running: nothing to do.
+ * - Drawn as running, and the agent has it ended — or has another turn, or
+ *   none: ended here. A Stop pressed on another device, or a stream that went
+ *   quiet instead of closing, left this showing a turn that was over.
+ * - Not drawn, and the agent has one running: picked up, as opening the
+ *   conversation would.
+ *
+ * A turn still being sent — a port with no turn id yet — is left alone: the
+ * agent has not named it, so there is nothing to compare.
+ */
+function reconcileOpenTurn() {
+  const id = session?.id;
+  if (!id) return 'no conversation open';
+  const agent = liveTurns.get(id);
+  const running = agent?.working === true;
+  let ended = false;
+  if (port && liveTurnId) {
+    if (running && agent.id === liveTurnId) return 'running';
+    endDrawnTurn?.();
+    ended = true;
+  } else if (port) {
+    return 'sending';
+  }
+  if (!port && running) {
+    attachLiveTurn();
+    return 'running elsewhere, picked up';
+  }
+  return ended ? 'ended — it was still drawn as running' : 'idle';
 }
 
 el('liveMark')?.addEventListener('click', () => {

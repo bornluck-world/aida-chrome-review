@@ -797,6 +797,23 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
     ctx.turns.detach(turn);
   };
   stream.signal.addEventListener('abort', leave, { once: true });
+  /*
+   * Stopped — by another device, a parent turn, `POST /chat/turns/:id/stop` —
+   * is over for this reader the moment it is stopped (D308).
+   *
+   * `stop` marks the turn finished and sends `ended` at once, and every
+   * follower closes on it. This stream closed only in the `finally` below,
+   * after the loop let go — and a model still awaiting its next chunk, or a
+   * command still running, can take a long time to notice the abort. The
+   * device that started the turn was told `ended` and then nothing, and kept
+   * drawing it as running.
+   */
+  const onStopped = (snap) => {
+    if (snap?.state !== ctx.turns.STATE.STOPPED) return;
+    leave();
+    stream.close();
+  };
+  turn.events.once('end', onStopped);
 
   const started = turn.startedAt;
   // A conversation from before the upstream ids existed gets them here, on
@@ -1118,6 +1135,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
     // After `finish`, which emits `ended` — the event that says how it ended
     // and how long it ran, and the last thing the record is waiting for.
     turn.events.off('event', scribe.note);
+    turn.events.off('end', onStopped);
     await scribe.close();
     leave();
     stream.close();

@@ -244,6 +244,48 @@ test('stop is a frame on the connection that is already open', async (t) => {
   assert.ok(texts.length < 41, `expected a cut stream, got ${texts.length} text events`);
 });
 
+test('stopped from another device, the device that started it is told at once — not when the model lets go (D308)', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  await pair(agent);
+  // A model stream that does not notice the abort: it is still awaiting its
+  // next chunk when Stop arrives, as a slow upstream does.
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  t.after(() => release());
+  withProvider(agent, {
+    name: 'stub',
+    type: 'stub',
+    model: 'stub-1',
+    async *stream() {
+      yield { type: 'text', text: 'working' };
+      await gate;
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  });
+
+  const pc = await open(agent);
+  t.after(() => pc.close());
+  pc.send({ type: 'start', sub: 1, messages: [{ role: 'user', content: 'go' }] });
+  const started = await pc.until((f) => f.sub === 1 && f.type === 'start');
+  await pc.until((f) => f.sub === 1 && f.type === 'text');
+
+  const phone = await open(agent);
+  t.after(() => phone.close());
+  phone.send({ type: 'follow', sub: 7, turnId: started.turnId });
+  await phone.until((f) => f.sub === 7 && f.type === 'snapshot');
+  phone.send({ type: 'stop', turnId: started.turnId });
+
+  // Both readers hear how it ended and that it is over, while the model is
+  // still holding its stream open.
+  const ended = await pc.until((f) => f.sub === 1 && f.type === 'ended', 1_000);
+  assert.equal(ended.state, 'stopped');
+  await pc.until((f) => f.sub === 1 && f.type === 'closed', 1_000);
+  await phone.until((f) => f.sub === 7 && f.type === 'closed', 1_000);
+  assert.equal(agent.ctx.turns.get(started.turnId).state, 'stopped');
+});
+
 test('detaching leaves the turn running, and it can be picked up again', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
