@@ -307,6 +307,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D308](#d308) | A turn stopped from another device closes the stream of the device that started it at once | 2026-10-08 |
 | [D309](#d309) | Refresh (the live mark) makes this chat's turn agree with the agent, and reads the models, settings, left-behind commands and the open tab | 2026-10-08 |
 | [D310](#d310) | One turn at a time in a conversation, for panels too; every device is told a conversation is busy | 2026-10-08 |
+| [D311](#d311) | The chat API also takes the agent's bearer token, from anywhere, with no password needed and no lock | 2026-10-08 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -16613,4 +16614,57 @@ running turn and leaves a drawn one alone. `manage-ui.test.js`: the `activity`
 handler's shape allows the added lines. 4 mutations, all caught.
 
 Root `npm test`: 1,815 total, 1,800 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
+
+## D311
+
+**The chat API ([D293](#d293)) takes the agent's bearer token as well as the
+aida password — from loopback and from the network — with no password needed,
+a wrong token outside the lock, and the token deciding when both are sent.**
+2026-10-08.
+
+Asked for: a script on the agent's machine already has `.aida/token`, and
+having to set and send a password as well was a step it did not need. Four
+choices, each the person's:
+
+| Question | Chosen |
+| --- | --- |
+| Where the token is taken | Anywhere: loopback, and the network with `"host": "0.0.0.0"` |
+| Password still required first | No: the token works with none set |
+| A wrong token | `401 invalid_token`, as everywhere else; never counted toward the lock |
+| Both sent | The token decides; the password beside it is not checked or counted |
+
+**In the route** (`routes/api.js`): an `Authorization: Bearer` header is read
+first. Equal to `ctx.token` (`safeEqual`), the call goes on; otherwise `401
+invalid_token` and an `api_token_rejected` log line, and nothing touches the
+password's record — so a stale token in a loop cannot lock the web panel, and
+a locked login does not stop the token. Without a bearer, the password path is
+as D293 left it; its `password_not_set` and `password_required` details now
+name the token as the other way in.
+
+**On the network** (`middleware/remote.js`): [D210](#d210) refused a bearer from
+another address everywhere. `/api/` is now let through before that refusal
+(`isApi`), and the route checks the token itself; every other route still
+answers a network bearer `403 token_not_accepted_remotely`, and only paths
+under `/api/` are excepted. The cost, accepted: anyone holding the token can
+use the chat API from wherever the agent is reachable — including sending a
+message whose turn may run commands under the shell settings. The spec says to
+keep the token secret, and how to replace it (delete `.aida/token`, restart,
+pair again).
+
+Docs: `docs/aida-api.md` — §1 and §2 rewritten for two keys (the token's
+responses, the password's, the lock now saying the token still works, where
+each can be used), a token form of the requests and examples, and the "not in
+v1" line on keys reworded. README's Chat API section and security notes say
+the same.
+
+Tests: `chat-api.test.js` (+2) — the token with no password set, listing and
+sending; a wrong token six times, `401` each, the password's count untouched
+and nothing locked; both sent, the token deciding, an ignored wrong password
+not counted, a wrong token not rescued by a right password; `remoteGuard`
+passing a bearer to `/api/` only, and end to end from a network address the
+token listing the conversations while `/sessions` stays `403`. 2 mutations,
+both caught.
+
+Root `npm test`: 1,817 total, 1,802 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.

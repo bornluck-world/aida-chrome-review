@@ -8,8 +8,10 @@
  *
  *   - the panel's pages and its login, which are public by design;
  *   - the API, only on the cookie session that login issues;
- *   - the chat API under `/api/`, on the aida password it checks itself;
- *   - never the bearer token — a token is the extension's and a CLI's
+ *   - the chat API under `/api/`, on the aida password or the bearer token,
+ *     which it checks itself (D311) — the one place a token is taken from
+ *     the network;
+ *   - never the bearer token anywhere else — a token is the extension's and a CLI's
  *     credential, and neither is on another machine;
  *   - never pairing. The pairing code is eight characters, about 40 bits, with
  *     no rate limit of its own — guessable from anywhere on the network in the
@@ -28,12 +30,13 @@ export function isLoopback(address) {
   return /^(::ffff:)?127\./.test(address);
 }
 
+/** The chat API, which checks the password or the token itself (`routes/api.js`). */
+const isApi = (req) => req.path.startsWith('/api/');
+
 /** Reachable without a session, by anyone. */
 function isPublic(req) {
   if (req.method === 'GET' && req.path === '/') return true;
   if (req.method === 'POST' && (req.path === '/web/login' || req.path === '/web/logout')) return true;
-  // The chat API checks the aida password on every call itself (`routes/api.js`).
-  if (req.path.startsWith('/api/')) return true;
   // The extension files answer 401 without a session on their own.
   return req.path.startsWith('/ext/');
 }
@@ -58,6 +61,8 @@ export function remoteGuard(ctx, { peerAddress = (req) => req.socket.remoteAddre
     }
     req.aidaRemote = true;
 
+    // The chat API checks its own keys, the token among them (D311).
+    if (isApi(req)) return next();
     if (/^Bearer\s/i.test(req.get('authorization') ?? '')) {
       return res.status(403).json({ error: 'token_not_accepted_remotely' });
     }

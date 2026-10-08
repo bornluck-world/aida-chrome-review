@@ -15,48 +15,71 @@ The base URL is the agent's address. By default that is
 
 ## 1. Before you start
 
-The API is off until the **aida password** is set. To set it, open the aida
-extension's **Options** page and set the web panel password. It must be at
-least 8 characters. You can't set it through the API or the web panel.
+Every call needs one of two keys:
 
-Until a password is set, every call returns `503 password_not_set`.
+- **The agent's bearer token.** It's the token the extension pairs with,
+  stored on the agent's machine in `.aida/token`. It works on its own; no
+  password has to be set.
+- **The aida password.** To set it, open the aida extension's **Options** page
+  and set the web panel password. It must be at least 8 characters. You can't
+  set it through the API or the web panel. It is the **same password as the
+  web panel**, with the same lock (see §2.3).
 
-The API uses the **same password as the web panel**, with the same lock (see
-§2.2).
+With neither key working, calls are refused. Without a password set and
+without the token, every call returns `503 password_not_set`.
 
 ## 2. Authentication
 
-Every request sends the password in a header:
+Send **one** of these headers on every request:
+
+```
+Authorization: Bearer <the contents of .aida/token>
+```
 
 ```
 X-Aida-Password: <the aida password>
 ```
 
-The API accepts nothing else. The bearer token the extension pairs with is not
-accepted in its place, and there are no cookies or sessions.
+There are no cookies or sessions.
 
-The agent checks the lock before it checks the password: once the login is
-locked, every call returns `403 login_locked`, even with the right password.
+**If both are sent, the token decides.** A valid token is enough, and the
+password header beside it is ignored: it isn't checked and isn't counted. A
+wrong token is refused even if the password beside it is right.
 
-### 2.1 Authentication responses
+**Keep the token secret.** It is the agent's full credential: the extension
+uses it for everything, including running commands. Anyone who has it can use
+this API from any machine that can reach the agent. To replace it, delete
+`.aida/token`, restart the agent and pair the extension again.
+
+### 2.1 Bearer token responses
 
 | Status | `error` | When |
 | --- | --- | --- |
-| `503` | `password_not_set` | No aida password is set yet. |
-| `401` | `password_required` | The `X-Aida-Password` header is missing or empty. |
+| `401` | `invalid_token` | The token is wrong. It is **not** counted toward the lock in §2.3, so a stale token in a script can't lock the web panel. |
+
+### 2.2 Password responses
+
+The agent checks the lock before it checks the password: once the login is
+locked, every password call returns `403 login_locked`, even with the right
+password.
+
+| Status | `error` | When |
+| --- | --- | --- |
+| `503` | `password_not_set` | No aida password is set yet, and no token was sent. |
+| `401` | `password_required` | Neither header was sent, or the password header is empty. |
 | `401` | `invalid_password` | The password is wrong. `remaining` says how many more wrong tries are allowed before the lock. |
 | `403` | `login_locked` | Five wrong passwords in a row have locked the login. |
 
 A missing header is not counted as a wrong try. A correct password resets the
 count of wrong tries to zero.
 
-### 2.2 The lock
+### 2.3 The lock
 
 The API and the web panel's login share the same count of wrong passwords. After
 **five wrong passwords in a row**, from either place, the login locks:
 
-- The API and the web panel both refuse everything, including the right
-  password.
+- The API and the web panel both refuse every password, including the right
+  one. The bearer token still works on the API.
 - Waiting doesn't unlock it, and neither does restarting the agent.
 - To unlock, set the password again, or remove it and set it again, on the
   extension's Options page.
@@ -64,20 +87,21 @@ The API and the web panel's login share the same count of wrong passwords. After
 A script with the wrong password will therefore lock the web panel too. Check the
 password before putting a call in a loop.
 
-### 2.3 Where the API can be reached
+### 2.4 Where the API can be reached
 
-- **From the same machine (loopback):** always.
+- **From the same machine (loopback):** always, with either key.
 - **From other machines:** only when the agent is started with
-  `"host": "0.0.0.0"`, for example over Tailscale. From another machine the
-  password is the only thing protecting these routes. The other routes on the
-  port still need a web panel session, and the bearer token is refused outright.
+  `"host": "0.0.0.0"`, for example over Tailscale, and then with either key.
+  `/api/` is the one place the bearer token is accepted from another machine;
+  every other route on the port still refuses it from the network and needs a
+  web panel session.
 
 Send requests over an encrypted link such as Tailscale, or keep them on the
-same machine. The agent speaks plain HTTP, so on an open network the password
-travels in clear text.
+same machine. The agent speaks plain HTTP, so on an open network the token or
+the password travels in clear text.
 
-Browsers can't call the API from another site. The custom header triggers a
-CORS preflight, and the agent never grants one.
+Browsers can't call the API from another site. Either header triggers a CORS
+preflight, and the agent never grants one.
 
 ---
 
@@ -91,6 +115,10 @@ conversations are not included.
 ```sh
 curl -s http://127.0.0.1:8787/api/conversation-list \
   -H "X-Aida-Password: $AIDA_PASSWORD"
+
+# or with the agent's token
+curl -s http://127.0.0.1:8787/api/conversation-list \
+  -H "Authorization: Bearer $AIDA_TOKEN"
 ```
 
 The request has no parameters and no body.
@@ -191,7 +219,7 @@ turn could not start at all, the body is
 
 ### Errors
 
-The authentication errors in §2.1 apply first. After those:
+The authentication errors in §2.1 and §2.2 apply first. After those:
 
 | Status | `error` | When |
 | --- | --- | --- |
@@ -251,6 +279,11 @@ of the transcript the model receives on later turns.
 ## 6. Examples
 
 ### Shell: send and print the reply
+
+With the password, as below; or with the token, by replacing each
+`-H "X-Aida-Password: $AIDA_PASSWORD"` with
+`-H "Authorization: Bearer $AIDA_TOKEN"` after
+`export AIDA_TOKEN="$(cat /path/to/aida-chrome/.aida/token)"`.
 
 ```sh
 export AIDA_PASSWORD='…'
@@ -315,4 +348,5 @@ print(r.status_code, r.json().get("reply"))
 - Choosing a model, attaching files or images, or overriding the instruction
   per message.
 - Answering a command approval through the API.
-- API keys separate from the aida password, or one key per caller.
+- Keys of its own, separate from the aida password and the agent's token, or
+  one key per caller.

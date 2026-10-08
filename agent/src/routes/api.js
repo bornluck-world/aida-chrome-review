@@ -1,6 +1,7 @@
 import { Router } from 'express';
 
 import { log } from '../logger.js';
+import { safeEqual } from '../token.js';
 import { isSessionId } from '../sessions/store.js';
 import { hasPassword, isPasswordLocked, verifyPassword, recordFailure, clearFailures, FAILURES_BEFORE_LOCK } from '../web/password.js';
 import { isFree, isClaimed, claim, unclaim } from '../chat/delegate.js';
@@ -14,16 +15,23 @@ import { runChatTurn, validateBody } from './chat.js';
  *   GET  /api/conversation-list           the conversations, newest first
  *   POST /api/<chat-id>/conversation      { message } → the reply, once written
  *
- * **The aida password is the key**, sent as `X-Aida-Password` on every call.
- * Nothing works until one is set from the extension's Options page — the same
- * password, and the same lock, as the web panel's (D210, D248): a wrong one
- * counts toward the five that lock the login for good, and a locked login
- * refuses here too. Not the bearer token: that is the extension's, and never
- * leaves this machine; a password is something a person chose to hand out.
+ * **Two keys, either one, on every call** (D311):
  *
- * Reachable from the network as well as from loopback, because a password-
- * guarded door is what makes that safe. A header of its own rather than a
- * cookie, so there is no CSRF to answer for — a browser cannot send it
+ *   - `Authorization: Bearer <token>` — the agent's own token, `.aida/token`.
+ *     Enough on its own: no password has to be set. Wrong is `401
+ *     invalid_token`, as everywhere else on the agent, and never counts toward
+ *     the lock — a stale token in a script must not lock the web panel. When
+ *     it is sent, a password header beside it is ignored.
+ *   - `X-Aida-Password` — the web panel's password, with its lock (D210,
+ *     D248): nothing until one is set from the extension's Options page, a
+ *     wrong one counts toward the five that lock the login for good, and a
+ *     locked login refuses here too.
+ *
+ * Both from the network as well as from loopback. For the token that is a
+ * deliberate exception to D210's rule that a network caller never gets in
+ * with it, made for this API alone: `remoteGuard` lets a bearer through to
+ * `/api/` and still refuses it everywhere else. Headers rather than a cookie,
+ * so there is no CSRF to answer for — a browser cannot send either
  * cross-site without a preflight, which this never grants.
  *
  * A message is sent exactly as a scheduled task's is (D287): the
@@ -58,15 +66,25 @@ export function apiRoutes(ctx, { runTurn = (options) => runChatTurn(ctx, options
    * gets them nothing — as on the web panel's login.
    */
   router.use('/api', (req, res, next) => {
+    // The token first: valid, it is the whole answer; wrong, it is refused
+    // without touching the password's count.
+    const bearer = /^Bearer\s+(.+)$/i.exec((req.get('authorization') ?? '').trim());
+    if (bearer) {
+      if (!safeEqual(bearer[1], ctx.token)) {
+        log.warn('api_token_rejected', { peer: req.socket.remoteAddress ?? null });
+        return res.status(401).json({ error: 'invalid_token' });
+      }
+      return next();
+    }
     if (!hasPassword(home())) {
-      return res.status(503).json({ error: 'password_not_set', detail: 'Set the aida password on the extension\'s Options page first.' });
+      return res.status(503).json({ error: 'password_not_set', detail: 'Set the aida password on the extension\'s Options page first, or send the agent\'s token as a bearer.' });
     }
     if (isPasswordLocked(home())) {
       return res.status(403).json({ error: 'login_locked', failures: FAILURES_BEFORE_LOCK });
     }
     const given = req.get(PASSWORD_HEADER);
     if (!given) {
-      return res.status(401).json({ error: 'password_required', detail: `Send the aida password as ${PASSWORD_HEADER}.` });
+      return res.status(401).json({ error: 'password_required', detail: `Send the aida password as ${PASSWORD_HEADER}, or the agent's token as a bearer.` });
     }
     const peer = req.socket.remoteAddress ?? null;
     if (!verifyPassword(home(), given)) {

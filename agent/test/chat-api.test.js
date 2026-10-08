@@ -5,10 +5,12 @@ import { schedulerAgent, stubProvider } from './scheduler-kit.js';
 import { setPassword, passwordStatus, FAILURES_BEFORE_LOCK } from '../src/web/password.js';
 import { claim, unclaim } from '../src/chat/delegate.js';
 import { remoteGuard } from '../src/middleware/remote.js';
+import { startTestAgent } from './helpers.js';
 
 /**
  * The chat API (D293): `GET /api/conversation-list` and
- * `POST /api/<chat-id>/conversation`, on the aida password and nothing else.
+ * `POST /api/<chat-id>/conversation`, on the aida password or the agent's
+ * bearer token (D311).
  */
 
 const PASSWORD = 'correct horse battery';
@@ -46,9 +48,6 @@ test('no password, a wrong one, then the same lock as the web panel', async (t) 
   const { kit, call } = await apiKit(t);
   const none = await call('/api/conversation-list', { pass: null });
   assert.deepEqual([none.status, none.body.error], [401, 'password_required']);
-  // A bearer token is not the key here, even the right one.
-  const token = await call('/api/conversation-list', { pass: null, headers: { authorization: `Bearer ${kit.agent.token}` } });
-  assert.equal(token.status, 401);
   assert.equal(passwordStatus(kit.ctx.config.home).failures, 0, 'a missing password is not a guess');
 
   const wrong = await call('/api/conversation-list', { pass: 'nope' });
@@ -63,6 +62,32 @@ test('no password, a wrong one, then the same lock as the web panel', async (t) 
   const after = await call('/api/conversation-list');
   assert.deepEqual([after.status, after.body.error], [403, 'login_locked'], 'locked for the right password too');
   assert.equal(passwordStatus(kit.ctx.config.home).locked, true, 'the web panel is locked with it');
+});
+
+test('the bearer token is a key of its own: no password needed, a wrong one 401 without the lock, and it wins over a password (D311)', async (t) => {
+  const { kit, call, send } = await apiKit(t, { password: null });
+  const bearer = (token) => ({ authorization: `Bearer ${token}` });
+  // No password set at all, and the token still answers.
+  const list = await call('/api/conversation-list', { pass: null, headers: bearer(kit.agent.token) });
+  assert.equal(list.status, 200);
+  assert.ok(list.body.conversations.some((c) => c.id === kit.sessionId));
+  const sent = await send(kit.sessionId, 'by token', { pass: null, headers: bearer(kit.agent.token) });
+  assert.deepEqual([sent.status, sent.body.reply], [200, 're: by token']);
+
+  setPassword(kit.ctx.config.home, PASSWORD);
+  for (let i = 0; i < FAILURES_BEFORE_LOCK + 1; i += 1) {
+    const wrong = await call('/api/conversation-list', { pass: null, headers: bearer('not-the-token') });
+    assert.deepEqual([wrong.status, wrong.body.error], [401, 'invalid_token']);
+  }
+  assert.equal(passwordStatus(kit.ctx.config.home).failures, 0, 'a wrong token never counts toward the lock');
+  assert.equal(passwordStatus(kit.ctx.config.home).locked, false);
+
+  // Both sent: the token decides, and the password beside it is not checked.
+  const both = await call('/api/conversation-list', { pass: 'a wrong password', headers: bearer(kit.agent.token) });
+  assert.equal(both.status, 200);
+  assert.equal(passwordStatus(kit.ctx.config.home).failures, 0, 'the ignored password was not counted');
+  const badToken = await call('/api/conversation-list', { pass: PASSWORD, headers: bearer('nope') });
+  assert.equal(badToken.status, 401, 'a wrong token is not rescued by a right password');
 });
 
 test('the list: every visible conversation, newest first, without transcripts', async (t) => {
@@ -146,7 +171,7 @@ test('the API holds the conversation while it runs, so a scheduled task waits fo
   assert.deepEqual(kit.asked().map((m) => m.content), ['first', 'scheduled']);
 });
 
-test('from the network: /api answers to its password, without a web session', () => {
+test('from the network: /api answers to its password or the token, without a web session; the token nowhere else', () => {
   const ctx = { web: { authenticate: () => null } };
   const guard = remoteGuard(ctx, { peerAddress: () => '100.64.0.9' });
   const run = (req) => {
@@ -158,5 +183,21 @@ test('from the network: /api answers to its password, without a web session', ()
   assert.equal(run({ path: '/api/conversation-list' }), 'next');
   assert.equal(run({ method: 'POST', path: '/api/s-1/conversation' }), 'next');
   assert.deepEqual(run({ path: '/sessions' }), [401, 'sign_in_required'], 'the rest still needs a session');
-  assert.deepEqual(run({ path: '/api/conversation-list', headers: { authorization: 'Bearer x' } }), [403, 'token_not_accepted_remotely']);
+  // The one place a token is taken from the network (D311): the route checks it.
+  assert.equal(run({ path: '/api/conversation-list', headers: { authorization: 'Bearer x' } }), 'next');
+  assert.deepEqual(run({ path: '/sessions', headers: { authorization: 'Bearer x' } }), [403, 'token_not_accepted_remotely']);
+  assert.deepEqual(run({ path: '/apix', headers: { authorization: 'Bearer x' } }), [403, 'token_not_accepted_remotely'], 'only under /api/');
+});
+
+test('end to end from a network address: the token lists the conversations, and still opens nothing else', async (t) => {
+  const agent = await startTestAgent({}, { peerAddress: (req) => req.get('x-test-peer') ?? req.socket.remoteAddress });
+  t.after(() => agent.close());
+  agent.ctx.sessions.create({ title: 'over tailscale' });
+  const remote = { 'x-test-peer': '100.64.0.9', authorization: `Bearer ${agent.token}` };
+  const list = await agent.fetch('/api/conversation-list', { headers: remote });
+  assert.equal(list.status, 200);
+  assert.ok((await list.json()).conversations.some((c) => c.title === 'over tailscale'));
+  const elsewhere = await agent.fetch('/sessions', { headers: remote });
+  assert.equal(elsewhere.status, 403);
+  assert.equal((await elsewhere.json()).error, 'token_not_accepted_remotely');
 });

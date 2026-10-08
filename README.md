@@ -1117,15 +1117,20 @@ variable it wants, rather than passing and 401-ing on the first message.
 
 ## Chat API
 
-Talk to a conversation from a script, a shortcut or another program. **Set the
-aida password first** (extension → Options → web panel password); until one is
-set every call answers `503 password_not_set`.
+Talk to a conversation from a script, a shortcut or another program. Every call
+sends one of two keys ([D311](SUMMARIZE.md#d311)):
 
-Send the password as `X-Aida-Password` on every call. It is the web panel's
-password, with the web panel's lock: a wrong one counts toward the five that
-lock the login, and a locked login refuses here too. The bearer token is not
-accepted in its place. With `"host": "0.0.0.0"` these routes are reachable from
-other machines as well.
+- `Authorization: Bearer <.aida/token>` — the agent's own token. Works with no
+  password set; a wrong one is `401 invalid_token` and never counts toward the
+  lock. When both keys are sent, the token decides.
+- `X-Aida-Password: <password>` — the web panel's password (extension →
+  Options), with its lock: a wrong one counts toward the five that lock the
+  login. With no password set and no token, every call is `503
+  password_not_set`.
+
+With `"host": "0.0.0.0"` these routes are reachable from other machines as
+well, with either key — `/api/` is the one place the token is accepted from the
+network. The full spec is [docs/aida-api.md](docs/aida-api.md).
 
 ```sh
 # Conversations, newest first: id, title, provider, model, messageCount, createdAt, updatedAt
@@ -1302,8 +1307,8 @@ derived from `--fg`/`--bg` in `ui.css`, so the bubble inverts with the theme.
 
 This is a localhost port that will eventually run shell commands, so a few things are load-bearing rather than incidental:
 
-- Binds **`127.0.0.1`** by default. `"host": "0.0.0.0"` is an opt-in for reaching the web panel over Tailscale, and then a caller from another address gets **the web panel and the password-guarded chat API, nothing else** — refused the bearer token even when correct, and refused pairing, the password routes, MCP and the bridge ([D210](SUMMARIZE.md#d210)). Config rejects any other host at startup.
-- Every route except `/health`, `/pair`, the web panel's pages and login, and the chat API under `/api/` needs a bearer token (or a web-panel session plus its CSRF header). `/api/` takes the aida password instead, and nothing else ([D293](SUMMARIZE.md#d293)).
+- Binds **`127.0.0.1`** by default. `"host": "0.0.0.0"` is an opt-in for reaching the web panel over Tailscale, and then a caller from another address gets **the web panel and the chat API (on its password or the token), nothing else** — refused the bearer token everywhere but `/api/`, even when correct, and refused pairing, the password routes, MCP and the bridge ([D210](SUMMARIZE.md#d210)). Config rejects any other host at startup.
+- Every route except `/health`, `/pair`, the web panel's pages and login, and the chat API under `/api/` needs a bearer token (or a web-panel session plus its CSRF header). `/api/` takes the aida password or the bearer token, from loopback or the network ([D293](SUMMARIZE.md#d293), [D311](SUMMARIZE.md#d311)).
 - **The web panel is locked until you set a password**, from the extension's Options page and never from the port. It is stored as an scrypt hash in `.aida/web-password`; five wrong tries lock the login; changing or removing it signs everyone out.
 - Requests carrying an `Origin` must match a paired origin. Pairing **pins** one extension rather than opening the door to all. A pinned origin re-pairs without the code ([D49](SUMMARIZE.md#d49)) — the decision was made once, and a second profile is a missing token copy, not a new extension.
 - **Site access is granted at install** ([D49](SUMMARIZE.md#d49)). Installing AIDA carries consent to read and modify pages on all seven chat origins with your logged-in sessions. This was opt-in until the click-per-site cost outweighed it; it is a deliberate widening, not an oversight.
