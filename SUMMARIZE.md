@@ -300,6 +300,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D301](#d301) | Markdown a model writes: links with brackets and titles, www and email, entities, tasks, callouts, `math` fences; TeX layout | 2026-10-08 |
 | [D302](#d302) | The screen stays on while a turn runs, a scheduled command waits, the panel is open, or Setup says always | 2026-10-08 |
 | [D303](#d303) | Overview shows what the conversation is doing now, its subagent calls, and the agents it can ask | 2026-10-08 |
+| [D304](#d304) | "Always keep the display on" is on by default; unticking it is remembered | 2026-10-08 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -16334,3 +16335,21 @@ shape allows the added Overview line. 3 mutations, all caught.
 
 Root `npm test`: 1,792 total, 1,777 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.
+
+## D304
+
+**"Always keep the display on" ([D302](#d302)) is on by default; unticking it
+is stored and kept.** 2026-10-08.
+
+Asked for as the default. `keepDisplayOn` in the extension's storage now reads
+absent as on (`displayWanted`: anything but `false`), and `setKeepDisplayOn`
+stores `true` or `false` rather than removing the key — so a person who
+unticks it keeps that choice, and an install that never chose holds the
+display from the worker's first start. The Setup page draws the box ticked
+before the stored value is read. Everything else in D302 holds: unticked, the
+screen is kept on while the panel is open, a turn runs or a scheduled command
+waits for Allow, and only the machine otherwise.
+
+Tests: `power.test.js` — a fresh store holds display from the first restore and
+unticking is kept and released; the other power tests start unticked
+explicitly, since they are about the other holds; the box is drawn `checked`.

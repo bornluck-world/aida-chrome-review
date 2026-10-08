@@ -9,7 +9,10 @@ import { keepAwake, panelAwake, restoreKeepAwake, keepDisplayOn, setKeepDisplayO
  * broken run — it is a laptop that will not sleep, hours after the thing that
  * asked for it stopped existing. So the expiry is the part under test.
  */
-function chromeStub({ store = {} } = {}) {
+function chromeStub({ store: given = {}, untouched = false } = {}) {
+  // "Always keep the display on" is on unless unticked (D304). These tests are
+  // about the other holds, so it starts unticked unless a test says otherwise.
+  const store = untouched ? given : { keepDisplayOn: false, ...given };
   const calls = [];
   globalThis.chrome = {
     power: {
@@ -135,10 +138,21 @@ test('"Always keep the display on": display whatever else holds, until it is unt
   assert.equal(await panelAwake({ open: false }), 'display');
   // A worker that restarts asks again — a setting has no expiry.
   assert.equal(await restoreKeepAwake(), 'display');
-  // Unticked: back to the run's hold.
+  // Unticked: back to the run's hold, and the choice kept.
   assert.equal(await setKeepDisplayOn(false), 'system');
   assert.deepEqual(stub.calls.at(-1), { request: 'system' });
-  assert.equal(stub.store.keepDisplayOn, undefined);
+  assert.equal(stub.store.keepDisplayOn, false);
+});
+
+test('on by default: nothing chosen yet keeps the display on, and unticking is remembered (D304)', async () => {
+  const stub = chromeStub({ untouched: true });
+  assert.equal(await keepDisplayOn(), true);
+  assert.equal(await restoreKeepAwake(), 'display', 'a fresh install holds it from the first worker start');
+  assert.deepEqual(stub.calls, [{ request: 'display' }]);
+  await setKeepDisplayOn(false);
+  assert.equal(await keepDisplayOn(), false);
+  assert.equal(await restoreKeepAwake(), null, 'unticked and nothing else: no hold, and nothing said to Chrome');
+  assert.deepEqual(stub.calls.at(-1), { release: true });
 });
 
 test('the setting alone holds, and unticking it with nothing else running releases', async () => {
@@ -152,7 +166,7 @@ test('the setting alone holds, and unticking it with nothing else running releas
 
 test('the Setup page has the box, and applies it itself', () => {
   const page = readFileSync(new URL('../../extension/options/index.html', import.meta.url), 'utf8');
-  assert.match(page, /id="keep-display-on" type="checkbox"/);
+  assert.match(page, /id="keep-display-on" type="checkbox" style="margin-top:2px" checked \/>/, 'drawn ticked before the setting is read');
   assert.match(page, /Always keep the display on/);
   const script = readFileSync(new URL('../../extension/options/options.js', import.meta.url), 'utf8');
   assert.match(script, /await setKeepDisplayOn\(displayBox\.checked\)/);

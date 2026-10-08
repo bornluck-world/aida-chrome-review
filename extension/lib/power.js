@@ -27,8 +27,13 @@
 
 const KEY = 'keepAwake';
 const PANEL_KEY = 'panelAwake';
-/** The Setup page's "Always keep the display on" (D302). A setting: no expiry. */
+/**
+ * The Setup page's "Always keep the display on" (D302). A setting: no expiry.
+ * On unless it was unticked (D304): absent reads as on, and unticking stores
+ * `false` so the choice is kept.
+ */
 const DISPLAY_KEY = 'keepDisplayOn';
+const displayWanted = async () => (await stored(DISPLAY_KEY)) !== false;
 
 /**
  * How long a hold survives without being refreshed.
@@ -74,7 +79,7 @@ async function settle(api) {
     await chrome.storage.local.remove(PANEL_KEY);
     panel = null;
   }
-  const always = (await stored(DISPLAY_KEY)) === true;
+  const always = await displayWanted();
   const level = always || panel ? 'display' : run?.level ?? null;
   if (level) api.requestKeepAwake(level);
   else api.releaseKeepAwake();
@@ -123,7 +128,7 @@ export async function panelAwake({ open }) {
 
 /** Whether the Setup page's "Always keep the display on" is ticked. */
 export async function keepDisplayOn() {
-  return (await stored(DISPLAY_KEY)) === true;
+  return displayWanted();
 }
 
 /**
@@ -136,8 +141,7 @@ export async function setKeepDisplayOn(on) {
   if (!api) {
     throw Object.assign(new Error('chrome.power is unavailable in this build.'), { code: 'power_unavailable' });
   }
-  if (on) await chrome.storage.local.set({ [DISPLAY_KEY]: true });
-  else await chrome.storage.local.remove(DISPLAY_KEY);
+  await chrome.storage.local.set({ [DISPLAY_KEY]: Boolean(on) });
   return settle(api);
 }
 
@@ -155,6 +159,6 @@ export async function restoreKeepAwake() {
   if (!api) return null;
 
   // Nothing was ever wanted: say nothing to Chrome rather than invent a release.
-  if (!(await stored(KEY)) && !(await stored(PANEL_KEY)) && (await stored(DISPLAY_KEY)) !== true) return null;
+  if (!(await stored(KEY)) && !(await stored(PANEL_KEY)) && !(await displayWanted())) return null;
   return settle(api);
 }
