@@ -3,7 +3,11 @@ import { homedir, release } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-const FALLBACK = { codex: '0.153.0', claude: '2.1.289' };
+// The newest client captured on the wire (docs/user-agent-findings.md). Codex's
+// is also the `client_version` the models list is asked with, and the backend
+// picks its catalog by it: an old floor here is an old catalog on every
+// machine without the extension installed (D316).
+const FALLBACK = { codex: '0.160.0', claude: '2.1.289' };
 const IDS = { codex: 'openai.chatgpt', claude: 'anthropic.claude-code' };
 const cache = new Map();
 const validVersion = (v) => typeof v === 'string' && /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(v);

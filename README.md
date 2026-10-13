@@ -1386,8 +1386,15 @@ Discovery checks standard stable, Insiders and remote-server extension folders;
 non-obsolete installed version wins. Directories are rechecked on requests so
 extension updates need no AIDA restart; successful Codex binary version reads are
 cached by file path, modification time and size. Missing or unusable installs
-retain compatibility defaults (Codex 0.153.0, Claude 2.1.261). Antigravity is
+retain compatibility defaults (Codex 0.160.0, Claude 2.1.261). Antigravity is
 unchanged. Restart AIDA once after deploying this code to load the new resolver.
+
+**On a machine without the Codex extension, Refresh keeps the saved header.**
+The User-Agent saved in `.aida/subs/codex.json` (for example one copied from a
+PC that has Codex) is left as it is. The built-in `codex_vscode/0.160.0` header
+is sent only when nothing is saved or configured, and it is never written to
+the file. The models list asks for `client_version` from whichever header is
+sent, so the catalog follows it.
 
 ## Subscription model lists
 

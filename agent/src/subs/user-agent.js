@@ -1,5 +1,5 @@
 import { readSub, saveSub } from './store.js';
-import { codexUserAgent, claudeUserAgent } from './extension-version.js';
+import { codexUserAgent, claudeUserAgent, extensionInstalls } from './extension-version.js';
 import { userAgent as antigravityUserAgent, resetUserAgentCache } from './antigravity/constants.js';
 
 /**
@@ -49,7 +49,13 @@ const DERIVERS = {
     api: (subConfig) => antigravityUserAgent(subConfig),
   },
   codex: {
-    api: () => codexUserAgent(),
+    // Only with a client to read (D316). With none installed this used to
+    // derive the compiled floor, and Refresh wrote it over a good stored value
+    // — a record copied from a machine with Codex, say — so the models list was
+    // asked for as an old client, and came back old or not at all. Nothing
+    // derived means nothing written; the floor still answers, below, when
+    // nothing is stored or stated either.
+    api: () => (extensionInstalls('codex').length ? codexUserAgent() : null),
   },
   claude: {
     api: (_, config) => claudeUserAgent({ config }),
@@ -118,8 +124,16 @@ export function subUserAgent(id, { kind = 'api', config = {}, home = config.home
     stored = usable(readSub(id, home ? { home } : {})?.[field]);
   } catch { /* Nothing signed in, or a record that will not parse: fall through. */ }
   const stated = usable(config.subs?.[id]?.[field]);
-  return stored ?? stated ?? deriveSubUserAgents(id, config)[field] ?? null;
+  return stored ?? stated ?? deriveSubUserAgents(id, config)[field] ?? FLOORS[id]?.() ?? null;
 }
+
+/**
+ * The compiled floor, for a subscription whose deriver can come back empty:
+ * step 4 of the table above, answered on the wire but never written down.
+ */
+const FLOORS = {
+  codex: () => codexUserAgent(),
+};
 
 /**
  * Re-read the installed client and write what it says into the record.

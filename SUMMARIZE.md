@@ -312,6 +312,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D313](#d313) | The model may add agents and scheduled tasks itself, behind an off-by-default tick on the Agents and Scheduler tabs; a command task it adds is saved off | 2026-10-13 |
 | [D314](#d314) | Refresh fetches the subscription's model catalog from the backend: it decides the list, hand-added models stay, new ones arrive unticked; CLI-made records no longer carry a stale list | 2026-10-13 |
 | [D315](#d315) | Codex's built-in fallback model list updated to the backend's current catalog | 2026-10-13 |
+| [D316](#d316) | On a PC without the Codex extension, Refresh no longer overwrites the saved User-Agent with the 0.153.0 floor, which got an old catalog; the floor is now 0.160.0 | 2026-10-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17060,4 +17061,59 @@ catalog first (gpt-6.1-sol, gpt-6-astra, gpt-6-sol, gpt-6-luna), the fallback
 mark, no turbo, and 272k/128k.
 
 Root `npm test`: 1,878 total, 1,863 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
+
+## D316
+
+**On a machine without the Codex VS Code extension, Refresh no longer
+overwrites the saved Codex User-Agent with the built-in floor, and the floor is
+now the newest captured client, 0.160.0.** 2026-10-13.
+
+**The bug.** It was reported as "the catalog stays the same after Refresh, and
+`CODEX_MODELS` doesn't show". It happened on a PC with no Codex extension,
+using a `codex.json` that came from another PC.
+
+- **Refresh re-derived the header.** The quota route calls
+  `recordSubUserAgents`, which derives the header from the installed client
+  and writes it into the record (D275). With nothing installed, the Codex
+  deriver returned the compiled floor, `codex_vscode/0.153.0 (…) unknown`, and
+  wrote it over the good header the record had (here
+  `codex_vscode/0.162.0-alpha.2 …`).
+- **The catalog follows that header.** `fetchModels` takes `client_version`
+  from the header it sends, so the models list was asked for as a 0.153
+  client. The backend picks its catalog by client version, so the answer was
+  an old one or nothing, and the card fell back.
+- **Claude already had this guard** (`claudeUserAgent` keeps a configured
+  fallback when nothing is installed). Codex did not.
+
+**Fix:**
+
+- **Derive only from an install.** `DERIVERS.codex.api` derives only when
+  `extensionInstalls('codex')` finds one, and otherwise returns null. Nothing
+  derived means `recordSubUserAgents` writes nothing, so Refresh and sign-in
+  leave the record's header alone.
+- **A floor that is sent but never written.** The compiled floor moves to
+  `FLOORS` in `user-agent.js`. It is step 4 of the table, used by
+  `subUserAgent` only when there is no record value, no configured value and
+  no install, and never written to the file.
+- **A current floor.** `FALLBACK.codex` goes from 0.153.0 to 0.160.0, the
+  newest client captured on the wire (2026-09-30,
+  `docs/user-agent-findings.md`). A machine with no record value either asks
+  as a current client.
+
+Tests:
+
+- **`sub-user-agent.test.js` (+2, 4 updated).** The updated tests now install
+  a fake Codex extension (a `package.json` under the throwaway user home)
+  wherever they are about derivation: a stated default not pinning, sign-in
+  writing, Refresh re-reading. "With no install" now asserts nothing derived
+  and the floor sent. The new tests are:
+  - a record copied from a machine with Codex keeps its header through Refresh
+    on one without it, and the models request carries
+    `client_version=0.162.0-alpha.2` and that header;
+  - a sign-in with no install writes no header, and sends `codex_vscode/0.160.0`.
+- **`extension-version.test.js`:** the floor is 0.160.0.
+- **3 mutations, all caught.**
+
+Root `npm test`: 1,880 total, 1,865 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.
