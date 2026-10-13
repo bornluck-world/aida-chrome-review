@@ -1025,6 +1025,14 @@ final reply comes back.
 - **Limits**, all optional in `config.json`:
   `"agents": { "maxAttached": 8, "maxRunning": 3, "replyChars": 8000 }`.
 
+**Let the model add agents** is a tick under the tab's heading, off until you
+tick it, per conversation. While it is on, the model is offered `add_agent` and
+can attach a conversation on its own, or create a new one with a title and an
+instruction; a new one answers with this conversation's model. An agent it adds
+is a row like any other, and the model can ask it in the same turn. It is told
+`already_attached`, `limit` or `missing` rather than failing. A subagent turn is
+never offered `add_agent`.
+
 ### Scheduler
 
 A conversation can hold **tasks**. Open **Scheduler** (left of Overview), press
@@ -1069,6 +1077,24 @@ it, or with ▲ ▼. The order is for display only, kept in this browser.
 - **Stored in `.aida/scheduler.json`**, written for its owner only.
 - **Limits**, all optional in `config.json`:
   `"scheduler": { "maxPerConversation": 20, "maxTasks": 200, "graceSeconds": 60 }`.
+
+**Let the model add tasks** is a tick beside Add task, off until you tick it,
+per conversation. While it is on, the model is offered `schedule_task` and
+`cancel_task`, and can add tasks to this conversation or remove them while it
+answers, for example when you ask it to plan something and remind you.
+
+- **Times.** The model writes times in this machine's local time; the
+  instructions tell it the time now, after the cached part.
+- **What it is told.** A time already past, a time it can't read and a bad cron
+  line are each refused with a reason.
+- **Limits.** At most 5 tasks per turn, and the usual limits per conversation.
+- **Prompt tasks** it adds are on and fire on their time.
+- **Command tasks** it adds are **saved off**. Only you can turn one on, on its
+  row; the model can't run it, and Send now is yours.
+- **Labelled.** Each task the model added shows **Added by the model** on its
+  row.
+- **Its own conversation only.** `cancel_task` reaches only this
+  conversation's tasks, and a subagent turn is offered neither tool.
 
 > **A GPU device loss poisons the process.** Seen once with Qwen3.5 on Vulkan:
 > after `ErrorDeviceLost`, every later turn failed instantly with "Eval has

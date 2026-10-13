@@ -6860,9 +6860,12 @@ async function refreshSessionSettings() {
       skills: next.skills ?? null,
       tools: next.tools ?? null,
       agents: next.agents ?? null,
+      autoAgents: next.autoAgents === true,
+      autoTasks: next.autoTasks === true,
       shortMemory: next.shortMemory ?? '',
       useLongMemory: next.useLongMemory !== false,
     };
+    renderAutoTicks();
     conversationSummary = session.shortMemory;
     if (typeof session.instruction === 'string') instructions = session.instruction;
     renderInstructions();
@@ -7056,6 +7059,8 @@ async function resumeLiveRuns() {
  * is neither "Exit none" nor a failure.
  */
 function runEnding(run) {
+  // A house tool says what it did: "Added agent #a2 · Notes" (D313).
+  if (typeof run.note === 'string' && run.note) return { status: run.note, tone: run.exitCode === 0 ? 'ok' : 'bad' };
   if (run.background) {
     return { status: `Running in the background${run.pid ? ` · pid ${run.pid}` : ''}`, tone: 'ok' };
   }
@@ -10844,6 +10849,7 @@ function rebuildButton(row, listed, bare) {
  * — the name, when to use it — the agent derives from the conversation itself.
  */
 function renderAgents() {
+  renderAutoTicks();
   const host = el('agentList');
   if (!host) return;
   host.replaceChildren();
@@ -10940,6 +10946,45 @@ async function saveAgents(next) {
   session = { ...session, agents: agents.length ? agents : null };
   renderAgents();
   if (overviewOpen()) refreshSentBody();
+}
+
+/**
+ * The two ticks that let the model add agents and tasks itself (D313). Both
+ * off until ticked, per conversation, and drawn from the record so a tick made
+ * on another device arrives with its settings.
+ */
+// A function rather than a constant, so a render during start-up — before
+// this line has run — still finds it.
+function autoTicks() {
+  return [['agentAuto', 'autoAgents'], ['schedulerAuto', 'autoTasks']];
+}
+
+function renderAutoTicks() {
+  for (const [id, field] of autoTicks()) {
+    const box = el(id);
+    if (!box) continue;
+    box.checked = session?.[field] === true;
+    box.disabled = !session;
+  }
+}
+
+async function saveAutoTick(field, on) {
+  if (!session) return;
+  const id = session.id;
+  session = { ...session, [field]: on };
+  const res = await send(MSG.SESSION_PATCH, { id, [field]: on });
+  if (!res.ok) {
+    notice(`Could not save that: ${explainReply(res)}`);
+    if (session?.id === id) session = { ...session, [field]: !on };
+  }
+  if (session?.id !== id) return;
+  renderAutoTicks();
+  // The tools the next turn is offered changed; Overview lists them.
+  if (overviewOpen()) refreshSentBody();
+}
+
+for (const [id, field] of autoTicks()) {
+  el(id)?.addEventListener('change', (event) => saveAutoTick(field, event.target.checked));
 }
 
 /**
@@ -11201,6 +11246,17 @@ function taskProblem(row, text) {
 /** Fill in what a row shows that is not typed into: the chip and the buttons. */
 function paintTaskStatus(row, task) {
   const draft = !task.id;
+  const by = row.querySelector('.task-by');
+  if (by) {
+    const model = task.createdBy?.by === 'model';
+    by.hidden = !model;
+    by.textContent = model ? 'Added by the model' : '';
+    by.title = model
+      ? (task.kind === 'command'
+        ? 'The model added this command. It stays off until you turn it on; the model cannot run it.'
+        : 'The model added this task while it answered.')
+      : '';
+  }
   // Off: drawn pink, on green, and an off task's time passes unfired (D291).
   row.classList.toggle('is-disabled', task.enabled === false);
   const chip = row.querySelector('.task-chip');
@@ -11378,6 +11434,12 @@ function taskRow(task) {
   const chip = document.createElement('span');
   chip.className = 'task-chip';
 
+  // Who added it, when it was the conversation's model (D313).
+  const by = document.createElement('span');
+  // Its own class, not `task-chip`: the fire-time chip is found by that one.
+  by.className = 'task-by';
+  by.hidden = true;
+
   const now = document.createElement('button');
   now.type = 'button';
   now.className = 'linky task-send';
@@ -11422,7 +11484,7 @@ function taskRow(task) {
   timing.append(when, cron, next);
   const actions = document.createElement('span');
   actions.className = 'task-actions';
-  actions.append(chip, now, copy, remove);
+  actions.append(by, chip, now, copy, remove);
   // When before what: the timing sits under the head, above the text.
   row.append(head, desc, timing, prompt, actions);
   paintTaskShape(row, { kind: task.kind ?? 'prompt', when: task.when ?? 'at' });
@@ -11440,6 +11502,7 @@ function taskRow(task) {
  * still move, because nobody types into those.
  */
 function renderScheduler() {
+  renderAutoTicks();
   const host = el('schedulerList');
   if (!host) return;
   // A failed read left its message in the list's place; a redraw replaces it.

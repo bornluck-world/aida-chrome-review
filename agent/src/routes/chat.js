@@ -16,6 +16,7 @@ import { isSessionId, MAX_MESSAGES } from '../sessions/store.js';
 import { lowestEffort } from '../providers/api-catalog.js';
 import { startScribe } from '../chat/scribe.js';
 import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed } from '../chat/delegate.js';
+import { houseTools, createHouseCalls, clockLine, HOUSE_TOOLS } from '../chat/house-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
 import { wireMessages } from '../chat/wire.js';
 import { log } from '../logger.js';
@@ -414,6 +415,17 @@ function sessionOf(ctx, id) {
  * (chat/delegate.js): its tools are cut to the ones the parent's turn was
  * offered, and it is never offered `ask_agent` itself — depth one.
  */
+/**
+ * The tools that are about the conversation rather than the machine:
+ * `ask_agent`, and the house tools its ticks turn on (D313). One function, so
+ * the turn's first list and the list rebuilt after `add_agent` or
+ * `schedule_task` cannot differ.
+ */
+function ownTools(ctx, session, { delegated = null, provider = null } = {}) {
+  const agents = agentTool(ctx, session, { delegated: Boolean(delegated), provider });
+  return [...(agents ? [agents] : []), ...houseTools(ctx, session, { delegated: Boolean(delegated), provider })];
+}
+
 function composeTurn(ctx, provider, requestSystem, session, model = null, { delegated = null } = {}) {
   const { parts: composed, tools: requested, used, trimmed } = composeSystem(ctx, provider, requestSystem, session, model);
   let shellTools = toolsFor(ctx, provider, requested, session?.tools ?? null);
@@ -424,8 +436,7 @@ function composeTurn(ctx, provider, requestSystem, session, model = null, { dele
   // The working directory is about the shell, so it is said only when the
   // shell is on the table; asking another conversation writes nothing here.
   const workdir = workdirBlock(ctx, session, shellTools);
-  const agents = agentTool(ctx, session, { delegated: Boolean(delegated), provider });
-  const tools = agents ? [...shellTools, agents] : shellTools;
+  const tools = [...shellTools, ...ownTools(ctx, session, { delegated, provider })];
   // The working directory is part of the stable prefix: it is fixed for the
   // conversation. It goes after the last stable part, ahead of memory.
   const lastStable = composed.reduce((at, part, i) => (part.stable ? i : at), -1);
@@ -433,6 +444,8 @@ function composeTurn(ctx, provider, requestSystem, session, model = null, { dele
     ...composed.slice(0, lastStable + 1),
     { label: 'working directory', text: workdir, stable: true },
     ...composed.slice(lastStable + 1),
+    // Last of all, after the cached prefix: it changes every minute (D313).
+    { label: 'clock', text: clockLine(tools) ?? '', stable: false },
   ]);
   return { system: joinParts(parts), systemParts: parts, tools, used, trimmed };
 }
@@ -844,6 +857,25 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
    * it was never given is told so, as any unknown tool is.
    */
   const offered = new Set(tools.map((t) => t.name));
+  /*
+   * After a house tool changes what the conversation has, its part of the
+   * list is rebuilt *in place* (D313): the adapters read `tools` again on
+   * every round, so an agent attached now can be asked in the next one, and a
+   * task just added can be cancelled. The shell tools are left as they were.
+   */
+  const rebuildOwnTools = () => {
+    const current = (session?.id && ctx.sessions?.get(session.id)) || session;
+    const own = ownTools(ctx, current, { delegated, provider });
+    for (let i = tools.length - 1; i >= 0; i -= 1) {
+      if (tools[i].name === AGENT_TOOL_NAME || HOUSE_TOOLS.has(tools[i].name)) tools.splice(i, 1);
+    }
+    tools.push(...own);
+    offered.clear();
+    for (const t of tools) offered.add(t.name);
+  };
+  const house = session?.id
+    ? createHouseCalls(ctx, { turn, sessionId: session.id, refresh: rebuildOwnTools })
+    : null;
   const dispatchTool = async ({ name, input }, round) => {
     const tool = canonicalToolName(name);
     if (tool === SHELL_TOOL_NAME) {
@@ -867,6 +899,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         validate: validateBody,
       });
     }
+    if (HOUSE_TOOLS.has(tool) && offered.has(tool) && house) return house.run(tool, input);
     return null;
   };
 

@@ -112,7 +112,7 @@ const LIFTED = [
   'decideTask', 'taskSelect', 'taskOrderKey', 'readTaskOrder', 'writeTaskOrder', 'orderedTasks', 'numberTasks',
   'saveTaskOrderFromRows', 'placeTaskRow', 'startTaskDrag', 'moveTaskRow', 'taskRow',
   'renderScheduler', 'scheduleTaskSave', 'flushTaskRow', 'replaceTask', 'saveTaskRow',
-  'sendTaskNow', 'copyTask', 'removeTask',
+  'sendTaskNow', 'copyTask', 'removeTask', 'autoTicks', 'renderAutoTicks',
 ];
 
 function tab({ tasks = [], limit = 20, replies = {}, storage = new Map() } = {}) {
@@ -222,13 +222,26 @@ test('each row: kind, shell, when; the text; the time or cron line; chip, Send n
   assert.equal(when.type, 'datetime-local');
   assert.equal(when.step, '1', 'to the second');
   const actions = row.querySelector('.task-actions').children.map((c) => c.className.split(' ').find((k) => k.startsWith('task-')));
-  assert.deepEqual(actions, ['task-chip', 'task-send', 'task-copy', 'task-remove']);
+  assert.deepEqual(actions, ['task-by', 'task-chip', 'task-send', 'task-copy', 'task-remove']);
+  assert.equal(row.querySelector('.task-by').hidden, true, 'a task the user added says nothing about who');
   const head = row.querySelector('.task-head').children.map((c) => c.className);
   assert.deepEqual(head, ['task-handle', 'task-enabled', 'task-kind', 'task-shell', 'task-when', 'linky task-up', 'linky task-down']);
   const timing = row.querySelector('.task-timing').children.map((c) => c.className);
   assert.deepEqual(timing, ['task-time', 'task-cron', 'task-next']);
   assert.deepEqual(row.children.map((c) => c.className), ['task-head', 'task-desc', 'task-timing', 'task-prompt', 'task-actions'],
     'the head, the description, the timing, the text, the actions; nothing else');
+});
+
+test('a task the model added says so beside its fire-time chip (D313)', () => {
+  const t = tab({ tasks: [task({ createdBy: { by: 'model', turnId: 'n-1' } }), task({ id: 't-b-0002', kind: 'command', createdBy: { by: 'model' } })] });
+  t.api.renderScheduler();
+  const [prompt, command] = t.rows();
+  const by = prompt.querySelector('.task-by');
+  assert.equal(by.hidden, false);
+  assert.equal(by.textContent, 'Added by the model');
+  assert.match(command.querySelector('.task-by').title, /stays off until you turn it on/);
+  assert.match(prompt.querySelector('.task-chip').textContent, /\S/, 'the fire-time chip is still its own');
+  assert.notEqual(prompt.querySelector('.task-chip'), by);
 });
 
 test('the chip shows the last fire time, or never, and red with the reason on a failure', () => {

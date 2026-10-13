@@ -103,6 +103,16 @@ export function isTaskId(id) {
 export const KINDS = ['prompt', 'command'];
 export const WHENS = ['at', 'every'];
 
+/**
+ * Who added a task, when it was not a person: `{ by: 'model', turnId }` for
+ * one the conversation's model added with `schedule_task` (D313). Null for
+ * every task added in the panel, and for one read from an older file.
+ */
+function createdByOf(value) {
+  if (!value || typeof value !== 'object' || value.by !== 'model') return null;
+  return { by: 'model', turnId: typeof value.turnId === 'string' ? value.turnId.slice(0, 80) : null };
+}
+
 /** A task as stored: these fields and no others. */
 function stored(task) {
   return {
@@ -116,6 +126,7 @@ function stored(task) {
     cron: task.when === 'every' ? task.cron : null,
     enabled: task.enabled !== false,
     description: typeof task.description === 'string' ? task.description : '',
+    createdBy: createdByOf(task.createdBy),
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
     firedFor: task.firedFor ?? null,
@@ -624,9 +635,10 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
     /**
      * Add a task. `kind` (prompt, the default, or command), `text` — or
      * `prompt`, the name before D289 — `shell` for a command, and `when` (at,
-     * the default, or every) with `at` or `cron`.
+     * the default, or every) with `at` or `cron`. `createdBy` is the agent's
+     * own to set (D313): the route never passes it.
      */
-    add({ sessionId, kind = 'prompt', text, prompt, shell = null, when = 'at', at, cron, enabled = true, description = '' } = {}) {
+    add({ sessionId, kind = 'prompt', text, prompt, shell = null, when = 'at', at, cron, enabled = true, description = '', createdBy = null } = {}) {
       checkConversation(sessionId);
       checkKind(kind);
       const words = checkText(text ?? prompt, kind);
@@ -635,7 +647,7 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
       const on = checkEnabled(enabled);
       const label = checkDescription(description);
       checkRoom(sessionId);
-      return created(sessionId, { kind, text: words, shell: picked, ...timing, enabled: on, description: label });
+      return created(sessionId, { kind, text: words, shell: picked, ...timing, enabled: on, description: label, createdBy: createdByOf(createdBy) });
     },
 
     /**

@@ -274,6 +274,8 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
             ...(event.reason ? { reason: event.reason } : {}),
             // Handed back while it runs on (D312).
             ...(event.background ? { background: true, pid: event.pid ?? null } : {}),
+            // A house tool's line, said in words (D313).
+            ...(typeof event.note === 'string' ? { note: event.note } : {}),
             // A subagent call has no job to read its output from, so it
             // carries what it answered and how it ended on the event itself.
             ...(event.agent ? { agent: event.agent } : {}),

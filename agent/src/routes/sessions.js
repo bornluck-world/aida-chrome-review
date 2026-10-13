@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { contentProblem } from '../providers/content.js';
 import { isSessionId, MAX_COMPACTIONS, MAX_MESSAGES } from '../sessions/store.js';
 import { isStamp } from '../sessions/stamp.js';
+import { sessionMeta } from '../sessions/meta.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 import { allToolNames } from './chat.js';
 import { agentLimits } from '../chat/delegate.js';
@@ -67,6 +68,9 @@ function invalidPatch(body) {
     }
   }
   if (body.fast !== undefined && typeof body.fast !== 'boolean') return 'fast must be true or false';
+  for (const field of ['autoAgents', 'autoTasks']) {
+    if (body[field] !== undefined && typeof body[field] !== 'boolean') return `${field} must be true or false`;
+  }
   if (body.cacheTtl !== undefined && body.cacheTtl !== null && body.cacheTtl !== '5m' && body.cacheTtl !== '1h') {
     return 'cacheTtl must be "5m", "1h" or null';
   }
@@ -331,20 +335,6 @@ function invalidPatch(body) {
 }
 
 /** What the panel gets back: the session, plus where its commands will run. */
-/**
- * What another device shows of a conversation without opening it: its name in
- * the list, and the model its picker is set to.
- */
-function sessionMeta(session) {
-  return {
-    title: session.title ?? '',
-    provider: session.provider ?? null,
-    model: session.model ?? null,
-    effort: session.effort ?? null,
-    fast: session.fast === true,
-    cacheTtl: session.cacheTtl === '1h' ? '1h' : null,
-  };
-}
 
 /**
  * The part of an `agents` list only the agent can check: that each one is a

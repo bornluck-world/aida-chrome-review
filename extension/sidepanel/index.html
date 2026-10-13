@@ -1030,6 +1030,12 @@
           <button type="button" class="icon-button" id="agentAdd"
             aria-label="Add another conversation as an agent" data-balloon-pos="left">Add agent</button>
         </div>
+        <!-- Off until ticked (D313): the model gets add_agent while it is on. -->
+        <label class="option-label auto-tick">
+          <input type="checkbox" id="agentAuto" />
+          <span>Let the model add agents
+            <span class="models-caption">— while it answers, it may attach a conversation here, or create a new one</span></span>
+        </label>
         <div class="section-list" id="agentList"></div>
         <!-- The other way round: conversations that have this one in their Agents tab. -->
         <div class="agents-parents">
@@ -1171,6 +1177,12 @@
           <button type="button" class="icon-button" id="schedulerAdd"
             aria-label="Add a scheduled task" data-balloon-pos="left">Add task</button>
         </div>
+        <!-- Off until ticked (D313): the model gets schedule_task and cancel_task while it is on. -->
+        <label class="option-label auto-tick">
+          <input type="checkbox" id="schedulerAuto" />
+          <span>Let the model add tasks
+            <span class="models-caption">— prompts it schedules fire on their time; commands it adds stay off until you turn them on</span></span>
+        </label>
         <div class="scheduler-about">
           <span class="models-caption">
             Prompts sent into this conversation, answered by its own model, or commands run in

@@ -113,6 +113,8 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     ${source('renderAgentParents')}
     ${source('moveButton')}
     ${source('instructionView')}
+    ${source('autoTicks')}
+    ${source('renderAutoTicks')}
     ${source('renderAgents')}
     return renderAgents;
   `)(document, Option, (id) => ids[id] ?? null, (next) => saved.push(next), scope);

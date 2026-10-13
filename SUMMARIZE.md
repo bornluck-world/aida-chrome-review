@@ -309,6 +309,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D310](#d310) | One turn at a time in a conversation, for panels too; every device is told a conversation is busy | 2026-10-08 |
 | [D311](#d311) | The chat API also takes the agent's bearer token, from anywhere, with no password needed and no lock | 2026-10-08 |
 | [D312](#d312) | A command that starts a local server no longer holds the turn: `background` for servers, an exited shell ends the run, Stop kills the command | 2026-10-13 |
+| [D313](#d313) | The model may add agents and scheduled tasks itself, behind an off-by-default tick on the Agents and Scheduler tabs; a command task it adds is saved off | 2026-10-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -16762,4 +16763,160 @@ Tests:
 - 16 mutations, all caught.
 
 Root `npm test`: 1,850 total, 1,835 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
+
+## D313
+
+**A conversation's model may attach agents and add scheduled tasks itself,
+while it answers.** Each is behind a tick on its tab, **off until ticked**, per
+conversation. `add_agent` attaches an existing conversation or creates a new
+one. `schedule_task` and `cancel_task` add and remove this conversation's tasks.
+A command task the model adds is **saved off**: it can write one, never run one.
+2026-10-13.
+
+**Choices, as the user made them.** Plans to plan and remind, built from a
+prompt:
+
+1. The model may create a new conversation as an agent.
+2. It may remove tasks.
+3. It may create command tasks, but cannot execute them.
+4. Both ticks are off by default.
+
+**The ticks.** `autoAgents` and `autoTasks` sit on the session record next to
+`agents` (default `false`).
+
+- **Store:** they are patched as booleans, and both are in `metaOf`, so a tick
+  moves `metaAt` and reaches other devices through `session_meta` →
+  `refreshSessionSettings`.
+- **Route:** `invalidPatch` refuses anything that isn't a boolean.
+- **Panel:**
+  - "Let the model add agents" sits under the Agents tab's head, and "Let the
+    model add tasks" sits under the Scheduler's;
+  - `renderAutoTicks` draws them from the record, where a missing field reads
+    as off;
+  - `saveAutoTick` patches the field and puts it back on a refusal.
+
+**The tools (`chat/house-tools.js`, new).** `houseTools(ctx, session,
+{ delegated, provider })` returns them in a fixed order, or none. As with
+`ask_agent`, none are offered:
+
+- to a subagent turn;
+- to a model without tool support;
+- to a conversation without the tick.
+
+Tool by tool:
+
+- **`add_agent`:**
+  - **Inputs:** `conversation` is an enum of up to 30 visible conversations,
+    newest first. It never includes this one or one already attached. Each is
+    listed in the description with its title and instruction hint.
+    Alternatively, `title` and `instruction` create a new one.
+  - **A new conversation** is bound to this conversation's provider, model and
+    effort, since one with no model could only ever answer `no_model`. It is
+    announced as `created`.
+  - **The attach** goes through `sessions.update({ agents })`. Then, as the
+    PATCH route does, it flushes and announces `session_meta` and
+    `activity: agents`.
+  - **Answers:** `added` or `created` with its `#aN`, or `already_attached`
+    (with its name), `limit`, `missing` or `refused` (itself, both inputs, or
+    neither).
+- **`schedule_task`:**
+  - **Inputs:** `kind` (prompt; command only when the machine has a shell),
+    `text`, `shell`, `when` (`at` | `every`), `at`, `cron` and `description`.
+  - **`at` is local wall-clock time** (`2026-10-14T09:00`, a space, or seconds),
+    read by `parseTaskTime`. A date that rolls over, such as 31 February, is
+    refused; a time with `Z` or an offset is taken as written.
+  - **Refused:** a past time, unlike the panel, which keeps one for a draft;
+    invalid times, cron lines and `when` values; more than `TASKS_PER_TURN`
+    (5) in one turn, counted per turn so a scheduled prompt cannot breed
+    tasks; and the scheduler's own limits.
+  - **Saved** through `scheduler.add` with `createdBy: { by: 'model',
+    turnId }`. A prompt is `enabled: true`. **A command is `enabled: false`**,
+    and the model is told it can't run it.
+  - **The description** lists this conversation's tasks, so it doesn't add one
+    twice.
+- **`cancel_task`:**
+  - It is offered only when there is a task.
+  - `id` is an enum of this conversation's tasks, and an id from elsewhere is
+    `missing`.
+
+**The clock.** `schedule_task` needs to know the time now. A tool description
+that changed every minute would put the whole cached prefix out of the
+provider's cache on every turn, tools included. So the time goes in a last,
+unstable system part: `Local time now: 2026-10-13 16:40 (Tuesday,
+Asia/…)`. It is there only when `schedule_task` is offered.
+
+**Mid-turn.** `runChatTurn` builds `ownTools` (`ask_agent` plus the house tools)
+through the same function `composeTurn` uses. After any house call,
+`rebuildOwnTools` rebuilds that part of `tools` **in place** and refreshes
+`offered`:
+
+- An agent attached in round 1 can be asked in round 2, because the
+  OpenAI-compatible and Codex adapters and the `tool_use` loop read `tools` on
+  every round.
+- A task just added can be cancelled.
+- The local adapter builds its functions once per turn, so there a new agent
+  is available from the next turn.
+
+`dispatchTool` routes a house tool only when the turn was offered it, and each
+tool checks its tick again.
+
+**On screen.** Each call emits `tool_started` (`h-<uuid>`, `name {json}`), its
+JSON answer as `tool_output`, and `tool_finished` with a `note`, for example
+"Added agent #a2 · Notes", "Scheduled command (off until you turn it on) ·
+at …" or "Not scheduled: that time has passed". `turns.js` keeps `note`, and
+the scribe writes it as the run's status instead of "Exit 0", tone by exit code.
+The panel's `runEnding` draws the same line. A task the model added shows an
+**Added by the model** chip in the Scheduler tab, `.task-by`. It has its own
+class because `paintTaskStatus` finds the fire-time chip by `.task-chip`, and
+the row-shape test caught the first version, which shared it.
+
+**Stored.** `createdBy` is a stored task field, read back from disk, kept
+across a user's edit, and null for a duplicate. Only `{ by: 'model', turnId }`
+is accepted. The `/scheduler` route never passes it through, so only the agent
+can mark a task as the model's.
+
+**Moved.** `sessionMeta` now lives in `sessions/meta.js`, shared by the PATCH
+route and `add_agent`. `routes/sessions.js` imports `routes/chat.js`, so the
+house tools could not import the route without a cycle. `hintOf` is now
+exported from `delegate.js`.
+
+Tests:
+
+- **`house-tools.test.js` (new, 19), through the real `/chat` route with a
+  scripted model:**
+  - off by default: nothing offered, no clock, and an unoffered call does
+    nothing;
+  - the PATCH validation and the `metaAt` move;
+  - `add_agent`:
+    - attaching, then `ask_agent` offered in the next round with `#a1`, and
+      the meta and activity announced;
+    - creating a conversation with an instruction and this one's model;
+    - refusals: both inputs, neither, missing, over the limit, itself, and
+      already attached;
+  - `schedule_task` and `cancel_task`:
+    - an `at` and an `every` task, the clock line, and `cancel_task` appearing
+      and removing a task;
+    - a command saved off with its shell, `next: null`;
+    - a past time, an unreadable time, a bad cron line, a bad `when`, and the
+      sixth task in a turn;
+    - `cancel_task` not reaching another conversation;
+  - the `executeTool` road;
+  - subagent turns and non-tool models offered nothing;
+  - `parseTaskTime` and `clockLine`;
+  - `createdBy`: kept on disk, refused through the route, and kept across an
+    edit;
+  - the scribe's note;
+  - the panel's `runEnding`, the ticks (drawn, saved, disabled without a
+    conversation) and the chip.
+- **`scheduler-ui.test.js` (+1):** the chip is hidden for a task the user
+  added, and the fire-time chip stays its own.
+- **Updated:**
+  - the stored keys in `scheduler-store`;
+  - the `renderAgents` and `renderScheduler` lifts, which now include the tick
+    renderer;
+  - `cache-ttl`, which calls `sessionMeta` instead of matching source text.
+- **28 mutations, all caught.**
+
+Root `npm test`: 1,870 total, 1,855 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.

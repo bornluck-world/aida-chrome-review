@@ -72,7 +72,7 @@ export function agentName(index) {
   return `#a${index + 1}`;
 }
 
-function hintOf(child) {
+export function hintOf(child) {
   const instruction = typeof child.instruction === 'string' && child.instruction.trim()
     ? child.instruction
     : DEFAULT_INSTRUCTION;

@@ -72,6 +72,8 @@ function agentRecord(agent) {
 
 /** A finished run's one line; the panel writes the same words (D312). */
 function runStatus(run) {
+  // A house tool (D313) says what it did, having no exit code of its own.
+  if (run.note) return run.note;
   if (run.background) return `Running in the background${run.pid ? ` · pid ${run.pid}` : ''}`;
   return `Exit ${run.exitCode ?? 'none'}`;
 }

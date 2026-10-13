@@ -161,6 +161,13 @@ function emptySession(id, now) {
     /** Other conversations this one may ask as subagents, each with the model it answers with here (chat/delegate.js). */
     agents: null,
     /**
+     * Whether this conversation's model may attach agents and add scheduled
+     * tasks on its own, with `add_agent`, `schedule_task` and `cancel_task`
+     * (D313). Off until a tick in the Agents or the Scheduler tab says so.
+     */
+    autoAgents: false,
+    autoTasks: false,
+    /**
      * Which model answers here, and at what rung.
      *
      * Bound to the conversation rather than held once for the whole panel: the
@@ -241,7 +248,7 @@ const metaOf = (s) => JSON.stringify([
   s.title ?? null, s.provider ?? null, s.model ?? null, s.effort ?? null,
   s.instruction ?? null, s.skills ?? null, s.tools ?? null,
   s.shortMemory ?? null, s.useLongMemory ?? null, s.agents ?? null,
-  s.fast ?? null, s.cacheTtl ?? null,
+  s.fast ?? null, s.cacheTtl ?? null, s.autoAgents === true, s.autoTasks === true,
 ]);
 
 function summarise(session) {
@@ -532,6 +539,8 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (typeof patch.shortMemory === 'string') session.shortMemory = patch.shortMemory;
       if (typeof patch.useLongMemory === 'boolean') session.useLongMemory = patch.useLongMemory;
       if (typeof patch.fast === 'boolean') session.fast = patch.fast;
+      if (typeof patch.autoAgents === 'boolean') session.autoAgents = patch.autoAgents;
+      if (typeof patch.autoTasks === 'boolean') session.autoTasks = patch.autoTasks;
       // `'5m'` and `null` are the same choice, kept as `null`.
       if (patch.cacheTtl === null || patch.cacheTtl === '5m') session.cacheTtl = null;
       if (patch.cacheTtl === '1h') session.cacheTtl = '1h';

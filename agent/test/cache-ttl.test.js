@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { sessionMeta } from '../src/sessions/meta.js';
 import { readFileSync } from 'node:fs';
 
 import { schedulerAgent } from './scheduler-kit.js';
@@ -47,8 +48,9 @@ test('stored per conversation, "5m" kept as null, anything else refused, and car
   const bad = await patch(kit, kit.sessionId, { cacheTtl: '24h' });
   assert.equal(bad.status, 400);
   assert.match((await bad.json()).detail, /cacheTtl must be "5m", "1h" or null/);
-  const routes = readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
-  assert.match(routes, /cacheTtl: session\.cacheTtl === '1h' \? '1h' : null,/, 'other devices are told');
+  // What other devices are told (sessions/meta.js, shared since D313).
+  assert.equal(sessionMeta({ cacheTtl: '1h' }).cacheTtl, '1h', 'other devices are told');
+  assert.equal(sessionMeta({ cacheTtl: 'weird' }).cacheTtl, null);
 });
 
 test('a turn carries the hour only to its own provider, and only one that offers it', async (t) => {

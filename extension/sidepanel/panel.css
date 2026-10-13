@@ -3798,6 +3798,15 @@ html[data-web] body.panel {
 }
 /* The last fire failed; the reason is on hover. */
 .task-chip.is-error { color: var(--bad); border-color: var(--bad); }
+/* Added by the conversation's model (D313): told apart, not alarming. */
+.task-by {
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 10.5px;
+  color: var(--accent, var(--muted));
+  white-space: nowrap;
+}
 .task-send, .task-copy { font-size: 12px; padding: 2px 6px; white-space: nowrap; }
 .task-send:disabled, .task-copy:disabled { opacity: 0.5; cursor: default; }
 .task-remove { font-size: 16px; line-height: 1; padding: 2px 6px; }
@@ -4003,3 +4012,7 @@ html[data-web] body.panel {
 }
 .manage-task-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 10.5px; color: var(--muted); }
 .manage-run { margin-left: auto; font-size: 11px; }
+
+/* "Let the model add agents / tasks" (D313): one line under the tab's head. */
+.auto-tick { margin: 2px 0 8px; align-items: flex-start; font-size: 11px; line-height: 1.4; }
+.auto-tick input[type="checkbox"] { margin-top: 2px; }
