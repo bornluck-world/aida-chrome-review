@@ -119,7 +119,7 @@ test('a window that cannot open, no terminal, or no script is an exit with the r
 
 test('the runner sends every terminal job here first — Windows PowerShell too — and leaves the old visible console alone', () => {
   const runner = readFileSync(new URL('../src/shell/runner.js', import.meta.url), 'utf8');
-  assert.match(runner, /if \(terminal\) return runTerminalCommand\(\{ shell, bin, cwd, scriptPath, env \}\);\n\s+if \(visibleFor\(shell, visible\)\) \{/);
+  assert.match(runner, /if \(terminal\) return runTerminalCommand\(\{ shell, bin, cwd, scriptPath, env \}\);\n(?:\s+\/\/.*\n)*\s+if \(!background && visibleFor\(shell, visible\)\) \{/);
   const jobs = readFileSync(new URL('../src/shell/jobs.js', import.meta.url), 'utf8');
   assert.match(jobs, /terminal: job\.visibleTerminal,/);
 });

@@ -32,6 +32,8 @@ import { runTerminalCommand } from './terminal.js';
 /** Fallback for `config.commandTimeoutMs`; kept equal to it so the two cannot disagree. */
 const DEFAULT_TIMEOUT_MS = 300_000;
 const DEFAULT_MAX_OUTPUT = 256 * 1024;
+/** How long after the shell exits its output may still drain before the job ends anyway. */
+const PIPE_GRACE_MS = 500;
 
 /**
  * Run a command, or a script that was materialized for it.
@@ -61,6 +63,7 @@ export function runCommand({
   visible = false,
   terminal = false,
   scriptPath = null,
+  background = false,
 }) {
   // A visible console is a Windows PowerShell feature and says so, rather than
   // being silently ignored or silently attempted. `visibleFor` is two
@@ -68,7 +71,9 @@ export function runCommand({
   // written for — and a bash job simply runs hidden, which is what it would
   // have done anyway.
   if (terminal) return runTerminalCommand({ shell, bin, cwd, scriptPath, env });
-  if (visibleFor(shell, visible)) {
+  // A background job runs hidden: the visible console is built to hold a
+  // window open on "press Enter" after the command ends, and a server does not.
+  if (!background && visibleFor(shell, visible)) {
     return runVisibleCommand({ bin, command, cwd, timeoutMs, maxOutputBytes, env, scriptPath });
   }
 
@@ -100,13 +105,16 @@ export function runCommand({
   let truncated = false;
   let killed = false;
   let settled = false;
+  let held = null;
 
-  const timer = setTimeout(() => {
+  // No timeout at all for a background job (D312): it was started to keep
+  // running, and killing a dev server five minutes in is the bug, not a guard.
+  const timer = timeoutMs ? setTimeout(() => {
     killed = true;
     emitter.emit('event', { type: 'timeout', ms: timeoutMs });
     killTree(child.pid);
-  }, timeoutMs);
-  timer.unref?.();
+  }, timeoutMs) : null;
+  timer?.unref?.();
 
   // One decoder per stream, not a per-chunk `toString`. A pipe splits wherever
   // it likes, so a multi-byte character can straddle two chunks — decoding each
@@ -116,11 +124,17 @@ export function runCommand({
   const decoders = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') };
 
   const onChunk = (streamName) => (chunk) => {
-    if (truncated) return;
+    // Read and dropped once the job has ended or filled up, never left unread:
+    // a server still writing into a pipe nobody empties blocks on its next log
+    // line once the pipe buffer is full, and then stops answering requests.
+    if (truncated || settled) return;
     const remaining = maxOutputBytes - bytes;
     if (remaining <= 0) {
       truncated = true;
       emitter.emit('event', { type: 'truncated', limit: maxOutputBytes });
+      // A background job is meant to run on, so a full buffer only stops the
+      // keeping of its output.
+      if (background) return;
       // Stop the process rather than discarding output forever — a runaway
       // loop should end, not silently burn CPU with nobody reading.
       killed = true;
@@ -140,11 +154,29 @@ export function runCommand({
     if (settled) return;
     settled = true;
     clearTimeout(timer);
+    clearTimeout(held);
     emitter.emit('event', { type: 'exit', ...payload, ms: Date.now() - started, truncated, killed });
   };
 
   child.on('error', (err) => {
     settle({ exitCode: null, signal: null, error: err.message });
+  });
+  /*
+   * The shell exiting is the command finishing (D312).
+   *
+   * `close` waits for the pipes as well as the process, and a pipe stays open
+   * as long as anything holds it — including a server the command started with
+   * `&`, which inherits stdout and stderr and keeps them for as long as it
+   * runs. Waiting on `close` alone held the turn until the timeout, and the
+   * timeout then killed the server the command had set out to start.
+   *
+   * So a short grace after `exit` for the last of the output to drain, and then
+   * the job ends whether or not the pipes have. `lingering` tells the caller
+   * something it started is still running.
+   */
+  child.on('exit', (exitCode, signal) => {
+    held = setTimeout(() => settle({ exitCode, signal, lingering: true }), PIPE_GRACE_MS);
+    held.unref?.();
   });
   child.on('close', (exitCode, signal) => {
     settle({ exitCode, signal });
@@ -286,12 +318,12 @@ function runVisibleCommand({
   }, 75);
   poll.unref?.();
 
-  const timer = setTimeout(() => {
+  const timer = timeoutMs ? setTimeout(() => {
     killed = true;
     emitter.emit('event', { type: 'timeout', ms: timeoutMs });
     killTree(child.pid);
-  }, timeoutMs);
-  timer.unref?.();
+  }, timeoutMs) : null;
+  timer?.unref?.();
 
   const settle = (payload) => {
     if (settled) return;
@@ -446,4 +478,4 @@ export function killTree(pid) {
   }
 }
 
-export { DEFAULT_TIMEOUT_MS, DEFAULT_MAX_OUTPUT };
+export { DEFAULT_TIMEOUT_MS, DEFAULT_MAX_OUTPUT, PIPE_GRACE_MS };

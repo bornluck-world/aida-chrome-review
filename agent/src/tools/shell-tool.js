@@ -80,7 +80,10 @@ export function buildShellTool(shells) {
       + 'Use this when the task needs local system state or local files — for example '
       + 'listing a directory, checking a version, or inspecting a config file. '
       + 'The user reviews and approves each command before it runs, so prefer one '
-      + 'clear command over several speculative ones. Output is truncated if very large.',
+      + 'clear command over several speculative ones. Output is truncated if very large. '
+      + 'A command must finish: one that keeps running, such as a development server or a '
+      + 'file watcher, holds the conversation until it times out — start those with '
+      + 'background set to true.',
     input_schema: {
       type: 'object',
       properties: {
@@ -92,6 +95,12 @@ export function buildShellTool(shells) {
         purpose: {
           type: 'string',
           description: 'One short sentence explaining why this command is needed, shown to the user with the approval prompt.',
+        },
+        background: {
+          type: 'boolean',
+          description: 'True for a command that keeps running and does not finish on its own, such as a '
+            + 'local server or a watcher. It is started, its first few seconds of output are returned '
+            + 'with its process id, and it is left running.',
         },
       },
       required: ['command'],
@@ -175,6 +184,7 @@ export async function runShellTool({ ctx, input, emit, signal, origin = 'local',
     cwd: cwd ?? undefined,
     scriptDirectory,
     scriptName: commandScriptName({ round, purpose: input?.purpose }),
+    background: input?.background === true,
   });
 
   // `create` decides; it does not spawn. Approval calls `start` for us when the
@@ -246,6 +256,14 @@ export async function runShellTool({ ctx, input, emit, signal, origin = 'local',
   };
   job.events.on('event', onEvent);
 
+  // Stop ends the command as well as the turn (D312). A turn that was stopped
+  // used to leave its command running, still holding whatever port it had,
+  // until the timeout came for it minutes later. A background job that has
+  // been handed back is past this: it was started to outlive the turn.
+  const onStop = () => ctx.jobs.kill(job.id);
+  if (signal?.aborted) onStop();
+  else signal?.addEventListener('abort', onStop, { once: true });
+
   // `awaitCommandExit`, not `awaitExit` — the same choice Flow made in D41.
   // A visible job's console sits at "press Enter to close" after the command
   // has finished, and `awaitExit` waits for that keypress. The exit code and
@@ -253,10 +271,31 @@ export async function runShellTool({ ctx, input, emit, signal, origin = 'local',
   // no business being held hostage to a window nobody is looking at.
   const result = await ctx.jobs.awaitCommandExit(job);
   job.events.off('event', onEvent);
+  signal?.removeEventListener('abort', onStop);
 
-  emit({ type: 'tool_finished', jobId: job.id, exitCode: result.exitCode, truncated: result.truncated });
+  emit({
+    type: 'tool_finished',
+    jobId: job.id,
+    exitCode: result.exitCode,
+    truncated: result.truncated,
+    // Still running, and which process, so the card can say so rather than
+    // reading "Exit none" for a server that is up.
+    ...(result.released ? { background: true, pid: result.pid } : {}),
+  });
+
+  // A job still running is not a failed one.
+  if (result.released) return { content: formatResult(ctx, job, result), isError: false };
 
   return { content: formatResult(ctx, job, result), isError: result.exitCode !== 0 };
+}
+
+/**
+ * How to stop a background job, in the words of the machine it runs on. On
+ * POSIX the job leads its own process group, so the group is what to signal —
+ * the shell's pid alone would leave the server it started running.
+ */
+function stopHint(pid) {
+  return process.platform === 'win32' ? `taskkill /PID ${pid} /T /F` : `kill -- -${pid}`;
 }
 
 function formatResult(ctx, job, result) {
@@ -289,7 +328,18 @@ function formatResult(ctx, job, result) {
   // its own reads as a command that ran and said nothing. The model has to be
   // told the difference or it reports an empty answer as a result.
   if (result.error) lines.push(`the command could not be started: ${result.error}`);
-  if (result.killed) lines.push('the command was stopped before finishing');
+  if (result.released) {
+    lines.push(`still running in the background as process ${result.pid}; `
+      + 'output after this point is not returned', `to stop it: ${stopHint(result.pid)}`);
+  }
+  if (result.lingering) {
+    lines.push('the shell has exited, but a process it started is still running; '
+      + 'its output after this point is not returned');
+  }
+  if (result.timedOut) {
+    lines.push(`the command did not finish within ${Math.round((result.timeoutMs ?? 0) / 1000)} seconds and was stopped; `
+      + 'run a command that keeps running with background set to true');
+  } else if (result.killed) lines.push('the command was stopped before finishing');
   if (result.truncated) lines.push('output exceeded the limit and was truncated');
   lines.push('', output || '(no output)');
   return lines.join('\n');

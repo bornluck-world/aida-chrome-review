@@ -245,7 +245,8 @@ test('picking up a finished turn keeps the runs the record already has', () => {
   const body = snap.slice(0, snap.indexOf("case 'text': {"));
   assert.match(body, /\.find\(\(r\) => r\.jobId === run\.jobId\)/);
   assert.match(body, /kept \? \{ \.\.\.kept \}/);
-  assert.ok(body.includes("status: `Exit ${run.exitCode ?? 'none'}`"), 'a real exit status otherwise');
+  // A real exit status otherwise, or "running in the background" (D312).
+  assert.match(body, /run\.state === 'finished'\s*\?\s*runEnding\(run\)/, 'a real exit status otherwise');
   assert.doesNotMatch(body, /status: run\.state === 'finished' \? 'exit'/, 'the bare "exit" is gone');
 });
 

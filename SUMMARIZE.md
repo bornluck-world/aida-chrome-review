@@ -308,6 +308,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D309](#d309) | Refresh (the live mark) makes this chat's turn agree with the agent, and reads the models, settings, left-behind commands and the open tab | 2026-10-08 |
 | [D310](#d310) | One turn at a time in a conversation, for panels too; every device is told a conversation is busy | 2026-10-08 |
 | [D311](#d311) | The chat API also takes the agent's bearer token, from anywhere, with no password needed and no lock | 2026-10-08 |
+| [D312](#d312) | A command that starts a local server no longer holds the turn: `background` for servers, an exited shell ends the run, Stop kills the command | 2026-10-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -16667,4 +16668,98 @@ token listing the conversations while `/sessions` stays `403`. 2 mutations,
 both caught.
 
 Root `npm test`: 1,817 total, 1,802 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
+
+## D312
+
+**A shell command that starts a localhost server no longer holds the chat turn
+until the timeout. A run ends when its shell exits; `run_shell` takes
+`background: true` for a command that keeps running; Stop kills the command
+the turn is waiting on.** 2026-10-13.
+
+**The bug.** A model ran a dev server and the turn sat on it, "running", with
+the socket open. There were two ways in:
+
+- **`server &`.** The runner (`shell/runner.js`) waited on `close`, and `close`
+  waits for the pipes as well as the process. A server started with `&`
+  inherits stdout and stderr and holds them for as long as it runs. The shell
+  printed and exited in a second; the job waited the whole `commandTimeoutMs`
+  (5 minutes), and the timeout's `killTree` then killed the server the command
+  had set out to start. A child that left the process group (`setsid`) was
+  never killed at all, and the turn never came back.
+- **`npm run dev` in the foreground.** It never ends, so the turn waited the
+  full 5 minutes. Stop ended the turn but not the command: `runShellTool`
+  listened to the turn's signal only during approval, so the server ran on and
+  kept the port until the timeout.
+
+**Ending on `exit`.** The hidden runner now also listens for `exit`, the shell
+process itself ending. After `PIPE_GRACE_MS` (500 ms) for the last output to
+drain, it settles whether or not the pipes have closed, with `lingering: true`.
+A normal command still ends on `close`, which comes first. Once the run has
+ended, output is **read and dropped**, never left unread. A server writing log
+lines into a pipe nobody empties blocks once the pipe buffer is full, and then
+stops answering requests. The result tells the model that "the shell has
+exited, but a process it started is still running".
+
+**`background: true`.** This is a new optional field on `run_shell`, and the
+description now says a command must finish. A background job:
+
+- has no timeout (`timeoutMs: null`; both runners now guard against a null
+  timeout, since `setTimeout(fn, null)` fires at once);
+- is not killed by the output cap, only stops being kept;
+- always runs hidden, never in the visible PowerShell console, which holds its
+  window on "press Enter";
+- is **handed back while it runs**. `jobs.awaitCommandExit` resolves on
+  `RELEASE`: at least 2 s in, once the output has been quiet for 1.5 s, and
+  15 s at most. It never resolves while the job waits for approval. The job is
+  marked `released` and stays `running` in the registry.
+
+The tool result then has the first output, "still running in the background as
+process N", and how to stop it: `kill -- -N` (the job leads its own process
+group) or `taskkill /PID N /T /F` on Windows. It is not an error. A background
+command that exits before release (port in use) is reported as its exit, like
+any other.
+
+**Stop.** Once a command has started, an abort of the turn's signal now calls
+`jobs.kill`. The listener is removed when the run ends or is handed back, so a
+released background job outlives the turn, as intended.
+
+**On screen and on disk.** `tool_finished` carries `background` and `pid`;
+`turns.js` keeps them on the run, so the scribe writes "Running in the
+background · pid N", tone ok, instead of "Exit none". The panel draws the same
+line through one `runEnding(run)` helper, used both by the live
+`tool_finished` and by picking up a turn snapshot. A timed-out command's result
+now says it did not finish in time and points at `background`, instead of the
+generic "stopped before finishing".
+
+**Not done.** There's no list of running background jobs and no Stop button for
+one in the panel; the model stops one with the command it was given. Their
+output after release is not kept. Background jobs live as long as the agent
+holds their pipes: an agent restart leaves them running with broken pipes.
+
+Tests:
+
+- `shell-background.test.js` (new, 16 tests, POSIX):
+  - the runner ending on exit while `sleep 30 &` holds the pipes, with that
+    child still alive;
+  - later output dropped;
+  - no `lingering` on a normal command;
+  - a background runner not killed at the cap, while a foreground one still is;
+  - a background run handed back with its pid, running, not an error, with
+    the kill hint;
+  - a fast failure reported as its exit;
+  - no early hand-back without `background`;
+  - the lingering wording;
+  - Stop killing a waiting command and leaving a released one;
+  - a background job outliving `commandTimeoutMs`;
+  - the timeout wording;
+  - the schema;
+  - the turn snapshot and the scribe's record;
+  - the panel's `runEnding`.
+- Updated pins: `terminal.test.js` (the runner's visible branch now reads
+  `!background &&`) and `tool-fold.test.js` (the snapshot pickup goes through
+  `runEnding`).
+- 16 mutations, all caught.
+
+Root `npm test`: 1,850 total, 1,835 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.

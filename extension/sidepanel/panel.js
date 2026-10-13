@@ -3345,7 +3345,7 @@ function runTurn({ followId = null } = {}) {
           const ended = run.agent
             ? agentEnded(run)
             : run.state === 'finished'
-              ? { status: `Exit ${run.exitCode ?? 'none'}`, tone: run.exitCode === 0 ? 'ok' : 'bad' }
+              ? runEnding(run)
               : run.state === 'denied' ? { status: 'Denied.', tone: 'bad' } : { status: '', tone: '' };
           Object.assign(runFor(run.jobId), kept ? { ...kept } : {
             command: run.command ?? '',
@@ -3755,8 +3755,7 @@ function runTurn({ followId = null } = {}) {
           break;
         }
         const card = cards.get(event.jobId);
-        const status = `Exit ${event.exitCode ?? 'none'}${event.truncated ? ' · output truncated' : ''}`;
-        const tone = event.exitCode === 0 ? 'ok' : 'bad';
+        const { status, tone } = runEnding(event);
         if (card) {
           setToolStatus(card, status, tone);
           /*
@@ -7047,6 +7046,23 @@ async function resumeLiveRuns() {
     }
     finishRunFrom(run, job);
   }
+}
+
+/**
+ * A finished run's status line and tone, from its `tool_finished` event or the
+ * run a turn snapshot kept — the same words the scribe writes.
+ *
+ * A background job is handed back while it runs on (D312): a server that is up
+ * is neither "Exit none" nor a failure.
+ */
+function runEnding(run) {
+  if (run.background) {
+    return { status: `Running in the background${run.pid ? ` · pid ${run.pid}` : ''}`, tone: 'ok' };
+  }
+  return {
+    status: `Exit ${run.exitCode ?? 'none'}${run.truncated ? ' · output truncated' : ''}`,
+    tone: run.exitCode === 0 ? 'ok' : 'bad',
+  };
 }
 
 /** Everything the card and the record need, once a job has an ending. */

@@ -70,6 +70,12 @@ function agentRecord(agent) {
   return pick;
 }
 
+/** A finished run's one line; the panel writes the same words (D312). */
+function runStatus(run) {
+  if (run.background) return `Running in the background${run.pid ? ` · pid ${run.pid}` : ''}`;
+  return `Exit ${run.exitCode ?? 'none'}`;
+}
+
 function runRecord(run, output) {
   const command = condense(run.command ?? '', KEPT_COMMAND_CHARS);
   const kept = condense(output ?? '', run.agent ? KEPT_AGENT_REPLY_CHARS : KEPT_OUTPUT_CHARS);
@@ -85,7 +91,7 @@ function runRecord(run, output) {
     // Only a run that has ended carries a status, which is what tells a
     // reopened transcript a finished command from one still going.
     ...(run.state === 'finished' || denied
-      ? { status: denied ? 'Denied.' : `Exit ${run.exitCode ?? 'none'}`, tone: bad ? 'bad' : 'ok' }
+      ? { status: denied ? 'Denied.' : runStatus(run), tone: bad ? 'bad' : 'ok' }
       : {}),
     // A subagent call: who answered, and how it ended in words rather than as
     // an exit code it never had (chat/delegate.js).

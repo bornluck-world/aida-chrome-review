@@ -26,6 +26,13 @@ export const STATE = {
 const JOB_TTL_MS = 30 * 60_000;
 /** How long a job may sit unanswered before it fails closed. */
 const APPROVAL_TIMEOUT_MS = 5 * 60_000;
+/**
+ * When a background job is handed back while it runs on (D312): at least
+ * `minMs` in, once its output has been quiet for `quietMs`, and never later
+ * than `maxMs`. A server prints its "listening on" line and goes quiet, which
+ * is the moment its first output says what the caller needs to know.
+ */
+const RELEASE = { minMs: 2_000, quietMs: 1_500, maxMs: 15_000, pollMs: 250 };
 
 /**
  * @param {{ shells: import('./resolve.js').ResolvedShells }} deps
@@ -60,6 +67,10 @@ export function createJobs({ config, policy, audit, shells }) {
       truncated: job.truncated,
       killed: job.killed,
       timedOut: job.timedOut,
+      background: job.background,
+      released: job.released,
+      lingering: job.lingering,
+      pid: job.handle?.pid ?? null,
       timeoutMs: job.timeoutMs,
       ms: job.ms,
       createdAt: job.createdAt,
@@ -92,6 +103,7 @@ export function createJobs({ config, policy, audit, shells }) {
     visibleTerminal = false,
     scriptDirectory = null,
     scriptName = null,
+    background = false,
   }) {
     const verdict = policy.decide(command, origin, mode);
     const id = randomUUID();
@@ -117,6 +129,12 @@ export function createJobs({ config, policy, audit, shells }) {
       killed: false,
       timedOut: false,
       timeoutMs: null,
+      // Started to keep running: no timeout, and handed back while it runs.
+      background: Boolean(background),
+      // Handed back to its caller while still running.
+      released: false,
+      // Ended, but something it started still runs (D312).
+      lingering: false,
       ms: null,
       createdAt: Date.now(),
       finishedAt: null,
@@ -280,8 +298,9 @@ export function createJobs({ config, policy, audit, shells }) {
         bin: job.shell.bin,
         command: job.command,
         cwd: job.cwd,
-        timeoutMs: config.commandTimeoutMs ?? DEFAULT_TIMEOUT_MS,
+        timeoutMs: job.background ? null : (config.commandTimeoutMs ?? DEFAULT_TIMEOUT_MS),
         maxOutputBytes: config.maxOutputBytes ?? DEFAULT_MAX_OUTPUT,
+        background: job.background,
         visible: job.visiblePowerShell,
         terminal: job.visibleTerminal,
         scriptPath: job.scriptPath,
@@ -317,6 +336,7 @@ export function createJobs({ config, policy, audit, shells }) {
         job.killed = event.killed;
         job.ms = event.ms;
         job.error = event.error ?? null;
+        job.lingering = Boolean(event.lingering);
         job.finishedAt = Date.now();
         audit.finished({
           id: job.id,
@@ -383,20 +403,42 @@ export function createJobs({ config, policy, audit, shells }) {
    *
    * Hidden jobs have no such gap — they emit `exit` directly, and this
    * resolves there.
+   *
+   * A background job also resolves while it is still running, by `RELEASE`,
+   * with `released` set: the caller has what it was waiting for, and the job
+   * runs on in the registry until it exits or is killed.
    */
-  function awaitCommandExit(job) {
+  function awaitCommandExit(job, { release = job.background ? RELEASE : null } = {}) {
     if (job.commandFinishedAt ||
         job.state === STATE.DONE || job.state === STATE.DENIED || job.state === STATE.FAILED) {
       return Promise.resolve(snapshot(job));
     }
     return new Promise((resolve) => {
+      const started = Date.now();
+      let heard = started;
+      let poll = null;
+      const end = () => {
+        clearInterval(poll);
+        job.events.off('event', onEvent);
+        resolve(snapshot(job));
+      };
       const onEvent = (event) => {
-        if (event.type === 'awaiting_close' || event.type === 'exit' || event.type === 'denied') {
-          job.events.off('event', onEvent);
-          resolve(snapshot(job));
-        }
+        if (event.type === 'stdout' || event.type === 'stderr') heard = Date.now();
+        if (event.type === 'awaiting_close' || event.type === 'exit' || event.type === 'denied') end();
       };
       job.events.on('event', onEvent);
+      if (!release) return;
+      poll = setInterval(() => {
+        // Still waiting on a person, not on the command: nothing to hand back.
+        if (job.state !== STATE.RUNNING) return;
+        const now = Date.now();
+        const ran = now - started;
+        if (ran >= release.maxMs || (ran >= release.minMs && now - heard >= release.quietMs)) {
+          job.released = true;
+          end();
+        }
+      }, release.pollMs ?? RELEASE.pollMs);
+      poll.unref?.();
     });
   }
 
@@ -481,4 +523,4 @@ export function createJobs({ config, policy, audit, shells }) {
   };
 }
 
-export { APPROVAL_TIMEOUT_MS };
+export { APPROVAL_TIMEOUT_MS, RELEASE };

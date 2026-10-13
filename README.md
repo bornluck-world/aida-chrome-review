@@ -530,6 +530,17 @@ both audit lines: `rm -rf .` and `Remove-Item -Recurse .` are the same
 instruction to different machines, so the command text alone stopped being an
 answer to "what ran" the moment there were two.
 
+**A command that does not finish — a dev server, a watcher — is run with
+`background: true`.** It has no timeout. The tool waits until it has run
+2 seconds and its output has been quiet for 1.5, or 15 seconds at most, then
+hands back that first output and the process id and leaves it running. The card
+reads "Running in the background · pid N"; the model stops it later with
+`kill -- -N` (`taskkill /PID N /T /F` on Windows). A command that ends with
+`server &` returns as soon as the shell exits, 0.5 s grace included, even though
+the server still holds its output. Its later output is read and dropped. **Stop
+kills the command a turn is waiting on**; a background job that has already been
+handed back is left running.
+
 **A Flow run is pinned to one shell**, chosen at Start, and its setup prompt is
 written in that shell's language. The page cannot name a shell for the same
 reason it cannot name a working directory or a policy mode.
