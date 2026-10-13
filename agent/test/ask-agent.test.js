@@ -230,6 +230,66 @@ test('a model chosen on the attachment answers, and the conversation keeps its o
   assert.equal(after.messages.at(-1).model, 'o-9', 'the reply says which model wrote it');
 });
 
+/** A child that records the rung and cache length each round was sent with. */
+function tunedProvider(name, { cacheTtls = null } = {}) {
+  const calls = [];
+  return {
+    calls,
+    name,
+    type: 'stub',
+    model: `${name}-1`,
+    supportsTools: true,
+    ...(cacheTtls ? { options: { cacheTtls } } : {}),
+    async *stream({ model, effort, cacheTtl }) {
+      calls.push({ model, effort: effort ?? null, cacheTtl: cacheTtl ?? null });
+      yield { type: 'text', text: 'tuned' };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  };
+}
+
+test("a model chosen on the attachment answers at the row's rung and cache length, not the conversation's", async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
+  const claude = tunedProvider('claude', { cacheTtls: ['5m', '1h'] });
+  withProviders(agent, [parent, claude]);
+  // The conversation itself is on Claude at `low` with five minutes; the row
+  // picks another Claude model at `max` with an hour.
+  const { a } = twoConversations(agent, {
+    child: { provider: 'claude', model: 'own', effort: 'low', cacheTtl: null },
+    attach: { provider: 'claude', model: 'c-9', effort: 'max', cacheTtl: '1h' },
+  });
+  await ask(agent, a.id);
+  assert.deepEqual(claude.calls[0], { model: 'c-9', effort: 'max', cacheTtl: '1h' });
+});
+
+test("a row on its own model keeps the conversation's rung and cache length", async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
+  const claude = tunedProvider('claude', { cacheTtls: ['5m', '1h'] });
+  withProviders(agent, [parent, claude]);
+  const { a } = twoConversations(agent, { child: { provider: 'claude', model: 'own', effort: 'low', cacheTtl: '1h' } });
+  await ask(agent, a.id);
+  assert.deepEqual(claude.calls[0], { model: 'own', effort: 'low', cacheTtl: '1h' });
+});
+
+test("a row's chosen model with no rung or cache set sends neither, whatever the conversation has", async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
+  const claude = tunedProvider('claude', { cacheTtls: ['5m', '1h'] });
+  withProviders(agent, [parent, claude]);
+  const { a } = twoConversations(agent, {
+    child: { provider: 'claude', model: 'own', effort: 'low', cacheTtl: '1h' },
+    attach: { provider: 'claude', model: 'c-9' },
+  });
+  await ask(agent, a.id);
+  assert.deepEqual(claude.calls[0], { model: 'c-9', effort: null, cacheTtl: null });
+});
+
 test('a busy conversation answers busy at once, whether it is running a turn or compacting', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());

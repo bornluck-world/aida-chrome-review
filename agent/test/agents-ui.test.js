@@ -64,7 +64,9 @@ function Option(text, value) {
 
 /* ---------- the Agents tab ---------- */
 
-function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true, data: {} }), session: own = {}, maxAgents = null }) {
+const modelOf = (row) => row.children[2].children[0];
+
+function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true, data: {} }), session: own = {}, maxAgents = null, providers = [] }) {
   const ids = {
     agentList: node('div'),
     agentCount: node('span'),
@@ -80,7 +82,7 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     maxAgents,
     session: { id: 'c-a', agents, ...own },
     sessionList: list,
-    providerCache: [],
+    providerCache: providers,
     chatChoices: () => choices,
     MSG: { CHAT_DRAFT_INSTRUCTION: 'draft', SESSION_PATCH: 'patch' },
     send: async (type, body) => {
@@ -100,6 +102,9 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     const openSession = async (id) => { scope.steps.push(['open', id]); session = { id }; };
     const setChatSection = (name) => scope.steps.push(['section', name]);
     ${line(/^const choiceKey = .*$/m)}
+    ${line(/^const SUB_TYPES = .*$/m)}
+    ${source('effortOptionsFor')}
+    ${source('agentTuning')}
     ${line(/^const draftingInstruction = .*$/m)}
     ${line(/^const instructionOpen = .*$/m)}
     ${source('displayChoiceLabel')}
@@ -152,8 +157,10 @@ test('each row is its #aN, a conversation and a model, then ↻ and ×', () => {
   assert.deepEqual(rows.map((row) => row.children[0].textContent), ['#a1', '#a2']);
   assert.equal(rows[0].children[0].className, 'agent-handle');
   for (const row of rows) {
-    const selects = row.children.filter((c) => c.tag === 'select');
-    assert.deepEqual(selects.map((s) => s.className), ['agent-conversation', 'agent-model']);
+    assert.equal(row.children[1].className, 'agent-conversation');
+    // The model's cell holds the model and, beside it, any rung or cache length.
+    assert.equal(row.children[2].className, 'agent-model-pick');
+    assert.equal(modelOf(row).className, 'agent-model');
     // The fourth cell holds both buttons, so the grid keeps four columns; a
     // fifth child, when there is one, is the flag under the row.
     const actions = row.children[3];
@@ -174,20 +181,20 @@ test('a row lists every other conversation, less this one and those another row 
 
 test('the model list starts with the conversation\'s own, then the chat picker\'s', () => {
   const { rows } = liftAgents({ agents: [{ id: 'c-b' }, { id: 'c-c', provider: 'other', model: 'o-9' }], list, choices });
-  const own = rows[0].children[2];
+  const own = modelOf(rows[0]);
   // No model name beside it: it would go stale when the child's model changes.
   assert.equal(own.children[0].textContent, 'Its own model');
   assert.equal(own.children[0].value, '');
   assert.deepEqual(own.children.slice(1).map((o) => o.value), ['child::c-1', 'other::o-9']);
   assert.equal(own.value, '', 'no model chosen: its own');
-  assert.equal(rows[1].children[2].value, 'other::o-9');
+  assert.equal(modelOf(rows[1]).value, 'other::o-9');
 });
 
 test('a model no longer offered stays shown as unavailable', () => {
   const { rows } = liftAgents({ agents: [{ id: 'c-b', provider: 'gone', model: 'g-1' }], list, choices });
-  const options = rows[0].children[2].children;
+  const options = modelOf(rows[0]).children;
   assert.equal(options[1].textContent, 'gone · g-1 — unavailable');
-  assert.equal(rows[0].children[2].value, 'gone::g-1');
+  assert.equal(modelOf(rows[0]).value, 'gone::g-1');
 });
 
 test('changing a row saves the whole list: another conversation starts on its own model', () => {
@@ -199,7 +206,7 @@ test('changing a row saves the whole list: another conversation starts on its ow
   pick.handlers.change();
   assert.deepEqual(saved.at(-1), [{ id: 'c-d', provider: null, model: null }, { id: 'c-c' }]);
 
-  const model = rows[1].children[2];
+  const model = modelOf(rows[1]);
   model.value = 'child::c-1';
   model.handlers.change();
   assert.deepEqual(saved.at(-1)[1], { id: 'c-c', provider: 'child', model: 'c-1' });
@@ -209,6 +216,93 @@ test('changing a row saves the whole list: another conversation starts on its ow
 
   rows[0].children[3].children.at(-1).handlers.click();
   assert.deepEqual(saved.at(-1), [{ id: 'c-c' }]);
+});
+
+const tuned = [
+  { name: 'codex', type: 'codex', model: 'gpt-x', options: { efforts: ['low', 'medium', 'max'], effort: 'medium' } },
+  { name: 'claude', type: 'claude', model: 'opus', options: { efforts: ['low', 'high'], effort: 'high', cacheTtls: ['5m', '1h'] } },
+  { name: 'antigravity', type: 'antigravity', model: 'g', options: { efforts: ['none'] } },
+];
+const tunedChoices = [
+  { provider: 'codex', model: 'gpt-x', label: 'codex · gpt-x' },
+  { provider: 'claude', model: 'opus', label: 'claude · opus' },
+  { provider: 'antigravity', model: 'g', label: 'antigravity · g' },
+];
+const besideModel = (row) => row.children[2].children.slice(1);
+
+test("beside a row's model: Codex's rung, Claude's rung and cache length, nothing for its own model", () => {
+  const { rows } = liftAgents({
+    agents: [
+      { id: 'c-b' },
+      { id: 'c-c', provider: 'codex', model: 'gpt-x', effort: 'max' },
+      { id: 'c-d', provider: 'claude', model: 'opus', cacheTtl: '1h' },
+    ],
+    list,
+    choices: tunedChoices,
+    providers: tuned,
+  });
+  assert.deepEqual(besideModel(rows[0]), [], "its own model: the conversation's own settings apply");
+
+  const [codexEffort, ...codexRest] = besideModel(rows[1]);
+  assert.equal(codexEffort.className, 'agent-effort');
+  assert.deepEqual(codexEffort.children.map((o) => o.value), ['low', 'medium', 'max']);
+  assert.equal(codexEffort.value, 'max', "the row's rung");
+  assert.deepEqual(codexRest, [], 'Codex has no cache length to choose');
+
+  const [claudeEffort, claudeCache] = besideModel(rows[2]);
+  assert.equal(claudeEffort.value, 'high', "no rung on the row: the subscription's default");
+  assert.equal(claudeCache.className, 'agent-cache');
+  assert.deepEqual(claudeCache.children.map((o) => [o.textContent, o.value]), [['5m', ''], ['1h', '1h']]);
+  assert.equal(claudeCache.value, '1h');
+});
+
+test('a model with no rungs and no cache choice has nothing beside it', () => {
+  const { rows } = liftAgents({ agents: [{ id: 'c-b', provider: 'antigravity', model: 'g' }], list, choices: tunedChoices, providers: tuned });
+  assert.deepEqual(besideModel(rows[0]), []);
+});
+
+test('changing the rung or cache saves it on the row; another model starts both over', () => {
+  const agents = [{ id: 'c-b', provider: 'claude', model: 'opus', effort: 'low' }];
+  const { rows, saved } = liftAgents({ agents, list, choices: tunedChoices, providers: tuned });
+  const [effort, cache] = besideModel(rows[0]);
+
+  effort.value = 'high';
+  effort.handlers.change();
+  assert.deepEqual(saved.at(-1), [{ id: 'c-b', provider: 'claude', model: 'opus', effort: 'high' }]);
+
+  cache.value = '1h';
+  cache.handlers.change();
+  assert.deepEqual(saved.at(-1), [{ id: 'c-b', provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '1h' }]);
+
+  const model = modelOf(rows[0]);
+  model.value = 'codex::gpt-x';
+  model.handlers.change();
+  assert.deepEqual(saved.at(-1), [{ id: 'c-b', provider: 'codex', model: 'gpt-x' }]);
+});
+
+test('saveAgents sends a rung and an hour-long cache only with a model the row chose', async () => {
+  const sent = [];
+  const fn = new Function('scope', `
+    let session = { id: 'c-a' };
+    let sessionList = [];
+    const { send, notice, explainReply, renderAgents, overviewOpen, refreshSentBody, MSG } = scope;
+    ${source('saveAgents')}
+    return saveAgents;
+  `)({
+    send: async (type, body) => { sent.push(body); return { ok: true }; },
+    notice() {}, explainReply() {}, renderAgents() {}, overviewOpen: () => false, refreshSentBody() {},
+    MSG: { SESSION_PATCH: 'patch' },
+  });
+  await fn([
+    { id: 'c-b', provider: 'claude', model: 'opus', effort: 'high', cacheTtl: '1h' },
+    { id: 'c-c', provider: 'codex', model: 'gpt-x', cacheTtl: null },
+    { id: 'c-d', effort: 'max', cacheTtl: '1h' },
+  ]);
+  assert.deepEqual(sent[0].agents, [
+    { id: 'c-b', provider: 'claude', model: 'opus', effort: 'high', cacheTtl: '1h' },
+    { id: 'c-c', provider: 'codex', model: 'gpt-x' },
+    { id: 'c-d', provider: null, model: null },
+  ]);
 });
 
 test('Add is off at eight, and when no conversation is left to add', () => {

@@ -98,6 +98,8 @@ export function attachedAgents(ctx, session) {
       id: entry.id,
       provider: entry.provider ?? null,
       model: entry.model ?? null,
+      effort: entry.effort ?? null,
+      cacheTtl: entry.cacheTtl ?? null,
       child,
       name: agentName(index),
       hint: hintOf(child),
@@ -354,7 +356,9 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   const body = headlessBody(child, {
     provider,
     model,
-    effort: own ? child.effort : null,
+    // A model the row chose comes with the row's rung; with its own model,
+    // the conversation's own.
+    effort: own ? child.effort : found.effort,
     ask: task,
     wire: framed,
     question: { from: { sessionId: parentSession.id, title: parentTitle } },
@@ -439,7 +443,9 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
       body,
       provider,
       runTurn,
-      delegated: { parentTurnId: parentTurn.id, parentTools },
+      // The row's cache length goes with the row's model. With its own model
+      // the child's record decides, as for any of its turns.
+      delegated: { parentTurnId: parentTurn.id, parentTools, ...(own ? {} : { cacheTtl: found.cacheTtl }) },
       onTurn: (turn) => {
         childTurn = turn;
         who.turnId = turn.id;

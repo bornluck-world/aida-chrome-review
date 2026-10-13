@@ -10649,6 +10649,42 @@ function agentModelSelect(row) {
   return select;
 }
 
+/**
+ * The rung and cache length beside an agent's model, as the chat row has them
+ * beside its own — only for a model the row chose, since with its own model
+ * the conversation's own apply. Each is left out where the model has nothing
+ * to choose: no rungs, or no hour-long cache.
+ */
+function agentTuning(row, save) {
+  if (!row.provider) return [];
+  const item = providerCache.find((p) => p.name === row.provider);
+  const out = [];
+  const offered = effortOptionsFor(providerCache, row.provider, row.model ?? item?.model);
+  if (!offered.disabled) {
+    const effort = document.createElement('select');
+    effort.className = 'agent-effort';
+    effort.setAttribute('aria-label', 'Reasoning effort this agent answers with');
+    effort.title = `Reasoning effort for ${row.model ?? row.provider}`;
+    const current = row.effort ?? offered.effort;
+    if (current && !offered.efforts.includes(current)) effort.append(new Option(`${current} (not offered)`, current));
+    for (const rung of offered.efforts) effort.append(new Option(rung, rung));
+    effort.value = current;
+    effort.addEventListener('change', () => save({ effort: effort.value }));
+    out.push(effort);
+  }
+  if (Array.isArray(item?.options?.cacheTtls) && item.options.cacheTtls.includes('1h')) {
+    const cache = document.createElement('select');
+    cache.className = 'agent-cache';
+    cache.setAttribute('aria-label', 'Claude cache length for this agent');
+    cache.title = 'How long Claude keeps this agent’s prompt cache. 5m: the default. 1h: survives longer pauses; writing the cache costs more';
+    cache.append(new Option('5m', ''), new Option('1h', '1h'));
+    cache.value = row.cacheTtl === '1h' ? '1h' : '';
+    cache.addEventListener('change', () => save({ cacheTtl: cache.value || null }));
+    out.push(cache);
+  }
+  return out;
+}
+
 /** A conversation's own instruction, or '' when it runs on the default. */
 function ownInstruction(conversation) {
   return typeof conversation?.instruction === 'string' ? conversation.instruction.trim() : '';
@@ -10881,8 +10917,14 @@ function renderAgents() {
     const model = agentModelSelect(row);
     model.addEventListener('change', () => {
       const [provider, chosen] = model.value ? model.value.split('::') : [null, null];
-      saveAgents(rows.map((r, i) => (i === index ? { ...r, provider, model: chosen || null } : r)));
+      // Another model is another decision: its rung and cache length start over.
+      saveAgents(rows.map((r, i) => (i === index ? { id: r.id, provider, model: chosen || null } : r)));
     });
+    // The model with its rung and cache length beside it, in one cell, so the
+    // grid keeps its four columns.
+    const pickCell = document.createElement('span');
+    pickCell.className = 'agent-model-pick';
+    pickCell.append(model, ...agentTuning(row, (change) => saveAgents(rows.map((r, i) => (i === index ? { ...r, ...change } : r)))));
 
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -10900,7 +10942,7 @@ function renderAgents() {
     if (listed) actions.append(rebuildButton(row, listed, bare));
     actions.append(remove);
 
-    line.append(handle, pick, model, actions);
+    line.append(handle, pick, pickCell, actions);
     if (listed && !bare) line.append(instructionView(row.id, ownInstruction(listed)));
     if (bare) {
       // What the parent's model is told about this agent is its title and the
@@ -10931,7 +10973,15 @@ function renderAgents() {
 async function saveAgents(next) {
   if (!session) return;
   const id = session.id;
-  const agents = next.map((a) => ({ id: a.id, provider: a.provider ?? null, model: a.model ?? null }));
+  // The rung and cache length only with a model the row chose, and only when
+  // set — the shape the agent stores.
+  const agents = next.map((a) => ({
+    id: a.id,
+    provider: a.provider ?? null,
+    model: a.model ?? null,
+    ...(a.provider && a.effort ? { effort: a.effort } : {}),
+    ...(a.provider && a.cacheTtl === '1h' ? { cacheTtl: '1h' } : {}),
+  }));
   const res = await send(MSG.SESSION_PATCH, { id, agents: agents.length ? agents : null });
   if (!res.ok) {
     notice(`Could not save the agents: ${explainReply(res)}`);

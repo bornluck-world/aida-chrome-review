@@ -136,6 +136,18 @@ export function inTimeOrder(messages) {
     .map((x) => x.m);
 }
 
+/**
+ * One attached agent as stored. The rung and cache length are kept only when
+ * the row chose a model and set them, so a row that never did reads as it
+ * always has.
+ */
+function agentRow(a) {
+  const row = { id: a.id, provider: a.provider ?? null, model: a.model ?? null };
+  if (a.provider && typeof a.effort === 'string' && a.effort) row.effort = a.effort;
+  if (a.provider && a.cacheTtl === '1h') row.cacheTtl = '1h';
+  return row;
+}
+
 function emptySession(id, now) {
   return {
     id,
@@ -528,7 +540,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (patch.agents === null || Array.isArray(patch.agents)) {
         session.agents = patch.agents === null
           ? null
-          : patch.agents.map((a) => ({ id: a.id, provider: a.provider ?? null, model: a.model ?? null }));
+          : patch.agents.map(agentRow);
       }
       // Null is a value here — it is how a conversation goes back to unbound —
       // so the three are written whenever they are *present*, not when they

@@ -59,6 +59,35 @@ test('it refuses itself, a conversation that is not there, the same one twice, a
   assert.equal(agent.ctx.sessions.get(a.id).agents ?? null, null, 'nothing refused was written');
 });
 
+test("a row's own model takes a rung and an hour-long cache; 5m and unset are stored as nothing", async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const a = agent.ctx.sessions.create({ title: 'A' });
+  const b = agent.ctx.sessions.create({ title: 'B' });
+  const c = agent.ctx.sessions.create({ title: 'C' });
+  const provider = agent.ctx.providers.default.name;
+
+  const ok = await patch(agent, a.id, { agents: [
+    { id: b.id, provider, model: 'm-1', effort: 'max', cacheTtl: '1h' },
+    { id: c.id, provider, model: 'm-2', effort: null, cacheTtl: '5m' },
+  ] });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(agent.ctx.sessions.get(a.id).agents, [
+    { id: b.id, provider, model: 'm-1', effort: 'max', cacheTtl: '1h' },
+    { id: c.id, provider, model: 'm-2' },
+  ]);
+
+  const refused = async (body, pattern) => {
+    const res = await patch(agent, a.id, body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.match(res.body.detail, pattern);
+  };
+  // With its own model the conversation's own rung applies, so a row has none to set.
+  await refused({ agents: [{ id: b.id, effort: 'max' }] }, /effort needs its provider/);
+  await refused({ agents: [{ id: b.id, provider, effort: 3 }] }, /effort must be a rung/);
+  await refused({ agents: [{ id: b.id, provider, cacheTtl: '2h' }] }, /cacheTtl must be/);
+});
+
 test('the list is a setting: changing it reaches the other devices', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());

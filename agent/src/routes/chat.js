@@ -505,6 +505,19 @@ function cacheTtlFor(session, provider) {
 }
 
 /**
+ * A subagent call on a model its Agents row chose carries that row's cache
+ * length instead of the conversation's (`delegated.cacheTtl`, set only then).
+ */
+function turnCacheTtl(session, provider, delegated) {
+  if (delegated && Object.hasOwn(delegated, 'cacheTtl')) {
+    if (delegated.cacheTtl !== '1h') return null;
+    const offered = provider.options?.cacheTtls;
+    return Array.isArray(offered) && offered.includes('1h') ? '1h' : null;
+  }
+  return cacheTtlFor(session, provider);
+}
+
+/**
  * How much this turn's model can hold, for the in-turn tool compaction.
  *
  * This used to read `describe().contextSize || describe().maxTokens || 128000`,
@@ -995,7 +1008,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         // writes before any turn; only Codex reads it.
         serviceTier: serviceTierFor(session, provider, model),
         // Claude's cache length, when this conversation chose an hour (D306).
-        cacheTtl: cacheTtlFor(session, provider),
+        cacheTtl: turnCacheTtl(session, provider, delegated),
         signal: turn.signal,
         sessionId: session?.id ?? body.sessionId ?? null,
         // Codex's `prompt_cache_key`, as the record holds it (D283).

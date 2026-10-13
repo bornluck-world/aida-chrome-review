@@ -92,6 +92,15 @@ function invalidPatch(body) {
         }
       }
       if (a.model && !a.provider) return 'an agent model needs its provider';
+      // The rung and cache length go with a model the row chose; with its
+      // own model the conversation's own apply (chat/delegate.js).
+      if (a.effort !== undefined && a.effort !== null) {
+        if (typeof a.effort !== 'string' || !a.effort || a.effort.length > 40) return 'agent effort must be a rung, or null';
+        if (!a.provider) return 'an agent effort needs its provider';
+      }
+      if (a.cacheTtl !== undefined && a.cacheTtl !== null && a.cacheTtl !== '5m' && a.cacheTtl !== '1h') {
+        return 'agent cacheTtl must be "5m", "1h" or null';
+      }
     }
     if (new Set(body.agents.map((a) => a.id)).size !== body.agents.length) {
       return 'a conversation can be attached only once';
