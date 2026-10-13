@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { startTestAgent } from './helpers.js';
-import { saveSub, readSub, subStatus, deleteSub, isSubId, subSelection, setSubModels, setSubLimits, subLimits, hasSubSelection, clearSubSelection } from '../src/subs/store.js';
+import { saveSub, readSub, subStatus, deleteSub, isSubId, subSelection, setSubModels, setSubLimits, subLimits, hasSubSelection, clearSubSelection, subCatalog } from '../src/subs/store.js';
 import { createSubs } from '../src/subs/index.js';
 import { subsExpanded, setSubExpanded } from '../src/panel-state.js';
 import { normaliseModels, normaliseQuota, normaliseLimits } from '../src/subs/antigravity/api.js';
@@ -691,50 +691,58 @@ test('a connected subscription lists its models and quota end to end', async (t)
   assert.equal(quota.models[0].remainingFraction, 0.81);
 });
 
-test('a Refresh reads the models from the saved file, edits included, without the backend', async (t) => {
+test('a Refresh asks the backend: it decides the list, a hand-added model stays, a new one comes unticked (D314)', async (t) => {
   forgetAccess();
   const agent = await startTestAgent();
   const realFetch = globalThis.fetch;
   t.after(() => { agent.close(); forgetAccess(); globalThis.fetch = realFetch; });
   const auth = { authorization: `Bearer ${agent.token}` };
   const home = agent.ctx.config.home;
-  const saved = () => agent.fetch('/subs/antigravity/models?source=saved', { headers: auth });
+  const refresh = () => agent.fetch('/subs/antigravity/models?source=saved', { headers: auth });
 
-  // Signed out, a saved read is refused like any other.
-  assert.equal((await saved()).status, 409);
+  // Signed out, a Refresh is refused like any other read.
+  assert.equal((await refresh()).status, 409);
 
   saveSub('antigravity', { refreshToken: 'r', email: 'me@x.y' }, { home });
   const outbound = [];
+  let backend = [{ name: 'models/from-backend', maxTokens: 9 }];
   globalThis.fetch = async (u, init) => {
     const url = String(u);
     if (url.startsWith('http://127.0.0.1') || url.startsWith('http://localhost')) return realFetch(u, init);
     outbound.push(url);
     if (url.includes('oauth2.googleapis.com/token')) return new Response(JSON.stringify({ access_token: 't', expires_in: 3600 }), { status: 200 });
-    if (url.includes('fetchAvailableModels')) return new Response(JSON.stringify({ models: [{ name: 'models/from-backend', maxTokens: 9 }] }), { status: 200 });
+    if (url.includes('fetchAvailableModels')) return new Response(JSON.stringify({ models: backend }), { status: 200 });
     return realFetch(u, init);
   };
 
-  // Nothing saved yet: there is no list to show, so it fetches like a first open.
-  const first = await (await saved()).json();
+  const first = await (await refresh()).json();
   assert.deepEqual(first.models, ['from-backend']);
-  assert.ok(outbound.some((u) => u.includes('fetchAvailableModels')));
+  assert.deepEqual(first.added, [], 'a first answer has nothing to be new against');
+  assert.equal(first.source, 'backend');
+  assert.deepEqual(subCatalog('antigravity', { home }).models, ['from-backend'], 'what the backend said is kept');
+  const backendLimit = first.limits['from-backend'];
 
-  // The file edited by hand: a limit changed, a model added, one ticked that
-  // has no limits entry at all.
+  // The file edited by hand: a listed model's limit changed, a model added,
+  // one ticked that has no limits entry at all.
   setSubLimits('antigravity', { 'from-backend': { contextTokens: 5 }, 'hand-added': { contextTokens: 7 } }, { home });
   setSubModels('antigravity', ['hand-added', 'hand-ticked'], { home });
   outbound.length = 0;
 
-  const res = await saved();
-  assert.equal(res.status, 200);
-  const read = await res.json();
-  assert.equal(read.source, 'saved');
+  const read = await (await refresh()).json();
+  assert.ok(outbound.some((u) => u.includes('fetchAvailableModels')), 'Refresh asked the backend');
   assert.deepEqual(read.models, ['from-backend', 'hand-added', 'hand-ticked']);
+  assert.deepEqual(read.limits['from-backend'], backendLimit, 'the backend decides a listed model');
+  assert.deepEqual(read.limits['hand-added'], { contextTokens: 7 }, 'a model it never listed stays');
   assert.deepEqual(read.selected, ['hand-added', 'hand-ticked'], 'the hand-ticked model is kept, not dropped');
-  assert.deepEqual(read.limits, { 'from-backend': { contextTokens: 5 }, 'hand-added': { contextTokens: 7 } });
-  assert.deepEqual(outbound, [], 'and nothing went to the backend, token included');
-  assert.deepEqual(subLimits('antigravity', null, { home }), read.limits, 'the edit is not written over');
-  assert.deepEqual(subSelection('antigravity', { home }), ['hand-added', 'hand-ticked']);
+
+  // The backend moves on: one retired, one new.
+  setSubModels('antigravity', ['from-backend', 'hand-added'], { home });
+  backend = [{ name: 'models/newer', maxTokens: 11 }];
+  const moved = await (await refresh()).json();
+  assert.deepEqual(moved.models, ['newer', 'hand-added']);
+  assert.deepEqual([moved.added, moved.retired], [['newer'], ['from-backend']]);
+  assert.deepEqual(moved.selected, ['hand-added'], 'the retired model is unticked, and the new one is not ticked');
+  assert.deepEqual(Object.keys(subLimits('antigravity', null, { home })).sort(), ['hand-added', 'newer']);
 });
 
 test('a fresh sign-in ticks the model the subscription is for, not all 28', async (t) => {

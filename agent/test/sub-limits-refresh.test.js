@@ -99,9 +99,12 @@ test('the hand-kept fallback is never saved: it would take Fast from every model
     const src = readFileSync(new URL(file, import.meta.url), 'utf8');
     assert.match(src, /return \{ models, limits, fallback: true \};/, `${file} marks its fallback`);
   }
+  // Every road to the list goes through the one merge, which saves nothing on
+  // a fallback (D314; tested in sub-catalog.test.js).
   const routes = readFileSync(new URL('../src/routes/subs.js', import.meta.url), 'utf8');
-  assert.match(routes, /if \(!available\.fallback\) setSubLimits\(req\.params\.id, available\.limits/);
-  assert.match(routes, /if \(!fetched\.fallback\) setSubLimits\(id, limits, \{ home \}\);/);
+  assert.doesNotMatch(routes, /setSubLimits|fetchModels\(/, 'the routes never save or fetch a list themselves');
+  assert.match(routes, /await loadCatalog\(ctx, req\.params\.id, sub, token\)/);
+  assert.match(routes, /available \?\? await loadCatalog\(ctx, id, sub, token\)/);
 });
 
 test('asked at startup and on every providers read, without waiting', () => {

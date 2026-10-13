@@ -52,22 +52,11 @@ function autoDiscoverSub(id, home) {
             accountId: tokens.account_id || null,
             email,
             connectedAt: Date.now(),
-            models: [
-              'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna',
-              'gpt-5.6-turbo', 'o3', 'o3-mini', 'o1', 'o1-mini', 'gpt-4o', 'gpt-4o-mini',
-            ],
-            limits: {
-              'gpt-5.6-sol': { contextTokens: 1050000, maxOutputTokens: 128000 },
-              'gpt-5.6-terra': { contextTokens: 1050000, maxOutputTokens: 128000 },
-              'gpt-5.6-luna': { contextTokens: 1050000, maxOutputTokens: 128000 },
-              'gpt-5.6-turbo': { contextTokens: 1048576, maxOutputTokens: 65536 },
-              'o3': { contextTokens: 200000, maxOutputTokens: 100000 },
-              'o3-mini': { contextTokens: 200000, maxOutputTokens: 100000 },
-              'o1': { contextTokens: 200000, maxOutputTokens: 100000 },
-              'o1-mini': { contextTokens: 128000, maxOutputTokens: 65536 },
-              'gpt-4o': { contextTokens: 128000, maxOutputTokens: 16384 },
-              'gpt-4o-mini': { contextTokens: 128000, maxOutputTokens: 16384 },
-            },
+            // No model list and no ticks (D314). A hand-written list here was
+            // a snapshot of one day's catalog, saved into the file as if the
+            // backend had said it: it ticked models long retired, and a
+            // Refresh that read the file showed it for ever. The first read
+            // of the models now asks the backend, and ticks the defaults.
           };
           write(id, rec, home);
           return rec;
@@ -96,38 +85,8 @@ function autoDiscoverSub(id, home) {
             subscriptionType: oauth.subscriptionType || 'pro',
             email,
             connectedAt: Date.now(),
-            models: [
-              'claude-haiku-4-5-20251001',
-              'claude-sonnet-4-6',
-              'claude-opus-5',
-              'claude-fable-5-1',
-              'claude-fable-5',
-              'claude-sonnet-5',
-              'claude-opus-4-8',
-              'claude-opus-4-7',
-              'claude-opus-4-6',
-              'claude-opus-4-5-20251101',
-              'claude-sonnet-4-5-20250929',
-              'claude-5-opus',
-              'claude-5-sonnet',
-              'claude-4-5-haiku',
-            ],
-            limits: {
-              'claude-haiku-4-5-20251001': { contextTokens: 200000, maxOutputTokens: 64000 },
-              'claude-sonnet-4-6': { contextTokens: 1000000, maxOutputTokens: 128000 },
-              'claude-opus-5': { contextTokens: 1000000, maxOutputTokens: 128000 },
-              'claude-fable-5-1': { contextTokens: 1000000, maxOutputTokens: 128000 },
-              'claude-fable-5': { contextTokens: 1000000, maxOutputTokens: 128000 },
-              'claude-sonnet-5': { contextTokens: 1000000, maxOutputTokens: 128000 },
-              'claude-opus-4-8': { contextTokens: 1000000, maxOutputTokens: 128000 },
-              'claude-opus-4-7': { contextTokens: 1000000, maxOutputTokens: 128000 },
-              'claude-opus-4-6': { contextTokens: 1000000, maxOutputTokens: 128000 },
-              'claude-opus-4-5-20251101': { contextTokens: 200000, maxOutputTokens: 64000 },
-              'claude-sonnet-4-5-20250929': { contextTokens: 1000000, maxOutputTokens: 64000 },
-              'claude-5-opus': { contextTokens: 1000000, maxOutputTokens: 128000 },
-              'claude-5-sonnet': { contextTokens: 1000000, maxOutputTokens: 128000 },
-              'claude-4-5-haiku': { contextTokens: 200000, maxOutputTokens: 8192 },
-            },
+            // No model list and no ticks, for the reason the Codex record
+            // above gives (D314).
           };
           write(id, rec, home);
           return rec;
@@ -343,6 +302,33 @@ export function setSubLimits(id, limits, { home = aidaHome() } = {}) {
   const stored = readSub(id, { home });
   if (!stored || !limits || typeof limits !== 'object') return subLimits(id, { home });
   write(id, { ...stored, limits }, home);
+  return limits;
+}
+
+/**
+ * The model ids the backend listed the last time it was asked (D314), or null
+ * when it never has been — a file written before this was kept.
+ *
+ * Kept beside `limits` because the two answer different questions. `limits`
+ * is the list as it stands, hand-added models included; this is what the
+ * backend itself said, and it is what tells a model the backend has since
+ * retired (it was here, and is no longer listed) from one somebody added by
+ * hand (it never was).
+ */
+export function subCatalog(id, { home = aidaHome() } = {}) {
+  const catalog = readSub(id, { home })?.catalog;
+  if (!catalog || !Array.isArray(catalog.models)) return null;
+  return {
+    models: catalog.models.filter((m) => typeof m === 'string' && m),
+    at: Number.isFinite(catalog.at) ? catalog.at : null,
+  };
+}
+
+/** Save the merged list and the catalog it came from, in one write. */
+export function setSubCatalog(id, { catalog, limits }, { home = aidaHome(), now = Date.now } = {}) {
+  const stored = readSub(id, { home });
+  if (!stored || !limits || typeof limits !== 'object' || !Array.isArray(catalog)) return null;
+  write(id, { ...stored, limits, catalog: { models: catalog, at: now() } }, home);
   return limits;
 }
 

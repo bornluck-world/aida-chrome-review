@@ -1,9 +1,10 @@
 import { Router } from 'express';
 
-import { subStatus, deleteSub, subSelection, setSubModels, setSubLimits, subLimits, hasSubSelection, subEffort, setSubEffort, reconnectSub, clearSubSelection, importCliCredentials } from '../subs/store.js';
+import { subStatus, deleteSub, subSelection, setSubModels, hasSubSelection, subEffort, setSubEffort, reconnectSub, clearSubSelection, importCliCredentials } from '../subs/store.js';
 import { setSubExpanded } from '../panel-state.js';
 import { recordSubUserAgents } from '../subs/user-agent.js';
 import { log } from '../logger.js';
+import { loadCatalog } from '../subs/catalog.js';
 
 /**
  * The first time a connection's models are seen, tick the ones it is for.
@@ -37,12 +38,11 @@ async function ensureDefaultSelection(ctx, id, sub, token, available = null) {
     return existing;
   }
   try {
-    const fetched = available ?? await sub.api.fetchModels(token, { config: ctx.config });
-    const { models, limits } = fetched;
-    // Recorded on the way past, so a connection made before the Subs tab is
-    // ever opened still knows what its models can hold — unless it is the
-    // hand-kept fallback (D307).
-    if (!fetched.fallback) setSubLimits(id, limits, { home });
+    // Recorded on the way past (D314), so a connection made before the Subs
+    // tab is ever opened still knows what its models can hold. `loadCatalog`
+    // never saves the hand-kept fallback (D307).
+    const fetched = available ?? await loadCatalog(ctx, id, sub, token);
+    const { models } = fetched;
     // The rung a fresh sign-in runs at, written once so it is a stored choice
     // like the models are rather than a default re-derived on every read.
     if (sub.defaultEffort) setSubEffort(id, sub.defaultEffort, { home, fallback: sub.defaultEffort });
@@ -273,45 +273,38 @@ export function subsRoutes(ctx) {
    * store, so it survives a reopened panel and a restart.
    */
   router.get('/subs/:id/models', async (req, res) => {
-    // `?source=saved` is what both Refresh buttons ask for: the list as the
-    // subscription's file holds it now, edits included, with no call to the
-    // backend — so a hand-edited `limits` or `models` shows up, and is not
-    // written over by what the backend says. A file with no list yet has
-    // nothing to show, and takes the fetch below like a first open.
-    if (req.query.source === 'saved') {
-      const sub = ctx.subs.get(req.params.id);
-      if (!sub?.built) {
-        return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
-      }
-      const home = ctx.config.home;
-      if (!subStatus(req.params.id, { home }).connected) {
-        return res.status(409).json({ error: 'not_connected', detail: `Not signed in to ${sub.label}.` });
-      }
-      const limits = subLimits(req.params.id, null, { home }) ?? {};
-      if (Object.keys(limits).length) {
-        // A model ticked by hand with no limits entry is still listed, ticked,
-        // rather than dropped from the file for being unknown.
-        const ticked = subSelection(req.params.id, { home });
-        const models = [...Object.keys(limits), ...ticked.filter((m) => !(m in limits))];
-        // Seeds a selection the file has none of, as a first open would; with
-        // the list in hand it fetches nothing.
-        const selected = await ensureDefaultSelection(ctx, req.params.id, sub, null, { models, limits });
-        return res.json({ models, selected, limits, source: 'saved' });
-      }
-    }
+    /*
+     * Opening a card and both Refresh buttons ask the backend for the list
+     * (D314). Refresh used to read the file alone (`?source=saved`), so a
+     * model the backend added after the list was first saved never appeared
+     * however often it was pressed. The flag is still accepted and means
+     * nothing now: the backend decides which models there are, a model added
+     * to the file by hand stays, and a new one arrives unticked.
+     */
     await withToken(ctx, req, res, async (sub, token) => {
-      const available = await sub.api.fetchModels(token, { config: ctx.config });
-      // Not the hand-kept fallback: it has no speed tiers, and saving it over
-      // what the backend last said would take Fast away (D307).
-      if (!available.fallback) setSubLimits(req.params.id, available.limits, { home: ctx.config.home });
+      const home = ctx.config.home;
+      const available = await loadCatalog(ctx, req.params.id, sub, token);
+      // A model ticked with no entry is still listed, ticked, rather than
+      // dropped for being unknown — unless the backend has just retired it,
+      // which takes it off the selection too.
+      const ticked = subSelection(req.params.id, { home });
+      const extra = ticked.filter((m) => !available.models.includes(m) && !available.retired.includes(m));
+      const models = [...available.models, ...extra];
       // Covers a connection made before this default existed — the first read
       // of its models selects them all, so the dropdown fills in without the
       // person re-signing in. Idempotent: once chosen (even to empty), left be.
-      const selected = await ensureDefaultSelection(ctx, req.params.id, sub, token, available);
+      const selected = await ensureDefaultSelection(ctx, req.params.id, sub, token, { ...available, models });
       // `limits` rides along so the tab can label each model with the window it
       // holds — the "1050k ctx" fact an API model shows — read from the backend
       // rather than a hand-kept catalog.
-      res.json({ models: available.models, selected, limits: available.limits });
+      res.json({
+        models,
+        selected,
+        limits: available.limits,
+        source: available.source,
+        added: available.added,
+        retired: available.retired,
+      });
     });
   });
 

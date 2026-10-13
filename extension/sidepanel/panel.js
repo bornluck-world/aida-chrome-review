@@ -14653,9 +14653,10 @@ async function renderSubQuota(box, id, already = null) {
 /**
  * Fill a connected subscription's body: models into `body`, quota into `quotaBox`.
  *
- * `saved` is a Refresh: the models are read from the subscription's file as it
- * stands now, so an edit to it shows, without asking the backend. The list
- * already drawn stays up until the answer replaces it.
+ * `saved` is a Refresh. Both ask the backend for its model list now (D314),
+ * which decides what there is: a model it has added shows, marked new and
+ * unticked, and one it has retired goes. The list already drawn stays up until
+ * the answer replaces it.
  */
 async function renderSubDetail(body, quotaBox, id, { saved = false } = {}) {
   if (!body.children?.length) body.textContent = 'Loading models and quota…';
@@ -14675,6 +14676,10 @@ async function renderSubDetail(body, quotaBox, id, { saved = false } = {}) {
     // The context window each model holds, as the backend last stated it —
     // shown as the same "Xk ctx" fact a hosted model like Luna carries.
     const limits = models.data.limits ?? {};
+    // What this answer changed (D314), and whether it is the backend's at all.
+    const added = new Set(models.data.added ?? []);
+    const retired = Array.isArray(models.data.retired) ? models.data.retired : [];
+    const stale = models.data.fallback === true || ['saved', 'builtin'].includes(models.data.source);
     // The server defaults a never-chosen connection to every model on this
     // first read, so opening the tab is what fills the Chat dropdown for a
     // subscription connected before the default existed. Refresh the picker so
@@ -14687,6 +14692,16 @@ async function renderSubDetail(body, quotaBox, id, { saved = false } = {}) {
     head.className = 'sub-subhead';
     head.textContent = `Show in Chat — ${chosen.size} of ${available.length} ticked`;
     wrap.append(head);
+    const notes = [];
+    if (added.size) notes.push(`${added.size} new — tick to show in Chat`);
+    if (retired.length) notes.push(`no longer offered: ${retired.join(', ')}`);
+    if (stale) notes.push('the backend could not be reached; this is the last list it gave');
+    if (notes.length) {
+      const note = document.createElement('div');
+      note.className = 'sub-models-note';
+      note.textContent = notes.join(' · ');
+      wrap.append(note);
+    }
 
     for (const m of available) {
       // A checkbox per model: ticking it is what puts the model in the Chat
@@ -14706,6 +14721,12 @@ async function renderSubDetail(body, quotaBox, id, { saved = false } = {}) {
       name.className = 'sub-model-name';
       name.textContent = m;
       label.append(box, name);
+      if (added.has(m)) {
+        const fresh = document.createElement('span');
+        fresh.className = 'sub-model-new';
+        fresh.textContent = 'new';
+        label.append(fresh);
+      }
       // The window it holds, when the backend named one — the same fact, in the
       // same shape, an API model shows, so a Subs model is sized like its peers.
       const ctx = tokens(limits[m]?.contextTokens);

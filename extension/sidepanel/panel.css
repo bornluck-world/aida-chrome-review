@@ -4016,3 +4016,13 @@ html[data-web] body.panel {
 /* "Let the model add agents / tasks" (D313): one line under the tab's head. */
 .auto-tick { margin: 2px 0 8px; align-items: flex-start; font-size: 11px; line-height: 1.4; }
 .auto-tick input[type="checkbox"] { margin-top: 2px; }
+
+/* The backend's list changed on this read (D314). */
+.sub-model-new {
+  padding: 0 5px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 10px;
+  color: var(--accent, var(--muted));
+}
+.sub-models-note { margin: 2px 0 4px; font-size: 10.5px; line-height: 1.4; color: var(--muted); }

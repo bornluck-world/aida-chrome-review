@@ -310,6 +310,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D311](#d311) | The chat API also takes the agent's bearer token, from anywhere, with no password needed and no lock | 2026-10-08 |
 | [D312](#d312) | A command that starts a local server no longer holds the turn: `background` for servers, an exited shell ends the run, Stop kills the command | 2026-10-13 |
 | [D313](#d313) | The model may add agents and scheduled tasks itself, behind an off-by-default tick on the Agents and Scheduler tabs; a command task it adds is saved off | 2026-10-13 |
+| [D314](#d314) | Refresh fetches the subscription's model catalog from the backend: it decides the list, hand-added models stay, new ones arrive unticked; CLI-made records no longer carry a stale list | 2026-10-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -16919,4 +16920,100 @@ Tests:
 - **28 mutations, all caught.**
 
 Root `npm test`: 1,870 total, 1,855 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
+
+## D314
+
+**Refresh fetches a subscription's model catalog from the backend again.** The
+backend decides which models there are and what each holds. A model added to
+the file by hand stays; a new model arrives marked "new" and unticked; a retired
+one goes. When the backend can't be reached, the last list it gave stands in
+for the hand-written one. 2026-10-13.
+
+**The bug.** Codex's card listed an old catalog however often Refresh was
+pressed. There were two causes:
+
+- **Refresh never asked the backend.** Both Refresh buttons sent
+  `?source=saved`, which since 9018c4f answered from `.aida/subs/<id>.json`
+  alone. That was deliberate, so hand edits would show and not be written over.
+  But once a list was saved, a model the backend added later could only appear
+  by deleting the file.
+- **The file started stale.** `autoDiscoverSub` builds a record from
+  `~/.codex/auth.json` or `~/.claude/.credentials.json` when `.aida` has none.
+  It wrote a hand-written model list into both `limits` (gpt-5.6-*, o1, gpt-4o…)
+  and `models`. `models` is the **selection**, so retired models were ticked
+  too, and the saved-file Refresh showed that snapshot for ever.
+
+**The user's choices:** the backend decides (hand edits to a listed model are
+overwritten, hand-added models are kept); new models are left unticked; the
+fallback becomes the last catalog the backend returned.
+
+**`subs/catalog.js` (new):**
+
+- **`mergeCatalog(saved, previous, fetched)`:**
+  - Listed models take the backend's `limits`. A file model that is not listed
+    now **and was never in `previous`** (the last catalog) was added by hand,
+    so it is kept with its saved entry. One that *was* in `previous` has been
+    retired.
+  - A file with no catalog yet was only ever written from backend answers, so
+    all of it counts as the backend's.
+  - It returns `added` and `retired`. A first answer is not news, so its
+    `added` is empty.
+- **`loadCatalog(ctx, id, sub, token)`:**
+  - fetches, merges, and saves `limits` and `catalog: { models, at }` in one
+    write (`setSubCatalog`, new in `store.js` with `subCatalog`);
+  - on a fallback or an empty answer it saves nothing (D307), and answers with
+    the file's saved list (`source: 'saved'`), or the adapter's built-in list
+    only when there is none (`source: 'builtin'`).
+
+**Every road to the list goes through it:**
+
+- `GET /subs/:id/models`, for opening a card and for Refresh alike.
+  `?source=saved` is still accepted and now means nothing.
+- `ensureDefaultSelection`'s own fetch.
+- The limits refresher (`subs/refresh.js`).
+
+The route still lists a ticked model that has no entry, unless the backend has
+just retired it. `ensureDefaultSelection` then drops the retired model from the
+ticks. When every tick was retired, it ticks all models, as before. The answer
+carries `source`, `added` and `retired`.
+
+**Discovery.** The two records made from CLI files no longer carry `models` or
+`limits`. The first read asks the backend and ticks the subscription's
+defaults. The adapters' built-in `CODEX_MODELS` / Claude lists stay, as the
+last resort.
+
+**The card.** A new model has a "new" tag. A note line says "N new — tick to
+show in Chat", "no longer offered: …" and, for a list not from the backend,
+"the backend could not be reached; this is the last list it gave".
+
+**Not changed.** Codex's catalog depends on `client_version`, the installed
+Codex extension's version (README, Provider client versions). An out-of-date
+extension can still be handed an older catalog; that is now said in the README.
+
+Tests:
+
+- **`sub-catalog.test.js` (new, 6):**
+  - the merge: new models in, retired out, listed models taking the backend's
+    values, and hand-added models kept;
+  - no catalog yet, and a first answer not counting as news;
+  - `loadCatalog` saving both, and a second answer adding and retiring models;
+  - unreachable: built-in only when nothing was ever saved, otherwise the last
+    list with Fast intact, nothing written, and an empty answer treated the
+    same;
+  - a CLI-made record with no list and no ticks.
+
+  It runs in a throwaway `HOME`. A first draft didn't, and copied the
+  developer's discovered Codex record into temp folders. Those were deleted.
+- **`subs.test.js`:** the saved-file Refresh test is rewritten. Refresh asks the
+  backend, the backend decides a listed model, the hand-added and hand-ticked
+  models stay, and then one model is retired (and unticked) and one is new (and
+  not ticked).
+- **`subs-ui.test.js` (+2):** the "new" tag, the untouched tick, the note, and
+  the stale note.
+- **`sub-limits-refresh.test.js`:** the route pins now say the routes never
+  save or fetch a list themselves.
+- **15 mutations, all caught.**
+
+Root `npm test`: 1,878 total, 1,863 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.

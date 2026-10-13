@@ -1,5 +1,6 @@
 import { log } from '../logger.js';
-import { subStatus, subSelection, subLimits, setSubLimits } from './store.js';
+import { subStatus, subSelection, subLimits } from './store.js';
+import { loadCatalog } from './catalog.js';
 
 /**
  * Keep a subscription's saved model list in step with the backend (D307).
@@ -38,12 +39,13 @@ export function createLimitsRefresher(ctx, { everyMs = REFRESH_EVERY_MS, now = D
     const sub = ctx.subs?.get(id);
     if (!sub?.built || typeof sub.api?.fetchModels !== 'function') return null;
     const token = await sub.auth.accessToken({ config: ctx.config, home: home() });
-    const available = await sub.api.fetchModels(token, { config: ctx.config, home: home() });
-    if (!available || available.fallback || !available.limits || !Array.isArray(available.models) || !available.models.length) {
-      log.warn('sub_limits_refresh_skipped', { id, reason: available?.fallback ? 'backend_unreachable' : 'empty' });
+    // The same merge Refresh uses (D314): the backend decides, a hand-added
+    // model stays, and the fallback is never saved.
+    const available = await loadCatalog(ctx, id, sub, token);
+    if (available.fallback) {
+      log.warn('sub_limits_refresh_skipped', { id, reason: 'backend_unreachable' });
       return null;
     }
-    setSubLimits(id, available.limits, { home: home() });
     log.info('sub_limits_refreshed', { id, models: available.models.length });
     return available.limits;
   }

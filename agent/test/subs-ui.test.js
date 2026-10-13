@@ -167,7 +167,7 @@ test('the Refetch note names what changed, never a value', () => {
   assert.equal(note({ from: '~/.claude/.credentials.json', created: true, changed: ['accessToken'] }), 'Signed in from ~/.claude/.credentials.json.');
 });
 
-test('the Subs tab Refresh repaints open cards from the saved file too', () => {
+test('the Subs tab Refresh repaints open cards too, through the same read as the card\'s Refresh', () => {
   const at = panelJs.indexOf("el('modelsRefresh')?.addEventListener('click'");
   const handler = panelJs.slice(at, panelJs.indexOf('\n});', at));
   assert.match(handler, /flushSubModels\(\)\.then\(\(\) => loadSubs\(\{ saved: true \}\)\)/);
@@ -176,7 +176,7 @@ test('the Subs tab Refresh repaints open cards from the saved file too', () => {
   assert.match(slice('subCard'), /if \(startOpen && sub\.connected\) loadDetail\(\{ saved \}\)/);
 });
 
-test('a saved read asks for the file, and a first open asks the backend', async () => {
+test('a Refresh is marked as one, and a first open is not (both ask the backend since D314)', async () => {
   const document = fakeDom();
   const calls = [];
   const send = async (type, payload) => {
@@ -196,6 +196,42 @@ test('a saved read asks for the file, and a first open asks the backend', async 
   await renderSubDetail(body, quota, 'codex', { saved: true });
   const asked = calls.filter((c) => c.type === 'aida/subModels').map((c) => c.payload);
   assert.deepEqual(asked, [{ id: 'codex' }, { id: 'codex', saved: true }]);
+});
+
+function liftDetail(reply) {
+  const document = fakeDom();
+  const send = async (type) => (type === 'aida/subModels' ? { ok: true, data: reply } : { ok: true, data: {} });
+  const renderSubDetail = new Function(
+    'document', 'send', 'MSG', 'explainReply', 'showError', 'loadProviders', 'saveSubModels', 'tokens',
+    `${slice('quotaBar')}\n${slice('resetHint')}\n${slice('renderSubQuota')}\n${slice('renderSubDetail')}\nreturn renderSubDetail;`,
+  )(document, send, { SUB_MODELS: 'aida/subModels', SUB_QUOTA: 'aida/subQuota' }, (r) => r.error, () => {}, () => {}, () => {}, () => null);
+  return { document, renderSubDetail };
+}
+
+test('a model the backend has just added is marked new and left unticked; a retired one is named (D314)', async () => {
+  const { document, renderSubDetail } = liftDetail({
+    models: ['gpt-7', 'gpt-6-luna'], selected: ['gpt-6-luna'], limits: {}, added: ['gpt-7'], retired: ['gpt-5.6-sol'], source: 'backend',
+  });
+  const body = document.createElement('div');
+  await renderSubDetail(body, document.createElement('div'), 'codex', { saved: true });
+  const rows = flatten(body).filter((n) => n.className === 'sub-model');
+  const marks = rows.map((r) => r.children.some((c) => c.className === 'sub-model-new' && c.textContent === 'new'));
+  assert.deepEqual(marks, [true, false]);
+  assert.deepEqual(rows.map((r) => r.children[0].checked), [false, true], 'the new one is not ticked');
+  const note = flatten(body).find((n) => n.className === 'sub-models-note');
+  assert.equal(note.textContent, '1 new — tick to show in Chat · no longer offered: gpt-5.6-sol');
+});
+
+test('a list the backend did not give says so; an unchanged one says nothing', async () => {
+  const stale = liftDetail({ models: ['m'], selected: ['m'], limits: {}, added: [], retired: [], source: 'saved' });
+  const body = stale.document.createElement('div');
+  await stale.renderSubDetail(body, stale.document.createElement('div'), 'codex');
+  assert.match(flatten(body).find((n) => n.className === 'sub-models-note').textContent, /could not be reached; this is the last list it gave/);
+
+  const same = liftDetail({ models: ['m'], selected: ['m'], limits: {}, added: [], retired: [], source: 'backend' });
+  const quiet = same.document.createElement('div');
+  await same.renderSubDetail(quiet, same.document.createElement('div'), 'codex');
+  assert.equal(flatten(quiet).find((n) => n.className === 'sub-models-note'), undefined);
 });
 
 test('renderSubQuota renders quota buckets table when buckets array is present', async () => {

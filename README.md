@@ -1388,3 +1388,27 @@ extension updates need no AIDA restart; successful Codex binary version reads ar
 cached by file path, modification time and size. Missing or unusable installs
 retain compatibility defaults (Codex 0.153.0, Claude 2.1.261). Antigravity is
 unchanged. Restart AIDA once after deploying this code to load the new resolver.
+
+## Subscription model lists
+
+Opening a subscription's card and both **Refresh** buttons ask the backend for
+its current model list, and save it to `.aida/subs/<id>.json`.
+
+- **The backend decides.** A model it has added appears, marked **new**, and
+  stays unticked until you tick it for the Chat picker. A model it has retired
+  is removed, and unticked if it was ticked. Each listed model's context,
+  output size and Fast flag come from the backend, so a hand edit to a listed
+  model is overwritten.
+- **Your own models stay.** A model you added to the file by hand, which the
+  backend never listed, is kept. The file's `catalog` remembers what the backend
+  last listed, which is how the two are told apart.
+- **When the backend can't be reached,** the card shows the list it last gave
+  and says so. The built-in list is used only when the backend has never
+  answered.
+- **Codex picks its catalog by `client_version`.** That is the installed Codex
+  extension's version (see above), so an out-of-date extension can be given an
+  older catalog.
+- **New sign-ins start empty.** A subscription first set up from a CLI's
+  credential file (`~/.codex/auth.json`, `~/.claude/.credentials.json`) no
+  longer starts with a built-in model list ticked. Its first read asks the
+  backend and ticks the subscription's defaults.
