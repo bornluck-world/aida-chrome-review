@@ -59,15 +59,15 @@ test('createSubs lists antigravity, codex, and claude as built subscriptions', (
 
 test('codex and claude api fetchModels return models with limits', async () => {
   const codex = await fetchCodexModels('dummy-token');
+  assert.equal(codex.fallback, true, 'a dummy token gets the hand-kept list, marked');
+  assert.deepEqual(codex.models.slice(0, 4), ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna'], 'the current catalog, first');
   assert.ok(codex.models.includes('gpt-5.6-sol'), 'codex includes gpt-5.6-sol');
-  assert.ok(codex.models.includes('gpt-5.6-terra'), 'codex includes gpt-5.6-terra');
-  assert.ok(codex.models.includes('gpt-5.6-luna'), 'codex includes gpt-5.6-luna');
   assert.ok(!codex.models.includes('sol'), 'codex does not include sol alias');
   assert.ok(!codex.models.includes('terra'), 'codex does not include terra alias');
   assert.ok(!codex.models.includes('luna'), 'codex does not include luna alias');
-  assert.ok(codex.models.includes('gpt-5.6-turbo'), 'codex includes gpt-5.6-turbo');
-  assert.equal(codex.limits['gpt-5.6-sol'].contextTokens, 1050000);
-  assert.equal(codex.limits['gpt-5.6-sol'].maxOutputTokens, 128000);
+  assert.ok(!codex.models.includes('gpt-5.6-turbo'), 'the backend has no turbo');
+  assert.equal(codex.limits['gpt-6.1-sol'].contextTokens, 272000);
+  assert.equal(codex.limits['gpt-6.1-sol'].maxOutputTokens, 128000);
 
   const claude = await fetchClaudeModels('dummy-token');
   assert.ok(claude.models.includes('claude-fable-5-1'), 'claude includes claude-fable-5-1');

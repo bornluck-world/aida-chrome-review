@@ -311,6 +311,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D312](#d312) | A command that starts a local server no longer holds the turn: `background` for servers, an exited shell ends the run, Stop kills the command | 2026-10-13 |
 | [D313](#d313) | The model may add agents and scheduled tasks itself, behind an off-by-default tick on the Agents and Scheduler tabs; a command task it adds is saved off | 2026-10-13 |
 | [D314](#d314) | Refresh fetches the subscription's model catalog from the backend: it decides the list, hand-added models stay, new ones arrive unticked; CLI-made records no longer carry a stale list | 2026-10-13 |
+| [D315](#d315) | Codex's built-in fallback model list updated to the backend's current catalog | 2026-10-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17014,6 +17015,49 @@ Tests:
 - **`sub-limits-refresh.test.js`:** the route pins now say the routes never
   save or fetch a list themselves.
 - **15 mutations, all caught.**
+
+Root `npm test`: 1,878 total, 1,863 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
+
+## D315
+
+**`CODEX_MODELS`, the list Codex falls back on when the backend has never
+answered, is updated to the backend's current catalog.** 2026-10-13.
+
+It was a gpt-5.6-era snapshot: gpt-5.6-sol/terra/luna/turbo, o3, o3-mini, o1,
+o1-mini, gpt-4o and gpt-4o-mini, at 1,050k context. It is now the ten models
+the backend last returned, in its order, read from the `limits` it wrote into
+`.aida/subs/codex.json` (only the model ids and sizes were read):
+
+- gpt-6.1-sol
+- gpt-6-astra
+- gpt-6-sol
+- gpt-6-luna
+- gpt-reserve
+- gpt-5.6-sol
+- gpt-5.6-terra
+- gpt-5.6-luna
+- gpt-5.5
+- codex-auto-review
+
+Each is 272k context and 128k out, as the backend states them.
+
+The constant keeps its shape. It still carries no Fast flag, so the fallback
+is still never saved (D307).
+
+Only the constant changed. The other hard-coded Codex names are left as they
+were:
+
+- the `sol`/`terra`/`luna` aliases and the `gpt-5.6-turbo` default in
+  `providers/codex.js`;
+- `defaultModels: ['gpt-5.6-luna']` in `subs/index.js`;
+- the gateway's `gpt-5.6-turbo` default.
+
+Claude's `CLAUDE_MODELS` is unchanged.
+
+Tests: `subs-codex-claude.test.js`'s fallback assertions now pin the current
+catalog first (gpt-6.1-sol, gpt-6-astra, gpt-6-sol, gpt-6-luna), the fallback
+mark, no turbo, and 272k/128k.
 
 Root `npm test`: 1,878 total, 1,863 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.
