@@ -50,6 +50,9 @@ Difficulty, on each point:
 ## fix(subs)
 
 - **hard** · The Claude billing line's suffix: derived from the first user message; a fixed `81d` is sent for now — D275
+- **easy** · A refresh the token endpoint refuses is swallowed: `accessToken` falls back to the stale access token (`subs/codex/auth.js` ~161, same in `subs/claude/auth.js`), so the user sees a bare HTTP 401 instead of "sign-in expired — Refetch or sign in again". Say it on the subscription card and in the chat error
+- **easy** · The model list and quota don't retry a 401 with a forced token refresh, as a chat turn does (`codex.js` ~344): Refresh shows "backend unreachable" and the saved list while chat still works. Retry once with `accessToken({ forceRefresh: true })`; optionally a thin `POST /subs/:id/token` returning only `{ refreshed, expiresAt }`
+- **medium** · A record copied from the CLI's file (auto-discovery or Refetch) shares its refresh token with the Codex/Claude app. Each refresh replaces the refresh token, so whichever refreshes first breaks the other's copy: AIDA gets stuck on 401 until Refetch, or the app gets signed out. Say on the card when the login is shared, and recommend AIDA's own sign-in. A different user in each app is not affected: AIDA refreshes only from `.aida/subs/<id>.json`
 
 ## feat(chat)
 
