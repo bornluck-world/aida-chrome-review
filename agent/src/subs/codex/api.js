@@ -67,6 +67,9 @@ export async function fetchModels(token, opts = {}) {
   const stored = readSub('codex', opts.home ? { home: opts.home } : {});
   const accountId = stored?.accountId || null;
 
+  // A 401 is said on whatever comes back instead, so the route can refresh
+  // the token and ask again rather than settle for the fallback.
+  let unauthorized = false;
   if (token) {
     try {
       // The whole identity, extension suffix included: the official models
@@ -81,6 +84,7 @@ export async function fetchModels(token, opts = {}) {
       if (accountId) headers['ChatGPT-Account-Id'] = accountId;
 
       const res = await fetchImpl(`https://chatgpt.com/backend-api/codex/models?client_version=${encodeURIComponent(version)}`, { headers });
+      if (res.status === 401) unauthorized = true;
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.models) && data.models.length > 0) {
@@ -113,7 +117,7 @@ export async function fetchModels(token, opts = {}) {
   );
   // Marked, so nothing saves it over what the backend last said (D307): this
   // list is hand-kept and carries no speed tiers.
-  return { models, limits, fallback: true };
+  return { models, limits, fallback: true, ...(unauthorized ? { unauthorized } : {}) };
 }
 
 export async function fetchQuota(token, opts = {}) {
@@ -122,6 +126,9 @@ export async function fetchQuota(token, opts = {}) {
   const windows = [];
   const buckets = [];
   const fetchImpl = opts.deps?.fetchImpl ?? fetch;
+  // A 401 is said on whatever comes back instead, so the route can refresh
+  // the token and ask again rather than settle for the fallback.
+  let unauthorized = false;
 
   try {
     if (token) {
@@ -132,6 +139,7 @@ export async function fetchQuota(token, opts = {}) {
       if (accountId) headers['ChatGPT-Account-Id'] = accountId;
 
       const res = await fetchImpl('https://chatgpt.com/backend-api/wham/usage', { headers });
+      if (res.status === 401) unauthorized = true;
       if (res.ok) {
         const data = await res.json();
 
@@ -283,6 +291,7 @@ export async function fetchQuota(token, opts = {}) {
       credits: stored.lastQuota.credits,
       spendControl: stored.lastQuota.spendControl,
       planType: stored.lastQuota.planType,
+      ...(unauthorized ? { unauthorized } : {}),
     };
   }
 
@@ -345,5 +354,6 @@ export async function fetchQuota(token, opts = {}) {
     windows,
     buckets,
     models: [],
+    ...(unauthorized ? { unauthorized } : {}),
   };
 }

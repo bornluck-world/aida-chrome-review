@@ -3340,6 +3340,8 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 .sub-note:empty { display: none; }
 .sub-note[data-tone="ok"] { color: var(--ok); }
 .sub-note[data-tone="bad"] { color: var(--bad); }
+/* A sign-in the backend no longer takes, above the saved list and bars. */
+.sub-expired { margin: 2px 0 6px; font-size: 11px; line-height: 1.4; color: var(--bad); }
 /* The reasoning-effort dropdown that sat here is gone — effort is chosen in
    Chat, beside the composer that spends it. */
 /* Its own box so the Refresh button can redraw it without touching the model

@@ -14827,6 +14827,17 @@ async function renderSubDetail(body, quotaBox, id, { saved = false } = {}) {
 
   body.innerHTML = '';
 
+  // The backend refused the token even after the agent fetched a fresh one:
+  // said once, at the top, with the way back. What was last saved is still
+  // drawn under it. A reply that failed outright says it in its own box.
+  const expired = [models, quota].find((r) => r.ok && r.data?.signinExpired);
+  if (expired) {
+    const line = document.createElement('div');
+    line.className = 'sub-expired';
+    line.textContent = expired.data.detail ?? 'Sign-in expired: sign in again.';
+    body.append(line);
+  }
+
   if (!models.ok) {
     showError(body, `Could not read models: ${explainReply(models)}`);
   } else {
@@ -14854,7 +14865,11 @@ async function renderSubDetail(body, quotaBox, id, { saved = false } = {}) {
     const notes = [];
     if (added.size) notes.push(`${added.size} new — tick to show in Chat`);
     if (retired.length) notes.push(`no longer offered: ${retired.join(', ')}`);
-    if (stale) notes.push('the backend could not be reached; this is the last list it gave');
+    if (stale) {
+      notes.push(models.data.signinExpired
+        ? 'the last list the backend gave'
+        : 'the backend could not be reached; this is the last list it gave');
+    }
     if (notes.length) {
       const note = document.createElement('div');
       note.className = 'sub-models-note';

@@ -367,10 +367,15 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           if (!wait || attempt >= attemptsFor(res.status) - 1) {
             const text = await res.text().catch(() => '');
             const how = limited ? tooLong(res) : null;
+            // Still 401 after the refresh above: the sign-in itself is gone,
+            // and the way back is on the Subs tab, not in trying again.
+            const expired = res.status === 401;
             const msg = how
               ? `Codex is rate limited for ${how}. Try again later.`
-              : `Codex: HTTP ${res.status} ${text.slice(0, 200)}`;
-            yield errorEvent(new ProviderError(limited ? 'rate_limited' : 'backend_error', msg));
+              : expired
+                ? `Codex sign-in expired: Refetch, or sign in again, on the Subs tab. (HTTP 401 ${text.slice(0, 200)})`
+                : `Codex: HTTP ${res.status} ${text.slice(0, 200)}`;
+            yield errorEvent(new ProviderError(limited ? 'rate_limited' : expired ? 'signin_expired' : 'backend_error', msg));
             return;
           }
 

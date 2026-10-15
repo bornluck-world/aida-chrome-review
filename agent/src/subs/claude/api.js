@@ -17,6 +17,9 @@ import { fetchEmail, emailIsStale, emailFingerprint } from './auth.js';
 
 export async function fetchModels(token, opts = {}) {
   const fetchImpl = opts.deps?.fetchImpl ?? fetch;
+  // A 401 is said on whatever comes back instead, so the route can refresh
+  // the token and ask again rather than settle for the fallback.
+  let unauthorized = false;
 
   if (token) {
     try {
@@ -28,6 +31,7 @@ export async function fetchModels(token, opts = {}) {
           'user-agent': subUserAgent('claude', opts),
         },
       });
+      if (res.status === 401) unauthorized = true;
       if (res.ok) {
         const data = await res.json();
         const items = data.data || data.models || (Array.isArray(data) ? data : []);
@@ -54,7 +58,7 @@ export async function fetchModels(token, opts = {}) {
   );
   // Marked, so nothing saves it over what the backend last said (D307): this
   // list is hand-kept and carries no speed tiers.
-  return { models, limits, fallback: true };
+  return { models, limits, fallback: true, ...(unauthorized ? { unauthorized } : {}) };
 }
 
 export async function fetchQuota(token, opts = {}) {
@@ -73,6 +77,9 @@ export async function fetchQuota(token, opts = {}) {
   const windows = [];
   const buckets = [];
   const fetchImpl = opts.deps?.fetchImpl ?? fetch;
+  // A 401 is said on whatever comes back instead, so the route can refresh
+  // the token and ask again rather than settle for the fallback.
+  let unauthorized = false;
 
   try {
     if (token) {
@@ -83,6 +90,7 @@ export async function fetchQuota(token, opts = {}) {
           'user-agent': subUserAgent('claude', opts),
         },
       });
+      if (res.status === 401) unauthorized = true;
       if (res.ok) {
         const data = await res.json();
 
@@ -211,6 +219,7 @@ export async function fetchQuota(token, opts = {}) {
       sevenDay: stored.lastQuota.sevenDay,
       extraUsage: stored.lastQuota.extraUsage,
       limits: stored.lastQuota.limits,
+      ...(unauthorized ? { unauthorized } : {}),
     };
   }
 
@@ -276,5 +285,6 @@ export async function fetchQuota(token, opts = {}) {
     windows,
     buckets,
     models: [],
+    ...(unauthorized ? { unauthorized } : {}),
   };
 }

@@ -97,7 +97,8 @@ test('the hand-kept fallback is never saved: it would take Fast from every model
   assert.deepEqual(subLimits('codex', null, { home }), STALE, 'what the backend last said stays');
   for (const file of ['../src/subs/codex/api.js', '../src/subs/claude/api.js']) {
     const src = readFileSync(new URL(file, import.meta.url), 'utf8');
-    assert.match(src, /return \{ models, limits, fallback: true \};/, `${file} marks its fallback`);
+    // A 401 rides on the same line (`unauthorized`), so match the mark, not the line's end.
+    assert.match(src, /return \{ models, limits, fallback: true[ ,]/, `${file} marks its fallback`);
   }
   // Every road to the list goes through the one merge, which saves nothing on
   // a fallback (D314; tested in sub-catalog.test.js).

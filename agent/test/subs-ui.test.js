@@ -234,6 +234,25 @@ test('a list the backend did not give says so; an unchanged one says nothing', a
   assert.equal(flatten(quiet).find((n) => n.className === 'sub-models-note'), undefined);
 });
 
+test('a sign-in the backend refused even after a fresh token is said at the top, over the saved list', async () => {
+  const detail = 'Codex sign-in expired: Refetch, or sign in again.';
+  const { document, renderSubDetail } = liftDetail({
+    models: ['m'], selected: ['m'], limits: {}, added: [], retired: [], source: 'saved', signinExpired: true, detail,
+  });
+  const body = document.createElement('div');
+  await renderSubDetail(body, document.createElement('div'), 'codex');
+  assert.equal(body.children[0].className, 'sub-expired', 'first, above the list');
+  assert.equal(body.children[0].textContent, detail);
+  assert.ok(flatten(body).some((n) => n.className === 'sub-model'), 'the saved list is still drawn');
+  // Not "could not be reached": it was reached, and it said no.
+  assert.equal(flatten(body).find((n) => n.className === 'sub-models-note').textContent, 'the last list the backend gave');
+
+  const fine = liftDetail({ models: ['m'], selected: ['m'], limits: {}, added: [], retired: [], source: 'backend' });
+  const quiet = fine.document.createElement('div');
+  await fine.renderSubDetail(quiet, fine.document.createElement('div'), 'codex');
+  assert.equal(flatten(quiet).find((n) => n.className === 'sub-expired'), undefined);
+});
+
 test('renderSubQuota renders quota buckets table when buckets array is present', async () => {
   const BUCKETS_QUOTA = {
     ok: true,

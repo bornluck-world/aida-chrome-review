@@ -53,12 +53,14 @@ export async function loadCatalog(ctx, id, sub, token) {
   const fetched = await sub.api.fetchModels(token, { config: ctx.config, home });
   const valid = fetched && Array.isArray(fetched.models) && fetched.models.length > 0 && fetched.limits;
   if (!valid || fetched.fallback) {
+    // A 401 rides along, so the route can refresh the token and ask again.
+    const unauthorized = fetched?.unauthorized ? { unauthorized: true } : {};
     const saved = subLimits(id, null, { home });
     if (saved && Object.keys(saved).length) {
       log.warn('sub_catalog_unreachable', { id, using: 'saved' });
-      return { models: Object.keys(saved), limits: saved, fallback: true, source: 'saved', added: [], retired: [] };
+      return { models: Object.keys(saved), limits: saved, fallback: true, source: 'saved', added: [], retired: [], ...unauthorized };
     }
-    return { ...(fetched ?? { models: [], limits: {} }), fallback: true, source: 'builtin', added: [], retired: [] };
+    return { ...(fetched ?? { models: [], limits: {} }), fallback: true, source: 'builtin', added: [], retired: [], ...unauthorized };
   }
   const merged = mergeCatalog(subLimits(id, null, { home }), subCatalog(id, { home })?.models ?? null, fetched);
   setSubCatalog(id, { catalog: fetched.models, limits: merged.limits }, { home });

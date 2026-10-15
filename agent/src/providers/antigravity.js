@@ -611,12 +611,17 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         yield errorEvent(new ProviderError('connection_failed', dropped.message, { retryable: true }));
         return;
       }
-      const code = res.status === 401 || res.status === 403 ? 'unauthorized'
+      // Still 401 after the refresh above: the sign-in itself is gone. A 403
+      // is the account or project refusing, which signing in may not fix.
+      const code = res.status === 401 ? 'signin_expired'
+        : res.status === 403 ? 'unauthorized'
         : res.status === 429 ? 'rate_limited'
         : 'backend_error';
       yield errorEvent(new ProviderError(
         code,
-        `Antigravity: ${detail || `HTTP ${res.status}`}`,
+        code === 'signin_expired'
+          ? `Antigravity sign-in expired: sign in again on the Subs tab. (${detail || 'HTTP 401'})`
+          : `Antigravity: ${detail || `HTTP ${res.status}`}`,
         { retryable: res.status >= 500 },
       ));
       return;

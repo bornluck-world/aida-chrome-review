@@ -159,8 +159,10 @@ function getCached(home = null) {
  * revoked token) surfaces as `oauth_failed`, which is the same distinction: the
  * subscription is present but no longer valid.
  */
-export async function accessToken({ config = {}, home, deps = {} } = {}) {
-  const cached = getCached(home);
+export async function accessToken({ config = {}, home, deps = {}, forceRefresh = false } = {}) {
+  // `forceRefresh` after a 401: Google's refresh token does not rotate, so
+  // asking again spends nothing.
+  const cached = forceRefresh ? null : getCached(home);
   if (cached) return cached;
 
   const stored = readSub(SUB_ID, storeOpts(home));

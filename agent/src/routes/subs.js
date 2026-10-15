@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-import { subStatus, deleteSub, subSelection, setSubModels, hasSubSelection, subEffort, setSubEffort, reconnectSub, clearSubSelection, importCliCredentials } from '../subs/store.js';
+import { subStatus, deleteSub, subSelection, setSubModels, hasSubSelection, subEffort, setSubEffort, reconnectSub, clearSubSelection, importCliCredentials, cliCredentialLabel } from '../subs/store.js';
 import { setSubExpanded } from '../panel-state.js';
 import { recordSubUserAgents } from '../subs/user-agent.js';
 import { log } from '../logger.js';
@@ -297,14 +297,15 @@ export function subsRoutes(ctx) {
       // `limits` rides along so the tab can label each model with the window it
       // holds — the "1050k ctx" fact an API model shows — read from the backend
       // rather than a hand-kept catalog.
-      res.json({
+      return {
         models,
         selected,
         limits: available.limits,
         source: available.source,
         added: available.added,
         retired: available.retired,
-      });
+        ...(available.unauthorized ? { unauthorized: true } : {}),
+      };
     });
   });
 
@@ -388,8 +389,7 @@ export function subsRoutes(ctx) {
         // the subscription next.
         log.warn('sub_user_agent_not_recorded', { id: req.params.id, message: err?.message });
       }
-      const quota = await sub.api.fetchQuota(token, { config: ctx.config });
-      res.json(quota);
+      return sub.api.fetchQuota(token, { config: ctx.config, home: ctx.config.home });
     });
   });
 
@@ -413,15 +413,63 @@ async function withToken(ctx, req, res, handler) {
   if (!subStatus(req.params.id, { home: ctx.config.home }).connected) {
     return res.status(409).json({ error: 'not_connected', detail: `Not signed in to ${sub.label}.` });
   }
+  const opts = { config: ctx.config, home: ctx.config.home };
   try {
-    const token = await sub.auth.accessToken({ config: ctx.config, home: ctx.config.home });
-    await handler(sub, token);
+    const token = await sub.auth.accessToken(opts);
+    let body = await askWith(handler, sub, token);
+    if (body.unauthorized) {
+      // The backend refused a token that looked good: one refresh and one more
+      // ask, as a chat turn does. Only on a 401 — a refresh token rotates, so
+      // spending one on every Refresh would sign a CLI sharing it out each time.
+      let fresh = null;
+      try {
+        fresh = await sub.auth.accessToken({ ...opts, forceRefresh: true });
+      } catch { /* refused: said below */ }
+      if (fresh && fresh !== token) body = await askWith(handler, sub, fresh);
+    }
+    if (body.unauthorized) {
+      // Refused again, or no new token to try: the sign-in is gone. What was
+      // last saved still goes back, so the card keeps its list and bars.
+      const detail = signInExpired(req.params.id, sub);
+      log.warn('sub_signin_expired', { id: req.params.id });
+      if (body.failed) return res.status(401).json({ error: 'signin_expired', detail });
+      const rest = { ...body };
+      delete rest.unauthorized;
+      return res.json({ ...rest, signinExpired: true, detail });
+    }
+    res.json(body);
   } catch (err) {
     const code = err?.code ?? 'backend_error';
+    if (code === 'oauth_failed') {
+      // The token endpoint refused the stored refresh token before anything
+      // was asked: the same dead sign-in, said the same way.
+      log.warn('sub_signin_expired', { id: req.params.id, message: err?.message });
+      return res.status(401).json({ error: 'signin_expired', detail: `${signInExpired(req.params.id, sub)} (${err.message})` });
+    }
     const status = code === 'not_connected' ? 409
-      : code === 'unauthorized' || code === 'oauth_failed' ? 401
+      : code === 'unauthorized' ? 401
         : 502;
     log.warn('sub_request_failed', { id: req.params.id, code, message: err?.message });
     res.status(status).json({ error: code, detail: err?.message ?? 'Request failed.' });
   }
+}
+
+/**
+ * Run a route's request with `token`, turning a 401 into `{ unauthorized }`.
+ * Codex and Claude say a 401 on the fallback they return; Antigravity throws
+ * it, and has nothing to fall back to (`failed`).
+ */
+async function askWith(handler, sub, token) {
+  try {
+    return await handler(sub, token);
+  } catch (err) {
+    if (err?.code === 'unauthorized' && err.status === 401) return { unauthorized: true, failed: err };
+    throw err;
+  }
+}
+
+/** What a sign-in the backend no longer takes says, with the way back. */
+export function signInExpired(id, sub) {
+  const way = cliCredentialLabel(id) ? 'Refetch, or sign in again' : 'sign in again';
+  return `${sub?.label ?? id} sign-in expired: ${way}.`;
 }

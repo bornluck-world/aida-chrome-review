@@ -519,10 +519,14 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
+      // Still 401 after the refresh above: the sign-in itself is gone.
+      const expired = res.status === 401 && !viaKey;
       const message = res.status === 429
         ? `Anthropic: HTTP 429 — ${attemptedModel} is rate limited and did not clear after ${MAX_ATTEMPTS} attempts${fallbackUsed ? ', on Haiku too' : ''}. ${text.slice(0, 200)}`.trim()
-        : `Anthropic: HTTP ${res.status} ${text.slice(0, 200)}`;
-      yield errorEvent(new ProviderError(res.status === 429 ? 'rate_limited' : 'backend_error', message));
+        : expired
+          ? `Claude sign-in expired: Refetch, or sign in again, on the Subs tab. (HTTP 401 ${text.slice(0, 200)})`
+          : `Anthropic: HTTP ${res.status} ${text.slice(0, 200)}`;
+      yield errorEvent(new ProviderError(res.status === 429 ? 'rate_limited' : expired ? 'signin_expired' : 'backend_error', message));
       return;
     }
 
