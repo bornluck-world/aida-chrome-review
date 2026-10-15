@@ -1196,6 +1196,14 @@ body.panel {
   opacity: 0.7;
 }
 
+/** A command you ran again from its card (D318): your line, but a note of
+    what you did rather than something you asked. */
+.turn.rerun-line > .bubble {
+  font-style: italic;
+  opacity: 0.75;
+}
+.turn.rerun-line > .bubble + .tool-group { margin-top: 6px; }
+
 /*
   A rendered message.
 

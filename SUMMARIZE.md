@@ -314,6 +314,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D315](#d315) | Codex's built-in fallback model list updated to the backend's current catalog | 2026-10-13 |
 | [D316](#d316) | On a PC without the Codex extension, Refresh no longer overwrites the saved User-Agent with the 0.153.0 floor, which got an old catalog; the floor is now 0.160.0 | 2026-10-13 |
 | [D317](#d317) | The Codex subscription says each retry of a dropped connection ("Could not reach the provider (attempt N)") and waits the shared 0.4 s then 2 s, instead of 0.4 s twice in silence | 2026-10-15 |
+| [D318](#d318) | Every finished command card has a Rerun button: the agent reruns the recorded command in the conversation folder with no model call, the click as the approval, and writes it as the user's own line | 2026-10-15 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17152,3 +17153,100 @@ Tests:
 
 Root `npm test`: 1,890 total, 1,875 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.
+
+## D318
+
+**Every command has a Rerun button — 2026-10-15**
+
+Asked for: a rerun button on every command. Settled with the user before
+building:
+
+- Rerun runs the command directly, with no model call.
+- The output goes in a new card, saved, so the model sees it next turn.
+- The click is the approval; execution switched off still refuses.
+- It is offered on finished shell commands only.
+
+**The agent runs it and writes it down** (`chat/rerun.js`,
+`POST /sessions/:id/rerun { jobId }`):
+
+- **The command comes from the record**, found by its job id across the
+  conversation, never from the request.
+- **Refused** when there is nothing to run:
+  - a subagent call (`a-`) or a house tool (`h-`);
+  - a run that was denied, not run or never ran;
+  - a run still going;
+  - a command cut on its way to disk.
+
+  Also refused while the conversation has a turn running or is compacting
+  (`isFree`, 409 `busy`), since the line would land between a question and its
+  answer, and when the recorded shell is not on this machine.
+- **Same place, same shell, same mode.** It runs in `sessionWorkdir`, with its
+  script there named `rerun-…`, in the run's recorded `shell`. A run that went
+  to the background (`background: true`, or a status reading "Running in the
+  background") is rerun in the background.
+- **The click is the yes.** In approve or allowlist mode, a job awaiting
+  approval is decided `{ approved: true, by: 'user' }` at once, so the audit
+  says who. `off` still denies (403 `execution_disabled`).
+- **Written as the user's line.** The line is
+  `{ role: 'user', content: '', rerun: { of }, tools: [run] }`, and the run gets
+  a `t-` id so its card can be found. It is written when the command starts and
+  again when it ends, through `writeMessage` (the agent's clock), and each time
+  the other devices are told.
+
+**What a model reads.** `withEvidence` (in the panel and in `chat/wire.js`, kept
+equal by the parity test) renders a rerun line as the user's:
+`[rerun] The user ran this command again themselves, from its card. The result
+is theirs.`, then the usual `[ran]`/`[result]`/`[output]` block. A run still
+going reads `[result] Still running`. `storedQuestion` skips rerun lines, so a
+retry never takes one for the question.
+
+**Saving.** The session PATCH validator accepts a user line with no words when
+it carries `rerun: { of }` and runs, and checks `rerun` on a user line only. It
+also checks a run's `shell` (string) and `background` (boolean). The scribe and
+`turns.js` now keep `shell` and `background` on a run, and the panel's
+`condenseRun` and its message loader carry them and `rerun`.
+
+**Panel:**
+
+- `runActions` puts Rerun beside Summarise on a finished card, live or reread.
+  A card the record cannot name gets Rerun alone, and so does a card inside a
+  summarised group.
+- `rerunnable` is the agent's rule, word for word.
+- A click shows the agent's line at once (unless a sync drew it first) and
+  follows the job's output with `watchResumedRun`. "Busy — after this turn" or
+  "Not rerun" flashes on refusal, with the reason in the tooltip.
+- A rerun line is drawn as yours: "Ran a command again", italic, above its card,
+  with no Reply/Copy/Branch row.
+
+**Found live** (headless Chrome against a throwaway agent, through the web
+panel):
+
+- After a rerun ended, the box's one line still read "running" although its card
+  said Exit 0, because `redrawRun` never recounted the box. It now calls
+  `refreshGroupSummary`, which also fixes the same stale line on a command
+  picked back up after the panel was closed (D309).
+- The note sat under its card; it is now moved above it.
+
+Tests:
+
+- **`rerun.test.js` (10).**
+  - A real run in approve mode: no question asked, the command from the record
+    and not the request, `pwd` printing the conversation folder, the line
+    written and finished, and a rerun of a rerun.
+  - Every refusal.
+  - `off` refuses.
+  - A background run stays background.
+  - The PATCH round trip and its refusals.
+  - What the model reads.
+  - The panel's `rerunnable` equal to the agent's over 14 runs.
+  - `runActions` rows.
+  - Fields kept through `condenseRun`, and `storedQuestion` skipping the line.
+  - The two live fixes.
+- **`wire-parity.test.js` (+1 conversation).** It has a finished rerun and one
+  still running.
+- **`chat-ui.test.js`:** 2 pins updated.
+- **9 mutations, all caught.**
+
+Root `npm test`: 1,901 total, 1,885 passing, 2 failing (the macOS
+`coveredByCapture` assertion, and the known flaky ask-agent "stopping the child
+alone", which passed 3 of 3 runs on its own), 14 skipped.

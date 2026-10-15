@@ -1202,7 +1202,7 @@ test('a turn cut before it spoke is kept on disk and dropped at the wire', () =>
   // Its content is empty and its commands are not. On disk that is the record;
   // on the wire an assistant message with no content is a vendor error.
   const sessions = readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
-  assert.match(sessions, /const evidenceOnly = m\.role === 'assistant'/);
+  assert.match(sessions, /const evidenceOnly = \(m\.role === 'assistant'/);
   assert.match(sessions, /Array\.isArray\(m\.tools\) && m\.tools\.length > 0/);
   // Dropped only when it ran nothing either. A turn that ran commands and said
   // no words now carries them in its content, and that is a record worth
@@ -1359,7 +1359,8 @@ test('collapsing runs is a compaction of runs', () => {
   assert.match(panelJs, /card\.replaceWith\(collapsedToolCard\(run, said\)\)/);
 
   // Offered only on a run that finished and that the record can name.
-  assert.match(panelJs, /if \(collapsible && run\.id && run\.status\) card\.append\(collapseControl\(run, card\)\)/);
+  assert.match(panelJs, /const summarise = Boolean\(collapsible && run\.id && run\.status\);/);
+  assert.match(panelJs, /if \(summarise\) row = collapseControl\(run, card\);/);
   // The archive keeps everything: the collapsed block holds every run behind it.
   assert.match(panelJs, /for \(const run of list\) details\.append\(replayToolCard\(run, \{ collapsible: false \}\)\)/);
   assert.ok(panelCss.includes('.tool-collapsed'));

@@ -255,6 +255,7 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
             jobId: event.jobId,
             ...(event.command ? { command: event.command } : {}),
             ...(event.shellLabel ? { shellLabel: event.shellLabel } : {}),
+            ...(event.shell ? { shell: event.shell } : {}),
             ...(event.agent ? { agent: event.agent } : {}),
             // Kept whole so the question can be asked again exactly as it was
             // first put, to whoever comes back to answer it.

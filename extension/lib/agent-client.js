@@ -689,6 +689,11 @@ export async function patchSession(id, fields) {
   return request(`/sessions/${encodeURIComponent(id)}`, { method: 'PATCH', body: fields });
 }
 
+/** Run a command from this conversation again, from its card (D318). */
+export async function rerunCommand(id, jobId) {
+  return request(`/sessions/${encodeURIComponent(id)}/rerun`, { method: 'POST', body: { jobId } });
+}
+
 /** The conversation's timecodes and the shape of its end, without the transcript (D216, D233). */
 export async function sessionSync(id) {
   return request(`/sessions/${encodeURIComponent(id)}/sync`);

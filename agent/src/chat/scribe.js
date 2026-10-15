@@ -78,7 +78,7 @@ function runStatus(run) {
   return `Exit ${run.exitCode ?? 'none'}`;
 }
 
-function runRecord(run, output) {
+export function runRecord(run, output) {
   const command = condense(run.command ?? '', KEPT_COMMAND_CHARS);
   const kept = condense(output ?? '', run.agent ? KEPT_AGENT_REPLY_CHARS : KEPT_OUTPUT_CHARS);
   const denied = run.state === 'denied';
@@ -86,6 +86,10 @@ function runRecord(run, output) {
   return {
     jobId: run.jobId,
     command: command.text,
+    // What a Rerun needs to ask for the same run again (D318): the shell it
+    // ran in, and that it was started to keep running.
+    ...(typeof run.shell === 'string' && run.shell ? { shell: run.shell } : {}),
+    ...(run.background ? { background: true } : {}),
     // The reasoning this command came from, drawn above its card (turns.js).
     ...(run.thought ? { thought: condense(run.thought, KEPT_THINKING_CHARS).text } : {}),
     ...(kept.text ? { output: kept.text } : {}),

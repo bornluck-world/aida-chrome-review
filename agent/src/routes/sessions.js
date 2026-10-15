@@ -10,6 +10,7 @@ import { log } from '../logger.js';
 import { loadSkills, skillsDirectory } from '../skills/index.js';
 import { stageSkills, commitSkills, removeSkill, InstallError } from '../skills/install.js';
 import { isTaskId } from '../chat/scheduler.js';
+import { rerunCommand, RerunError } from '../chat/rerun.js';
 
 /**
  * What a turn may carry about how it was produced.
@@ -136,10 +137,14 @@ function invalidPatch(body) {
       // while it was still thinking was on disk with neither words nor runs,
       // and this route refused every save of the conversation after it — the
       // agent wrote a line its own route would not take back.
-      const evidenceOnly = m.role === 'assistant'
+      const evidenceOnly = (m.role === 'assistant'
         && m.content === ''
         && ((Array.isArray(m.tools) && m.tools.length > 0)
-          || (typeof m.thinking === 'string' && m.thinking.length > 0));
+          || (typeof m.thinking === 'string' && m.thinking.length > 0)))
+        // A command the person ran again from its card (D318): their line,
+        // with the run and no words, which the agent writes.
+        || (m.role === 'user' && m.content === '' && m.rerun !== undefined
+          && Array.isArray(m.tools) && m.tools.length > 0);
       const bad = evidenceOnly ? null : contentProblem(m.content);
       if (bad) return `each message needs valid content — ${bad}`;
       // The line's own id. Optional, because a session written before ids
@@ -184,6 +189,15 @@ function invalidPatch(body) {
       // because a save sends the whole archive: refusing a line the agent
       // wrote would refuse every save of the conversation after it (D254).
       if (m.scheduled !== undefined && !isTaskId(m.scheduled)) return 'message scheduled must be a task id';
+      // Which command a rerun line ran again (D318), named by its job id.
+      if (m.rerun !== undefined) {
+        if (m.role !== 'user' || !m.rerun || typeof m.rerun !== 'object' || Array.isArray(m.rerun)) {
+          return 'message rerun must be an object on a user line';
+        }
+        if (typeof m.rerun.of !== 'string' || !m.rerun.of || m.rerun.of.length > ID_LIMIT) {
+          return 'message rerun needs the job id it ran again';
+        }
+      }
       // How long the turn took to produce it, in milliseconds, measured end to
       // end on the agent's own clock. A duration, not a timestamp — the panel
       // can derive one from two stamps and does for every line written before
@@ -265,11 +279,13 @@ function invalidPatch(body) {
             if (typeof run[field] !== 'string' || !run[field]) return `tool run ${field} must be a non-empty string`;
             if (run[field].length > ID_LIMIT) return `tool run ${field} must be at most ${ID_LIMIT} characters`;
           }
-          for (const field of ['purpose', 'output', 'status', 'tone', 'thought']) {
+          for (const field of ['purpose', 'output', 'status', 'tone', 'thought', 'shell']) {
             if (run[field] !== undefined && typeof run[field] !== 'string') return `tool run ${field} must be a string`;
           }
           if ((run.thought?.length ?? 0) > THINKING_LIMIT) return `tool run thought must be at most ${THINKING_LIMIT} characters`;
           if (run.clipped !== undefined && !Number.isFinite(run.clipped)) return 'tool run clipped must be a number';
+          if ((run.shell?.length ?? 0) > ID_LIMIT) return `tool run shell must be at most ${ID_LIMIT} characters`;
+          if (run.background !== undefined && typeof run.background !== 'boolean') return 'tool run background must be a boolean';
           const size = (run.command?.length ?? 0) + (run.output?.length ?? 0);
           if (size > TOOL_RUN_LIMIT) return `each tool run must be at most ${TOOL_RUN_LIMIT} characters`;
         }
@@ -489,6 +505,27 @@ export function sessionRoutes(ctx) {
 
   router.get('/sessions', (_req, res) => {
     res.json({ sessions: ctx.sessions.list(), longMemory: ctx.sessions.longMemory });
+  });
+
+  /**
+   * Run a command from this conversation again (D318). No model is asked: the
+   * agent runs the recorded command and writes it down as the person's line.
+   * Answered as soon as it has started; the line says how it ended.
+   */
+  router.post('/sessions/:id/rerun', (req, res) => {
+    if (!isSessionId(req.params.id)) {
+      return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    }
+    const jobId = req.body?.jobId;
+    if (typeof jobId !== 'string' || !jobId || jobId.length > ID_LIMIT) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'jobId must name a command in this conversation' });
+    }
+    try {
+      return res.status(201).json(rerunCommand(ctx, { sessionId: req.params.id, jobId }));
+    } catch (err) {
+      if (!(err instanceof RerunError)) throw err;
+      return res.status(err.status).json({ error: err.code, detail: err.message });
+    }
   });
 
   router.post('/sessions', async (req, res) => {

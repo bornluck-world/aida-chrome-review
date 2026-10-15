@@ -31,8 +31,12 @@ export function liveTail(session) {
  * `withEvidence`, with reasoning left out as a turn sends it.
  */
 export function withEvidence(m, { describedBy = null } = {}) {
-  if (m.role !== 'assistant' || typeof m.content !== 'string') return m.content;
+  // A command the person ran again from its card (D318): their line, read as
+  // what they did rather than as something the model ran.
+  const rerun = m.role === 'user' && Boolean(m.rerun) && Array.isArray(m.tools);
+  if ((m.role !== 'assistant' && !rerun) || typeof m.content !== 'string') return m.content;
   const parts = [];
+  if (rerun) parts.push('[rerun] The user ran this command again themselves, from its card. The result is theirs.');
   const spoken = new Set();
   for (const run of m.tools ?? []) {
     if (run.compactId) {
@@ -49,6 +53,7 @@ export function withEvidence(m, { describedBy = null } = {}) {
     const lines = [`[ran] ${run.command}`];
     if (run.purpose) lines.push(`[why] ${run.purpose}`);
     if (run.status) lines.push(`[result] ${run.status}`);
+    else if (rerun) lines.push('[result] Still running');
     if (run.output) lines.push('[output]', run.output);
     if (run.clipped) lines.push(`[note] ${run.clipped.toLocaleString()} characters of this run were not kept`);
     parts.push(`${lines.join('\n')}\n[/ran]`);

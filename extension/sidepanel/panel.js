@@ -1354,6 +1354,10 @@ function condenseRun(run) {
     // save that dropped it would turn the call into "Ran command" on the next
     // reread, and overwrite the agent's own record of it on the way.
     ...(run.agent ? { agent: run.agent } : {}),
+    // What Rerun asks for again (D318): the shell, and that it was started to
+    // keep running. Carried for the reason the ids are.
+    ...(typeof run.shell === 'string' && run.shell ? { shell: run.shell } : {}),
+    ...(run.background ? { background: true } : {}),
   };
 }
 
@@ -1378,8 +1382,12 @@ function condenseRun(run) {
  * tokens.
  */
 function withEvidence(m, { thinking = false, describedBy = null } = {}) {
-  if (m.role !== 'assistant' || typeof m.content !== 'string') return m.content;
+  // A command the person ran again from its card (D318): their line, read as
+  // what they did rather than as something the model ran.
+  const rerun = m.role === 'user' && Boolean(m.rerun) && Array.isArray(m.tools);
+  if ((m.role !== 'assistant' && !rerun) || typeof m.content !== 'string') return m.content;
   const parts = [];
+  if (rerun) parts.push('[rerun] The user ran this command again themselves, from its card. The result is theirs.');
   if (thinking && m.thinking) parts.push(`[reasoning]\n${m.thinking}\n[/reasoning]`);
   // Which collapse records have already spoken for something in this turn.
   // A group covering three hundred runs says its piece **once**: it is one
@@ -1405,6 +1413,7 @@ function withEvidence(m, { thinking = false, describedBy = null } = {}) {
     const lines = [`[ran] ${run.command}`];
     if (run.purpose) lines.push(`[why] ${run.purpose}`);
     if (run.status) lines.push(`[result] ${run.status}`);
+    else if (rerun) lines.push('[result] Still running');
     if (run.output) lines.push('[output]', run.output);
     // Stated on the wire too. A model that cannot tell a clipped output from a
     // short one will read four thousand characters of a build log as the whole
@@ -1454,7 +1463,8 @@ function forWire(list, { thinking = false } = {}) {
 function storedQuestion(list) {
   for (let i = list.length - 1; i >= 0; i -= 1) {
     const m = list[i];
-    if (m?.role === 'user') return { id: m.id, content: m.content, at: m.at };
+    // A rerun line is the person's, but it is not a question (D318).
+    if (m?.role === 'user' && !m.rerun) return { id: m.id, content: m.content, at: m.at };
   }
   return undefined;
 }
@@ -3537,7 +3547,12 @@ function runTurn({ followId = null } = {}) {
         // where the record learns what ran — and the command and its purpose
         // are kept whole, because they are short and they *are* the record of
         // what was done. Only the output is ever condensed.
-        Object.assign(runFor(event.jobId), { command: event.command, purpose: event.purpose ?? '' });
+        Object.assign(runFor(event.jobId), {
+          command: event.command,
+          purpose: event.purpose ?? '',
+          // The shell it ran in, which Rerun asks for again (D318).
+          ...(event.shell ? { shell: event.shell } : {}),
+        });
         // A model that reasons before reaching for a shell has finished that
         // block here as surely as if it had started answering.
         keepThinking();
@@ -3773,7 +3788,7 @@ function runTurn({ followId = null } = {}) {
           card.open = false;
         }
         const run = runFor(event.jobId);
-        Object.assign(run, { status, tone });
+        Object.assign(run, { status, tone, ...(event.background ? { background: true } : {}) });
         working.set('Waiting for the model');
         /*
          * The output is condensed here, where the command exits.
@@ -3809,7 +3824,8 @@ function runTurn({ followId = null } = {}) {
          * tried live.
          */
         const kept = (own.messages[turnIndex]?.tools ?? []).find((r) => r.id === run.id);
-        if (card && kept) card.append(collapseControl(kept, card));
+        const actions = card && kept ? runActions(kept, card) : null;
+        if (actions) card.append(actions);
         break;
       }
 
@@ -7103,6 +7119,9 @@ function redrawRun(run) {
   const card = log.querySelector(`.tool[data-run="${run.id}"]`);
   const fresh = replayToolCard(run);
   if (card) card.replaceWith(fresh);
+  // The box's one line counts what its cards say, and it was counted when the
+  // old card was drawn: a run that ended still read "running" there (D318).
+  if (card) refreshGroupSummary(fresh.closest('.tool-group'));
   return card ? fresh : null;
 }
 
@@ -7336,6 +7355,10 @@ async function openSessionNow(id, { inPlace = false } = {}) {
       // is drawn with. Named here for the reason above: the store kept it and
       // this list dropped it, so the label never appeared.
       ...(m.from?.sessionId ? { from: m.from } : {}),
+      // A command run again from its card (D318). Named here for the reason
+      // above: dropped, the line would read as an empty question and be sent
+      // to a model as nothing.
+      ...(m.rerun?.of ? { rerun: m.rerun } : {}),
     });
   }
   // Short-term memory travels with the conversation: a session compacted last
@@ -7609,6 +7632,88 @@ function collapseControl(run, card) {
   return row;
 }
 
+/**
+ * A finished command's controls: Summarise, and Rerun (D318).
+ *
+ * Summarise needs a run the record can name; Rerun needs a shell command that
+ * ran. Either may be missing, and a card with neither gets no row.
+ */
+function runActions(run, card, { collapsible = true } = {}) {
+  const summarise = Boolean(collapsible && run.id && run.status);
+  const again = rerunnable(run);
+  if (!summarise && !again) return null;
+  let row;
+  if (summarise) row = collapseControl(run, card);
+  else {
+    row = document.createElement('div');
+    row.className = 'tool-actions tool-summarize';
+  }
+  if (again) row.append(rerunButton(run));
+  return row;
+}
+
+/**
+ * A run Rerun is offered on: a shell command that ran — the agent's own rule
+ * (chat/rerun.js). Not a subagent call or a house tool, which have no command
+ * to run, not one refused or never started, and not one whose command was cut
+ * on its way to disk, which is no longer the command.
+ */
+function rerunnable(run) {
+  if (!run || typeof run.command !== 'string' || !run.command.trim()) return false;
+  if (run.agent || typeof run.jobId !== 'string' || /^[ah]-/.test(run.jobId)) return false;
+  if (typeof run.status !== 'string' || !run.status || /^(Denied\.|Not run|Never ran)/.test(run.status)) return false;
+  return !/… [\d,.\s]+ characters not kept …/.test(run.command);
+}
+
+function rerunButton(run) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'linky tool-rerun';
+  button.textContent = 'Rerun';
+  button.setAttribute('aria-label', "Run this command again as it was, in this conversation's folder");
+  button.addEventListener('click', () => rerunRun(run, button));
+  return button;
+}
+
+/**
+ * Ask the agent to run it again. The click is the approval; no model is asked.
+ * The agent writes the run down as your line and tells every device, so this
+ * only draws it a moment sooner and follows its output.
+ */
+async function rerunRun(run, button) {
+  const id = session?.id;
+  if (!id || button.disabled) return;
+  button.disabled = true;
+  const res = await send(MSG.SESSION_RERUN, { id, jobId: run.jobId });
+  button.disabled = false;
+  if (!res.ok) {
+    button.title = res.detail ?? explainReply(res);
+    flash(button, res.error === 'busy' ? 'Busy — after this turn' : 'Not rerun');
+    return;
+  }
+  if (session?.id !== id) return;
+  showRerun(res.data?.message, id);
+}
+
+/** Draw a rerun line the agent has just written, unless a sync drew it first. */
+function showRerun(line, opened) {
+  if (!line?.id || line.role !== 'user' || !line.rerun) return;
+  if (messages.some((m) => m.id === line.id)) return;
+  messages.push(line);
+  drawTurns([line], messages.length - 1);
+  const run = line.tools?.[0];
+  if (run?.id && run.jobId && !run.status) watchResumedRun(run, opened);
+  follow();
+}
+
+/** A rerun line is yours, but it says what you did rather than what you asked. */
+function markRerunLine(t) {
+  t.wrap.classList.add('rerun-line');
+  setBubble(t.bubble, 'Ran a command again', { plain: true });
+  // Nothing to quote, copy or branch from: the line is the card below it.
+  t.wrap.querySelector('.turn-actions')?.remove();
+}
+
 function replayToolCard(run, { collapsible = true } = {}) {
   const said = collapsible ? collapsedAs(run) : null;
   if (said) return collapsedToolCard(run, said);
@@ -7664,7 +7769,8 @@ function replayToolCard(run, { collapsible = true } = {}) {
   // Only a run that has finished, and only one the record can name: there is
   // nothing to describe about a command still going, and a description of a
   // run with no id would cover nothing.
-  if (collapsible && run.id && run.status) card.append(collapseControl(run, card));
+  const actions = runActions(run, card, { collapsible });
+  if (actions) card.append(actions);
   return card;
 }
 
@@ -7874,6 +7980,7 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
     // and stamps as it always did: the row shows what the record holds.
     stampWho(t, m);
     if (m.role === 'user' && m.from?.sessionId) askedBy(t, m.from);
+    if (m.role === 'user' && m.rerun) markRerunLine(t);
     // How much work it took, beside who did it. Written by the turn that made
     // the message, so a reread says "4 rounds" a week later exactly as the
     // composer hint said it while the turn was running.
@@ -7905,6 +8012,8 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
       think.summary.textContent = 'Thinking';
     }
     drawRuns(t, m.tools ?? []);
+    // A rerun line reads as the note, then the command it ran (D318).
+    if (m.role === 'user' && m.rerun) t.wrap.querySelector(':scope > .tool-group')?.before(t.bubble);
     drawn.push(at(t.wrap, i));
   });
   /*

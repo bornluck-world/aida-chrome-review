@@ -92,6 +92,16 @@ const conversations = {
     ],
     compactions: [],
   },
+  'a command the user ran again, finished and still running (D318)': {
+    messages: [
+      { id: 'm-1', role: 'user', content: 'build it' },
+      { id: 'm-2', role: 'assistant', content: 'built', tools: [{ jobId: 'j1', command: 'make', status: 'Exit 2', output: 'error' }] },
+      { id: 'm-3', role: 'user', content: '', rerun: { of: 'j1' }, tools: [{ id: 't-1', jobId: 'j2', command: 'make', status: 'Exit 0', output: 'ok' }] },
+      { id: 'm-4', role: 'user', content: '', rerun: { of: 'j2' }, tools: [{ id: 't-2', jobId: 'j3', command: 'make' }] },
+      { id: 'm-5', role: 'user', content: 'fixed?' },
+    ],
+    compactions: [],
+  },
 };
 
 for (const [name, session] of Object.entries(conversations)) {

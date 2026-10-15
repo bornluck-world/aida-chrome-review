@@ -60,6 +60,7 @@ export function createHandlers(extras = {}) {
     [MSG.SESSION_NEW]: ({ title } = {}) => agent.createSession(title),
     [MSG.SESSION_GET]: ({ id }) => agent.getSession(id),
     [MSG.SESSION_PATCH]: ({ id, ...fields }) => agent.patchSession(id, fields),
+    [MSG.SESSION_RERUN]: ({ id, jobId }) => agent.rerunCommand(id, jobId),
     [MSG.SCHEDULER_LIST]: ({ sessionId }) => agent.listTasks(sessionId),
     [MSG.SCHEDULER_ADD]: ({ sessionId, kind, text, shell, when, at, cron, enabled, description }) => agent.addTask({ sessionId, kind, text, shell, when, at, cron, enabled, description }),
     [MSG.SCHEDULER_PATCH]: ({ id, ...fields }) => agent.patchTask(id, fields),

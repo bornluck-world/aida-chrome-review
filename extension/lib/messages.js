@@ -77,6 +77,7 @@ export const MSG = {
   SESSION_NEW: 'aida/sessionNew',
   SESSION_GET: 'aida/sessionGet',
   SESSION_PATCH: 'aida/sessionPatch',
+  SESSION_RERUN: 'aida/sessionRerun',
   // A conversation's scheduled tasks: a prompt and a time each, sent by the
   // agent when the time comes, so a closed panel misses nothing.
   SCHEDULER_LIST: 'aida/schedulerList',

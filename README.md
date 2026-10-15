@@ -541,6 +541,17 @@ the server still holds its output. Its later output is read and dropped. **Stop
 kills the command a turn is waiting on**; a background job that has already been
 handed back is left running.
 
+**Every finished command has a Rerun button**, beside Summarise. Rerun runs the
+recorded command again, unchanged, in the conversation's own folder and the same
+shell; a background command is rerun in the background. No model is asked, and
+the click is the approval: approve and allowlist modes don't ask again, but
+execution switched off still refuses. The agent writes the run into the
+conversation as your own line ("Ran a command again"), with its output and exit,
+so the model reads the fresh result on the next turn as something you did. It is
+offered on commands that ran, not on denied ones, subagent calls or house tools,
+and it is refused while a turn is running in that conversation
+(`POST /sessions/:id/rerun {jobId}`, [D318](SUMMARIZE.md#d318)).
+
 **A Flow run is pinned to one shell**, chosen at Start, and its setup prompt is
 written in that shell's language. The page cannot name a shell for the same
 reason it cannot name a working directory or a policy mode.
