@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { saveSub, setSubModels, setSubLimits } from '../src/subs/store.js';
 import { createClaudeSubProvider } from '../src/providers/claude.js';
 import { createAntigravityProvider } from '../src/providers/antigravity.js';
+import { createCodexProvider } from '../src/providers/codex.js';
 import { forgetAccess as forgetAntigravity } from '../src/subs/antigravity/auth.js';
 import { forgetAccess as forgetClaude, emailFingerprint } from '../src/subs/claude/auth.js';
 import { attemptsFor, MAX_ATTEMPTS, ONE_RETRY_STATUSES } from '../src/providers/rate-limit.js';
@@ -201,6 +202,44 @@ test('Antigravity does not wait out an exhausted quota', async (t) => {
 });
 
 /* ---------- the panel ---------- */
+
+/* ---------- Codex ---------- */
+
+function codexSignedIn(t) {
+  const home = isolated(t);
+  saveSub('codex', {
+    refreshToken: 'r-fixture',
+    accessToken: 'head.payload.sig',
+    models: ['gpt-6-luna'],
+    limits: { 'gpt-6-luna': { contextTokens: 272_000, maxOutputTokens: 64_000 } },
+  }, { home });
+  return createCodexProvider({ config: { home } });
+}
+
+const codexOk = () => sse([
+  { type: 'response.output_text.delta', delta: 'ok' },
+  { type: 'response.completed', response: { usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 } } },
+]);
+const codexModel = /backend-api\/codex\/responses/;
+
+test('Codex says each retry of a dropped connection, on the shared ladder', async (t) => {
+  const codex = codexSignedIn(t);
+  const dropped = () => { throw new TypeError('fetch failed'); };
+  const { sent, events } = await run(codex, {}, [dropped, dropped, codexOk], { model: codexModel });
+  assert.equal(sent.length, 3);
+  assert.equal(text(events), 'ok');
+  const retries = events.filter((e) => e.type === 'retrying');
+  assert.deepEqual(retries.map((e) => [e.status, e.attempt, e.waitMs]), [[null, 1, 400], [null, 2, 2_000]]);
+  assert.match(retries[0].message, /fetch failed/);
+});
+
+test('Codex gives up after three dropped connections', async (t) => {
+  const codex = codexSignedIn(t);
+  const { sent, events } = await run(codex, {}, [() => { throw new TypeError('fetch failed'); }], { model: codexModel });
+  assert.equal(sent.length, MAX_ATTEMPTS);
+  assert.equal(events.filter((e) => e.type === 'retrying').length, MAX_ATTEMPTS - 1);
+  assert.equal(events.at(-1).code, 'connection_failed');
+});
 
 test('the panel names the model that answered after a fallback, and says why', () => {
   const js = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');

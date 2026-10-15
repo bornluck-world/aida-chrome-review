@@ -335,7 +335,17 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
               yield errorEvent(new ProviderError('connection_failed', err.message));
               return;
             }
-            await sleep(400, signal).catch(() => {});
+            // A connection that never landed: the shared ladder, said, as the
+            // other subscriptions do. It waited 0.4 s twice with no word, so
+            // the turn sat still and then failed.
+            const wait = retryWaitFor(null, attempt);
+            yield { type: 'retrying', status: null, attempt: attempt + 1, waitMs: wait.ms, message: err.message };
+            try {
+              await sleep(wait.ms, signal);
+            } catch {
+              yield doneEvent('aborted');
+              return;
+            }
             continue;
           }
 
@@ -566,7 +576,17 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
               yield errorEvent(new ProviderError('connection_failed', err.message));
               return;
             }
-            await sleep(400, signal).catch(() => {});
+            // A connection that never landed: the shared ladder, said, as the
+            // other subscriptions do. It waited 0.4 s twice with no word, so
+            // the turn sat still and then failed.
+            const wait = retryWaitFor(null, attempt);
+            yield { type: 'retrying', status: null, attempt: attempt + 1, waitMs: wait.ms, message: err.message };
+            try {
+              await sleep(wait.ms, signal);
+            } catch {
+              yield doneEvent('aborted');
+              return;
+            }
             continue;
           }
 

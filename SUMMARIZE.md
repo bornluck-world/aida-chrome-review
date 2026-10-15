@@ -313,6 +313,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D314](#d314) | Refresh fetches the subscription's model catalog from the backend: it decides the list, hand-added models stay, new ones arrive unticked; CLI-made records no longer carry a stale list | 2026-10-13 |
 | [D315](#d315) | Codex's built-in fallback model list updated to the backend's current catalog | 2026-10-13 |
 | [D316](#d316) | On a PC without the Codex extension, Refresh no longer overwrites the saved User-Agent with the 0.153.0 floor, which got an old catalog; the floor is now 0.160.0 | 2026-10-13 |
+| [D317](#d317) | The Codex subscription says each retry of a dropped connection ("Could not reach the provider (attempt N)") and waits the shared 0.4 s then 2 s, instead of 0.4 s twice in silence | 2026-10-15 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17116,4 +17117,38 @@ Tests:
 - **3 mutations, all caught.**
 
 Root `npm test`: 1,880 total, 1,865 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
+
+## D317
+
+**The Codex subscription says each retry of a dropped connection — 2026-10-15**
+
+A request that never reached the Codex backend (DNS, a reset, a TLS failure)
+was tried three times like everywhere else, but on a path of its own: a fixed
+0.4 s wait each time and no `retrying` event. The turn sat still for about a
+second and then failed, with none of the "Could not reach the provider
+(attempt N)" lines the Claude subscription, Antigravity and the API-key
+providers show.
+
+- **The shared ladder, said.** Both fetch loops in `providers/codex.js` (the
+  subscription's `/backend-api/codex/responses` and the API key's
+  `/v1/chat/completions`) now take the wait from `retryWaitFor(null, attempt)`,
+  0.4 s then 2 s, and yield `{ type: 'retrying', status: null, attempt,
+  waitMs, message }` first. The panel's existing `retrying` case draws the
+  countdown.
+- **Stop during the wait ends the turn.** The sleep was `.catch(() => {})`,
+  so an abort fell through to another fetch; it now yields `done: aborted`,
+  as the HTTP-error path already did.
+- Unchanged: three attempts in all, then `connection_failed`; nothing is
+  retried once a token has streamed.
+
+Tests:
+
+- **`retry-rule.test.js` (+2).** Codex: two dropped connections then a
+  reply give two `retrying` events, `[null, 1, 400]` and `[null, 2, 2000]`,
+  carrying the fetch message; three drops give `MAX_ATTEMPTS` requests, two
+  `retrying` events and a closing `connection_failed`.
+- **2 mutations, both caught** (no event; a fixed 400 ms wait).
+
+Root `npm test`: 1,890 total, 1,875 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.
