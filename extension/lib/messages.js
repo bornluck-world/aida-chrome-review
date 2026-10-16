@@ -67,6 +67,7 @@ export const MSG = {
   // A file from the computer the web panel is open on, saved into the
   // agent's uploads folder so it has a path here.
   FILE_UPLOAD: 'aida/fileUpload',
+  FILE_PREVIEW: 'aida/filePreview',
   BROWSER_SHOT: 'aida/browserShot',
   DESKTOP_SHOT: 'aida/desktopShot',
   DESKTOP_MONITORS: 'aida/desktopMonitors',

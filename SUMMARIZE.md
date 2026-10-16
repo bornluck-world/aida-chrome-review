@@ -324,6 +324,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D325](#d325) | Measured live on the Claude subscription: `ttl: "1h"` is accepted with no beta header and written as an hour; `claude-opus-5` read its cache 0 of 9 times, while Sonnet 5.5 (9 of 9), Opus 5.5, Haiku 5.5 and Fable 5.1 (2 of 2 each) read every time | 2026-10-16 |
 | [D326](#d326) | Claude's 5m / 1h cache switch is offered only on the models measured reading their cache (Sonnet 5.5, Opus 5.5, Haiku 5.5, Fable 5.1); hidden on the rest, and the hour is not sent to them | 2026-10-16 |
 | [D327](#d327) | Markdown in replies: heading anchors, Setext headings, hard line breaks, syntax colour for fenced code, footnotes and reference links, and Mermaid diagrams drawn in a sandboxed frame and shown as an image | 2026-10-16 |
+| [D328](#d328) | One flow for an attached picture or file in both panels: a pasted picture uploaded from the side panel too, its blob kept for a preview button (pictures and text only), an image's tag putting its line back, and a narrow agent route for a file that never passed through the browser | 2026-10-16 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17781,3 +17782,103 @@ Tests:
   one listener, an open fence drawn, the SVG check, `#` mid-word, the pieces
   losing text, the frame's sandbox header.
 - Full suite: 1,937 total, 1,923 passing, 0 failing, 14 skipped.
+
+## D328
+
+**One flow for an attached picture or file, in both panels — 2026-10-16**
+
+From the checklist's attachments item, as decided earlier the same day:
+
+| | Paste | Browse |
+|---|---|---|
+| **Extension panel** | clipboard → blob kept → uploaded to `.aida/uploads/` → shown in chat, plus its line | the agent's dialog → a path → its line. No blob, no upload |
+| **Web panel** | clipboard → blob kept → uploaded → shown in chat, plus its line | the browser's file input → blob → uploaded → its line |
+
+**A picture is saved from both panels.**
+- `keepImage` no longer returns early outside the web panel. Pasting is the one
+  attachment with no path, and in the side panel the upload simply lands on its
+  own machine.
+- Every picture goes through it: paste, Image…, and both screen captures.
+- In the extension the panel reaches the agent through the worker, whose
+  messages carry JSON, not binary (a Blob arrives as `{}`). So `uploadBlob`
+  sends base64 there (32 MB at most), and the worker's `FILE_UPLOAD` handler
+  turns it back into a Blob (`blobFromBase64`). The web panel still hands over
+  the blob itself.
+
+**Uploaded once, kept as a blob.** The original stays on the item (`blob`),
+beside the resized copy sent inline. The web panel's Browse keeps each `File`
+too. The preview is made from these, so nothing is read twice or fetched back.
+
+**The preview button** (↗, beside ×) is shown only for pictures and
+text-based files, never a PDF or binary. It opens a blob URL in a new tab
+(Chrome will not open a `data:` URL as a page), sets the tab's `opener` to null,
+and revokes the URL after 60 s, since the panel cannot see the tab load.
+
+- **Pictures** are previewed from the original blob when it is a raster type,
+  else from the inline copy.
+- **Text** is always opened as `text/plain`. A blob URL runs with the panel's
+  own origin, so an `.html` or `.svg` opened as itself would run there. An SVG
+  picture is not offered at all.
+- **A file with no blob** (the side panel's Browse, a typed path) is previewed
+  from the agent: `MSG.FILE_PREVIEW` → `POST /files/preview`.
+
+**`/files/preview`, the one route here that returns contents.** `files.js` is
+built on "metadata only": a model reads files through the shell, behind the
+approval card and the execution setting. This route is for the person, not the
+model (no tool calls it), and is held narrow:
+
+- **Only an attached path:** one this agent described through `/files/stat`,
+  `/files/pick` or `/files/upload` since it started (a set, at most 2,000).
+  Anything else is 403 `not_attached`. A token holder could stat a path first,
+  so this narrows reach; it is not a boundary.
+- **Only a raster image whose first bytes match its extension**, or **text**
+  (no NUL in the first 8 KB, valid UTF-8). Text is always `text/plain`.
+  Anything else is 415.
+- **10 MB at most** (413), sent as base64 in JSON so it crosses the worker.
+  Only the size and kind are logged.
+
+**Clicking an image's tag puts its line back** in the draft, as a file's tag
+does. The line now names the picture, the D319 shape: `Image on this machine:
+<path> (<name>) · <size> — the same picture is attached…`. A picture that could
+not be saved has no line, and its tag says so.
+
+**A picture in a sent message** opens in a new tab when clicked, picture types
+only.
+
+**Verified live** in the web panel (a throwaway agent on 8797, headless Chrome
+on 9337):
+- a pasted PNG uploaded, with its line and a preview that opened as a 40×30 image;
+- an `.html` from Browse uploaded and previewed as plain text with no scripts;
+- a typed-path `.html` previewed through the agent as plain text;
+- the image's tag putting its line back after it was cleared from the draft.
+
+The previews were clicked with real mouse events. A script's `.click()` is
+popup-blocked, which a person's click is not. The extension panel's base64
+upload was not run in a real extension.
+
+**Also found and fixed** (its own commit): the Codex tests in
+`subs-codex-claude.test.js` read the real `.aida`. With the real Codex token
+expired, the adapter's refresh took a stub's first response and two tests failed
+every run. They now sign in to a throwaway home (`signedInCodex`) and pass with
+`AIDA_HOME` empty.
+
+Tests:
+
+- **`attach-preview.test.js`** (10), new:
+  - the route shows an attached picture or text and nothing else, and HTML only
+    as text;
+  - the refusals: binary, a PNG whose bytes disagree, over 10 MB;
+  - pick and upload count as attached;
+  - `previewType`;
+  - the worker's base64 upload and both panels' `uploadBlob`;
+  - `keepImage` in both panels, keeping the blob, and its line;
+  - `previewable` and `previewAttachment`: the original blob, text as text, the
+    agent's type held to the two kinds;
+  - `openBlob`; the tags; a sent picture opening.
+- `chat-ui.test.js`: two pins moved, for the tag handler's new form and
+  `turn()`'s length.
+- Mutation-checked, 11 mutations, each caught: any path previewed, HTML as a
+  page, no magic check, no size cap, binary as text, a blob through the worker,
+  an SVG picture previewable, text keeping its type, the agent's type trusted,
+  the line added twice, a line with no path.
+- Full suite: 1,947 total, 1,933 passing, 0 failing, 14 skipped.

@@ -36,25 +36,6 @@ Difficulty, on each point:
   - a local folder copied whole before it is checked (`cpSync`)
   - a GitHub download read whole before the 25 MB check (`arrayBuffer()`)
 
-## feat(attach)
-
-- **medium** · One flow for an attached picture or file in both panels: the extension side panel (on the agent's machine), and the web panel served by the agent (this machine, or another device over Tailscale). **A pasted image is uploaded in both panels**: paste is the one case with no path, and in the side panel the upload goes to the same machine. Today only the web panel uploads (`keepImage` returns early when `!WEB_PANEL`), and the side panel keeps base64 alone.
-
-  | | Paste | Browse |
-  |---|---|---|
-  | **Extension panel** | clipboard → blob kept in the browser → uploaded to `.aida/uploads/` → shown in chat, plus its line | the agent's dialog (`FILE_PICK`) → a path → its line in chat. No blob, no upload |
-  | **Web panel** | clipboard → blob kept in the browser → uploaded to `.aida/uploads/` → shown in chat, plus its line | the browser's file input → blob → uploaded → its line in chat |
-
-  - **Uploaded once.** The blob kept in the browser is what the inline picture and the preview are made from, so nothing is read twice or fetched back from the agent.
-  - **A small preview button** on an attachment's tag, for images and text-based files only (no PDF or binary). It opens `URL.createObjectURL(blob)` in a new tab: a blob URL, because Chrome will not open a `data:` URL as a page. Revoke the URL after a delay, not at once, since the panel cannot see the other tab load it.
-  - **Clicking an image's tag puts its line in the draft**, as a file's tag does: `Image on this machine: <path> (<name>) · <size>`, the D319 shape.
-  - **No blob, so the preview comes from the agent.** The extension panel's Browse and a typed path never pass through the browser. Their preview button asks the agent for the file and opens it as a blob the same way, so every tag gets the same button. The agent side is a read-only route for the attached path: images and text only, with a size cap, refused for anything else. Decided 2026-10-16.
-  - **Where:**
-    - the paste handler (`input` `paste` → `prepareImage` → `keepImage`);
-    - `imageReference`;
-    - the tag bar (`updateAttachmentUI`);
-    - the bubble's `.bubble-image`.
-
 ## feat(manage)
 
 - **medium** · A files previewer under the Manage tab, for `.aida/uploads/` only: list what is there with the name each file was uploaded as (`uploads/index.json`), its size and date, and preview it (image, text, PDF), opened the same blob way in a new tab. Agent side:

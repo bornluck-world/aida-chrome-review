@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { stat } from 'node:fs/promises';
+import { stat, open } from 'node:fs/promises';
 import { isAbsolute, basename, extname, dirname } from 'node:path';
 import { log } from '../logger.js';
 import { lastFileDir, setLastFileDir } from '../panel-state.js';
@@ -24,7 +24,52 @@ import { saveUpload, UPLOAD_MAX_BYTES } from '../uploads.js';
  * Absolute paths only. A relative one has no meaning here — the agent's working
  * directory is its own, not the panel's and not the conversation's — so
  * resolving one would produce a confident answer about the wrong file.
+ *
+ * **One exception, for the person and not the model: `/files/preview`**
+ * (D328). The panel's preview button on an attachment shows the file in a new
+ * tab, and a file picked by the agent's dialog or typed as a path never passed
+ * through the browser, so its bytes have to come from here. It is held as
+ * narrow as it can be: only a path this agent has itself described as
+ * attached (by stat, the dialog or an upload) since it started; only a raster
+ * image or text, the text always sent as text; at most 10 MB. A token holder
+ * could stat a path first, so the first rule narrows reach rather than drawing
+ * a boundary. The model never calls it: it is no tool, and the model still
+ * reads through the shell and its approval.
  */
+
+/** The most a preview sends: a look at a file, not a download of one. */
+export const PREVIEW_MAX_BYTES = 10 * 1024 * 1024;
+
+/** Pictures a browser shows as pictures, by extension and then by their first bytes. */
+const RASTER = {
+  png: { type: 'image/png', magic: (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
+  jpg: { type: 'image/jpeg', magic: (b) => b[0] === 0xff && b[1] === 0xd8 },
+  jpeg: { type: 'image/jpeg', magic: (b) => b[0] === 0xff && b[1] === 0xd8 },
+  gif: { type: 'image/gif', magic: (b) => b.subarray(0, 4).toString('latin1') === 'GIF8' },
+  webp: { type: 'image/webp', magic: (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP' },
+  bmp: { type: 'image/bmp', magic: (b) => b[0] === 0x42 && b[1] === 0x4d },
+  avif: { type: 'image/avif', magic: (b) => b.subarray(4, 12).toString('latin1').startsWith('ftypavi') },
+};
+
+/**
+ * What a preview may show the bytes as, or null.
+ *
+ * A raster image whose bytes agree with its name, or text: no NUL in it and
+ * valid UTF-8. Text goes as `text/plain` whatever its extension, so an `.html`
+ * or `.svg` is shown as its source and never run — a page opened from a blob
+ * runs with the panel's own origin.
+ */
+export function previewType(path, head) {
+  const ext = extname(path).replace(/^\./, '').toLowerCase();
+  if (RASTER[ext]) return RASTER[ext].magic(head) ? RASTER[ext].type : null;
+  if (head.includes(0)) return null;
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(head, { stream: true });
+  } catch {
+    return null;
+  }
+  return 'text/plain; charset=utf-8';
+}
 
 /**
  * One file, as the panel gets to know it. Throws with a `code` and nothing else.
@@ -85,6 +130,14 @@ export function fileRoutes(ctx) {
   const home = ctx?.config?.home;
   const at = home ? { home } : {};
 
+  /** Paths described as attached since the agent started: what `/files/preview` may show. */
+  const attached = new Set();
+  const remember = (file) => {
+    if (attached.size >= 2_000) attached.delete(attached.values().next().value);
+    attached.add(file.path);
+    return file;
+  };
+
   /**
    * Take a file from another computer and attach it by the path it lands at.
    *
@@ -126,7 +179,7 @@ export function fileRoutes(ctx) {
       log.info('file_upload', { bytes: saved.bytes, ext: extname(saved.path) || null });
       // Described like any file here, but *named* as it was sent: the stored
       // name is for the shell, the original is for the person reading the tag.
-      return res.json({ ...(await describe(saved.path)), name: saved.name, stored: saved.stored });
+      return res.json({ ...remember(await describe(saved.path)), name: saved.name, stored: saved.stored });
     } catch (err) {
       if (err?.code === 'too_large') return refuse(413, 'too_large', tooLarge);
       log.warn('file_upload_failed', { code: err?.code });
@@ -141,7 +194,7 @@ export function fileRoutes(ctx) {
       return res.status(400).json({ error: 'invalid_request', detail: 'path must be a non-empty string' });
     }
     try {
-      return res.json(await describe(path.trim()));
+      return res.json(remember(await describe(path.trim())));
     } catch (err) {
       return res.status(err.status ?? 502).json({ error: err.code ?? 'stat_failed', detail: err.message });
     }
@@ -188,7 +241,7 @@ export function fileRoutes(ctx) {
     const failed = [];
     for (const path of picked.paths) {
       try {
-        files.push(await describe(path));
+        files.push(remember(await describe(path)));
       } catch (err) {
         // One unreadable file out of four does not lose the other three. It is
         // named, because silently attaching three of the four you chose is the
@@ -210,6 +263,47 @@ export function fileRoutes(ctx) {
     }
 
     return res.json({ files, ...(failed.length ? { failed } : {}) });
+  });
+
+  /**
+   * An attached file's bytes, for the panel's preview button (D328). The
+   * exception the head of this file describes, and only that: an attached
+   * path, a raster image or text, 10 MB at most. JSON with the bytes in
+   * base64, since in the extension the reply crosses the worker's messaging,
+   * which carries no binary.
+   */
+  router.post('/files/preview', async (req, res) => {
+    const path = typeof req.body?.path === 'string' ? req.body.path.trim() : '';
+    if (!path) return res.status(400).json({ error: 'invalid_request', detail: 'path must be a non-empty string' });
+    if (!attached.has(path)) {
+      return res.status(403).json({ error: 'not_attached', detail: 'Only a file attached in this session of the agent can be previewed. Attach it again.' });
+    }
+    let file;
+    try {
+      file = await describe(path);
+    } catch (err) {
+      return res.status(err.status ?? 502).json({ error: err.code ?? 'stat_failed', detail: err.message });
+    }
+    if (file.bytes > PREVIEW_MAX_BYTES) {
+      return res.status(413).json({ error: 'too_large', detail: `It is over ${PREVIEW_MAX_BYTES / 1048576} MB; open it from the disk instead.` });
+    }
+    let bytes;
+    try {
+      const handle = await open(path, 'r');
+      try {
+        bytes = await handle.readFile();
+      } finally {
+        await handle.close();
+      }
+    } catch (err) {
+      return res.status(502).json({ error: 'read_failed', detail: `Could not read ${file.name}: ${err?.message ?? 'unknown error'}` });
+    }
+    const mediaType = bytes.length > PREVIEW_MAX_BYTES ? null : previewType(path, bytes.subarray(0, 8192));
+    if (!mediaType) {
+      return res.status(415).json({ error: 'not_previewable', detail: `${file.name} is not a picture or text, so it is not shown here.` });
+    }
+    log.info('file_preview', { bytes: bytes.length, kind: mediaType.startsWith('image/') ? 'image' : 'text' });
+    return res.json({ name: file.name, mediaType, bytes: bytes.length, data: bytes.toString('base64') });
   });
 
   return router;

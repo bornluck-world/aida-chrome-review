@@ -52,7 +52,10 @@ export function createHandlers(extras = {}) {
     [MSG.TURN_STOP]: ({ turnId }) => agent.turnStop(turnId),
     [MSG.FILE_STAT]: ({ path }) => agent.statFile({ path }),
     [MSG.FILE_PICK]: () => agent.pickFiles(),
-    [MSG.FILE_UPLOAD]: ({ name, blob }) => agent.uploadFile({ name, blob }),
+    // A Blob from the web panel's page, or base64 from the extension's, whose
+    // messages to the worker carry no binary (D328).
+    [MSG.FILE_UPLOAD]: ({ name, blob, data, mediaType }) => agent.uploadFile({ name, blob: blob ?? agent.blobFromBase64(data, mediaType) }),
+    [MSG.FILE_PREVIEW]: ({ path }) => agent.previewFile({ path }),
     [MSG.BROWSER_SHOT]: ({ id, mode }) => agent.shotPage({ id, mode }),
     [MSG.DESKTOP_SHOT]: ({ mode, monitor }) => agent.shotDesktop({ mode, monitor }),
     [MSG.DESKTOP_MONITORS]: () => agent.desktopMonitors(),

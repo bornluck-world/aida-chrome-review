@@ -415,6 +415,13 @@ function turn(role, text = '', modelName = '', index = null, at = null) {
       // from anything a page or a peer sent.
       img.src = `data:${part.mediaType};base64,${part.data}`;
       img.alt = 'attached image';
+      // Its own size in a new tab, from the bytes it was drawn from (D328).
+      // A picture type only, so nothing opened here can run.
+      if (RASTER_TYPES.has(part.mediaType)) {
+        img.classList.add('is-openable');
+        img.title = 'Open in a new tab';
+        img.addEventListener('click', () => openBlob(blobFromBase64(part.data, part.mediaType)));
+      }
       bubble.append(img);
     }
     const words = text.filter((part) => part?.type === 'text').map((part) => part.text).join('\n');
@@ -5017,7 +5024,9 @@ function fillAttachGroup(groupId, tagsId, items) {
         // The full path lives here rather than on the badge, which is named by
         // the file name for the reason above.
         ? [item.path, 'Click to check it and put its line back in the draft'].join('\n')
-        : item.url;
+        : item.image && item.path
+          ? [item.path, 'Click to put its line back in the draft'].join('\n')
+          : item.url;
 
     /*
      * A tag that can be pressed again, and what pressing it does.
@@ -5031,7 +5040,10 @@ function fillAttachGroup(groupId, tagsId, items) {
      * A tab is not in this list on purpose: it is attached as the line already
      * in your draft, so there is nothing to put back and nothing to check.
      */
-    const again = item.element ? () => reselectElement(item) : item.file ? () => recheckFile(item) : null;
+    const again = item.element ? () => reselectElement(item)
+      : item.file ? () => recheckFile(item)
+        : item.image ? () => restoreImageLine(item)
+          : null;
     if (again) {
       text.className = 'tag-reselect';
       text.setAttribute('role', 'button');
@@ -5045,6 +5057,18 @@ function fillAttachGroup(groupId, tagsId, items) {
       });
     }
     badge.append(text);
+
+    // A look at it in a new tab: pictures and text only (D328).
+    if (previewable(item)) {
+      const look = document.createElement('button');
+      look.type = 'button';
+      look.className = 'tag-preview';
+      look.textContent = '↗';
+      look.title = 'Preview in a new tab';
+      look.setAttribute('aria-label', `Preview ${label} in a new tab`);
+      look.addEventListener('click', () => previewAttachment(item));
+      badge.append(look);
+    }
 
     const drop = document.createElement('button');
     drop.type = 'button';
@@ -5383,8 +5407,18 @@ async function uploadBlob(blob, name) {
   }
   // The blob itself, not base64: in the web panel the handler runs in this
   // page, so it is handed over as it is and streamed from disk by fetch.
-  return send(MSG.FILE_UPLOAD, { name, blob });
+  if (WEB_PANEL) return send(MSG.FILE_UPLOAD, { name, blob });
+  // In the extension the handler is the worker, whose messages carry JSON and
+  // no binary, so the bytes cross as base64 (D328). Held to a size a message
+  // carries comfortably: a pasted picture, not a disk image.
+  if (blob.size > EXTENSION_UPLOAD_MAX_BYTES) {
+    return { ok: false, error: 'too_large', detail: `It is ${formatBytes(blob.size)}; from the side panel the most is ${formatBytes(EXTENSION_UPLOAD_MAX_BYTES)}.` };
+  }
+  return send(MSG.FILE_UPLOAD, { name, data: await blobToBase64(blob), mediaType: blob.type || 'application/octet-stream' });
 }
+
+/** The most the extension panel sends as base64 through the worker. */
+const EXTENSION_UPLOAD_MAX_BYTES = 32 * 1024 * 1024;
 
 /** The agent's cap on one upload, mirrored for the early answer above. */
 const UPLOAD_MAX_BYTES = 1024 * 1024 * 1024;
@@ -5411,7 +5445,8 @@ el('uploadFileInput')?.addEventListener('change', async (event) => {
   const failed = [];
   for (const file of picked) {
     const res = await uploadBlob(file, file.name);
-    if (res.ok) files.push(res.data);
+    // The File stays with it: the preview is made from it, not fetched back.
+    if (res.ok) files.push({ ...res.data, blob: file });
     else failed.push(`${file.name}: ${explainReply(res)}`);
   }
   button.disabled = false;
@@ -5427,7 +5462,7 @@ el('uploadFileInput')?.addEventListener('change', async (event) => {
 });
 
 /**
- * In the web panel, a picture is also saved beside the conversation's files.
+ * A picture is also saved beside the conversation's files, in both panels.
  *
  * It still goes to the model inline, as every picture does; the saved copy is
  * what gives it a path, so a tool can open it and a model that cannot see
@@ -5435,25 +5470,132 @@ el('uploadFileInput')?.addEventListener('change', async (event) => {
  * sent inline: a tool reading it wants every pixel. Its line goes in the draft
  * the way a file's does, which is what keeps the reference in the transcript
  * after the picture itself is spent.
+ *
+ * **Both panels since D328.** Pasting is the one way to attach something that
+ * has no path, and the side panel's upload simply lands on its own machine.
+ * The original blob stays on the item, uploaded once: it is what the preview
+ * is made from, so nothing is read twice or fetched back.
  */
 async function keepImage(item, blob) {
-  if (!WEB_PANEL) return item;
   const res = await uploadBlob(blob, nameWithExtension(item.name, blob.type || item.mediaType));
   if (!res.ok) {
     notice(`${item.name} is attached, but could not be saved on the agent: ${explainReply(res)}`);
-    return item;
+    return { ...item, blob };
   }
-  const kept = { ...item, path: res.data.path, url: res.data.path };
+  const kept = { ...item, blob, path: res.data.path, url: res.data.path, savedName: res.data.name, savedBytes: res.data.bytes };
   const box = el('input');
-  box.value = [imageReference(kept, res.data.bytes), '', box.value].join('\n');
+  box.value = [imageReference(kept), '', box.value].join('\n');
   box.dispatchEvent(new Event('input'));
   return kept;
 }
 
-/** A saved picture, as a line: like a file's, and saying it also came inline. */
-function imageReference(item, bytes) {
-  return `Image on this machine: ${item.path} · ${formatBytes(bytes)}`
+/**
+ * A saved picture, as a line: a file's shape (D319), its name in brackets,
+ * and saying it also came inline.
+ */
+function imageReference(item) {
+  const name = item.savedName ?? item.name;
+  return `Image on this machine: ${item.path}${name ? ` (${name})` : ''} · ${formatBytes(item.savedBytes ?? item.bytes)}`
     + ' — the same picture is attached to this message when the model can see.';
+}
+
+/**
+ * Put a saved picture's line back in the draft, from its tag: what pressing a
+ * file's tag does (D328). A picture that could not be saved has no path and so
+ * no line; the tag says so instead.
+ */
+function restoreImageLine(item) {
+  if (!item.path) {
+    notice(`${item.name} was not saved on the agent, so it has no line — it still goes inline.`);
+    return;
+  }
+  const line = imageReference(item);
+  if (!input.value.includes(line)) {
+    input.value = `${line}\n\n${input.value.replace(/^\s+/, '')}`;
+    input.dispatchEvent(new Event('input'));
+  }
+  input.focus();
+}
+
+/* ---------- previewing an attachment ---------- */
+
+/** Pictures a tab shows as pictures. Not SVG: a page opened from a blob runs with this panel's origin. */
+const RASTER_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/avif']);
+const RASTER_EXTS = new Map([['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['gif', 'image/gif'], ['webp', 'image/webp'], ['bmp', 'image/bmp'], ['avif', 'image/avif']]);
+/** Files shown as their text. Always as `text/plain`, so `.html` and `.svg` are read, never run. */
+const TEXT_EXTS = new Set(`txt text md markdown log out csv tsv json jsonl ndjson yaml yml toml ini cfg conf env properties
+  xml html htm svg css scss less js mjs cjs ts tsx jsx vue py rb go rs java kt kts c h cc cpp hpp cs php
+  sh bash zsh fish ps1 psm1 psd1 bat cmd sql lua pl r swift scala dart diff patch rst tex srt vtt gitignore lock`.split(/\s+/));
+
+/** Whether an attachment gets a preview button: pictures and text only, no PDF or binary. */
+function previewable(item) {
+  if (item.image) return Boolean(item.blob && RASTER_TYPES.has(item.blob.type)) || Boolean(item.data && RASTER_TYPES.has(item.mediaType));
+  if (!item.file) return false;
+  // No extension (a README, a Dockerfile) is tried: the bytes decide.
+  return !item.ext || RASTER_EXTS.has(item.ext) || TEXT_EXTS.has(item.ext);
+}
+
+/** Bytes from base64, as the transcript and the agent's preview carry them. */
+function blobFromBase64(data, type) {
+  const binary = atob(String(data ?? ''));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type });
+}
+
+/** Whether the start of a blob reads as text: no NUL byte, valid UTF-8. */
+async function blobIsText(blob) {
+  const head = new Uint8Array(await blob.slice(0, 8192).arrayBuffer());
+  if (head.includes(0)) return false;
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(head, { stream: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Open a blob in a new tab, and let it go once the tab has had time to load
+ * it. A blob URL rather than a `data:` one, which Chrome will not open as a
+ * page; revoked after a delay rather than at once, because the panel cannot
+ * see the other tab finish loading.
+ */
+function openBlob(blob) {
+  const url = URL.createObjectURL(blob);
+  const tab = window.open(url, '_blank');
+  if (tab) tab.opener = null;
+  else notice('The browser did not open a new tab for the preview.');
+  setTimeout(() => URL.revokeObjectURL(url), PREVIEW_REVOKE_MS);
+}
+
+/** How long a preview's blob URL lives: long past any tab loading it. */
+const PREVIEW_REVOKE_MS = 60_000;
+
+/**
+ * The preview button: the attachment in a new tab, from the blob the panel
+ * already holds — or, for a file that never passed through the browser (the
+ * side panel's Browse, a typed path), from the agent, which shows only an
+ * attached picture or text (`/files/preview`).
+ */
+async function previewAttachment(item) {
+  let blob = null;
+  if (item.image) {
+    blob = item.blob && RASTER_TYPES.has(item.blob.type) ? item.blob : blobFromBase64(item.data, item.mediaType);
+  } else if (item.blob) {
+    const raster = RASTER_EXTS.get(item.ext ?? '');
+    if (raster) blob = new Blob([item.blob], { type: raster });
+    else if (await blobIsText(item.blob)) blob = new Blob([item.blob], { type: 'text/plain;charset=utf-8' });
+    else return notice(`${item.name} is not a picture or text, so it is not previewed.`);
+  } else {
+    const res = await send(MSG.FILE_PREVIEW, { path: item.path });
+    if (!res.ok) return notice(`Could not preview ${item.name}: ${explainReply(res)}`);
+    const type = String(res.data?.mediaType ?? '');
+    // The agent's word on the type, held to the same two kinds here.
+    if (!RASTER_TYPES.has(type) && !type.startsWith('text/plain')) return notice(`${item.name} is not a picture or text, so it is not previewed.`);
+    blob = blobFromBase64(res.data.data, RASTER_TYPES.has(type) ? type : 'text/plain;charset=utf-8');
+  }
+  openBlob(blob);
 }
 
 /**
@@ -5556,8 +5698,9 @@ async function captureScreen(mode, button) {
     const blob = await (await fetch(`data:${res.data.mediaType};base64,${res.data.data}`)).blob();
     const name = mode === 'page' ? 'full page' : 'screenshot';
     // Through the same resizer a picked file goes through: a full-page capture
-    // of a long site is the largest image this panel will ever handle.
-    attachedTabsContext = [...attachedTabsContext, await prepareImage(blob, name)];
+    // of a long site is the largest image this panel will ever handle. And
+    // saved like a pasted picture, so it has a path and a preview (D328).
+    attachedTabsContext = [...attachedTabsContext, await keepImage(await prepareImage(blob, name), blob)];
     updateAttachmentUI();
     el('input')?.focus();
   } catch {
@@ -5617,7 +5760,7 @@ async function captureDesktop(mode, button, monitor = 0) {
 
   try {
     const blob = await (await fetch(`data:${res.data.mediaType};base64,${res.data.data}`)).blob();
-    attachedTabsContext = [...attachedTabsContext, await prepareImage(blob, res.data.label || mode)];
+    attachedTabsContext = [...attachedTabsContext, await keepImage(await prepareImage(blob, res.data.label || mode), blob)];
     updateAttachmentUI();
     el('input')?.focus();
   } catch {

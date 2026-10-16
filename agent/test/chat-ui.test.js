@@ -806,7 +806,7 @@ test('a file tag pressed again checks the file, and a file that is gone loses it
     'an existing line is replaced before a new one is prepended');
 
   // And the tag is a button for both kinds, by the same route.
-  assert.match(panelJs, /item\.file \? \(\) => recheckFile\(item\) : null/);
+  assert.match(panelJs, /: item\.file \? \(\) => recheckFile\(item\)\n\s+: item\.image \? \(\) => restoreImageLine\(item\)/);
   assert.match(panelJs, /text\.className = 'tag-reselect'/);
 });
 
@@ -1293,7 +1293,7 @@ test('the panel keeps its own voice out of the renderer', () => {
   // AIDA talking about the conversation, not part of it. A stray asterisk in
   // an error message must not change how the error reads.
   const turnFn = panelJs.slice(panelJs.indexOf('function turn(role'));
-  assert.match(turnFn.slice(0, 5_000), /plain: role === 'error'/);
+  assert.match(turnFn.slice(0, 6_000), /plain: role === 'error'/);
   assert.match(panelJs, /setBubble\(t\.bubble, 'This turn ended before the reply was written\.', \{ plain: true \}\)/);
 });
 

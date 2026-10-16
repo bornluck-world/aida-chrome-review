@@ -650,6 +650,25 @@ export async function uploadFile({ name, blob }) {
   return request(`/files/upload?${query}`, { method: 'POST', raw: blob });
 }
 
+/**
+ * A file the extension panel sent as base64, made a Blob again for the upload.
+ *
+ * The extension's panel reaches the agent through the worker, and the
+ * worker's messaging carries JSON: a Blob arrives as `{}`. So a picture
+ * pasted there crosses as base64 and is turned back into bytes here (D328).
+ */
+export function blobFromBase64(data, mediaType = 'application/octet-stream') {
+  const binary = atob(String(data ?? ''));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mediaType });
+}
+
+/** An attached file's bytes, for the panel's preview: base64, with its type (D328). */
+export async function previewFile({ path }) {
+  return request('/files/preview', { method: 'POST', body: { path } });
+}
+
 /** What a turn would send to this provider, composed by the agent. */
 export async function previewChat({ provider, model, effort, system, sessionId }) {
   return request('/chat/preview', { method: 'POST', body: { provider, model, effort, system, sessionId } });
