@@ -463,6 +463,27 @@ function signedInClaude(t) {
   return { config: { home } };
 }
 
+/**
+ * A signed-in Codex, in a throwaway `.aida` of its own, for the reason
+ * `signedInClaude` gives: built with no config, the provider read the real
+ * `.aida` beside this checkout, so these tests passed or failed with the
+ * developer's own sign-in. Measured on 2026-10-16: with the real Codex token
+ * expired, the adapter's first call was a refresh to `auth.openai.com`, which
+ * took the stub's first scripted response, and the tool round never came. The
+ * access token is not a JWT, so it has no expiry and nothing is refreshed.
+ */
+function signedInCodex(t) {
+  const home = mkdtempSync(join(tmpdir(), 'aida-codex-'));
+  t?.after?.(() => rmSync(home, { recursive: true, force: true }));
+  saveSub('codex', {
+    refreshToken: 'r-fixture',
+    accessToken: 'a-fixture',
+    accountId: 'acct-fixture',
+    email: 'fixture@example.test',
+  }, { home });
+  return { config: { home } };
+}
+
 test('claude and codex providers implement count(text) and supportsTools: true', async (t) => {
   const { createClaudeSubProvider } = await import('../src/providers/claude.js');
   const { createCodexProvider } = await import('../src/providers/codex.js');
@@ -474,7 +495,7 @@ test('claude and codex providers implement count(text) and supportsTools: true',
   assert.equal(claude.count('hello world'), 2);
   assert.equal(claude.count('function test() { const a = 1; return a; }'), 14);
 
-  const codex = createCodexProvider();
+  const codex = createCodexProvider(signedInCodex(t));
   assert.equal(codex.supportsTools, true, 'codex provider declares supportsTools: true');
   assert.equal(typeof codex.count, 'function', 'codex provider implements count function');
   assert.equal(codex.count(''), 0);
@@ -528,7 +549,7 @@ test('skills requiring tools qualify for claude and codex providers', async (t) 
   const { createCodexProvider } = await import('../src/providers/codex.js');
 
   const claude = createClaudeSubProvider(signedInClaude(t));
-  const codex = createCodexProvider();
+  const codex = createCodexProvider(signedInCodex(t));
 
   const toolRequirement = { requiresTools: true };
   const claudeCapability = {
@@ -629,7 +650,7 @@ test('claude stream handles tool_use events and preserves assistant content bloc
   }
 });
 
-test('codex stream executes tools via executeTool and continues loop to completion', async () => {
+test('codex stream executes tools via executeTool and continues loop to completion', async (t) => {
   const { createCodexProvider } = await import('../src/providers/codex.js');
 
   const originalFetch = globalThis.fetch;
@@ -655,7 +676,7 @@ test('codex stream executes tools via executeTool and continues loop to completi
       }
     };
 
-    const codex = createCodexProvider();
+    const codex = createCodexProvider(signedInCodex(t));
     const executedTools = [];
     const events = [];
     for await (const ev of codex.stream({
@@ -734,7 +755,7 @@ test('claude stream yields thinking events and preserves signature in content bl
   }
 });
 
-test('codex stream yields thinking events from response.reasoning_summary_text.delta', async () => {
+test('codex stream yields thinking events from response.reasoning_summary_text.delta', async (t) => {
   const { createCodexProvider } = await import('../src/providers/codex.js');
 
   const originalFetch = globalThis.fetch;
@@ -749,7 +770,7 @@ test('codex stream yields thinking events from response.reasoning_summary_text.d
       return new Response(ssePayload, { status: 200, headers: { 'content-type': 'text/event-stream' } });
     };
 
-    const codex = createCodexProvider();
+    const codex = createCodexProvider(signedInCodex(t));
     const events = [];
     for await (const ev of codex.stream({
       messages: [{ role: 'user', content: 'Which is bigger?' }],
@@ -796,7 +817,7 @@ test('compactResponsesTools condenses older function_call_output items and keeps
   }
 });
 
-test('codex stream continues beyond 10 rounds without premature exit', async () => {
+test('codex stream continues beyond 10 rounds without premature exit', async (t) => {
   const { createCodexProvider } = await import('../src/providers/codex.js');
 
   const originalFetch = globalThis.fetch;
@@ -823,7 +844,7 @@ test('codex stream continues beyond 10 rounds without premature exit', async () 
       return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
     };
 
-    const codex = createCodexProvider();
+    const codex = createCodexProvider(signedInCodex(t));
     const executedRounds = [];
     const events = [];
 
@@ -852,7 +873,7 @@ test('codex stream continues beyond 10 rounds without premature exit', async () 
   }
 });
 
-test('codex stream halts with tool_loop_stuck on 3 identical tool calls', async () => {
+test('codex stream halts with tool_loop_stuck on 3 identical tool calls', async (t) => {
   const { createCodexProvider } = await import('../src/providers/codex.js');
 
   const originalFetch = globalThis.fetch;
@@ -869,7 +890,7 @@ test('codex stream halts with tool_loop_stuck on 3 identical tool calls', async 
       return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
     };
 
-    const codex = createCodexProvider();
+    const codex = createCodexProvider(signedInCodex(t));
     const executed = [];
     const events = [];
 
@@ -1247,7 +1268,7 @@ test('claude stream reports both input_tokens and output_tokens in done usage', 
   }
 });
 
-test('codex stream reports prompt_tokens and completion_tokens from response.done usage', async () => {
+test('codex stream reports prompt_tokens and completion_tokens from response.done usage', async (t) => {
   const { createCodexProvider } = await import('../src/providers/codex.js');
   const originalFetch = globalThis.fetch;
 
@@ -1262,7 +1283,7 @@ test('codex stream reports prompt_tokens and completion_tokens from response.don
       return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
     };
 
-    const codex = createCodexProvider();
+    const codex = createCodexProvider(signedInCodex(t));
     const events = [];
     for await (const ev of codex.stream({ messages: [{ role: 'user', content: 'test' }] })) {
       events.push(ev);
