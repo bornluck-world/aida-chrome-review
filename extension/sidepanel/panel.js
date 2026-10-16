@@ -7195,6 +7195,28 @@ function watchResumedRun(run, opened) {
   port.postMessage({ type: 'start', jobId: run.jobId });
 }
 
+/**
+ * Leave the turn on screen running, and stop drawing it.
+ *
+ * `port.disconnect()` here means only that this reader is going: the turn is
+ * the agent's, and it carries on. That is the whole difference between this
+ * and Stop, which asks the turn to end by name — and it is why the two had
+ * to be told apart before the picker could be unlocked at all.
+ *
+ * The conversation keeps its mark in `liveTurns`, so the picker still says it
+ * is working and coming back knows what to attach to.
+ *
+ * Every way of putting another conversation on screen goes through here:
+ * opening one, and New (D320).
+ */
+function leaveLiveTurn() {
+  if (!port) return;
+  port.disconnect();
+  port = null;
+  liveTurnId = null;
+  setBusy(false);
+}
+
 /*
  * Which open is the latest, so an older one finishing late does not take the
  * cover off a newer one still reading.
@@ -7240,23 +7262,7 @@ async function openSessionNow(id, { inPlace = false } = {}) {
     return;
   }
 
-  /*
-   * Leave the turn on screen running, and stop drawing it.
-   *
-   * `port.disconnect()` here means only that this reader is going: the turn is
-   * the agent's, and it carries on. That is the whole difference between this
-   * and Stop, which asks the turn to end by name — and it is why the two had
-   * to be told apart before the picker could be unlocked at all.
-   *
-   * The conversation keeps its mark in `liveTurns`, so the picker still says it
-   * is working and coming back knows what to attach to.
-   */
-  if (port) {
-    port.disconnect();
-    port = null;
-    liveTurnId = null;
-    setBusy(false);
-  }
+  leaveLiveTurn();
 
   session = res.data;
   // What this panel has now seen; a sync reloads only when the agent is past it.
@@ -8246,6 +8252,10 @@ async function newSession() {
     showError(el('notice'), `Could not start a conversation: ${explainReply(res)}`, { toggleHidden: true });
     return;
   }
+  // The same as switching: the turn on screen carries on in its own
+  // conversation. Without this, New mid-turn left the composer disabled in the
+  // new one and the old turn drawing into it (D320).
+  leaveLiveTurn();
   session = res.data;
   noteStamp(session.id, session.at);
   // A new conversation starts on what you were last using — the one part of a

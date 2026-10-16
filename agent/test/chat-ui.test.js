@@ -1825,8 +1825,12 @@ test('switching conversations leaves a turn running rather than ending it', () =
 
   // Detach, not stop. The distinction is the whole feature: `port.disconnect()`
   // says this reader is leaving, and Stop asks the turn to end by name.
-  assert.match(body, /port\.disconnect\(\);/);
+  assert.match(body, /leaveLiveTurn\(\);/);
   assert.ok(!/TURN_STOP/.test(body), 'opening another conversation never stops a turn');
+  const leave = panelJs.slice(panelJs.indexOf('function leaveLiveTurn()'));
+  const leaveBody = leave.slice(0, leave.indexOf('\n}'));
+  assert.match(leaveBody, /port\.disconnect\(\);/);
+  assert.ok(!/TURN_STOP/.test(leaveBody), 'leaving never stops a turn');
 
   // And pick the incoming conversation's turn back up, after the transcript is
   // drawn — its snapshot rebuilds the bubble, and doing that first would put
@@ -1844,6 +1848,36 @@ test('switching conversations leaves a turn running rather than ending it', () =
   // The call, not the name: `reattachLiveTurn` itself contains `attachLiveTurn`.
   assert.ok(reBody.indexOf('await refreshLiveTurns();') < reBody.indexOf('\n  attachLiveTurn();'),
     'asked, then attached');
+});
+
+test('New in the middle of a turn leaves the turn running and the composer open (D320)', () => {
+  // Found live: New while a turn ran left the new conversation's box disabled
+  // and the old turn drawing into it, until another conversation was opened.
+  const from = panelJs.indexOf('function leaveLiveTurn()');
+  const src = panelJs.slice(from, panelJs.indexOf('\n}\n', from) + 2);
+  const state = { port: null, liveTurnId: 't-1', busy: [] };
+  const leaveLiveTurn = new Function('state', 'setBusy', `
+    let port = state.port; let liveTurnId = state.liveTurnId;
+    ${src}
+    return () => { leaveLiveTurn(); state.port = port; state.liveTurnId = liveTurnId; };
+  `);
+  // No turn on screen: nothing to leave, and the composer is not touched.
+  leaveLiveTurn(state, (b) => state.busy.push(b))();
+  assert.deepEqual(state.busy, []);
+  // A turn on screen: the reader goes, the turn does not, the box opens.
+  let cut = 0;
+  state.port = { disconnect: () => { cut += 1; } };
+  leaveLiveTurn(state, (b) => state.busy.push(b))();
+  assert.equal(cut, 1);
+  assert.equal(state.port, null);
+  assert.equal(state.liveTurnId, null);
+  assert.deepEqual(state.busy, [false]);
+
+  const start = panelJs.slice(panelJs.indexOf('async function newSession()'));
+  const body = start.slice(0, start.indexOf('\n}\n'));
+  assert.ok(body.indexOf('leaveLiveTurn();') > 0, 'New leaves the turn');
+  assert.ok(body.indexOf('leaveLiveTurn();') < body.indexOf('session = res.data;'), 'before the new conversation is put on screen');
+  assert.ok(!/TURN_STOP/.test(body), 'and never stops it');
 });
 
 test('a dropped socket does not end a turn the agent is still running', () => {

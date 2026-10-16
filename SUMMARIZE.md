@@ -316,6 +316,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D317](#d317) | The Codex subscription says each retry of a dropped connection ("Could not reach the provider (attempt N)") and waits the shared 0.4 s then 2 s, instead of 0.4 s twice in silence | 2026-10-15 |
 | [D318](#d318) | Every finished command card has a Rerun button: the agent reruns the recorded command in the conversation folder with no model call, the click as the approval, and writes it as the user's own line | 2026-10-15 |
 | [D319](#d319) | An attached file's line carries its name in brackets after the path, so an upload stored as `<time>-<hash>` keeps the name it was given; the read hint names no shell command | 2026-10-16 |
+| [D320](#d320) | New in the middle of a turn left the new conversation's composer disabled and the old turn drawing into it; New now lets go of the turn as opening a conversation does | 2026-10-16 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17282,4 +17283,47 @@ Tests:
 - **1 mutation, caught.**
 
 Root `npm test`: 1,910 total, 1,895 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
+
+## D320
+
+**New mid-turn leaves the composer working — 2026-10-16**
+
+Reported: with a turn running, pressing New gave a conversation whose chat box
+did not work. Switching to a conversation that was not busy was the only way
+out.
+
+**Cause.** Opening another conversation lets go of the turn on screen:
+`port.disconnect()`, `port = null`, `liveTurnId = null`, `setBusy(false)`. The
+turn carries on at the agent and keeps its mark in `liveTurns`. **`newSession`
+never did any of this.** So the panel-wide `turnInFlight` stayed true, and the
+new conversation opened with the box disabled and Stop showing. The old turn's
+port also stayed connected and kept drawing into the new conversation's screen,
+until the turn ended or another conversation was opened.
+
+**Fix.** The four lines became `leaveLiveTurn()`, called by `openSessionNow`
+and by `newSession`. `newSession` calls it after the agent has created the
+conversation and before the conversation is put on screen. It still never sends
+`TURN_STOP`: the turn finishes in its own conversation.
+
+Checked live, with headless Chrome against a throwaway agent, a fake streaming
+model and the web panel:
+
+- **Old code:** after New, the box was disabled and Stop was showing, reproducing
+  the report.
+- **Fix:** after New, the box was enabled and Send was back. Picking the model
+  and sending in the new conversation streamed its own reply while the first
+  turn still ran.
+
+Tests:
+
+- **`chat-ui.test.js`:**
+  - +1, `leaveLiveTurn` lifted and run: nothing happens with no turn on screen;
+    with one, the reader goes, the box opens, and the turn is never stopped.
+    It also checks that `newSession` calls it before the new conversation goes
+    on screen.
+  - The switching test now checks the helper.
+- **2 mutations, both caught.**
+
+Root `npm test`: 1,911 total, 1,896 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.
