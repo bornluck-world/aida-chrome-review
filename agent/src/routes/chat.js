@@ -494,27 +494,34 @@ function serviceTierFor(session, provider, model) {
 
 /**
  * The cache length a turn asks for: `1h` only when this conversation chose it
- * for **this provider**, and the provider offers it (D306). Claude alone does.
- * Bound to the provider as the service tier is to the model, so a subagent
- * call answered elsewhere does not carry it there.
+ * for **this provider**, and the provider offers it on **this model** (D306,
+ * D326). Claude alone does, on the models in `cacheTtlModels`; a provider
+ * that lists none offers it on all of its models. Bound to the provider as the
+ * service tier is to the model, so a subagent call answered elsewhere does not
+ * carry it there.
  */
-function cacheTtlFor(session, provider) {
+function cacheTtlFor(session, provider, model = null) {
   if (session?.cacheTtl !== '1h' || session.provider !== provider.name) return null;
+  return hourOffered(provider, model) ? '1h' : null;
+}
+
+/** Whether a provider offers the hour on this model (D326). */
+function hourOffered(provider, model = null) {
   const offered = provider.options?.cacheTtls;
-  return Array.isArray(offered) && offered.includes('1h') ? '1h' : null;
+  if (!Array.isArray(offered) || !offered.includes('1h')) return false;
+  const models = provider.options?.cacheTtlModels;
+  return !Array.isArray(models) || models.includes(model ?? provider.model);
 }
 
 /**
  * A subagent call on a model its Agents row chose carries that row's cache
  * length instead of the conversation's (`delegated.cacheTtl`, set only then).
  */
-function turnCacheTtl(session, provider, delegated) {
+function turnCacheTtl(session, provider, delegated, model = null) {
   if (delegated && Object.hasOwn(delegated, 'cacheTtl')) {
-    if (delegated.cacheTtl !== '1h') return null;
-    const offered = provider.options?.cacheTtls;
-    return Array.isArray(offered) && offered.includes('1h') ? '1h' : null;
+    return delegated.cacheTtl === '1h' && hourOffered(provider, model) ? '1h' : null;
   }
-  return cacheTtlFor(session, provider);
+  return cacheTtlFor(session, provider, model);
 }
 
 /**
@@ -1008,7 +1015,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         // writes before any turn; only Codex reads it.
         serviceTier: serviceTierFor(session, provider, model),
         // Claude's cache length, when this conversation chose an hour (D306).
-        cacheTtl: turnCacheTtl(session, provider, delegated),
+        cacheTtl: turnCacheTtl(session, provider, delegated, model),
         signal: turn.signal,
         sessionId: session?.id ?? body.sessionId ?? null,
         // Codex's `prompt_cache_key`, as the record holds it (D283).
@@ -1356,7 +1363,7 @@ export function chatRoutes(ctx) {
       // reasoning effort actually being sent, the thinking toggle. Resolved by
       // the same code the turn runs, so this is a view of the request rather
       // than a second opinion about it.
-      parameters: describeTurn(provider, tools, model, effort, serviceTierFor(session, provider, model), cacheTtlFor(session, provider)),
+      parameters: describeTurn(provider, tools, model, effort, serviceTierFor(session, provider, model), cacheTtlFor(session, provider, model)),
       // As it goes out. An adapter that adds to the system text on the way —
       // Claude's subscription puts its billing line first — says so through
       // `wireSystem`, or this pane, its count and the token count beside it

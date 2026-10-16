@@ -99,6 +99,15 @@ export function systemBlocks(parts, cacheTtl = null) {
 export const CACHE_TTLS = ['5m', '1h'];
 
 /**
+ * The models the hour is offered on: the ones measured reading their cache
+ * back on the subscription (D325). `claude-opus-5` wrote its whole prefix
+ * again on every request and read 0 of 9, so a longer cache only costs more
+ * there; it and every model not measured keep five minutes, and the panel
+ * hides the switch for them.
+ */
+export const CACHE_TTL_MODELS = ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-1'];
+
+/**
  * One breakpoint's `cache_control`. Five minutes is the wire's default and is
  * sent as it always was, with no `ttl`; an hour says so.
  */
@@ -744,8 +753,9 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     // control for both kinds. A subscription's rung is per subscription rather
     // than per model, which is why there is no `byModel` here.
     // `cacheTtls`: the cache lengths a conversation can pick for this
-    // subscription, which is where the panel offers the 5m / 1h switch (D306).
-    get options() { return { efforts: EFFORTS, effort: currentEffort(), cacheTtls: CACHE_TTLS }; },
+    // subscription, which is where the panel offers the 5m / 1h switch (D306);
+    // `cacheTtlModels`, the models it is offered on (D326).
+    get options() { return { efforts: EFFORTS, effort: currentEffort(), cacheTtls: CACHE_TTLS, cacheTtlModels: CACHE_TTL_MODELS }; },
     describe,
     wireSystem,
     stream,

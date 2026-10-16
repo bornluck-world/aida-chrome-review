@@ -322,6 +322,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D323](#d323) | Browse's file dialog comes to the front every time: on macOS it is asked by a small app of its own, on Windows it opens on the pointer's screen and asks for the foreground with an Alt tap when refused | 2026-10-16 |
 | [D324](#d324) | `coveredByCapture` read a Windows path whole off Windows, so a narrowed capture said `C:\tools\node.exe` was outside it; the name is now split on either separator. The suite's last standing failure on macOS | 2026-10-16 |
 | [D325](#d325) | Measured live on the Claude subscription: `ttl: "1h"` is accepted with no beta header and written as an hour; `claude-opus-5` read its cache 0 of 9 times, while Sonnet 5.5 (9 of 9), Opus 5.5, Haiku 5.5 and Fable 5.1 (2 of 2 each) read every time | 2026-10-16 |
+| [D326](#d326) | Claude's 5m / 1h cache switch is offered only on the models measured reading their cache (Sonnet 5.5, Opus 5.5, Haiku 5.5, Fable 5.1); hidden on the rest, and the hour is not sent to them | 2026-10-16 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17619,3 +17620,47 @@ requests (2 of 2)**. The miss is limited to the older `claude-opus-5`.
 
 Then, also three requests each: **`claude-haiku-5-5`** wrote 54,930 and read
 it back 2 of 2; **`claude-fable-5-1`** wrote 52,230 and read it back 2 of 2.
+
+## D326
+
+**The hour-long cache is offered only where the cache is read — 2026-10-16**
+
+Asked for after D325: hide the cache dropdown on other models, and keep it for
+`claude-sonnet-5-5`, `claude-opus-5-5`, `claude-haiku-5-5` and
+`claude-fable-5-1`, the four measured reading their cache back.
+
+Until now the switch was a provider choice (D306): every Claude model showed it,
+and a conversation's `1h` was sent whatever model answered. On `claude-opus-5`,
+which reads 0 of 9, an hour only made each rewrite of the prefix cost more.
+
+**Agent.**
+
+- `claude.js` publishes `options.cacheTtlModels` (`CACHE_TTL_MODELS`, the four)
+  beside `cacheTtls`.
+- `hourOffered(provider, model)` in `routes/chat.js` is true when the provider
+  offers `1h` and the model is listed. A provider that lists no models offers it
+  on all of them, so nothing else changes. With no model named, the provider's
+  default decides.
+- `cacheTtlFor` and `turnCacheTtl` take the turn's model. So a stored `1h` is
+  not sent to an unlisted model: not on the conversation's own turn, not on an
+  Agents row's hour, and not in Overview's line.
+- The record keeps `cacheTtl: '1h'`. Switching back to a listed model sends it
+  again.
+
+**Panel.** `renderChatCache(providers, provider, model)` shows the dropdown only
+for a listed model, as `renderChatFast` does for Codex's tier. Hidden, it saves
+five minutes on Apply. An Agents row's cache select follows the row's model, or
+the provider's default when the row has none.
+
+Tests:
+
+- **`cache-ttl.test.js`:**
+  - +1: the list as published; the wire refused for Opus 5 (named, as the
+    default, and through an agent row) and given for listed models, including a
+    listed default; a provider without a list offers it on all; the panel's
+    switch shown on Opus 5.5 and hidden on Opus 5; the agent row's check.
+  - The provider-binding test lifts `hourOffered` with `cacheTtlFor`.
+  - Mutation-checked: the server ignoring the model, the agent row ignoring it,
+    the default not resolved, the panel ignoring it, the agent row's select
+    ignoring it, the list not published. Each fails a test.
+- Full suite: 1,919 total, 1,905 passing, 0 failing, 14 skipped.

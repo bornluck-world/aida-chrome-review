@@ -108,8 +108,8 @@ test('the panel: a 5m / 1h dropdown beside the rung, only where offered, saved w
 
 test('the hour is bound to the conversation\'s own provider, even against one that offers it too', () => {
   const chat = readFileSync(new URL('../src/routes/chat.js', import.meta.url), 'utf8');
-  const at = chat.indexOf('function cacheTtlFor(');
-  const cacheTtlFor = new Function(`${chat.slice(at, chat.indexOf('\n}\n', at) + 2)}; return cacheTtlFor;`)();
+  const lift = (name) => { const at = chat.indexOf(`function ${name}(`); return chat.slice(at, chat.indexOf('\n}\n', at) + 2); };
+  const cacheTtlFor = new Function(`${lift('cacheTtlFor')}${lift('hourOffered')}; return cacheTtlFor;`)();
   const claude = { name: 'claude', options: { cacheTtls: ['5m', '1h'] } };
   const another = { name: 'claude-work', options: { cacheTtls: ['5m', '1h'] } };
   const session = { provider: 'claude', cacheTtl: '1h' };
@@ -118,3 +118,41 @@ test('the hour is bound to the conversation\'s own provider, even against one th
   assert.equal(cacheTtlFor({ provider: 'claude', cacheTtl: null }, claude), null);
   assert.equal(cacheTtlFor(null, claude), null);
 });
+
+test('the hour is offered only on the models measured reading their cache (D326)', async () => {
+  // D325: Sonnet 5.5, Opus 5.5, Haiku 5.5 and Fable 5.1 read their cache back
+  // every time; Opus 5 wrote it again on every request. A longer cache there
+  // only costs more, so neither the switch nor the wire offers it.
+  const { CACHE_TTL_MODELS, createClaudeSubProvider } = await import('../src/providers/claude.js');
+  assert.deepEqual(CACHE_TTL_MODELS, ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-1']);
+  assert.deepEqual(createClaudeSubProvider({ config: {} }).options.cacheTtlModels, CACHE_TTL_MODELS, 'published beside cacheTtls');
+
+  const chat = readFileSync(new URL('../src/routes/chat.js', import.meta.url), 'utf8');
+  const lift = (name) => { const at = chat.indexOf(`function ${name}(`); return chat.slice(at, chat.indexOf('\n}\n', at) + 2); };
+  const { cacheTtlFor, turnCacheTtl } = new Function(`${lift('cacheTtlFor')}${lift('hourOffered')}${lift('turnCacheTtl')}; return { cacheTtlFor, turnCacheTtl };`)();
+  const claude = { name: 'claude', model: 'claude-opus-5', options: { cacheTtls: ['5m', '1h'], cacheTtlModels: CACHE_TTL_MODELS } };
+  const session = { provider: 'claude', cacheTtl: '1h' };
+  assert.equal(cacheTtlFor(session, claude, 'claude-sonnet-5-5'), '1h');
+  assert.equal(cacheTtlFor(session, claude, 'claude-opus-5'), null, 'a stored hour does not reach Opus 5');
+  assert.equal(cacheTtlFor(session, claude, null), null, 'nor the provider\'s default when that is Opus 5');
+  assert.equal(cacheTtlFor(session, { ...claude, model: 'claude-haiku-5-5' }, null), '1h', 'the provider\'s default when that is listed');
+  assert.equal(turnCacheTtl(session, claude, { cacheTtl: '1h' }, 'claude-opus-5'), null, 'nor an agent row\'s hour');
+  assert.equal(turnCacheTtl(session, claude, { cacheTtl: '1h' }, 'claude-fable-5-1'), '1h');
+  const unlisted = { name: 'claude', options: { cacheTtls: ['5m', '1h'] } };
+  assert.equal(cacheTtlFor(session, unlisted, 'anything'), '1h', 'a provider that lists no models offers it on all');
+
+  // The panel's switch follows the model in the picker, and so does an agent row's.
+  const js = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  const fn = (name) => { const at = js.indexOf(`function ${name}(`); return js.slice(at, js.indexOf('\n}\n', at) + 2); };
+  const nodes = { chatModelCache: { hidden: true, value: '' } };
+  const panel = new Function('el', 'session', `let appliedCacheHour = false; ${fn('renderChatCache')} return { renderChatCache, applied: () => appliedCacheHour };`)(
+    (id) => nodes[id], { cacheTtl: '1h', provider: 'claude', model: 'claude-opus-5-5' });
+  const providers = [claude];
+  panel.renderChatCache(providers, 'claude', 'claude-opus-5-5');
+  assert.deepEqual([nodes.chatModelCache.hidden, nodes.chatModelCache.value, panel.applied()], [false, '1h', true]);
+  panel.renderChatCache(providers, 'claude', 'claude-opus-5');
+  assert.deepEqual([nodes.chatModelCache.hidden, nodes.chatModelCache.value, panel.applied()], [true, '', false], 'hidden on Opus 5, so Apply saves five minutes');
+  assert.match(js, /renderChatCache\(providers, provider, model\);/, 'redrawn with the model the picker shows');
+  assert.match(fn('agentTuning'), /hourModels\.includes\(row\.model \?\? item\?\.model\)/);
+});
+

@@ -10154,7 +10154,7 @@ function renderChatEffort(providers) {
     select.disabled = true;
     appliedEffort = 'none';
     renderChatFast(providers, null, null);
-    renderChatCache(providers, null);
+    renderChatCache(providers, null, null);
     return;
   }
 
@@ -10187,7 +10187,7 @@ function renderChatEffort(providers) {
     : `Reasoning effort for ${model}`;
   appliedEffort = select.value;
   renderChatFast(providers, provider, model);
-  renderChatCache(providers, provider);
+  renderChatCache(providers, provider, model);
 }
 
 /**
@@ -10210,16 +10210,18 @@ function renderChatFast(providers, provider, model) {
 
 /**
  * Claude's prompt-cache length, a dropdown beside the rung, shown only for a
- * provider that offers a choice (D306). 5m sends no `ttl`; 1h sends
+ * model the provider offers the hour on (D306, D326): its `cacheTtlModels`,
+ * or every model when it lists none. 5m sends no `ttl`; 1h sends
  * `ttl: "1h"`. Reads 1h when this conversation has it and is bound to this
- * provider — any of its models, since the cache length is not a property of
- * one. Stored as the conversation's `cacheTtl`.
+ * provider. Stored as the conversation's `cacheTtl`.
  */
-function renderChatCache(providers, provider) {
+function renderChatCache(providers, provider, model) {
   const cache = el('chatModelCache');
   if (!cache) return;
   const item = providers.find((p) => p.name === provider);
-  const offered = Array.isArray(item?.options?.cacheTtls) && item.options.cacheTtls.includes('1h');
+  const models = item?.options?.cacheTtlModels;
+  const offered = Array.isArray(item?.options?.cacheTtls) && item.options.cacheTtls.includes('1h')
+    && (!Array.isArray(models) || models.includes(model));
   cache.hidden = !offered;
   const on = offered && session?.cacheTtl === '1h' && session.provider === provider;
   cache.value = on ? '1h' : '';
@@ -10819,7 +10821,9 @@ function agentTuning(row, save) {
     effort.addEventListener('change', () => save({ effort: effort.value }));
     out.push(effort);
   }
-  if (Array.isArray(item?.options?.cacheTtls) && item.options.cacheTtls.includes('1h')) {
+  const hourModels = item?.options?.cacheTtlModels;
+  if (Array.isArray(item?.options?.cacheTtls) && item.options.cacheTtls.includes('1h')
+    && (!Array.isArray(hourModels) || hourModels.includes(row.model ?? item?.model))) {
     const cache = document.createElement('select');
     cache.className = 'agent-cache';
     cache.setAttribute('aria-label', 'Claude cache length for this agent');
