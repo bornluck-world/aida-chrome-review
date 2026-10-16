@@ -16,7 +16,6 @@ Difficulty, on each point:
 
 ## decide
 
-- **medium** · Give a subagent call a token or cost cap; today it has none — D265. If added: `fix(subagents)`.
 - **medium** · Queue a call to a busy child instead of answering `busy` at once (declined in D265; D266 queues only a turn's own siblings for a slot) — D265. If queued: `feat(subagents)`.
 
 ## feat(subagents)

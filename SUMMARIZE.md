@@ -14232,6 +14232,9 @@ Live, in headless Chrome on a separate agent: 22 checks, all passing.
 Root `npm test`: 1,483 total, 1,468 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.
 
+**Decided later (2026-10-16): no token or cost cap on a subagent call.** A call
+spends what its turn spends, as any turn in that conversation would. The
+offer of a cap was parked on the checklist and is closed.
 
 ## D266
 
