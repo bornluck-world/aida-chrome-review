@@ -16,6 +16,16 @@
 # apartment or the invisible owner window — the three things that make the
 # Windows file long. This one passes two arguments in and hands the answer on.
 #
+# **Asked by an app of its own, so it is in front.** Run by `osascript`, the
+# dialog belongs to a process macOS never puts in front, and it opened behind
+# the browser; asking the Finder to host it fixed that only once an Automation
+# permission was granted, and opened behind again whenever it was not. So
+# pick.applescript is compiled into a small app, "AIDA Files", kept in the
+# user's Caches and rebuilt when the script changes, and launched with `open`.
+# LaunchServices brings an app it launches to the front, the dialog is that
+# app's own, and nothing has to be allowed. `osascript` is what is left when
+# the app cannot be built or launched.
+#
 # **A symlink stays a symlink.** pick.ps1 turns on `DereferenceLinks` because a
 # `.lnk` is a few hundred bytes of link data the model would read instead of
 # the file. There is nothing to turn on here: a Finder alias is resolved by
@@ -61,9 +71,76 @@ if [ -n "$START_IN" ] && [ ! -d "$START_IN" ]; then
   START_IN=
 fi
 
-# Both through `argv`, never interpolated into the script's text. A folder
-# named `" & do shell script "` is a name somebody is allowed to give a folder,
-# and building the source around it would make it a command.
+# Arguments go in through `--env` and `argv`, never interpolated into the
+# script's text. A folder named `" & do shell script "` is a name somebody is
+# allowed to give a folder, and building the source around it would make it a
+# command.
+
+# The app, built from pick.applescript and named by a hash of it, so an edited
+# script is a new app rather than a stale one. Built beside its final place
+# and moved in, so a build cut short never leaves half an app to launch.
+CACHE=${AIDA_PICK_CACHE:-$HOME/Library/Caches/AIDA}
+APP=
+if command -v osacompile >/dev/null 2>&1 && command -v shasum >/dev/null 2>&1; then
+  hash=$(shasum "$HERE/pick.applescript" | cut -c1-16)
+  APP="$CACHE/pick-$hash/AIDA Files.app"
+  if [ ! -d "$APP" ]; then
+    build=
+    if mkdir -p "$CACHE" && build=$(mktemp -d "$CACHE/build.XXXXXX") \
+      && osacompile -o "$build/AIDA Files.app" "$HERE/pick.applescript" >/dev/null 2>&1; then
+      rm -rf "$CACHE"/pick-*
+      mv "$build" "$CACHE/pick-$hash" 2>/dev/null
+    fi
+    [ -n "$build" ] && rm -rf "$build"
+    [ -d "$APP" ] || APP=
+  fi
+fi
+
+if [ -n "$APP" ]; then
+  WORK=$(mktemp -d "${TMPDIR:-/tmp}/aida-pick.XXXXXX") || WORK=
+fi
+
+if [ -n "$APP" ] && [ -n "$WORK" ]; then
+  ANSWER="$WORK/answer.json"
+  # `open` starts the app, so it is not this script's child and the agent's
+  # tree kill does not reach it. A dialog left open too long is closed here:
+  # the agent sends TERM before it kills, and the app said its pid on the way
+  # up. Its own pid only, so another agent's dialog is left alone.
+  close_app() {
+    if [ -s "$ANSWER.pid" ]; then
+      kill "$(cat "$ANSWER.pid")" 2>/dev/null
+    fi
+    rm -rf "$WORK"
+  }
+  trap 'close_app; exit 0' TERM INT HUP
+
+  # In the background and waited on, because bash runs a trap only between
+  # commands: a foreground `open -W` would hold it off until the dialog closed.
+  # `AIDA_PICK_OPEN_FLAGS` is for the tests, which launch without taking the
+  # front from whoever is running them.
+  # shellcheck disable=SC2086
+  open -n -W ${AIDA_PICK_OPEN_FLAGS:-} \
+    --env "AIDA_PICK_TITLE=$TITLE" --env "AIDA_PICK_START=$START_IN" --env "AIDA_PICK_OUT=$ANSWER" \
+    -a "$APP" >/dev/null 2>&1 &
+  wait $!
+  status=$?
+  trap - TERM INT HUP
+
+  if [ -s "$ANSWER" ]; then
+    cat "$ANSWER"
+    rm -rf "$WORK"
+    exit 0
+  fi
+  rm -rf "$WORK"
+  # Launched and gone without a word: quit from the Dock, or it crashed. The
+  # person has seen a dialog and closed it, so a second one is not opened.
+  if [ $status -eq 0 ]; then
+    printf '{"ok":true,"cancelled":"dismissed"}'
+    exit 0
+  fi
+  # Not launched at all, so on to osascript.
+fi
+
 out=$(osascript "$HERE/pick.applescript" "$TITLE" "$START_IN" 2>/dev/null)
 status=$?
 

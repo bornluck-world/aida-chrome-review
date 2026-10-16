@@ -110,6 +110,17 @@ const PLATFORMS = {
 const PICK_TIMEOUT_MS = 5 * 60_000;
 
 /**
+ * How long `pick.sh` gets to close its dialog before the tree kill.
+ *
+ * On macOS the dialog is an app `open` launched (pick.sh says why), so it is
+ * no descendant of the script and the tree kill cannot reach it. TERM first:
+ * the script traps it and closes the app by the pid the app wrote down. Then
+ * the kill, for whatever did not listen. Windows has no TERM to send and no
+ * such app: `taskkill /T` is the whole cleanup there.
+ */
+const TERM_GRACE_MS = 1_000;
+
+/**
  * What the script said, as the shape the route wants.
  *
  * Its own function because the interesting part of it is a trap that only
@@ -208,6 +219,7 @@ export function createFilePicker({ shells, platform = process.platform, timeoutM
         out = await new Promise((resolve, reject) => {
           let timer = null;
           let timedOut = false;
+          let closed = false;
           const child = spawn(
             command,
             target.args(target.script, { startIn, title }),
@@ -242,6 +254,7 @@ export function createFilePicker({ shells, platform = process.platform, timeoutM
           });
 
           child.on('close', (code) => {
+            closed = true;
             if (timer) clearTimeout(timer);
             if (timedOut) {
               return reject(Object.assign(
@@ -261,7 +274,18 @@ export function createFilePicker({ shells, platform = process.platform, timeoutM
             resolve(String(stdout).trim());
           });
 
-          timer = setTimeout(() => { timedOut = true; killTree(child.pid); }, timeoutMs);
+          timer = setTimeout(() => {
+            timedOut = true;
+            if (process.platform === 'win32') return killTree(child.pid);
+            try {
+              process.kill(-child.pid, 'SIGTERM');
+            } catch {
+              /* already gone */
+            }
+            // Only while it is still there: a group id is reused once its
+            // processes are gone, and the next owner is somebody else's.
+            setTimeout(() => { if (!closed) killTree(child.pid); }, TERM_GRACE_MS).unref();
+          }, timeoutMs);
         });
       } finally {
         open = false;

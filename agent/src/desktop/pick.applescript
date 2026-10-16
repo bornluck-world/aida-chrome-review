@@ -8,6 +8,15 @@
 --
 -- Answers with one line of JSON, the same contract pick.ps1 follows: a
 -- dismissed dialog is `ok:true` with a reason, never a failure.
+--
+-- **Two ways in, one dialog.** pick.sh first compiles this file into a small
+-- app, "AIDA Files", and launches it with `open`: an app started that way is
+-- brought to the front by LaunchServices, and the panel it puts up is its own,
+-- so it is in front every time and no permission is asked for. The arguments
+-- then come in the environment (an applet's run handler gets no argv) and the
+-- answer goes to a file, since an app has no stdout to read. Run by
+-- `osascript` instead — the fallback when the app cannot be built or launched
+-- — it takes argv and returns the line, as it always did.
 
 -- JSON, built here rather than in bash.
 --
@@ -36,7 +45,7 @@ on esc(s)
   return out
 end esc
 
--- Put the panel up, and put it in front.
+-- Put the panel up, and put it in front: the osascript route.
 --
 -- **Whoever dispatches `choose file` owns the panel**, and that decides whether
 -- anybody ever sees it. Measured: run by `osascript`, the owner is `osascript`,
@@ -75,19 +84,51 @@ on chooseFiles(thePrompt, startIn)
     if errNum is -128 then error errText number -128
   end try
 
+  return my chooseHere(thePrompt, startIn)
+end chooseFiles
+
+-- Asked by whoever runs this script: the app, or osascript as a last resort.
+on chooseHere(thePrompt, startIn)
   if startIn is "" then
     return choose file with prompt thePrompt with multiple selections allowed
   else
     return choose file with prompt thePrompt default location (POSIX file startIn) with multiple selections allowed
   end if
-end chooseFiles
+end chooseHere
 
 on run argv
-  set thePrompt to item 1 of argv
-  set startIn to item 2 of argv
+  -- Checked before argv is touched: in the app there is no argv to read, and
+  -- reading it fails.
+  set answerPath to system attribute "AIDA_PICK_OUT"
+  if answerPath is not "" then return my runAsApp(answerPath)
+  return my answerFor(item 1 of argv, item 2 of argv, true)
+end run
 
+-- Launched as the "AIDA Files" app by pick.sh.
+on runAsApp(answerPath)
+  -- Its pid, so pick.sh can close it when the dialog is left open too long:
+  -- `open` started it, so it is nobody's child and a tree kill misses it.
+  -- `$PPID` of the shell `do shell script` runs is this app.
+  do shell script "echo $PPID > " & quoted form of (answerPath & ".pid")
+  -- Already in front when `open` launched it; said again in case the person
+  -- clicked elsewhere while it was starting.
+  activate
+  set answer to my answerFor(system attribute "AIDA_PICK_TITLE", system attribute "AIDA_PICK_START", false)
+  set f to open for access (POSIX file answerPath) with write permission
+  set eof of f to 0
+  write answer to f as «class utf8»
+  close access f
+end runAsApp
+
+-- The dialog, and its answer as one line of JSON. `viaFinder` is for the
+-- osascript route only: the app is in front already and asks itself.
+on answerFor(thePrompt, startIn, viaFinder)
   try
-    set chosen to my chooseFiles(thePrompt, startIn)
+    if viaFinder then
+      set chosen to my chooseFiles(thePrompt, startIn)
+    else
+      set chosen to my chooseHere(thePrompt, startIn)
+    end if
   on error errText number errNum
     -- One clause, and the number is a parameter on it: AppleScript has no
     -- `on error number -128` to catch the cancel separately with.
@@ -112,4 +153,4 @@ on run argv
   end repeat
 
   return "{\"ok\":true,\"paths\":[" & acc & "]}"
-end run
+end answerFor

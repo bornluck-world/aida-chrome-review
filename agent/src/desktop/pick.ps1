@@ -78,10 +78,38 @@ $owner.ShowInTaskbar = $false
 $owner.TopMost = $true
 $owner.Opacity = 0
 $owner.Size = New-Object System.Drawing.Size(1, 1)
+# Where the pointer is, which is over the Browse button that was just pressed.
+# The dialog opens on its owner's screen, and an owner left at the default
+# place puts it on the main screen while the browser is on another one.
+$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
+$owner.Location = [System.Windows.Forms.Cursor]::Position
+
+<#
+  In front *and* the one being typed into.
+
+  Topmost keeps the dialog above the browser, but Windows can still refuse a
+  background process the foreground, and then the dialog is under other
+  topmost windows and the keyboard stays with the browser. Windows lifts that
+  lock when Alt is pressed (the LockSetForegroundWindow documentation says
+  so). So when `Activate()` did not take — `ActiveForm` reads the foreground
+  window, and it is not ours — one Alt tap is sent and it is asked again. Alt
+  types nothing. Through WScript.Shell, not P/Invoke, for the reason given
+  above.
+#>
+function Request-Front($form) {
+  [void]$form.Activate()
+  if ([System.Windows.Forms.Form]::ActiveForm) { return }
+  try {
+    (New-Object -ComObject WScript.Shell).SendKeys('%')
+  } catch {
+    return
+  }
+  [void]$form.Activate()
+}
 
 try {
   $owner.Show()
-  [void]$owner.Activate()
+  Request-Front $owner
   $result = $dialog.ShowDialog($owner)
 } catch {
   Write-Answer @{ ok = $false; error = 'picker_failed'; detail = $_.Exception.Message }

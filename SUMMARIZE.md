@@ -319,6 +319,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D320](#d320) | New in the middle of a turn left the new conversation's composer disabled and the old turn drawing into it; New now lets go of the turn as opening a conversation does | 2026-10-16 |
 | [D321](#d321) | A scheduled command still runs in a window, but its output and exit code are copied back and written into the conversation as the user's line with a Rerun-style card; it no longer asks for approval, and it waits for a free conversation | 2026-10-16 |
 | [D322](#d322) | A turn was marked ended before its last record was written, so a reader coming straight back could get the reply from a second earlier; the record is now written first. Fixes the intermittent `turn-written` failures | 2026-10-16 |
+| [D323](#d323) | Browse's file dialog comes to the front every time: on macOS it is asked by a small app of its own, on Windows it opens on the pointer's screen and asks for the foreground with an Alt tap when refused | 2026-10-16 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17493,3 +17494,60 @@ PC.
 
 Root `npm test`: 1,914 total, 1,899 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.
+
+## D323
+
+**Browse's file dialog comes to the front every time — 2026-10-16**
+
+Asked for: "clicking browse, the window file selection should always bring to
+front", on both machines.
+
+**macOS.** Since D207 the dialog was handed to the Finder, which comes to the
+front. That needs an Automation permission. Without it — refused, never
+prompted, or prompted while nobody was looking — the script fell back to
+`osascript`, whose dialog opens behind the browser. Now:
+
+- `pick.sh` compiles `pick.applescript` into a small app, **"AIDA Files"**, in
+  `~/Library/Caches/AIDA/pick-<hash>/`. The hash is of the script, so an edited
+  script builds a new app and the old one is removed. It is built in a temp
+  folder and moved in, so a cut-short build is never launched.
+- It launches it with `open -n -W`. LaunchServices brings an app it launches to
+  the front, and the dialog is that app's own, so no permission is asked for.
+- The arguments go in through `open --env` (`AIDA_PICK_TITLE`,
+  `AIDA_PICK_START`, `AIDA_PICK_OUT`), never into the script text. The answer
+  comes back in a file. An applet's run handler has no argv, and reading it
+  fails, so the script checks the environment first.
+- `osascript` with the Finder route is kept, and is used only when the app
+  cannot be built or launched. An app that was launched and quit without an
+  answer counts as dismissed; a second dialog is not opened.
+- **Closing a dialog left open.** The app is started by `open`, so it is
+  launchd's child, and the tree kill misses it. The app writes its pid. On the
+  five-minute timeout, `pick.js` now sends TERM to the group first, and
+  `pick.sh` traps it and kills that pid. A second later comes the tree kill,
+  but only if the script has not already exited.
+
+**Windows.** The topmost owner window stays. Two additions:
+
+- The owner is placed at the pointer, which is over Browse, so the dialog opens
+  on the browser's screen instead of the main one.
+- If `Activate()` did not take (`Form.ActiveForm`, which reads the foreground
+  window, is not ours), one Alt tap is sent through `WScript.Shell` and it is
+  asked again. Windows lifts the foreground lock when Alt is pressed. There is
+  still no P/Invoke.
+
+Not tried on screen: a test that opened a real dialog would put it in front of
+whoever runs the tests. The new tests launch a stand-in app with `-g -j` (in the
+background, hidden).
+
+Tests:
+
+- **`file-pick.test.js`:**
+  - +4: the app route end to end with a stand-in script (the arguments arrive;
+    built once; rebuilt and the old app removed when the script changes); a dialog
+    left open closes the app; the real script checks the environment before
+    argv, activates, and asks itself; the Windows pins.
+  - Mutation-checked: no app close, kill without TERM, no hash in the cache
+    name, no `activate`, always tapping Alt, no pointer placement. Each fails a
+    test.
+- Full suite: 1,918 total, 1,903 passing, 1 failing (the macOS
+  `coveredByCapture` assertion), 14 skipped.

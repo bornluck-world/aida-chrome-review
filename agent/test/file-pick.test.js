@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -412,4 +412,119 @@ test('a dialog nobody answers is closed with everything it spawned', notMac, asy
 
   // And the shipped deadline is still the one the comment describes.
   assert.match(pickJs, /const PICK_TIMEOUT_MS = 5 \* 60_000;/);
+});
+
+/**
+ * The real pick.sh, beside a stand-in pick.applescript that answers without
+ * putting anything on screen, and the app built into a throwaway cache. `-g -j`
+ * launches it without taking the front from whoever runs the tests.
+ */
+function appPicker(t, body, { timeoutMs } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'aida-pick-app-'));
+  const cache = join(dir, 'cache');
+  const pidMark = join(dir, 'app.pid');
+  const saved = { cache: process.env.AIDA_PICK_CACHE, flags: process.env.AIDA_PICK_OPEN_FLAGS };
+  process.env.AIDA_PICK_CACHE = cache;
+  process.env.AIDA_PICK_OPEN_FLAGS = '-g -j';
+  t.after(() => {
+    for (const [key, value] of [['AIDA_PICK_CACHE', saved.cache], ['AIDA_PICK_OPEN_FLAGS', saved.flags]]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+  writeFileSync(join(dir, 'pick.sh'), pickSh);
+  const script = (text) => writeFileSync(join(dir, 'pick.applescript'), [
+    'on run argv',
+    '  set answerPath to system attribute "AIDA_PICK_OUT"',
+    // Run by the osascript fallback there is no answer path; nothing to write.
+    '  if answerPath is "" then return "{\\"ok\\":false,\\"error\\":\\"not_the_app\\"}"',
+    `  do shell script "echo $PPID > " & quoted form of (answerPath & ".pid") & "; echo $PPID > " & quoted form of ${JSON.stringify(pidMark)}`,
+    text,
+    'end run',
+    '',
+  ].join('\n'));
+  script(body);
+  // pick.js names the real pick.sh; this stand-in for bash runs the copy in
+  // `dir` instead. `exec`, so the process the picker signals is the script.
+  const bin = join(dir, 'bash');
+  writeFileSync(bin, `#!/bin/bash\nshift 3\nexec /bin/bash --noprofile --norc ${JSON.stringify(join(dir, 'pick.sh'))} "$@"\n`, { mode: 0o755 });
+  const picker = createFilePicker({ shells: { found: { bash: { bin } } }, platform: 'darwin', timeoutMs });
+  return { cache, pidMark, picker, script };
+}
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test('on macOS the dialog is asked by an app of its own, built once and rebuilt when the script changes', notMac, async (t) => {
+  // Run by osascript the dialog opened behind the browser; asked by the Finder
+  // it came forward only once an Automation permission was granted. An app
+  // launched by `open` is brought to the front by LaunchServices, and the
+  // dialog is its own. The arguments reach it in the environment.
+  const { cache, picker, script } = appPicker(t, [
+    '  set answer to "{\\"ok\\":true,\\"paths\\":[\\"" & (system attribute "AIDA_PICK_TITLE") & "\\",\\"" & (system attribute "AIDA_PICK_START") & "\\"]}"',
+    '  do shell script "printf %s " & quoted form of answer & " > " & quoted form of answerPath',
+  ].join('\n'));
+
+  const start = mkdtempSync(join(tmpdir(), 'aida-pick-start-'));
+  t.after(() => rmSync(start, { recursive: true, force: true }));
+  const { paths } = await picker.pick({ startIn: start, title: 'Attach files' });
+  assert.deepEqual(paths, ['Attach files', start], 'the title and the folder, through --env');
+
+  const built = readdirSync(cache).filter((n) => n.startsWith('pick-'));
+  assert.equal(built.length, 1);
+  assert.ok(existsSync(join(cache, built[0], 'AIDA Files.app')));
+  const first = statSync(join(cache, built[0])).mtimeMs;
+
+  // The same script: the same app, not built again.
+  await picker.pick({ title: 'Attach files' });
+  assert.equal(statSync(join(cache, built[0])).mtimeMs, first);
+
+  // An edited script is a new app, and the old one is gone.
+  script('  do shell script "printf %s " & quoted form of "{\\"ok\\":true,\\"paths\\":[\\"/edited\\"]}" & " > " & quoted form of answerPath');
+  assert.deepEqual((await picker.pick({ title: 'x' })).paths, ['/edited']);
+  const now = readdirSync(cache).filter((n) => n.startsWith('pick-'));
+  assert.equal(now.length, 1);
+  assert.notEqual(now[0], built[0]);
+});
+
+test('a dialog nobody answers closes the app, which no tree kill reaches', notMac, async (t) => {
+  // `open` starts the app, so it is launchd's child and not the script's. The
+  // picker sends TERM first; the script closes the app by the pid it wrote.
+  const { pidMark, picker } = appPicker(t, '  delay 60', { timeoutMs: 4_000 });
+
+  await assert.rejects(picker.pick({ title: 'x' }), (err) => err.code === 'picker_timeout');
+  const pid = Number(readFileSync(pidMark, 'utf8').trim());
+  assert.ok(pid > 0);
+  for (let i = 0; i < 30 && alive(pid); i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(alive(pid), false, 'the app went with the dialog');
+});
+
+test('the real script reads the app\'s environment before argv, and takes the front', () => {
+  // In the app there is no argv, and reading it fails — so the environment is
+  // checked first, and only osascript reaches `item 1 of argv`.
+  const run = pickApple.slice(pickApple.indexOf('on run argv'));
+  assert.ok(run.indexOf('system attribute "AIDA_PICK_OUT"') < run.indexOf('item 1 of argv'));
+  const app = pickApple.slice(pickApple.indexOf('on runAsApp'), pickApple.indexOf('end runAsApp'));
+  assert.match(app, /echo \$PPID > /, 'its pid, for the script to close it by');
+  assert.match(app, /\n  activate\n/);
+  assert.match(app, /answerFor\([^)]*, false\)/, 'asked by the app itself, not handed to the Finder');
+  // And the script launches it, keeping osascript only as what is left.
+  assert.match(pickSh, /open -n -W/);
+  assert.ok(pickSh.indexOf('open -n -W') < pickSh.indexOf('osascript "$HERE/pick.applescript"'));
+});
+
+test('on Windows the dialog opens on the pointer\'s screen, and asks for the foreground with Alt only when refused', () => {
+  assert.match(pickPs1, /\$owner\.StartPosition = \[System\.Windows\.Forms\.FormStartPosition\]::Manual/);
+  assert.match(pickPs1, /\$owner\.Location = \[System\.Windows\.Forms\.Cursor\]::Position/);
+  const front = pickPs1.slice(pickPs1.indexOf('function Request-Front'));
+  const check = front.indexOf('if ([System.Windows.Forms.Form]::ActiveForm) { return }');
+  assert.ok(check > 0 && check < front.indexOf("SendKeys('%')"), 'the tap only after Activate did not take');
+  assert.ok(pickPs1.indexOf('Request-Front $owner') < pickPs1.indexOf('ShowDialog($owner)'));
 });
