@@ -97,5 +97,5 @@ Attachments:
 - Browse's file dialog in front (D323), not yet tried on screen: click Browse on the Mac and on the Windows PC. The dialog changes take effect without restarting the agent; only the five-minute cleanup needs a restart. On Windows, check the cursor is still in the chat box after picking (the Alt tap)
 - Claude's `ttl: "1h"` (D306) not yet sent live on the subscription: check it is accepted without a beta header and that the usage counts the write as an hour
 - `claude-opus-5` on the subscription reads its cache about one time in four (12 of 49) whatever is sent; Sonnet 9 of 9. Backend-side; re-measure later — D276
-- "limit reset command" — never clarified; ask what was meant
+- **ambiguous** · "limit reset command": never clarified, and still unclear when asked again on 2026-10-16. It might be a command showing when the subscription's usage limit resets, something that resets a limit in AIDA, or a command seen in another tool. Not to be started until it is restated
 - Markdown parsing compatibility (emphasis nesting, list indentation, blockquote boundaries, table edge cases, inline-code whitespace): fix from real replies that render wrong, not toward CommonMark in the abstract — the parsers are tuned to how models write
