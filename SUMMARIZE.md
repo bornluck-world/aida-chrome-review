@@ -320,6 +320,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D321](#d321) | A scheduled command still runs in a window, but its output and exit code are copied back and written into the conversation as the user's line with a Rerun-style card; it no longer asks for approval, and it waits for a free conversation | 2026-10-16 |
 | [D322](#d322) | A turn was marked ended before its last record was written, so a reader coming straight back could get the reply from a second earlier; the record is now written first. Fixes the intermittent `turn-written` failures | 2026-10-16 |
 | [D323](#d323) | Browse's file dialog comes to the front every time: on macOS it is asked by a small app of its own, on Windows it opens on the pointer's screen and asks for the foreground with an Alt tap when refused | 2026-10-16 |
+| [D324](#d324) | `coveredByCapture` read a Windows path whole off Windows, so a narrowed capture said `C:\tools\node.exe` was outside it; the name is now split on either separator. The suite's last standing failure on macOS | 2026-10-16 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17551,3 +17552,23 @@ Tests:
     test.
 - Full suite: 1,918 total, 1,903 passing, 1 failing (the macOS
   `coveredByCapture` assertion), 14 skipped.
+
+## D324
+
+**A Windows path is read by its name on any machine — 2026-10-16**
+
+The full suite's one standing failure on macOS:
+`traffic-capture.test.js` › "a program outside a narrowed capture is said to
+be". It asserts that `coveredByCapture('C:\\tools\\node.exe', ['node.exe'])`
+is true, and it was false.
+
+**Cause.** `coveredByCapture` (`proxy/capture.mjs`) took the program's name with
+`basename` from `node:path`. That is the platform's own: on Windows it splits on
+`\` and `/`, but on macOS and Linux it splits on `/` alone. So a Windows path
+came back whole, `c:\tools\node.exe`, and matched nothing in the list. The test
+passed on Windows and failed everywhere else.
+
+**Fix.** The name is the last part after either separator. `basename` is no
+longer used in the file, and its import is gone.
+
+Full suite: 1,918 total, 1,904 passing, **0 failing**, 14 skipped.

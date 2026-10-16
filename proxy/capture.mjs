@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline';
 import {
   createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeFileSync,
 } from 'node:fs';
-import { basename, join, resolve as resolvePath } from 'node:path';
+import { join, resolve as resolvePath } from 'node:path';
 import { rootCertificates } from 'node:tls';
 import { fileURLToPath } from 'node:url';
 
@@ -266,7 +266,9 @@ export function envLines(env) {
  */
 export function coveredByCapture(command, apps = []) {
   if (!apps.length) return true;
-  const name = basename(command).toLowerCase();
+  // Either separator, not `basename`: off Windows that splits on `/` alone, so
+  // a Windows path came back whole and matched nothing.
+  const name = command.split(/[\\/]/).pop().toLowerCase();
   const bare = name.replace(/\.(exe|cmd|bat)$/, '');
   return apps.some((app) => {
     const want = app.toLowerCase();
