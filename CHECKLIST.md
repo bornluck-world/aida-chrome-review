@@ -66,11 +66,22 @@ Markdown in replies (`extension/sidepanel/markdown.js`, `math.js`), parked from 
 
 Attachments:
 
-- **medium** · One flow for a pasted image in both panels (the extension side panel and the web panel served by the agent): clipboard → a `Blob` kept in the browser → uploaded to `.aida/uploads/` once. The kept blob is what the preview and the inline picture are made from, so nothing is read twice or fetched back from the agent. Today only the web panel uploads (`keepImage` returns early when `!WEB_PANEL`), and the side panel keeps base64 alone
-  - **A small preview button** on an attachment's tag, for images and text-based files only (no PDF or binary). It opens `URL.createObjectURL(blob)` in a new tab: a blob URL, because Chrome will not open a `data:` URL as a page. Revoke the URL after a delay, not at once, since the panel cannot see the other tab load it
-  - **Clicking an image's tag puts its line in the draft**, as a file's tag does: `Image on this machine: <path> (<name>) · <size>`, the D319 shape
-  - Open point: a file picked by path (Browse, or typed) never passed through the browser and has no blob. Either preview it by reading it from the agent, or offer no preview on it
-  - Where: the paste handler (`input` `paste` → `prepareImage` → `keepImage`), `imageReference`, the tag bar (`updateAttachmentUI`), and the bubble's `.bubble-image`
+- **medium** · One flow for an attached picture or file in both panels: the extension side panel (on the agent's machine), and the web panel served by the agent (this machine, or another device over Tailscale). **A pasted image is uploaded in both panels**: paste is the one case with no path, and in the side panel the upload goes to the same machine. Today only the web panel uploads (`keepImage` returns early when `!WEB_PANEL`), and the side panel keeps base64 alone.
+
+  | | Paste | Browse |
+  |---|---|---|
+  | **Extension panel** | clipboard → blob kept in the browser → uploaded to `.aida/uploads/` → shown in chat, plus its line | the agent's dialog (`FILE_PICK`) → a path → its line in chat. No blob, no upload |
+  | **Web panel** | clipboard → blob kept in the browser → uploaded to `.aida/uploads/` → shown in chat, plus its line | the browser's file input → blob → uploaded → its line in chat |
+
+  - **Uploaded once.** The blob kept in the browser is what the inline picture and the preview are made from, so nothing is read twice or fetched back from the agent.
+  - **A small preview button** on an attachment's tag, for images and text-based files only (no PDF or binary). It opens `URL.createObjectURL(blob)` in a new tab: a blob URL, because Chrome will not open a `data:` URL as a page. Revoke the URL after a delay, not at once, since the panel cannot see the other tab load it.
+  - **Clicking an image's tag puts its line in the draft**, as a file's tag does: `Image on this machine: <path> (<name>) · <size>`, the D319 shape.
+  - **Open point:** the extension panel's Browse (and a typed path) never passes through the browser, so it has no blob. Either preview it by reading it from the agent, or offer no preview on it.
+  - **Where:**
+    - the paste handler (`input` `paste` → `prepareImage` → `keepImage`);
+    - `imageReference`;
+    - the tag bar (`updateAttachmentUI`);
+    - the bubble's `.bubble-image`.
 
 ## feat(manage)
 
