@@ -224,7 +224,8 @@ test('counting failures leaves the password itself untouched, at 0600', async (t
   assert.equal(after.hash, before.hash);
   assert.equal(after.setAt, before.setAt);
   assert.equal(after.failures, 1);
-  assert.equal(statSync(join(homeOf(agent), 'web-password')).mode & 0o777, 0o600);
+  // NTFS ignores the mode bits; on Windows the directory is locked by restrictToOwner instead (D191).
+  if (process.platform !== 'win32') assert.equal(statSync(join(homeOf(agent), 'web-password')).mode & 0o777, 0o600);
 });
 
 test('a home with no password is not given one by a failed login', async (t) => {

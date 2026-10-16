@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -8,6 +8,15 @@ import { join } from 'node:path';
 
 import { shQuote, wrapperScript, powershellWrapper, terminalLaunch, runTerminalCommand, startArgs, LINUX_TERMINALS } from '../src/shell/terminal.js';
 import { SHELLS } from '../src/shell/shells.js';
+
+/*
+ * Hold Node open for this file. The window's poll timer is unref'd, as it should be in
+ * the agent, where the server keeps Node running; here nothing else would, and
+ * Node ends the file mid-test ("the event loop has already resolved"),
+ * cancelling every test after it.
+ */
+const keepAlive = setInterval(() => {}, 1 << 30);
+after(() => clearInterval(keepAlive));
 
 /**
  * A command in a window the user can see (D289), with what it prints copied

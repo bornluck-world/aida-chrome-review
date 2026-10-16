@@ -181,9 +181,12 @@ test('adding stores the URL in .aida, the key 0600 beside the others, and never 
   assert.equal(stored.endpoints.gw.baseUrl, gw.base);
   assert.equal(stored.endpoints.gw.maxTokens, 8192);
   assert.ok(!JSON.stringify(stored).includes(KEY), 'the key is not in the endpoints file');
-  assert.equal(statSync(join(home, 'endpoints.json')).mode & 0o777, 0o600);
   assert.equal(readFileSync(join(home, 'keys', 'gw'), 'utf8').trim(), KEY);
-  assert.equal(statSync(join(home, 'keys', 'gw')).mode & 0o777, 0o600);
+  // NTFS ignores the mode bits; on Windows the directory is locked by restrictToOwner instead (D191).
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(join(home, 'endpoints.json')).mode & 0o777, 0o600);
+    assert.equal(statSync(join(home, 'keys', 'gw')).mode & 0o777, 0o600);
+  }
 
   const configAfter = existsSync(agent.ctx.config.configFile) ? readFileSync(agent.ctx.config.configFile, 'utf8') : null;
   assert.equal(configAfter, configBefore, 'config.json is tracked in git; the URL must never reach it');

@@ -1,8 +1,17 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestAgent } from './helpers.js';
 import { createBridge } from '../src/mcp/bridge.js';
 import { peerProfile } from '../src/mcp/server.js';
+
+/*
+ * Hold Node open for this file. The bridge's timeout timer is unref'd, as it should be in
+ * the agent, where the server keeps Node running; here nothing else would, and
+ * Node ends the file mid-test ("the event loop has already resolved"),
+ * cancelling every test after it.
+ */
+const keepAlive = setInterval(() => {}, 1 << 30);
+after(() => clearInterval(keepAlive));
 
 /* ---------- capability scoping (§12.4, D7) ---------- */
 

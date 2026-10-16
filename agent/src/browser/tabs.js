@@ -83,6 +83,22 @@ async function connect(port) {
   return CdpSession.connect((await res.json()).webSocketDebuggerUrl);
 }
 
+/**
+ * Race `work` against a deadline that rejects with `onLate()`, and clear the
+ * deadline however the race ends. A bare `setTimeout` in a `Promise.race` is
+ * left running after the work wins: every pick or shot left a fifty-second
+ * timer behind, which also held a test file open past its limit.
+ */
+async function withDeadline(work, ms, onLate) {
+  let timer;
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(onLate()), ms); });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function fail(code, message) {
   return Object.assign(new Error(message), { code });
 }
@@ -922,13 +938,11 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
         activePick = me;
         let winner;
         try {
-          winner = await Promise.race([
+          winner = await withDeadline(
             firstAnswer(runs),
-            new Promise((_, reject) => setTimeout(
-              () => reject(fail('pick_timeout', 'The page stopped answering — it may have navigated mid-pick.')),
-              PICK_TIMEOUT_MS + 5_000,
-            )),
-          ]);
+            PICK_TIMEOUT_MS + 5_000,
+            () => fail('pick_timeout', 'The page stopped answering — it may have navigated mid-pick.'),
+          );
           settled = true;
           // Whichever page answered, the others are still listening. Told to
           // stop rather than left to time out, or an overlay sits on a page
@@ -1144,7 +1158,7 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
 
           let clip = null;
           if (mode === 'rect') {
-            const answer = await Promise.race([
+            const answer = await withDeadline(
               session.send('Runtime.evaluate', {
                 expression: DRAG_RECT,
                 returnByValue: true,
@@ -1153,11 +1167,9 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
                 // waiting on a person: it must outlive the overlay's own
                 // deadline or the race is decided by the wrong clock.
               }, sessionId, { timeoutMs: SHOT_TIMEOUT_MS + 10_000 }),
-              new Promise((_, reject) => setTimeout(
-                () => reject(fail('shot_timeout', 'The page stopped answering — it may have navigated mid-capture.')),
-                SHOT_TIMEOUT_MS + 5_000,
-              )),
-            ]);
+              SHOT_TIMEOUT_MS + 5_000,
+              () => fail('shot_timeout', 'The page stopped answering — it may have navigated mid-capture.'),
+            );
             if (answer.exceptionDetails) {
               throw fail('page_unreadable', answer.exceptionDetails.exception?.description ?? 'the page refused the overlay');
             }

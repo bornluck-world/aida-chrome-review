@@ -64,10 +64,6 @@ Difficulty, on each point:
 - **hard** · K7: the panel re-sends a turn's tool rounds flattened to prose (`withEvidence`), so the next turn misses the cache from that turn's first reply
 - **hard** · K8: local models share one sequence, so a conversation switch or a subagent on the same model re-reads the whole prompt
 
-## test
-
-- **hard** · The standing failures: the 0600 permission tests on Windows, the bridge tests, the MCP tests, `browser-tabs`, the late-reply-after-timeout test. Waits on `npm test` output from the Windows PC: `cd agent && npm test > test-out.txt 2>&1`, then the failing lines
-
 ## watch
 
 - Browse's file dialog in front (D323), not yet tried on screen: click Browse on the Mac and on the Windows PC. The dialog changes take effect without restarting the agent; only the five-minute cleanup needs a restart. On Windows, check the cursor is still in the chat box after picking (the Alt tap)
