@@ -19,11 +19,6 @@ Difficulty, on each point:
 - **medium**: several files or a new piece of UI, or one unknown to settle first; about a day.
 - **hard**: a design question, live measurement or reverse engineering, or a change to how turns are sent; several days.
 
-## ambiguous
-
-- "limit reset command": never clarified, and still unclear when asked again on 2026-10-16. It might be a command showing when the subscription's usage limit resets, something that resets a limit in AIDA, or a command seen in another tool. Not to be started until it is restated
-- `ask_agent` for an MCP peer (D265, never spelled out): an outside agent asking AIDA's conversations through AIDA's MCP server, or an MCP server answered as one of AIDA's agents? Restate which way before it is planned. Once settled, it is a **hard** `feat(subagents)` item
-
 ## decide
 
 - **medium** · Queue a call to a busy child instead of answering `busy` at once (declined in D265; D266 queues only a turn's own siblings for a slot) — D265. If queued: `feat(subagents)`.
@@ -51,6 +46,8 @@ Difficulty, on each point:
 
 - **medium** · Per-agent "ask me first" (a card to allow each call) and "only when mentioned" (`@name`) modes; today every call is automatic — D265
 - **hard** · Fork mode: run a call on a copy of the child, so its history is left alone and a busy child can still be asked — D265
+- **hard** · `ask_agent` for an MCP peer, outside → AIDA: Claude Code or Codex, connected to AIDA's `/mcp` server, gets a tool to ask one of AIDA's conversations and get its answer back. Today a peer gets only shell and browser tools (`agent/src/mcp/server.js`), set per peer in `config.mcp.peers`, so it needs its own per-peer switch, and a say in which conversations a peer may ask — D265
+- **hard** · `ask_agent` for an MCP peer, AIDA → outside: an outside MCP server or agent attached as one of a conversation's agents (`#aN`), asked the way a conversation is. AIDA has no MCP client yet, so this starts with one: connecting, listing what the server offers, and what an answer is when it is not a chat reply — D265
 
 ## feat(subs)
 
