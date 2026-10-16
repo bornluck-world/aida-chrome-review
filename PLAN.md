@@ -20,8 +20,8 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 Settled in [D325](SUMMARIZE.md#d325). `ttl: "1h"` is accepted on the
 subscription with no beta header, written as an hour and read back.
-`claude-opus-5` read its cache 0 of 9 times; Sonnet 5.5 (9 of 9) and Opus 5.5
-(2 of 2) read every time. That is backend-side, limited to the older model,
+`claude-opus-5` read its cache 0 of 9 times; Sonnet 5.5 (9 of 9), Opus 5.5,
+Haiku 5.5 and Fable 5.1 (2 of 2 each) read every time. That is backend-side, limited to the older model,
 and still on watch.
 
 ### No standing failure on macOS — 2026-10-16

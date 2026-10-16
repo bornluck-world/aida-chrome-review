@@ -321,7 +321,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D322](#d322) | A turn was marked ended before its last record was written, so a reader coming straight back could get the reply from a second earlier; the record is now written first. Fixes the intermittent `turn-written` failures | 2026-10-16 |
 | [D323](#d323) | Browse's file dialog comes to the front every time: on macOS it is asked by a small app of its own, on Windows it opens on the pointer's screen and asks for the foreground with an Alt tap when refused | 2026-10-16 |
 | [D324](#d324) | `coveredByCapture` read a Windows path whole off Windows, so a narrowed capture said `C:\tools\node.exe` was outside it; the name is now split on either separator. The suite's last standing failure on macOS | 2026-10-16 |
-| [D325](#d325) | Measured live on the Claude subscription: `ttl: "1h"` is accepted with no beta header and written as an hour; `claude-opus-5` read its cache 0 of 9 times, while Sonnet 5.5 (9 of 9) and Opus 5.5 (2 of 2) read every time | 2026-10-16 |
+| [D325](#d325) | Measured live on the Claude subscription: `ttl: "1h"` is accepted with no beta header and written as an hour; `claude-opus-5` read its cache 0 of 9 times, while Sonnet 5.5 (9 of 9), Opus 5.5, Haiku 5.5 and Fable 5.1 (2 of 2 each) read every time | 2026-10-16 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17616,3 +17616,6 @@ same bytes Sonnet reads back.
 **`claude-opus-5-5`**, the Opus that is ticked, was measured after that with
 three requests: it wrote 52,230 tokens, then **read 52,230 on both later
 requests (2 of 2)**. The miss is limited to the older `claude-opus-5`.
+
+Then, also three requests each: **`claude-haiku-5-5`** wrote 54,930 and read
+it back 2 of 2; **`claude-fable-5-1`** wrote 52,230 and read it back 2 of 2.
