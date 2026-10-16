@@ -109,8 +109,26 @@ test('a question and its reply are written by the agent, with nobody watching', 
 test('the reply is on disk while it is still being written, not only at the end', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
-  // Slow enough that the turn is still going after the first write lands.
-  withProvider(agent, stubProvider({ chunks: ['a ', 'b ', 'c ', 'd ', 'e '], everyMs: 500 }));
+  /*
+   * Held halfway by a gate rather than by a clock (D322). This was a 2.5 s
+   * reply polled every 100 ms, betting that it would still be running when
+   * the partial copy was found; on a loaded machine it had sometimes already
+   * finished, and the test failed on a race it set up itself.
+   */
+  let open;
+  const gate = new Promise((resolve) => { open = resolve; });
+  withProvider(agent, {
+    ...stubProvider(),
+    async *stream({ signal }) {
+      yield { type: 'text', text: 'a ' };
+      yield { type: 'text', text: 'b ' };
+      await gate;
+      if (signal?.aborted) return;
+      for (const text of ['c ', 'd ', 'e ']) yield { type: 'text', text };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+  });
+  t.after(() => open());
   const session = agent.ctx.sessions.create({});
 
   const turnId = await askAndLeave(agent, {
@@ -125,21 +143,57 @@ test('the reply is on disk while it is still being written, not only at the end'
   const early = await read(agent, session.id);
   assert.equal(early.messages[0]?.id, 'm-q');
 
+  // The once-a-second write, while the reply is held: up to ten seconds of
+  // waiting for it, which is generous rather than a bet.
   let partial = null;
-  for (let i = 0; i < 60; i += 1) {
+  for (let i = 0; i < 100 && !partial; i += 1) {
     await new Promise((r) => setTimeout(r, 100));
     const now = await read(agent, session.id);
-    const reply = now.messages.find((m) => m.id === 'm-live');
-    if (reply?.content) { partial = reply.content; break; }
+    partial = now.messages.find((m) => m.id === 'm-live')?.content || null;
   }
-  assert.ok(partial, 'part of the reply reached the file while the turn was still running');
+  assert.equal(partial, 'a b ', 'part of the reply reached the file while the turn was still running');
   const turn = await (await agent.fetch(`/chat/turns/${turnId}`, { headers: auth(agent) })).json();
   assert.ok(['running', 'paused'].includes(turn.state), 'and the turn had not finished');
-  assert.ok(!partial.includes('e '), `a partial reply, not the whole of it: ${JSON.stringify(partial)}`);
 
+  open();
   await settled(agent, turnId);
   const whole = await read(agent, session.id);
   assert.equal(whole.messages.find((m) => m.id === 'm-live').content, 'a b c d e ');
+});
+
+test('a turn says it has ended only once its last record is written (D322)', async (t) => {
+  /*
+   * The flake in the two tests above, made certain. A reply long enough for
+   * the once-a-second write to start, a disk slow enough that it is still
+   * being saved when the reply ends — and a reader that comes back the moment
+   * the turn says it is over. `finish` came before the last write, which
+   * waited behind the one in flight, so that reader got the record from a
+   * second ago: half the reply, and no duration.
+   */
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  withProvider(agent, stubProvider({ chunks: ['one ', 'two ', 'three'], everyMs: 600 }));
+  const flush = agent.ctx.sessions.flush.bind(agent.ctx.sessions);
+  // The first periodic write starts at about 1 s and is still saving at 2.5 s;
+  // the reply ends at about 1.8 s.
+  agent.ctx.sessions.flush = async (id) => {
+    await new Promise((r) => setTimeout(r, 1_500));
+    return flush(id);
+  };
+  const session = agent.ctx.sessions.create({});
+  const turnId = await askAndLeave(agent, {
+    sessionId: session.id,
+    messageId: 'm-slow',
+    question: { id: 'm-q', content: 'go', at: Date.now() },
+    messages: [{ role: 'user', content: 'go' }],
+  });
+  const turn = agent.ctx.turns.get(turnId);
+  const ended = await new Promise((resolve) => turn.events.once('end', resolve));
+  assert.equal(ended.state, 'done');
+  // Read in the same tick as the end: nothing else has had a chance to write.
+  const reply = agent.ctx.sessions.get(session.id).messages.find((m) => m.id === 'm-slow');
+  assert.equal(reply?.content, 'one two three', 'the whole reply, not the last periodic copy');
+  assert.ok(Number.isFinite(reply.took), 'and how long it took');
 });
 
 test('a turn cut halfway keeps what it had said', async (t) => {

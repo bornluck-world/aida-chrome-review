@@ -1173,16 +1173,29 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
       // interesting half the moment that stops being so.
       attached: turn.subscribers > 0,
     });
+    const ended = failure ? ctx.turns.STATE.FAILED : (turn.stopped ? ctx.turns.STATE.STOPPED : ctx.turns.STATE.DONE);
+    /*
+     * Written down, and only then said to be over (D322).
+     *
+     * `finish` is what everything waiting on this turn takes as "the record is
+     * complete": a reader polling for the end, the scheduler's next task, a
+     * panel's `ended`. It used to come first, and the last write — the whole
+     * reply, how long it took, how it ended — came after, queued behind any
+     * once-a-second write still being saved. A reader that came straight back
+     * on a busy disk got the record from a second ago: half the reply and no
+     * duration, which is the intermittent `turn-written` failure.
+     *
+     * So the scribe is handed what `finish` would have told it — how it ended
+     * and how long it ran — and closed first.
+     */
+    scribe.note({ type: 'ended', turnId: turn.id, state: ended, ms: Math.max(0, Date.now() - turn.startedAt) });
+    turn.events.off('event', scribe.note);
+    await scribe.close();
     // The turn ends before the response does: `finish` stamps `finishedAt`
     // and is what the sweep collects on, and a subscriber that outlives the
     // turn would hold a listener on a dead emitter.
-    const ended = failure ? ctx.turns.STATE.FAILED : (turn.stopped ? ctx.turns.STATE.STOPPED : ctx.turns.STATE.DONE);
     ctx.turns.finish(turn, ended, failure ? { code: failure.code ?? "failed", message: failure.message } : null);
-    // After `finish`, which emits `ended` — the event that says how it ended
-    // and how long it ran, and the last thing the record is waiting for.
-    turn.events.off('event', scribe.note);
     turn.events.off('end', onStopped);
-    await scribe.close();
     leave();
     stream.close();
   }

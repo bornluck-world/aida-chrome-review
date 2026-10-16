@@ -318,6 +318,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D319](#d319) | An attached file's line carries its name in brackets after the path, so an upload stored as `<time>-<hash>` keeps the name it was given; the read hint names no shell command | 2026-10-16 |
 | [D320](#d320) | New in the middle of a turn left the new conversation's composer disabled and the old turn drawing into it; New now lets go of the turn as opening a conversation does | 2026-10-16 |
 | [D321](#d321) | A scheduled command still runs in a window, but its output and exit code are copied back and written into the conversation as the user's line with a Rerun-style card; it no longer asks for approval, and it waits for a free conversation | 2026-10-16 |
+| [D322](#d322) | A turn was marked ended before its last record was written, so a reader coming straight back could get the reply from a second earlier; the record is now written first. Fixes the intermittent `turn-written` failures | 2026-10-16 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17439,4 +17440,56 @@ Tests:
   only by its text, since there is no Windows machine here.
 
 Root `npm test`: 1,913 total, 1,898 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
+
+## D322
+
+**A turn is said to be over only once its record is written — 2026-10-16**
+
+From the checklist: two `turn-written.test.js` tests failed now and then on an
+unchanged HEAD. Alone they passed 8 of 8, and 12 of 12 with 16 CPU-burning
+processes beside them. They failed only inside the full suite.
+
+**One was a real ordering bug.** In `runChatTurn`'s `finally`,
+`ctx.turns.finish()` came before `await scribe.close()`.
+
+- `finish` sets the turn's state, emits `ended` and `end`, and is what every
+  reader takes as "the record is complete": a poll of `/chat/turns/:id`, the
+  scheduler's next task, a panel's `ended`.
+- The last write came after it: the whole reply, `took` and `ending`.
+- When one of the once-a-second writes was still being saved, `close()`
+  waited behind it.
+- So on a busy disk, a reader that came back on "done" got the record from a
+  second earlier: half the reply, and no duration.
+
+Made certain by a new test: a 1.8 s reply, a 1.5 s save, and a read in the same
+tick as `end`. It read `'one two '` for `'one two three'`.
+
+**Fix.** The scribe is handed what `finish` would have told it, an `ended`
+event with the state and the run time, and closed first. Only then does
+`finish` run. A turn stopped by `stop` was already finished by `stop` itself
+(D308) and is unchanged.
+
+**The other was the test's own race.** "The reply is on disk while it is still
+being written" ran a 2.5 s reply, polled every 100 ms, and bet that the turn
+would still be running when the partial copy turned up. Its stub model now
+yields two chunks and **waits at a gate**. The test waits up to 10 s for
+`'a b '` to reach the file, checks the turn is still running, then opens the
+gate and checks the whole reply.
+
+Tests:
+
+- **`turn-written.test.js`:**
+  - +1, the ordering above. It fails on the old order and passes on the new.
+  - The partial-write test is gate-driven.
+- Then 10 of 10 runs under the 16-process load.
+- The turn-related files, `chat`, `chat-turn`, `ask-agent`,
+  `scheduler-routes`, `session-sync`, `chat-keepalive` and `house-tools`, all
+  pass.
+
+The checklist's other `test` item, the standing failures, does not reproduce
+on macOS. Every file it names passes here, and it needs a run on the Windows
+PC.
+
+Root `npm test`: 1,914 total, 1,899 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.
