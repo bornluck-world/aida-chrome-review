@@ -7273,6 +7273,9 @@ function redrawRun(run) {
   const card = log.querySelector(`.tool[data-run="${run.id}"]`);
   const fresh = replayToolCard(run);
   if (card) card.replaceWith(fresh);
+  // A finished card is drawn folded, except on a command line of your own that
+  // is still the latest row, which stays open as it ends (D329).
+  if (card && fresh.closest?.('.rerun-line')?.dataset.latest === '1') fresh.open = true;
   // The box's one line counts what its cards say, and it was counted when the
   // old card was drawn: a run that ended still read "running" there (D318).
   if (card) refreshGroupSummary(fresh.closest('.tool-group'));
@@ -7881,6 +7884,45 @@ function userCommandLine(m) {
   if (m.scheduled && Array.isArray(m.tools) && m.tools.length) return 'Scheduled task ran a command';
   return null;
 }
+
+/**
+ * A command you started — a Rerun, or one a task you scheduled ran — is shown
+ * whole while it is the latest row of the conversation: its box and its card
+ * open, finished or not (D329). A model's commands fold once they finish,
+ * because the reply under them is the news; a command line has no reply under
+ * it, so while it is last the command *is* the news. Once anything is said
+ * after it, it folds like any other box.
+ */
+function expandCommandLine(wrap) {
+  const group = wrap.querySelector(':scope > .tool-group');
+  if (group) group.open = true;
+  for (const card of wrap.querySelectorAll('.tool-group-body > .tool')) card.open = true;
+}
+
+/**
+ * Open the command line that is now the latest row, and fold one that has
+ * stopped being it. Each only on the change, so a box you fold or open by hand
+ * stays as you left it while the transcript around it redraws.
+ */
+function syncCommandLines() {
+  const rows = log.querySelectorAll(':scope > .turn.user, :scope > .turn.assistant');
+  const last = rows[rows.length - 1] ?? null;
+  for (const wrap of log.querySelectorAll(':scope > .turn.rerun-line')) {
+    const latest = wrap === last;
+    if (latest && wrap.dataset.latest !== '1') {
+      wrap.dataset.latest = '1';
+      expandCommandLine(wrap);
+    } else if (!latest && wrap.dataset.latest === '1') {
+      wrap.dataset.latest = '0';
+      const group = wrap.querySelector(':scope > .tool-group');
+      if (group) group.open = false;
+    }
+  }
+}
+
+// Every way a row arrives — a reopened conversation, a sync, a rerun, the
+// question you just sent — ends as a child of the log, so that is what is watched.
+if (log) new MutationObserver(syncCommandLines).observe(log, { childList: true });
 
 /** A command line is yours, but it says what you did rather than what you asked. */
 function markRerunLine(t, label = 'Ran a command again') {

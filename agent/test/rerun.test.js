@@ -324,3 +324,56 @@ test('a command a scheduled task ran reads as the user\'s, and a save keeps its 
   // No words is allowed only with the run it carries.
   assert.equal((await save({ id: 'm-1', role: 'user', content: '', scheduled: task })).status, 400);
 });
+
+test('a rerun or scheduled command is shown whole while it is the latest row, and folds once it is not (D329)', () => {
+  const lift = (name) => { const at = panelJs.indexOf(`function ${name}(`); return panelJs.slice(at, panelJs.indexOf('\n}\n', at) + 2); };
+  const row = (cls) => {
+    const group = { open: false };
+    const cards = [{ open: false }];
+    return {
+      cls, dataset: {}, group, cards,
+      querySelector: (sel) => (sel === ':scope > .tool-group' ? group : null),
+      querySelectorAll: (sel) => (sel === '.tool-group-body > .tool' ? cards : []),
+    };
+  };
+  const rows = [];
+  const log = {
+    querySelectorAll: (sel) => (sel.includes('rerun-line') ? rows.filter((r) => r.cls.includes('rerun-line'))
+      : sel === ':scope > .turn.user, :scope > .turn.assistant' ? rows.filter((r) => /\b(user|assistant)\b/.test(r.cls))
+        : rows),
+  };
+  const sync = new Function('log', `${lift('expandCommandLine')}${lift('syncCommandLines')} return syncCommandLines;`)(log);
+
+  const question = row('turn user');
+  const rerun = row('turn user rerun-line');
+  rows.push(question, rerun);
+  sync();
+  assert.deepEqual([rerun.group.open, rerun.cards[0].open], [true, true], 'the latest row: open, finished or not');
+
+  rerun.group.open = false;
+  sync();
+  assert.equal(rerun.group.open, false, 'folded by hand while still latest: left folded');
+
+  rerun.group.open = true;
+  rows.push(row('turn user'));
+  sync();
+  assert.equal(rerun.group.open, false, 'something said after it: folded like any box');
+  rerun.group.open = true;
+  sync();
+  assert.equal(rerun.group.open, true, 'opened by hand afterwards: left open');
+
+  rows.push(row('turn note'));
+  const scheduled = row('turn user rerun-line');
+  rows.push(scheduled);
+  sync();
+  assert.equal(scheduled.group.open, true, 'a scheduled command that is last opens too');
+  rows.push(row('turn note'));
+  sync();
+  assert.equal(scheduled.group.open, true, 'a note of AIDA\'s own after it is not a row said after it');
+
+  // Watched on the log, so every way a row arrives counts; and a finished card
+  // stays open only on the latest row.
+  assert.match(panelJs, /if \(log\) new MutationObserver\(syncCommandLines\)\.observe\(log, \{ childList: true \}\);/);
+  const redraw = lift('redrawRun');
+  assert.match(redraw, /if \(card && fresh\.closest\?\.\('\.rerun-line'\)\?\.dataset\.latest === '1'\) fresh\.open = true;/);
+});

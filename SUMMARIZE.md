@@ -325,6 +325,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D326](#d326) | Claude's 5m / 1h cache switch is offered only on the models measured reading their cache (Sonnet 5.5, Opus 5.5, Haiku 5.5, Fable 5.1); hidden on the rest, and the hour is not sent to them | 2026-10-16 |
 | [D327](#d327) | Markdown in replies: heading anchors, Setext headings, hard line breaks, syntax colour for fenced code, footnotes and reference links, and Mermaid diagrams drawn in a sandboxed frame and shown as an image | 2026-10-16 |
 | [D328](#d328) | One flow for an attached picture or file in both panels: a pasted picture uploaded from the side panel too, its blob kept for a preview button (pictures and text only), an image's tag putting its line back, and a narrow agent route for a file that never passed through the browser | 2026-10-16 |
+| [D329](#d329) | A command card from Rerun or a scheduled task opens whole while its line is the latest row, and folds like any box once something is said after it | 2026-10-16 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17882,3 +17883,45 @@ Tests:
   an SVG picture previewable, text keeping its type, the agent's type trusted,
   the line added twice, a line with no path.
 - Full suite: 1,947 total, 1,933 passing, 0 failing, 14 skipped.
+
+## D329
+
+**A command you started is shown whole while it is the latest row — 2026-10-16**
+
+Asked for: the command a Rerun (D318) or a scheduled task (D321) runs should
+always be expanded, and then refined to "always expand when it is the latest
+row".
+
+Before, a finished card was drawn folded like a model's, inside a box that was
+also folded. A model's commands fold because the reply under them is the news.
+A command line of your own has no reply under it, so while it is last, the
+command is the news.
+
+- `syncCommandLines` runs on every change to the log's children, through a
+  `MutationObserver` on `#log`. Every way a row arrives ends there: a reopened
+  conversation, a sync from another device, a rerun, the question you just sent.
+- The latest row is the last `.turn.user` or `.turn.assistant`. An AIDA note
+  after it does not count.
+- A `.rerun-line` that has become the latest row opens its box and its cards
+  (`expandCommandLine`). One that has stopped being the latest row folds its
+  box. Each happens only on the change (`data-latest`), so a box you fold or
+  open by hand stays as you left it while the transcript redraws.
+- `redrawRun`, which draws a finished card folded, keeps it open when its line
+  is still the latest. So a rerun stays open as it ends.
+
+**Verified live** in the web panel. In a conversation with an older rerun line
+and a newer one, the older was folded and the newer open. After a message was
+sent, the newer folded too.
+
+Tests:
+
+- **`rerun.test.js`:**
+  - +1: the latest row opens, finished or not; folded by hand stays folded;
+    something said after it folds it; opened by hand afterwards stays open; a
+    scheduled line last opens; a note after it does not count; the observer and
+    `redrawRun`'s check.
+  - One pin moved.
+- Mutation-checked: reopening on every sync, never folding, notes counted as
+  rows, the observer gone, `redrawRun` ignoring the latest row. Each fails a
+  test.
+- Full suite: 1,948 total, 1,934 passing, 0 failing, 14 skipped.
