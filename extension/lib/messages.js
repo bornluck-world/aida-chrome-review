@@ -89,6 +89,10 @@ export const MSG = {
   SCHEDULER_REMOVE: 'aida/schedulerRemove',
   // Manage: every conversation and every task, in one read.
   MANAGE: 'aida/manage',
+  UPLOADS: 'aida/uploads',
+  UPLOAD_PREVIEW: 'aida/uploadPreview',
+  UPLOAD_LINK: 'aida/uploadLink',
+  UPLOAD_DELETE: 'aida/uploadDelete',
   // How far a conversation's transcript has got, polled by an idle panel so a
   // message sent from another device shows up (D216).
   SESSION_SYNC: 'aida/sessionSync',

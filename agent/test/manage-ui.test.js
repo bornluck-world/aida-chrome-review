@@ -53,14 +53,24 @@ const LIFTED = [
   'firedLabel', 'taskOrderKey', 'readTaskOrder', 'orderedTasks', 'manageMatches', 'manageChatFields', 'manageTaskFields', 'manageShown', 'manageTaskNumbers', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageGrouped', 'manageGroupHead', 'manageCount', 'manageChip', 'manageChatRow', 'manageTaskRow',
   'renderManage', 'loadManage', 'refreshManageSoon', 'setManageTaskView', 'openFromManage', 'setManageTaskOn', 'runManageTask',
   'askDeleteSession', 'closeDeleteConfirm', 'confirmDeleteSession',
+  'formatBytes', 'manageFileFields', 'uploadPreviewType', 'previewManageFile', 'downloadManageFile', 'loadManageFiles', 'manageFileRow', 'renderManageFiles', 'setManageSection',
 ];
 
-function tab({ data = { sessions: [], tasks: [] }, replies = {}, open = 'c-a', storage = new Map() } = {}) {
+function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalBytes: 0 }, replies = {}, open = 'c-a', storage = new Map() } = {}) {
   const document = makeDocument();
+  // An anchor's click is a download; recorded rather than followed.
+  const make = document.createElement;
+  document.createElement = (tag) => {
+    const n = make(tag);
+    if (tag === 'a') n.click = () => context.clicked.push({ href: n.href, target: n.target, download: n.download });
+    return n;
+  };
   const ids = {};
   for (const id of [
     'manageChatList', 'manageChatCount', 'manageTaskList', 'manageTaskCount', 'manageTaskCaption', 'manageTaskNote', 'manageChatNote',
     'manageViewQueue', 'manageViewByChat', 'sessionDeleteConfirm', 'sessionDeleteWhat', 'sessionDeleteDetail', 'sessionDeleteCancel',
+    'manageFileList', 'manageFileCount', 'manageFileNote',
+    'manageTabChats', 'manageTabTasks', 'manageTabFiles', 'manageChatsPanel', 'manageTasksPanel', 'manageFilesPanel',
   ]) ids[id] = document.createElement('div');
   ids.sessionDeleteConfirm.hidden = true;
   const sent = [];
@@ -69,10 +79,14 @@ function tab({ data = { sessions: [], tasks: [] }, replies = {}, open = 'c-a', s
   const context = {
     document,
     el: (id) => ids[id] ?? null,
-    MSG: { MANAGE: 'manage', SCHEDULER_PATCH: 'patch', SCHEDULER_SEND_NOW: 'now', SESSION_DELETE: 'delete' },
+    MSG: {
+      MANAGE: 'manage', SCHEDULER_PATCH: 'patch', SCHEDULER_SEND_NOW: 'now', SESSION_DELETE: 'delete',
+      UPLOADS: 'uploads', UPLOAD_PREVIEW: 'uploadPreview', UPLOAD_LINK: 'uploadLink', UPLOAD_DELETE: 'uploadDelete',
+    },
     send: async (type, body) => {
       sent.push({ type, body });
       if (type === 'manage') return { ok: true, data: context.__data };
+      if (type === 'uploads' && !replies.uploads) return { ok: true, data: context.__uploads };
       const reply = replies[type];
       return typeof reply === 'function' ? reply(body) : (reply ?? { ok: true, data: {} });
     },
@@ -90,7 +104,18 @@ function tab({ data = { sessions: [], tasks: [] }, replies = {}, open = 'c-a', s
     deleteCurrentSession: async () => steps.push(['deleteCurrent']),
     localStorage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)) },
     __data: data,
+    __uploads: uploads,
     __view: 'manage',
+    notices: [],
+    opened: [],
+    clicked: [],
+    copied: [],
+    notice: (text) => context.notices.push(text),
+    openBlob: (blob) => context.opened.push(blob),
+    blobFromBase64: (data, type) => ({ data, type }),
+    RASTER_TYPES: new Set(['image/png', 'image/jpeg']),
+    flash: (button, text) => { button.textContent = text; },
+    copyText: async (text) => { context.copied.push(text); return true; },
     __session: { id: open, title: 'A' },
     Date, Number, String, Map, Object, Array, Boolean, JSON,
   };
@@ -101,7 +126,9 @@ function tab({ data = { sessions: [], tasks: [] }, replies = {}, open = 'c-a', s
     let manageAgain = false;
     let manageTimer = null;
     const MANAGE_POLL_MS = 30000;
-    let manageSearch = { chats: '', tasks: '' };
+    let manageSearch = { chats: '', tasks: '', files: '' };
+    let manageSection = 'chats';
+    let manageFiles = { files: [], totalBytes: 0 };
     let sessionList = [{ id: 'c-a' }, { id: 'c-b' }];
     let messages = [];
     let turnInFlight = false;
@@ -114,6 +141,8 @@ function tab({ data = { sessions: [], tasks: [] }, replies = {}, open = 'c-a', s
       get data() { return manageData; },
       set view(v) { manageTaskView = v; },
       set search(v) { manageSearch = v; },
+      get section() { return manageSection; },
+      get files() { return manageFiles; },
       get sessionList() { return sessionList; },
       get deleteTarget() { return deleteTarget; },
     })`;
@@ -398,4 +427,128 @@ test('By chat: a separator above each conversation\'s tasks, naming it, with its
   assert.deepEqual(t.ids.manageTaskList.children.map((c) => c.dataset.task ?? `[${c.dataset.session}]`), ['[c-a]', 't-3'],
     'a search leaves a separator only over what it found');
   assert.equal(t.groups()[0].children[1].textContent, '1 task · 0 on');
+});
+
+/* ---------- Files ---------- */
+
+const upload = (over = {}) => ({
+  stored: '20261017-101500-0123456789abcdef.pdf', name: 'Quarterly report.pdf', path: '/h/.aida/uploads/20261017-101500-0123456789abcdef.pdf',
+  ext: 'pdf', bytes: 2048, at: T0 - HOUR, missing: false, usedIn: [], ...over,
+});
+const fileRows = (t) => t.ids.manageFileList.children.filter((c) => c.className.split(' ').includes('manage-file'));
+const button = (row, label) => {
+  const walk = (n) => (n.tag === 'button' && n.textContent.startsWith(label) ? n : n.children.map(walk).find(Boolean) ?? null);
+  return walk(row);
+};
+
+test('Files is the third Manage tab; it is read when opened, and with every Manage read while it shows', async () => {
+  const nav = panelHtml.slice(panelHtml.indexOf('aria-label="Manage sections"'), panelHtml.indexOf('</nav>', panelHtml.indexOf('aria-label="Manage sections"')));
+  assert.deepEqual([...nav.matchAll(/id="(manageTab\w+)"/g)].map((m) => m[1]), ['manageTabChats', 'manageTabTasks', 'manageTabFiles']);
+  assert.match(panelHtml, /id="manageFilesPanel" hidden/);
+
+  const t = tab({ uploads: { files: [upload()], totalBytes: 2048 } });
+  await t.api.loadManage();
+  assert.ok(!t.sent.some((m) => m.type === 'uploads'), 'not read while another tab shows');
+
+  t.api.setManageSection('files');
+  assert.equal(t.ids.manageFilesPanel.hidden, false);
+  assert.equal(t.ids.manageChatsPanel.hidden, true);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(t.sent.filter((m) => m.type === 'uploads').length, 1, 'read on opening');
+  await t.api.loadManage();
+  assert.equal(t.sent.filter((m) => m.type === 'uploads').length, 2, 'and again with the Manage read');
+});
+
+test('a file row: its name, size and time, the conversations it is in as links, and Preview, Download, Copy path', async () => {
+  const t = tab({
+    uploads: {
+      files: [upload({ usedIn: [{ id: 'c-b', title: 'Budget' }] }), upload({ stored: 'x.png', name: 'shot.png', ext: 'png', usedIn: [] })],
+      totalBytes: 4096,
+    },
+  });
+  t.api.setManageSection('files');
+  await new Promise((r) => setImmediate(r));
+  const [first, second] = fileRows(t);
+  assert.equal(first.dataset.stored, '20261017-101500-0123456789abcdef.pdf');
+  assert.equal(first.children[0].children[0].textContent, 'Quarterly report.pdf');
+  assert.match(first.children[1].textContent, /^2\.0 KB · .+ · \.pdf$/);
+  const chip = first.children[2].children[0];
+  assert.equal(chip.textContent, 'Budget');
+  await chip.handlers.click();
+  assert.deepEqual(t.steps.slice(-2), [['open', 'c-b'], ['section', 'conversation']]);
+  assert.equal(second.children[2].children[0].textContent, 'In no conversation');
+  assert.deepEqual(first.children[3].children.map((b) => b.textContent), ['Preview', 'Download', 'Copy path']);
+  assert.equal(t.ids.manageFileCount.textContent, '2 · 4.0 KB');
+
+  await button(first, 'Copy path').handlers.click(button(first, 'Copy path'));
+  assert.deepEqual(t.context.copied, ['/h/.aida/uploads/20261017-101500-0123456789abcdef.pdf']);
+});
+
+test('Preview opens what the agent sent, held to a picture, text or a PDF', async () => {
+  let reply = { ok: true, data: { mediaType: 'application/pdf', data: 'JVBERi0=' } };
+  const t = tab({ uploads: { files: [upload()], totalBytes: 2048 }, replies: { uploadPreview: () => reply } });
+  t.api.setManageSection('files');
+  await new Promise((r) => setImmediate(r));
+  await button(fileRows(t)[0], 'Preview').handlers.click();
+  assert.deepEqual([t.sent.at(-1).type, t.sent.at(-1).body.stored], ['uploadPreview', '20261017-101500-0123456789abcdef.pdf']);
+  assert.deepEqual(t.context.opened, [{ data: 'JVBERi0=', type: 'application/pdf' }]);
+
+  reply = { ok: true, data: { mediaType: 'text/html', data: 'PGI+' } };
+  await button(fileRows(t)[0], 'Preview').handlers.click();
+  assert.equal(t.context.opened.length, 1, 'a type the agent should never send is not opened');
+  assert.match(t.context.notices.at(-1), /not a picture, text or a PDF/);
+});
+
+test('Download follows a one-use link in a new tab, under the name it was uploaded as', async () => {
+  const t = tab({
+    uploads: { files: [upload()], totalBytes: 2048 },
+    replies: { uploadLink: () => ({ ok: true, data: { url: 'http://127.0.0.1:8787/uploads/download/abc' } }) },
+  });
+  t.api.setManageSection('files');
+  await new Promise((r) => setImmediate(r));
+  await button(fileRows(t)[0], 'Download').handlers.click();
+  assert.deepEqual(t.context.clicked, [{ href: 'http://127.0.0.1:8787/uploads/download/abc', target: '_blank', download: 'Quarterly report.pdf' }]);
+});
+
+test('Delete takes two presses, says when the file is attached somewhere, and reads the list again', async () => {
+  const t = tab({ uploads: { files: [upload({ usedIn: [{ id: 'c-b', title: 'Budget' }, { id: 'c-c', title: 'Plan' }] })], totalBytes: 2048 } });
+  t.api.setManageSection('files');
+  await new Promise((r) => setImmediate(r));
+  const del = button(fileRows(t)[0], 'Delete');
+  await del.handlers.click();
+  assert.equal(del.textContent, 'Delete — attached in 2 conversations');
+  assert.ok(!t.sent.some((m) => m.type === 'uploadDelete'), 'the first press only asks');
+  const reads = t.sent.filter((m) => m.type === 'uploads').length;
+  await del.handlers.click();
+  assert.equal(t.sent.find((m) => m.type === 'uploadDelete')?.body.stored, '20261017-101500-0123456789abcdef.pdf');
+  assert.equal(t.sent.filter((m) => m.type === 'uploads').length, reads + 1);
+});
+
+test('a file gone from the disk is listed as missing, with only Delete to clear it', async () => {
+  const t = tab({ uploads: { files: [upload({ missing: true, bytes: null, at: null })], totalBytes: 0 } });
+  t.api.setManageSection('files');
+  await new Promise((r) => setImmediate(r));
+  const row = fileRows(t)[0];
+  assert.ok(row.classList.contains('is-missing'));
+  assert.match(row.children[1].textContent, /No longer on the disk/);
+  assert.deepEqual(row.children[3].children.map((b) => b.disabled), [true, true, true]);
+  assert.equal(button(row, 'Delete').disabled, false);
+});
+
+test('Files is searched by its name, its stored name and its conversations', async () => {
+  const t = tab({
+    uploads: {
+      files: [upload({ usedIn: [{ id: 'c-b', title: 'Budget' }] }), upload({ stored: 'x.png', name: 'shot.png', ext: 'png' })],
+      totalBytes: 4096,
+    },
+  });
+  t.api.setManageSection('files');
+  await new Promise((r) => setImmediate(r));
+  t.api.search = { chats: '', tasks: '', files: 'budget' };
+  t.api.renderManage();
+  assert.deepEqual(fileRows(t).map((r) => r.dataset.stored), ['20261017-101500-0123456789abcdef.pdf']);
+  assert.equal(t.ids.manageFileCount.textContent, '1 of 2 · 4.0 KB');
+  t.api.search = { chats: '', tasks: '', files: 'nothing-here' };
+  t.api.renderManage();
+  assert.equal(t.ids.manageFileList.textContent, 'No upload matches “nothing-here”.');
 });

@@ -113,13 +113,50 @@ function placeUpload({ home, dir, part, at, sha256, name }) {
     });
     renameSync(part, join(dir, stored));
     index[stored] = displayName(name);
-    // Written beside and renamed over, so a crash mid-write leaves the old
-    // index rather than half of a new one.
-    const target = indexPath(home);
-    const temp = `${target}.${randomBytes(4).toString('hex')}.tmp`;
-    writeFileSync(temp, `${JSON.stringify(index, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-    renameSync(temp, target);
+    writeIndex(home, index);
     return stored;
+  });
+  indexChain = step;
+  return step;
+}
+
+/** Written beside and renamed over, so a crash mid-write leaves the old index rather than half of a new one. */
+function writeIndex(home, index) {
+  const target = indexPath(home);
+  const temp = `${target}.${randomBytes(4).toString('hex')}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(index, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  renameSync(temp, target);
+}
+
+/**
+ * The path of an upload, from a stored name the index holds — and from
+ * nothing else. A name that is not a key of the index, or that could reach
+ * past the folder (a separator, `..`, a leading dot), is null: what a caller
+ * sends is looked up, never joined into a path as it came.
+ */
+export function uploadPath(stored, home = aidaHome()) {
+  if (typeof stored !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(stored) || stored.includes('..')) return null;
+  return Object.hasOwn(readIndex(home), stored) ? join(home, UPLOADS_DIR, stored) : null;
+}
+
+/**
+ * Delete an upload: its file and its line in the index, in the same turn as
+ * any upload being placed, so neither write erases the other. A file already
+ * gone still has its line removed. Resolves to whether the index held it.
+ */
+export function removeUpload(stored, home = aidaHome()) {
+  const step = indexChain.catch(() => {}).then(() => {
+    const path = uploadPath(stored, home);
+    if (!path) return false;
+    try {
+      unlinkSync(path);
+    } catch (err) {
+      if (err?.code !== 'ENOENT') throw err;
+    }
+    const index = readIndex(home);
+    delete index[stored];
+    writeIndex(home, index);
+    return true;
   });
   indexChain = step;
   return step;

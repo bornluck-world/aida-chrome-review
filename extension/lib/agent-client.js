@@ -753,6 +753,32 @@ export async function manage() {
   return request('/manage');
 }
 
+/** What is in `.aida/uploads/`: each file's names, size, time and the conversations it is in (Manage → Files). */
+export async function listUploads() {
+  return request('/uploads');
+}
+
+/** One upload's bytes for a preview: an image, text or a PDF, at most 10 MB. */
+export async function previewUpload(stored) {
+  return request(`/uploads/${encodeURIComponent(stored)}/preview`, { method: 'POST' });
+}
+
+/**
+ * A download link for one upload, good for one use within a minute. Made
+ * absolute here, because only this side knows where the agent is: the
+ * extension's 127.0.0.1 and port, or the web panel's own origin.
+ */
+export async function uploadLink(stored) {
+  const data = await request(`/uploads/${encodeURIComponent(stored)}/link`, { method: 'POST' });
+  const settings = await getSettings();
+  const base = webPanel() ? '' : agentBase({ port: settings.port });
+  return { ...data, url: `${base}${data.path}` };
+}
+
+export async function deleteUpload(stored) {
+  return request(`/uploads/${encodeURIComponent(stored)}`, { method: 'DELETE' });
+}
+
 export async function deleteSession(id) {
   return request(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

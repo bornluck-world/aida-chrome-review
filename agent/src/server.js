@@ -21,6 +21,7 @@ import { createDesktopCapture } from './desktop/capture.js';
 import { createFilePicker } from './desktop/pick.js';
 import { browserRoutes } from './routes/browser.js';
 import { fileRoutes } from './routes/files.js';
+import { uploadRoutes } from './routes/uploads.js';
 import { desktopRoutes } from './routes/desktop.js';
 import { policyRoutes } from './routes/policy.js';
 import { loadSkills } from './skills/index.js';
@@ -250,6 +251,10 @@ export function createApp(ctx) {
   // The chat API answers to the aida password, not to a paired origin or the
   // token, so it sits out here and checks the password itself.
   app.use(apiRoutes(ctx));
+  // A download link from Manage → Files: the single-use ticket in its path
+  // is the credential, since a navigation cannot carry the bearer token.
+  const uploads = uploadRoutes(ctx);
+  app.use(uploads.publicRouter);
 
   // Everything below requires a paired origin *and* a valid token. Order
   // matters — reject an unknown origin before doing any token work.
@@ -281,6 +286,7 @@ export function createApp(ctx) {
   app.use(manageRoutes(ctx));
   app.use(browserRoutes(ctx));
   app.use(fileRoutes(ctx));
+  app.use(uploads.router);
   app.use(desktopRoutes(ctx));
   app.use(policyRoutes(ctx));
   app.use(chatRoutes(ctx));

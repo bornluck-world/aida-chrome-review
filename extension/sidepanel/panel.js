@@ -14417,7 +14417,11 @@ let manageTimer = null;
 let managePoll = null;
 const MANAGE_POLL_MS = 30_000;
 /** What is typed in each list's search box; filtered here, so a read keeps it. */
-let manageSearch = { chats: '', tasks: '' };
+let manageSearch = { chats: '', tasks: '', files: '' };
+/** Which Manage tab is showing; Files is read only while it is. */
+let manageSection = 'chats';
+/** `.aida/uploads/`, as `/uploads` last said. */
+let manageFiles = { files: [], totalBytes: 0 };
 
 /** Every word typed is somewhere in the row's text, in any case and any order. */
 function manageMatches(query, fields) {
@@ -14693,6 +14697,7 @@ function renderManage() {
       ? 'Tasks that are on, soonest first, across every conversation.'
       : 'Every task, by conversation and then #tN. Green is on, pink is off.';
   }
+  renderManageFiles();
 }
 
 /** Read it again. A call while a read is in flight is folded into one more read after it. */
@@ -14711,6 +14716,9 @@ async function loadManage() {
         continue;
       }
       manageData = { sessions: res.data?.sessions ?? [], tasks: res.data?.tasks ?? [] };
+      // Which conversations a file is in changes as they are written, so the
+      // Files list is read on the same occasions — but only while it shows.
+      if (manageSection === 'files') await loadManageFiles();
       renderManage();
     } while (manageAgain);
   })();
@@ -14729,12 +14737,18 @@ function refreshManageSoon() {
 }
 
 function setManageSection(name) {
-  for (const [id, tab, panel] of [['chats', 'manageTabChats', 'manageChatsPanel'], ['tasks', 'manageTabTasks', 'manageTasksPanel']]) {
+  manageSection = name;
+  for (const [id, tab, panel] of [
+    ['chats', 'manageTabChats', 'manageChatsPanel'],
+    ['tasks', 'manageTabTasks', 'manageTasksPanel'],
+    ['files', 'manageTabFiles', 'manageFilesPanel'],
+  ]) {
     const selected = id === name;
     el(panel).hidden = !selected;
     el(tab).classList.toggle('active', selected);
     el(tab).setAttribute('aria-selected', String(selected));
   }
+  if (name === 'files') loadManageFiles();
 }
 
 function setManageTaskView(view) {
@@ -14767,11 +14781,161 @@ async function runManageTask(row, task) {
   showError(el('manageTaskNote'), res.ok ? '' : `Could not run it: ${explainReply(res)}`, { toggleHidden: true });
 }
 
+/* ---------- Manage: Files ---------- */
+
+/** What an upload is found by: the name it came with, its stored name, its type and its conversations. */
+function manageFileFields(file) {
+  return [file.name, file.stored, file.ext, ...(file.usedIn ?? []).map((u) => u.title || 'Untitled conversation')];
+}
+
+/** The types a preview opens as, held to what the agent sends: a picture, text, or a PDF. */
+function uploadPreviewType(type) {
+  if (RASTER_TYPES.has(type)) return type;
+  if (type.startsWith('text/plain')) return 'text/plain;charset=utf-8';
+  if (type === 'application/pdf') return type;
+  return null;
+}
+
+async function previewManageFile(file) {
+  const res = await send(MSG.UPLOAD_PREVIEW, { stored: file.stored });
+  if (!res.ok) return notice(`Could not preview ${file.name}: ${explainReply(res)}`);
+  const type = uploadPreviewType(String(res.data?.mediaType ?? ''));
+  if (!type) return notice(`${file.name} is not a picture, text or a PDF, so it is not previewed.`);
+  return openBlob(blobFromBase64(res.data.data, type));
+}
+
+/**
+ * A download, by a link the agent makes for this one file and this one use.
+ * In a new tab, so a link that has expired shows its reason there rather than
+ * replacing the panel; a file that downloads closes that tab itself.
+ */
+async function downloadManageFile(file) {
+  const res = await send(MSG.UPLOAD_LINK, { stored: file.stored });
+  if (!res.ok) return notice(`Could not download ${file.name}: ${explainReply(res)}`);
+  const a = document.createElement('a');
+  a.href = res.data.url;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.download = file.name;
+  a.click();
+  return undefined;
+}
+
+async function loadManageFiles() {
+  const res = await send(MSG.UPLOADS);
+  if (!res.ok) {
+    showError(el('manageFileList'), `Could not load the uploads: ${explainReply(res)}`);
+    return;
+  }
+  manageFiles = { files: res.data?.files ?? [], totalBytes: res.data?.totalBytes ?? 0 };
+  renderManageFiles();
+}
+
+/** One upload: its name and Delete, its size and time, the conversations it is in, and what can be done with it. */
+function manageFileRow(file) {
+  const row = document.createElement('div');
+  row.className = 'manage-file';
+  row.dataset.stored = file.stored;
+  row.classList.toggle('is-missing', file.missing === true);
+
+  const name = document.createElement('span');
+  name.className = 'manage-file-name';
+  name.textContent = file.name;
+  name.title = file.stored;
+
+  // Twice to delete, as Remove is on Models: the first press says what goes.
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'linky manage-delete';
+  del.textContent = 'Delete';
+  del.title = 'Delete this file from .aida/uploads';
+  let armed = false;
+  const disarm = () => {
+    armed = false;
+    del.textContent = 'Delete';
+    del.classList.remove('is-armed');
+  };
+  del.addEventListener('blur', disarm);
+  del.addEventListener('click', async () => {
+    if (!armed) {
+      armed = true;
+      const used = file.usedIn?.length ?? 0;
+      del.textContent = used ? `Delete — attached in ${manageCount(used, 'conversation')}` : 'Confirm delete';
+      del.classList.add('is-armed');
+      return;
+    }
+    disarm();
+    del.disabled = true;
+    const res = await send(MSG.UPLOAD_DELETE, { stored: file.stored });
+    showError(el('manageFileNote'), res.ok ? '' : `Could not delete ${file.name}: ${explainReply(res)}`, { toggleHidden: true });
+    await loadManageFiles();
+  });
+
+  const head = document.createElement('div');
+  head.className = 'manage-file-head';
+  head.append(name, del);
+
+  const meta = document.createElement('div');
+  meta.className = 'manage-file-meta';
+  meta.textContent = file.missing
+    ? 'No longer on the disk — Delete clears its line'
+    : [formatBytes(file.bytes), firedLabel(file.at), file.ext ? `.${file.ext}` : null].filter(Boolean).join(' · ');
+
+  const chips = document.createElement('div');
+  chips.className = 'manage-chips';
+  if (file.usedIn?.length) {
+    chips.append(...file.usedIn.map((u) => manageChip(u.title || 'Untitled conversation', 'Open this conversation', () => openFromManage(u.id, 'conversation'))));
+  } else {
+    const none = document.createElement('span');
+    none.className = 'manage-file-unused';
+    none.textContent = 'In no conversation';
+    chips.append(none);
+  }
+
+  const act = (label, title, onClick) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'linky manage-file-act';
+    b.textContent = label;
+    b.title = title;
+    b.disabled = file.missing === true;
+    b.addEventListener('click', () => onClick(b));
+    return b;
+  };
+  const foot = document.createElement('div');
+  foot.className = 'manage-file-foot';
+  foot.append(
+    act('Preview', 'Open it in a new tab: a picture, text or a PDF, up to 10 MB', () => previewManageFile(file)),
+    act('Download', 'Save a copy under the name it was uploaded as', () => downloadManageFile(file)),
+    act('Copy path', 'Copy its full path on this machine', async (b) => {
+      flash(b, (await copyText(file.path)) ? 'Copied' : 'Copy blocked');
+    }),
+  );
+  row.append(head, meta, chips, foot);
+  return row;
+}
+
+function renderManageFiles() {
+  const files = manageFiles.files ?? [];
+  const found = files.filter((f) => manageMatches(manageSearch.files, manageFileFields(f)));
+  const list = el('manageFileList');
+  if (list) {
+    if (list.classList.contains('has-error')) showError(list, '');
+    list.replaceChildren(...found.map(manageFileRow));
+    if (!files.length) list.textContent = 'No uploads: nothing has been sent from the web panel or pasted into a chat.';
+    else if (!found.length) list.textContent = `No upload matches “${manageSearch.files.trim()}”.`;
+  }
+  if (el('manageFileCount')) {
+    el('manageFileCount').textContent = `${manageShown(found.length, files.length, manageSearch.files)}${files.length ? ` · ${formatBytes(manageFiles.totalBytes ?? 0)}` : ''}`;
+  }
+}
+
 el('manageTabChats')?.addEventListener('click', () => setManageSection('chats'));
 el('manageTabTasks')?.addEventListener('click', () => setManageSection('tasks'));
+el('manageTabFiles')?.addEventListener('click', () => setManageSection('files'));
 el('manageViewQueue')?.addEventListener('click', () => setManageTaskView('queue'));
 el('manageViewByChat')?.addEventListener('click', () => setManageTaskView('bychat'));
-for (const [id, list] of [['manageChatSearch', 'chats'], ['manageTaskSearch', 'tasks']]) {
+for (const [id, list] of [['manageChatSearch', 'chats'], ['manageTaskSearch', 'tasks'], ['manageFileSearch', 'files']]) {
   el(id)?.addEventListener('input', (e) => {
     manageSearch = { ...manageSearch, [list]: e.target.value };
     renderManage();

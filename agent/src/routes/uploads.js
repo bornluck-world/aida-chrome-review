@@ -1,0 +1,190 @@
+import { Router } from 'express';
+import { randomBytes } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { open, stat } from 'node:fs/promises';
+import { extname } from 'node:path';
+
+import { readIndex, uploadPath, removeUpload } from '../uploads.js';
+import { PREVIEW_MAX_BYTES, previewType } from './files.js';
+import { log } from '../logger.js';
+
+/**
+ * Manage → Files: what is in `.aida/uploads/`, for the person to look through.
+ *
+ * Every file is named by its **stored name**, and a stored name reaches the
+ * disk only through `uploadPath`, which answers for a key the index holds and
+ * nothing else. No path is ever taken from a request.
+ *
+ * Previews follow `/files/preview` (D328): an image whose bytes agree with its
+ * name, text (always sent as text, so an `.html` is shown and never run), or a
+ * PDF, at most 10 MB, as base64 for a blob in a new tab.
+ *
+ * A download is any size up to the 1 GB an upload can be, so it does not cross
+ * as base64. The panel asks for a link — a random ticket, good for one use
+ * within a minute — and the browser fetches that as a plain download. The
+ * extension cannot put its bearer token on a navigation, and a token in a URL
+ * would end up in history; a ticket that is spent on first use is neither.
+ */
+
+/** How long a download link is good for: long enough to be clicked, no longer. */
+export const LINK_TTL_MS = 60_000;
+
+/** A PDF by its name and its first bytes, the one kind shown here and not in `/files/preview`. */
+function isPdf(path, head) {
+  return extname(path).toLowerCase() === '.pdf' && head.subarray(0, 5).toString('latin1') === '%PDF-';
+}
+
+/** `filename` for a header: ASCII as a fallback, the real name as `filename*`. */
+function disposition(name) {
+  const ascii = String(name).replace(/[^\x20-\x7e]|["\\]/g, '_') || 'download';
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+}
+
+/**
+ * Which conversations have this upload in a message, by its stored name.
+ *
+ * The index records no conversation, and an attachment is a line of text that
+ * carries the file's path, so the transcripts are where the answer is. Read
+ * from memory, where every conversation already is.
+ */
+function transcriptsOf(ctx) {
+  return ctx.sessions.list().map((s) => ({
+    id: s.id,
+    title: s.title,
+    text: JSON.stringify(ctx.sessions.get(s.id)?.messages ?? []),
+  }));
+}
+
+export function uploadRoutes(ctx) {
+  const router = Router();
+  const home = () => ctx.config.home;
+  /** ticket → { stored, expires }. Spent on first use. */
+  const links = new Map();
+
+  const sweep = (now = Date.now()) => {
+    for (const [ticket, link] of links) if (link.expires <= now) links.delete(ticket);
+  };
+
+  /** The upload a request names, or a 404 answered for it. */
+  const named = (req, res) => {
+    const path = uploadPath(req.params.stored, home());
+    if (!path) res.status(404).json({ error: 'not_found', detail: 'No upload by that name.' });
+    return path;
+  };
+
+  router.get('/uploads', async (_req, res) => {
+    const index = readIndex(home());
+    const transcripts = transcriptsOf(ctx);
+    const files = (await Promise.all(Object.entries(index).map(async ([stored, name]) => {
+      const path = uploadPath(stored, home());
+      if (!path) return null;
+      let info = null;
+      try {
+        info = await stat(path);
+      } catch { /* gone from the disk: listed as missing, so it can be cleared */ }
+      return {
+        stored,
+        name: typeof name === 'string' && name ? name : stored,
+        path,
+        ext: extname(stored).replace(/^\./, '').toLowerCase() || null,
+        bytes: info?.size ?? null,
+        at: info ? Math.round(info.mtimeMs) : null,
+        missing: !info,
+        usedIn: transcripts.filter((t) => t.text.includes(stored)).map(({ id, title }) => ({ id, title })),
+      };
+    }))).filter(Boolean);
+    // Newest first; a missing one has no time and goes last.
+    files.sort((a, b) => (b.at ?? -1) - (a.at ?? -1) || a.stored.localeCompare(b.stored));
+    res.json({ files, totalBytes: files.reduce((sum, f) => sum + (f.bytes ?? 0), 0) });
+  });
+
+  router.post('/uploads/:stored/preview', async (req, res) => {
+    const path = named(req, res);
+    if (!path) return undefined;
+    const name = readIndex(home())[req.params.stored] || req.params.stored;
+    let bytes;
+    try {
+      const info = await stat(path);
+      if (info.size > PREVIEW_MAX_BYTES) {
+        return res.status(413).json({ error: 'too_large', detail: `It is over ${PREVIEW_MAX_BYTES / 1048576} MB; download it instead.` });
+      }
+      const handle = await open(path, 'r');
+      try {
+        bytes = await handle.readFile();
+      } finally {
+        await handle.close();
+      }
+    } catch (err) {
+      const gone = err?.code === 'ENOENT';
+      return res.status(gone ? 404 : 502).json({
+        error: gone ? 'missing' : 'read_failed',
+        detail: gone ? `${name} is no longer on the disk.` : `Could not read ${name}: ${err?.message ?? 'unknown error'}`,
+      });
+    }
+    if (bytes.length > PREVIEW_MAX_BYTES) {
+      return res.status(413).json({ error: 'too_large', detail: `It is over ${PREVIEW_MAX_BYTES / 1048576} MB; download it instead.` });
+    }
+    const head = bytes.subarray(0, 8192);
+    const mediaType = isPdf(path, head) ? 'application/pdf' : previewType(path, head);
+    if (!mediaType) {
+      return res.status(415).json({ error: 'not_previewable', detail: `${name} is not a picture, text or a PDF; download it instead.` });
+    }
+    log.info('upload_preview', { bytes: bytes.length, kind: mediaType.split('/')[0] });
+    return res.json({ name, mediaType, bytes: bytes.length, data: bytes.toString('base64') });
+  });
+
+  router.post('/uploads/:stored/link', (req, res) => {
+    if (!named(req, res)) return undefined;
+    sweep();
+    const ticket = randomBytes(24).toString('hex');
+    const expires = Date.now() + LINK_TTL_MS;
+    links.set(ticket, { stored: req.params.stored, expires });
+    return res.json({ path: `/uploads/download/${ticket}`, expires });
+  });
+
+  router.delete('/uploads/:stored', async (req, res) => {
+    try {
+      const removed = await removeUpload(req.params.stored, home());
+      if (!removed) return res.status(404).json({ error: 'not_found', detail: 'No upload by that name.' });
+      log.info('upload_deleted', { stored: req.params.stored });
+      return res.json({ deleted: req.params.stored });
+    } catch (err) {
+      return res.status(502).json({ error: 'delete_failed', detail: `Could not delete it: ${err?.message ?? 'unknown error'}` });
+    }
+  });
+
+  /**
+   * The download itself, mounted before the token check: the ticket is the
+   * credential. One use, then it is gone, and an expired one is refused.
+   * Always sent as an attachment of no particular type, so nothing a file
+   * contains is ever rendered from the agent's own origin.
+   */
+  const publicRouter = Router();
+  publicRouter.get('/uploads/download/:ticket', async (req, res) => {
+    const link = links.get(req.params.ticket);
+    links.delete(req.params.ticket);
+    if (!link || link.expires <= Date.now()) {
+      return res.status(404).json({ error: 'link_expired', detail: 'This download link has been used or has expired. Press Download again.' });
+    }
+    const path = uploadPath(link.stored, home());
+    let info;
+    try {
+      if (!path) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+      info = await stat(path);
+    } catch {
+      return res.status(404).json({ error: 'missing', detail: 'That upload is no longer on the disk.' });
+    }
+    const name = readIndex(home())[link.stored] || link.stored;
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Length', String(info.size));
+    res.setHeader('Content-Disposition', disposition(name));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    log.info('upload_download', { bytes: info.size });
+    const stream = createReadStream(path);
+    stream.once('error', () => res.destroy());
+    return stream.pipe(res);
+  });
+
+  return { router, publicRouter };
+}

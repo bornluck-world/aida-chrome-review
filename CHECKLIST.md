@@ -31,12 +31,6 @@ Difficulty, on each point:
   - a local folder copied whole before it is checked (`cpSync`)
   - a GitHub download read whole before the 25 MB check (`arrayBuffer()`)
 
-## feat(manage)
-
-- **medium** · A files previewer under the Manage tab, for `.aida/uploads/` only: list what is there with the name each file was uploaded as (`uploads/index.json`), its size and date, and preview it (image, text, PDF), opened the same blob way in a new tab. Agent side:
-  - `GET /uploads` lists from the index;
-  - `GET /uploads/:stored` serves one file, by a stored name the index holds and nothing else. No paths, no `..`, nothing outside `UPLOADS_DIR` (`agent/src/uploads.js`).
-
 ## fix(subs)
 
 - **medium** · A record copied from the CLI's file (auto-discovery or Refetch) shares its refresh token with the Codex/Claude app. Each refresh replaces the refresh token, so whichever refreshes first breaks the other's copy: AIDA gets stuck on 401 until Refetch, or the app gets signed out. Say on the card when the login is shared, and recommend AIDA's own sign-in. A different user in each app is not affected: AIDA refreshes only from `.aida/subs/<id>.json`

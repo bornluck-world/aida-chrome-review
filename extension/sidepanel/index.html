@@ -1245,6 +1245,7 @@
       <nav class="chat-tabs" aria-label="Manage sections">
         <button class="chat-tab active" id="manageTabChats" type="button" aria-selected="true">Chat List</button>
         <button class="chat-tab" id="manageTabTasks" type="button" aria-selected="false">Scheduler List</button>
+        <button class="chat-tab" id="manageTabFiles" type="button" aria-selected="false">Files</button>
       </nav>
 
       <section class="chat-section" id="manageChatsPanel">
@@ -1269,6 +1270,21 @@
         <input type="search" class="manage-search" id="manageTaskSearch" placeholder="Search #tN, description, command or conversation" aria-label="Search scheduled tasks" spellcheck="false" autocomplete="off" />
         <p class="task-error" id="manageTaskNote" hidden></p>
         <div class="section-list" id="manageTaskList"></div>
+      </section>
+
+      <!--
+        What is in .aida/uploads: files sent from the web panel and pictures
+        pasted into a chat. Nothing removes them on its own, so this is where
+        they are looked through and cleared.
+      -->
+      <section class="chat-section" id="manageFilesPanel" hidden>
+        <div class="models-head">
+          <strong>Uploads <span class="section-count" id="manageFileCount"></span></strong>
+        </div>
+        <span class="models-caption">Files in .aida/uploads, newest first, with the conversations each is attached in.</span>
+        <input type="search" class="manage-search" id="manageFileSearch" placeholder="Search name or conversation" aria-label="Search uploads" spellcheck="false" autocomplete="off" />
+        <p class="task-error" id="manageFileNote" hidden></p>
+        <div class="section-list" id="manageFileList"></div>
       </section>
     </section>
 

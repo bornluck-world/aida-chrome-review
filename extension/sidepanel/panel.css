@@ -4103,6 +4103,24 @@ html[data-web] body.panel {
 }
 .manage-task-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 10.5px; color: var(--muted); }
 .manage-run { margin-left: auto; font-size: 11px; }
+/* Manage → Files: one upload per row, laid out like a conversation row. */
+.manage-file {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.manage-file-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.manage-file-name { flex: 1 1 auto; min-width: 0; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.manage-file.is-missing .manage-file-name { color: var(--muted); text-decoration: line-through; }
+.manage-file-meta { font-size: 10.5px; color: var(--muted); }
+.manage-file .manage-chips { padding-left: 0; }
+.manage-file-unused { font-size: 10.5px; color: var(--muted); font-style: italic; }
+.manage-file-foot { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.manage-file-act { font-size: 11px; }
+.manage-file-act:disabled { opacity: 0.4; cursor: default; }
+.manage-delete.is-armed { color: var(--bad); font-weight: 600; }
 
 /* "Let the model add agents / tasks" (D313): one line under the tab's head. */
 .auto-tick { margin: 2px 0 8px; align-items: flex-start; font-size: 11px; line-height: 1.4; }
