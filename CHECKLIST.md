@@ -5,8 +5,13 @@ Everything still open, from any round. Each heading is a commit, written as
 goes under the heading it would be committed as, or starts a new one. A finished
 item is removed; what was done is in SUMMARIZE.md and the git history.
 
-`decide` and `watch` are not commits: they say what they wait on. A `decide`
-item's mark is the work once it is decided.
+`ambiguous`, `decide` and `watch` are not commits: they say what they wait on.
+An `ambiguous` item waits for its meaning to be restated, a `decide` item for a
+yes or no, and its mark is the work once it is decided.
+
+The order runs from what needs an answer first, through the work that can start
+now, to the work waiting on something outside the code. Within a heading, easy
+comes before hard.
 
 Difficulty, on each point:
 
@@ -14,20 +19,15 @@ Difficulty, on each point:
 - **medium**: several files or a new piece of UI, or one unknown to settle first; about a day.
 - **hard**: a design question, live measurement or reverse engineering, or a change to how turns are sent; several days.
 
+## ambiguous
+
+- "limit reset command": never clarified, and still unclear when asked again on 2026-10-16. It might be a command showing when the subscription's usage limit resets, something that resets a limit in AIDA, or a command seen in another tool. Not to be started until it is restated
+- `ask_agent` for an MCP peer (D265, never spelled out): an outside agent asking AIDA's conversations through AIDA's MCP server, or an MCP server answered as one of AIDA's agents? Restate which way before it is planned. Once settled, it is a **hard** `feat(subagents)` item
+
 ## decide
 
 - **medium** · Queue a call to a busy child instead of answering `busy` at once (declined in D265; D266 queues only a turn's own siblings for a slot) — D265. If queued: `feat(subagents)`.
-
-## feat(subagents)
-
-- **hard** · Fork mode: run a call on a copy of the child, so its history is left alone and a busy child can still be asked — D265
-- **medium** · Per-agent "ask me first" (a card to allow each call) and "only when mentioned" (`@name`) modes; today every call is automatic — D265
-- **hard** · `ask_agent` for an MCP peer — D265
-
-## perf(cache)
-
-- **hard** · K7: the panel re-sends a turn's tool rounds flattened to prose (`withEvidence`), so the next turn misses the cache from that turn's first reply
-- **hard** · K8: local models share one sequence, so a conversation switch or a subagent on the same model re-reads the whole prompt
+- **hard** · Full typesetting of maths in replies (KaTeX: about 1 MB with fonts, vendored, its own markup) — worth it only if the Unicode drawing of D301 falls short on real replies. If yes: `feat(chat)`.
 
 ## fix(skills)
 
@@ -36,34 +36,18 @@ Difficulty, on each point:
   - a local folder copied whole before it is checked (`cpSync`)
   - a GitHub download read whole before the 25 MB check (`arrayBuffer()`)
 
-## feat(subs)
-
-- **medium** · The rest of Antigravity's request ids, as the IDE sends them on `streamGenerateContent`. `labels.trajectory_id` is sent since D284, which also confirmed live that `request.labels` is the right place. Each new id is made from the conversation id beside `promptCacheKey` and `trajectoryId`, kept on the record by the same rules, and `sessionId` stays the int64.
-  - **`requestId`**, at the top of the body: `agent/<cascade_uuid>/<timestamp_ms>/<trajectory_uuid>/<step_index>`. The cascade is a second UUIDv4 of the conversation, and the trajectory is `trajectoryId`. The step index goes up by 2 per tool-free turn (71, 73, 75…) and is the number of steps already in the trajectory; how tool rounds count is not captured, so settle that first. Placement is from the six-request table, not yet sent live.
-  - `request.labels.last_step_index`: the step index minus 1 (`"74"` beside step 75).
-  - `request.labels.used_claude: "true"` on a Claude model; whether a Gemini turn sends `"false"` or nothing is not captured.
-  - Not `labels.model_enum` (`MODEL_PLACEHOLDER_M403`, and it differs per variant: M403 low, M405 high) unless `fetchAvailableModels` gives each model its enum — check by logging one entry's keys. Not the telemetry calls (`recordCodeAssistMetrics`, `recordTrajectoryAnalytics`), nor the bootstrap ones (`listExperiments`, `loadCodeAssist`, `fetchUserInfo`, `fetchAdminControls`).
-  - Not captured: whether a compaction starts a new trajectory — if it does, add the compaction count to what `trajectoryId` is made from.
-  - Tests: the `requestId` shape and step count; on the wire through a stubbed `fetch`; live two-turn run, cached tokens no worse.
-
-## fix(subs)
-
-- **hard** · The Claude billing line's suffix: derived from the first user message; a fixed `81d` is sent for now — D275
-- **medium** · A record copied from the CLI's file (auto-discovery or Refetch) shares its refresh token with the Codex/Claude app. Each refresh replaces the refresh token, so whichever refreshes first breaks the other's copy: AIDA gets stuck on 401 until Refetch, or the app gets signed out. Say on the card when the login is shared, and recommend AIDA's own sign-in. A different user in each app is not affected: AIDA refreshes only from `.aida/subs/<id>.json`
-
 ## feat(chat)
 
 Markdown in replies (`extension/sidepanel/markdown.js`, `math.js`), parked from the review of `36256b9`. Each item stays within the renderer's rule: nodes only, never HTML.
 
-- **medium** · Syntax highlighting for fenced code: a small tokenizer of our own (JS/TS, Python, shell, PowerShell, JSON) emitting spans, because the usual libraries build HTML strings
-- **hard** · Mermaid diagrams: the library is several MB and renders through HTML/SVG markup, so it needs a sandboxed frame; today the source stays a code block
-- **medium** · Footnotes (`[^1]` with numbered references and backlinks) and reference-style links and images (`[text][id]` with `[id]: url` definitions)
 - **easy** · Heading anchors, so a `[see](#section)` link in a reply scrolls to that heading
 - **easy** · Setext headings (`Title` over `===` or `---`); today `---` under a line is a rule
 - **easy** · Hard line breaks by the standard rules (two trailing spaces, a trailing `\`). A single newline stays a break, deliberately
-- **hard** · Full typesetting of maths (KaTeX: about 1 MB with fonts, vendored, its own markup) if the Unicode drawing of D301 falls short on real replies — decide first
+- **medium** · Syntax highlighting for fenced code: a small tokenizer of our own (JS/TS, Python, shell, PowerShell, JSON) emitting spans, because the usual libraries build HTML strings
+- **medium** · Footnotes (`[^1]` with numbered references and backlinks) and reference-style links and images (`[text][id]` with `[id]: url` definitions)
+- **hard** · Mermaid diagrams: the library is several MB and renders through HTML/SVG markup, so it needs a sandboxed frame; today the source stays a code block
 
-Attachments:
+## feat(attach)
 
 - **medium** · One flow for an attached picture or file in both panels: the extension side panel (on the agent's machine), and the web panel served by the agent (this machine, or another device over Tailscale). **A pasted image is uploaded in both panels**: paste is the one case with no path, and in the side panel the upload goes to the same machine. Today only the web panel uploads (`keepImage` returns early when `!WEB_PANEL`), and the side panel keeps base64 alone.
 
@@ -88,12 +72,36 @@ Attachments:
   - `GET /uploads` lists from the index;
   - `GET /uploads/:stored` serves one file, by a stored name the index holds and nothing else. No paths, no `..`, nothing outside `UPLOADS_DIR` (`agent/src/uploads.js`).
 
+## fix(subs)
+
+- **medium** · A record copied from the CLI's file (auto-discovery or Refetch) shares its refresh token with the Codex/Claude app. Each refresh replaces the refresh token, so whichever refreshes first breaks the other's copy: AIDA gets stuck on 401 until Refetch, or the app gets signed out. Say on the card when the login is shared, and recommend AIDA's own sign-in. A different user in each app is not affected: AIDA refreshes only from `.aida/subs/<id>.json`
+- **hard** · The Claude billing line's suffix: derived from the first user message; a fixed `81d` is sent for now — D275 (needs reverse engineering of the CLI first)
+
+## feat(subagents)
+
+- **medium** · Per-agent "ask me first" (a card to allow each call) and "only when mentioned" (`@name`) modes; today every call is automatic — D265
+- **hard** · Fork mode: run a call on a copy of the child, so its history is left alone and a busy child can still be asked — D265
+
+## feat(subs)
+
+- **medium** · The rest of Antigravity's request ids (needs a capture first, for how tool rounds count), as the IDE sends them on `streamGenerateContent`. `labels.trajectory_id` is sent since D284, which also confirmed live that `request.labels` is the right place. Each new id is made from the conversation id beside `promptCacheKey` and `trajectoryId`, kept on the record by the same rules, and `sessionId` stays the int64.
+  - **`requestId`**, at the top of the body: `agent/<cascade_uuid>/<timestamp_ms>/<trajectory_uuid>/<step_index>`. The cascade is a second UUIDv4 of the conversation, and the trajectory is `trajectoryId`. The step index goes up by 2 per tool-free turn (71, 73, 75…) and is the number of steps already in the trajectory; how tool rounds count is not captured, so settle that first. Placement is from the six-request table, not yet sent live.
+  - `request.labels.last_step_index`: the step index minus 1 (`"74"` beside step 75).
+  - `request.labels.used_claude: "true"` on a Claude model; whether a Gemini turn sends `"false"` or nothing is not captured.
+  - Not `labels.model_enum` (`MODEL_PLACEHOLDER_M403`, and it differs per variant: M403 low, M405 high) unless `fetchAvailableModels` gives each model its enum — check by logging one entry's keys. Not the telemetry calls (`recordCodeAssistMetrics`, `recordTrajectoryAnalytics`), nor the bootstrap ones (`listExperiments`, `loadCodeAssist`, `fetchUserInfo`, `fetchAdminControls`).
+  - Not captured: whether a compaction starts a new trajectory — if it does, add the compaction count to what `trajectoryId` is made from.
+  - Tests: the `requestId` shape and step count; on the wire through a stubbed `fetch`; live two-turn run, cached tokens no worse.
+
+## perf(cache)
+
+- **hard** · K7: the panel re-sends a turn's tool rounds flattened to prose (`withEvidence`), so the next turn misses the cache from that turn's first reply
+- **hard** · K8: local models share one sequence, so a conversation switch or a subagent on the same model re-reads the whole prompt
+
 ## test
 
-- **hard** · The standing failures: the 0600 permission tests on Windows, the bridge tests, the MCP tests, `browser-tabs`, the late-reply-after-timeout test
+- **hard** · The standing failures: the 0600 permission tests on Windows, the bridge tests, the MCP tests, `browser-tabs`, the late-reply-after-timeout test. Waits on `npm test` output from the Windows PC: `cd agent && npm test > test-out.txt 2>&1`, then the failing lines
 
 ## watch
 
 - Browse's file dialog in front (D323), not yet tried on screen: click Browse on the Mac and on the Windows PC. The dialog changes take effect without restarting the agent; only the five-minute cleanup needs a restart. On Windows, check the cursor is still in the chat box after picking (the Alt tap)
-- **ambiguous** · "limit reset command": never clarified, and still unclear when asked again on 2026-10-16. It might be a command showing when the subscription's usage limit resets, something that resets a limit in AIDA, or a command seen in another tool. Not to be started until it is restated
 - Markdown parsing compatibility (emphasis nesting, list indentation, blockquote boundaries, table edge cases, inline-code whitespace): fix from real replies that render wrong, not toward CommonMark in the abstract — the parsers are tuned to how models write
