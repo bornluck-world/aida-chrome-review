@@ -9,6 +9,7 @@ import { headlessBody, runHeadless } from './headless-turn.js';
 import { parseCron, matches, nextAfter, CronError } from './cron.js';
 import { STATE } from '../shell/jobs.js';
 import { sessionWorkdir, ensureWorkdir } from '../sessions/workdir.js';
+import { startCommandLine } from './rerun.js';
 
 /**
  * Tasks: a prompt and a time, sent into a conversation when the time comes.
@@ -52,11 +53,11 @@ import { sessionWorkdir, ensureWorkdir } from '../sessions/workdir.js';
  *     while it was off is missed, the same rule as the agent being off.
  *   - **`kind: "prompt"`** is sent into the conversation as a user message.
  *     **`kind: "command"`** is run by the chosen shell, with no model, in a
- *     window the user can see, under the shell approval settings — fire and
- *     forget: once the window is open the agent is done with it, and nothing
- *     of it is written to the conversation. A command waits its turn in the
- *     task's queue but not for the conversation to be free — it never
- *     touches the transcript.
+ *     window the user can see, with no approval asked (the task is the
+ *     person's; execution off still refuses it). What it prints is copied
+ *     back and written into the conversation as the person's own line, with
+ *     a card that ends on the exit code (D321), so a command waits for the
+ *     conversation to be free, as a prompt does, but does not hold it.
  */
 
 const FILE = 'scheduler.json';
@@ -67,6 +68,8 @@ const FILE = 'scheduler.json';
  */
 export const PROMPT_LIMIT = 4_000_000;
 const TICK_MS = 1_000;
+/** How long a scheduled command's window has to fail to open before the queue moves on. */
+export const WINDOW_GRACE_MS = 1_500;
 /** A task's description: a label for the person, never sent anywhere (D291). */
 export const DESCRIPTION_LIMIT = 200;
 
@@ -258,9 +261,9 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
   }
 
   /**
-   * A task as the routes answer with it: stored fields, its live state, when
-   * it fires next, and — for a command waiting on the shell approval
-   * settings — the job the Allow and Deny buttons decide.
+   * A task as the routes answer with it: stored fields, its live state, and
+   * when it fires next. `approval` is always null since a scheduled command
+   * stopped asking (D321); kept so a panel from before reads the same shape.
    */
   function view(task) {
     const entry = runningFor(task) ? running.get(task.sessionId) : null;
@@ -378,15 +381,20 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
   }
 
   /**
-   * Run a command: the chosen shell, in a window, under the shell approval
-   * settings, with no model and nothing written to the conversation (D289).
+   * Run a command: the chosen shell, in a window, with what it prints copied
+   * back and written into the conversation as the person's own line (D321).
    *
-   * Origin `local`, so the user's own `shellMode` decides — off, approve,
-   * allowlist or auto — as for a command they would run themselves. When it
-   * asks, the job id goes on the running entry and the task's row shows
-   * Allow and Deny; an approval nobody answers is denied after the usual five
-   * minutes. Fire and forget: once the window is open the queue moves on,
-   * and how the command ends is the window's business, not the task's.
+   * **No approval.** The task is the person's, set up by them, so it runs as
+   * a command they started themselves, as Rerun does: approve and allowlist
+   * modes do not ask again, and the job is decided `by: 'task'` so the audit
+   * says so. Execution switched off still refuses it. A command task the
+   * model added is saved switched off (D313), so switching it on is the yes.
+   *
+   * The line is "Scheduled task ran a command" with a card — the output as it
+   * comes, then the exit code — written when the command starts and when it
+   * ends, and read by the model on the next turn as something the user did.
+   * The queue moves on once the window is open; the line is finished by the
+   * command, not by the task.
    */
   async function runCommand(entry) {
     const session = ctx.sessions?.get(entry.sessionId);
@@ -407,35 +415,31 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
       scriptName: 'scheduled',
       visibleTerminal: true,
     });
-    if (job.state === STATE.RUNNING) ctx.jobs.start(job);
     if (job.state === STATE.DENIED) {
       return failed(entry, job.reason === 'execution_disabled'
         ? 'Not run: running commands is turned off in the shell settings.'
         : `Not run: ${job.reason}.`);
     }
+    // The task was the yes. `decide` starts the job and audits who said so.
+    if (job.state === STATE.AWAITING_APPROVAL) ctx.jobs.decide(job.id, { approved: true, by: 'task' });
+    else if (job.state === STATE.RUNNING) ctx.jobs.start(job);
     if (job.state === STATE.FAILED) return failed(entry, `Not run: ${job.error}.`);
-    if (job.state === STATE.AWAITING_APPROVAL) {
-      entry.approval = { jobId: job.id, command: entry.text, shell: job.shellId, shellLabel: job.shellLabel };
-      announce(entry.sessionId);
-      // The screen stays on while the Allow is waiting to be pressed (D302).
-      const holder = `task:${entry.taskId}:${job.id}`;
-      ctx.awake?.hold(holder, 'display');
-      let approved;
-      try {
-        approved = await ctx.jobs.awaitDecision(job);
-      } finally {
-        ctx.awake?.release(holder);
-      }
-      entry.approval = null;
-      announce(entry.sessionId);
-      if (!approved) {
-        const by = job.buffer?.find((e) => e.type === 'denied')?.by;
-        return failed(entry, by === 'timeout' ? 'Not run: nobody answered the approval in time.' : 'Not run: the approval was denied.');
-      }
-    }
-    // Resolves as soon as the window is open: there is no exit code to wait for.
-    const result = await ctx.jobs.awaitCommandExit(job);
-    if (result.error) return failed(entry, `It could not run: ${result.error}.`);
+
+    startCommandLine(ctx, {
+      sessionId: entry.sessionId,
+      job,
+      command: entry.text,
+      shell: entry.shell ?? null,
+      mark: { scheduled: entry.taskId },
+    });
+
+    // A window that could not open says so at once; one that opened is the
+    // command's from here, and its line is finished when the command ends.
+    const opened = await Promise.race([
+      ctx.jobs.awaitCommandExit(job),
+      new Promise((resolve) => { setTimeout(resolve, WINDOW_GRACE_MS, null).unref?.(); }),
+    ]);
+    if (opened?.error) return failed(entry, `It could not run: ${opened.error}.`);
     return undefined;
   }
 
@@ -458,10 +462,12 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
       announce(sessionId);
       return;
     }
-    // A command never touches the conversation, so it needs it free of
-    // nothing but the task before it; a prompt needs it free and holds it.
+    // Both wait for the conversation to be free, because both write into it:
+    // a command's line (D321) must not land between a question and its
+    // answer. Only a prompt holds it afterwards — a command's line is written
+    // at once, and the conversation is the person's again while it runs.
     const holds = queue[0].kind !== 'command';
-    if (holds && (!isFree(ctx, sessionId) || isClaimed(ctx, sessionId))) return;
+    if (!isFree(ctx, sessionId) || isClaimed(ctx, sessionId)) return;
     const entry = queue.shift();
     if (queue.length === 0) queues.delete(sessionId);
     if (holds) claim(ctx, sessionId);

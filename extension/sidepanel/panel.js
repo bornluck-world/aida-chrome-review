@@ -1382,12 +1382,16 @@ function condenseRun(run) {
  * tokens.
  */
 function withEvidence(m, { thinking = false, describedBy = null } = {}) {
-  // A command the person ran again from its card (D318): their line, read as
-  // what they did rather than as something the model ran.
+  // A command the person ran again from its card (D318), or one a task they
+  // scheduled ran (D321): their line, read as what they did rather than as
+  // something the model ran.
   const rerun = m.role === 'user' && Boolean(m.rerun) && Array.isArray(m.tools);
-  if ((m.role !== 'assistant' && !rerun) || typeof m.content !== 'string') return m.content;
+  const scheduledRun = m.role === 'user' && Boolean(m.scheduled) && !m.content && Array.isArray(m.tools) && m.tools.length > 0;
+  const byUser = rerun || scheduledRun;
+  if ((m.role !== 'assistant' && !byUser) || typeof m.content !== 'string') return m.content;
   const parts = [];
   if (rerun) parts.push('[rerun] The user ran this command again themselves, from its card. The result is theirs.');
+  if (scheduledRun) parts.push('[scheduled] A task the user scheduled ran this command, in a window on their machine. The result is theirs.');
   if (thinking && m.thinking) parts.push(`[reasoning]\n${m.thinking}\n[/reasoning]`);
   // Which collapse records have already spoken for something in this turn.
   // A group covering three hundred runs says its piece **once**: it is one
@@ -1413,7 +1417,7 @@ function withEvidence(m, { thinking = false, describedBy = null } = {}) {
     const lines = [`[ran] ${run.command}`];
     if (run.purpose) lines.push(`[why] ${run.purpose}`);
     if (run.status) lines.push(`[result] ${run.status}`);
-    else if (rerun) lines.push('[result] Still running');
+    else if (byUser) lines.push('[result] Still running');
     if (run.output) lines.push('[output]', run.output);
     // Stated on the wire too. A model that cannot tell a clipped output from a
     // short one will read four thousand characters of a build log as the whole
@@ -1463,8 +1467,9 @@ function forWire(list, { thinking = false } = {}) {
 function storedQuestion(list) {
   for (let i = list.length - 1; i >= 0; i -= 1) {
     const m = list[i];
-    // A rerun line is the person's, but it is not a question (D318).
-    if (m?.role === 'user' && !m.rerun) return { id: m.id, content: m.content, at: m.at };
+    // A rerun or scheduled command's line is the person's, but it is not a
+    // question (D318, D321).
+    if (m?.role === 'user' && !userCommandLine(m)) return { id: m.id, content: m.content, at: m.at };
   }
   return undefined;
 }
@@ -7371,6 +7376,10 @@ async function openSessionNow(id, { inPlace = false } = {}) {
       // above: dropped, the line would read as an empty question and be sent
       // to a model as nothing.
       ...(m.rerun?.of ? { rerun: m.rerun } : {}),
+      // The task that sent this line: a prompt's question, or the command it
+      // ran (D321). Kept for the same reason: dropped, a save would turn a
+      // scheduled command's line into an empty question.
+      ...(typeof m.scheduled === 'string' && m.scheduled ? { scheduled: m.scheduled } : {}),
     });
   }
   // Short-term memory travels with the conversation: a session compacted last
@@ -7718,10 +7727,22 @@ function showRerun(line, opened) {
   follow();
 }
 
-/** A rerun line is yours, but it says what you did rather than what you asked. */
-function markRerunLine(t) {
+/**
+ * What a line of yours with a command and no words says, or null for a line
+ * that is a question: a Rerun (D318), or a command a task you scheduled ran
+ * (D321). A scheduled *prompt* has words, and is a question like any other.
+ */
+function userCommandLine(m) {
+  if (m?.role !== 'user' || m.content) return null;
+  if (m.rerun) return 'Ran a command again';
+  if (m.scheduled && Array.isArray(m.tools) && m.tools.length) return 'Scheduled task ran a command';
+  return null;
+}
+
+/** A command line is yours, but it says what you did rather than what you asked. */
+function markRerunLine(t, label = 'Ran a command again') {
   t.wrap.classList.add('rerun-line');
-  setBubble(t.bubble, 'Ran a command again', { plain: true });
+  setBubble(t.bubble, label, { plain: true });
   // Nothing to quote, copy or branch from: the line is the card below it.
   t.wrap.querySelector('.turn-actions')?.remove();
 }
@@ -7992,7 +8013,8 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
     // and stamps as it always did: the row shows what the record holds.
     stampWho(t, m);
     if (m.role === 'user' && m.from?.sessionId) askedBy(t, m.from);
-    if (m.role === 'user' && m.rerun) markRerunLine(t);
+    const commandLine = userCommandLine(m);
+    if (commandLine) markRerunLine(t, commandLine);
     // How much work it took, beside who did it. Written by the turn that made
     // the message, so a reread says "4 rounds" a week later exactly as the
     // composer hint said it while the turn was running.
@@ -8024,8 +8046,8 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
       think.summary.textContent = 'Thinking';
     }
     drawRuns(t, m.tools ?? []);
-    // A rerun line reads as the note, then the command it ran (D318).
-    if (m.role === 'user' && m.rerun) t.wrap.querySelector(':scope > .tool-group')?.before(t.bubble);
+    // A rerun or scheduled line reads as the note, then the command it ran (D318).
+    if (commandLine) t.wrap.querySelector(':scope > .tool-group')?.before(t.bubble);
     drawn.push(at(t.wrap, i));
   });
   /*

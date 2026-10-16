@@ -141,9 +141,10 @@ function invalidPatch(body) {
         && m.content === ''
         && ((Array.isArray(m.tools) && m.tools.length > 0)
           || (typeof m.thinking === 'string' && m.thinking.length > 0)))
-        // A command the person ran again from its card (D318): their line,
-        // with the run and no words, which the agent writes.
-        || (m.role === 'user' && m.content === '' && m.rerun !== undefined
+        // A command the person ran again from its card (D318), or one a task
+        // they scheduled ran (D321): their line, with the run and no words,
+        // which the agent writes.
+        || (m.role === 'user' && m.content === '' && (m.rerun !== undefined || m.scheduled !== undefined)
           && Array.isArray(m.tools) && m.tools.length > 0);
       const bad = evidenceOnly ? null : contentProblem(m.content);
       if (bad) return `each message needs valid content — ${bad}`;

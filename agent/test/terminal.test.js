@@ -6,14 +6,14 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { shQuote, wrapperScript, terminalLaunch, runTerminalCommand, startArgs, LINUX_TERMINALS } from '../src/shell/terminal.js';
+import { shQuote, wrapperScript, powershellWrapper, terminalLaunch, runTerminalCommand, startArgs, LINUX_TERMINALS } from '../src/shell/terminal.js';
 import { SHELLS } from '../src/shell/shells.js';
 
 /**
- * A command in a window the user can see, opened and forgotten (D289). The
- * wrapper is run for real here — by `sh`, standing in for the terminal, with
- * no input, so the shell it ends in reads end-of-input and leaves — and no
- * window ever opens.
+ * A command in a window the user can see (D289), with what it prints copied
+ * back and its exit code read once it ends (D321). The wrapper is run for real
+ * here — by `sh`, standing in for the terminal, with no input, so the shell it
+ * ends in reads end-of-input and leaves — and no window ever opens.
  */
 
 const posix = process.platform !== 'win32';
@@ -35,6 +35,23 @@ test('the wrapper: the directory, the script in its shell, then the user\'s own 
   ]);
   // What made macOS print "Saving session…": exiting, or holding for Enter first.
   assert.doesNotMatch(text, /read |Press Enter|\nexit/);
+});
+
+test('the copying wrapper: shown and copied by tee, the exit code written after the pipe closes, whole (D321)', () => {
+  const text = wrapperScript({ bin: '/bin/bash', args: ['/w/s.sh'], cwd: '/w', outputPath: "/t/o'ut.txt", resultPath: '/t/result.txt' });
+  assert.deepEqual(text.split('\n'), [
+    '#!/bin/sh',
+    "cd '/w' || exit 1",
+    `{ '/bin/bash' '/w/s.sh'; echo $? > '/t/result.txt.part'; } 2>&1 | tee '/t/o'\\''ut.txt'`,
+    "mv '/t/result.txt.part' '/t/result.txt'",
+    'exec "${SHELL:-/bin/sh}"',
+    '',
+  ]);
+  const ps = powershellWrapper({ bin: 'powershell.exe', scriptPath: "C:\\w\\it's.ps1", cwd: 'C:\\w', outputPath: 'C:\\t\\o.txt', resultPath: 'C:\\t\\r.txt' });
+  assert.match(ps, /& 'powershell\.exe' -NoLogo -NoProfile -ExecutionPolicy Bypass -File 'C:\\w\\it''s\.ps1' \*>&1 \| ForEach-Object \{/);
+  assert.match(ps, /Write-Host -NoNewline \$text/, 'still shown in the window');
+  assert.match(ps, /AppendAllText\('C:\\t\\o\.txt', \$text, \$utf8\)/);
+  assert.match(ps, /Move-Item -Force -LiteralPath 'C:\\t\\r\.txt\.part' -Destination 'C:\\t\\r\.txt'/);
 });
 
 test('which window: Terminal.app by a .command file, the first Linux terminal found, a console on Windows', () => {
@@ -68,26 +85,44 @@ function headless(seen) {
 
 const exitOf = (handle) => new Promise((resolve) => handle.emitter.on('event', (e) => { if (e.type === 'exit') resolve(e); }));
 
-test('opened and forgotten: exit comes once the window is up, not when the command ends', { skip: !posix && 'POSIX sh stands in for the terminal' }, async (t) => {
+test('followed: what the window shows comes back, and exit is the command\'s own code (D321)', { skip: !posix && 'POSIX sh stands in for the terminal' }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'aida-term-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const script = join(dir, 'run.sh');
-  // Slower than the launch, so an exit that waited for it would come late.
-  writeFileSync(script, 'sleep 0.4\npwd > where.txt\nexit 3\n');
+  writeFileSync(script, 'echo first\nsleep 0.3\necho second >&2\npwd\nexit 3\n');
   const seen = [];
+  const handle = runTerminalCommand({ shell: SHELLS.bash, bin: '/bin/sh', cwd: dir, scriptPath: script, platform: 'darwin', launch: headless(seen), pollMs: 20 });
+  let printed = '';
+  handle.emitter.on('event', (e) => { if (e.type === 'stdout') printed += e.text; });
   const started = Date.now();
-  const end = await exitOf(runTerminalCommand({ shell: SHELLS.bash, bin: '/bin/sh', cwd: dir, scriptPath: script, platform: 'darwin', launch: headless(seen) }));
-  assert.ok(Date.now() - started < 300, 'did not wait for the command');
-  assert.deepEqual([end.exitCode, end.error], [null, undefined], 'no exit code: nobody is waiting for one');
+  const end = await exitOf(handle);
+  assert.ok(Date.now() - started >= 250, 'waited for the command, not the window');
+  assert.deepEqual([end.exitCode, end.error], [3, undefined]);
   assert.deepEqual(seen[0].args.slice(0, 2), ['-a', 'Terminal']);
   assert.match(seen[0].args[2], /aida\.command$/);
   assert.equal(seen[0].options.detached, true);
-  // The command still ran, in its directory.
-  for (let i = 0; i < 40 && !existsSync(join(dir, 'where.txt')); i += 1) await wait(50);
-  assert.equal(readFileSync(join(dir, 'where.txt'), 'utf8').trim().replace(/^\/private/, ''), dir.replace(/^\/private/, ''));
+  // Both streams, in order, and the command ran in its directory.
+  const lines = printed.trim().split('\n');
+  assert.deepEqual(lines.slice(0, 2), ['first', 'second']);
+  assert.equal(lines[2].replace(/^\/private/, ''), dir.replace(/^\/private/, ''));
 });
 
-test('on Windows the window is opened by cmd start, its line passed verbatim, and PowerShell needs no wrapper', async () => {
+test('the copy stops at the output cap; the window goes on (D321)', { skip: !posix && 'POSIX sh stands in for the terminal' }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'aida-term-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = join(dir, 'run.sh');
+  writeFileSync(script, 'printf "%0200d" 0\nexit 0\n');
+  const handle = runTerminalCommand({ shell: SHELLS.bash, bin: '/bin/sh', cwd: dir, scriptPath: script, platform: 'linux', found: (n) => n === 'xterm', launch: headless([]), pollMs: 20, maxOutputBytes: 50 });
+  let printed = '';
+  let cut = false;
+  handle.emitter.on('event', (e) => { if (e.type === 'stdout') printed += e.text; if (e.type === 'truncated') cut = true; });
+  const end = await exitOf(handle);
+  assert.equal(printed.length, 50);
+  assert.equal(cut, true);
+  assert.deepEqual([end.exitCode, end.truncated], [0, true]);
+});
+
+test('on Windows the window is opened by cmd start, its line passed verbatim, and PowerShell opens its copying wrapper', async () => {
   const seen = [];
   const launch = (bin, args, options) => {
     seen.push({ bin, args, options });
@@ -95,13 +130,14 @@ test('on Windows the window is opened by cmd start, its line passed verbatim, an
     c.pid = 42;
     return c;
   };
+  // A window that never reports back: given up on, quickly here.
   const end = await exitOf(runTerminalCommand({
     shell: { id: 'powershell', bin: 'powershell.exe', scriptArgs: (p) => ['-File', p] },
-    scriptPath: 'C:\\w\\s.ps1', platform: 'win32', launch,
+    scriptPath: 'C:\\w\\s.ps1', platform: 'win32', launch, pollMs: 10, giveUpMs: 30,
   }));
-  assert.equal(end.error, undefined);
+  assert.match(end.error, /no exit code came back/);
   assert.match(seen[0].bin, /cmd\.exe$/i);
-  assert.match(seen[0].args.at(-1), /^"start "AIDA" "powershell\.exe" "-NoExit" .* "-File" "C:\\w\\s\.ps1""$/);
+  assert.match(seen[0].args.at(-1), /^"start "AIDA" "powershell\.exe" "-NoExit" .* "-File" ".*aida\.ps1""$/);
   assert.deepEqual([seen[0].options.windowsVerbatimArguments, seen[0].options.windowsHide, seen[0].options.detached], [true, false, true]);
 });
 
@@ -119,7 +155,7 @@ test('a window that cannot open, no terminal, or no script is an exit with the r
 
 test('the runner sends every terminal job here first — Windows PowerShell too — and leaves the old visible console alone', () => {
   const runner = readFileSync(new URL('../src/shell/runner.js', import.meta.url), 'utf8');
-  assert.match(runner, /if \(terminal\) return runTerminalCommand\(\{ shell, bin, cwd, scriptPath, env \}\);\n(?:\s+\/\/.*\n)*\s+if \(!background && visibleFor\(shell, visible\)\) \{/);
+  assert.match(runner, /if \(terminal\) return runTerminalCommand\(\{ shell, bin, cwd, scriptPath, env, maxOutputBytes \}\);\n(?:\s+\/\/.*\n)*\s+if \(!background && visibleFor\(shell, visible\)\) \{/);
   const jobs = readFileSync(new URL('../src/shell/jobs.js', import.meta.url), 'utf8');
   assert.match(jobs, /terminal: job\.visibleTerminal,/);
 });

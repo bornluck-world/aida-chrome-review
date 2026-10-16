@@ -317,6 +317,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D318](#d318) | Every finished command card has a Rerun button: the agent reruns the recorded command in the conversation folder with no model call, the click as the approval, and writes it as the user's own line | 2026-10-15 |
 | [D319](#d319) | An attached file's line carries its name in brackets after the path, so an upload stored as `<time>-<hash>` keeps the name it was given; the read hint names no shell command | 2026-10-16 |
 | [D320](#d320) | New in the middle of a turn left the new conversation's composer disabled and the old turn drawing into it; New now lets go of the turn as opening a conversation does | 2026-10-16 |
+| [D321](#d321) | A scheduled command still runs in a window, but its output and exit code are copied back and written into the conversation as the user's line with a Rerun-style card; it no longer asks for approval, and it waits for a free conversation | 2026-10-16 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17329,4 +17330,113 @@ Tests:
 - **2 mutations, both caught.**
 
 Root `npm test`: 1,911 total, 1,896 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
+
+## D321
+
+**A scheduled command shows its card in the chat — 2026-10-16**
+
+Asked for: a scheduled command's run shown in the conversation like a Rerun.
+D289 had made it fire and forget: a window the user could see, no output
+captured, no exit code, nothing written to the conversation, and the shell
+approval settings asked first. Settled with the user:
+
+- **A window and the output captured, both.** The user asked whether that was
+  possible. It was already done for Windows PowerShell's visible console, by a
+  copy to a file the agent polls.
+- **Saved, and read by the model** on the next turn, as a rerun is.
+- **No approval.** The task is the user's own.
+- **It waits for a free conversation,** as a prompt task does.
+
+**The window runner copies back** (`shell/terminal.js`):
+
+- **POSIX** (macOS Terminal, Linux terminals, bash on Windows): the wrapper is
+  `{ <shell> <script>; echo $? > result.part; } 2>&1 | tee output`, then
+  `mv result.part result`, then `exec $SHELL` as before. The exit code is
+  renamed into place after the pipe closes, so by the time it is there `tee`
+  has written the last line, and it is never read half-written.
+- **Windows PowerShell:** a `.ps1` wrapper (with a BOM) runs the script in a
+  second PowerShell and pipes `*>&1` through `ForEach-Object`, writing each
+  piece to the window (`Write-Host`) and to the file. This is the visible
+  console's own method. The wrapper writes the code and `Move-Item`s it into
+  place, and the window is opened `-NoExit` on the wrapper.
+- **The runner polls both files every 100 ms.** It emits `stdout` up to
+  `maxOutputBytes`, after which the copy stops with `truncated` while the
+  window goes on. It emits `exit` with the command's own code, or with `error`
+  for a window that would not open or a code that never came. It gives up
+  after a day, which covers a server, or a window closed before its command
+  ended. `kill` still does nothing: the window is the user's.
+- **The catch:** the copy is a pipe, so a program that draws colour or a
+  progress bar only on a terminal draws it plainly. Input typed into the window
+  still reaches the command.
+
+**The scheduler** (`chat/scheduler.js` `runCommand`):
+
+- **Approval.** A job awaiting approval is decided
+  `{ approved: true, by: 'task' }` at once. `off` still refuses it. A command
+  task the model added is saved off (D313), so switching it on is the yes.
+  The row's Allow/Deny and its screen-awake hold while waiting (D302) are
+  gone with the question. `view().approval` is always null, and is kept for
+  the shape.
+- **The line.** `startCommandLine`, taken out of `chat/rerun.js` and shared
+  with Rerun, writes `{ role: 'user', content: '', scheduled: <taskId>,
+  tools: [run] }` when the command starts and again when it ends. The run's
+  status is `Exit N`, or `Not run to the end: <error>` with tone `bad`
+  (`runRecord` takes a `failed` flag for a run with no exit code).
+- **Busy.** `startNext` now waits for the conversation to be free for a
+  command too. It does not hold the conversation: the line is written at once,
+  and the queue moves on once the window has had 1.5 s to fail to open
+  (`WINDOW_GRACE_MS`).
+- **A failed command is not a failed fire.** A command that ran and failed
+  leaves the task's `lastError` empty; its exit code is on its card.
+
+**What the model reads.** `withEvidence` (in the panel and in `chat/wire.js`,
+kept equal) renders a user line with `scheduled`, no words and runs as `[scheduled] A task the user scheduled ran
+this command, in a window on their machine. The result is theirs.`, then the
+`[ran]` block. A scheduled *prompt* has words and stays an ordinary question.
+The session PATCH accepts such a line.
+
+**Panel:**
+
+- `userCommandLine(m)` names a user line with a command and no words: "Ran a
+  command again" for a rerun, "Scheduled task ran a command" for a scheduled
+  command. It drives how the line is drawn (note above the card, no
+  Reply/Copy/Branch) and keeps `storedQuestion` from taking either for the
+  question.
+- The message loader now keeps `scheduled`, which it had been dropping from
+  scheduled prompts too.
+- A scheduled line arriving from the agent is followed live by
+  `resumeLiveRuns`, which a sync already runs.
+- Its card has Rerun like any finished command, which reruns it hidden.
+
+Tests:
+
+- **`terminal.test.js`:**
+  - the copying wrapper's lines (POSIX and PowerShell);
+  - a real run through `sh` standing in for Terminal: both streams in order,
+    the directory, exit 3, and that it waited for the command;
+  - the copy cap;
+  - the PowerShell window opening its wrapper, and giving up when no code
+    comes;
+  - the old fire-and-forget test, rewritten.
+- **`scheduler-command.test.js`, rewritten:**
+  - the line and its card;
+  - the shell kept on the line;
+  - approve decided by the task;
+  - off, a window that cannot open, and an exit of 3;
+  - a command waiting for a held conversation.
+
+  The Allow/Deny, awake-hold and denied tests went with the approval.
+- **`rerun.test.js` (+1):**
+  - what the model reads for a scheduled command;
+  - the PATCH round trip;
+  - `userCommandLine` and `storedQuestion` on both kinds, including a scheduled
+    prompt.
+- **`wire-parity.test.js` (+1 conversation).**
+- **9 mutations, all caught.**
+- **Not done live:** no real Terminal window was opened on the user's screen.
+  The wrapper is run for real with `sh`, and the PowerShell wrapper is checked
+  only by its text, since there is no Windows machine here.
+
+Root `npm test`: 1,913 total, 1,898 passing, 1 failing (the macOS
 `coveredByCapture` assertion), 14 skipped.

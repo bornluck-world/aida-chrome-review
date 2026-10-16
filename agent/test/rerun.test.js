@@ -272,7 +272,8 @@ test('a finished card carries Rerun beside Summarise, and alone where Summarise 
 test('the panel keeps a rerun line, draws it as yours, and never takes it for a question', () => {
   // Kept on the way in, so a reopened conversation still sends it as a rerun.
   assert.match(panelJs, /\.\.\.\(m\.rerun\?\.of \? \{ rerun: m\.rerun \} : \{\}\),/);
-  assert.match(panelJs, /if \(m\.role === 'user' && m\.rerun\) markRerunLine\(t\);/);
+  assert.match(panelJs, /const commandLine = userCommandLine\(m\);\n\s+if \(commandLine\) markRerunLine\(t, commandLine\);/);
+  assert.match(panelJs, /\.\.\.\(typeof m\.scheduled === 'string' && m\.scheduled \? \{ scheduled: m\.scheduled \} : \{\}\),/, 'and a scheduled one (D321)');
   // And the run's shell and background flag survive a panel's save.
   const condenseRun = new Function('condense', 'KEPT_COMMAND_CHARS', 'KEPT_OUTPUT_CHARS', 'KEPT_AGENT_REPLY_CHARS', 'KEPT_THINKING_CHARS',
     `${source('condenseRun')}; return condenseRun;`)((t) => ({ text: t, cut: 0 }), 1, 1, 1, 1);
@@ -280,19 +281,46 @@ test('the panel keeps a rerun line, draws it as yours, and never takes it for a 
   assert.equal(kept.shell, 'zsh');
   assert.equal(kept.background, true);
 
-  const storedQuestion = new Function(`${source('storedQuestion')}; return storedQuestion;`)();
-  const q = storedQuestion([
+  const lifted = new Function(`${source('userCommandLine')}\n${source('storedQuestion')}; return { storedQuestion, userCommandLine };`)();
+  const q = lifted.storedQuestion([
     { id: 'm-1', role: 'user', content: 'why?' },
     { id: 'm-2', role: 'assistant', content: 'because' },
     { id: 'm-3', role: 'user', content: '', rerun: { of: 'j' }, tools: [] },
+    { id: 'm-4', role: 'user', content: '', scheduled: 'task-1', tools: [{ jobId: 'j2', command: 'ls' }] },
   ]);
-  assert.equal(q.id, 'm-1');
+  assert.equal(q.id, 'm-1', 'neither a rerun nor a scheduled command is a question');
+  // A scheduled *prompt* is a question like any other.
+  assert.equal(lifted.storedQuestion([{ id: 'm-5', role: 'user', content: 'daily report', scheduled: 'task-2' }]).id, 'm-5');
+  assert.equal(lifted.userCommandLine({ role: 'user', content: '', scheduled: 'task-1', tools: [{ command: 'ls' }] }), 'Scheduled task ran a command');
+  assert.equal(lifted.userCommandLine({ role: 'user', content: '', rerun: { of: 'j' }, tools: [{ command: 'ls' }] }), 'Ran a command again');
+  assert.equal(lifted.userCommandLine({ role: 'user', content: 'hi', scheduled: 'task-2' }), null);
+  assert.equal(lifted.userCommandLine({ role: 'assistant', content: '', tools: [{ command: 'ls' }] }), null);
 });
 
 test('a rerun line puts its note above the card, and a redrawn card recounts its box', () => {
   // Found live: the note sat under the card, and the box's line still read
   // "running" after the run had ended and its card said Exit 0.
-  assert.match(panelJs, /if \(m\.role === 'user' && m\.rerun\) t\.wrap\.querySelector\(':scope > \.tool-group'\)\?\.before\(t\.bubble\);/);
+  assert.match(panelJs, /if \(commandLine\) t\.wrap\.querySelector\(':scope > \.tool-group'\)\?\.before\(t\.bubble\);/);
   const redrawRun = source('redrawRun');
   assert.match(redrawRun, /if \(card\) refreshGroupSummary\(fresh\.closest\('\.tool-group'\)\);/);
+});
+
+test('a command a scheduled task ran reads as the user\'s, and a save keeps its line (D321)', async (t) => {
+  const [line] = wireMessages({
+    messages: [{ id: 'm-1', role: 'user', content: '', scheduled: 'task-1', tools: [{ jobId: 'j1', command: 'backup.sh', status: 'Exit 0', output: 'done' }] }],
+  });
+  assert.equal(line.role, 'user');
+  assert.match(line.content, /^\[scheduled\] A task the user scheduled ran this command, in a window on their machine\. The result is theirs\./);
+  assert.match(line.content, /\[ran\] backup\.sh\n\[result\] Exit 0\n\[output\]\ndone\n\[\/ran\]/);
+
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const s = agent.ctx.sessions.create();
+  const task = 't-abc123-xyz9';
+  const save = (m) => agent.fetch(`/sessions/${s.id}`, { method: 'PATCH', headers: auth(agent), body: JSON.stringify({ messages: [m] }) });
+  const ran = { jobId: 'j1', command: 'backup.sh', status: 'Exit 0' };
+  assert.equal((await save({ id: 'm-1', role: 'user', content: '', scheduled: task, tools: [ran] })).status, 200);
+  assert.equal(agent.ctx.sessions.get(s.id).messages[0].scheduled, task);
+  // No words is allowed only with the run it carries.
+  assert.equal((await save({ id: 'm-1', role: 'user', content: '', scheduled: task })).status, 400);
 });

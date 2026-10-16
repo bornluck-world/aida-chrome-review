@@ -8,19 +8,20 @@ import { sessionWorkdir } from '../src/sessions/workdir.js';
 import { claim, unclaim } from '../src/chat/delegate.js';
 
 /**
- * `kind: "command"` (D289): run by the chosen shell in a window, under the
- * shell approval settings, with no model and nothing written to the
- * conversation. `ctx.jobs` is replaced, so no window opens here; the fake
- * records what it was asked and plays the decision the test sets.
+ * `kind: "command"` (D289, D321): run by the chosen shell in a window, with no
+ * model and no approval asked, and written into the conversation as the
+ * person's own line with a card that ends on the exit code. `ctx.jobs` is
+ * replaced, so no window opens here; the fake records what it was asked.
  */
 
-function fakeJobs({ decision = STATE.RUNNING, exitCode = 0, error = null } = {}) {
+function fakeJobs({ decision = STATE.RUNNING, exitCode = 0, error = null, output = 'hi\n' } = {}) {
   const created = [];
   const started = [];
-  let answer = null;
+  const decided = [];
   const jobs = {
     created,
     started,
+    decided,
     create(options) {
       const job = {
         id: `job-${created.length + 1}`,
@@ -35,18 +36,16 @@ function fakeJobs({ decision = STATE.RUNNING, exitCode = 0, error = null } = {})
       created.push({ options, job });
       return job;
     },
-    start(job) { started.push(job.id); },
-    awaitDecision(job) {
-      return new Promise((resolve) => {
-        answer = (approved, by = 'user') => {
-          job.buffer.push({ type: approved ? 'approved' : 'denied', by });
-          if (approved) jobs.start(job);
-          resolve(approved);
-        };
-      });
+    start(job) { job.state = STATE.RUNNING; started.push(job.id); },
+    // The real signature: a job id, then who said what.
+    decide(id, { approved, by }) {
+      decided.push({ id, approved, by });
+      const job = created.find((c) => c.job.id === id)?.job;
+      if (approved && job) jobs.start(job);
+      return true;
     },
-    decide(approved, by) { answer?.(approved, by); },
-    awaitCommandExit: async () => ({ exitCode, error }),
+    awaitCommandExit: async () => ({ exitCode, error, released: false, pid: null }),
+    output: () => output,
   };
   return jobs;
 }
@@ -56,13 +55,16 @@ async function commandKit(t, jobsOptions) {
   const kit = await schedulerAgent({ providers: [provider] });
   t.after(() => kit.close());
   kit.ctx.jobs = fakeJobs(jobsOptions);
-  // Recorded, never a real caffeinate: a test must not hold the screen on.
-  const held = new Map();
-  kit.ctx.awake = { held, hold: (who, level) => { held.set(who, level); }, release: (who) => { held.delete(who); } };
-  return { kit, provider, jobs: kit.ctx.jobs, held };
+  return { kit, provider, jobs: kit.ctx.jobs };
 }
 
-test('a command runs in a window, in the conversation directory, as the user would run it; no model, no transcript', async (t) => {
+/** The conversation's lines once the command's own line has its ending. */
+async function finishedLines(kit) {
+  await kit.until(() => kit.ctx.sessions.get(kit.sessionId).messages.some((m) => m.tools?.[0]?.status));
+  return kit.ctx.sessions.get(kit.sessionId).messages;
+}
+
+test('a command runs in a window, in the conversation directory, and is written as your line with its card (D321)', async (t) => {
   const { kit, provider, jobs } = await commandKit(t);
   const task = kit.scheduler.add({ sessionId: kit.sessionId, kind: 'command', text: 'echo hi', at: kit.clock.t + 2_500 });
   assert.equal(task.kind, 'command');
@@ -71,14 +73,21 @@ test('a command runs in a window, in the conversation directory, as the user wou
   assert.equal(jobs.created.length, 1);
   const { options } = jobs.created[0];
   assert.equal(options.command, 'echo hi');
-  assert.equal(options.origin, 'local', "the user's own shell setting decides");
+  assert.equal(options.origin, 'local');
   assert.equal(options.visibleTerminal, true, 'in a window');
   assert.equal(options.cwd, sessionWorkdir(kit.ctx.config, kit.sessionId));
   assert.equal(options.scriptDirectory, options.cwd);
   assert.equal(options.shell, null, 'the default shell when none is picked');
   assert.deepEqual(jobs.started, ['job-1'], 'allowed outright, so started');
   assert.equal(provider.asked.length, 0, 'no model');
-  assert.equal(kit.ctx.sessions.get(kit.sessionId).messages.length, 0, 'nothing written to the conversation');
+
+  const lines = await finishedLines(kit);
+  assert.equal(lines.length, 1);
+  const [line] = lines;
+  assert.deepEqual([line.role, line.content, line.scheduled], ['user', '', task.id]);
+  const [run] = line.tools;
+  assert.deepEqual([run.jobId, run.command, run.status, run.tone, run.output], ['job-1', 'echo hi', 'Exit 0', 'ok', 'hi\n']);
+  assert.match(run.id, /^t-/);
   assert.equal(kit.scheduler.list(kit.sessionId)[0].lastError, null);
 });
 
@@ -90,6 +99,7 @@ test('a picked shell is used; one the machine does not have is refused', async (
   kit.scheduler.sendNow(task.id);
   await kit.drain();
   assert.equal(jobs.created[0].options.shell, 'powershell');
+  assert.equal((await finishedLines(kit))[0].tools[0].shell, 'powershell', 'the line keeps it, so Rerun asks for the same shell');
   assert.throws(() => kit.scheduler.add({ sessionId: kit.sessionId, kind: 'command', text: 'x', shell: 'fish', at: kit.clock.t + 60_500 }),
     (err) => err.code === 'unknown_shell' && /Shells here: bash, powershell/.test(err.message));
   assert.deepEqual(kit.scheduler.shells(), { options: [{ id: 'bash', label: 'bash 5.2' }, { id: 'powershell', label: 'PowerShell 7' }], defaultId: 'bash' });
@@ -98,53 +108,16 @@ test('a picked shell is used; one the machine does not have is refused', async (
   assert.equal(prompt.shell, null);
 });
 
-test('under approve, the row carries the job to Allow; allowed, it runs', async (t) => {
+test('under approve or the allowlist it is not asked: the task is the yes (D321)', async (t) => {
   const { kit, jobs } = await commandKit(t, { decision: STATE.AWAITING_APPROVAL });
   const task = kit.scheduler.add({ sessionId: kit.sessionId, kind: 'command', text: 'rm -rf build', at: kit.clock.t + 60_500 });
   kit.scheduler.sendNow(task.id);
-  kit.scheduler.tick();
-  await kit.until(() => kit.scheduler.list(kit.sessionId)[0].approval);
-  const waiting = kit.scheduler.list(kit.sessionId)[0];
-  assert.deepEqual(waiting.approval, { jobId: 'job-1', command: 'rm -rf build', shell: 'bash', shellLabel: 'bash 5.2' });
-  assert.equal(waiting.state, 'running');
-  assert.deepEqual(jobs.started, [], 'nothing runs before the answer');
-  jobs.decide(true);
   await kit.drain();
+  assert.deepEqual(jobs.decided, [{ id: 'job-1', approved: true, by: 'task' }], 'decided at once, by the task');
   assert.deepEqual(jobs.started, ['job-1']);
-  const after = kit.scheduler.list(kit.sessionId)[0];
-  assert.deepEqual([after.approval, after.lastError], [null, null]);
-});
-
-test('the screen stays on while the Allow waits, and not after (D302)', async (t) => {
-  const { kit, jobs, held } = await commandKit(t, { decision: STATE.AWAITING_APPROVAL });
-  const task = kit.scheduler.add({ sessionId: kit.sessionId, kind: 'command', text: 'ls', at: kit.clock.t + 60_500 });
-  kit.scheduler.sendNow(task.id);
-  kit.scheduler.tick();
-  await kit.until(() => kit.scheduler.list(kit.sessionId)[0].approval);
-  assert.deepEqual([...held.values()], ['display']);
-  assert.match([...held.keys()][0], new RegExp(`^task:${task.id}:job-1$`));
-  jobs.decide(false);
-  await kit.drain();
-  assert.equal(held.size, 0, 'given back once answered, either way');
-});
-
-test('denied, or unanswered in time, it does not run, and the chip says which', async (t) => {
-  const { kit, jobs } = await commandKit(t, { decision: STATE.AWAITING_APPROVAL });
-  const task = kit.scheduler.add({ sessionId: kit.sessionId, kind: 'command', text: 'x', at: kit.clock.t + 60_500 });
-  kit.scheduler.sendNow(task.id);
-  kit.scheduler.tick();
-  await kit.until(() => kit.scheduler.list(kit.sessionId)[0].approval);
-  jobs.decide(false);
-  await kit.drain();
-  assert.match(kit.scheduler.list(kit.sessionId)[0].lastError, /approval was denied/);
-
-  kit.scheduler.sendNow(task.id);
-  kit.scheduler.tick();
-  await kit.until(() => kit.scheduler.list(kit.sessionId)[0].approval);
-  jobs.decide(false, 'timeout');
-  await kit.drain();
-  assert.match(kit.scheduler.list(kit.sessionId)[0].lastError, /nobody answered/);
-  assert.deepEqual(jobs.started, []);
+  const row = kit.scheduler.list(kit.sessionId)[0];
+  assert.deepEqual([row.approval, row.lastError], [null, null], 'no Allow on the row');
+  assert.equal((await finishedLines(kit))[0].tools[0].status, 'Exit 0');
 });
 
 test('off in the shell settings, or a window that cannot open, is written on the task; an exit code is not', async (t) => {
@@ -153,39 +126,44 @@ test('off in the shell settings, or a window that cannot open, is written on the
   off.kit.scheduler.sendNow(a.id);
   await off.kit.drain();
   assert.match(off.kit.scheduler.list(off.kit.sessionId)[0].lastError, /turned off in the shell settings/);
+  assert.equal(off.kit.ctx.sessions.get(off.kit.sessionId).messages.length, 0, 'refused: no line');
 
-  // A window that could not open is written down; how the command ends is not
-  // known — fire and forget — so an exit code is never an error here.
-  const broken = await commandKit(t, { error: 'no terminal was found to open a window in' });
+  const broken = await commandKit(t, { error: 'no terminal was found to open a window in', output: '' });
   const b = broken.kit.scheduler.add({ sessionId: broken.kit.sessionId, kind: 'command', text: 'x', at: broken.kit.clock.t + 60_500 });
   broken.kit.scheduler.sendNow(b.id);
   await broken.kit.drain();
   assert.match(broken.kit.scheduler.list(broken.kit.sessionId)[0].lastError, /could not run: no terminal was found/);
+  const [brokenLine] = await finishedLines(broken.kit);
+  assert.match(brokenLine.tools[0].status, /^Not run to the end: no terminal was found/);
+  assert.equal(brokenLine.tools[0].tone, 'bad');
 
-  const nonzero = await commandKit(t, { exitCode: 3 });
+  // A command that ran and failed is the command's answer, on its card, not
+  // the task's error.
+  const nonzero = await commandKit(t, { exitCode: 3, output: 'boom\n' });
   const c = nonzero.kit.scheduler.add({ sessionId: nonzero.kit.sessionId, kind: 'command', text: 'false', at: nonzero.kit.clock.t + 60_500 });
   nonzero.kit.scheduler.sendNow(c.id);
   await nonzero.kit.drain();
   assert.equal(nonzero.kit.scheduler.list(nonzero.kit.sessionId)[0].lastError, null);
+  const [run] = (await finishedLines(nonzero.kit))[0].tools;
+  assert.deepEqual([run.status, run.tone, run.output], ['Exit 3', 'bad', 'boom\n']);
 });
 
-test('a command does not wait for a busy conversation: it never touches the transcript', async (t) => {
+test('a command waits for a busy conversation, as a prompt does, so its line never lands mid-turn (D321)', async (t) => {
   const { kit, jobs } = await commandKit(t);
   // Busy from outside the scheduler: a subagent call, or a typed turn, holds it.
   claim(kit.ctx, kit.sessionId);
-  const prompt = kit.scheduler.add({ sessionId: kit.sessionId, text: 'waits', at: kit.clock.t + 60_500 });
   const cmd = kit.scheduler.add({ sessionId: kit.sessionId, kind: 'command', text: 'echo side', at: kit.clock.t + 60_500 });
   kit.scheduler.sendNow(cmd.id);
   kit.scheduler.tick();
-  await kit.until(() => jobs.created.length === 1);
-  kit.scheduler.sendNow(prompt.id);
-  kit.scheduler.tick();
   await new Promise((r) => setTimeout(r, 20));
   kit.scheduler.tick();
-  assert.equal(kit.scheduler.list(kit.sessionId).find((x) => x.id === prompt.id).state, 'queued', 'a prompt still waits');
+  assert.equal(jobs.created.length, 0, 'not run while the conversation is held');
+  assert.equal(kit.scheduler.list(kit.sessionId)[0].state, 'queued');
   unclaim(kit.ctx, kit.sessionId);
+  kit.scheduler.tick();
   await kit.drain();
-  assert.equal(kit.replies().length, 1, 'then sends');
+  assert.equal(jobs.created.length, 1, 'then runs');
+  assert.equal((await finishedLines(kit)).length, 1);
 });
 
 test('a command can be switched to a prompt and back, and copies keep the kind and the shell', async (t) => {

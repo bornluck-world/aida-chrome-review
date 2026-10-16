@@ -82,7 +82,9 @@ export function runRecord(run, output) {
   const command = condense(run.command ?? '', KEPT_COMMAND_CHARS);
   const kept = condense(output ?? '', run.agent ? KEPT_AGENT_REPLY_CHARS : KEPT_OUTPUT_CHARS);
   const denied = run.state === 'denied';
-  const bad = denied || (Number.isInteger(run.exitCode) && run.exitCode !== 0);
+  // `failed`: it never got as far as an exit code — a window that would not
+  // open (D321).
+  const bad = denied || run.failed === true || (Number.isInteger(run.exitCode) && run.exitCode !== 0);
   return {
     jobId: run.jobId,
     command: command.text,

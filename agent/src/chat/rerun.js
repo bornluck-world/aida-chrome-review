@@ -111,14 +111,38 @@ export function rerunCommand(ctx, { sessionId, jobId }) {
   else if (job.state === STATE.RUNNING) ctx.jobs.start(job);
   if (job.state === STATE.FAILED) throw new RerunError(503, job.errorCode ?? 'failed', job.error ?? 'Could not start the command.');
 
+  const message = startCommandLine(ctx, {
+    sessionId,
+    job,
+    command: run.command,
+    shell,
+    background,
+    purpose: run.purpose ?? null,
+    mark: { rerun: { of: jobId } },
+  });
+  log.info('command_rerun', { sessionId, of: jobId, jobId: job.id, background });
+  return { jobId: job.id, message };
+}
+
+/**
+ * Write a command the person started — a Rerun, or a task they scheduled
+ * (D321) — into the conversation as their own line, and keep it up to date.
+ *
+ * A user line with no words, `mark` saying what started it, and the run in
+ * `tools` with a `t-` id its card can be found by. Written when the command
+ * starts and again when it ends, through `writeMessage` (the agent's clock),
+ * and the other devices are told both times. Returns the line as first
+ * written.
+ */
+export function startCommandLine(ctx, { sessionId, job, command, shell = null, background = false, purpose = null, mark }) {
   const messageId = `m-${randomUUID()}`;
   const runId = `t-${randomUUID()}`;
   const line = (record) => ({
     id: messageId,
     role: 'user',
     content: '',
-    rerun: { of: jobId },
-    tools: [{ id: runId, ...(run.purpose ? { purpose: run.purpose } : {}), ...record }],
+    ...mark,
+    tools: [{ id: runId, ...(purpose ? { purpose } : {}), ...record }],
   });
   const write = (record) => {
     try {
@@ -128,14 +152,13 @@ export function rerunCommand(ctx, { sessionId, jobId }) {
       ctx.live?.announce?.(sessionId, written.at);
       return written.messages.find((m) => m.id === messageId) ?? null;
     } catch (err) {
-      log.warn('rerun_not_written', { sessionId, jobId: job.id, message: err?.message });
+      log.warn('command_line_not_written', { sessionId, jobId: job.id, message: err?.message });
       return null;
     }
   };
 
-  const base = { jobId: job.id, command: run.command, shell: job.shellId ?? shell, background };
+  const base = { jobId: job.id, command, shell: job.shellId ?? shell, background };
   const first = write(runRecord({ ...base, state: 'running' }, ''));
-  log.info('command_rerun', { sessionId, of: jobId, jobId: job.id, background });
 
   ctx.jobs.awaitCommandExit(job).then((result) => {
     write(runRecord({
@@ -144,8 +167,11 @@ export function rerunCommand(ctx, { sessionId, jobId }) {
       exitCode: result.exitCode,
       background: Boolean(result.released),
       pid: result.pid ?? null,
-    }, ctx.jobs.output(job)));
-  });
+      // A window that could not open, or never said how it ended: said in
+      // words, since there is no exit code to show.
+      ...(result.error ? { note: `Not run to the end: ${result.error}`, failed: true } : {}),
+    }, ctx.jobs.output?.(job) ?? ''));
+  }).catch((err) => log.warn('command_line_not_finished', { sessionId, jobId: job.id, message: err?.message }));
 
-  return { jobId: job.id, message: first ?? line(runRecord({ ...base, state: 'running' }, '')) };
+  return first ?? line(runRecord({ ...base, state: 'running' }, ''));
 }

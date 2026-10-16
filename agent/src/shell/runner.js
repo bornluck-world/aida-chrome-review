@@ -44,9 +44,9 @@ const PIPE_GRACE_MS = 500;
  *   visible?: boolean, terminal?: boolean, scriptPath?: string|null,
  * }} options
  *
- * `terminal` opens a window on any platform and forgets it (D289,
- * `terminal.js`): for a command a person scheduled, nothing is captured or
- * waited for. `visible` is the older, Windows-PowerShell-only window that
+ * `terminal` opens a window on any platform (D289, `terminal.js`): for a
+ * command a person scheduled, shown in the window and copied back as it runs
+ * (D321). `visible` is the older, Windows-PowerShell-only window that
  * captures and holds, left exactly as it was.
  *
  * `shell` defaults to PowerShell so that a caller written before this existed —
@@ -70,7 +70,7 @@ export function runCommand({
   // conditions — the shell has such a runner, and this is the platform it was
   // written for — and a bash job simply runs hidden, which is what it would
   // have done anyway.
-  if (terminal) return runTerminalCommand({ shell, bin, cwd, scriptPath, env });
+  if (terminal) return runTerminalCommand({ shell, bin, cwd, scriptPath, env, maxOutputBytes });
   // A background job runs hidden: the visible console is built to hold a
   // window open on "press Enter" after the command ends, and a server does not.
   if (!background && visibleFor(shell, visible)) {

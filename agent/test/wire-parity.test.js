@@ -102,6 +102,15 @@ const conversations = {
     ],
     compactions: [],
   },
+  'a command a scheduled task ran, and a scheduled prompt (D321)': {
+    messages: [
+      { id: 'm-1', role: 'user', content: 'daily report', scheduled: 'task-1' },
+      { id: 'm-2', role: 'assistant', content: 'here it is' },
+      { id: 'm-3', role: 'user', content: '', scheduled: 'task-2', tools: [{ id: 't-1', jobId: 'j1', command: 'backup.sh', status: 'Exit 0', output: 'done' }] },
+      { id: 'm-4', role: 'user', content: '', scheduled: 'task-2', tools: [{ id: 't-2', jobId: 'j2', command: 'backup.sh' }] },
+    ],
+    compactions: [],
+  },
 };
 
 for (const [name, session] of Object.entries(conversations)) {

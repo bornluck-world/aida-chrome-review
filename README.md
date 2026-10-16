@@ -1053,9 +1053,13 @@ A conversation can hold **tasks**. Open **Scheduler** (left of Overview), press
   ordinary message, answered by its own model, instruction, skills, tools,
   memory and working directory, as if you had typed it then. A **command** is
   run by the shell you pick, with no model, in a terminal window you can see —
-  Terminal.app on macOS, your desktop's terminal on Linux, a console on Windows
-  — and forgotten: nothing is captured and nothing goes into the conversation.
-  The window stays open as your shell when the command ends.
+  Terminal.app on macOS, your desktop's terminal on Linux, a console on Windows.
+  What it prints is also copied back: it goes into the conversation as your own
+  line, **Scheduled task ran a command**, with a card like a Rerun's that fills
+  as the command runs and ends on its exit code. The model reads it on the next
+  turn as something you did. The window stays open as your shell when the
+  command ends. The copy goes through a pipe, so a program that only draws
+  colour or a progress bar on a terminal draws it plainly (D321).
 - **At or Every.** **At** fires once, at a date and time to the second. **Every**
   takes a standard five-field cron line — `minute hour day-of-month month
   day-of-week`, in this machine's local time, with `*`, lists, ranges, steps,
@@ -1075,16 +1079,19 @@ it, or with ▲ ▼. The order is for display only, kept in this browser.
   off or the machine is asleep, or more than `graceSeconds` before a tick, is
   missed. A task fires once per time; moving the time later arms it again. An
   Every occurrence that comes while the last is still waiting is skipped.
-- **One at a time per conversation.** Prompts queue behind a running turn, a
+- **One at a time per conversation.** Tasks queue behind a running turn, a
   compaction or a subagent call, and behind each other, in time order; a queued
-  task sends its prompt as it was when it fired. A command waits only for the
-  task before it.
-- **Commands follow your shell approval settings.** If they ask, the task's row
-  shows **Allow** and **Deny**; an unanswered one is denied after five minutes.
+  task sends its prompt as it was when it fired. A command waits too, since its
+  line goes in the conversation, but once its window is open the conversation is
+  yours again while it runs.
+- **Commands run without asking.** The task is yours, so approve and allowlist
+  modes don't ask again, as with Rerun. With running commands switched off they
+  are still refused.
 - **The chip shows when it last fired**, `2026-10-07 (Wed) 14:03:22`, or
   `never`. Red means the last fire failed, with the reason on hover: no model
-  chosen, the provider refusing the turn, a command refused or denied, or a
-  window that could not open.
+  chosen, the provider refusing the turn, a command refused with commands
+  switched off, or a window that could not open. A command that ran and failed is
+  not a failed fire: its exit code is on its card.
 - **Stored in `.aida/scheduler.json`**, written for its owner only.
 - **Limits**, all optional in `config.json`:
   `"scheduler": { "maxPerConversation": 20, "maxTasks": 200, "graceSeconds": 60 }`.
