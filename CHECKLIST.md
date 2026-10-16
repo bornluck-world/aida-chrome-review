@@ -66,5 +66,4 @@ Difficulty, on each point:
 
 ## watch
 
-- Browse's file dialog in front (D323), not yet tried on screen: click Browse on the Mac and on the Windows PC. The dialog changes take effect without restarting the agent; only the five-minute cleanup needs a restart. On Windows, check the cursor is still in the chat box after picking (the Alt tap)
 - Markdown parsing compatibility (emphasis nesting, list indentation, blockquote boundaries, table edge cases, inline-code whitespace): fix from real replies that render wrong, not toward CommonMark in the abstract — the parsers are tuned to how models write
