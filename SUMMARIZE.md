@@ -321,7 +321,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D322](#d322) | A turn was marked ended before its last record was written, so a reader coming straight back could get the reply from a second earlier; the record is now written first. Fixes the intermittent `turn-written` failures | 2026-10-16 |
 | [D323](#d323) | Browse's file dialog comes to the front every time: on macOS it is asked by a small app of its own, on Windows it opens on the pointer's screen and asks for the foreground with an Alt tap when refused | 2026-10-16 |
 | [D324](#d324) | `coveredByCapture` read a Windows path whole off Windows, so a narrowed capture said `C:\tools\node.exe` was outside it; the name is now split on either separator. The suite's last standing failure on macOS | 2026-10-16 |
-| [D325](#d325) | Measured live on the Claude subscription: `ttl: "1h"` is accepted with no beta header and written as an hour; `claude-opus-5` read its cache 0 of 9 times, Sonnet 5.5 9 of 9 | 2026-10-16 |
+| [D325](#d325) | Measured live on the Claude subscription: `ttl: "1h"` is accepted with no beta header and written as an hour; `claude-opus-5` read its cache 0 of 9 times, while Sonnet 5.5 (9 of 9) and Opus 5.5 (2 of 2) read every time | 2026-10-16 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17611,5 +17611,8 @@ breakpoints, sent one after another:
 On Opus 5, the uncached input was 2 tokens on the first request and 49 on every
 later one, though the requests were the same. Something on the server side
 differs from the second request on. Not AIDA's to fix: the bytes sent are the
-same bytes Sonnet reads back. `claude-opus-5-5`, the Opus that is ticked, was
-not measured.
+same bytes Sonnet reads back.
+
+**`claude-opus-5-5`**, the Opus that is ticked, was measured after that with
+three requests: it wrote 52,230 tokens, then **read 52,230 on both later
+requests (2 of 2)**. The miss is limited to the older `claude-opus-5`.

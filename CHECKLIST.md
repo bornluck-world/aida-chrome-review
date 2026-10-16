@@ -95,6 +95,6 @@ Attachments:
 ## watch
 
 - Browse's file dialog in front (D323), not yet tried on screen: click Browse on the Mac and on the Windows PC. The dialog changes take effect without restarting the agent; only the five-minute cleanup needs a restart. On Windows, check the cursor is still in the chat box after picking (the Alt tap)
-- `claude-opus-5` on the subscription does not read its cache: 12 of 49 in D276, and 0 of 9 when re-measured on 2026-10-16, each request writing the whole 50,430-token prefix again; Sonnet 5.5 read 9 of 9 on the same requests. Backend-side; `claude-opus-5-5` not measured yet — D276, D325
+- `claude-opus-5` on the subscription does not read its cache: 12 of 49 in D276, and 0 of 9 when re-measured on 2026-10-16, each request writing the whole 50,430-token prefix again; Sonnet 5.5 read 9 of 9 on the same requests. `claude-opus-5-5`, the ticked Opus, read 2 of 2. Backend-side, and only the older model — D276, D325
 - **ambiguous** · "limit reset command": never clarified, and still unclear when asked again on 2026-10-16. It might be a command showing when the subscription's usage limit resets, something that resets a limit in AIDA, or a command seen in another tool. Not to be started until it is restated
 - Markdown parsing compatibility (emphasis nesting, list indentation, blockquote boundaries, table edge cases, inline-code whitespace): fix from real replies that render wrong, not toward CommonMark in the abstract — the parsers are tuned to how models write
