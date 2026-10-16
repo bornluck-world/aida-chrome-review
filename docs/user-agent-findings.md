@@ -36,6 +36,36 @@ The official Claude Code VS Code extension (`anthropic.claude-code-2.1.289-win32
   - Opus turn (`claude-opus-5-5`): `cache_read_input_tokens: 28914`, `cache_creation: { "ephemeral_1h_input_tokens": 10180 }`.
   - Agent turn (`claude-fable-5-1`): `cache_read_input_tokens: 26232`, `cache_creation: { "ephemeral_1h_input_tokens": 15433 }`.
 
+#### AIDA's Claude subscription cache, measured live (2026-10-16)
+
+These requests were sent by AIDA's own adapter (`claude.js` `stream()`), not by Claude Code:
+- the billing line as `system[0]`;
+- `systemBlocks` with breakpoints at the end of the stable system block and at the end of the request;
+- `anthropic-beta: claude-code-20250219,oauth-2025-04-20` and nothing else: **no `extended-cache-ttl` beta**.
+
+Each run used a large, fixed system prefix with a fresh nonce, and the requests were sent one after another. The usage was read from the raw SSE (`message_start` and `message_delta`). See D325.
+
+**`ttl: "1h"` without the beta header** (`claude-sonnet-5-5`, both breakpoints `{ "type": "ephemeral", "ttl": "1h" }`):
+
+| Request | Status | `ephemeral_5m_input_tokens` | `ephemeral_1h_input_tokens` | `cache_read_input_tokens` |
+| --- | --- | --- | --- | --- |
+| 1 | 200 | 0 | 41430 | 0 |
+| 2 | 200 | 0 | 0 | 41430 |
+
+The hour is accepted as is, counted as an hour, and read back. Claude Code sends `extended-cache-ttl-2025-04-11`, but it is not required.
+
+**Cache reads per model** (five-minute breakpoints; "read" counts the requests after the first that read the prefix back):
+
+| Model | Read | Prefix |
+| --- | --- | --- |
+| `claude-sonnet-5-5` | 9 of 9 | 54930 |
+| `claude-opus-5-5` | 2 of 2 | 52230 |
+| `claude-haiku-5-5` | 2 of 2 | 54930 |
+| `claude-fable-5-1` | 2 of 2 | 52230 |
+| `claude-opus-5` | **0 of 9** | 50430, written again on every request |
+
+On `claude-opus-5`, `input_tokens` was 2 on the first request and 49 on every later one, although the bytes sent were the same. So the server adds something from the second request on. D276 measured this model at 12 of 49; it is now 0. It is backend-side: the same request layout is read back on every other model.
+
 ---
 
 ### Antigravity IDE (Gemini, Claude, GPT-OSS)
