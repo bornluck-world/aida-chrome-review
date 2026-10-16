@@ -76,7 +76,7 @@ Attachments:
   - **Uploaded once.** The blob kept in the browser is what the inline picture and the preview are made from, so nothing is read twice or fetched back from the agent.
   - **A small preview button** on an attachment's tag, for images and text-based files only (no PDF or binary). It opens `URL.createObjectURL(blob)` in a new tab: a blob URL, because Chrome will not open a `data:` URL as a page. Revoke the URL after a delay, not at once, since the panel cannot see the other tab load it.
   - **Clicking an image's tag puts its line in the draft**, as a file's tag does: `Image on this machine: <path> (<name>) · <size>`, the D319 shape.
-  - **Open point:** the extension panel's Browse (and a typed path) never passes through the browser, so it has no blob. Either preview it by reading it from the agent, or offer no preview on it.
+  - **No blob, so the preview comes from the agent.** The extension panel's Browse and a typed path never pass through the browser. Their preview button asks the agent for the file and opens it as a blob the same way, so every tag gets the same button. The agent side is a read-only route for the attached path: images and text only, with a size cap, refused for anything else. Decided 2026-10-16.
   - **Where:**
     - the paste handler (`input` `paste` → `prepareImage` → `keepImage`);
     - `imageReference`;
