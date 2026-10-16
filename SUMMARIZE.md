@@ -321,6 +321,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D322](#d322) | A turn was marked ended before its last record was written, so a reader coming straight back could get the reply from a second earlier; the record is now written first. Fixes the intermittent `turn-written` failures | 2026-10-16 |
 | [D323](#d323) | Browse's file dialog comes to the front every time: on macOS it is asked by a small app of its own, on Windows it opens on the pointer's screen and asks for the foreground with an Alt tap when refused | 2026-10-16 |
 | [D324](#d324) | `coveredByCapture` read a Windows path whole off Windows, so a narrowed capture said `C:\tools\node.exe` was outside it; the name is now split on either separator. The suite's last standing failure on macOS | 2026-10-16 |
+| [D325](#d325) | Measured live on the Claude subscription: `ttl: "1h"` is accepted with no beta header and written as an hour; `claude-opus-5` read its cache 0 of 9 times, Sonnet 5.5 9 of 9 | 2026-10-16 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17572,3 +17573,43 @@ passed on Windows and failed everywhere else.
 longer used in the file, and its import is gone.
 
 Full suite: 1,918 total, 1,904 passing, **0 failing**, 14 skipped.
+
+## D325
+
+**The one-hour cache works on the subscription; Opus 5 still does not read
+its cache — 2026-10-16**
+
+Two `watch` items from the checklist, measured live on the Claude subscription
+with the user's go-ahead. Requests went through the adapter's own `stream()`, so
+the wire is what a turn sends: the billing line, `systemBlocks` with its two
+breakpoints, and the usual beta header (`claude-code-20250219,oauth-2025-04-20`).
+A large, fixed system part made the cache prefix, with a fresh nonce per run, so
+the first request could not read an older cache. The usage was read from the raw
+stream, since the adapter keeps only the totals and drops `cache_creation` by
+length. The first try failed with 401 because the access token had expired. The
+script did not refresh it. Once the sign-in was renewed, the runs went through.
+
+**`ttl: "1h"` (D306).** Two identical requests on `claude-sonnet-5-5`, both
+breakpoints `ttl: "1h"`:
+
+| Request | Status | Written 5m | Written 1h | Read |
+|---|---|---|---|---|
+| 1 | 200 | 0 | 41,430 | 0 |
+| 2 | 200 | 0 | 0 | 41,430 |
+
+It is accepted with no extra beta header and counted as an hour, and it is read
+back. D306 needs no change.
+
+**Opus 5's cache reads (D276).** Ten identical requests per model, five-minute
+breakpoints, sent one after another:
+
+| Model | Read the cache | Each request |
+|---|---|---|
+| `claude-opus-5` | **0 of 9** (12 of 49 in D276) | wrote the whole 50,430-token prefix again |
+| `claude-sonnet-5-5` | 9 of 9 | read 54,930 |
+
+On Opus 5, the uncached input was 2 tokens on the first request and 49 on every
+later one, though the requests were the same. Something on the server side
+differs from the second request on. Not AIDA's to fix: the bytes sent are the
+same bytes Sonnet reads back. `claude-opus-5-5`, the Opus that is ticked, was
+not measured.

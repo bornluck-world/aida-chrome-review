@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Claude cache, measured live — 2026-10-16
+
+Settled in [D325](SUMMARIZE.md#d325). `ttl: "1h"` is accepted on the
+subscription with no beta header, written as an hour and read back.
+`claude-opus-5` read its cache 0 of 9 times (Sonnet 5.5: 9 of 9). That is
+backend-side and still on watch.
+
 ### No standing failure on macOS — 2026-10-16
 
 Settled in [D324](SUMMARIZE.md#d324). `coveredByCapture` split a Windows path
