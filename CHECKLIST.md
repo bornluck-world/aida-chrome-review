@@ -64,6 +64,16 @@ Markdown in replies (`extension/sidepanel/markdown.js`, `math.js`), parked from 
 - **easy** · Hard line breaks by the standard rules (two trailing spaces, a trailing `\`). A single newline stays a break, deliberately
 - **hard** · Full typesetting of maths (KaTeX: about 1 MB with fonts, vendored, its own markup) if the Unicode drawing of D301 falls short on real replies — decide first
 
+Attachments:
+
+- **easy** · Preview a pasted image: clicking its tag in the composer bar, or the picture in a sent bubble, turns it into a `Blob` and opens `URL.createObjectURL(blob)` in a new browser tab. A blob URL rather than the `data:` URI, because Chrome refuses to open a `data:` URL as a top-level page. Revoke the URL once the tab has loaded it. The paste handler is in `panel.js` (`input` `paste` → `prepareImage`/`keepImage`); the bubble draws `.bubble-image`
+
+## feat(manage)
+
+- **medium** · A files previewer under the Manage tab, for `.aida/uploads/` only: list what is there with the name each file was uploaded as (`uploads/index.json`), its size and date, and preview it (image, text, PDF), opened the same blob way in a new tab. Agent side:
+  - `GET /uploads` lists from the index;
+  - `GET /uploads/:stored` serves one file, by a stored name the index holds and nothing else. No paths, no `..`, nothing outside `UPLOADS_DIR` (`agent/src/uploads.js`).
+
 ## test
 
 - **medium** · `turn-written.test.js`: "a question and its reply are written by the agent" and "the reply is on disk while it is still being written" fail intermittently, on an unchanged HEAD too
