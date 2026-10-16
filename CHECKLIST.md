@@ -66,7 +66,11 @@ Markdown in replies (`extension/sidepanel/markdown.js`, `math.js`), parked from 
 
 Attachments:
 
-- **easy** · Preview a pasted image: clicking its tag in the composer bar, or the picture in a sent bubble, turns it into a `Blob` and opens `URL.createObjectURL(blob)` in a new browser tab. A blob URL rather than the `data:` URI, because Chrome refuses to open a `data:` URL as a top-level page. Revoke the URL once the tab has loaded it. The paste handler is in `panel.js` (`input` `paste` → `prepareImage`/`keepImage`); the bubble draws `.bubble-image`
+- **medium** · One flow for a pasted image in both panels (the extension side panel and the web panel served by the agent): clipboard → a `Blob` kept in the browser → uploaded to `.aida/uploads/` once. The kept blob is what the preview and the inline picture are made from, so nothing is read twice or fetched back from the agent. Today only the web panel uploads (`keepImage` returns early when `!WEB_PANEL`), and the side panel keeps base64 alone
+  - **A small preview button** on an attachment's tag, for images and text-based files only (no PDF or binary). It opens `URL.createObjectURL(blob)` in a new tab: a blob URL, because Chrome will not open a `data:` URL as a page. Revoke the URL after a delay, not at once, since the panel cannot see the other tab load it
+  - **Clicking an image's tag puts its line in the draft**, as a file's tag does: `Image on this machine: <path> (<name>) · <size>`, the D319 shape
+  - Open point: a file picked by path (Browse, or typed) never passed through the browser and has no blob. Either preview it by reading it from the agent, or offer no preview on it
+  - Where: the paste handler (`input` `paste` → `prepareImage` → `keepImage`), `imageReference`, the tag bar (`updateAttachmentUI`), and the bubble's `.bubble-image`
 
 ## feat(manage)
 
