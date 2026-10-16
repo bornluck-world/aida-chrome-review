@@ -702,9 +702,24 @@ test('a file is attached by path, and the path is all that is sent', () => {
   const fn = panelJs.slice(panelJs.indexOf('function fileReference'));
   const body = fn.slice(0, fn.indexOf('\n}'));
   assert.match(body, /File on this machine: \$\{file\.path\}/);
-  assert.match(body, /Get-Content/, 'and how to read it when needed');
+  assert.match(body, /read it with a shell command/, 'and how to read it when needed');
   // The size is on the line because it changes what the model should do.
   assert.match(body, /formatBytes\(file\.bytes\)/);
+});
+
+test('a file line carries its name, so an upload is not only a hash (D319)', () => {
+  const from = panelJs.indexOf('function fileReference(');
+  const src = panelJs.slice(from, panelJs.indexOf('\n}\n', from) + 2);
+  const fileReference = new Function('formatBytes', `${src}; return fileReference;`)((n) => `${n} B`);
+  assert.equal(
+    fileReference({ path: '/u/20261016-1a2b3c.pdf', name: 'Q3 report.pdf', bytes: 12, ext: 'pdf' }),
+    'File on this machine: /u/20261016-1a2b3c.pdf (Q3 report.pdf) · 12 B · .pdf — read it with a shell command, in parts if it is large.',
+  );
+  // Always, even where it repeats the end of the path.
+  assert.match(fileReference({ path: '/tmp/a.log', name: 'a.log', bytes: 1, ext: 'log' }), /^File on this machine: \/tmp\/a\.log \(a\.log\) · 1 B · \.log — /);
+  // A line from before names existed, or with none, reads as it did.
+  assert.equal(fileReference({ path: '/tmp/x', bytes: 1, ext: null }), 'File on this machine: /tmp/x · 1 B — read it with a shell command, in parts if it is large.');
+  assert.doesNotMatch(fileReference({ path: '/tmp/x', bytes: 1 }), /Get-Content/);
 });
 
 test('a mistyped path is caught before it costs a turn', () => {
@@ -760,7 +775,7 @@ test('four files are four lines, one each, with the size on it', () => {
   const line = one.slice(0, one.indexOf('\n}'));
   assert.match(line, /File on this machine: \$\{file\.path\}/);
   assert.match(line, /formatBytes\(file\.bytes\)/);
-  assert.match(line, /Get-Content/);
+  assert.match(line, /read it with a shell command/);
   assert.doesNotMatch(line, /\\n/, 'one line, so it carries no newline of its own');
 });
 

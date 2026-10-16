@@ -4667,7 +4667,7 @@ function elementReference(pick) {
 /**
  * A file on this machine, as a line the model can act on.
  *
- * The path and nothing else. Same rule as a tab ([D112](../../SUMMARIZE.md#d112))
+ * The path and its name, and nothing else. Same rule as a tab ([D112](../../SUMMARIZE.md#d112))
  * and for the same reason: attaching the *contents* spends the window on
  * something the model may not need a word of, and a 200KB log would be most of
  * a small model's context before the question arrives. So this attaches an
@@ -4678,8 +4678,14 @@ function elementReference(pick) {
  * cannot see the number will try the same thing either way.
  */
 function fileReference(file) {
-  return `File on this machine: ${file.path} · ${formatBytes(file.bytes)}${file.ext ? ` · .${file.ext}` : ''}`
-    + ' — read it with Get-Content, in parts if it is large.';
+  // Its name in brackets, always (D319). An upload is stored as
+  // `<time>-<hash>.pdf`, so the path alone lost the name it was given — the
+  // one a person refers to it by.
+  const name = typeof file.name === 'string' && file.name ? ` (${file.name})` : '';
+  // No command named: the shell is bash on one machine and PowerShell on
+  // another, and the model is told which one it has.
+  return `File on this machine: ${file.path}${name} · ${formatBytes(file.bytes)}${file.ext ? ` · .${file.ext}` : ''}`
+    + ' — read it with a shell command, in parts if it is large.';
 }
 
 /**

@@ -315,6 +315,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D316](#d316) | On a PC without the Codex extension, Refresh no longer overwrites the saved User-Agent with the 0.153.0 floor, which got an old catalog; the floor is now 0.160.0 | 2026-10-13 |
 | [D317](#d317) | The Codex subscription says each retry of a dropped connection ("Could not reach the provider (attempt N)") and waits the shared 0.4 s then 2 s, instead of 0.4 s twice in silence | 2026-10-15 |
 | [D318](#d318) | Every finished command card has a Rerun button: the agent reruns the recorded command in the conversation folder with no model call, the click as the approval, and writes it as the user's own line | 2026-10-15 |
+| [D319](#d319) | An attached file's line carries its name in brackets after the path, so an upload stored as `<time>-<hash>` keeps the name it was given; the read hint names no shell command | 2026-10-16 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17250,3 +17251,35 @@ Tests:
 Root `npm test`: 1,901 total, 1,885 passing, 2 failing (the macOS
 `coveredByCapture` assertion, and the known flaky ask-agent "stopping the child
 alone", which passed 3 of 3 runs on its own), 14 skipped.
+
+## D319
+
+**An attached file's line carries its name — 2026-10-16**
+
+An attached file reached the model as a path, size and extension. An upload is
+stored under `uploads/<time>-<hash>.<ext>`, so the name it was uploaded as — the
+one the person refers to it by — never reached the model. The line also said
+"read it with Get-Content", which is PowerShell, on a Mac whose shell is bash.
+
+Settled with the user:
+
+- **The name in brackets after the path.** `fileReference` in `panel.js` now
+  writes `File on this machine: <path> (<name>) · <size> · .<ext>`.
+- **Always**, even where the name repeats the end of the path.
+- **No command named:** "— read it with a shell command, in parts if it is
+  large." The model is told elsewhere which shell it has.
+
+A file with no name, such as one from before names were kept, reads as before
+without the brackets. The `name` was already on every file object: `/files/stat`
+and `/files/pick` give the basename, and an upload gives its original name.
+
+Tests:
+
+- **`chat-ui.test.js`:**
+  - +1, `fileReference` lifted and run on an upload, on a picked file and on a
+    file with no name;
+  - 2 pins changed from `Get-Content` to the new wording.
+- **1 mutation, caught.**
+
+Root `npm test`: 1,910 total, 1,895 passing, 1 failing (the macOS
+`coveredByCapture` assertion), 14 skipped.
