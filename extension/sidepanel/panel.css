@@ -1407,6 +1407,68 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 .md-copy:focus-visible { opacity: 1; }
 @media (hover: none) { .md-copy { opacity: 1; } }
 
+/*
+  Syntax colour for fenced code (syntax.js), from the terminal palette so it
+  follows the theme: the same hues PowerShell output is drawn in, darkened for
+  a light background and brightened for a dark one.
+*/
+.md-tok-com { color: var(--muted); font-style: italic; }
+.md-tok-str { color: var(--ansi-green); }
+.md-tok-num,
+.md-tok-lit { color: var(--ansi-yellow); }
+.md-tok-kw { color: var(--ansi-magenta); }
+.md-tok-var,
+.md-tok-attr { color: var(--ansi-cyan); }
+.md-tok-fn,
+.md-tok-type { color: var(--ansi-blue); }
+.md-tok-key { color: var(--ansi-red); }
+
+/* A link within the message, to a heading or a note: no new tab, so no arrow. */
+.md-link.is-anchor { text-decoration-style: dotted; }
+/* Where a link within the message led, marked for a moment. */
+.md-target { background: color-mix(in srgb, var(--accent) 18%, transparent); border-radius: 3px; transition: background 0.6s; }
+
+/* Footnotes: a small raised number, and the notes under a rule at the foot. */
+.md-fnref { font-size: 0.75em; line-height: 0; margin-left: 1px; }
+.md-fnref .md-link { text-decoration: none; }
+.md-footnotes { margin-top: 10px; font-size: 11px; color: var(--muted); }
+.md-footnotes .md-rule { margin: 0 0 6px; }
+.md-notes { margin-bottom: 0; }
+.md-notes .md-p { margin-bottom: 2px; }
+.md-backref { text-decoration: none; }
+
+/*
+  A Mermaid diagram, drawn as an image (diagram.js): as wide as it was drawn,
+  never wider than the bubble, on a light card in either scheme so the
+  drawing's own colours read.
+*/
+.md-diagram { position: relative; margin: 0 0 8px; }
+.md-diagram-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  padding: 8px 8px 26px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  box-sizing: border-box;
+}
+.md-diagram:hover .md-copy,
+.md-diagram .md-copy:focus-visible { opacity: 1; }
+.md-diagram.is-pending .md-pre { opacity: 0.75; }
+.md-diagram-note { margin-top: -4px; font-size: 10.5px; color: var(--muted); }
+/* The renderer itself: off screen and out of reach, but laid out, since Mermaid measures. */
+.md-diagram-frame {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  width: 1000px;
+  height: 800px;
+  border: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 /* Its own scroller, so a wide table never widens the conversation. */
 .md-table-wrap { margin: 0 0 8px; overflow-x: auto; }
 .md-table {

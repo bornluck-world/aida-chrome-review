@@ -41,6 +41,11 @@
   "side_panel": {
     "default_path": "sidepanel/index.html"
   },
+  "sandbox": {
+    "pages": [
+      "sidepanel/mermaid-frame.html"
+    ]
+  },
   "options_page": "options/index.html",
   "action": {
     "default_title": "Open AIDA"

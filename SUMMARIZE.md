@@ -323,6 +323,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D324](#d324) | `coveredByCapture` read a Windows path whole off Windows, so a narrowed capture said `C:\tools\node.exe` was outside it; the name is now split on either separator. The suite's last standing failure on macOS | 2026-10-16 |
 | [D325](#d325) | Measured live on the Claude subscription: `ttl: "1h"` is accepted with no beta header and written as an hour; `claude-opus-5` read its cache 0 of 9 times, while Sonnet 5.5 (9 of 9), Opus 5.5, Haiku 5.5 and Fable 5.1 (2 of 2 each) read every time | 2026-10-16 |
 | [D326](#d326) | Claude's 5m / 1h cache switch is offered only on the models measured reading their cache (Sonnet 5.5, Opus 5.5, Haiku 5.5, Fable 5.1); hidden on the rest, and the hour is not sent to them | 2026-10-16 |
+| [D327](#d327) | Markdown in replies: heading anchors, Setext headings, hard line breaks, syntax colour for fenced code, footnotes and reference links, and Mermaid diagrams drawn in a sandboxed frame and shown as an image | 2026-10-16 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17664,3 +17665,119 @@ Tests:
     the default not resolved, the panel ignoring it, the agent row's select
     ignoring it, the list not published. Each fails a test.
 - Full suite: 1,919 total, 1,905 passing, 0 failing, 14 skipped.
+
+## D327
+
+**The parked Markdown items, all six — 2026-10-16**
+
+From the checklist's `feat(chat)`, parked from the review of `36256b9`. The
+renderer's rule holds throughout: nodes only, never HTML. The source test that
+bans `innerHTML` and `setAttribute` still passes on `markdown.js`, and the new
+files are held to the same.
+
+**Heading anchors.**
+
+- Every heading, `#` or Setext and in quotes or lists too, gets an anchor as
+  GitHub makes one: lower case, punctuation dropped, spaces as hyphens, and
+  `-1`, `-2` on a repeat (`slugOf`, `anchorHeadings`).
+- A link to `#fragment` is a link within the message. The fragment is decoded
+  and slugged the same way, so `#Setup` finds "Setup". It never reaches
+  `safeHref` or the page's URL.
+- One click listener per message host, kept in a `WeakSet` so the redraw on
+  every chunk adds no second one. It finds the target by `data-anchor` in this
+  message only, as a value and never as a selector (two messages may both have
+  a "Setup"), scrolls to it and marks it for a moment (`md-target`).
+
+**Setext headings.** `Title` over `===` is a first-level heading, over `---` a
+second. Under a line of text `---` now underlines it, as CommonMark says; after
+a blank line it is still a rule. `===` with nothing over it is text, and
+`- - -` is still a rule.
+
+**Hard line breaks.** Two trailing spaces or a trailing `\` break the line
+(`br`). On a paragraph's last line, the spaces go and a written backslash stays,
+as CommonMark leaves it. An escaped `\\` is a backslash. A single newline is
+still a soft break, deliberately.
+
+**Syntax colour,** `extension/sidepanel/syntax.js`, new:
+
+- It returns `{ k, text }` pieces that always join back to the code. The
+  renderer makes them text nodes and `<span class="md-tok-…">`.
+- JS/TS, Python, shell, PowerShell (keywords in any case) and JSON. Each is a
+  list of sticky patterns tried in order: comments, strings (with unclosed ones
+  still coloured mid-stream), numbers, and words classed by a list as keyword,
+  literal, call, cmdlet, flag, variable, key or type.
+- Any other language, or a block over 200,000 characters, is drawn plain.
+- The colours are the terminal palette (`--ansi-*`), so they follow the theme.
+
+**Footnotes and reference links.**
+
+- `takeDefinitions` lifts `[id]: url "title"` and `[^id]: text` (with indented
+  continuation lines) out of the message before the blocks are read. It takes
+  them only where a block could start, never mid-paragraph, and never inside a
+  fence.
+- The definitions live in a module variable for the length of one
+  `parseMarkdown` call and are put back after it. `parseInline` called alone
+  sees none.
+- `[text][id]`, `[text][]` and `[text]` resolve case-insensitively. Undefined,
+  they stay text, so `[sic]` is prose. An unsafe URL is refused as before.
+- `[^id]` is numbered by first reference, and each reference gets its own
+  anchor. The notes are listed under a rule at the foot of the message; one
+  never referred to is left out, and one cited by another note joins the end.
+  Each note links back with ↩, ↩2….
+- Table cells are now parsed at parse time (`cells`, beside the raw strings),
+  so a reference in a cell resolves with the rest.
+
+**Mermaid diagrams,** `diagram.js`, `mermaid-frame.html` and `mermaid-frame.js`, new:
+
+- **The library never runs in the panel.** `mermaid.min.js` 11.4.1 (MIT,
+  2.5 MB, its integrity checked by npm) is vendored in `extension/vendor/` and
+  loaded only by `mermaid-frame.html`.
+- **The frame is sandboxed** to an origin of its own. In the extension that is
+  the manifest's `sandbox.pages`. In the web panel the agent serves the page
+  with `Content-Security-Policy: sandbox allow-scripts; frame-ancestors 'self'`
+  and `X-Frame-Options: SAMEORIGIN`. That is the one page this server lets be
+  framed, by the panel alone.
+- **Public files.** The page and its two scripts are served without a session:
+  a request from the sandboxed frame carries no cookie. Everything else stays
+  behind the session.
+- **One hidden frame** per panel, started at the first diagram, off screen but
+  laid out, since Mermaid measures its text. Messages are taken only from that
+  frame's window.
+- **Drawn in the frame,** with `securityLevel: 'strict'` and `htmlLabels: false`,
+  parsed first so a bad source is an error, not a picture of one.
+- **Shown as an image.** The SVG comes back as text. The panel checks it starts
+  `<svg`, is under 5 MB and has a size, then shows it as a `data:` URL on an
+  `<img>`, where nothing runs and nothing is fetched. Its source has a Copy
+  button.
+- **Cached** by source and theme, so a reply redrawn on every chunk shows a
+  finished diagram at once with no second trip. A fence still being written is
+  code. A diagram that fails keeps its code with "Not drawn: …" under it. The
+  theme follows the system's (dark: Mermaid's `dark`).
+
+**Verified live** in the web panel: a throwaway agent on 8797, a fake streaming
+model on 8798, headless Chrome on 9337. The anchor scrolled to and marked
+"Setup"; two `br`; tokens of every kind in the JS and PowerShell blocks; the
+flowchart drawn as an image in light and in dark; the bad diagram shown as code
+with Mermaid's own error; the reference links resolved; the footnote both ways.
+The extension's sandbox page was not loaded in a real extension.
+
+Tests:
+
+- **`markdown-extras.test.js`** (13), new: anchors and their uniqueness, the
+  fragment link, the drawn link and its one listener; Setext; both hard breaks
+  and the last-line rule; reference links (full, collapsed, shortcut, unsafe,
+  image, mid-paragraph, in a fence, in a table cell); footnotes numbered,
+  listed, unreferenced dropped, drawn both ways; each language's tokens; the
+  pieces joining back; a drawn coloured block; no HTML in `syntax.js`.
+- **`diagram.test.js`** (5), new: drawn as an image with Copy; the cache, the
+  open fence, the failure; what crosses back from the frame checked; no markup
+  parsed, the frame sandboxed in both panels, and the vendored library and
+  licence; the web routes and their headers, with everything else still behind
+  the session.
+- `markdown-more.test.js`: its stand-in DOM gained `dataset` and
+  `addEventListener`.
+- Mutation-checked, 14 mutations, each caught: Setext, both breaks, the
+  last-line rule, anchor links, reference links, footnotes, unique anchors, the
+  one listener, an open fence drawn, the SVG check, `#` mid-word, the pieces
+  losing text, the frame's sandbox header.
+- Full suite: 1,937 total, 1,923 passing, 0 failing, 14 skipped.

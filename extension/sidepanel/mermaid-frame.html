@@ -1,0 +1,21 @@
+<!doctype html>
+<!--
+  The frame Mermaid diagrams are drawn in (diagram.js says why there is one).
+
+  Sandboxed wherever it is shown: by the manifest's `sandbox.pages` in the
+  extension, and by the agent's `Content-Security-Policy: sandbox` header in
+  the web panel. Either way it has an origin of its own, so the library and
+  the diagram source it is handed reach nothing of the panel's.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Diagram</title>
+    <style>
+      html, body { margin: 0; background: transparent; }
+    </style>
+    <script src="../vendor/mermaid.min.js"></script>
+    <script src="mermaid-frame.js"></script>
+  </head>
+  <body></body>
+</html>

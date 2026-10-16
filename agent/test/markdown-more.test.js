@@ -164,9 +164,15 @@ test('matrices, cases and aligned equations are grids, each cell parsed on its o
 function fakeDocument() {
   const node = (tag) => ({
     tag, className: '', title: '', textContent: '', type: '', checked: false, disabled: false, children: [], style: {}, start: 1,
-    classList: { add(c) { this.owner.className = [this.owner.className, c].filter(Boolean).join(' '); } },
-    append(...kids) { this.children.push(...kids); },
+    dataset: {}, listeners: {}, href: '',
+    classList: {
+      add(c) { this.owner.className = [this.owner.className, c].filter(Boolean).join(' '); },
+      contains(c) { return this.owner.className.split(' ').includes(c); },
+    },
+    get lastElementChild() { return [...this.children].reverse().find((k) => k.tag) ?? null; },
+    append(...kids) { this.children.push(...kids.map((k) => (typeof k === 'string' ? { text: k } : k))); },
     replaceChildren(...kids) { this.children = kids; },
+    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
   });
   return {
     createElement: (tag) => { const n = node(tag); n.classList.owner = n; return n; },

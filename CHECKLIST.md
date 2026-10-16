@@ -36,17 +36,6 @@ Difficulty, on each point:
   - a local folder copied whole before it is checked (`cpSync`)
   - a GitHub download read whole before the 25 MB check (`arrayBuffer()`)
 
-## feat(chat)
-
-Markdown in replies (`extension/sidepanel/markdown.js`, `math.js`), parked from the review of `36256b9`. Each item stays within the renderer's rule: nodes only, never HTML.
-
-- **easy** · Heading anchors, so a `[see](#section)` link in a reply scrolls to that heading
-- **easy** · Setext headings (`Title` over `===` or `---`); today `---` under a line is a rule
-- **easy** · Hard line breaks by the standard rules (two trailing spaces, a trailing `\`). A single newline stays a break, deliberately
-- **medium** · Syntax highlighting for fenced code: a small tokenizer of our own (JS/TS, Python, shell, PowerShell, JSON) emitting spans, because the usual libraries build HTML strings
-- **medium** · Footnotes (`[^1]` with numbered references and backlinks) and reference-style links and images (`[text][id]` with `[id]: url` definitions)
-- **hard** · Mermaid diagrams: the library is several MB and renders through HTML/SVG markup, so it needs a sandboxed frame; today the source stays a code block
-
 ## feat(attach)
 
 - **medium** · One flow for an attached picture or file in both panels: the extension side panel (on the agent's machine), and the web panel served by the agent (this machine, or another device over Tailscale). **A pasted image is uploaded in both panels**: paste is the one case with no path, and in the side panel the upload goes to the same machine. Today only the web panel uploads (`keepImage` returns early when `!WEB_PANEL`), and the side panel keeps base64 alone.

@@ -25,6 +25,12 @@ const SESSION_TTL_MS = 12 * 60 * 60_000;
  * panel alone, and a directory listing of the whole extension is not a feature.
  */
 const EXTENSION_DIRS = ['sidepanel', 'lib', 'vendor', 'web'];
+/** The diagram frame's files, served to a frame that has no session (D327). */
+export const DIAGRAM_FILES = {
+  '/ext/sidepanel/mermaid-frame.html': 'sidepanel/mermaid-frame.html',
+  '/ext/sidepanel/mermaid-frame.js': 'sidepanel/mermaid-frame.js',
+  '/ext/vendor/mermaid.min.js': 'vendor/mermaid.min.js',
+};
 
 function parseCookies(header = '') {
   const out = {};
@@ -206,6 +212,22 @@ export function createWeb(ctx) {
   // code is in the repository — but serving them to someone who has not
   // signed in helps nobody and tells a scanner what is listening.
   const needSession = (req, res, next) => (authenticate(req)?.ok ? next() : res.status(401).json({ error: 'sign_in_required' }));
+
+  // The Mermaid frame and the two scripts it loads (D327), without a session:
+  // the frame is sandboxed to an origin of its own, and a request it makes
+  // carries no cookie, so behind the session it could never load its library.
+  // Nothing here is private — a page, the library, and the glue between them.
+  // The page is the one thing on this server that may be framed, by the panel
+  // alone, and only ever sandboxed.
+  for (const [path, file] of Object.entries(DIAGRAM_FILES)) {
+    router.get(path, (req, res) => {
+      if (file.endsWith('.html')) {
+        res.setHeader('Content-Security-Policy', "sandbox allow-scripts; frame-ancestors 'self'");
+        res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      }
+      res.sendFile(join(EXTENSION, file));
+    });
+  }
   for (const dir of EXTENSION_DIRS) {
     router.use(`/ext/${dir}`, needSession, express.static(join(EXTENSION, dir), { index: false, fallthrough: false }));
   }

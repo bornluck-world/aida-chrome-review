@@ -19,10 +19,13 @@
  * place a value reaches an attribute is a link's `href`, and `safeHref` is
  * what stands there.
  *
- * The subset is what a model actually emits: fences, headings, lists, quotes,
- * rules, pipe tables, inline code, emphasis and links, and TeX between `$$`,
- * `$`, `\[ \]` or `\( \)` — drawn by math.js as Unicode and nodes, not
- * typeset, and never as HTML. Deliberately absent —
+ * The subset is what a model actually emits: fences, headings (`#` and
+ * Setext), lists, quotes, rules, pipe tables, inline code, emphasis, links
+ * (inline, by reference, and `#section` to a heading in the same message),
+ * footnotes, hard line breaks, and TeX between `$$`, `$`, `\[ \]` or `\( \)` —
+ * drawn by math.js as Unicode and nodes, not typeset, and never as HTML.
+ * Fenced code is coloured by syntax.js, and a `mermaid` fence is drawn by
+ * diagram.js in a sandboxed frame and shown as an image. Deliberately absent —
  *
  *   - **raw HTML**, which is shown as the text it is. A transcript is not a
  *     document renderer, and the moment it becomes one every rule above is one
@@ -36,6 +39,8 @@
  */
 
 import { parseTex, texHeight } from './math.js';
+import { highlight } from './syntax.js';
+import { diagrams, prefersDark } from './diagram.js';
 
 /* ---------- links ---------- */
 
@@ -192,6 +197,185 @@ function unlinked(spans) {
   return spans.flatMap((s) => (s.type === 'link' ? unlinked(s.spans) : [{ ...s, ...(s.spans ? { spans: unlinked(s.spans) } : {}) }]));
 }
 
+/* ---------- references, footnotes and anchors ---------- */
+
+/**
+ * The link and footnote definitions of the message being parsed.
+ *
+ * Set by `parseMarkdown` for the length of one parse and put back after it, so
+ * the functions it calls can resolve `[text][id]` and `[^1]` without every one
+ * of them taking another argument. `parseInline` called on its own sees none,
+ * and a reference with no definition is the text it was written as.
+ */
+let refs = null;
+
+/** A reference label as CommonMark matches it: any case, any run of spaces. */
+const refKey = (label) => label.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** The index of the `]` closing the `[` at `j`, or -1. Brackets nest; `\]` does not close. */
+function bracketEnd(text, j) {
+  let depth = 0;
+  for (; j < text.length; j += 1) {
+    const c = text[j];
+    if (c === '\\') { j += 1; continue; }
+    if (c === '[') depth += 1;
+    else if (c === ']') {
+      depth -= 1;
+      if (depth === 0) return j;
+    }
+  }
+  return -1;
+}
+
+/**
+ * `[text][id]`, `[text][]` or `[text]`, when this message defines the id.
+ * Null otherwise — so a bracket in ordinary prose, `[sic]`, stays prose.
+ */
+function refLinkAt(text, i) {
+  if (!refs?.links.size) return null;
+  const image = text[i] === '!';
+  const open = image ? i + 1 : i;
+  if (text[open] !== '[' || text[open + 1] === '^') return null;
+  const close = bracketEnd(text, open);
+  if (close === -1) return null;
+  const label = text.slice(open + 1, close);
+  let id = label;
+  let end = close + 1;
+  if (text[end] === '[') {
+    const idClose = text.indexOf(']', end + 1);
+    if (idClose === -1) return null;
+    const named = text.slice(end + 1, idClose);
+    if (named.includes('[')) return null;
+    if (named.trim()) id = named;
+    end = idClose + 1;
+  }
+  const def = refs.links.get(refKey(id));
+  return def ? { image, label, href: def.href, title: def.title, end } : null;
+}
+
+/**
+ * `[^id]` for a footnote this message defines: numbered in the order the
+ * notes are first referred to, as GitHub numbers them, and each reference
+ * given its own anchor so a note can lead back to it.
+ */
+function footnoteAt(text, i) {
+  if (!refs?.notes.size) return null;
+  const m = /^\[\^([^\]\s]+)\]/.exec(text.slice(i, i + 80));
+  if (!m) return null;
+  const key = refKey(m[1]);
+  if (!refs.notes.has(key)) return null;
+  if (!refs.order.includes(key)) refs.order.push(key);
+  const n = refs.order.indexOf(key) + 1;
+  const k = (refs.seen.get(key) ?? 0) + 1;
+  refs.seen.set(key, k);
+  return { node: { type: 'fnref', n, k }, end: i + m[0].length };
+}
+
+/** A fragment as written in a link, `%20` and all, decoded where it can be. */
+function decodeFragment(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * A heading's anchor, as GitHub makes it: lower case, punctuation dropped,
+ * spaces as hyphens. A link's `#fragment` goes through the same function, so
+ * `#Setup` and `#setup` both find "Setup".
+ */
+export function slugOf(text) {
+  return String(text ?? '').toLowerCase().trim()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+    .replace(/\s/g, '-');
+}
+
+/** The plain words of a span tree, for a heading's anchor. */
+function spanText(spans) {
+  return spans.map((s) => (s.type === 'text' || s.type === 'code' ? s.text : s.type === 'math' ? s.tex : spanText(s.spans ?? []))).join('');
+}
+
+/** Every heading in the tree, in reading order, given a unique anchor. */
+function anchorHeadings(blocks, seen = new Map()) {
+  for (const block of blocks) {
+    if (block.type === 'heading') {
+      const base = slugOf(spanText(block.spans)) || 'section';
+      const count = seen.get(base) ?? 0;
+      seen.set(base, count + 1);
+      block.anchor = count ? `${base}-${count}` : base;
+    }
+    for (const child of block.blocks ?? []) anchorHeadings([child], seen);
+    for (const item of block.items ?? []) anchorHeadings(Array.isArray(item) ? item : item.blocks ?? [], seen);
+  }
+}
+
+const LINK_DEF = /^ {0,3}\[([^\]\n]+)\]:[ \t]*(<[^>\n]*>|\S+)(?:[ \t]+("[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$/;
+const NOTE_DEF = /^ {0,3}\[\^([^\]\s]+)\]:[ \t]?(.*)$/;
+
+/**
+ * The message's definitions, taken out of its lines before the blocks are read.
+ *
+ * `[id]: url "title"` defines a reference link, and `[^id]: text` a footnote
+ * whose body runs on over the indented lines below it. Both are taken only
+ * where a block could start (after a blank line or another definition, never
+ * mid-paragraph), and never inside a fence, where a line that looks like one
+ * is code.
+ */
+function takeDefinitions(lines) {
+  const body = [];
+  const links = new Map();
+  const notes = new Map();
+  let fence = null;
+  let open = true;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (fence) {
+      if (fence.test(line)) fence = null;
+      body.push(line);
+      continue;
+    }
+    const opening = FENCE.exec(line);
+    if (opening) {
+      fence = new RegExp(`^ {0,3}[${opening[1][0]}]{${opening[1].length},}[ \\t]*$`);
+      body.push(line);
+      open = false;
+      continue;
+    }
+    if (open) {
+      const note = NOTE_DEF.exec(line);
+      if (note) {
+        const text = [note[2]];
+        let j = i + 1;
+        for (; j < lines.length; j += 1) {
+          if (/^(?: {2,}|\t)/.test(lines[j])) { text.push(lines[j].replace(/^(?: {1,4}|\t)/, '')); continue; }
+          // A blank line inside a note, when the note goes on below it.
+          if (!lines[j].trim() && /^(?: {2,}|\t)\S/.test(lines[j + 1] ?? '')) { text.push(''); continue; }
+          break;
+        }
+        const key = refKey(note[1]);
+        if (!notes.has(key)) notes.set(key, text);
+        i = j - 1;
+        continue;
+      }
+      const def = LINK_DEF.exec(line);
+      if (def && def[1][0] !== '^') {
+        const key = refKey(def[1]);
+        if (!links.has(key)) {
+          links.set(key, {
+            href: def[2].replace(/^<(.*)>$/, '$1'),
+            title: def[3] ? def[3].slice(1, -1) : null,
+          });
+        }
+        continue;
+      }
+    }
+    open = !line.trim();
+    body.push(line);
+  }
+  return { body, links, notes };
+}
+
 /**
  * Emphasis, longest first so `***x***` is not read as `*` then `**`.
  *
@@ -218,6 +402,12 @@ export function parseInline(src) {
     plain = '';
   };
   const link = (href, spans, title = null) => {
+    // `#section`: a heading in this same message, followed on click.
+    const fragment = /^#(.+)$/.exec(String(href ?? '').trim());
+    if (fragment) {
+      out.push({ type: 'link', anchor: slugOf(decodeFragment(fragment[1])), spans, ...(title ? { title } : {}) });
+      return;
+    }
     const safe = safeHref(href);
     // Refused, so it is drawn as what it is. `spans` already holds the label.
     if (!safe) { out.push(...spans); return; }
@@ -240,6 +430,15 @@ export function parseInline(src) {
         i = m.end;
         continue;
       }
+    }
+
+    // A backslash at the end of a line is a hard break, as is a line ending
+    // in two spaces (turned into this one by the paragraph that held it).
+    if (ch === '\\' && text[i + 1] === '\n') {
+      flush();
+      out.push({ type: 'br' });
+      i += 2;
+      continue;
     }
 
     if (ch === '\\' && ESCAPABLE.test(text[i + 1] ?? '')) {
@@ -294,6 +493,23 @@ export function parseInline(src) {
           link(m.href, unlinked(parseInline(m.label)), m.title);
         }
         i = m.end;
+        continue;
+      }
+      // `[^1]`, a footnote this message defines.
+      const note = ch === '[' ? footnoteAt(text, i) : null;
+      if (note) {
+        flush();
+        out.push(note.node);
+        i = note.end;
+        continue;
+      }
+      // `[label][id]`, `[label][]` and `[label]`, by a definition below.
+      const ref = refLinkAt(text, i);
+      if (ref) {
+        flush();
+        if (ref.image) link(ref.href, [{ type: 'text', text: ref.label || 'image' }], ref.title);
+        else link(ref.href, unlinked(parseInline(ref.label)), ref.title);
+        i = ref.end;
         continue;
       }
     }
@@ -422,11 +638,31 @@ const ITEM = /^( {0,7})([-*+]|\d{1,9}[.)])([ \t]+)(.*)$/;
 const ALERT = /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(.*)$/i;
 /** `[ ]` or `[x]` opening a list item: a task, done or not. */
 const TASK = /^\[([ xX])\](?:[ \t]+|$)/;
+/** The line under a Setext heading: `===` for a first-level one, `---` for a second. */
+const SETEXT = /^ {0,3}(?:=+|-{2,})[ \t]*$/;
 const TABLE_RULE = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 
 /** The tree for a whole message. */
 export function parseMarkdown(src) {
-  return parseBlocks(String(src ?? '').replace(/\r\n?/g, '\n').split('\n'));
+  const { body, links, notes } = takeDefinitions(String(src ?? '').replace(/\r\n?/g, '\n').split('\n'));
+  const outer = refs;
+  refs = { links, notes, order: [], seen: new Map() };
+  try {
+    const blocks = parseBlocks(body);
+    // The notes that were referred to, in the order they were first referred
+    // to; a note's own text may refer to another, which joins the end.
+    const items = [];
+    for (let n = 0; n < refs.order.length; n += 1) {
+      const key = refs.order[n];
+      items.push({ n: n + 1, refs: 0, blocks: parseBlocks(notes.get(key)) });
+    }
+    items.forEach((item, n) => { item.refs = refs.seen.get(refs.order[n]) ?? 0; });
+    if (items.length) blocks.push({ type: 'footnotes', items });
+    anchorHeadings(blocks);
+    return blocks;
+  } finally {
+    refs = outer;
+  }
 }
 
 function parseBlocks(lines) {
@@ -535,7 +771,9 @@ function parseBlocks(lines) {
         rows.push(splitRow(lines[i]));
         i += 1;
       }
-      out.push({ type: 'table', head, align, rows });
+      // Parsed now, so a reference or a footnote in a cell is resolved with the rest.
+      const cells = { head: head.map((cell) => parseInline(cell)), rows: rows.map((row) => row.map((cell) => parseInline(cell))) };
+      out.push({ type: 'table', head, align, rows, cells });
       continue;
     }
 
@@ -547,11 +785,32 @@ function parseBlocks(lines) {
     }
 
     const para = [];
-    while (i < lines.length && lines[i].trim()
-      && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !RULE.test(lines[i])
-      && !QUOTE.test(lines[i]) && !ITEM.test(lines[i])) {
-      para.push(lines[i].trim());
+    let setext = 0;
+    while (i < lines.length && lines[i].trim()) {
+      // `Title` over `===` or `---`: the paragraph so far is a heading. Checked
+      // before the rule, because under a line of text `---` underlines it.
+      if (para.length && SETEXT.test(lines[i])) {
+        setext = lines[i].trim()[0] === '=' ? 1 : 2;
+        i += 1;
+        break;
+      }
+      if (FENCE.test(lines[i]) || HEADING.test(lines[i]) || RULE.test(lines[i])
+        || QUOTE.test(lines[i]) || ITEM.test(lines[i])) break;
+      // Two spaces at the end of a line are a hard break. Made the backslash
+      // form, which the inline parser draws, before the trim takes them.
+      const hard = / {2,}$/.test(lines[i]) && !/\\$/.test(lines[i].trimEnd());
+      para.push(lines[i].trim() + (hard ? '\\' : ''));
       i += 1;
+    }
+    // Either kind of break on the last line breaks nothing, so it goes; a
+    // backslash the model wrote there stays, as CommonMark leaves it.
+    const last = para.length - 1;
+    if (last >= 0 && para[last].endsWith('\\') && / {2,}$/.test(lines[i - 1 - (setext ? 1 : 0)] ?? '')) {
+      para[last] = para[last].slice(0, -1);
+    }
+    if (setext) {
+      out.push({ type: 'heading', level: setext, spans: parseInline(para.join('\n')) });
+      continue;
     }
     // A single newline inside a paragraph is kept as a soft break: a model
     // that writes an address, or a short list without markers, means those
@@ -638,7 +897,43 @@ function splitRow(line) {
 export function renderMarkdown(host, src) {
   const blocks = parseMarkdown(src);
   host.replaceChildren(...blocks.map(blockNode));
+  if (!followed.has(host)) {
+    followed.add(host);
+    host.addEventListener('click', follow);
+  }
   return blocks;
+}
+
+/** Hosts already listening for in-message links: a reply is redrawn on every chunk. */
+const followed = new WeakSet();
+
+/**
+ * A link to a heading or a footnote in the same message, followed by
+ * scrolling to it.
+ *
+ * Looked up in this message only, by `data-anchor`: the transcript holds
+ * many messages, two of them may well have a "Setup", and an `id` would have
+ * to be unique across all of them. Compared as a value rather than built into
+ * a selector, so nothing from the message is ever read as CSS.
+ */
+function follow(event) {
+  const link = event.target?.closest?.('a[data-goto]');
+  if (!link || !event.currentTarget.contains(link)) return;
+  event.preventDefault();
+  const want = link.dataset.goto;
+  const target = [...event.currentTarget.querySelectorAll('[data-anchor]')].find((node) => node.dataset.anchor === want);
+  if (!target) return;
+  target.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  target.classList.add('md-target');
+  setTimeout(() => target.classList.remove('md-target'), 1_600);
+}
+
+/** A link within the message: `href` for the look of it, `data-goto` for where. */
+function gotoLink(anchor, className = 'md-link') {
+  const a = el('a', className);
+  a.href = `#${anchor}`;
+  a.dataset.goto = anchor;
+  return a;
 }
 
 const ALERT_TITLES = { note: 'Note', tip: 'Tip', important: 'Important', warning: 'Warning', caution: 'Caution' };
@@ -671,7 +966,25 @@ function inlineInto(host, spans) {
         host.append(el('br'));
         break;
 
+      case 'fnref': {
+        const sup = el('sup', 'md-fnref');
+        const a = gotoLink(`fn-${span.n}`);
+        a.dataset.anchor = `fnref-${span.n}-${span.k}`;
+        a.textContent = String(span.n);
+        a.title = `Footnote ${span.n}`;
+        sup.append(a);
+        host.append(sup);
+        break;
+      }
+
       case 'link': {
+        if (span.anchor !== undefined) {
+          const a = gotoLink(span.anchor, 'md-link is-anchor');
+          if (span.title) a.title = span.title;
+          inlineInto(a, span.spans);
+          host.append(a);
+          break;
+        }
         // Checked at parse time and again here, because this is the only
         // attribute in the file that carries a value from the message.
         const href = safeHref(span.href);
@@ -837,23 +1150,77 @@ function copyButton(text) {
   return button;
 }
 
+/** A fenced block: its code, coloured where `syntax.js` reads the language. */
+function codeNode(block) {
+  const pre = el('pre', 'md-pre');
+  const code = document.createElement('code');
+  // Coloured by kind where the language is one `syntax.js` reads; the text
+  // is the same either way, so copying and reading the bubble are unchanged.
+  const tokens = highlight(block.lang, block.text);
+  if (tokens) {
+    for (const token of tokens) {
+      if (!token.k) { code.append(document.createTextNode(token.text)); continue; }
+      const span = el('span', `md-tok-${token.k}`);
+      span.textContent = token.text;
+      code.append(span);
+    }
+  } else {
+    code.textContent = block.text;
+  }
+  // Named, when the model said what it was. A reader scanning a long
+  // answer for the powershell block is scanning for the word.
+  if (block.lang) pre.dataset.lang = block.lang;
+  pre.append(code, copyButton(block.text));
+  return pre;
+}
+
+/**
+ * A Mermaid diagram, drawn by diagram.js in its sandboxed frame and shown as
+ * an image. The code shows until the drawing arrives, and stays, with what
+ * went wrong under it, when the diagram cannot be drawn.
+ */
+function diagramNode(block) {
+  const figure = el('figure', 'md-diagram');
+  const dark = prefersDark();
+  const show = (result) => {
+    if (result?.url) {
+      const img = el('img', 'md-diagram-img');
+      img.src = result.url;
+      img.alt = 'Diagram';
+      img.width = result.width;
+      img.title = 'Mermaid diagram';
+      figure.replaceChildren(img, copyButton(block.text));
+      figure.classList.remove('is-pending');
+      return;
+    }
+    const note = el('figcaption', 'md-diagram-note');
+    note.textContent = `Not drawn: ${result?.error ?? 'the diagram could not be drawn.'}`;
+    figure.replaceChildren(codeNode(block), note);
+    figure.classList.remove('is-pending');
+  };
+  const ready = diagrams.cached(block.text, dark);
+  if (ready) {
+    show(ready);
+    return figure;
+  }
+  figure.classList.add('is-pending');
+  figure.append(codeNode(block));
+  diagrams.draw(block.text, dark).then(show, (err) => show({ error: err?.message }));
+  return figure;
+}
+
 function blockNode(block) {
   switch (block.type) {
     case 'heading': {
       const h = el(`h${Math.min(block.level, 6)}`, 'md-h');
+      if (block.anchor) h.dataset.anchor = block.anchor;
       return inlineInto(h, block.spans);
     }
 
-    case 'code': {
-      const pre = el('pre', 'md-pre');
-      const code = document.createElement('code');
-      code.textContent = block.text;
-      // Named, when the model said what it was. A reader scanning a long
-      // answer for the powershell block is scanning for the word.
-      if (block.lang) pre.dataset.lang = block.lang;
-      pre.append(code, copyButton(block.text));
-      return pre;
-    }
+    case 'code':
+      // A Mermaid diagram once its fence has closed; until then, the source.
+      if (block.closed && block.lang.toLowerCase() === 'mermaid' && block.text.trim()) return diagramNode(block);
+      return codeNode(block);
 
     case 'rule':
       return el('hr', 'md-rule');
@@ -915,25 +1282,48 @@ function blockNode(block) {
       block.head.forEach((cell, n) => {
         const th = el('th');
         if (block.align[n]) th.style.textAlign = block.align[n];
-        head.append(inlineInto(th, parseInline(cell)));
+        head.append(inlineInto(th, block.cells?.head[n] ?? parseInline(cell)));
       });
       const thead = el('thead');
       thead.append(head);
       const tbody = el('tbody');
-      for (const row of block.rows) {
+      for (const [r, row] of block.rows.entries()) {
         const tr = el('tr');
         // Walked by header rather than by cell, so a short row is padded and a
         // long one is trimmed: a ragged table is a table that stops lining up.
         block.head.forEach((_, n) => {
           const td = el('td');
           if (block.align[n]) td.style.textAlign = block.align[n];
-          tr.append(inlineInto(td, parseInline(row[n] ?? '')));
+          tr.append(inlineInto(td, block.cells?.rows[r]?.[n] ?? parseInline(row[n] ?? '')));
         });
         tbody.append(tr);
       }
       table.append(thead, tbody);
       wrap.append(table);
       return wrap;
+    }
+
+    case 'footnotes': {
+      // At the foot of the message, under a rule, numbered as referred to.
+      // Each leads back to where it was referred to: ↩ for the first, ↩² on.
+      const section = el('section', 'md-footnotes');
+      const list = el('ol', 'md-list md-notes');
+      for (const item of block.items) {
+        const li = el('li');
+        li.value = item.n;
+        li.dataset.anchor = `fn-${item.n}`;
+        li.append(...item.blocks.map(blockNode));
+        const tail = li.lastElementChild?.classList.contains('md-p') ? li.lastElementChild : li;
+        for (let k = 1; k <= item.refs; k += 1) {
+          const back = gotoLink(`fnref-${item.n}-${k}`, 'md-link md-backref');
+          back.textContent = k === 1 ? '↩' : `↩${k}`;
+          back.title = 'Back to where it was referred to';
+          tail.append(' ', back);
+        }
+        list.append(li);
+      }
+      section.append(el('hr', 'md-rule'), list);
+      return section;
     }
 
     default: {
