@@ -4,12 +4,12 @@ import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { startTestAgent } from './helpers.js';
-import { readIndex, saveUpload, removeUpload } from '../src/uploads.js';
+import { readIndex, readHidden, saveUpload, hideUpload } from '../src/uploads.js';
 
 /**
  * Manage → Files: `/uploads` lists `.aida/uploads/` from its index, a preview
  * is a picture, text or a PDF, a download goes by a one-use link, and delete
- * takes the file and its line. A stored name is looked up, never joined.
+ * hides, keeping the file. A stored name is looked up, never joined.
  */
 
 async function withAgent(t) {
@@ -54,8 +54,8 @@ test('the list: each file by the name it came with, its size and time, and the c
   assert.equal(shot.stored.endsWith('.png'), true);
 });
 
-test('a file gone from the disk is listed as missing, and Delete clears its line', async (t) => {
-  const { home, agent, call, put } = await withAgent(t);
+test('a file gone from the disk is listed as missing, and Delete takes it off the list', async (t) => {
+  const { agent, call, put } = await withAgent(t);
   const gone = await put('gone.txt', 'bye');
   unlinkSync(gone.path);
   const listed = (await call('/uploads')).body.files[0];
@@ -63,7 +63,7 @@ test('a file gone from the disk is listed as missing, and Delete clears its line
   assert.equal(listed.bytes, null);
 
   assert.equal((await call(`/uploads/${gone.stored}`, { method: 'DELETE', headers: { authorization: `Bearer ${agent.token}` } })).status, 200);
-  assert.equal(Object.hasOwn(readIndex(home), gone.stored), false);
+  assert.deepEqual((await call('/uploads')).body.files, []);
 });
 
 test('a preview is a picture, text or a PDF — an .html is sent as text, anything else is refused', async (t) => {
@@ -133,21 +133,27 @@ test('the list, preview, link and delete need the token; only the download link 
   assert.equal((await call(`/uploads/${file.stored}`, { method: 'DELETE', headers: {} })).status, 401);
 });
 
-test('delete takes the file and its line, and an upload beside it keeps its own', async (t) => {
+test('delete hides, as a conversation\'s does: off the list, but the file and its line stay', async (t) => {
   const { home, agent, call, put } = await withAgent(t);
   const auth = { authorization: `Bearer ${agent.token}` };
   const old = await put('old.txt', 'old');
+  const kept = await put('kept.txt', 'kept');
   const res = await call(`/uploads/${old.stored}`, { method: 'DELETE', headers: auth });
   assert.equal(res.status, 200);
-  assert.equal(existsSync(old.path), false);
-  assert.equal(Object.hasOwn(readIndex(home), old.stored), false);
-  assert.equal((await call(`/uploads/${old.stored}`, { method: 'DELETE', headers: auth })).status, 404, 'gone already');
+  assert.deepEqual((await call('/uploads')).body.files.map((f) => f.name), ['kept.txt'], 'off the list');
+  assert.equal(existsSync(old.path), true, 'the file stays, so a conversation naming it can still read it');
+  assert.equal(readIndex(home)[old.stored], 'old.txt', 'and so does its line');
+  assert.deepEqual([...readHidden(home)], [old.stored]);
+  assert.equal(existsSync(kept.path), true);
+
+  // Again is harmless: it is hidden once.
+  assert.equal((await call(`/uploads/${old.stored}`, { method: 'DELETE', headers: auth })).status, 200);
+  assert.deepEqual([...readHidden(home)], [old.stored]);
 
   const first = await put('first.txt', 'one');
-  const [, second] = await Promise.all([removeUpload(first.stored, home), put('second.txt', 'two')]);
-  const index = readIndex(home);
-  assert.equal(Object.hasOwn(index, first.stored), false);
-  assert.equal(index[second.stored], 'second.txt', 'the upload placed beside the delete kept its line');
+  const [, second] = await Promise.all([hideUpload(first.stored, home), put('second.txt', 'two')]);
+  assert.equal(readIndex(home)[second.stored], 'second.txt', 'an upload placed beside a hide keeps its line');
+  assert.ok(readHidden(home).has(first.stored));
 });
 
 test('a link not used within its minute is refused, and is spent all the same', async (t) => {

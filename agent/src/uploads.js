@@ -120,12 +120,29 @@ function placeUpload({ home, dir, part, at, sha256, name }) {
   return step;
 }
 
-/** Written beside and renamed over, so a crash mid-write leaves the old index rather than half of a new one. */
-function writeIndex(home, index) {
-  const target = indexPath(home);
+/** Written beside and renamed over, so a crash mid-write leaves the old file rather than half of a new one. */
+function writeJson(target, value) {
   const temp = `${target}.${randomBytes(4).toString('hex')}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(index, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
   renameSync(temp, target);
+}
+
+function writeIndex(home, index) {
+  writeJson(indexPath(home), index);
+}
+
+/** Beside the index: the stored names Manage → Files no longer lists. */
+export const HIDDEN_FILE = 'hidden.json';
+const hiddenPath = (home = aidaHome()) => join(home, UPLOADS_DIR, HIDDEN_FILE);
+
+/** The stored names taken off the Files list, as a set. */
+export function readHidden(home = aidaHome()) {
+  try {
+    const parsed = JSON.parse(readFileSync(hiddenPath(home), 'utf8'));
+    return new Set(Array.isArray(parsed) ? parsed.filter((n) => typeof n === 'string') : []);
+  } catch {
+    return new Set();
+  }
 }
 
 /**
@@ -140,22 +157,17 @@ export function uploadPath(stored, home = aidaHome()) {
 }
 
 /**
- * Delete an upload: its file and its line in the index, in the same turn as
- * any upload being placed, so neither write erases the other. A file already
- * gone still has its line removed. Resolves to whether the index held it.
+ * Take an upload off Manage → Files, as Delete does a conversation: nothing is
+ * erased. The file and its line in the index stay, so a conversation that
+ * names its path can still read it; its stored name goes into `hidden.json`
+ * beside the index. On the same chain as uploads being placed, so two writes
+ * never cross. Resolves to whether the index held it.
  */
-export function removeUpload(stored, home = aidaHome()) {
+export function hideUpload(stored, home = aidaHome()) {
   const step = indexChain.catch(() => {}).then(() => {
-    const path = uploadPath(stored, home);
-    if (!path) return false;
-    try {
-      unlinkSync(path);
-    } catch (err) {
-      if (err?.code !== 'ENOENT') throw err;
-    }
-    const index = readIndex(home);
-    delete index[stored];
-    writeIndex(home, index);
+    if (!uploadPath(stored, home)) return false;
+    const hidden = readHidden(home);
+    if (!hidden.has(stored)) writeJson(hiddenPath(home), [...hidden, stored]);
     return true;
   });
   indexChain = step;

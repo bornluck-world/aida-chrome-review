@@ -510,11 +510,12 @@ test('Download follows a one-use link in a new tab, under the name it was upload
   assert.deepEqual(t.context.clicked, [{ href: 'http://127.0.0.1:8787/uploads/download/abc', target: '_blank', download: 'Quarterly report.pdf' }]);
 });
 
-test('Delete takes two presses, says when the file is attached somewhere, and reads the list again', async () => {
+test('Delete takes two presses, says when the file is attached somewhere, and reads the list again; it hides, and says so', async () => {
   const t = tab({ uploads: { files: [upload({ usedIn: [{ id: 'c-b', title: 'Budget' }, { id: 'c-c', title: 'Plan' }] })], totalBytes: 2048 } });
   t.api.setManageSection('files');
   await new Promise((r) => setImmediate(r));
   const del = button(fileRows(t)[0], 'Delete');
+  assert.match(del.title, /stays in \.aida\/uploads/);
   await del.handlers.click();
   assert.equal(del.textContent, 'Delete — attached in 2 conversations');
   assert.ok(!t.sent.some((m) => m.type === 'uploadDelete'), 'the first press only asks');
@@ -530,7 +531,7 @@ test('a file gone from the disk is listed as missing, with only Delete to clear 
   await new Promise((r) => setImmediate(r));
   const row = fileRows(t)[0];
   assert.ok(row.classList.contains('is-missing'));
-  assert.match(row.children[1].textContent, /No longer on the disk/);
+  assert.equal(row.children[1].textContent, 'No longer on the disk — Delete takes it off the list');
   assert.deepEqual(row.children[3].children.map((b) => b.disabled), [true, true, true]);
   assert.equal(button(row, 'Delete').disabled, false);
 });

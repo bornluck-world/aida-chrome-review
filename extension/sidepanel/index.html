@@ -1274,14 +1274,14 @@
 
       <!--
         What is in .aida/uploads: files sent from the web panel and pictures
-        pasted into a chat. Nothing removes them on its own, so this is where
-        they are looked through and cleared.
+        pasted into a chat, to look through. Delete hides one, as a
+        conversation's does: the file stays, so a chat naming it still works.
       -->
       <section class="chat-section" id="manageFilesPanel" hidden>
         <div class="models-head">
           <strong>Uploads <span class="section-count" id="manageFileCount"></span></strong>
         </div>
-        <span class="models-caption">Files in .aida/uploads, newest first, with the conversations each is attached in.</span>
+        <span class="models-caption">Files in .aida/uploads, newest first, with the conversations each is attached in. Delete takes one off this list; the file stays on the disk.</span>
         <input type="search" class="manage-search" id="manageFileSearch" placeholder="Search name or conversation" aria-label="Search uploads" spellcheck="false" autocomplete="off" />
         <p class="task-error" id="manageFileNote" hidden></p>
         <div class="section-list" id="manageFileList"></div>

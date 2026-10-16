@@ -4,7 +4,7 @@ import { createReadStream } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { extname } from 'node:path';
 
-import { readIndex, uploadPath, removeUpload } from '../uploads.js';
+import { readIndex, readHidden, uploadPath, hideUpload } from '../uploads.js';
 import { PREVIEW_MAX_BYTES, previewType } from './files.js';
 import { log } from '../logger.js';
 
@@ -18,6 +18,9 @@ import { log } from '../logger.js';
  * Previews follow `/files/preview` (D328): an image whose bytes agree with its
  * name, text (always sent as text, so an `.html` is shown and never run), or a
  * PDF, at most 10 MB, as base64 for a blob in a new tab.
+ *
+ * Delete hides, as a conversation's does: the file stays on the disk and in
+ * the index, and leaves the list (`hidden.json`).
  *
  * A download is any size up to the 1 GB an upload can be, so it does not cross
  * as base64. The panel asks for a link — a random ticket, good for one use
@@ -74,8 +77,9 @@ export function uploadRoutes(ctx) {
 
   router.get('/uploads', async (_req, res) => {
     const index = readIndex(home());
+    const hidden = readHidden(home());
     const transcripts = transcriptsOf(ctx);
-    const files = (await Promise.all(Object.entries(index).map(async ([stored, name]) => {
+    const files = (await Promise.all(Object.entries(index).filter(([stored]) => !hidden.has(stored)).map(async ([stored, name]) => {
       const path = uploadPath(stored, home());
       if (!path) return null;
       let info = null;
@@ -144,10 +148,10 @@ export function uploadRoutes(ctx) {
 
   router.delete('/uploads/:stored', async (req, res) => {
     try {
-      const removed = await removeUpload(req.params.stored, home());
-      if (!removed) return res.status(404).json({ error: 'not_found', detail: 'No upload by that name.' });
-      log.info('upload_deleted', { stored: req.params.stored });
-      return res.json({ deleted: req.params.stored });
+      const held = await hideUpload(req.params.stored, home());
+      if (!held) return res.status(404).json({ error: 'not_found', detail: 'No upload by that name.' });
+      log.info('upload_hidden', { stored: req.params.stored });
+      return res.json({ hidden: req.params.stored });
     } catch (err) {
       return res.status(502).json({ error: 'delete_failed', detail: `Could not delete it: ${err?.message ?? 'unknown error'}` });
     }

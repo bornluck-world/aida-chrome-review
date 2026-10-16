@@ -14844,11 +14844,13 @@ function manageFileRow(file) {
   name.title = file.stored;
 
   // Twice to delete, as Remove is on Models: the first press says what goes.
+  // It hides, as a conversation's Delete does: the file stays in
+  // .aida/uploads, so a conversation that names it can still read it.
   const del = document.createElement('button');
   del.type = 'button';
   del.className = 'linky manage-delete';
   del.textContent = 'Delete';
-  del.title = 'Delete this file from .aida/uploads';
+  del.title = 'Take it off this list. The file stays in .aida/uploads, marked hidden';
   let armed = false;
   const disarm = () => {
     armed = false;
@@ -14878,7 +14880,7 @@ function manageFileRow(file) {
   const meta = document.createElement('div');
   meta.className = 'manage-file-meta';
   meta.textContent = file.missing
-    ? 'No longer on the disk — Delete clears its line'
+    ? 'No longer on the disk — Delete takes it off the list'
     : [formatBytes(file.bytes), firedLabel(file.at), file.ext ? `.${file.ext}` : null].filter(Boolean).join(' · ');
 
   const chips = document.createElement('div');
