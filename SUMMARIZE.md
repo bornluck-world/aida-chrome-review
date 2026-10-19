@@ -327,6 +327,8 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D328](#d328) | One flow for an attached picture or file in both panels: a pasted picture uploaded from the side panel too, its blob kept for a preview button (pictures and text only), an image's tag putting its line back, and a narrow agent route for a file that never passed through the browser | 2026-10-16 |
 | [D329](#d329) | A command card from Rerun or a scheduled task opens whole while its line is the latest row, and folds like any box once something is said after it | 2026-10-16 |
 | [D330](#d330) | The model can read and change scheduled tasks too (`list_tasks`, `update_task`); changing a command's text, shell or time switches it off, and only you can turn one on | 2026-10-19 |
+| [D331](#d331) | Manage gets a Files tab for `.aida/uploads`: preview, a one-use download link, copy path, and Delete that hides | 2026-10-17 |
+| [D332](#d332) | `npm test` passes whole on Windows: a pick or shot clears its deadline, two test files hold the loop open, 0600 checked off Windows only | 2026-10-17 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17977,3 +17979,81 @@ Tests:
   time check, the "at needs at" message, and offering the tools with no tasks.
   Each fails a test.
 - Full suite: 1,968 total, 1,954 passing, 0 failing, 14 skipped.
+
+## D331
+
+**Manage → Files: what is in `.aida/uploads` — 2026-10-17**
+
+Recorded after the fact: committed as `bd4df51` and `a684e58` without a
+record here.
+
+Asked for: the checklist's `feat(manage)` uploads previewer.
+
+Manage gets a third tab, **Files**. Every upload is listed by the name it came
+with, newest first, with its size, time and the conversations it is attached
+in. Each conversation is a link to it. The tab is searched like the other two,
+by name, stored name and conversation.
+
+- **Which conversations.** The index records none, and an attachment is a line
+  of text carrying the file's path. So `GET /uploads` looks for the stored
+  name in each conversation's messages, read from memory.
+- **Preview** (`POST /uploads/:stored/preview`): a picture, text or a PDF, at
+  most 10 MB, as base64 for a blob in a new tab, as attachments preview
+  (D328). Text is always sent as text, so an `.html` is shown and never run. A
+  PDF is recognised by its name and its `%PDF-` header.
+- **Download** (`POST /uploads/:stored/link`, then
+  `GET /uploads/download/:ticket`): any size up to the 1 GB an upload can be,
+  so it does not cross as base64.
+  - The panel asks for a link, a random ticket good for one use within a
+    minute (`LINK_TTL_MS`). The download route is mounted before the token
+    check, because the ticket is the credential.
+  - The extension cannot put its bearer token on a navigation, and a token in a
+    URL would end up in history. A ticket spent on first use is neither.
+  - Always `application/octet-stream` as an attachment, with `nosniff` and
+    `no-store`, so nothing a file contains is rendered from the agent's origin.
+- **Copy path:** the file's full path on this machine.
+- **Delete hides**, as a conversation's Delete does (`a684e58`). The file
+  stays in `.aida/uploads` and keeps its line in `index.json`, so a
+  conversation that names its path can still read it. Its stored name goes
+  into `uploads/hidden.json`, and the list leaves it out. It takes two presses,
+  the first saying how many conversations the file is attached in. The button's
+  title and the tab's caption say it hides.
+- **A file gone from the disk** is listed as missing, with only Delete to take
+  it off the list.
+- **No path from a request.** A stored name reaches the disk only through
+  `uploadPath`, which answers for a key the index holds and nothing else: no
+  separators, no `..`, not `index.json`.
+
+Tests:
+
+- **`uploads-manage.test.js`** (new, 8): the list with its conversations; a
+  missing file; preview kinds, with `.html` sent as text; a download link that
+  works once, under the uploaded name; one not used within its minute; names
+  the index does not hold; which routes need the token (all but the download);
+  Delete hiding.
+- **`manage-ui.test.js`, +7:** the third tab and when it is read; a row's
+  parts; Preview held to a picture, text or PDF; Download through the one-use
+  link under the uploaded name; Delete's two presses and its note; a missing
+  file; search.
+
+## D332
+
+**`npm test` passes whole on Windows — 2026-10-17**
+
+Recorded after the fact: committed as `9a8ef54` without a record here.
+
+The standing Windows failures (a `test` item waiting on the Windows output)
+are fixed. On the Windows PC, `npm test` gave 1,924 passing, 0 failing, 0
+cancelled.
+
+- **`browser-tabs`:** a pick and a shot raced the page against a bare 50-second
+  `setTimeout` that was never cleared. Each left a timer behind, in the agent
+  too, and nine of them held the test file open past its 15-second limit.
+  `withDeadline` in `agent/src/browser/tabs.js` now clears it however the race
+  ends. The file runs in under a second instead of 51.
+- **`mcp`, `terminal`:** the bridge's timeout and the window's poll are
+  `unref`'d. That is right for the agent, where the server keeps Node up, but
+  in a test file nothing else did, so Node ended the file mid-test and
+  cancelled the rest. Each file now holds the loop open itself.
+- **`endpoints`, `web-login-lock`:** NTFS ignores mode bits, so 0600 is checked
+  off Windows only, as `scheduler-store` already does (D191).

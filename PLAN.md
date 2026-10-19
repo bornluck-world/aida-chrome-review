@@ -22,6 +22,13 @@ Settled in [D330](SUMMARIZE.md#d330). With the Scheduler tick on, the model
 also gets `list_tasks` and `update_task`. Changing a command's text, shell or
 time switches it off; only you can turn a command on.
 
+### Manage → Files, and Windows tests pass — 2026-10-17
+
+Recorded after the fact.
+- [D331](SUMMARIZE.md#d331): Manage has a Files tab for `.aida/uploads`, with
+  preview, a one-use download link, copy path, and Delete that hides.
+- [D332](SUMMARIZE.md#d332): `npm test` passes whole on the Windows PC.
+
 ### Your own command card opens while it is last — 2026-10-16
 
 Settled in [D329](SUMMARIZE.md#d329). A Rerun or scheduled command's card is
@@ -2602,6 +2609,9 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 
 | Symptom | Cause | Where |
 | --- | --- | --- |
+| Files' Download says `link_expired` | The link is a ticket for one use within a minute (D331); a second click or a slow one spends it | Press Download again; `LINK_TTL_MS` in `agent/src/routes/uploads.js` |
+| A file deleted in Files is still read by a conversation | By design (D331): Delete hides it (`uploads/hidden.json`); the file and its index line stay | `hideUpload` in `agent/src/uploads.js` |
+| A test file is cancelled midway on Windows, or stays open past its limit | An `unref`'d timer leaves nothing holding the loop, or an uncleared one holds it too long (D332) | Hold the loop open in the test file; clear deadlines as `withDeadline` does |
 | The model changed a command task and it stopped running | By design (D330): a change to a command task's text, shell or time switches it off, and only you can turn it on | Tick the task's row in the Scheduler tab; `updateTask` in `agent/src/chat/house-tools.js` |
 | A preview opens nothing | The browser's popup blocker: the click must be the person's, and the agent's reply must come back quickly enough to keep the gesture | `openBlob` in `panel.js`; a script's `.click()` is blocked ([D328](SUMMARIZE.md#d328)) |
 | Preview of a typed or Browse'd file says `not_attached` | The agent only shows paths it has described as attached since it started; a restart forgets them | Attach it again; `attached` in `routes/files.js` ([D328](SUMMARIZE.md#d328)) |
