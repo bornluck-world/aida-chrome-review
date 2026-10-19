@@ -1,6 +1,7 @@
 import { StringDecoder } from 'node:string_decoder';
-import { statSync } from 'node:fs';
-import { execFile } from 'node:child_process';
+import { statSync, readFileSync, writeFileSync, appendFileSync, unlinkSync, renameSync, mkdirSync } from 'node:fs';
+import { execFile, spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { isAbsolute, resolve as resolvePath, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -78,7 +79,10 @@ export class CdpSession {
       else resolve(msg.result);
       return;
     }
-    this.#handlers.get(msg.method)?.forEach((fn) => fn(msg.params));
+    // The session it came from as well: with `flatten`, one socket carries the
+    // events of every page and frame attached on it, and an answer to an event
+    // (a dialog's) has to go back to the session that raised it.
+    this.#handlers.get(msg.method)?.forEach((fn) => fn(msg.params, msg.sessionId));
   }
 
   on(method, fn) {
@@ -166,6 +170,8 @@ export async function allTargets() {
  * in every open tab merely to ask. Call it when the answer is needed, not on a
  * timer.
  */
+const PROBE_MS = 1_500;
+
 export async function pageActivity(session, pages) {
   const activity = new Map();
 
@@ -184,6 +190,8 @@ export async function pageActivity(session, pages) {
           returnByValue: true,
         },
         sessionId,
+        // A tab held by a dialog never answers; it is not the one in front.
+        { timeoutMs: PROBE_MS },
       );
       state = { ...state, ...(result.value ?? {}) };
       try {
@@ -278,10 +286,301 @@ export async function pickTarget(session, match, { types = ['page'] } = {}) {
  * either, and refusing to attach to it over a dialog it cannot open would break
  * network watching to fix nothing.
  */
-export async function attachToPage(session, targetId) {
+export async function attachToPage(session, targetId, { dialogs = dialogPolicy } = {}) {
   const { sessionId } = await session.send('Target.attachToTarget', { targetId, flatten: true });
-  await session.send('Page.setInterceptFileChooserDialog', { enabled: true }, sessionId).catch(() => {});
+  // Dialogs first: a page held by one answers nothing, the interception
+  // included, and this is the call that says so in three seconds, not twenty.
+  if (dialogs) await answerDialogs(session, sessionId, dialogs);
+  await session.send('Page.setInterceptFileChooserDialog', { enabled: true }, sessionId, { timeoutMs: DIALOG_ENABLE_MS }).catch(() => {});
   return sessionId;
+}
+
+/* ---------- JavaScript dialogs ---------- */
+
+/**
+ * An `alert`, `confirm`, `prompt` or "Leave site?" that a command of AIDA's
+ * opens is answered at once, by AIDA (D333).
+ *
+ * Before, a click evaluated in a page could open one, and then two things went
+ * wrong together: the evaluation hung behind it until its twenty seconds ran
+ * out, and the dialog stayed in the person's browser, in front of the page,
+ * until they closed it themselves.
+ *
+ * **What was measured, on Chrome 155:**
+ *
+ *   - A session with `Page` enabled *before* the dialog opens gets
+ *     `Page.javascriptDialogOpening`, and `Page.handleJavaScriptDialog` closes
+ *     it. The evaluation that opened it then returns as normal.
+ *   - **A dialog that opened before the session attached cannot be closed over
+ *     CDP.** `Page.enable` never answers (the page's thread is waiting on the
+ *     dialog), the event is not sent again, and `handleJavaScriptDialog` says
+ *     "No dialog is showing". So the answer has to be in place *before*: on
+ *     every attach, and for a while after a command that acted on a page — see
+ *     `guardDialogs`.
+ *   - **A frame's dialog is raised on the page's session**, not the frame's,
+ *     whose `Page` domain has no `handleJavaScriptDialog` at all. So the answer
+ *     goes back on whichever session raised it.
+ *   - `prompt` accepted with no text answers `""`, not the box's default. A
+ *     prompt is answered with its default, as pressing OK without typing does.
+ *
+ * **Which button.** OK for an alert, which has no other. For the rest, the
+ * button that lets the action AIDA took go ahead: OK for a confirm and a
+ * prompt, Leave for "Leave site?". The click was the model's choice, and the
+ * dialog is the page asking whether it meant it. `--dialog dismiss` presses
+ * Cancel (Stay) instead, and `--prompt-text` types an answer into a prompt.
+ * Every answer is printed on stderr, so the model reads what the page said.
+ *
+ * Only while AIDA is attached. A dialog the person meets in their own browsing
+ * is theirs to answer, as the file chooser is (`attachToPage`).
+ */
+export const DIALOG_ANSWERS = ['accept', 'dismiss'];
+/** How long a page has to accept `Page.enable` before it is reported as blocked. */
+export const DIALOG_ENABLE_MS = 3_000;
+const BUTTONS = {
+  alert: ['OK', 'OK'],
+  confirm: ['OK', 'Cancel'],
+  prompt: ['OK', 'Cancel'],
+  beforeunload: ['Leave', 'Stay'],
+};
+
+/** How this process answers, set from the command line. Null switches answering off. */
+let dialogPolicy = { answer: 'accept', promptText: null };
+
+export function setDialogPolicy({ answer = 'accept', promptText = null } = {}) {
+  if (!DIALOG_ANSWERS.includes(answer)) throw new Error(`--dialog takes ${DIALOG_ANSWERS.join(' or ')}, not "${answer}"`);
+  dialogPolicy = { answer, promptText: promptText ?? null };
+  return dialogPolicy;
+}
+
+export function currentDialogPolicy() {
+  return dialogPolicy;
+}
+
+/** What `Page.handleJavaScriptDialog` is sent for this dialog. */
+export function dialogReply(dialog, { answer = 'accept', promptText = null } = {}) {
+  const accept = dialog?.type === 'alert' || answer !== 'dismiss';
+  const reply = { accept };
+  if (dialog?.type === 'prompt' && accept) reply.promptText = promptText ?? dialog.defaultPrompt ?? '';
+  return reply;
+}
+
+/** `confirm "Delete this?" — pressed OK`, for a person and a model to read. */
+export function dialogLine(dialog, reply) {
+  const [yes, no] = BUTTONS[dialog?.type] ?? ['OK', 'Cancel'];
+  const text = String(dialog?.message ?? '').replace(/\s+/g, ' ').trim();
+  const said = text ? ` "${text.length > 200 ? `${text.slice(0, 199)}…` : text}"` : '';
+  const typed = reply.promptText !== undefined ? `, answering "${reply.promptText}"` : '';
+  return `${dialog?.type ?? 'dialog'}${said} — pressed ${reply.accept ? yes : no}${typed}`;
+}
+
+const isTimeout = (err) => /timed out/.test(err?.message ?? '');
+
+/**
+ * Answer every dialog the page on `sessionId` opens while this socket is
+ * attached to it. Returns a function that stops answering.
+ *
+ * A page that does not take `Page.enable` within `enableMs` is reported as
+ * blocked rather than waited on for twenty seconds: by far the likeliest
+ * reason is a dialog already on screen, which nothing here can close. A target
+ * with no `Page` domain (a worker) fails fast and is attached without.
+ */
+export async function answerDialogs(session, sessionId, policy = dialogPolicy, {
+  enableMs = DIALOG_ENABLE_MS,
+  onAnswer = (line) => console.error(`[cdp] dialog: ${line}`),
+} = {}) {
+  const onDialog = (dialog, from) => {
+    if (from && from !== sessionId) return;
+    const reply = dialogReply(dialog, policy);
+    session.send('Page.handleJavaScriptDialog', reply, sessionId)
+      .then(() => onAnswer(dialogLine(dialog, reply), dialog, reply))
+      // Already answered: by another of AIDA's sessions on the same page.
+      .catch(() => {});
+  };
+  session.on('Page.javascriptDialogOpening', onDialog);
+  const stop = () => session.off?.('Page.javascriptDialogOpening', onDialog);
+  try {
+    await session.send('Page.enable', {}, sessionId, { timeoutMs: enableMs });
+  } catch (err) {
+    stop();
+    if (!isTimeout(err)) return () => {};
+    throw Object.assign(new Error(
+      'the page is not answering — most likely a dialog (an alert, a confirm, "Leave site?") '
+      + 'opened while AIDA was not attached. CDP can only answer a dialog it saw open, so this '
+      + 'one needs a person: ask the user to close it, then try again.',
+    ), { code: 'page_blocked' });
+  }
+  return stop;
+}
+
+/* ---------- the dialog guard ---------- */
+
+/**
+ * Keep answering a page's dialogs for a while after a command has ended.
+ *
+ * A click's own dialog opens while the command is still attached and is
+ * answered there. The one that comes later — "Saved!" after a request, a
+ * confirm behind a timer — would open with nobody attached, and then nothing
+ * can close it (see above). So `eval` and `upload` leave a guard behind: a
+ * small detached process attached to that one page, answering as the command
+ * would have, until `GUARD_MS` after the last command that touched it.
+ *
+ * **One guard per page.** A lease file names its pid and the time it runs to;
+ * a later command on the same page moves the time on instead of starting a
+ * second guard. The command that starts one waits until it is attached
+ * (`ready`), still answering itself meanwhile, so no dialog falls between the
+ * two. What a guard answered is written beside the lease, and the next command
+ * on that page prints it.
+ */
+export const GUARD_MS = 15_000;
+/** How long a command waits for a new guard to say it is attached. */
+const GUARD_READY_MS = 3_000;
+const GUARD_POLL_MS = 250;
+
+export function guardDir() {
+  return join(tmpdir(), 'aida-cdp-guard');
+}
+
+/** The lease and the log for one page of one browser. A target id is hex; anything else is not trusted into a name. */
+export function guardFiles(targetId, { port: p = port, dir = guardDir() } = {}) {
+  const safe = String(targetId).replace(/[^A-Za-z0-9_-]/g, '');
+  if (!safe) throw new Error('no target to guard');
+  return { lease: join(dir, `${p}-${safe}.json`), log: join(dir, `${p}-${safe}.log`) };
+}
+
+function readLease(path) {
+  try {
+    const lease = JSON.parse(readFileSync(path, 'utf8'));
+    return lease && Number.isInteger(lease.pid) && Number.isFinite(lease.until) ? lease : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLease(path, lease) {
+  // Whole or not at all: the guard reads this file four times a second.
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify(lease));
+  renameSync(temp, path);
+}
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+};
+
+/** What a guard answered since the last command on this page, cleared as it is read. */
+export function takeGuardLog(targetId, options) {
+  const { log } = guardFiles(targetId, options);
+  let text = '';
+  try {
+    text = readFileSync(log, 'utf8');
+    unlinkSync(log);
+  } catch {
+    return [];
+  }
+  return text.split('\n').filter(Boolean).map((line) => {
+    try {
+      return JSON.parse(line).line;
+    } catch {
+      return null;
+    }
+  }).filter(Boolean);
+}
+
+/**
+ * Make sure a guard is watching `targetId` until `ms` from now: move the
+ * running one's time on, or start one and wait for it to attach.
+ */
+export async function guardDialogs(targetId, {
+  ms = GUARD_MS,
+  policy = dialogPolicy,
+  dir = guardDir(),
+  now = Date.now,
+  isAlive = alive,
+  start = startGuard,
+  readyMs = GUARD_READY_MS,
+} = {}) {
+  if (!policy) return 'off';
+  mkdirSync(dir, { recursive: true });
+  const { lease: path } = guardFiles(targetId, { dir });
+  const until = now() + ms;
+  const lease = readLease(path);
+  if (lease && lease.until > now() && isAlive(lease.pid)) {
+    writeLease(path, { ...lease, until: Math.max(lease.until, until) });
+    return 'extended';
+  }
+  const pid = start(targetId, policy);
+  if (!pid) return 'failed';
+  writeLease(path, { pid, until, ready: false });
+  const deadline = now() + readyMs;
+  while (now() < deadline) {
+    if (readLease(path)?.ready) return 'started';
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  return 'slow';
+}
+
+/** Start a guard process for one page, detached, with nothing tying it to this one. */
+function startGuard(targetId, policy) {
+  const script = fileURLToPath(import.meta.url);
+  const args = [script, 'guard', targetId, '--port', String(port), '--dialog', policy.answer];
+  if (policy.promptText !== null && policy.promptText !== undefined) args.push('--prompt-text', policy.promptText);
+  try {
+    const child = spawn(process.execPath, args, { detached: true, stdio: 'ignore', windowsHide: true });
+    child.on('error', () => {});
+    child.unref();
+    return child.pid ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The guard itself: attach to the page, answer its dialogs, and leave when the
+ * lease runs out, names another process, or the page goes away.
+ */
+export async function runGuard(targetId, {
+  connect = null,
+  policy = dialogPolicy,
+  dir = guardDir(),
+  now = Date.now,
+  pollMs = GUARD_POLL_MS,
+} = {}) {
+  const { lease: path, log } = guardFiles(targetId, { dir });
+  const mine = () => {
+    const lease = readLease(path);
+    return lease && lease.pid === process.pid ? lease : null;
+  };
+  const session = connect ? await connect() : await CdpSession.connect(await browserSocketUrl());
+  let gone = false;
+  const onGone = (params) => { if (params?.targetId === targetId) gone = true; };
+  session.on('Target.targetDestroyed', onGone);
+  session.on('Target.detachedFromTarget', onGone);
+  try {
+    await session.send('Target.setDiscoverTargets', { discover: true }).catch(() => {});
+    const { sessionId } = await session.send('Target.attachToTarget', { targetId, flatten: true });
+    await answerDialogs(session, sessionId, policy, {
+      onAnswer: (line) => appendFileSync(log, `${JSON.stringify({ at: now(), line })}\n`),
+    });
+    const lease = mine();
+    if (lease) writeLease(path, { ...lease, ready: true });
+    for (;;) {
+      const current = mine();
+      if (!current || current.until <= now() || gone) break;
+      await new Promise((r) => setTimeout(r, pollMs));
+    }
+  } finally {
+    if (mine()) {
+      try {
+        unlinkSync(path);
+      } catch { /* already gone */ }
+    }
+    session.close();
+  }
 }
 
 /**
@@ -310,7 +609,7 @@ export async function attachToPage(session, targetId) {
  * never a quiet fall back to the top one — that would evaluate somewhere the
  * caller did not ask for and report it as though it had.
  */
-export async function evaluateIn(match, expression, { frame = null, connect = null } = {}) {
+export async function evaluateIn(match, expression, { frame = null, connect = null, guard = null } = {}) {
   // `connect` is the seam a test drives this through, the same one
   // `createBrowserTabs` takes — the alternative is a suite that only runs where
   // a browser happens to be listening on 19222.
@@ -342,11 +641,15 @@ export async function evaluateIn(match, expression, { frame = null, connect = nu
   const missed = (result) => Boolean(result.exceptionDetails) || result.result?.subtype === 'null';
   const threw = (result) => new Error(result.exceptionDetails.exception?.description ?? 'evaluation failed');
 
+  let target = null;
+  let acted = false;
   try {
-    const target = await pickTarget(session, match);
+    target = await pickTarget(session, match);
+    reportGuardLog(target.targetId);
 
     if (frame !== null && frame !== undefined && frame !== '') {
       const { frames, detach } = await frameTargets(session, target.targetId);
+      acted = Boolean(frames[0]?.sessionId);
       try {
         const wanted = findFrame(frames, frame);
         if (!wanted) {
@@ -361,6 +664,7 @@ export async function evaluateIn(match, expression, { frame = null, connect = nu
     }
 
     const sessionId = await attachToPage(session, target.targetId);
+    acted = true;
     const top = await session.send('Runtime.evaluate', params, sessionId);
     if (!missed(top)) {
       if (top.exceptionDetails) throw threw(top);
@@ -401,8 +705,16 @@ export async function evaluateIn(match, expression, { frame = null, connect = nu
     if (top.exceptionDetails) throw threw(top);
     return top.result.value;
   } finally {
+    // Still attached and answering while the guard starts, so nothing the
+    // expression set off can open in the gap between the two.
+    if (guard && acted) await guard(target.targetId).catch(() => {});
     session.close();
   }
+}
+
+/** What a guard answered while no command was running, said before this one's own output. */
+function reportGuardLog(targetId) {
+  for (const line of takeGuardLog(targetId)) console.error(`[cdp] dialog, after the last command: ${line}`);
 }
 
 /**
@@ -460,15 +772,20 @@ export async function uploadFiles(match, paths, {
   click = null,
   connect = null,
   chooserWaitMs = 5_000,
+  guard = null,
 } = {}) {
   if (!selector && !click) throw new Error('upload needs --selector <css> or --click <css>');
   if (selector && click) throw new Error('--selector and --click are two ways in; name one');
   const files = resolveUploads(paths);
 
   const session = connect ? await connect() : await CdpSession.connect(await browserSocketUrl());
+  let target = null;
+  let acted = false;
   try {
-    const target = await pickTarget(session, match);
+    target = await pickTarget(session, match);
+    reportGuardLog(target.targetId);
     const sessionId = await attachToPage(session, target.targetId);
+    acted = true;
     await session.send('DOM.enable', {}, sessionId).catch(() => {});
     await session.send('Page.enable', {}, sessionId).catch(() => {});
 
@@ -524,6 +841,7 @@ export async function uploadFiles(match, paths, {
       session.off('Page.fileChooserOpened', onOpened);
     }
   } finally {
+    if (guard && acted) await guard(target.targetId).catch(() => {});
     session.close();
   }
 }
@@ -1445,7 +1763,20 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
     setPort(argv[at + 1]);
     argv.splice(at, 2);
   }
+  // How a page's dialogs are answered (D333), pulled out the same way.
+  const pluck = (name) => {
+    const i = argv.indexOf(name);
+    if (i === -1) return undefined;
+    const value = argv[i + 1];
+    if (value === undefined) throw new Error(`${name} needs a value`);
+    argv.splice(i, 2);
+    return value;
+  };
+  const answer = pluck('--dialog');
+  const promptText = pluck('--prompt-text');
+  if (answer !== undefined || promptText !== undefined) setDialogPolicy({ answer: answer ?? 'accept', promptText });
   const [command, ...rest] = argv;
+  const guard = (targetId) => guardDialogs(targetId);
 
   if (command === 'targets') {
     const targets = await allTargets();
@@ -1486,7 +1817,7 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
       rest.splice(at, 2);
       if (frame === undefined) throw new Error('--frame needs an index or a url fragment');
     }
-    console.log(JSON.stringify(await evaluateIn(rest[0], rest.slice(1).join(' '), { frame }), null, 2));
+    console.log(JSON.stringify(await evaluateIn(rest[0], rest.slice(1).join(' '), { frame, guard }), null, 2));
   } else if (command === 'upload') {
     // Same flag-plucking as `network` and `storage`, so the flags can sit
     // anywhere; what is left over is the match and then the paths.
@@ -1501,9 +1832,12 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
     const click = flag('--click');
     const [match, ...paths] = rest;
     if (!match) throw new Error('upload needs a url or title substring');
-    const done = await uploadFiles(match, paths, { selector, click });
+    const done = await uploadFiles(match, paths, { selector, click, guard });
     console.log(`attached ${done.files.length} file${done.files.length === 1 ? '' : 's'} to ${shortUrl(done.target)}`);
     for (const f of done.files) console.log(`  ${f}`);
+  } else if (command === 'guard') {
+    // Started by eval and upload, not by a person: see `guardDialogs`.
+    await runGuard(rest[0]);
   } else if (command === 'dismiss') {
     const answer = await dismissDialogs();
     if (answer.closed === 0) console.log(answer.detail ?? 'no file dialog is open');
@@ -1584,6 +1918,12 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
       '      --selector S  the <input type="file"> itself, hidden or not',
       '      --click S     what a person would press; the chooser is intercepted, never shown',
       '  cdp.mjs dismiss                      close a file dialog already on screen',
+      '',
+      'an alert, confirm, prompt or "Leave site?" that eval or upload opens is answered at once,',
+      'and for 15 seconds after; each answer is printed on stderr as "[cdp] dialog: ..."',
+      '      --dialog accept    OK, or Leave (the default; an alert only has OK)',
+      '      --dialog dismiss   Cancel, or Stay',
+      '      --prompt-text T    what to type into a prompt (default: its own default text)',
       '  cdp.mjs frames <url-substring>       list a page\'s frames, with the index --frame takes',
       '  cdp.mjs network <url-substring>      watch a target\'s requests, streams and failures',
       '      --seconds N   how long to watch; 0 waits for Ctrl-C (default 30)',

@@ -329,6 +329,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D330](#d330) | The model can read and change scheduled tasks too (`list_tasks`, `update_task`); changing a command's text, shell or time switches it off, and only you can turn one on | 2026-10-19 |
 | [D331](#d331) | Manage gets a Files tab for `.aida/uploads`: preview, a one-use download link, copy path, and Delete that hides | 2026-10-17 |
 | [D332](#d332) | `npm test` passes whole on Windows: a pick or shot clears its deadline, two test files hold the loop open, 0600 checked off Windows only | 2026-10-17 |
+| [D333](#d333) | A JavaScript dialog AIDA's CDP command opens is answered at once (OK or Leave; `--dialog dismiss` for Cancel), and for 15 s after by a guard on that tab | 2026-10-19 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -18057,3 +18058,110 @@ cancelled.
   cancelled the rest. Each file now holds the loop open itself.
 - **`endpoints`, `web-login-lock`:** NTFS ignores mode bits, so 0600 is checked
   off Windows only, as `scheduler-store` already does (D191).
+
+## D333
+
+**A dialog AIDA's own command opens is answered — 2026-10-19**
+
+Asked for: when a page's JavaScript alert pops up, click the correct button
+automatically. It was blocking the user's view.
+
+Before, a click from `cdp.mjs eval` that made a page call `alert` or `confirm`
+did two things wrong together. The evaluation hung behind the dialog until its
+20 seconds ran out, and the dialog stayed in the user's browser, in front of the
+page, until they closed it.
+
+**Measured first**, on headless Chrome 155:
+- A session with `Page` enabled before the dialog opens gets
+  `Page.javascriptDialogOpening`, and `Page.handleJavaScriptDialog` closes it.
+  The evaluation that opened it then returns as normal (49 ms).
+- **A dialog that opened before the session attached cannot be closed over
+  CDP.** `Page.enable` never answers, the event is not sent again, and
+  `handleJavaScriptDialog` says "No dialog is showing". `Runtime.evaluate` hangs
+  too. So the answer has to be in place before the dialog opens.
+- A cross-site iframe's dialog is raised on the page's session. The frame's own
+  session has no `handleJavaScriptDialog`.
+- Accepting a `prompt` with no text answers `""`, not its default.
+- `beforeunload` accepted lets the navigation go ahead.
+
+**What changed, all in `cdp/cdp.mjs`:**
+- **`attachToPage` answers dialogs** on every attach, as it already intercepted
+  the file chooser. `answerDialogs` enables `Page` and answers each dialog on
+  the session that raised it.
+  - It runs before the interception, and its `Page.enable` is bounded to
+    3 seconds. A page that doesn't answer fails as `page_blocked`, with a
+    message that says to ask the user to close the dialog. Before, it waited
+    20 seconds, and the interception call, which hangs too, now has the same
+    bound.
+  - A target with no `Page` domain (a worker) still attaches.
+- **Which button** (`dialogReply`):
+  - an alert gets OK, its only button;
+  - otherwise the button that lets the model's action go ahead: OK for a
+    confirm and a prompt, Leave for "Leave site?";
+  - a prompt is answered with its own default text, as pressing OK without
+    typing does.
+  - `--dialog dismiss` presses Cancel or Stay, and `--prompt-text` types an
+    answer.
+  - Every answer is printed on stderr as `[cdp] dialog: confirm "…" — pressed OK`.
+- **The guard, for dialogs that open later** (`guardDialogs`, `runGuard`, the
+  internal `guard` subcommand):
+  - `eval` and `upload` leave a detached process attached to that one tab,
+    answering the same way, until 15 seconds (`GUARD_MS`) after the last
+    command on it.
+  - One guard per tab. A lease file in the system temp folder holds its pid and
+    end time, and a later command moves the time on instead of starting
+    another.
+  - The command that starts a guard stays attached and answering until the
+    guard says it is ready, so nothing falls between the two. That costs about
+    0.15 s, once per tab per 15 seconds.
+  - The guard exits when its lease runs out, names another process, or the tab
+    closes, and it removes its lease.
+  - What it answered goes into a log beside the lease. The next command on that
+    tab prints it as `[cdp] dialog, after the last command: …`.
+- **`CdpSession` passes the event's `sessionId`** to handlers, so an answer can
+  go back where the event came from.
+- **`pageActivity`'s probe is bounded** to 1.5 seconds per tab, so a tab held by
+  a dialog no longer stalls choosing between matching tabs.
+- **The skill** `capabilities/browser-control/SKILL.md` tells the model about
+  the answers, the two flags and the blocked-page message. The README's
+  browser-control section does too.
+
+**Only while AIDA is attached.** A dialog from the user's own browsing in another
+tab, or after a guard has gone, is still theirs to answer.
+
+**Verified live** against a throwaway headless Chrome on 9337 with a local
+two-origin page. The real CLI:
+- answered a click's alert with OK (0.31 s, including starting the guard);
+- pressed Cancel with `--dialog dismiss` (the page read `false`);
+- left a guard that answered an alert 1.5 s after the command, which the next
+  command reported;
+- answered an alert in a cross-site iframe through `--frame 1`;
+- had the guard press Leave on a "Leave site?" that the navigation opened;
+- named a dialog opened with nothing attached as blocked in 3.2 s (it had taken
+  23 s before the attach order changed).
+
+The guard was gone, with its lease, 15 s after the last command.
+
+Tests:
+
+- **`browser-dialogs.test.js`** (new, 13):
+  - which button for each kind, and the printed line;
+  - the `--dialog` check;
+  - answering on the raising session only, and stopping;
+  - the attach order, off when asked, and a worker;
+  - a blocked page named, with nothing waited on twice;
+  - the bounded tab probe;
+  - eval answering its click's dialog and starting the guard before it lets go;
+  - no guard after a failed attach;
+  - upload's guard;
+  - one guard per tab: started, extended, a dead one replaced, an expired one
+    not extended, off;
+  - lease names;
+  - the guard answering, logging, leaving, and being read once;
+  - leaving when the tab closes, and leaving a newer guard's lease alone.
+- Mutation-checked: each item above, including the session filter, the
+  default prompt text, the alert-only-OK rule, the 3-second bound, the ready
+  wait, and the tab-closed exit (which first survived because the lease ran out
+  after a minute; the test now requires the guard to leave within a second).
+  Each fails a test.
+- Full suite: 1,981 total, 1,967 passing, 0 failing, 14 skipped.

@@ -124,6 +124,28 @@ Anything slower belongs in a promise you poll, not in one call.
 `eval` reaches **pages only**. To watch an extension's service worker, use
 `network` below.
 
+## Alerts, confirms and "Leave site?"
+
+A dialog your `eval` or `upload` opens is **answered for you**, at once and for
+15 seconds after the command (a "Saved!" that comes after a request). Each
+answer is printed on stderr, so read it:
+
+```
+[cdp] dialog: confirm "Delete this file?" — pressed OK
+[cdp] dialog, after the last command: alert "Saved!" — pressed OK
+```
+
+The button is the one that lets your action go ahead: OK, or Leave. When that
+is not what you want, say so on the command:
+
+- `--dialog dismiss` presses Cancel (or Stay). An alert only has OK.
+- `--prompt-text "..."` types into a prompt; without it, the prompt's own
+  default is kept.
+
+If a command fails with **"the page is not answering"**, a dialog opened while
+nothing of yours was attached, and no command can close it. Tell the user to
+close it, then try again.
+
 ## Attaching a file to a page
 
 ```

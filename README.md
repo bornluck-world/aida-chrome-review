@@ -996,6 +996,22 @@ and `eval --frame` runs in one of them — without it the top frame is all the
 model can see, and an element inside an iframe reads as an element that is not
 there ([D203](SUMMARIZE.md#d203)).
 
+**Dialogs are answered.** An `alert`, `confirm`, `prompt` or "Leave site?" that
+`eval` or `upload` opens is answered at once, so it neither hangs the command nor
+stays in front of your page ([D333](SUMMARIZE.md#d333)). By default it presses
+OK, or Leave, the button that lets the model's action go ahead. `--dialog
+dismiss` presses Cancel (Stay) instead, and `--prompt-text` types into a prompt.
+- **Late dialogs.** A dialog that comes later, such as "Saved!" after a request,
+  is answered by a small background guard that stays attached to that one tab
+  for 15 seconds after the last command on it.
+- **What the model sees.** Every answer is printed on stderr for the model to
+  read.
+- **Your own dialogs are left alone.** A dialog from your own browsing in other
+  tabs, or after the guard has gone, is yours to answer.
+- **What it can't close.** A dialog that opened while nothing was attached
+  can't be closed over CDP. The command then says the page is blocked within
+  3 seconds, instead of timing out after 20.
+
 Verified on Luna: it listed the open tabs, then rewrote an `<h1>` and filled an
 input on a scratch page — confirmed by reading the DOM back independently
 rather than trusting the model's account of it.
