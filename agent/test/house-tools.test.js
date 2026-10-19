@@ -369,6 +369,140 @@ test('cancel_task touches only this conversation\'s tasks', async (t) => {
   assert.equal(agent.ctx.scheduler.list(other.id).length, 1);
 });
 
+test('list_tasks reads this conversation\'s tasks in full, and is offered only once there are some', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const other = agent.ctx.sessions.create({ title: 'other' });
+  agent.ctx.scheduler.add({ sessionId: other.id, text: 'theirs', when: 'at', at: Date.now() + 3_600_000 });
+  const long = `remind me ${'x'.repeat(5_000)}`;
+  const model = scripted([
+    [{ name: 'schedule_task', input: { text: long, when: 'every', cron: '0 9 * * 1-5', description: 'daily' } }],
+    [{ name: 'list_tasks', input: {} }],
+  ]);
+  withProviders(agent, [model]);
+  const a = conversation(agent, { autoTasks: true });
+
+  await send(agent, a.id);
+  assert.ok(!model.seen.tools[0].includes('list_tasks'), 'nothing to read yet');
+  assert.ok(!model.seen.tools[0].includes('update_task'), 'nothing to change yet');
+  assert.ok(model.seen.tools[1].includes('list_tasks'));
+  const read = model.seen.results[1][0];
+  assert.equal(read.status, 'listed');
+  assert.equal(read.count, 1, 'only this conversation\'s');
+  const [task] = read.tasks;
+  assert.equal(task.text.length, 4_000);
+  assert.ok(task.text.endsWith('…'));
+  assert.deepEqual(
+    [task.kind, task.when, task.cron, task.enabled, task.description, task.addedBy, task.lastRun, task.lastError],
+    ['prompt', 'every', '0 9 * * 1-5', true, 'daily', 'model', null, null],
+  );
+  assert.match(task.next, /^\d{4}-\d{2}-\d{2} 09:00$/);
+});
+
+test('update_task changes only what it is given, and refuses what it cannot read', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const model = scripted([
+    [
+      { name: 'update_task', input: { id: '__task__', text: 'check the inbox twice', description: 'inbox' } },
+      { name: 'update_task', input: { id: '__task__', when: 'every', cron: '30 8 * * *' } },
+      { name: 'update_task', input: { id: '__task__', enabled: false } },
+      { name: 'update_task', input: { id: '__task__' } },
+      { name: 'update_task', input: { id: '__task__', at: '2001-01-01T09:00' } },
+      { name: 'update_task', input: { id: '__task__', when: 'at' } },
+      { name: 'update_task', input: { id: '__task__', cron: '61 * * * *' } },
+    ],
+  ]);
+  withProviders(agent, [model]);
+  const a = conversation(agent, { autoTasks: true });
+  const added = agent.ctx.scheduler.add({ sessionId: a.id, text: 'check the inbox', when: 'at', at: Date.now() + 3_600_000 });
+  const stream = model.stream;
+  model.stream = async function* (args) {
+    for await (const e of stream.call(model, args)) {
+      if (e.type === 'tool_use' && e.input?.id === '__task__') yield { ...e, input: { ...e.input, id: added.id } };
+      else yield e;
+    }
+  };
+
+  await send(agent, a.id);
+  const offered = model.seen.defs[0].find((d) => d.name === 'update_task');
+  assert.deepEqual(offered.input_schema.properties.id.enum, [added.id]);
+  const results = model.seen.results[0];
+  assert.deepEqual(results.map((r) => r.status), ['updated', 'updated', 'updated', 'refused', 'past_time', 'invalid_time', 'invalid_cron']);
+  assert.match(results[5].detail, /needs `at`, a local time/, 'told what to send, not the route\'s milliseconds');
+  assert.equal(results[0].text, 'check the inbox twice');
+  assert.equal(results[0].when, 'at', 'the time kept');
+  assert.deepEqual([results[1].when, results[1].cron, results[1].text], ['every', '30 8 * * *', 'check the inbox twice']);
+  assert.equal(results[2].enabled, false);
+  const [task] = agent.ctx.scheduler.list(a.id);
+  assert.deepEqual([task.text, task.description, task.when, task.cron, task.enabled], ['check the inbox twice', 'inbox', 'every', '30 8 * * *', false]);
+});
+
+test('a command the user turned on is turned off by any change to what, where or when it runs, and the model cannot turn it on', async (t) => {
+  const agent = await startTestAgent({}, { shells: fakeShells(['bash', 'powershell']) });
+  t.after(() => agent.close());
+  agent.ctx.shells = fakeShells(['bash', 'powershell']);
+  const a = conversation(agent, { autoTasks: true });
+  const armed = () => {
+    const task = agent.ctx.scheduler.add({ sessionId: a.id, kind: 'command', shell: 'bash', text: 'echo hi', when: 'every', cron: '0 9 * * *' });
+    return task.id;
+  };
+  const ids = Array.from({ length: 6 }, armed);
+  const model = scripted([
+    [
+      { name: 'update_task', input: { id: ids[0], description: 'greeting' } },
+      { name: 'update_task', input: { id: ids[1], text: 'echo bye' } },
+      { name: 'update_task', input: { id: ids[2], shell: 'powershell' } },
+      { name: 'update_task', input: { id: ids[3], cron: '* * * * *' } },
+      { name: 'update_task', input: { id: ids[4], text: 'echo hi' } },
+      { name: 'update_task', input: { id: ids[5], enabled: false } },
+    ],
+    [{ name: 'update_task', input: { id: ids[5], enabled: true } }],
+  ]);
+  withProviders(agent, [model]);
+
+  await send(agent, a.id);
+  const results = model.seen.results[0];
+  assert.deepEqual(results.map((r) => r.status), Array(6).fill('updated'));
+  assert.deepEqual(results.map((r) => r.enabled), [true, false, false, false, true, false]);
+  assert.match(results[1].detail, /switched off/);
+  assert.equal(results[0].detail, undefined, 'a label is not what runs');
+  assert.equal(results[4].detail, undefined, 'the same text is no change');
+  assert.equal(results[5].detail, undefined, 'it was switched off as asked, not by a change');
+  assert.equal(model.seen.results[1][0].status, 'refused');
+  assert.equal(agent.ctx.scheduler.list(a.id).find((t) => t.id === ids[5]).enabled, false);
+});
+
+test('a prompt task the model moves to a command is saved off', async (t) => {
+  const agent = await startTestAgent({}, { shells: fakeShells(['bash']) });
+  t.after(() => agent.close());
+  agent.ctx.shells = fakeShells(['bash']);
+  const a = conversation(agent, { autoTasks: true });
+  const task = agent.ctx.scheduler.add({ sessionId: a.id, text: 'echo hi', when: 'at', at: Date.now() + 3_600_000 });
+  const model = scripted([[{ name: 'update_task', input: { id: task.id, kind: 'command' } }]]);
+  withProviders(agent, [model]);
+
+  await send(agent, a.id);
+  const [result] = model.seen.results[0];
+  assert.deepEqual([result.status, result.kind, result.enabled], ['updated', 'command', false]);
+  assert.equal(agent.ctx.scheduler.list(a.id)[0].enabled, false);
+});
+
+test('update_task touches only this conversation\'s tasks', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const other = agent.ctx.sessions.create({ title: 'other' });
+  const theirs = agent.ctx.scheduler.add({ sessionId: other.id, text: 'theirs', when: 'at', at: Date.now() + 3_600_000 });
+  const model = scripted([[{ name: 'update_task', input: { id: theirs.id, text: 'mine now' } }]]);
+  withProviders(agent, [model]);
+  const a = conversation(agent, { autoTasks: true });
+  agent.ctx.scheduler.add({ sessionId: a.id, text: 'mine', when: 'at', at: Date.now() + 3_600_000 });
+
+  await send(agent, a.id);
+  assert.equal(model.seen.results[0][0].status, 'missing');
+  assert.equal(agent.ctx.scheduler.list(other.id)[0].text, 'theirs');
+});
+
 test('the adapter that runs its own calls reaches the same tools', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
@@ -496,7 +630,7 @@ test('the panel draws a house tool\'s line from its note', () => {
 
 test('each tab has its tick, drawn from the conversation and saved on change', async () => {
   assert.match(panelHtml, /id="chatAgentsPanel"[\s\S]*?<input type="checkbox" id="agentAuto" \/>[\s\S]*?Let the model add agents[\s\S]*?id="agentList"/);
-  assert.match(panelHtml, /id="chatSchedulerPanel"[\s\S]*?<input type="checkbox" id="schedulerAuto" \/>[\s\S]*?Let the model add tasks/);
+  assert.match(panelHtml, /id="chatSchedulerPanel"[\s\S]*?<input type="checkbox" id="schedulerAuto" \/>[\s\S]*?Let the model manage tasks/);
 
   const boxes = { agentAuto: { checked: false, disabled: false }, schedulerAuto: { checked: true, disabled: false } };
   const sent = [];

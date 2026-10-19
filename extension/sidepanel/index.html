@@ -1177,11 +1177,11 @@
           <button type="button" class="icon-button" id="schedulerAdd"
             aria-label="Add a scheduled task" data-balloon-pos="left">Add task</button>
         </div>
-        <!-- Off until ticked (D313): the model gets schedule_task and cancel_task while it is on. -->
+        <!-- Off until ticked (D313): the model gets schedule_task, list_tasks, update_task and cancel_task while it is on (D330). -->
         <label class="option-label auto-tick">
           <input type="checkbox" id="schedulerAuto" />
-          <span>Let the model add tasks
-            <span class="models-caption">— prompts it schedules fire on their time; commands it adds stay off until you turn them on</span></span>
+          <span>Let the model manage tasks
+            <span class="models-caption">— add, read, change and remove them; prompts fire on their time; a command it adds or changes stays off until you turn it on</span></span>
         </label>
         <div class="scheduler-about">
           <span class="models-caption">

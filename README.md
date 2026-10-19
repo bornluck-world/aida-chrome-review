@@ -1096,10 +1096,11 @@ it, or with ▲ ▼. The order is for display only, kept in this browser.
 - **Limits**, all optional in `config.json`:
   `"scheduler": { "maxPerConversation": 20, "maxTasks": 200, "graceSeconds": 60 }`.
 
-**Let the model add tasks** is a tick beside Add task, off until you tick it,
-per conversation. While it is on, the model is offered `schedule_task` and
-`cancel_task`, and can add tasks to this conversation or remove them while it
-answers, for example when you ask it to plan something and remind you.
+**Let the model manage tasks** is a tick beside Add task, off until you tick
+it, per conversation. While it is on, the model is offered `schedule_task`,
+`list_tasks`, `update_task` and `cancel_task`, and can add, read, change and
+remove this conversation's tasks while it answers, for example when you ask it
+to plan something and remind you, or to move a reminder to Friday.
 
 - **Times.** The model writes times in this machine's local time; the
   instructions tell it the time now, after the cached part.
@@ -1109,10 +1110,18 @@ answers, for example when you ask it to plan something and remind you.
 - **Prompt tasks** it adds are on and fire on their time.
 - **Command tasks** it adds are **saved off**. Only you can turn one on, on its
   row; the model can't run it, and Send now is yours.
+- **Changing a command switches it off.** If the model changes the command,
+  shell or time of a command task you turned on, it is switched off again until
+  you turn it on. A new label alone leaves it on. The model can switch a
+  command off, never on.
+- **Reading.** `list_tasks` gives each task's whole text, its next and last run,
+  its last error and whether it is running now. `list_tasks`, `update_task` and
+  `cancel_task` are offered only once the conversation has a task.
 - **Labelled.** Each task the model added shows **Added by the model** on its
   row.
-- **Its own conversation only.** `cancel_task` reaches only this
-  conversation's tasks, and a subagent turn is offered neither tool.
+- **Its own conversation only.** `list_tasks`, `update_task` and `cancel_task`
+  reach only this conversation's tasks, and a subagent turn is offered none of
+  them.
 
 > **A GPU device loss poisons the process.** Seen once with Qwen3.5 on Vulkan:
 > after `ErrorDeviceLost`, every later turn failed instantly with "Eval has

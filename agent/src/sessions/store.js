@@ -173,9 +173,9 @@ function emptySession(id, now) {
     /** Other conversations this one may ask as subagents, each with the model it answers with here (chat/delegate.js). */
     agents: null,
     /**
-     * Whether this conversation's model may attach agents and add scheduled
-     * tasks on its own, with `add_agent`, `schedule_task` and `cancel_task`
-     * (D313). Off until a tick in the Agents or the Scheduler tab says so.
+     * Whether this conversation's model may attach agents and manage scheduled
+     * tasks on its own, with `add_agent`, and `schedule_task`, `list_tasks`,
+     * `update_task` and `cancel_task` (D313, D330). Off until a tick in the Agents or the Scheduler tab says so.
      */
     autoAgents: false,
     autoTasks: false,

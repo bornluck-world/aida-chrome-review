@@ -14,11 +14,13 @@ import { log } from '../logger.js';
  *     conversation as an agent, or create a new one for the purpose. The
  *     turn's `ask_agent` is rebuilt at once, so the model can ask it in its
  *     next round.
- *   - **`schedule_task`** and **`cancel_task`** (Scheduler tab,
- *     `session.autoTasks`): add a task to this conversation, or remove one. A
- *     prompt task is saved on and fires on its time. **A command task is saved
- *     off**: the model can write one, never run one — only the user's tick in
- *     the Scheduler tab turns it on.
+ *   - **`schedule_task`**, **`list_tasks`**, **`update_task`** and
+ *     **`cancel_task`** (Scheduler tab, `session.autoTasks`): add, read,
+ *     change or remove this conversation's tasks. A prompt task is saved on
+ *     and fires on its time. **A command task is saved off**: the model can
+ *     write one, never run one — only the user's tick in the Scheduler tab
+ *     turns it on, and a change the model makes to its command, shell or time
+ *     turns it off again.
  *
  * The rules `ask_agent` keeps, kept here too: never offered to a turn running
  * as another conversation's subagent, never offered to a model that cannot
@@ -29,13 +31,17 @@ import { log } from '../logger.js';
 export const ADD_AGENT_TOOL = 'add_agent';
 export const SCHEDULE_TOOL = 'schedule_task';
 export const CANCEL_TOOL = 'cancel_task';
-export const HOUSE_TOOLS = new Set([ADD_AGENT_TOOL, SCHEDULE_TOOL, CANCEL_TOOL]);
+export const LIST_TOOL = 'list_tasks';
+export const UPDATE_TOOL = 'update_task';
+export const HOUSE_TOOLS = new Set([ADD_AGENT_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL]);
 
 /** How many tasks one turn may add: a scheduled prompt must not breed. */
 export const TASKS_PER_TURN = 5;
 /** How many conversations `add_agent` lists to choose from, newest first. */
 export const AGENT_CHOICES = 30;
 const TEXT_IN_LIST = 80;
+/** How much of each task's text `list_tasks` hands back. */
+const TEXT_IN_READ = 4_000;
 const TITLE_CHARS = 120;
 const INSTRUCTION_CHARS = 20_000;
 
@@ -102,7 +108,7 @@ function zoneName(now) {
 export function clockLine(tools, now = Date.now()) {
   if (!tools.some((t) => t.name === SCHEDULE_TOOL)) return null;
   const day = new Date(now).toLocaleDateString('en-US', { weekday: 'long' });
-  return `Local time now: ${localStamp(now)} (${day}, ${zoneName(now)}). Times for schedule_task are in this time zone.`;
+  return `Local time now: ${localStamp(now)} (${day}, ${zoneName(now)}). Times for schedule_task and update_task are in this time zone.`;
 }
 
 /** Conversations `add_agent` may attach: visible, not this one, not attached already. */
@@ -156,6 +162,26 @@ function taskLine(task) {
   return `- ${task.id}: ${when} — ${what} ${label}"${oneLine(task.text, TEXT_IN_LIST)}" (${task.enabled === false ? 'off' : 'on'})`;
 }
 
+/** A task as `list_tasks` and `update_task` hand it to the model: times local, text whole. */
+function taskRead(task) {
+  const text = String(task.text ?? '');
+  return {
+    id: task.id,
+    kind: task.kind,
+    text: text.length > TEXT_IN_READ ? `${text.slice(0, TEXT_IN_READ - 1)}…` : text,
+    ...(task.kind === 'command' ? { shell: task.shell ?? null } : {}),
+    when: task.when,
+    ...(task.when === 'at' ? { at: localStamp(task.at) } : { cron: task.cron }),
+    next: Number.isFinite(task.next) ? localStamp(task.next) : null,
+    enabled: task.enabled !== false,
+    description: task.description ?? '',
+    addedBy: task.createdBy?.by === 'model' ? 'model' : 'user',
+    lastRun: Number.isFinite(task.lastFiredAt) ? localStamp(task.lastFiredAt) : null,
+    lastError: task.lastError ?? null,
+    state: task.state ?? null,
+  };
+}
+
 function scheduleTool(ctx, session) {
   const tasks = ctx.scheduler?.list?.(session.id) ?? [];
   const shells = ctx.shells?.ids ?? [];
@@ -172,7 +198,8 @@ function scheduleTool(ctx, session) {
       + '`when: "at"` runs once at `at`, a local time like 2026-10-14T09:00 (the time now is in the '
       + 'instructions); `when: "every"` repeats on a five-field cron line in local time, like '
       + `"0 9 * * 1-5". A time already past is refused. At most ${TASKS_PER_TURN} per turn. `
-      + 'Check the list below first rather than adding the same task twice.\n\nTasks here now:\n'
+      + 'Check the list below first rather than adding the same task twice; to change one, use '
+      + 'update_task.\n\nTasks here now:\n'
       + listed,
     input_schema: {
       type: 'object',
@@ -192,6 +219,50 @@ function scheduleTool(ctx, session) {
         description: { type: 'string', description: 'A short label the user sees on the task.' },
       },
       required: ['text', 'when'],
+    },
+  };
+}
+
+function listTool(ctx, session) {
+  const tasks = ctx.scheduler?.list?.(session.id) ?? [];
+  if (!tasks.length) return null;
+  return {
+    name: LIST_TOOL,
+    description:
+      'Read this conversation\'s scheduled tasks in full: the whole text, when each runs next, '
+      + 'whether it is on, when it last ran and any error it hit, and whether it is running now.',
+    input_schema: { type: 'object', properties: {} },
+  };
+}
+
+function updateTool(ctx, session) {
+  const tasks = ctx.scheduler?.list?.(session.id) ?? [];
+  if (!tasks.length) return null;
+  const shells = ctx.shells?.ids ?? [];
+  return {
+    name: UPDATE_TOOL,
+    description:
+      'Change a scheduled task in this conversation, by its id. Pass only what changes; the rest is '
+      + 'kept. Times are as for schedule_task, and a time already past is refused. A prompt task can '
+      + 'be switched on or off. '
+      + (shells.length
+        ? 'A command task can be switched off but never on: only the user can turn one on. Changing '
+          + 'a command task\'s command, shell or time switches it off until the user turns it on again. '
+        : ''),
+    input_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', enum: tasks.map((t) => t.id), description: 'The task to change.' },
+        ...(shells.length ? { kind: { type: 'string', enum: ['prompt', 'command'], description: 'prompt or command.' } } : {}),
+        text: { type: 'string', description: 'The new prompt, or the new command.' },
+        ...(shells.length ? { shell: { type: 'string', enum: shells, description: 'For a command: which shell.' } } : {}),
+        when: { type: 'string', enum: ['at', 'every'], description: 'Once at a time, or repeating.' },
+        at: { type: 'string', description: 'For "at": the local time, like 2026-10-14T09:00.' },
+        cron: { type: 'string', description: 'For "every": minute hour day-of-month month day-of-week.' },
+        description: { type: 'string', description: 'A short label the user sees on the task.' },
+        enabled: { type: 'boolean', description: 'On or off.' },
+      },
+      required: ['id'],
     },
   };
 }
@@ -223,8 +294,10 @@ export function houseTools(ctx, session, { delegated = false, provider = null } 
   if (session.autoAgents === true) out.push(addAgentTool(ctx, session));
   if (session.autoTasks === true && ctx.scheduler) {
     out.push(scheduleTool(ctx, session));
-    const cancel = cancelTool(ctx, session);
-    if (cancel) out.push(cancel);
+    // Read, change and remove only once there is something to.
+    for (const tool of [listTool(ctx, session), updateTool(ctx, session), cancelTool(ctx, session)]) {
+      if (tool) out.push(tool);
+    }
   }
   return out;
 }
@@ -253,7 +326,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {} }) {
     const command = `${name} ${oneLine(JSON.stringify(input ?? {}), 300)}`;
     turn.emit({ type: 'tool_started', jobId, command });
     const done = (payload, note) => {
-      const ok = ['added', 'created', 'scheduled', 'removed'].includes(payload.status);
+      const ok = ['added', 'created', 'scheduled', 'listed', 'updated', 'removed'].includes(payload.status);
       const output = JSON.stringify(payload, null, 2);
       // The answer drawn in the card as a command's output is, and carried on
       // the end for the record, which has no job to read it from.
@@ -384,6 +457,105 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {} }) {
     });
   }
 
+  async function listTasks(input) {
+    return call(LIST_TOOL, input, async (done) => {
+      const session = ctx.sessions.get(sessionId);
+      if (!session || session.autoTasks !== true) {
+        return done({ status: 'refused', detail: 'Reading tasks is switched off for this conversation.' }, 'Not listed');
+      }
+      const tasks = (ctx.scheduler.list(session.id) ?? []).map(taskRead);
+      return done({ status: 'listed', count: tasks.length, tasks }, `Listed ${tasks.length} task${tasks.length === 1 ? '' : 's'}`);
+    });
+  }
+
+  async function updateTask(input) {
+    return call(UPDATE_TOOL, input, async (done) => {
+      const session = ctx.sessions.get(sessionId);
+      if (!session || session.autoTasks !== true) {
+        return done({ status: 'refused', detail: 'Changing tasks is switched off for this conversation.' }, 'Not changed');
+      }
+      const id = typeof input?.id === 'string' ? input.id.trim() : '';
+      const task = (ctx.scheduler.list(session.id) ?? []).find((t) => t.id === id);
+      // Only this conversation's, as cancel_task.
+      if (!task) return done({ status: 'missing', detail: `No task ${id || '(none given)'} in this conversation.` }, 'Not changed');
+
+      const given = (key) => input?.[key] !== undefined && input?.[key] !== null;
+      const patch = {};
+      if (given('kind')) {
+        if (input.kind !== 'prompt' && input.kind !== 'command') return done({ status: 'refused', detail: '`kind` must be "prompt" or "command".' }, 'Not changed');
+        patch.kind = input.kind;
+      }
+      if (given('text')) patch.text = input.text;
+      if (given('shell')) patch.shell = input.shell;
+      if (given('description')) {
+        if (typeof input.description !== 'string') return done({ status: 'refused', detail: '`description` must be text.' }, 'Not changed');
+        patch.description = input.description.trim().slice(0, 200);
+      }
+      if (given('enabled')) {
+        if (typeof input.enabled !== 'boolean') return done({ status: 'refused', detail: '`enabled` must be true or false.' }, 'Not changed');
+        patch.enabled = input.enabled;
+      }
+      if (given('when')) {
+        if (input.when !== 'at' && input.when !== 'every') return done({ status: 'refused', detail: '`when` must be "at" or "every".' }, 'Not changed');
+        patch.when = input.when;
+      }
+      if (given('at')) {
+        const at = parseTaskTime(input.at);
+        if (at === null) return done({ status: 'invalid_time', detail: 'Give `at` as a local time like 2026-10-14T09:00.' }, 'Not changed: no time');
+        if (at <= Date.now()) {
+          return done({ status: 'past_time', detail: `${localStamp(at)} has already passed; it is ${localStamp(Date.now())} now.` }, 'Not changed: that time has passed');
+        }
+        patch.at = at;
+      }
+      if (given('cron')) patch.cron = input.cron;
+      if (!Object.keys(patch).length) {
+        return done({ status: 'refused', detail: 'Nothing to change: pass at least one field besides `id`.' }, 'Not changed');
+      }
+      const when = patch.when ?? task.when;
+      if (when === 'at' && task.when !== 'at' && patch.at === undefined) {
+        return done({ status: 'invalid_time', detail: 'A task moved to "at" needs `at`, a local time like 2026-10-14T09:00.' }, 'Not changed: no time');
+      }
+      if (when === 'every' && task.when !== 'every' && patch.cron === undefined) {
+        return done({ status: 'invalid_cron', detail: 'A task moved to "every" needs `cron`.' }, 'Not changed: no cron line');
+      }
+
+      const kind = patch.kind ?? task.kind;
+      if (kind === 'command' && patch.enabled === true) {
+        return done({ status: 'refused', detail: 'A command task can only be turned on by the user, in the Scheduler tab.' }, 'Not changed: only you can turn a command on');
+      }
+      // A command the user turned on was turned on as it stood: what it runs,
+      // where, and when. Any of those changing turns it off again.
+      const differs = (key, value) => value !== undefined && value !== (task[key] ?? null);
+      const armedChange = kind === 'command' && (
+        kind !== task.kind
+        || differs('text', patch.text)
+        || differs('shell', patch.shell)
+        || differs('when', patch.when)
+        || (patch.at !== undefined && Math.floor(patch.at / 1_000) * 1_000 !== task.at)
+        || differs('cron', patch.cron)
+      );
+      const switchedOff = armedChange && task.enabled !== false && patch.enabled !== false;
+      if (armedChange) patch.enabled = false;
+
+      let fresh;
+      try {
+        fresh = ctx.scheduler.update(task.id, patch);
+      } catch (err) {
+        if (err instanceof SchedulerError) return done({ status: err.code, detail: err.message }, 'Not changed');
+        throw err;
+      }
+      refresh();
+      const where = fresh.when === 'every' ? `every ${fresh.cron}` : `at ${localStamp(fresh.at)}`;
+      return done({
+        status: 'updated',
+        ...taskRead(fresh),
+        ...(switchedOff
+          ? { detail: 'The command changed, so it is switched off. It runs again only after the user turns it on in the Scheduler tab.' }
+          : {}),
+      }, `Changed task · ${oneLine(fresh.description || fresh.text, 60)} · ${where}${switchedOff ? ' (command switched off)' : ''}`);
+    });
+  }
+
   async function cancelTask(input) {
     return call(CANCEL_TOOL, input, async (done) => {
       const session = ctx.sessions.get(sessionId);
@@ -405,6 +577,8 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {} }) {
     run(name, input) {
       if (name === ADD_AGENT_TOOL) return addAgent(input);
       if (name === SCHEDULE_TOOL) return scheduleTask(input);
+      if (name === LIST_TOOL) return listTasks(input);
+      if (name === UPDATE_TOOL) return updateTask(input);
       if (name === CANCEL_TOOL) return cancelTask(input);
       return null;
     },

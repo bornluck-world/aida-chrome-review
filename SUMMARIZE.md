@@ -326,6 +326,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D327](#d327) | Markdown in replies: heading anchors, Setext headings, hard line breaks, syntax colour for fenced code, footnotes and reference links, and Mermaid diagrams drawn in a sandboxed frame and shown as an image | 2026-10-16 |
 | [D328](#d328) | One flow for an attached picture or file in both panels: a pasted picture uploaded from the side panel too, its blob kept for a preview button (pictures and text only), an image's tag putting its line back, and a narrow agent route for a file that never passed through the browser | 2026-10-16 |
 | [D329](#d329) | A command card from Rerun or a scheduled task opens whole while its line is the latest row, and folds like any box once something is said after it | 2026-10-16 |
+| [D330](#d330) | The model can read and change scheduled tasks too (`list_tasks`, `update_task`); changing a command's text, shell or time switches it off, and only you can turn one on | 2026-10-19 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -17925,3 +17926,54 @@ Tests:
   rows, the observer gone, `redrawRun` ignoring the latest row. Each fails a
   test.
 - Full suite: 1,948 total, 1,934 passing, 0 failing, 14 skipped.
+
+## D330
+
+**The model can read and change scheduled tasks — 2026-10-19**
+
+Asked for: the model's task tools had create (`schedule_task`) and delete
+(`cancel_task`), but not read or update. Both were wanted.
+
+Two house tools join the Scheduler tab's tick (D313), now labelled **Let the
+model manage tasks**. Like `cancel_task`, they are offered only once the
+conversation has a task, reach only this conversation's tasks, and are never
+offered to a subagent turn.
+
+- **`list_tasks`** takes nothing. For each task it returns the id, kind, text
+  (up to 4,000 characters), shell, `at` or `cron`, the next run, whether it is
+  on, its label, who added it, its last run, its last error and whether it is
+  queued or running. Times are this machine's local time, as `schedule_task`
+  takes them. The short list inside `schedule_task`'s description stays, so
+  the model can still avoid adding the same task twice without a call.
+- **`update_task`** takes the `id` and only the fields that change: `kind`,
+  `text`, `shell`, `when`, `at`, `cron`, `description`, `enabled`. The rest is
+  kept. Its checks match `schedule_task`'s:
+  - a time already past, or one it cannot read, is refused;
+  - a task moved to "at" needs `at`, and one moved to "every" needs `cron`, each
+    with a message written for the model rather than the route's milliseconds;
+  - a call with nothing to change is refused.
+- **Commands stay yours to arm.** A command task can be switched off by the
+  model, never on. If the model changes a command's text, shell, time, or turns
+  a prompt into a command, the task is switched off and the answer says so. A
+  label change, or text identical to what is stored, leaves it on. You turned
+  it on as it stood: what it runs, where and when.
+- Updates don't count towards the five tasks a turn may add.
+- The clock line now names `update_task` as well.
+
+Tests:
+
+- **`house-tools.test.js`, +5:**
+  - `list_tasks`: not offered with no tasks; this conversation's only; the text
+    capped; every field present.
+  - `update_task`: only what is given changes; at to every; switched off by
+    the model; nothing to change, a past time, "at" without a time and a bad
+    cron line, each refused.
+  - An armed command: a label keeps it on; text, shell and cron each switch it
+    off; the same text does not; the model cannot turn it on.
+  - A prompt moved to a command is saved off.
+  - Another conversation's task is `missing`.
+- Mutation-checked: each of the text, shell, cron and kind comparisons, the
+  forced switch-off, the refusal to turn a command on, the text cap, the past
+  time check, the "at needs at" message, and offering the tools with no tasks.
+  Each fails a test.
+- Full suite: 1,968 total, 1,954 passing, 0 failing, 14 skipped.
