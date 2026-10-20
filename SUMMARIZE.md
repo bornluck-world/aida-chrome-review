@@ -334,6 +334,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D335](#d335) | Manage → Scheduler List: a task's kind wraps under its name when both do not fit, and never runs out of the row | 2026-10-20 |
 | [D336](#d336) | The 360px minimum applies to the web panel too; narrower, it pans sideways, still never up and down | 2026-10-20 |
 | [D337](#d337) | Manage → Chat List: a "N messages" chip, first, opens the conversation on its Conversation tab | 2026-10-20 |
+| [D338](#d338) | A hovered rail dot is lifted over the transcript, so a command card no longer covers its balloon | 2026-10-20 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -18292,3 +18293,37 @@ Tests:
 - Mutation-checked: the wrong tab, last instead of first, missing, the wrong
   count. Each fails a test.
 - Full suite: 1,982 total, 1,968 passing, 0 failing, 14 skipped.
+
+## D338
+
+**A rail dot's balloon is drawn over the transcript — 2026-10-20**
+
+Asked for: hovering a dot in the rails, the tool cards covered its balloon.
+
+**Cause.** `.prompt-dot:hover` scales the dot (`transform: scale(1.35)`). A
+transform makes the dot a stacking context of its own, so its balloon's
+`z-index: 10` (from balloon.css) only counts inside the dot. The dot then
+paints at the page's positioned level, in page order, and `.log-frame` (the
+transcript, positioned for the zoom buttons) comes after the left rails. So a
+command card, which has a background, drew over the balloon of every dot in
+AIDA's answers and in the commands column. Your prompts' rail comes after
+the transcript, so its balloon was on top already.
+
+**Fix.** The hovered or focused dot gets `z-index: 11`: over the transcript,
+the zoom buttons (3) and the loading cover (2), and under the menus and
+popovers (40, 100). The scale stays.
+
+Checked in a throwaway headless Chrome over CDP, with the real stylesheets and
+the panel's rail layout (AIDA's rail, the commands rail, the transcript with a
+command card and the zoom buttons, your prompts' rail). Each dot was hovered
+and a pixel inside its balloon sampled from a screenshot:
+- without the rule: the two left rails read the card's grey (covered), your
+  prompts' rail the balloon's dark;
+- with it: all three read the balloon's dark.
+
+Tests:
+- **`chat-ui.test.js`** (+1): the hover rule scales and lifts, above
+  `.log-zoom` and below `.modal-popover`.
+- Mutation-checked: no lift, a lift under the zoom buttons, a lift over the
+  popovers. Each fails it.
+- Full suite: 1,983 total, 1,969 passing, 0 failing, 14 skipped.

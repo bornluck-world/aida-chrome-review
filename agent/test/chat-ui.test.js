@@ -116,6 +116,17 @@ test('nothing in the rail column is positioned, so no balloon can be clipped', (
   assert.match(panelCss, /\.prompt-rail\.is-crowded \{[^}]*overflow-y: auto/s);
 });
 
+test('a hovered dot is lifted over the transcript, so a command card cannot cover its balloon', () => {
+  // The scale makes the dot a stacking context, trapping the balloon's own
+  // z-index; the transcript comes later in the page and drew over it (D338).
+  const rule = panelCss.match(/\n\.prompt-dot:hover,\n\.prompt-dot:focus-visible \{([^}]*)\}/)?.[1] ?? '';
+  assert.match(rule, /transform: scale\(1\.35\)/, 'the rule that makes the stacking context');
+  const lift = Number(rule.match(/z-index: (\d+);/)?.[1]);
+  const zOf = (sel) => Number(panelCss.match(new RegExp(`\\n${sel.replace(/\./g, '\\.')} \\{[^}]*?z-index: (\\d+);`))?.[1]);
+  assert.ok(lift > zOf('.log-zoom'), 'over the zoom buttons');
+  assert.ok(lift < zOf('.modal-popover'), 'under a popover');
+});
+
 test('the dots say what is on screen, what is not, and which was last', () => {
   assert.match(panelCss, /\.prompt-dot\.is-visible \{ background: var\(--muted\); \}/);
   assert.match(panelCss, /\.prompt-dot\.is-selected \{ background: var\(--fg\); \}/);

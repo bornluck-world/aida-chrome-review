@@ -648,11 +648,19 @@ body.panel { min-width: 360px; }
 }
 .prompt-dot.is-visible { background: var(--muted); }
 .prompt-dot.is-selected { background: var(--fg); }
+/*
+  Lifted while hovered (D338). The scale makes the dot a stacking context of
+  its own, which traps its balloon's `z-index` inside it; the transcript comes
+  later in the page, so a command card drew over the balloon of every dot on
+  the left. Above the transcript, the zoom buttons (3) and the loading cover
+  (2); under the menus and popovers (40, 100).
+*/
 .prompt-dot:hover,
 .prompt-dot:focus-visible {
   background: var(--accent);
   transform: scale(1.35);
   outline: none;
+  z-index: 11;
 }
 
 /* A long conversation, where the dots have to give up some size to all fit in
