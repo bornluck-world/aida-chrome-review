@@ -333,6 +333,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D334](#d334) | The side panel is at least 360px wide; narrower, it scrolls sideways instead of squeezing | 2026-10-20 |
 | [D335](#d335) | Manage → Scheduler List: a task's kind wraps under its name when both do not fit, and never runs out of the row | 2026-10-20 |
 | [D336](#d336) | The 360px minimum applies to the web panel too; narrower, it pans sideways, still never up and down | 2026-10-20 |
+| [D337](#d337) | Manage → Chat List: a "N messages" chip, first, opens the conversation on its Conversation tab | 2026-10-20 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -18269,3 +18270,25 @@ Tests: CSS only. Full suite: 1,982 total, 1,967 passing, 1 failing, 14 skipped.
 The failure is ask-agent's "stopping the child alone" (its reply was empty
 where `slow…` was expected). It fails run alone with or without this change,
 and a full run just before passed all.
+
+## D337
+
+**A chip to the conversation itself, in Chat List — 2026-10-20**
+
+Asked for: in Manage → Chat List, a chat chip that goes to the conversation
+tab.
+
+Each row had two chips, "N agents" and "N tasks · M on", opening the
+conversation on its Agents or Scheduler tab. Now a third comes first:
+"N messages" (`.manage-chip-chat`), which opens it on its Conversation tab.
+It is first because Conversation is the first of Chat's tabs, and it counts,
+like the other two, from the `messageCount` Manage already reads. The
+title still opens the conversation too; the chip puts it with the others.
+
+Tests:
+- **`manage-ui.test.js`**: the Chat List test now checks the chip is first,
+  its count, and "1 message" in the singular; the chip test checks its title
+  and that it opens the conversation on `conversation`.
+- Mutation-checked: the wrong tab, last instead of first, missing, the wrong
+  count. Each fails a test.
+- Full suite: 1,982 total, 1,968 passing, 0 failing, 14 skipped.

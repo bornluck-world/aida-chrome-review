@@ -177,12 +177,12 @@ test('Manage sits beside Chat, with Chat List and Scheduler List inside, and Que
   assert.match(panelJs, /const WEB_PANEL_VIEWS = new Set\(\['chat', 'models', 'manage'\]\)/, 'on the web panel too');
 });
 
-test('Chat List: running first, then the most recent; dot, title, model, two chips with counts, Delete', async () => {
+test('Chat List: running first, then the most recent; dot, title, model, three chips with counts, Delete', async () => {
   const t = tab({
     data: {
       sessions: [
         chat({ id: 'c-old', title: 'Old', updatedAt: T0 - 2 * HOUR }),
-        chat({ id: 'c-new', title: 'New', updatedAt: T0 }),
+        chat({ id: 'c-new', title: 'New', updatedAt: T0, messageCount: 1 }),
         chat({ id: 'c-run', title: 'Running', updatedAt: T0 - 5 * HOUR, running: true, agents: 1, tasks: 3, tasksOn: 2 }),
       ],
       tasks: [],
@@ -195,6 +195,10 @@ test('Chat List: running first, then the most recent; dot, title, model, two chi
   assert.equal(idle.classList.contains('is-running'), false);
   assert.equal(running.querySelector('.manage-title').textContent, 'Running');
   assert.equal(running.querySelector('.manage-model').textContent, 'codex · gpt-6-luna');
+  assert.deepEqual(running.querySelector('.manage-chips').children.map((c) => c.classList.contains('manage-chip-chat')), [true, false, false], 'first, as Conversation is the first tab');
+  assert.equal(running.querySelector('.manage-chip-chat').textContent, '3 messages');
+  assert.equal(idle.querySelector('.manage-chip-chat').textContent, '1 message');
+  assert.equal(t.chats()[2].querySelector('.manage-chip-chat').textContent, '3 messages');
   assert.equal(running.querySelector('.manage-chip-agents').textContent, '1 agent');
   assert.equal(running.querySelector('.manage-chip-tasks').textContent, '3 tasks · 2 on');
   assert.equal(idle.querySelector('.manage-chip-agents').textContent, '0 agents', 'always shown, with a count');
@@ -213,6 +217,11 @@ test('a chip opens the conversation in Chat on that tab', async () => {
   t.steps.length = 0;
   await b.querySelector('.manage-chip-tasks').handlers.click();
   assert.deepEqual(t.steps, [['view', 'chat'], ['section', 'scheduler']], 'already open: not opened again');
+  t.steps.length = 0;
+  const a = t.chats().find((r) => r.dataset.session === 'c-a');
+  assert.equal(a.querySelector('.manage-chip-chat').title, 'Open its Conversation tab');
+  await a.querySelector('.manage-chip-chat').handlers.click();
+  assert.deepEqual(t.steps, [['view', 'chat'], ['open', 'c-a'], ['section', 'conversation']]);
 });
 
 test('Queue: only tasks that are on and due, soonest first, across conversations', async () => {

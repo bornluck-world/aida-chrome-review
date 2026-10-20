@@ -14526,7 +14526,7 @@ function manageChip(text, title, onClick) {
   return chip;
 }
 
-/** One conversation: the running dot, its title and model, its two chips, and Delete. */
+/** One conversation: the running dot, its title and model, its three chips, and Delete. */
 function manageChatRow(item) {
   const row = document.createElement('div');
   row.className = 'manage-chat';
@@ -14562,6 +14562,9 @@ function manageChatRow(item) {
   when.className = 'manage-when';
   when.textContent = item.running ? 'running now' : `last ${firedLabel(item.updatedAt)}`;
 
+  // First, as Conversation is the first of Chat's tabs.
+  const talk = manageChip(manageCount(item.messageCount ?? 0, 'message'), 'Open its Conversation tab', () => openFromManage(item.id, 'conversation'));
+  talk.classList.add('manage-chip-chat');
   const agents = manageChip(manageCount(item.agents ?? 0, 'agent'), 'Open its Agents tab', () => openFromManage(item.id, 'agents'));
   agents.classList.add('manage-chip-agents');
   const tasks = manageChip(
@@ -14579,7 +14582,7 @@ function manageChatRow(item) {
   meta.append(model, when);
   const chips = document.createElement('div');
   chips.className = 'manage-chips';
-  chips.append(agents, tasks);
+  chips.append(talk, agents, tasks);
   row.append(head, meta, chips);
   return row;
 }
