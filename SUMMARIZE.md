@@ -330,6 +330,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D331](#d331) | Manage gets a Files tab for `.aida/uploads`: preview, a one-use download link, copy path, and Delete that hides | 2026-10-17 |
 | [D332](#d332) | `npm test` passes whole on Windows: a pick or shot clears its deadline, two test files hold the loop open, 0600 checked off Windows only | 2026-10-17 |
 | [D333](#d333) | A JavaScript dialog AIDA's CDP command opens is answered at once (OK or Leave; `--dialog dismiss` for Cancel), and for 15 s after by a guard on that tab | 2026-10-19 |
+| [D334](#d334) | The side panel is at least 360px wide; narrower, it scrolls sideways instead of squeezing | 2026-10-20 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -18165,3 +18166,32 @@ Tests:
   after a minute; the test now requires the guard to leave within a second).
   Each fails a test.
 - Full suite: 1,981 total, 1,967 passing, 0 failing, 14 skipped.
+
+## D334
+
+**The side panel is at least 360px wide — 2026-10-20**
+
+Asked for: set a minimum width of 360px.
+
+Chrome sets the side panel's width, and the user can drag it narrower than the
+panel was laid out for; the extension cannot stop that. So the minimum is CSS:
+`body.panel` gets `min-width: 360px`, and `html` gets `overflow-x: auto`. Below
+360px the page scrolls sideways by the difference, rather than squeezing the
+bar, the tabs and the composer.
+
+The scroll is on `html` on purpose. `body.panel` keeps its `overflow-x: hidden`
+backstop: had the body's overflow stayed the viewport's, the viewport would
+have clipped the last 40px at 320px with no way to reach them. With `html`
+scrolling, the body clips only its own wide children, at its own edge.
+
+**Not the web panel** (`html[data-web]`): a phone is its own width, and some are
+narrower than 360px, so it keeps filling the screen.
+
+Checked in a throwaway headless Chrome over CDP, at viewport widths 320, 360
+and 420, with the real `panel.css`:
+- at 320, the body is 360 and the page scrolls to 360;
+- at 360 and 420, the body is the viewport's width and nothing scrolls;
+- a 900px-wide child still leaves the page at 360, clipped by the body.
+
+Tests: CSS only. The 329 tests that read `panel.css` pass, and the full suite
+does as well: 1,981 total, 1,967 passing, 0 failing, 14 skipped.

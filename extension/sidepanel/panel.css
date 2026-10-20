@@ -4,7 +4,7 @@ body.panel {
   display: flex;
   flex-direction: column;
   /*
-    The panel is ~345px wide and nothing in it is meant to scroll sideways.
+    Nothing in the panel is meant to scroll sideways.
     This is a backstop, not the fix: the actual cause of the horizontal
     scrollbar was tooltip pseudo-elements counting toward scrollWidth (see
     ui.css), and that is fixed there. This keeps any future wide child — a long
@@ -12,6 +12,16 @@ body.panel {
   */
   overflow-x: hidden;
 }
+
+/*
+  The side panel is laid out for at least 360px. Chrome sets its width and
+  lets it be dragged narrower; below 360 the page scrolls sideways rather than
+  squeezing the bar and composer. The scroll is on `html`, so the body's own
+  `overflow-x: hidden` above still clips a wide child at the body's edge. Not
+  the web panel: a phone is its own width (see `html[data-web]` below).
+*/
+html:not([data-web]) { overflow-x: auto; }
+html:not([data-web]) body.panel { min-width: 360px; }
 
 /*
   No border here: the tab strip directly below carries the rule that separates
