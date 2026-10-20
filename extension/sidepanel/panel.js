@@ -14589,8 +14589,8 @@ function manageChatRow(item) {
 
 /**
  * One task, from whichever conversation: On, its conversation, `#tN` and what
- * it does, when, and Run now. A dot first: green while it runs, grey
- * otherwise.
+ * it does, a chip to the conversation, when, and Run now. A dot first: green
+ * while it runs, grey otherwise.
  */
 function manageTaskRow(task, number = null) {
   const row = document.createElement('div');
@@ -14654,6 +14654,16 @@ function manageTaskRow(task, number = null) {
     : (command ? 'Run it now, in a window; its time still fires' : 'Send its prompt now; the time still fires');
   now.addEventListener('click', () => runManageTask(row, task));
 
+  // The same chip as Chat List's: the conversation's messages, opening it on
+  // its Conversation tab, as the name opens it on Scheduler.
+  const owner = (manageData.sessions ?? []).find((s) => s.id === task.sessionId);
+  const talk = manageChip(
+    owner ? manageCount(owner.messageCount ?? 0, 'message') : 'Conversation',
+    'Open its Conversation tab',
+    () => openFromManage(task.sessionId, 'conversation'),
+  );
+  talk.classList.add('manage-chip-chat');
+
   const head = document.createElement('div');
   head.className = 'manage-task-head';
   const mark = document.createElement('span');
@@ -14668,7 +14678,7 @@ function manageTaskRow(task, number = null) {
   head.append(who, kind);
   const foot = document.createElement('div');
   foot.className = 'manage-task-foot';
-  foot.append(next, last, now);
+  foot.append(talk, next, last, now);
   row.append(head, what, foot);
   return row;
 }

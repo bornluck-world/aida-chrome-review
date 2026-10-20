@@ -335,6 +335,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D336](#d336) | The 360px minimum applies to the web panel too; narrower, it pans sideways, still never up and down | 2026-10-20 |
 | [D337](#d337) | Manage → Chat List: a "N messages" chip, first, opens the conversation on its Conversation tab | 2026-10-20 |
 | [D338](#d338) | A hovered rail dot is lifted over the transcript, so a command card no longer covers its balloon | 2026-10-20 |
+| [D339](#d339) | Manage → Scheduler List: each task has the "N messages" chip too, first in its bottom line, opening its conversation on Conversation | 2026-10-20 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -18327,3 +18328,30 @@ Tests:
 - Mutation-checked: no lift, a lift under the zoom buttons, a lift over the
   popovers. Each fails it.
 - Full suite: 1,983 total, 1,969 passing, 0 failing, 14 skipped.
+
+## D339
+
+**The messages chip on each task, in Scheduler List — 2026-10-20**
+
+Asked for: in Manage → Scheduler List, a chat chip that goes to the
+conversation tab, as Chat List got in [D337](#d337).
+
+Each task's bottom line now starts with the same chip: "N messages"
+(`.manage-chip-chat`), counting the task's own conversation from the
+conversations Manage already reads, and opening it on its Conversation tab.
+The conversation's name at the top of the row still opens it on Scheduler.
+A task whose conversation is not in the list reads "Conversation", rather than
+a count it cannot know.
+
+Drawn at 360px with the real stylesheet: the chip, "next …", the last fire and
+Run now still sit on one line.
+
+Tests:
+- **`manage-ui.test.js`** (+1): first in the bottom line, each task's own
+  conversation's count, "1 message", "Conversation" for one not listed, the
+  title, and the click opening it on `conversation`.
+- Mutation-checked: the wrong tab, not first, missing, the wrong
+  conversation's count, no fallback. Each fails it.
+- Full suite: 1,984 total, 1,969 passing, 1 failing, 14 skipped. The failure is
+  ask-agent's "stopping the child alone", which fails without this change too
+  ([D336](#d336)).

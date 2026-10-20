@@ -224,6 +224,25 @@ test('a chip opens the conversation in Chat on that tab', async () => {
   assert.deepEqual(t.steps, [['view', 'chat'], ['open', 'c-a'], ['section', 'conversation']]);
 });
 
+test('a task has the same chip, first in its bottom line, opening its conversation on Conversation', async () => {
+  const t = tab({
+    data: {
+      sessions: [chat({ id: 'c-a', messageCount: 1 }), chat({ id: 'c-b', title: 'B', messageCount: 12 })],
+      tasks: [task({ id: 't-1' }), task({ id: 't-2', sessionId: 'c-b', sessionTitle: 'B', next: T0 + 2 * HOUR }), task({ id: 't-3', sessionId: 'c-gone', sessionTitle: 'Gone', next: T0 + 3 * HOUR })],
+    },
+  });
+  await t.api.loadManage();
+  const [one, two, gone] = t.tasks();
+  const foot = two.querySelector('.manage-task-foot');
+  assert.equal(foot.children[0], two.querySelector('.manage-chip-chat'), 'first in the bottom line');
+  assert.equal(two.querySelector('.manage-chip-chat').textContent, '12 messages', 'its own conversation\'s count');
+  assert.equal(one.querySelector('.manage-chip-chat').textContent, '1 message');
+  assert.equal(gone.querySelector('.manage-chip-chat').textContent, 'Conversation', 'no count it cannot know');
+  assert.equal(two.querySelector('.manage-chip-chat').title, 'Open its Conversation tab');
+  await two.querySelector('.manage-chip-chat').handlers.click();
+  assert.deepEqual(t.steps, [['view', 'chat'], ['open', 'c-b'], ['section', 'conversation']]);
+});
+
 test('Queue: only tasks that are on and due, soonest first, across conversations', async () => {
   const t = tab({
     data: {
