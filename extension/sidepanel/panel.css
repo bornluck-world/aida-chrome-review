@@ -14,14 +14,16 @@ body.panel {
 }
 
 /*
-  The side panel is laid out for at least 360px. Chrome sets its width and
-  lets it be dragged narrower; below 360 the page scrolls sideways rather than
-  squeezing the bar and composer. The scroll is on `html`, so the body's own
-  `overflow-x: hidden` above still clips a wide child at the body's edge. Not
-  the web panel: a phone is its own width (see `html[data-web]` below).
+  The panel is laid out for at least 360px, in the side panel and on the web.
+  Chrome sets the side panel's width and lets it be dragged narrower, and a
+  phone or a browser window can be narrower too; below 360 the page scrolls
+  sideways rather than squeezing the bar and composer. The scroll is on
+  `html`, so the body's own `overflow-x: hidden` above still clips a wide child
+  at the body's edge. The web panel keeps its page from scrolling up and down
+  (see `html[data-web]` below), but not sideways.
 */
-html:not([data-web]) { overflow-x: auto; }
-html:not([data-web]) body.panel { min-width: 360px; }
+html { overflow-x: auto; }
+body.panel { min-width: 360px; }
 
 /*
   No border here: the tab strip directly below carries the rule that separates
@@ -3630,7 +3632,7 @@ html[data-web] .sub-actions {
  * Sized to what is visible rather than to `100vh`, which on a phone includes
  * the browser's own bars and, on iOS, the keyboard: `--aida-vh` is the visual
  * viewport's height, kept by the shim, with `100dvh` before it has run. The
- * page itself never scrolls — the transcript does — so a flick past the end
+ * page itself never scrolls up and down — the transcript does — so a flick past the end
  * does not drag the whole panel and its composer with it.
  *
  * Padded by the safe-area insets (the viewport says `viewport-fit=cover`), so
@@ -3641,7 +3643,9 @@ html[data-web] .sub-actions {
  */
 html[data-web] {
   height: 100%;
-  overflow: hidden;
+  /* Sideways only below the 360px minimum (D336). */
+  overflow-x: auto;
+  overflow-y: hidden;
   overscroll-behavior: none;
   background: var(--bg);
 }
