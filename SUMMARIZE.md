@@ -331,6 +331,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D332](#d332) | `npm test` passes whole on Windows: a pick or shot clears its deadline, two test files hold the loop open, 0600 checked off Windows only | 2026-10-17 |
 | [D333](#d333) | A JavaScript dialog AIDA's CDP command opens is answered at once (OK or Leave; `--dialog dismiss` for Cancel), and for 15 s after by a guard on that tab | 2026-10-19 |
 | [D334](#d334) | The side panel is at least 360px wide; narrower, it scrolls sideways instead of squeezing | 2026-10-20 |
+| [D335](#d335) | Manage → Scheduler List: a task's kind wraps under its name when both do not fit, and never runs out of the row | 2026-10-20 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -18195,3 +18196,45 @@ and 420, with the real `panel.css`:
 
 Tests: CSS only. The 329 tests that read `panel.css` pass, and the full suite
 does as well: 1,981 total, 1,967 passing, 0 failing, 14 skipped.
+
+## D335
+
+**A task's kind stays inside its row — 2026-10-20**
+
+Asked for: in Manage → Scheduler List, the row's head label wrapped and ran
+out of its box below a certain width. Fix it.
+
+The head was one line that could not wrap: the dot, On, the conversation's
+name, and the kind (`Command · every 0 9,12,15,18 * * 1-5`). The kind was
+`flex: none`, so it never shrank: the name was squeezed first, to about
+"We…" at 360px, and a longer `every …` then ran past the row's right edge.
+
+Two layouts were drawn with the real stylesheet and compared: the kind
+wrapping under the name, or the kind moved into the bottom line beside
+"next …". The user chose the first, since a row only changes when it has to.
+
+**Now:**
+- `.manage-task-head` wraps. When the name and the kind do not both fit, the
+  kind drops to a line of its own, on the right, and the name is shown whole.
+  When they fit, the row looks as before.
+- The dot, On and the name are one group, `.manage-task-who`, no wider than the
+  line. A name longer than a whole line is cut with "…" beside its dot; it is
+  not wrapped away from it. A first try without the group left the dot and the
+  box alone on the first line, with the name under them.
+- The kind is cut with "…" only if it is wider than a whole line by itself,
+  and its title holds all of it.
+
+Checked in a throwaway headless Chrome over CDP, with the real `panel.css`, at
+360, 420 and 600px, on five rows (a short kind, a long `every`, a name longer
+than the line, and a schedule longer than the line). On every row the kind was
+inside the row and the dot shared a line with the name; the kind wrapped only
+when the two did not fit.
+
+Tests:
+- **`manage-ui.test.js`** (+1): the head holds the group then the kind; the
+  group holds the dot, On and the name; the kind's title is its text; the CSS
+  wraps the head, caps the group and keeps the kind on one line, cut with "…".
+  The dot-first test now looks inside the group.
+- Mutation-checked: no wrap, an uncapped group, a kind that wraps its text, no
+  title, no group. Each fails it.
+- Full suite: 1,982 total, 1,968 passing, 0 failing, 14 skipped.

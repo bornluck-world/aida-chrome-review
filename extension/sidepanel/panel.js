@@ -14615,6 +14615,7 @@ function manageTaskRow(task, number = null) {
   const kind = document.createElement('span');
   kind.className = 'manage-task-kind';
   kind.textContent = `${command ? 'Command' : 'Prompt'} · ${task.when === 'every' ? `every ${task.cron}` : 'once'}`;
+  kind.title = kind.textContent;
 
   const what = document.createElement('div');
   what.className = 'manage-task-what';
@@ -14656,7 +14657,12 @@ function manageTaskRow(task, number = null) {
   mark.className = 'manage-dot';
   mark.title = task.state === 'running' ? (command ? 'Running now' : 'Sending now') : 'Not running';
   mark.setAttribute('aria-label', mark.title);
-  head.append(mark, on, chat, kind);
+  // The dot, On and the name stay together on the first line, the name cut
+  // with "…" before it would leave the other two; the kind wraps under them.
+  const who = document.createElement('span');
+  who.className = 'manage-task-who';
+  who.append(mark, on, chat);
+  head.append(who, kind);
   const foot = document.createElement('div');
   foot.className = 'manage-task-foot';
   foot.append(next, last, now);

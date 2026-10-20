@@ -393,10 +393,31 @@ test('a dot on each task, in Queue and By chat, green while it runs and grey oth
   assert.deepEqual(t.tasks().map((r) => [r.dataset.task, Boolean(dot(r)), r.classList.contains('is-running')]), [
     ['t-1', true, true], ['t-2', true, false], ['t-3', true, false],
   ], 'By chat too');
-  assert.equal(t.tasks()[0].querySelector('.manage-task-head').children[0], dot(t.tasks()[0]), 'first on the row');
+  assert.equal(t.tasks()[0].querySelector('.manage-task-head').children[0].children[0], dot(t.tasks()[0]), 'first on the row');
   const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
   assert.match(css, /\.manage-task \.manage-dot \{ background: var\(--muted\); \}/, 'grey');
   assert.match(css, /\.manage-task\.is-running \.manage-dot \{\s*background: var\(--ok\)/, 'green');
+});
+
+test('a task\'s kind wraps under its name when both do not fit, and never leaves the row', async () => {
+  const t = tab({ data: { sessions: [chat()], tasks: [task({ id: 't-1', kind: 'command', when: 'every', cron: '0 9,12,15,18 * * 1-5' })] } });
+  await t.api.loadManage();
+  const head = t.tasks()[0].querySelector('.manage-task-head');
+  const [who, kind] = head.children;
+  assert.equal(head.children.length, 2, 'the dot, On and the name as one, then the kind');
+  assert.equal(who.className, 'manage-task-who');
+  assert.deepEqual(who.children.map((c) => c.className), ['manage-dot', 'task-enabled', 'linky manage-task-chat']);
+  assert.equal(kind.textContent, 'Command · every 0 9,12,15,18 * * 1-5');
+  assert.equal(kind.title, kind.textContent, 'all of it on hover, when it is cut');
+
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  const rule = (sel) => css.match(new RegExp(`\\n${sel.replace(/[.*]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
+  assert.match(rule('.manage-task-head'), /flex-wrap: wrap/, 'the kind goes to a line of its own');
+  assert.match(rule('.manage-task-who'), /min-width: 0;[\s\S]*max-width: 100%/, 'the name is cut, not wrapped away from its dot');
+  const k = rule('.manage-task-kind');
+  for (const decl of ['max-width: 100%', 'overflow: hidden', 'text-overflow: ellipsis', 'white-space: nowrap', 'margin-left: auto']) {
+    assert.ok(k.includes(decl), `kind: ${decl}`);
+  }
 });
 
 test('By chat: a separator above each conversation\'s tasks, naming it, with its counts and a way to the conversation', async () => {
