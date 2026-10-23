@@ -1049,8 +1049,12 @@ final reply comes back.
   was offered.
 - **Approvals come to you where you are.** A command the subagent wants to run
   is shown in the asking conversation, and Stop there stops the subagent too.
+- **The whole reply comes back.** It is never cut. A reply over 30,000
+  characters is also saved whole as a `.md` file in the asking conversation's
+  folder (`agent-replies/`), and its path comes back with it, because the
+  saved transcript keeps only the start and end of one that long.
 - **Limits**, all optional in `config.json`:
-  `"agents": { "maxAttached": 8, "maxRunning": 3, "replyChars": 8000 }`.
+  `"agents": { "maxAttached": 8, "maxRunning": 3 }`.
 
 **Let the model add agents** is a tick under the tab's heading, off until you
 tick it, per conversation. While it is on, the model is offered `add_agent` and

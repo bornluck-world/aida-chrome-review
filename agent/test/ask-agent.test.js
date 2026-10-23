@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestAgent, fakeShells } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
+import { REPLY_FILE_CHARS } from '../src/chat/delegate.js';
+import { readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 
 /**
  * A conversation asked by another as a subagent (chat/delegate.js), driven
@@ -378,19 +381,50 @@ test('the adapter that runs its own calls reaches the subagent the same way', as
   assert.equal(parent.seen.result.reply, 'child answer');
 });
 
-test('a long reply is cut, and says where the rest is', async (t) => {
-  const agent = await startTestAgent({ agents: { replyChars: 20 } });
+test('a long reply comes back whole, with no cut and no file', async (t) => {
+  const agent = await startTestAgent();
   t.after(() => agent.close());
   const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
-  const child = childProvider({ reply: 'x'.repeat(100) });
+  const long = `${'x'.repeat(20_000)}the end`;
+  const child = childProvider({ reply: long });
   withProviders(agent, [parent, child]);
   const { a } = twoConversations(agent);
 
   await ask(agent, a.id);
-  const reply = parent.seen.result.reply;
-  assert.ok(reply.startsWith('x'.repeat(20)));
-  assert.ok(!reply.startsWith('x'.repeat(21)));
-  assert.match(reply, /the full reply is in the conversation "Price Scout"/);
+  assert.equal(parent.seen.result.reply, long, 'every character, past the old 8,000 (D341)');
+  assert.equal(parent.seen.result.replyFile, undefined);
+});
+
+test('a reply past what the record keeps is also saved whole as a .md file, and the record says where', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: '#a1', task: 'write it all\ndown' } });
+  const huge = `start ${'word '.repeat(REPLY_FILE_CHARS / 5)}the end`;
+  const child = childProvider({ reply: huge });
+  withProviders(agent, [parent, child]);
+  const { a } = twoConversations(agent);
+
+  await ask(agent, a.id);
+  const result = parent.seen.result;
+  assert.equal(result.reply, huge, 'the model still gets it whole');
+  const file = result.replyFile;
+  assert.ok(file.startsWith(join(agent.ctx.config.flowScriptDirectory, `conversation-${a.id}`, 'agent-replies')), file);
+  assert.match(file, /-a1-[0-9a-f]{8}\.md$/);
+  const text = readFileSync(file, 'utf8');
+  assert.ok(text.endsWith(`${huge}\n`));
+  assert.match(text, /^# Reply from #a1 \(Price Scout\)\n/);
+  assert.match(text, /- Task: write it all down\n/);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+
+  await agent.ctx.sessions.flushAll();
+  const run = agent.ctx.sessions.get(a.id).messages.at(-1).tools?.[0];
+  assert.ok(run.output.endsWith(`[The whole reply is saved at ${file}]`), 'the cut record still points at the file');
+});
+
+test("the file threshold is the scribe's kept length", () => {
+  const scribe = readFileSync(new URL('../src/chat/scribe.js', import.meta.url), 'utf8');
+  const kept = Number(scribe.match(/^const KEPT_AGENT_REPLY_CHARS = ([\d_]+);/m)[1].replace(/_/g, ''));
+  assert.equal(REPLY_FILE_CHARS, kept);
 });
 
 test('stopping the parent stops the child', async (t) => {
@@ -520,7 +554,7 @@ test('a child\'s approval is put to the parent\'s readers, and parks when they l
 });
 
 test('the parent keeps the whole reply on the call\'s record, not the 4,000 a command keeps', async (t) => {
-  const agent = await startTestAgent({ agents: { replyChars: 20_000 } });
+  const agent = await startTestAgent();
   t.after(() => agent.close());
   const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
   const reply = `${'answer '.repeat(1_700)}the end`;

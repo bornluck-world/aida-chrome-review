@@ -337,6 +337,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D338](#d338) | A hovered rail dot is lifted over the transcript, so a command card no longer covers its balloon | 2026-10-20 |
 | [D339](#d339) | Manage → Scheduler List: each task has the "N messages" chip too, first in its bottom line, opening its conversation on Conversation | 2026-10-20 |
 | [D340](#d340) | CVE-2026-111497 (Node's Brotli decoder): the agent refuses compressed request bodies, and runs on Node 26.12.1 | 2026-10-23 |
+| [D341](#d341) | A subagent's reply is never cut; one over 30,000 characters is also saved whole as a `.md` file | 2026-10-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -18410,3 +18411,42 @@ Tests:
 - Mutation-checked: without `inflate: false` the compressed login gets 200 and
   the test fails.
 - Full suite: 1,985 total, 1,971 passing, 0 failing, 14 skipped.
+
+## D341
+
+**A subagent's reply comes back whole — 2026-10-23**
+
+Asked for: an agent's reply should not be limited in characters; or a huge
+result should come back as an `.md` file.
+
+**Before.** `ask_agent` cut the child's reply at `config.agents.replyChars`
+(8,000) and ended it with "the full reply is in the conversation ‹title›".
+The parent's model cannot open another conversation, so the rest was lost to
+it.
+
+**Now, both.**
+- **No cut.** The tool result carries the child's final text whole, however
+  long. `replyChars` is gone from `agentLimits` and the README; a
+  `config.json` that still sets it is ignored.
+- **A file for a huge one.** The call's saved record keeps 30,000 characters,
+  head and tail (`KEPT_AGENT_REPLY_CHARS`, D281), so a later turn reading the
+  transcript would see only part of a longer reply. Past 30,000
+  (`REPLY_FILE_CHARS`, pinned equal to the scribe's number by a test), the
+  reply is also written to
+  `<asking conversation's workdir>/agent-replies/<time>-<a1>-<id>.md` at
+  0600, with a short heading (agent, title, model, task). The path comes back
+  as `replyFile`, and the record ends with "[The whole reply is saved at
+  ‹path›]", where the head-and-tail cut keeps it.
+- No workdir configured, or a failed write: no file and a log line
+  (`agent_reply_file_failed`); the reply still reaches the model whole.
+
+Tests (`ask-agent.test.js`, +2 net):
+- a 20,000-character reply comes back whole with no `replyFile`;
+- a reply past 30,000 comes back whole, the file holds it whole with its
+  heading at 0600 in `agent-replies/`, and the saved record ends with its path;
+- the threshold equals the scribe's kept length;
+- the old "a long reply is cut" test is replaced; the D281 test no longer
+  needs a raised `replyChars`.
+- Mutation-checked: putting back an 8,000 cut fails 3 tests; never writing the
+  file fails 1; dropping the path from the record fails 1.
+- Full suite: 1,987 total, 1,973 passing, 0 failing, 14 skipped.

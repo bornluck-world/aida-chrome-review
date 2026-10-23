@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 
 import { DEFAULT_INSTRUCTION } from './default-instruction.js';
 import { headlessBody, runHeadless } from './headless-turn.js';
-import { sessionWorkdir } from '../sessions/workdir.js';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ensureWorkdir, sessionWorkdir } from '../sessions/workdir.js';
 import { log } from '../logger.js';
 
 /**
@@ -43,6 +45,17 @@ const TERMINAL = new Set(['done', 'stopped', 'failed']);
  */
 export const HINT_CHARS = 160;
 const PROGRESS_EVERY_MS = 400;
+/**
+ * A reply longer than this is also written whole to a `.md` file in the asking
+ * conversation's workdir, and its path comes back as `replyFile` (D341).
+ *
+ * The reply itself is never cut: the parent's model gets every character in the
+ * tool result. But the call's saved record keeps 30,000 characters (scribe's
+ * `KEPT_AGENT_REPLY_CHARS`), so a later turn reading the transcript sees head
+ * and tail only. The file is where the rest still is, for that turn and for
+ * you. Same number as the scribe's, pinned by a test.
+ */
+export const REPLY_FILE_CHARS = 30_000;
 
 /** The limits, with `config.agents` able to move each. */
 export function agentLimits(config) {
@@ -51,7 +64,6 @@ export function agentLimits(config) {
   return {
     maxAttached: whole(set.maxAttached, 8),
     maxRunning: whole(set.maxRunning, 3),
-    replyChars: whole(set.replyChars, 8_000),
   };
 }
 
@@ -262,6 +274,37 @@ async function takeSlot(state, callId, parentTurn, maxRunning) {
 }
 
 /**
+ * Write a long reply whole to `<asking conversation's workdir>/agent-replies/`,
+ * named by time and agent so a second call never overwrites the first. Returns
+ * the absolute path, or `null` when there is no workdir or the write fails:
+ * the reply still reaches the model whole either way, so a failed file is a
+ * log line, never a failed call.
+ */
+function saveReply(ctx, { parentSession, who, task, reply, callId }) {
+  const root = sessionWorkdir(ctx.config, parentSession?.id);
+  if (!root) return null;
+  try {
+    const dir = ensureWorkdir(join(root, 'agent-replies'));
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const path = join(dir, `${stamp}-${who.name.replace(/[^a-z0-9]+/gi, '') || 'agent'}-${callId.slice(2, 10)}.md`);
+    const head = [
+      `# Reply from ${who.name}${who.title ? ` (${who.title})` : ''}`,
+      '',
+      `- Model: ${who.model ?? 'unknown'}${who.provider ? ` via ${who.provider}` : ''}`,
+      `- Task: ${task.replace(/\s+/g, ' ')}`,
+      '',
+      '---',
+      '',
+    ].join('\n');
+    writeFileSync(path, `${head}${reply}\n`, { mode: 0o600 });
+    return path;
+  } catch (err) {
+    log.warn('agent_reply_file_failed', { callId, agent: who.name, message: err?.message });
+    return null;
+  }
+}
+
+/**
  * Run one `ask_agent` call to the end and say what came of it.
  *
  * `runTurn` and `validate` are `runChatTurn` and the chat route's body check,
@@ -286,7 +329,9 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   parentTurn.emit({ type: 'tool_started', jobId: callId, command: `${AGENT_TOOL_NAME} ${who.name}: ${task}`, agent: { ...who } });
 
   const finish = (payload) => {
-    const output = payload.reply ?? payload.detail ?? '';
+    // The file's path goes last, where the record's head-and-tail cut keeps it.
+    const saved = payload.replyFile ? `\n\n[The whole reply is saved at ${payload.replyFile}]` : '';
+    const output = `${payload.reply ?? payload.detail ?? ''}${saved}`;
     parentTurn.emit({
       type: 'tool_finished',
       jobId: callId,
@@ -328,7 +373,7 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   who.provider = provider.name;
   who.model = model;
 
-  const { maxRunning, replyChars } = agentLimits(ctx.config);
+  const { maxRunning } = agentLimits(ctx.config);
   const state = runningCalls(ctx);
   const slot = await takeSlot(state, callId, parentTurn, maxRunning);
   if (slot === 'limit') {
@@ -468,10 +513,12 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   if (!childTurn) return finish({ status: 'failed', agent: who.name, detail: `"${child.title}" did not start.` });
   const snap = ctx.turns.snapshot(childTurn);
   const status = snap.state === 'done' ? 'done' : (snap.state === 'stopped' ? 'stopped' : 'failed');
-  let reply = snap.text ?? '';
-  if (reply.length > replyChars) {
-    reply = `${reply.slice(0, replyChars)}\n… the full reply is in the conversation "${child.title}".`;
-  }
+  // Whole, however long (D341). It used to be cut at 8,000 characters with a
+  // pointer to the child's conversation, which the parent's model cannot open.
+  const reply = snap.text ?? '';
+  const replyFile = reply.length > REPLY_FILE_CHARS
+    ? saveReply(ctx, { parentSession, who, task, reply, callId })
+    : null;
   progress('ended', { state: status });
   return finish({
     status,
@@ -479,6 +526,7 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
     conversation: { id: child.id, title: child.title },
     model: `${model} via ${provider.name}`,
     reply,
+    ...(replyFile ? { replyFile } : {}),
     ...(snap.error ? { detail: snap.error.message ?? String(snap.error.code ?? 'failed') } : {}),
     workdir: sessionWorkdir(ctx.config, child.id),
     usage: { rounds: snap.rounds ?? 0, seconds: Math.round((Date.now() - started) / 1000) },
