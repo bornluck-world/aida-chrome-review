@@ -239,7 +239,12 @@ export function createApp(ctx) {
     res.setHeader('Referrer-Policy', 'no-referrer');
     next();
   });
-  app.use(express.json({ limit: Infinity }));
+  // `inflate: false`: a compressed body (`Content-Encoding: br`, `gzip`,
+  // `deflate`) is refused with 415 rather than decompressed. Nothing AIDA ships
+  // sends one, and this parser runs before every password and token check, so
+  // inflating here put Node's Brotli decoder in front of anyone who can reach
+  // the port — CVE-2026-111497 was an out-of-bounds write in that decoder.
+  app.use(express.json({ limit: Infinity, inflate: false }));
 
   // Public: no token yet by definition.
   app.use(ctx.web.router);

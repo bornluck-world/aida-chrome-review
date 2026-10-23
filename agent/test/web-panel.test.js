@@ -487,3 +487,39 @@ test('the banner lists a Tailscale address as such, and only when listening on e
     ['http://192.168.1.5:8787/', 'Wi-Fi'],
   ]);
 });
+
+test('a compressed body is refused before anything decodes it, from another machine or this one', async (t) => {
+  // The parser runs before every password and token check, so inflating there
+  // put Node's Brotli decoder (CVE-2026-111497) in front of anyone who could
+  // reach the port.
+  const { brotliCompressSync, gzipSync, deflateSync } = await import('node:zlib');
+  const agent = await remotely();
+  t.after(() => agent.close());
+  assert.equal((await setPassword(agent)).status, 200);
+  const body = JSON.stringify({ password: PASSWORD });
+  const packed = { br: brotliCompressSync(body), gzip: gzipSync(body), deflate: deflateSync(body) };
+  const junk = Buffer.from('not a compressed stream at all');
+  const send = async (path, encoding, payload, headers = REMOTE) => {
+    const res = await agent.fetch(path, { method: 'POST', headers: { ...json, ...headers, 'content-encoding': encoding }, body: payload });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  };
+
+  for (const path of ['/web/login', '/api/v1/chat/completions']) {
+    for (const [encoding, payload] of Object.entries(packed)) {
+      const res = await send(path, encoding, payload);
+      assert.equal(res.status, 415, `${path} ${encoding}: refused, not inflated`);
+      assert.equal(res.body?.error, 'encoding.unsupported');
+    }
+    // A stream the decoder would choke on gets the same answer: it never
+    // reaches the decoder, so no decoder error comes back either.
+    const bad = await send(path, 'br', junk);
+    assert.equal(bad.status, 415, `${path}: a bad Brotli stream is not decoded`);
+    assert.doesNotMatch(JSON.stringify(bad.body), /ERR__|PADDING|BROTLI/i);
+  }
+  const local = await send('/web/password', 'br', packed.br, bearer(agent));
+  assert.equal(local.status, 415, 'from this machine with the token, too');
+
+  // Plain JSON is untouched, and `identity` is not compression.
+  assert.equal((await login(agent, PASSWORD, REMOTE)).status, 200);
+  assert.equal((await send('/web/login', 'identity', body)).status, 200);
+});

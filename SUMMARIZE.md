@@ -336,6 +336,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D337](#d337) | Manage → Chat List: a "N messages" chip, first, opens the conversation on its Conversation tab | 2026-10-20 |
 | [D338](#d338) | A hovered rail dot is lifted over the transcript, so a command card no longer covers its balloon | 2026-10-20 |
 | [D339](#d339) | Manage → Scheduler List: each task has the "N messages" chip too, first in its bottom line, opening its conversation on Conversation | 2026-10-20 |
+| [D340](#d340) | CVE-2026-111497 (Node's Brotli decoder): the agent refuses compressed request bodies, and runs on Node 26.12.1 | 2026-10-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -18355,3 +18356,57 @@ Tests:
 - Full suite: 1,984 total, 1,969 passing, 1 failing, 14 skipped. The failure is
   ask-agent's "stopping the child alone", which fails without this change too
   ([D336](#d336)).
+
+## D340
+
+**CVE-2026-111497: Node's Brotli decoder — 2026-10-23**
+
+Asked for: a Brotli CVE was reported; check whether this project is affected.
+Then: fix it by upgrading Node and by refusing compressed request bodies.
+
+**The CVE.** CVE-2026-111497 (High) is an out-of-bounds write in the Brotli
+decoder bundled with Node.js, which the Node.js project says permits remote
+code execution. Fixed in 22.23.4, 24.22.1 and 26.12.1 (21 October 2026); Node
+20 and older get no fix. No npm package in the tree brings its own Brotli, and
+the one Python file (`proxy/passthrough.py`) does not decode anything, so the
+exposure was Node itself. This machine ran Node 26.3.1: affected.
+
+**Where AIDA reached the decoder.**
+- **Request bodies, before any check.** `express.json` (body-parser 2.3.0)
+  inflates `Content-Encoding: br`, and it runs before every password and token
+  check. With `host: 0.0.0.0`, `remoteGuard` lets another machine's `/api/…`
+  and `/web/login` through to it. Shown on a throwaway agent with a remote
+  peer and no password: a malformed Brotli body came back with the decoder's
+  own error, `ERR__ERROR_FORMAT_PADDING_1`. A web page in the browser cannot
+  do the same: `Content-Encoding` is not a CORS-safelisted header, so it needs
+  a preflight, and an unpaired origin's preflight is refused.
+- **Responses.** Node's `fetch` (undici) decodes `br` responses on its own: the
+  providers, gateways, OAuth and model downloads. This needs a hostile or
+  compromised server on one of those connections, and only the upgrade fixes
+  it.
+
+**Done.**
+1. **`express.json({ limit: Infinity, inflate: false })`**: a compressed body
+   is refused with 415 `encoding.unsupported` and never decoded, from any
+   address, before or after auth. Nothing AIDA ships sends a compressed body
+   (checked: the extension, the CDP scripts, the proxy, the skills). It also
+   stops a decoder error being echoed to an unauthenticated caller.
+2. **Node 26.12.1** installed with nvm (checksum matched) and made nvm's
+   default; the live agent was stopped with `stop-aida.sh` and started again
+   the launcher's way (`AIDA_PORT=8787`, `AIDA_RELAY_ENABLED=true`, nohup,
+   `.aida/agent.log`) on 26.12.1. It came back with relay on and its paired
+   front-end connected, and refused a `br` body with 415. Chrome on 19222 was
+   not touched.
+
+Other machines running AIDA need the upgrade too. The installers install the
+current LTS, so a fresh install is patched; an existing one is not.
+
+Tests:
+- **`web-panel.test.js`** (+1): from another machine with no password, `br`,
+  `gzip` and `deflate` bodies to `/web/login` and `/api/v1/chat/completions`
+  are refused with 415, and a malformed Brotli stream gets the same answer with
+  no decoder error in it; from this machine with the token, too; plain JSON and
+  `identity` still work.
+- Mutation-checked: without `inflate: false` the compressed login gets 200 and
+  the test fails.
+- Full suite: 1,985 total, 1,971 passing, 0 failing, 14 skipped.
