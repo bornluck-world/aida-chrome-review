@@ -258,7 +258,10 @@ test('an adapter that runs its own tools still numbers its rounds', async (t) =>
   // the wrong spelling on purpose.
   const line = call.split('\n').find((l) => l.includes('dispatchTool('));
   assert.match(line, /dispatchTool\(\{ name, input \}, \(executed \+= 1\)\)/);
-  // And the one dispatcher both roads share hands that round to the shell.
+  // And the one dispatcher both roads share hands that round to the shell,
+  // through the runner it wraps to count results for ask_agent (D342).
   const dispatch = chat.slice(chat.indexOf('const dispatchTool = '));
-  assert.match(dispatch.slice(0, dispatch.indexOf('\n  };\n')), /runShellTool\(\{[^}]*\bround,/s);
+  assert.match(dispatch.slice(0, dispatch.indexOf('\n  };\n')), /runTool\(call, round\)/);
+  const run = chat.slice(chat.indexOf('const runTool = '));
+  assert.match(run.slice(0, run.indexOf('\n  };\n')), /runShellTool\(\{[^}]*\bround,/s);
 });

@@ -4,7 +4,9 @@ import { DEFAULT_INSTRUCTION } from './default-instruction.js';
 import { headlessBody, runHeadless } from './headless-turn.js';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { condense } from './compact-tools.js';
 import { ensureWorkdir, sessionWorkdir } from '../sessions/workdir.js';
+import { estimateTokens } from '../providers/tokenizer.js';
 import { log } from '../logger.js';
 
 /**
@@ -56,6 +58,32 @@ const PROGRESS_EVERY_MS = 400;
  * you. Same number as the scribe's, pinned by a test.
  */
 export const REPLY_FILE_CHARS = 30_000;
+/**
+ * The share of the asking turn's free room one reply may fill (D342). Not all
+ * of it: the model still has to read the reply, answer, and maybe run more.
+ */
+export const REPLY_ROOM_SHARE = 0.5;
+
+/**
+ * The child's final answer: the text after its last command, not every round's
+ * (D342).
+ *
+ * `text` is the whole turn joined, and `marks` are where it stood each time
+ * the child started a command. What came before the last mark is the child
+ * thinking aloud between commands, already in its own conversation; the
+ * caller asked for the result. A turn whose last round wrote nothing (it ended
+ * on a command, or was stopped) answers with the last block that said
+ * something.
+ */
+export function finalAnswer(text, marks = []) {
+  const whole = typeof text === 'string' ? text : '';
+  const cuts = [0, ...marks.filter((m) => m > 0 && m < whole.length), whole.length];
+  for (let i = cuts.length - 1; i > 0; i -= 1) {
+    const block = whole.slice(cuts[i - 1], cuts[i]).trim();
+    if (block) return block;
+  }
+  return '';
+}
 
 /** The limits, with `config.agents` able to move each. */
 export function agentLimits(config) {
@@ -273,6 +301,17 @@ async function takeSlot(state, callId, parentTurn, maxRunning) {
   }
 }
 
+/** The asking turn's free tokens, or null when it cannot say. */
+function roomFor(room) {
+  if (typeof room !== 'function') return null;
+  try {
+    const value = room();
+    return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Write a long reply whole to `<asking conversation's workdir>/agent-replies/`,
  * named by time and agent so a second call never overwrites the first. Returns
@@ -311,7 +350,7 @@ function saveReply(ctx, { parentSession, who, task, reply, callId }) {
  * passed in rather than imported: they live in `routes/chat.js`, which imports
  * this file.
  */
-export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [], input, runTurn, validate }) {
+export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [], input, runTurn, validate, room = null }) {
   const name = typeof input?.agent === 'string' ? input.agent.trim() : '';
   const task = typeof input?.task === 'string' ? input.task.trim() : '';
   const callId = `a-${randomUUID()}`;
@@ -346,10 +385,15 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
 
   if (!task) return finish({ status: 'refused', agent: who.name, detail: 'The task is empty: say what the other conversation should do.' });
   if (!found) {
+    // A model told to use "a new agent" tends to ask for one by a name it made
+    // up. Say how to get one rather than only that this one is not there.
+    const adding = parentSession?.autoAgents === true
+      ? ' To use a conversation that is not attached, or a new one, add it first with add_agent, then ask it by the name that returns.'
+      : ' Only the conversations in the Agents tab can be asked; the user adds them there.';
     return finish({
       status: 'missing',
       agent: who.name,
-      detail: `No attached conversation is called "${who.name}".`,
+      detail: `No attached conversation is called "${who.name}".${adding}`,
       attached: agents.map((a) => a.name),
     });
   }
@@ -420,6 +464,8 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   let mirrored = false;
   let chars = 0;
   let lastTick = 0;
+  // Where the child's text stood at each command it started: `finalAnswer`.
+  const marks = [];
 
   const progress = (phase, extra = {}) => parentTurn.emit({ type: 'agent_progress', callId, agent: { ...who }, phase, ...extra });
 
@@ -466,6 +512,7 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
       case 'tool_started':
       case 'tool_finished':
       case 'tool_denied':
+        if (event.type === 'tool_started') marks.push(chars);
         progress('tool', {
           jobId: event.jobId,
           command: event.command ?? childTurn?.runs.get(event.jobId)?.command ?? null,
@@ -513,12 +560,30 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   if (!childTurn) return finish({ status: 'failed', agent: who.name, detail: `"${child.title}" did not start.` });
   const snap = ctx.turns.snapshot(childTurn);
   const status = snap.state === 'done' ? 'done' : (snap.state === 'stopped' ? 'stopped' : 'failed');
-  // Whole, however long (D341). It used to be cut at 8,000 characters with a
-  // pointer to the child's conversation, which the parent's model cannot open.
-  const reply = snap.text ?? '';
-  const replyFile = reply.length > REPLY_FILE_CHARS
-    ? saveReply(ctx, { parentSession, who, task, reply, callId })
+  // The final answer, whole when it fits the room the asking turn has left
+  // (D341, D342). When it does not, as much of its start and end as fits,
+  // and the whole of it in a file the model can read with a command.
+  const whole = finalAnswer(snap.text ?? '', marks);
+  const replyTokens = estimateTokens(whole);
+  const roomTokens = roomFor(room);
+  const allowed = roomTokens === null ? null : Math.floor(roomTokens * REPLY_ROOM_SHARE);
+  const tooLong = allowed !== null && replyTokens > allowed;
+  const replyFile = (tooLong || whole.length > REPLY_FILE_CHARS)
+    ? saveReply(ctx, { parentSession, who, task, reply: whole, callId })
     : null;
+  let reply = whole;
+  let cutNote = null;
+  if (tooLong) {
+    // Characters for tokens at this reply's own ratio, so dense text is not
+    // let through on an average.
+    const keep = Math.max(200, Math.floor(whole.length * (allowed / Math.max(1, replyTokens))));
+    reply = condense(whole, keep).text;
+    cutNote = `The reply is about ${replyTokens.toLocaleString()} tokens and this conversation has room for about `
+      + `${roomTokens.toLocaleString()}, so only its start and end are here. `
+      + (replyFile
+        ? `The whole reply is in ${replyFile}; read the parts you need from it with a command.`
+        : `The whole reply is in the conversation "${child.title}".`);
+  }
   progress('ended', { state: status });
   return finish({
     status,
@@ -526,8 +591,12 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
     conversation: { id: child.id, title: child.title },
     model: `${model} via ${provider.name}`,
     reply,
+    ...(tooLong ? { replyCut: true } : {}),
     ...(replyFile ? { replyFile } : {}),
-    ...(snap.error ? { detail: snap.error.message ?? String(snap.error.code ?? 'failed') } : {}),
+    context: { replyTokens, ...(roomTokens === null ? {} : { roomTokens }) },
+    ...(cutNote || snap.error
+      ? { detail: [cutNote, snap.error ? (snap.error.message ?? String(snap.error.code ?? 'failed')) : null].filter(Boolean).join(' ') }
+      : {}),
     workdir: sessionWorkdir(ctx.config, child.id),
     usage: { rounds: snap.rounds ?? 0, seconds: Math.round((Date.now() - started) / 1000) },
   });

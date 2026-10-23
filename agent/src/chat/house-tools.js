@@ -10,10 +10,13 @@ import { log } from '../logger.js';
  *
  * Each is behind a tick on its own tab, off until the user turns it on:
  *
- *   - **`add_agent`** (Agents tab, `session.autoAgents`): attach another
- *     conversation as an agent, or create a new one for the purpose. The
- *     turn's `ask_agent` is rebuilt at once, so the model can ask it in its
- *     next round.
+ *   - **`add_agent`**, **`update_agent`** and **`remove_agent`** (Agents tab,
+ *     `session.autoAgents`): attach another conversation as an agent or
+ *     create a new one for the purpose; point a row at another conversation
+ *     or change the model it answers with; take a row off the tab (D342). The
+ *     conversation itself is never renamed or deleted by any of them. The
+ *     turn's `ask_agent` is rebuilt at once, so the model can ask an agent in
+ *     its next round.
  *   - **`schedule_task`**, **`list_tasks`**, **`update_task`** and
  *     **`cancel_task`** (Scheduler tab, `session.autoTasks`): add, read,
  *     change or remove this conversation's tasks. A prompt task is saved on
@@ -33,7 +36,11 @@ export const SCHEDULE_TOOL = 'schedule_task';
 export const CANCEL_TOOL = 'cancel_task';
 export const LIST_TOOL = 'list_tasks';
 export const UPDATE_TOOL = 'update_task';
-export const HOUSE_TOOLS = new Set([ADD_AGENT_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL]);
+export const UPDATE_AGENT_TOOL = 'update_agent';
+export const REMOVE_AGENT_TOOL = 'remove_agent';
+export const HOUSE_TOOLS = new Set([
+  ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL,
+]);
 
 /** How many tasks one turn may add: a scheduled prompt must not breed. */
 export const TASKS_PER_TURN = 5;
@@ -44,6 +51,8 @@ const TEXT_IN_LIST = 80;
 const TEXT_IN_READ = 4_000;
 const TITLE_CHARS = 120;
 const INSTRUCTION_CHARS = 20_000;
+/** How many models of each provider `update_agent` names in its description. */
+const MODELS_LISTED = 12;
 
 const oneLine = (text, max) => {
   const line = String(text ?? '').replace(/\s+/g, ' ').trim();
@@ -111,6 +120,19 @@ export function clockLine(tools, now = Date.now()) {
   return `Local time now: ${localStamp(now)} (${day}, ${zoneName(now)}). Times for schedule_task and update_task are in this time zone.`;
 }
 
+/**
+ * A conversation the model named: by id, or by its exact title when exactly
+ * one visible conversation has it. Models given a list of titles sometimes
+ * answer with the title.
+ */
+function findConversation(ctx, session, asked) {
+  const byId = ctx.sessions?.get?.(asked);
+  if (byId) return byId;
+  const wanted = asked.toLowerCase();
+  const same = (ctx.sessions?.list?.() ?? []).filter((s) => s.id !== session.id && String(s.title ?? '').trim().toLowerCase() === wanted);
+  return same.length === 1 ? ctx.sessions.get(same[0].id) ?? same[0] : null;
+}
+
 /** Conversations `add_agent` may attach: visible, not this one, not attached already. */
 function agentChoices(ctx, session) {
   const taken = new Set((session.agents ?? []).map((a) => a.id));
@@ -129,28 +151,105 @@ function addAgentTool(ctx, session) {
     name: ADD_AGENT_TOOL,
     description:
       'Attach another of the user\'s conversations to this one as an agent, so you can hand it '
-      + 'tasks with ask_agent; or create a new conversation for the purpose. Pass `conversation` '
-      + 'to attach one that exists, or `title` and `instruction` to create a new one, which answers '
-      + `with this conversation's model. At most ${maxAttached} agents. Once added it can be asked `
-      + 'straight away.\n\nConversations you can attach:\n'
+      + 'tasks with ask_agent; or create a new conversation for the purpose. `mode: "attach"` with '
+      + '`conversation` attaches one from the list below; `mode: "create"` with `title` and '
+      + '`instruction` creates a new one, which answers with this conversation\'s model — use it '
+      + 'when the user asks for a new agent, or nothing below fits. '
+      + `At most ${maxAttached} agents. Once added it can be asked straight away, by the name `
+      + 'this returns.\n\nConversations you can attach:\n'
       + listed,
     input_schema: {
       type: 'object',
       properties: {
+        mode: {
+          type: 'string',
+          enum: ['attach', 'create'],
+          description: 'attach an existing conversation, or create a new one.',
+        },
+        // No `enum`: a decoder held to one would have to fill this with an
+        // existing id even when creating (D342). Checked when called.
         conversation: {
           type: 'string',
-          ...(choices.length ? { enum: choices.map((s) => s.id) } : {}),
-          description: 'The id of an existing conversation to attach.',
+          description: 'For attach: the id of a conversation from the list.',
         },
         title: {
           type: 'string',
-          description: 'To create a new conversation instead: its title.',
+          description: 'For create: the new conversation\'s title.',
         },
         instruction: {
           type: 'string',
-          description: 'For a new conversation: its standing instruction — what it is for and how it should work.',
+          description: 'For create: its standing instruction — what it is for and how it should work.',
         },
       },
+      required: ['mode'],
+    },
+  };
+}
+
+/** The models `update_agent` may choose, by provider: working ones only. */
+function modelChoices(ctx) {
+  const out = [];
+  for (const p of ctx.providers?.list?.() ?? []) {
+    if (!p.ok || p.connected === false) continue;
+    const models = (p.models ?? []).map((m) => (typeof m === 'string' ? m : m?.id)).filter(Boolean);
+    out.push({ provider: p.name, models: models.length ? models : (p.model ? [p.model] : []) });
+  }
+  return out;
+}
+
+function updateAgentTool(ctx, session) {
+  const agents = attachedAgents(ctx, session);
+  if (!agents.length) return null;
+  const choices = agentChoices(ctx, session);
+  const rows = agents.map((a) => `- ${a.name}: "${oneLine(a.child.title, TITLE_CHARS)}" (${a.id}) — `
+    + (a.provider ? `${a.model ?? 'its default model'} via ${a.provider}` : 'its own model')).join('\n');
+  const others = choices.length
+    ? choices.map((s) => `- ${s.id}: "${oneLine(s.title, TITLE_CHARS)}"`).join('\n')
+    : '(none)';
+  const models = modelChoices(ctx)
+    .map((m) => `- ${m.provider}: ${m.models.slice(0, MODELS_LISTED).join(', ')}${m.models.length > MODELS_LISTED ? ', …' : ''}`)
+    .join('\n') || '(none)';
+  return {
+    name: UPDATE_AGENT_TOOL,
+    description:
+      'Change one of this conversation\'s agents. Pass `conversation` to point it at another '
+      + 'conversation from the list below (it keeps its name and its model choice). Pass `provider` '
+      + 'and `model` to change the model it answers with, or `own_model: true` to go back to the '
+      + 'conversation\'s own model — change the model only when the user asks you to. It cannot '
+      + 'rename a conversation or change its instruction.\n\nAgents now:\n'
+      + rows
+      + '\n\nOther conversations it can point at:\n'
+      + others
+      + '\n\nModels:\n'
+      + models,
+    input_schema: {
+      type: 'object',
+      properties: {
+        agent: { type: 'string', enum: agents.map((a) => a.name), description: 'The agent to change.' },
+        conversation: { type: 'string', description: 'The id of the conversation it should be instead.' },
+        provider: { type: 'string', description: 'The provider of the model it should answer with.' },
+        model: { type: 'string', description: 'The model it should answer with.' },
+        own_model: { type: 'boolean', description: 'true: answer with the conversation\'s own model again.' },
+      },
+      required: ['agent'],
+    },
+  };
+}
+
+function removeAgentTool(ctx, session) {
+  const agents = attachedAgents(ctx, session);
+  if (!agents.length) return null;
+  return {
+    name: REMOVE_AGENT_TOOL,
+    description:
+      'Take an agent off this conversation\'s Agents tab, only when the user asks for it. The '
+      + 'conversation itself is kept, with its history: it is only no longer an agent here. The '
+      + 'agents after it move up a number (#a3 becomes #a2); the new names come back.\n\nAgents now:\n'
+      + agents.map((a) => `- ${a.name}: "${oneLine(a.child.title, TITLE_CHARS)}"`).join('\n'),
+    input_schema: {
+      type: 'object',
+      properties: { agent: { type: 'string', enum: agents.map((a) => a.name), description: 'The agent to remove.' } },
+      required: ['agent'],
     },
   };
 }
@@ -291,7 +390,13 @@ function cancelTool(ctx, session) {
 export function houseTools(ctx, session, { delegated = false, provider = null } = {}) {
   if (delegated || !session?.id || !provider?.supportsTools) return [];
   const out = [];
-  if (session.autoAgents === true) out.push(addAgentTool(ctx, session));
+  if (session.autoAgents === true) {
+    out.push(addAgentTool(ctx, session));
+    // Change and remove only once there is something to.
+    for (const tool of [updateAgentTool(ctx, session), removeAgentTool(ctx, session)]) {
+      if (tool) out.push(tool);
+    }
+  }
   if (session.autoTasks === true && ctx.scheduler) {
     out.push(scheduleTool(ctx, session));
     // Read, change and remove only once there is something to.
@@ -348,10 +453,20 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {} }) {
       if (rows.length >= maxAttached) {
         return done({ status: 'limit', detail: `This conversation already has ${maxAttached} agents.` }, 'Not added: the agents are full');
       }
-      const wanted = typeof input?.conversation === 'string' ? input.conversation.trim() : '';
       const title = typeof input?.title === 'string' ? input.title.trim() : '';
-      if (Boolean(wanted) === Boolean(title)) {
-        return done({ status: 'refused', detail: 'Pass either `conversation` to attach one, or `title` to create one.' }, 'Not added');
+      // The mode says which; without one, a title means a new conversation.
+      // A call that passes both used to be refused, and a model asked for "a
+      // new agent" often fills `conversation` too (D342).
+      const mode = input?.mode === 'attach' || input?.mode === 'create'
+        ? input.mode
+        : (title ? 'create' : 'attach');
+      const asked = mode === 'attach' && typeof input?.conversation === 'string' ? input.conversation.trim() : '';
+      const wanted = asked ? (findConversation(ctx, session, asked)?.id ?? asked) : '';
+      if (mode === 'attach' && !wanted) {
+        return done({ status: 'refused', detail: 'To attach, pass `conversation`: an id from the list. To make a new one, pass `mode: "create"` and a `title`.' }, 'Not added');
+      }
+      if (mode === 'create' && !title) {
+        return done({ status: 'refused', detail: 'To create one, pass its `title` (and an `instruction`).' }, 'Not added');
       }
 
       let child;
@@ -572,10 +687,123 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {} }) {
     });
   }
 
+  /** This conversation, with adding agents switched on, and its rows; or why not. */
+  const agentRows = (verb) => {
+    const session = ctx.sessions.get(sessionId);
+    if (!session) return { refused: { status: 'missing', detail: 'This conversation is gone.' } };
+    if (session.autoAgents !== true) {
+      return { refused: { status: 'refused', detail: `${verb} agents is switched off for this conversation.` } };
+    }
+    return { session, rows: Array.isArray(session.agents) ? session.agents : [] };
+  };
+  /** The row an `agent` name points at, by the same numbering `ask_agent` uses. */
+  const rowOf = (session, rows, name) => {
+    const agent = attachedAgents(ctx, session).find((a) => a.name === name);
+    return agent ? { agent, index: rows.findIndex((r) => r.id === agent.id) } : null;
+  };
+  const saveRows = async (session, next) => {
+    const metaAtBefore = session.metaAt;
+    ctx.sessions.update(session.id, { agents: next });
+    await announceSettings(ctx, session.id, metaAtBefore);
+    refresh();
+    return attachedAgents(ctx, ctx.sessions.get(session.id));
+  };
+
+  async function updateAgent(input) {
+    return call(UPDATE_AGENT_TOOL, input, async (done) => {
+      const { session, rows, refused } = agentRows('Changing');
+      if (refused) return done(refused, 'Not changed');
+      const name = typeof input?.agent === 'string' ? input.agent.trim() : '';
+      const found = rowOf(session, rows, name);
+      if (!found) {
+        return done({ status: 'missing', detail: `No agent ${name || '(none given)'} here.`, agents: attachedAgents(ctx, session).map((a) => a.name) }, 'Not changed');
+      }
+      const row = { ...rows[found.index] };
+      const changed = [];
+
+      const asked = typeof input?.conversation === 'string' ? input.conversation.trim() : '';
+      if (asked && asked !== row.id) {
+        const target = findConversation(ctx, session, asked);
+        if (!target) return done({ status: 'missing', detail: `No conversation ${asked} to point it at.` }, 'Not changed');
+        if (target.id === session.id) return done({ status: 'refused', detail: 'A conversation cannot be its own agent.' }, 'Not changed');
+        const taken = rows.findIndex((r) => r.id === target.id);
+        if (taken !== -1) {
+          return done({ status: 'already_attached', agent: agentName(taken), detail: `That conversation is attached already, as ${agentName(taken)}.` }, 'Not changed');
+        }
+        row.id = target.id;
+        changed.push('conversation');
+      }
+
+      if (input?.own_model === true) {
+        if (row.provider || row.model) changed.push('model');
+        row.provider = null;
+        row.model = null;
+        delete row.effort;
+        delete row.cacheTtl;
+      } else if (input?.provider || input?.model) {
+        const providerName = typeof input?.provider === 'string' && input.provider.trim()
+          ? input.provider.trim()
+          : (row.provider ?? found.agent.child.provider ?? null);
+        if (!providerName) return done({ status: 'refused', detail: 'Name the `provider` of the model.' }, 'Not changed');
+        const offered = modelChoices(ctx).find((m) => m.provider === providerName);
+        if (!offered) return done({ status: 'refused', detail: `No working provider named "${providerName}".`, providers: modelChoices(ctx).map((m) => m.provider) }, 'Not changed');
+        const model = typeof input?.model === 'string' && input.model.trim() ? input.model.trim() : null;
+        if (model && offered.models.length && !offered.models.includes(model)) {
+          return done({ status: 'refused', detail: `${providerName} does not offer "${model}".`, models: offered.models }, 'Not changed');
+        }
+        if (row.provider !== providerName || (row.model ?? null) !== model) {
+          // A rung and a cache length belong to the model they were set for.
+          delete row.effort;
+          delete row.cacheTtl;
+          changed.push('model');
+        }
+        row.provider = providerName;
+        row.model = model;
+      }
+
+      if (!changed.length) {
+        return done({ status: 'refused', detail: 'Nothing to change: pass `conversation`, a `provider` and `model`, or `own_model: true`.' }, 'Not changed');
+      }
+      const next = rows.map((r, i) => (i === found.index ? row : r));
+      const agents = await saveRows(session, next);
+      const now = agents.find((a) => a.id === row.id);
+      const answers = row.provider ? `${row.model ?? 'its default model'} via ${row.provider}` : 'its own model';
+      return done({
+        status: 'updated',
+        agent: now?.name ?? name,
+        changed,
+        conversation: { id: row.id, title: now?.child.title ?? null },
+        model: answers,
+      }, `Changed agent ${now?.name ?? name} · ${oneLine(now?.child.title ?? '', 50)} · ${answers}`);
+    });
+  }
+
+  async function removeAgent(input) {
+    return call(REMOVE_AGENT_TOOL, input, async (done) => {
+      const { session, rows, refused } = agentRows('Removing');
+      if (refused) return done(refused, 'Not removed');
+      const name = typeof input?.agent === 'string' ? input.agent.trim() : '';
+      const found = rowOf(session, rows, name);
+      if (!found) {
+        return done({ status: 'missing', detail: `No agent ${name || '(none given)'} here.`, agents: attachedAgents(ctx, session).map((a) => a.name) }, 'Not removed');
+      }
+      // Off the tab only. The conversation stays, history and all.
+      const agents = await saveRows(session, rows.filter((_, i) => i !== found.index));
+      return done({
+        status: 'removed',
+        agent: name,
+        conversation: { id: found.agent.id, title: found.agent.child.title, kept: true },
+        agents: agents.map((a) => ({ name: a.name, title: a.child.title })),
+      }, `Removed agent ${name} · ${oneLine(found.agent.child.title, 60)} (the conversation is kept)`);
+    });
+  }
+
   return {
     /** Run a house tool by name, or null when the name is not one. */
     run(name, input) {
       if (name === ADD_AGENT_TOOL) return addAgent(input);
+      if (name === UPDATE_AGENT_TOOL) return updateAgent(input);
+      if (name === REMOVE_AGENT_TOOL) return removeAgent(input);
       if (name === SCHEDULE_TOOL) return scheduleTask(input);
       if (name === LIST_TOOL) return listTasks(input);
       if (name === UPDATE_TOOL) return updateTask(input);

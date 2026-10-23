@@ -4163,7 +4163,7 @@ html[data-web] body.panel {
 .manage-file-act:disabled { opacity: 0.4; cursor: default; }
 .manage-delete.is-armed { color: var(--bad); font-weight: 600; }
 
-/* "Let the model add agents / tasks" (D313): one line under the tab's head. */
+/* "Let the model manage agents / tasks" (D313, D342): one line under the tab's head. */
 .auto-tick { margin: 2px 0 8px; align-items: flex-start; font-size: 11px; line-height: 1.4; }
 .auto-tick input[type="checkbox"] { margin-top: 2px; }
 

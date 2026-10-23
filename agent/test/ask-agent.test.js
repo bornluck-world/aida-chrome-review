@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestAgent, fakeShells } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
-import { REPLY_FILE_CHARS } from '../src/chat/delegate.js';
+import { REPLY_FILE_CHARS, finalAnswer } from '../src/chat/delegate.js';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -42,7 +42,7 @@ function toolResultOf(messages) {
  * The parent: round one asks a subagent, round two answers from what came back.
  * The `tool_use` road — the loop in `runChatTurn` executes the call.
  */
-function parentProvider({ call }) {
+function parentProvider({ call, contextTokens = null }) {
   const seen = { rounds: [], result: null };
   return {
     seen,
@@ -50,6 +50,7 @@ function parentProvider({ call }) {
     type: 'stub',
     model: 'p-1',
     supportsTools: true,
+    ...(contextTokens ? { contextTokens } : {}),
     async *stream({ messages, tools, signal }) {
       seen.rounds.push({ tools: tools ?? [] });
       const result = toolResultOf(messages);
@@ -425,6 +426,103 @@ test("the file threshold is the scribe's kept length", () => {
   const scribe = readFileSync(new URL('../src/chat/scribe.js', import.meta.url), 'utf8');
   const kept = Number(scribe.match(/^const KEPT_AGENT_REPLY_CHARS = ([\d_]+);/m)[1].replace(/_/g, ''));
   assert.equal(REPLY_FILE_CHARS, kept);
+});
+
+test('only the final answer comes back, not what the child said between its commands', async (t) => {
+  const agent = await startTestAgent({ shellMode: 'auto' }, { shells: fakeShells(['bash']) });
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
+  let round = 0;
+  const child = {
+    name: 'child',
+    type: 'stub',
+    model: 'c-1',
+    supportsTools: true,
+    async *stream() {
+      round += 1;
+      if (round === 1) {
+        yield { type: 'text', text: 'Let me look that up first. ' };
+        yield { type: 'tool_use', id: 'c-1', name: 'run_shell', input: { command: 'echo hi', purpose: 'look' } };
+        yield { type: 'done', stopReason: 'tool_use' };
+        return;
+      }
+      yield { type: 'text', text: 'The answer ' };
+      yield { type: 'text', text: 'is 42.' };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  };
+  withProviders(agent, [parent, child]);
+  const { a, b } = twoConversations(agent);
+
+  await ask(agent, a.id);
+  assert.equal(parent.seen.result.status, 'done');
+  assert.equal(parent.seen.result.reply, 'The answer is 42.', 'D342');
+  await agent.ctx.sessions.flushAll();
+  assert.match(JSON.stringify(agent.ctx.sessions.get(b.id).messages), /Let me look that up first/, 'the rest stays in the child');
+});
+
+test('finalAnswer takes the last block that says something', () => {
+  assert.equal(finalAnswer('thinking. done.', []), 'thinking. done.');
+  assert.equal(finalAnswer('one two', [4]), 'two');
+  assert.equal(finalAnswer('said this', [9]), 'said this', 'a turn that ended on a command answers with what came before');
+  assert.equal(finalAnswer('a  b   ', [2, 4]), 'b');
+  assert.equal(finalAnswer('', [0]), '');
+});
+
+test('a reply bigger than the room left is cut to fit, saved whole, and says where and how much', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: '#a1', task: 'all of it' }, contextTokens: 12_000 });
+  const huge = `start ${Array.from({ length: 6_000 }, (_, i) => `w${i}`).join(' ')} the end`;
+  const child = childProvider({ reply: huge });
+  withProviders(agent, [parent, child]);
+  const { a } = twoConversations(agent);
+
+  await ask(agent, a.id);
+  const result = parent.seen.result;
+  assert.equal(result.status, 'done');
+  assert.equal(result.replyCut, true);
+  assert.ok(result.context.replyTokens > result.context.roomTokens / 2, JSON.stringify(result.context));
+  assert.ok(result.context.roomTokens < 12_000);
+  assert.ok(result.reply.length < huge.length);
+  assert.ok(result.reply.startsWith('start w0'));
+  assert.ok(result.reply.endsWith('the end'));
+  assert.match(result.reply, /characters not kept/);
+  assert.equal(readFileSync(result.replyFile, 'utf8').endsWith(`${huge}\n`), true, 'the file has all of it');
+  assert.match(result.detail, /room for about [\d,]+/);
+  assert.ok(result.detail.includes(result.replyFile));
+});
+
+test('a reply that fits says how big it was and how much room there was', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
+  withProviders(agent, [parent, childProvider()]);
+  const { a } = twoConversations(agent);
+
+  await ask(agent, a.id);
+  const { context, replyCut, replyFile } = parent.seen.result;
+  assert.ok(context.replyTokens > 0 && context.roomTokens > 100_000, JSON.stringify(context));
+  assert.equal(replyCut, undefined);
+  assert.equal(replyFile, undefined);
+});
+
+test('a name nobody attached says how to get one: add_agent when the model may add, the Agents tab when not', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: '#a9', task: 'go' } });
+  withProviders(agent, [parent, childProvider()]);
+  const { a } = twoConversations(agent);
+
+  await ask(agent, a.id);
+  assert.equal(parent.seen.result.status, 'missing');
+  assert.match(parent.seen.result.detail, /Agents tab/);
+
+  agent.ctx.sessions.update(a.id, { autoAgents: true });
+  parent.seen.result = null;
+  await ask(agent, a.id);
+  assert.match(parent.seen.result.detail, /add it first with add_agent/);
 });
 
 test('stopping the parent stops the child', async (t) => {

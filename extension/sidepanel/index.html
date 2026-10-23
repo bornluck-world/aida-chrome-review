@@ -1030,11 +1030,11 @@
           <button type="button" class="icon-button" id="agentAdd"
             aria-label="Add another conversation as an agent" data-balloon-pos="left">Add agent</button>
         </div>
-        <!-- Off until ticked (D313): the model gets add_agent while it is on. -->
+        <!-- Off until ticked (D313): the model gets add_agent, update_agent and remove_agent while it is on (D342). -->
         <label class="option-label auto-tick">
           <input type="checkbox" id="agentAuto" />
-          <span>Let the model add agents
-            <span class="models-caption">— while it answers, it may attach a conversation here, or create a new one</span></span>
+          <span>Let the model manage agents
+            <span class="models-caption">— when you ask, it may attach a conversation here or create a new one, switch an agent to another conversation or model, or take one off this tab. It never renames or deletes a conversation</span></span>
         </label>
         <div class="section-list" id="agentList"></div>
         <!-- The other way round: conversations that have this one in their Agents tab. -->

@@ -30,7 +30,9 @@ function withProviders(agent, providers) {
       if (!found) throw new ProviderError('unknown_provider', `No provider named "${name}".`);
       return found;
     },
-    list: () => providers.map((p, i) => ({ name: p.name, type: p.type, model: p.model, ok: true, isDefault: i === 0 })),
+    list: () => providers.map((p, i) => ({
+      name: p.name, type: p.type, model: p.model, ok: true, isDefault: i === 0, ...(p.models ? { models: p.models } : {}),
+    })),
   };
 }
 
@@ -187,9 +189,11 @@ test('add_agent attaches a conversation, and ask_agent can reach it in the same 
   await send(agent, a.id);
 
   const offered = model.seen.defs[0].find((d) => d.name === 'add_agent');
-  assert.ok(offered.input_schema.properties.conversation.enum.includes(b.id));
-  assert.ok(!offered.input_schema.properties.conversation.enum.includes(a.id), 'never itself');
-  assert.match(offered.description, /Price Scout" — Find prices\./);
+  // Listed in the description, not held to an enum (D342).
+  assert.equal(offered.input_schema.properties.conversation.enum, undefined);
+  assert.deepEqual(offered.input_schema.properties.mode.enum, ['attach', 'create']);
+  assert.match(offered.description, new RegExp(`${b.id}: "Price Scout" — Find prices\\.`));
+  assert.ok(!offered.description.includes(`${a.id}:`), 'never itself');
   assert.ok(!model.seen.tools[0].includes('ask_agent'), 'nothing to ask yet');
 
   assert.equal(model.seen.results[0][0].status, 'added');
@@ -199,7 +203,7 @@ test('add_agent attaches a conversation, and ask_agent can reach it in the same 
   assert.ok(asked, 'ask_agent offered in the next round of the same turn');
   assert.deepEqual(asked.input_schema.properties.agent.enum, ['#a1']);
   const again = model.seen.defs[1].find((d) => d.name === 'add_agent');
-  assert.ok(!(again.input_schema.properties.conversation.enum ?? []).includes(b.id), 'an attached one is not offered again');
+  assert.ok(!again.description.includes(`${b.id}:`), 'an attached one is not offered again');
 
   assert.ok(heard.some(([m, id]) => m === 'announceMeta' && id === a.id), 'other devices are told');
   assert.ok(heard.some(([m, id, change]) => m === 'announceActivity' && id === a.id && change === 'agents'));
@@ -230,8 +234,9 @@ test('add_agent refuses, as an answer, what it cannot do', async (t) => {
   const b = agent.ctx.sessions.create({ title: 'B' });
   const c = agent.ctx.sessions.create({ title: 'C' });
   const model = scripted([[
-    { name: 'add_agent', input: { conversation: b.id, title: 'both' } },
+    { name: 'add_agent', input: { mode: 'attach' } },
     { name: 'add_agent', input: {} },
+    { name: 'add_agent', input: { mode: 'create', conversation: b.id } },
     { name: 'add_agent', input: { conversation: 'c-nothere-0000' } },
     { name: 'add_agent', input: { conversation: b.id } },
     { name: 'add_agent', input: { conversation: b.id } },
@@ -243,13 +248,168 @@ test('add_agent refuses, as an answer, what it cannot do', async (t) => {
   const self = scripted([[{ name: 'add_agent', input: { conversation: a.id } }]], { name: 'p' });
 
   await send(agent, a.id);
-  assert.deepEqual(model.seen.results[0].map((r) => r.status), ['refused', 'refused', 'missing', 'added', 'limit', 'limit']);
+  assert.deepEqual(model.seen.results[0].map((r) => r.status), ['refused', 'refused', 'refused', 'missing', 'added', 'limit', 'limit']);
 
   agent.ctx.config.agents = { maxAttached: 8 };
   withProviders(agent, [self]);
   await send(agent, a.id);
   assert.equal(self.seen.results[0][0].status, 'refused');
   assert.match(self.seen.results[0][0].detail, /its own agent/);
+});
+
+test('a new agent is created even when the call also names a conversation, and one can be attached by its title', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const b = agent.ctx.sessions.create({ title: 'Price Scout' });
+  const model = scripted([[
+    { name: 'add_agent', input: { mode: 'create', conversation: b.id, title: 'Fresh', instruction: 'Do new things.' } },
+    { name: 'add_agent', input: { conversation: b.id, title: 'Fresher' } },
+    { name: 'add_agent', input: { mode: 'attach', conversation: 'price scout' } },
+  ]]);
+  withProviders(agent, [model]);
+  const a = conversation(agent, { autoAgents: true });
+
+  await send(agent, a.id);
+  const [made, inferred, byTitle] = model.seen.results[0];
+  assert.deepEqual([made.status, made.agent, made.conversation.title], ['created', '#a1', 'Fresh']);
+  assert.deepEqual([inferred.status, inferred.conversation.title], ['created', 'Fresher'], 'a title without a mode means new');
+  assert.deepEqual([byTitle.status, byTitle.conversation.id], ['added', b.id]);
+  assert.equal(agent.ctx.sessions.get(b.id).title, 'Price Scout', 'never renamed');
+});
+
+/* ---------- update_agent and remove_agent ---------- */
+
+/** A second provider with a list of models to choose from. */
+const other = () => ({ name: 'q', type: 'stub', model: 'q-1', models: ['q-1', 'q-2'], supportsTools: true, async *stream() {}, async test() { return { ok: true }; } });
+
+test('update_agent and remove_agent are offered only once there is an agent, and only with the tick', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const b = agent.ctx.sessions.create({ title: 'B' });
+  const model = scripted([]);
+  withProviders(agent, [model, other()]);
+  const none = conversation(agent, { autoAgents: true });
+  await send(agent, none.id);
+  assert.ok(!model.seen.tools[0].includes('update_agent'));
+  assert.ok(!model.seen.tools[0].includes('remove_agent'));
+
+  const some = conversation(agent, { autoAgents: true, agents: [{ id: b.id }] });
+  await send(agent, some.id);
+  const defs = model.seen.defs.at(-1);
+  const update = defs.find((d) => d.name === 'update_agent');
+  assert.deepEqual(update.input_schema.properties.agent.enum, ['#a1']);
+  assert.match(update.description, /- q: q-1, q-2/);
+  assert.match(update.description, /only when the user asks/);
+  assert.match(defs.find((d) => d.name === 'remove_agent').description, /only when the user asks for it/);
+
+  const off = conversation(agent, { agents: [{ id: b.id }] });
+  await send(agent, off.id);
+  assert.ok(!model.seen.tools.at(-1).includes('update_agent'));
+  assert.ok(!model.seen.tools.at(-1).includes('remove_agent'));
+});
+
+test('update_agent points an agent at another conversation, keeping its name and model', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const heard = spyLive(agent);
+  const b = agent.ctx.sessions.create({ title: 'B' });
+  const c = agent.ctx.sessions.create({ title: 'C' });
+  const model = scripted([[{ name: 'update_agent', input: { agent: '#a1', conversation: c.id } }]]);
+  withProviders(agent, [model, other()]);
+  const a = conversation(agent, { autoAgents: true, agents: [{ id: b.id, provider: 'q', model: 'q-2' }] });
+
+  await send(agent, a.id);
+  const result = model.seen.results[0][0];
+  assert.deepEqual([result.status, result.agent, result.changed], ['updated', '#a1', ['conversation']]);
+  assert.deepEqual(agent.ctx.sessions.get(a.id).agents, [{ id: c.id, provider: 'q', model: 'q-2' }]);
+  assert.equal(agent.ctx.sessions.get(b.id).title, 'B', 'the old one is kept as it was');
+  assert.ok(heard.some(([m, id, change]) => m === 'announceActivity' && id === a.id && change === 'agents'));
+  const asked = model.seen.defs[1].find((d) => d.name === 'ask_agent');
+  assert.match(asked.description, /"C"/, 'ask_agent is rebuilt for the next round');
+});
+
+test('update_agent changes the model an agent answers with, and back to its own', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const b = agent.ctx.sessions.create({ title: 'B' });
+  const model = scripted([
+    [{ name: 'update_agent', input: { agent: '#a1', provider: 'q', model: 'q-2' } }],
+    [{ name: 'update_agent', input: { agent: '#a1', own_model: true } }],
+  ]);
+  withProviders(agent, [model, other()]);
+  const a = conversation(agent, { autoAgents: true, agents: [{ id: b.id, provider: 'p', model: 'p-1', effort: 'high', cacheTtl: '1h' }] });
+
+  await send(agent, a.id);
+  assert.deepEqual([model.seen.results[0][0].status, model.seen.results[0][0].model], ['updated', 'q-2 via q']);
+  assert.deepEqual([model.seen.results[1][0].status, model.seen.results[1][0].model], ['updated', 'its own model']);
+  assert.deepEqual(agent.ctx.sessions.get(a.id).agents, [{ id: b.id, provider: null, model: null }], 'the old rung and cache went with the old model');
+});
+
+test('a model changed with update_agent drops the rung and cache set for the old one', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const b = agent.ctx.sessions.create({ title: 'B' });
+  const model = scripted([[{ name: 'update_agent', input: { agent: '#a1', provider: 'q', model: 'q-2' } }]]);
+  withProviders(agent, [model, other()]);
+  const a = conversation(agent, { autoAgents: true, agents: [{ id: b.id, provider: 'p', model: 'p-1', effort: 'high', cacheTtl: '1h' }] });
+
+  await send(agent, a.id);
+  assert.deepEqual(agent.ctx.sessions.get(a.id).agents, [{ id: b.id, provider: 'q', model: 'q-2' }]);
+});
+
+test('update_agent refuses, as an answer, what it cannot do', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const b = agent.ctx.sessions.create({ title: 'B' });
+  const c = agent.ctx.sessions.create({ title: 'C' });
+  const model = scripted([[
+    { name: 'update_agent', input: { agent: '#a1' } },
+    { name: 'update_agent', input: { agent: '#a7', own_model: true } },
+    { name: 'update_agent', input: { agent: '#a1', conversation: c.id } },
+    { name: 'update_agent', input: { agent: '#a1', conversation: 'c-nothere-0000' } },
+    { name: 'update_agent', input: { agent: '#a1', provider: 'nope', model: 'x' } },
+    { name: 'update_agent', input: { agent: '#a1', provider: 'q', model: 'q-9' } },
+    { name: 'update_agent', input: { agent: '#a1', title: 'Renamed' } },
+  ]]);
+  withProviders(agent, [model, other()]);
+  const a = conversation(agent, { autoAgents: true, agents: [{ id: b.id }, { id: c.id }] });
+  const self = scripted([[{ name: 'update_agent', input: { agent: '#a1', conversation: a.id } }]], { name: 'p' });
+
+  await send(agent, a.id);
+  assert.deepEqual(model.seen.results[0].map((r) => r.status),
+    ['refused', 'missing', 'already_attached', 'missing', 'refused', 'refused', 'refused']);
+  assert.deepEqual(model.seen.results[0][5].models, ['q-1', 'q-2']);
+  assert.equal(agent.ctx.sessions.get(b.id).title, 'B');
+  assert.deepEqual(agent.ctx.sessions.get(a.id).agents.map((x) => x.id), [b.id, c.id], 'nothing changed');
+
+  withProviders(agent, [self, other()]);
+  await send(agent, a.id);
+  assert.match(self.seen.results[0][0].detail, /its own agent/);
+});
+
+test('remove_agent takes an agent off the tab, keeps the conversation, and says the new names', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const b = agent.ctx.sessions.create({ title: 'B' });
+  const c = agent.ctx.sessions.create({ title: 'C' });
+  const model = scripted([
+    [{ name: 'remove_agent', input: { agent: '#a1' } }],
+    [{ name: 'remove_agent', input: { agent: '#a1' } }],
+  ]);
+  withProviders(agent, [model]);
+  const a = conversation(agent, { autoAgents: true, agents: [{ id: b.id }, { id: c.id }] });
+
+  await send(agent, a.id);
+  const first = model.seen.results[0][0];
+  assert.equal(first.status, 'removed');
+  assert.equal(first.conversation.kept, true);
+  assert.deepEqual(first.agents, [{ name: '#a1', title: 'C' }], 'C moved up');
+  assert.ok(agent.ctx.sessions.get(b.id), 'B is still a conversation');
+  assert.deepEqual(model.seen.defs[1].find((d) => d.name === 'remove_agent').input_schema.properties.agent.enum, ['#a1']);
+  assert.equal(model.seen.results[1][0].status, 'removed');
+  assert.ok(agent.ctx.sessions.get(c.id));
+  assert.deepEqual(agent.ctx.sessions.get(a.id).agents, []);
+  assert.ok(!model.seen.tools[2].includes('remove_agent'), 'nothing left to remove');
 });
 
 test('attaching one already attached says which name it has', async (t) => {
@@ -629,7 +789,7 @@ test('the panel draws a house tool\'s line from its note', () => {
 });
 
 test('each tab has its tick, drawn from the conversation and saved on change', async () => {
-  assert.match(panelHtml, /id="chatAgentsPanel"[\s\S]*?<input type="checkbox" id="agentAuto" \/>[\s\S]*?Let the model add agents[\s\S]*?id="agentList"/);
+  assert.match(panelHtml, /id="chatAgentsPanel"[\s\S]*?<input type="checkbox" id="agentAuto" \/>[\s\S]*?Let the model manage agents[\s\S]*?never renames or deletes a conversation[\s\S]*?id="agentList"/);
   assert.match(panelHtml, /id="chatSchedulerPanel"[\s\S]*?<input type="checkbox" id="schedulerAuto" \/>[\s\S]*?Let the model manage tasks/);
 
   const boxes = { agentAuto: { checked: false, disabled: false }, schedulerAuto: { checked: true, disabled: false } };

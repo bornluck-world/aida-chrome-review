@@ -6,7 +6,8 @@ import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard
 import { contentProblem, contentChars, flatten, hasImage } from '../providers/content.js';
 import { skillsFor, composeSkills } from '../skills/index.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
-import { compactHouseTools } from '../chat/compact-tools.js';
+import { compactHouseTools, estimateVolume } from '../chat/compact-tools.js';
+import { estimateTokens } from '../providers/tokenizer.js';
 // Imported, not re-declared. There were two of these — one here and one in the
 // store — with the same value and nothing keeping them equal. `contentProblem`
 // is shared between these two routes precisely so they cannot disagree about
@@ -896,7 +897,38 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
   const house = session?.id
     ? createHouseCalls(ctx, { turn, sessionId: session.id, refresh: rebuildOwnTools })
     : null;
-  const dispatchTool = async ({ name, input }, round) => {
+  /*
+   * The room this turn has left in its model's window, in tokens, for
+   * `ask_agent` to fit a reply into (D342). An estimate, and a cautious one:
+   * what the turn started with, every result handed back since, the text it
+   * has written, and the model's room to answer held back. Results the
+   * compaction later shrinks still count whole, so it only ever errs small.
+   *
+   * Calls in one round run together (`runToolRound`), so the room is shared
+   * among the agent calls still running when each one ends: the first back
+   * cannot take what the others will need.
+   */
+  const windowTokens = contextWindowFor(provider, model);
+  const reserveTokens = Math.min(outputCeilingFor(provider, model), Math.floor(windowTokens / 4));
+  const startTokens = estimateTokens(system ?? '') + estimateVolume(body.messages);
+  let resultTokens = 0;
+  let agentCallsRunning = 0;
+  const roomLeft = () => {
+    const used = startTokens + estimateTokens(JSON.stringify(tools)) + resultTokens + Math.ceil(textChars / 4);
+    return Math.max(0, windowTokens - reserveTokens - used) / Math.max(1, agentCallsRunning);
+  };
+  const dispatchTool = async (call, round) => {
+    const tool = canonicalToolName(call.name);
+    if (tool === AGENT_TOOL_NAME) agentCallsRunning += 1;
+    try {
+      const result = await runTool(call, round);
+      if (typeof result?.content === 'string') resultTokens += estimateTokens(result.content);
+      return result;
+    } finally {
+      if (tool === AGENT_TOOL_NAME) agentCallsRunning -= 1;
+    }
+  };
+  const runTool = async ({ name, input }, round) => {
     const tool = canonicalToolName(name);
     if (tool === SHELL_TOOL_NAME) {
       return runShellTool({
@@ -917,6 +949,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         input,
         runTurn: (options) => runChatTurn(ctx, options),
         validate: validateBody,
+        room: roomLeft,
       });
     }
     if (HOUSE_TOOLS.has(tool) && offered.has(tool) && house) return house.run(tool, input);

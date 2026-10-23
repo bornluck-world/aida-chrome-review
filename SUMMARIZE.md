@@ -338,6 +338,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D339](#d339) | Manage → Scheduler List: each task has the "N messages" chip too, first in its bottom line, opening its conversation on Conversation | 2026-10-20 |
 | [D340](#d340) | CVE-2026-111497 (Node's Brotli decoder): the agent refuses compressed request bodies, and runs on Node 26.12.1 | 2026-10-23 |
 | [D341](#d341) | A subagent's reply is never cut; one over 30,000 characters is also saved whole as a `.md` file | 2026-10-23 |
+| [D342](#d342) | `ask_agent` returns the final answer fitted to the room left, with the `.md` path when cut; `add_agent` creates reliably; `update_agent` and `remove_agent` | 2026-10-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -18450,3 +18451,111 @@ Tests (`ask-agent.test.js`, +2 net):
 - Mutation-checked: putting back an 8,000 cut fails 3 tests; never writing the
   file fails 1; dropping the path from the record fails 1.
 - Full suite: 1,987 total, 1,973 passing, 0 failing, 14 skipped.
+
+## D342
+
+**Subagents: the final answer, fitted to the room left, and the rest of CRUD — 2026-10-23**
+
+Asked for: after D341's token-budget check, (3) only the final answer comes
+back, with the `.md` path when it is too long, measured by counting the room
+left; creating a new agent without using the current list of conversations
+fails; the model needs update (point an agent at another conversation, or
+change its model when the user asks, never the title) and delete (only from
+the Agents tab, never the conversation).
+
+**The answer (`chat/delegate.js`).**
+- **Final answer only.** `finalAnswer(text, marks)`: `askAgent` records where
+  the child's text stood at each `tool_started`, and returns the text after
+  the last one. If the last block is empty (ended on a command, or stopped),
+  it returns the last block that said something. What the child said between
+  commands stays in the child's conversation. Before, the reply was
+  `turn.segments.join('')`, which is every round's text.
+- **The room left.** `runChatTurn` passes `room` to `askAgent`. It is the
+  model's window (`contextWindowFor`), minus a reserve for the answer (the
+  output ceiling, at most a quarter of the window), the system prompt and the
+  messages the turn started with, the tool definitions, every tool result
+  handed back so far, and the text written so far. This overestimates what is
+  used, because results that are later condensed still count whole. The room
+  is divided among the agent calls still running, since a round's agent calls
+  run together.
+- **Fitted.** A reply may take half of that room (`REPLY_ROOM_SHARE`).
+  - **When it fits,** it comes back whole. A reply over 30,000 characters is
+    also saved as a file, as in D341.
+  - **When it doesn't,** the reply is condensed to its start and end
+    (`condense`, characters for tokens at the reply's own ratio). The whole
+    reply is saved to `agent-replies/*.md` and the result carries
+    `replyCut: true`, `replyFile`, and a `detail` giving both counts and the
+    path.
+  - Every result carries `context: { replyTokens, roomTokens }`.
+- **`missing` says how to get one.** Asking a name that isn't attached
+  answers `missing`, with how to add one: `add_agent` when the tick is on,
+  and the Agents tab when it's off. A model told to use "a new agent" tended
+  to call `ask_agent` with a name it made up.
+
+**Creating (`add_agent`).**
+- **The cause.** `add_agent` had an `enum` on `conversation` and refused a
+  call that passed both `conversation` and `title`. A model asked for a new
+  agent often filled `conversation` too, and a decoder held to the enum had
+  to put an existing id there. Either way the call was refused.
+- **The fix.**
+  - There's now a required `mode`: `attach` or `create`. Without one, a title
+    means create.
+  - `conversation` has no enum; the list stays in the description.
+  - Attaching by exact title works when exactly one conversation has it.
+  - `create` ignores `conversation`.
+
+**Update and delete (`chat/house-tools.js`).** Both are behind the same tick
+as `add_agent`, offered only once there is an agent, and never offered to a
+subagent turn.
+- **`update_agent { agent, conversation?, provider?, model?, own_model? }`**
+  - Points the row at another conversation. The row keeps its `#aN` name and
+    model choice. A conversation already attached gets `already_attached`,
+    the conversation itself gets refused, and an unknown one gets `missing`.
+  - Or changes the model: the provider must be working and the model must be
+    one it offers, and the old row's effort level and cache setting are
+    dropped. `own_model: true` goes back to the conversation's own model.
+  - The description lists working providers and their models (12 each), and
+    tells the model to change the model only when the user asks.
+  - It has no field for the title or the instruction.
+- **`remove_agent { agent }`**
+  - Filters the row out, the same way as the panel's ×. The conversation is
+    kept (`conversation.kept: true`).
+  - The result lists the new names, since the rows after it move up a
+    number. The description says to use it only when the user asks.
+- **The tick** is now "Let the model manage agents", and its caption says the
+  model never renames or deletes a conversation.
+
+Tests:
+- **`ask-agent.test.js`** (+5):
+  - a child that talks, runs `echo hi`, then answers returns only "The answer
+    is 42.";
+  - `finalAnswer` cases;
+  - with a 12,000-token window, a 6,000-word reply is cut to start and end,
+    the file has all of it, and `detail` gives the room and the path;
+  - a reply that fits reports both counts with no cut;
+  - `missing` points to `add_agent` or the Agents tab.
+- **`house-tools.test.js`** (+6, 2 changed):
+  - `add_agent` has no enum and a `mode`;
+  - the refusals with `mode`;
+  - create with `conversation` also set, create inferred from a title, and
+    attach by title;
+  - update and remove are offered only with an agent and with the tick;
+  - repoint;
+  - change model and back;
+  - a model change drops the old effort level and cache setting;
+  - the refusals, with no title field;
+  - remove keeps the conversation and renumbers;
+  - the tick's label.
+- **`shell-tool.test.js`:** the source-shape check now finds `runShellTool`
+  in `runTool`, which `dispatchTool` wraps.
+- **Mutation-checked.** Each of these makes the tests fail:
+  - returning every round's text;
+  - dropping `room`;
+  - never cutting;
+  - no title inference;
+  - a remove that changes nothing;
+  - keeping the old effort level and cache setting;
+  - accepting any model;
+  - no hint in `missing`.
+- **Full suite:** 1,999 total, 1,985 passing, 0 failing, 14 skipped. An
+  earlier run had one more failure that didn't come back.

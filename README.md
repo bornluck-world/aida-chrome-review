@@ -1049,20 +1049,39 @@ final reply comes back.
   was offered.
 - **Approvals come to you where you are.** A command the subagent wants to run
   is shown in the asking conversation, and Stop there stops the subagent too.
-- **The whole reply comes back.** It is never cut. A reply over 30,000
-  characters is also saved whole as a `.md` file in the asking conversation's
-  folder (`agent-replies/`), and its path comes back with it, because the
-  saved transcript keeps only the start and end of one that long.
+- **The final answer comes back, whole when it fits.** Only what the
+  subagent wrote after its last command is returned; what it said between
+  commands stays in its own conversation. The answer is measured against the
+  room the asking conversation has left in its model's window (shared among
+  agent calls running at the same time). When it fits, it comes back whole.
+  When it does not, its start and end come back, the whole answer is saved as
+  a `.md` file in the asking conversation's folder (`agent-replies/`), and the
+  result gives the file's path with both counts (`context.replyTokens`,
+  `context.roomTokens`). An answer over 30,000 characters is saved as a file
+  even when it fits, because the saved transcript keeps only its start and
+  end.
 - **Limits**, all optional in `config.json`:
   `"agents": { "maxAttached": 8, "maxRunning": 3 }`.
 
-**Let the model add agents** is a tick under the tab's heading, off until you
-tick it, per conversation. While it is on, the model is offered `add_agent` and
-can attach a conversation on its own, or create a new one with a title and an
-instruction; a new one answers with this conversation's model. An agent it adds
-is a row like any other, and the model can ask it in the same turn. It is told
-`already_attached`, `limit` or `missing` rather than failing. A subagent turn is
-never offered `add_agent`.
+**Let the model manage agents** is a tick under the tab's heading, off until you
+tick it, per conversation. While it is on, the model is offered:
+
+- **`add_agent`**: attach a conversation (`mode: "attach"`, by id or exact
+  title), or create a new one with a title and an instruction
+  (`mode: "create"`). A new one answers with this conversation's model.
+- **`update_agent`**: point an agent at another conversation (it keeps its
+  `#aN` name and model choice), or change the model it answers with
+  (`provider` and `model`, or `own_model: true`). The model is told to change
+  the model only when you ask.
+- **`remove_agent`**: take an agent off this tab when you ask. The
+  conversation itself is kept with its history, and the agents after it move
+  up a number.
+
+None of them renames or deletes a conversation. An agent added or changed is a
+row like any other, and the model can ask it in the same turn. It is told
+`already_attached`, `limit`, `missing` or `refused` rather than failing. A
+subagent turn is offered none of them. Asking a name that is not attached
+answers `missing`, with how to add it.
 
 ### Scheduler
 
