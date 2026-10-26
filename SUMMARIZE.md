@@ -18850,5 +18850,5 @@ exactly.
   - an IDE Claude turn still sends `thinkingBudget: 0`;
   - CLI Flash still sends `-1`.
 
-  Putting the budget back fails that test. The 15 files that drive the
+  Putting the budget back fails that test. The 6 files that drive the
   Antigravity provider or its thinking settings pass (199 tests).
