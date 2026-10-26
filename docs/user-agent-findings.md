@@ -4,7 +4,11 @@
 
 This adds the Antigravity CLI. The 2026-10-06 IDE, Claude and Codex findings below still stand.
 
-One capture of `agy.exe` with `proxy/capture.mjs start --app agy.exe --redact --for 10m`. It covered two commands: `agy -p "Reply with the single word: ok"` (answered `ok`) and `agy models`. Only request lines, `Host` and `User-Agent` were read from it. The capture was stopped, its CA was confirmed removed from the user trust store, and its folder was deleted: **no capture files are kept.**
+Two captures of `agy.exe` with `proxy/capture.mjs start --app agy.exe --redact --for 10m`:
+- **First capture:** `agy -p "Reply with the single word: ok"` (answered `ok`) and `agy models`. Only request lines, `Host` and `User-Agent` were read.
+- **Second capture:** the same prompt on `--model gemini-3.8-flash-high` and on `--model claude-sonnet-5-5-high`. Only the structure of the generation bodies was read (see *Generation body* below).
+
+Each capture was stopped, its CA was confirmed removed from the user trust store, and its folder was deleted: **no capture files are kept.**
 
 ### The install
 - **Binary:** `%LOCALAPPDATA%\agy\bin\agy.exe`, version `1.4.7` (`agy --version`), installed 2026-10-27. It is **not on PATH**.
@@ -61,12 +65,46 @@ So an IDE-client token is accepted under the CLI's identity. AIDA's 26 is the ba
   - `cl=` is sent only for a version whose build was captured (`1.4.7` → `1006008713`); any other version sends no `cl`.
   - Overrides go in `config.subs["antigravity-cli"]`: `userAgent`, `cliPath`, `cliVersion`.
 - **No `x-goog-api-client`** on any of its calls.
-- **Not compared yet:** the CLI's `streamGenerateContent` body (envelope, `labels`, `requestId`, `toolConfig`) was not read. AIDA sends the IDE's body shape for both.
+- **Its body** is the IDE's body shape, which differs from the CLI's in the ways listed in the next section.
 
-### Open
-- Whether the CLI's quota is separate from the IDE's for the same Google account (both read `retrieveUserQuotaSummary`).
-- Which OAuth client the CLI's own sign-in uses, and its token-request shape. A capture that spans a token refresh would show it.
-- The CLI's generation body, against the IDE's.
+### Generation body (second capture, 2026-10-27)
+Two `agy -p` turns, each a new conversation: one on `gemini-3.8-flash-high`, one on `claude-sonnet-5-5-high`. Each turn sent two `streamGenerateContent` requests: an `agent` request (the turn) and a `checkpoint` request. Bodies were read for structure only. Prompt and system text were counted, not read, and ids were compared as booleans.
+
+#### The `agent` request, against what AIDA sends
+| Field | CLI 1.4.7 | AIDA (the IDE's shape, for both subscriptions) |
+| --- | --- | --- |
+| Envelope | `project: "aicode-consumers"`, `model`, `userAgent: "antigravity"`, `requestType: "agent"` | Same |
+| `requestId` (top level) | `agent/<cascade_id>/<ms time>/<trajectory_id>/<step>`; step `1` on a conversation's first turn | Not sent |
+| `systemInstruction` | `role: "user"`, 31,231 characters | `role: "user"`, AIDA's own prompt |
+| `tools` | 12 entries, one function declaration each | One entry holding every declaration |
+| `toolConfig` | None | None unless a turn sets a tool choice. This matches the CLI; the IDE sent `VALIDATED` (2026-10-07). |
+| `sessionId` | `-3750763034362895579` on both turns: the FNV-1a empty-input constant, as the IDE sends | FNV-1a of the conversation id (D275) |
+| `labels` | `trajectory_id`, `cascade_id`, `root_cascade_id`, `request_id`, `last_step_index: "0"`, `model_enum` (`M318` flash-high, `M405` sonnet-high), `used_claude`, `used_claude_conservative`, `used_non_gemini_model` | `trajectory_id` only (D284) |
+| Flash `generationConfig` | `{ "maxOutputTokens": 65536, "thinkingConfig": { "includeThoughts": true, "thinkingBudget": -1 } }` | Same |
+| Claude `generationConfig` | `{ "maxOutputTokens": 128000, "thinkingConfig": { "includeThoughts": true, "thinkingLevel": "HIGH" } }`. **No `thinkingBudget`.** | Adds `"thinkingBudget": 0`, as the IDE sent (2026-10-07) |
+
+How the ids relate, on both turns:
+- `cascade_id` equals `root_cascade_id`.
+- `trajectory_id` is a different UUID.
+- `requestId`'s second segment is the `cascade_id` and its fourth the `trajectory_id`.
+- `labels.request_id` is `<trajectory_id>-0`.
+- The two `-p` runs had different cascades: each run is its own conversation.
+
+Unlike the IDE, there is no `last_execution_id` label.
+
+#### The `checkpoint` request
+One per turn. AIDA sends nothing like it.
+- **Envelope:** `model: "gemini-3.5-flash-lite"`, `requestType: "checkpoint"`, `requestId: "checkpoint/<uuid>"`.
+- **Body:** no `tools` and no `labels`. The system prompt is 520 characters and `sessionId` is the same constant.
+- **`generationConfig`:** `{ "thinkingConfig": { "includeThoughts": true, "thinkingLevel": "LOW" } }`, with no `maxOutputTokens`.
+
+#### Differences that could matter
+- **Claude's `thinkingBudget: 0`.** The CLI leaves it out, and the IDE sent it. AIDA's CLI subscription sends it, following the IDE. Not changed.
+- **The rest are fidelity only:** `requestId`, the extra labels, the `checkpoint` request, tools split per entry, and `sessionId`. D275 measured that `sessionId` does not affect caching. Whether the others affect anything was not tested.
+
+### Not pursued
+- **Quota:** whether the CLI's quota is separate from the IDE's for the same Google account (both read `retrieveUserQuotaSummary`). Not needed, by decision.
+- **Sign-in:** the CLI is for Google AI Pro and Ultra accounts only (stated by the user), so it is a sign-in of its own. AIDA's CLI card signs in on its own. Which of the binary's three OAuth clients the CLI uses, and its token-request shape, were not captured. AIDA uses the IDE's client, which the backend accepts under the CLI's header (above).
 
 ---
 
