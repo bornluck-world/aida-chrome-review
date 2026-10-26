@@ -107,6 +107,7 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     ${source('agentTuning')}
     ${line(/^const draftingInstruction = .*$/m)}
     ${line(/^const instructionOpen = .*$/m)}
+    ${source('subTypeOf')}
     ${source('displayChoiceLabel')}
     ${source('agentChoices')}
     ${source('agentModelSelect')}

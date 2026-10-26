@@ -38,7 +38,7 @@ export function createLimitsRefresher(ctx, { everyMs = REFRESH_EVERY_MS, now = D
   async function refresh(id) {
     const sub = ctx.subs?.get(id);
     if (!sub?.built || typeof sub.api?.fetchModels !== 'function') return null;
-    const token = await sub.auth.accessToken({ config: ctx.config, home: home() });
+    const token = await sub.auth.accessToken({ config: ctx.config, home: home(), account: id });
     // The same merge Refresh uses (D314): the backend decides, a hand-added
     // model stays, and the fallback is never saved.
     const available = await loadCatalog(ctx, id, sub, token);

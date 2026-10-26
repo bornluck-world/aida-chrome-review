@@ -10016,6 +10016,22 @@ let providerCache = [];
  */
 const SUB_TYPES = new Set(['antigravity', 'codex', 'claude']);
 
+/** The subscription an account belongs to: `claude-2` → `claude` (D344). */
+function subTypeOf(id) {
+  return String(id ?? '').replace(/-[2-9]$/, '');
+}
+
+/**
+ * A subscription provider as the picker names it: its type, and its handle
+ * once the type has a second account (D344) — `claude #m2`. With one account
+ * the handle says nothing, and every label would carry it.
+ */
+function subProviderName(item, providers) {
+  const type = item.type ?? subTypeOf(item.name);
+  const accounts = providers.filter((p) => p.type === type && p.ok !== false && p.connected !== false).length;
+  return accounts > 1 && item.handle ? `${type} ${item.handle}` : item.name;
+}
+
 /**
  * A model named the way OpenRouter already names one: `vendor/model`.
  *
@@ -10088,13 +10104,14 @@ function chatChoices(providers) {
     // anything leaves the machine. A subscription is its own kind: it is paid
     // for already, which is the distinction `api` fails to draw.
     const kind = SUB_TYPES.has(item.type) ? 'subs' : 'api';
+    const who = kind === 'subs' ? subProviderName(item, providers) : item.name;
     for (const entry of models) {
       const id = entry.id ?? entry;
       if (ticked && !ticked.has(id)) continue;
       choices.push({
         provider: item.name,
         model: id,
-        label: [kind, item.name, vendorModel(entry.vendor, id)].filter(Boolean).join(' · '),
+        label: [kind, who, vendorModel(entry.vendor, id)].filter(Boolean).join(' · '),
       });
     }
   }
@@ -10175,7 +10192,10 @@ function renderChatModels(providers) {
 /** `provider::model` read back out for a choice nothing offers any more. */
 function displayChoiceLabel(key) {
   const [provider, model] = String(key).split('::');
-  return `${provider} · ${model}`;
+  // A removed account (D344) is named by its handle, as it was in the list.
+  const type = subTypeOf(provider);
+  const who = type !== provider && SUB_TYPES.has(type) ? `${type} #m${provider.slice(type.length + 1)}` : provider;
+  return `${who} · ${model}`;
 }
 
 /** What is actually in force, against which a pending change is measured. */
@@ -15205,7 +15225,7 @@ async function renderSubQuota(box, id, already = null) {
       }
     }
   }
-  if (id !== 'codex' && id !== 'claude' && perModel?.length) {
+  if (subTypeOf(id) !== 'codex' && subTypeOf(id) !== 'claude' && perModel?.length) {
     const head = document.createElement('div');
     head.className = 'sub-subhead';
     head.textContent = 'Per model';
@@ -15348,6 +15368,8 @@ async function flushSubModels() {
 }
 
 function saveSubModels(id, models) {
+  // Another account's tick still waiting is saved now, not replaced.
+  if (pendingSubModels && pendingSubModels.id !== id) flushSubModels();
   pendingSubModels = { id, models };
   if (subModelsTimer) clearTimeout(subModelsTimer);
   subModelsTimer = setTimeout(async () => {
@@ -15389,7 +15411,8 @@ function subCard(sub, { saved = false } = {}) {
   dot.title = sub.built && sub.connected ? 'Signed in' : 'Not signed in';
   const title = document.createElement('span');
   title.className = 'sub-title';
-  title.textContent = sub.label;
+  // `#m1`, `#m2` once there are two of a type (D344), as the picker says them.
+  title.textContent = sub.accounts > 1 && sub.handle ? `${sub.label} ${sub.handle}` : sub.label;
 
   const state = document.createElement('span');
   state.className = 'sub-state';
@@ -15434,6 +15457,8 @@ function subCard(sub, { saved = false } = {}) {
     out.type = 'button';
     out.className = 'secondary danger sub-btn';
     out.textContent = 'Sign out';
+    // An account past the first is removed with its sign-in (D344).
+    if (sub.type && sub.id !== sub.type) out.title = `Sign out and remove ${sub.handle}`;
     out.addEventListener('click', async (e) => {
       e.preventDefault();
       // The button lives in the `<summary>` now, where a click would otherwise
@@ -15536,6 +15561,18 @@ function subCard(sub, { saved = false } = {}) {
     // conversation that has never chosen.
     status.append(refresh);
 
+    // Add account (D344): on the type's own card once it is signed in, since
+    // a second account is a second of something already here.
+    if (sub.connected && (!sub.type || sub.id === sub.type)) {
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'secondary sub-btn sub-add-account';
+      add.textContent = 'Add account';
+      add.title = `Sign in to another ${sub.label} account. In the browser, choose that account, or use a private window`;
+      add.addEventListener('click', () => connectSub(sub.id, add, note, { add: true }));
+      status.append(add);
+    }
+
     // Refetch: the one way tokens come in from the CLI's own file now — the
     // saved file is the only source otherwise. Then the Refresh above, so the
     // card and the agent both read what was copied.
@@ -15607,19 +15644,22 @@ function subCard(sub, { saved = false } = {}) {
  * agent's own server, so the panel cannot see it directly — it polls `/subs`
  * until `connected` flips, the same shape the launcher uses against `/health`.
  */
-async function connectSub(id, button, errorTarget = null) {
+async function connectSub(id, button, errorTarget = null, { add = false } = {}) {
+  const label = button.textContent;
   button.disabled = true;
   button.textContent = 'Opening sign-in…';
-  const res = await send(MSG.SUB_LOGIN, { id });
+  // Add account (D344) asks the agent for the next `#mN` and waits on that.
+  const res = await send(add ? MSG.SUB_ADD_ACCOUNT : MSG.SUB_LOGIN, { id });
   if (!res.ok) {
     // Into the body, never beside the button: the button sits in the `<summary>`
     // now, and a wrapped error message on that line would push the title and the
     // control apart — or be clipped by a card the user has folded shut.
     showError(errorTarget ?? button.parentElement, `Could not start sign-in: ${explainReply(res)}`);
     button.disabled = false;
-    button.textContent = 'Connect';
+    button.textContent = label;
     return;
   }
+  const waitFor = add ? res.data?.account ?? id : id;
   if (res.data?.connected) {
     loadSubs();
     loadProviders();
@@ -15645,13 +15685,13 @@ async function connectSub(id, button, errorTarget = null) {
       cancelSubPoll();
       cancel.remove();
       button.disabled = false;
-      button.textContent = 'Connect';
+      button.textContent = label;
     });
     // Beside Connect rather than replacing it, so what is being cancelled stays
     // legible: the disabled "Waiting for sign-in…" is the sentence, and this is
     // the way out of it. Into the action row, which is where Connect already is.
     button.parentElement.append(cancel);
-    pollSubs(id);
+    pollSubs(waitFor);
   }
 }
 

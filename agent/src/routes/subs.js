@@ -1,6 +1,7 @@
 import { Router } from 'express';
 
-import { subStatus, deleteSub, subSelection, setSubModels, hasSubSelection, subEffort, setSubEffort, reconnectSub, clearSubSelection, importCliCredentials, cliCredentialLabel } from '../subs/store.js';
+import { subStatus, deleteSub, subSelection, setSubModels, hasSubSelection, subEffort, setSubEffort, reconnectSub, clearSubSelection, importCliCredentials, cliCredentialLabel, readSub, replaceSub } from '../subs/store.js';
+import { accountType, accountHandle, isExtraAccount, nextAccount, sameAccountAs, beginSignIn, takeSignIn, MAX_ACCOUNTS } from '../subs/accounts.js';
 import { setSubExpanded } from '../panel-state.js';
 import { recordSubUserAgents } from '../subs/user-agent.js';
 import { log } from '../logger.js';
@@ -120,6 +121,12 @@ export function subsCallbackRoutes(ctx) {
       if (!sub) {
         return done('Sign-in failed', `Unknown subscription "${subId}".`, false);
       }
+      const home = ctx.config.home;
+      const type = accountType(subId);
+      // Which account this sign-in is for (D344): the type's first, unless Add
+      // account or a later account's Connect started it.
+      const account = takeSignIn(type);
+      const before = readSub(account, { home });
       const { email } = await sub.auth.exchangeCode({
         // Handed to every subscription, checked by the ones that sent it. It is
         // the provider echoing back what `authUrl` minted, so it is what tells
@@ -127,10 +134,24 @@ export function subsCallbackRoutes(ctx) {
         // loopback port.
         code,
         state,
-        redirectUri: redirectUri(ctx, subId),
+        redirectUri: redirectUri(ctx, type),
         config: ctx.config,
-        home: ctx.config.home,
+        home,
+        account,
       });
+      /*
+       * One person, one account slot. Two records holding one sign-in refresh
+       * it in turn, and a rotated refresh token signs the other out. Refused
+       * after the exchange, because the address is only known then, so the
+       * slot is put back as it was.
+       */
+      const twin = sameAccountAs(account, email, { home });
+      if (twin) {
+        replaceSub(account, before, { home });
+        sub.auth.forgetAccess?.({ home, account });
+        log.warn('sub_account_duplicate', { id: account, same: twin });
+        return done('Already signed in', `That account is already ${sub.label} ${accountHandle(twin)}. Sign in with another account.`, false);
+      }
       /*
        * Whatever was ticked belonged to whoever was signed in before.
        *
@@ -140,17 +161,21 @@ export function subsCallbackRoutes(ctx) {
        * account then kept the previous account's models in the dropdown, where
        * they do not answer.
        */
-      clearSubSelection(subId, { home: ctx.config.home });
+      clearSubSelection(account, { home });
+      // An account past the first is a provider of its own, built now so its
+      // models are in the picker without a restart.
+      if (isExtraAccount(account)) ctx.providers?.reload?.(account);
 
       // Default the Chat dropdown to this account's models, so it is populated
       // the moment the panel refreshes rather than empty until a box is ticked.
       // The access token was just cached by the exchange.
       try {
-        const token = await sub.auth.accessToken({ config: ctx.config, home: ctx.config.home });
-        await ensureDefaultSelection(ctx, subId, sub, token);
+        const token = await sub.auth.accessToken({ config: ctx.config, home, account });
+        await ensureDefaultSelection(ctx, account, sub, token);
       } catch { /* a failed default is not a failed sign-in */ }
-      log.info('sub_connected', { id: subId, email: email ? '<set>' : null });
-      return done(`Signed in to ${sub?.label || subId}`, 'You can close this window and return to AIDA.', true);
+      log.info('sub_connected', { id: account, email: email ? '<set>' : null });
+      const named = `${sub?.label || subId}${isExtraAccount(account) ? ` ${accountHandle(account)}` : ''}`;
+      return done(`Signed in to ${named}`, 'You can close this window and return to AIDA.', true);
     } catch (err) {
       log.warn('sub_callback_failed', { id: subId, code: err?.code, message: err?.message });
       // A rejected `state` already carries the sentence a person can act on —
@@ -172,7 +197,9 @@ export function subsCallbackRoutes(ctx) {
   // provider and the route that catches it cannot disagree — which would fail
   // as a 404 in the user's browser, after a consent they already gave.
   const claimed = new Set();
-  for (const { id } of ctx.subs.list()) {
+  // By type: every account of one shares its callback (D344).
+  for (const { id, type } of ctx.subs.list()) {
+    if (type && id !== type) continue;
     const path = ctx.subs.get(id)?.auth?.REDIRECT?.path;
     if (!path || claimed.has(path)) continue;
     claimed.add(path);
@@ -202,15 +229,48 @@ export function subsRoutes(ctx) {
    * the panel polls `/subs` until `connected` flips.
    */
   router.post('/subs/:id/login', (req, res) => {
-    const sub = ctx.subs.get(req.params.id);
-    if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
-    const reconnected = reconnectSub(req.params.id, { home: ctx.config.home });
-    if (reconnected) {
-      log.info('sub_reconnected', { id: req.params.id });
-      return res.json({ connected: true });
+    const id = req.params.id;
+    const sub = ctx.subs.get(id);
+    if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${id}".` });
+    const home = ctx.config.home;
+    if (isExtraAccount(id)) {
+      // An account past the first is added by Add account; this signs one
+      // that is there in again.
+      if (!subStatus(id, { home }).connected) {
+        return res.status(404).json({ error: 'unknown_account', detail: `No ${sub.label} ${accountHandle(id)}: add one with Add account.` });
+      }
+    } else {
+      const reconnected = reconnectSub(id, { home });
+      if (reconnected) {
+        log.info('sub_reconnected', { id });
+        return res.json({ connected: true });
+      }
     }
-    const url = sub.auth.authUrl({ redirectUri: redirectUri(ctx, req.params.id), config: ctx.config });
+    const type = accountType(id);
+    beginSignIn(type, id);
+    const url = sub.auth.authUrl({ redirectUri: redirectUri(ctx, type), config: ctx.config });
     res.json({ authUrl: url });
+  });
+
+  /**
+   * Add an account (D344): the lowest free `#mN` past the first, signed into
+   * through the type's own consent page. The account exists once the callback
+   * writes its record; until then there is nothing to list.
+   */
+  router.post('/subs/:id/accounts', (req, res) => {
+    const type = req.params.id;
+    const sub = ctx.subs.get(type);
+    if (!sub?.built || isExtraAccount(type)) {
+      return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${type}".` });
+    }
+    const next = nextAccount(type, { home: ctx.config.home });
+    if (!next) {
+      return res.status(409).json({ error: 'too_many_accounts', detail: `${sub.label} has ${MAX_ACCOUNTS} accounts already.` });
+    }
+    beginSignIn(type, next);
+    const url = sub.auth.authUrl({ redirectUri: redirectUri(ctx, type), config: ctx.config, addAccount: true });
+    log.info('sub_account_adding', { id: next });
+    res.json({ account: next, handle: accountHandle(next), authUrl: url });
   });
 
   /**
@@ -226,7 +286,7 @@ export function subsRoutes(ctx) {
     const home = ctx.config.home;
     try {
       const result = importCliCredentials(req.params.id, { home });
-      sub.auth.forgetAccess?.({ home });
+      sub.auth.forgetAccess?.({ home, account: req.params.id });
       log.info('sub_refetched', { id: req.params.id, from: result.from, created: result.created, changed: result.changed });
       res.json({ ...result, ...subStatus(req.params.id, { home }) });
     } catch (err) {
@@ -245,21 +305,27 @@ export function subsRoutes(ctx) {
   router.post('/subs/:id/reload', (req, res) => {
     const sub = ctx.subs.get(req.params.id);
     if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
-    sub.auth.forgetAccess?.({ home: ctx.config.home });
+    sub.auth.forgetAccess?.({ home: ctx.config.home, account: req.params.id });
     res.json({ reloaded: true, ...subStatus(req.params.id, { home: ctx.config.home }) });
   });
 
-  /** Sign out: drop the stored refresh token and the cached access token. */
+  /**
+   * Sign out: drop the stored refresh token and the cached access token. An
+   * account past the first goes with it, and its provider leaves the picker
+   * (D344).
+   */
   router.post('/subs/:id/logout', (req, res) => {
     const sub = ctx.subs.get(req.params.id);
     if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
-    sub.auth.forgetAccess?.({ home: ctx.config.home });
+    const extra = isExtraAccount(req.params.id);
+    sub.auth.forgetAccess?.({ home: ctx.config.home, account: req.params.id });
     // Before the record goes, and not only as part of it going: the store
     // rebuilds a record from a CLI credential file when it finds one, and a
     // signed-out subscription must not come back wearing the last account's
     // ticks. Harmless when the delete below removes the file outright.
     clearSubSelection(req.params.id, { home: ctx.config.home });
-    const had = deleteSub(req.params.id, { home: ctx.config.home });
+    const had = deleteSub(req.params.id, { home: ctx.config.home, mark: !extra });
+    if (extra) ctx.providers?.forget?.(req.params.id);
     log.info('sub_disconnected', { id: req.params.id, had });
     res.json({ connected: false });
   });
@@ -381,7 +447,7 @@ export function subsRoutes(ctx) {
   router.get('/subs/:id/quota', async (req, res) => {
     await withToken(ctx, req, res, async (sub, token) => {
       try {
-        recordSubUserAgents(req.params.id, { config: ctx.config, home: ctx.config.home });
+        recordSubUserAgents(accountType(req.params.id), { config: ctx.config, home: ctx.config.home, account: req.params.id });
       } catch (err) {
         // A quota reading is still worth having with a stale header, and this
         // route's job is the quota. Said out loud rather than swallowed,
@@ -389,7 +455,7 @@ export function subsRoutes(ctx) {
         // the subscription next.
         log.warn('sub_user_agent_not_recorded', { id: req.params.id, message: err?.message });
       }
-      return sub.api.fetchQuota(token, { config: ctx.config, home: ctx.config.home });
+      return sub.api.fetchQuota(token, { config: ctx.config, home: ctx.config.home, account: req.params.id });
     });
   });
 
@@ -413,7 +479,7 @@ async function withToken(ctx, req, res, handler) {
   if (!subStatus(req.params.id, { home: ctx.config.home }).connected) {
     return res.status(409).json({ error: 'not_connected', detail: `Not signed in to ${sub.label}.` });
   }
-  const opts = { config: ctx.config, home: ctx.config.home };
+  const opts = { config: ctx.config, home: ctx.config.home, account: req.params.id };
   try {
     const token = await sub.auth.accessToken(opts);
     let body = await askWith(handler, sub, token);
@@ -471,5 +537,6 @@ async function askWith(handler, sub, token) {
 /** What a sign-in the backend no longer takes says, with the way back. */
 export function signInExpired(id, sub) {
   const way = cliCredentialLabel(id) ? 'Refetch, or sign in again' : 'sign in again';
-  return `${sub?.label ?? id} sign-in expired: ${way}.`;
+  const who = isExtraAccount(id) ? `${sub?.label ?? accountType(id)} ${accountHandle(id)}` : (sub?.label ?? id);
+  return `${who} sign-in expired: ${way}.`;
 }

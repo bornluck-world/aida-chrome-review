@@ -205,10 +205,12 @@ function toAnthropicToolChoice(choice) {
 export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
   const home = config.home;
   const storeOpts = home ? { home } : {};
+  // Which account (D344): `claude-2` for a second one, the type for the first.
+  const account = config.account ?? SUB_ID;
   let active = typeof config.model === 'string' ? config.model : null;
 
-  const connected = () => Boolean(readSub(SUB_ID, storeOpts));
-  const offered = () => subSelection(SUB_ID, storeOpts);
+  const connected = () => Boolean(readSub(account, storeOpts));
+  const offered = () => subSelection(account, storeOpts);
 
   function currentModel() {
     const list = offered();
@@ -217,10 +219,10 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
   }
 
   function currentEffort() {
-    return config.effort ?? subEffort(SUB_ID, { ...storeOpts, fallback: DEFAULT_EFFORT });
+    return config.effort ?? subEffort(account, { ...storeOpts, fallback: DEFAULT_EFFORT });
   }
 
-  const limitsFor = (model) => subLimits(SUB_ID, model, storeOpts) ?? {};
+  const limitsFor = (model) => subLimits(account, model, storeOpts) ?? {};
   const limitsNow = () => limitsFor(currentModel());
   const billingHeader = () => config.subs?.claude?.billingHeader || CLAUDE_BILLING_HEADER;
 
@@ -231,7 +233,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
    * makes of the live one.
    */
   function wireSystem(system) {
-    const viaKey = isApiKey(readSub(SUB_ID, storeOpts)?.accessToken ?? '');
+    const viaKey = isApiKey(readSub(account, storeOpts)?.accessToken ?? '');
     const wire = withBillingHeader(system, { viaKey, header: billingHeader() });
     // Overview shows text; the wire's blocks are read in order, one per line.
     return Array.isArray(wire) ? wire.map((block) => block?.text ?? '').join('\n') : wire;
@@ -347,7 +349,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
 
     let token;
     try {
-      token = await accessToken({ home });
+      token = await accessToken({ home, account });
     } catch (err) {
       yield errorEvent(new ProviderError(err.code ?? 'oauth_failed', err.message));
       return;
@@ -440,7 +442,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     } else {
       headers['authorization'] = `Bearer ${token}`;
       headers['anthropic-beta'] = 'claude-code-20250219,oauth-2025-04-20';
-      headers['user-agent'] = subUserAgent(SUB_ID, { config, home });
+      headers['user-agent'] = subUserAgent(SUB_ID, { config, home, account });
     }
 
     let res = null;
@@ -477,7 +479,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
       if (res?.status === 401 && !viaKey && !refreshed) {
         refreshed = true;
         try {
-          const freshToken = await accessToken({ home, forceRefresh: true });
+          const freshToken = await accessToken({ home, forceRefresh: true, account });
           if (freshToken && freshToken !== token) {
             token = freshToken;
             headers['authorization'] = `Bearer ${freshToken}`;
@@ -513,7 +515,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
         yield { type: 'model_fallback', from: attemptedModel, to: HAIKU, reason: `HTTP ${res.status}` };
         attemptedModel = HAIKU;
         reqBody.model = attemptedModel;
-        const haikuMax = subLimits(SUB_ID, attemptedModel, storeOpts)?.maxOutputTokens ?? 64000;
+        const haikuMax = subLimits(account, attemptedModel, storeOpts)?.maxOutputTokens ?? 64000;
         if (reqBody.max_tokens > haikuMax) reqBody.max_tokens = haikuMax;
         attempt = -1; // three attempts of its own
         continue;
@@ -722,7 +724,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
   async function test() {
     if (!connected()) return { ok: false, code: 'not_connected', detail: 'Not signed in to Claude.' };
     try {
-      await accessToken({ home });
+      await accessToken({ home, account });
       return { ok: true };
     } catch (err) {
       return { ok: false, code: err.code ?? 'oauth_failed', detail: err.message };
@@ -742,7 +744,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     get model() { return currentModel(); },
     get contextTokens() { return limitsNow().contextTokens ?? 200000; },
     get models() {
-      return offered().map((id) => ({ id, vendor: 'anthropic', contextTokens: subLimits(SUB_ID, id, storeOpts)?.contextTokens }));
+      return offered().map((id) => ({ id, vendor: 'anthropic', contextTokens: subLimits(account, id, storeOpts)?.contextTokens }));
     },
     // Whether this subscription can answer at all. `currentModel()` falls back
     // to a hard-coded id when nothing is ticked, so a signed-out subscription

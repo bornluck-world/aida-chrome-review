@@ -108,7 +108,7 @@ export async function fetchEmail(accessToken, { fetchImpl = fetch, config = {}, 
   }
 }
 
-export async function exchangeCode({ code, state, redirectUri, config = {}, home, deps = {} } = {}) {
+export async function exchangeCode({ code, state, redirectUri, config = {}, home, deps = {}, account = SUB_ID } = {}) {
   const c = claudeConfig(config);
   // Before the network call, not after: a code that came back with the wrong
   // state is one this agent never asked for, and redeeming it would be the
@@ -145,9 +145,9 @@ export async function exchangeCode({ code, state, redirectUri, config = {}, home
    * later rather than immediately, and never with a blank in between.
    */
   const fetched = (await fetchEmail(data.access_token, { ...deps, config, home })) || data.email || null;
-  const email = fetched ?? (readSub(SUB_ID, home ? { home } : {})?.email ?? null);
+  const email = fetched ?? (readSub(account, home ? { home } : {})?.email ?? null);
 
-  saveSub(SUB_ID, {
+  saveSub(account, {
     refreshToken,
     accessToken: data.access_token,
     // Written here rather than left to merge: `saveSub` keeps a prior record's
@@ -173,40 +173,41 @@ export async function exchangeCode({ code, state, redirectUri, config = {}, home
    * token a moment later to pick default models, and an empty cache is what
    * turns that ask into the repair instead of an hour of waiting.
    */
-  if (fetched) cacheAccess(data.access_token || refreshToken, data.expires_in || 3600, home);
+  if (fetched) cacheAccess(data.access_token || refreshToken, data.expires_in || 3600, home, account);
   return { email, expiresAt: expiryFrom(data.expires_in) };
 }
 
 const cachedByHome = new Map();
 const SKEW_MS = 60_000;
 
-function cacheKey(home) {
-  return home ? String(home) : '__default__';
+/** Per home and per account (D344): two accounts of one type hold two tokens. */
+function cacheKey(home, account = SUB_ID) {
+  return `${home ? String(home) : '__default__'}|${account}`;
 }
 
 function expiryFrom(expiresIn) {
   return Date.now() + (Number(expiresIn) || 3600) * 1000;
 }
 
-function cacheAccess(token, expiresIn, home = null) {
-  cachedByHome.set(cacheKey(home), { token, expiresAt: expiryFrom(expiresIn) });
+function cacheAccess(token, expiresIn, home = null, account = SUB_ID) {
+  cachedByHome.set(cacheKey(home, account), { token, expiresAt: expiryFrom(expiresIn) });
 }
 
-function getCached(home = null) {
-  const entry = cachedByHome.get(cacheKey(home));
+function getCached(home = null, account = SUB_ID) {
+  const entry = cachedByHome.get(cacheKey(home, account));
   if (entry?.token && Date.now() < entry.expiresAt - SKEW_MS) {
     return entry.token;
   }
   return null;
 }
 
-export async function accessToken({ config = {}, home, deps = {}, forceRefresh = false } = {}) {
-  const cached = getCached(home);
+export async function accessToken({ config = {}, home, deps = {}, forceRefresh = false, account = SUB_ID } = {}) {
+  const cached = getCached(home, account);
   if (!forceRefresh && cached) return cached;
 
-  if (forceRefresh) forgetAccess({ home });
+  if (forceRefresh) forgetAccess({ home, account });
 
-  let stored = readSub(SUB_ID, home ? { home } : {});
+  let stored = readSub(account, home ? { home } : {});
   if (!stored) {
     const err = new Error('Not signed in to Claude.');
     err.code = 'not_connected';
@@ -215,13 +216,13 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
 
   const isExpired = stored.expiresAt && Date.now() >= stored.expiresAt - SKEW_MS;
   if (!forceRefresh && stored.accessToken && !isExpired) {
-    cacheAccess(stored.accessToken, stored.expiresAt ? Math.max(60, Math.floor((stored.expiresAt - Date.now()) / 1000)) : 3600, home);
+    cacheAccess(stored.accessToken, stored.expiresAt ? Math.max(60, Math.floor((stored.expiresAt - Date.now()) / 1000)) : 3600, home, account);
     if (emailIsStale(stored)) {
       fetchEmail(stored.accessToken, { ...deps, config, home }).then((em) => {
         if (em) {
           stored.email = em;
           stored.emailFrom = emailFingerprint(stored.refreshToken || stored.accessToken);
-          saveSub(SUB_ID, stored, home ? { home } : {});
+          saveSub(account, stored, home ? { home } : {});
         }
       }).catch(() => {});
     }
@@ -231,16 +232,16 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
   if (stored.refreshToken) {
     // One refresh at a time per home: the refresh token rotates, so a second
     // grant racing the first would spend a token that is already gone.
-    const key = cacheKey(home);
+    const key = cacheKey(home, account);
     if (!refreshing.has(key)) {
-      refreshing.set(key, refreshInto(stored, { config, home, deps }).finally(() => refreshing.delete(key)));
+      refreshing.set(key, refreshInto(stored, { config, home, deps, account }).finally(() => refreshing.delete(key)));
     }
     try {
       return await refreshing.get(key);
     } catch (refreshErr) {
-      const reRead = readSub(SUB_ID, home ? { home } : {});
+      const reRead = readSub(account, home ? { home } : {});
       if (reRead?.accessToken && reRead.accessToken !== stored.accessToken) {
-        cacheAccess(reRead.accessToken, 3600, home);
+        cacheAccess(reRead.accessToken, 3600, home, account);
         return reRead.accessToken;
       }
       if (stored.accessToken && !forceRefresh) {
@@ -260,7 +261,7 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
 const refreshing = new Map();
 
 /** Spend the stored refresh token, and write what comes back to `claude.json`. */
-async function refreshInto(stored, { config, home, deps }) {
+async function refreshInto(stored, { config, home, deps, account }) {
   const c = claudeConfig(config);
   const data = await tokenRequest(c, {
     client_id: c.clientId,
@@ -268,7 +269,7 @@ async function refreshInto(stored, { config, home, deps }) {
     refresh_token: stored.refreshToken,
   }, deps);
 
-  cacheAccess(data.access_token, data.expires_in, home);
+  cacheAccess(data.access_token, data.expires_in, home, account);
   stored.accessToken = data.access_token;
   if (data.refresh_token) stored.refreshToken = data.refresh_token;
   stored.expiresAt = expiryFrom(data.expires_in);
@@ -279,13 +280,13 @@ async function refreshInto(stored, { config, home, deps }) {
       stored.emailFrom = emailFingerprint(stored.refreshToken || stored.accessToken);
     }
   }
-  saveSub(SUB_ID, stored, home ? { home } : {});
+  saveSub(account, stored, home ? { home } : {});
   return data.access_token;
 }
 
-export function forgetAccess({ home } = {}) {
+export function forgetAccess({ home, account = SUB_ID } = {}) {
   if (home !== undefined && home !== null) {
-    cachedByHome.delete(cacheKey(home));
+    cachedByHome.delete(cacheKey(home, account));
   } else {
     cachedByHome.clear();
   }

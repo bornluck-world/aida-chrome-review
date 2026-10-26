@@ -346,12 +346,29 @@ export function subStatus(id, { home = aidaHome() } = {}) {
   return { connected: true, email: stored.email ?? null, connectedAt: stored.connectedAt ?? null };
 }
 
-export function deleteSub(id, { home = aidaHome() } = {}) {
+/**
+ * Put a record back exactly as it was read, or remove it when there was none:
+ * a sign-in refused after its exchange wrote (D344). Not `saveSub`, which
+ * merges into what is there.
+ */
+export function replaceSub(id, record, { home = aidaHome() } = {}) {
+  if (!isSubId(id)) return;
+  if (record) write(id, record, home);
+  else rmSync(file(id, home), { force: true });
+}
+
+/**
+ * Sign out. `mark` leaves a `.disconnected` beside it, so a CLI's file is not
+ * read back in as a fresh sign-in; an account past the first has no CLI file
+ * and is simply gone (D344).
+ */
+export function deleteSub(id, { home = aidaHome(), mark = true } = {}) {
   if (!isSubId(id)) return false;
   try {
     const p = file(id, home);
     const had = existsSync(p);
     if (had) rmSync(p);
+    if (!mark) return had;
     try {
       const dir = join(home, SUBS_DIR);
       mkdirSync(dir, { recursive: true, mode: 0o700 });

@@ -52,6 +52,8 @@ function liftPicker({
       constLine('ownCompaction'),
       constLine('SUB_TYPES'),
       constLine('choiceKey'),
+      slice('subTypeOf'),
+      slice('subProviderName'),
       slice('vendorModel'),
       slice('chatChoices'),
       slice('boundChoiceKey'),

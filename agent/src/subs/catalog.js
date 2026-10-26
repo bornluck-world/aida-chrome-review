@@ -50,7 +50,8 @@ export function mergeCatalog(saved, previous, fetched) {
  */
 export async function loadCatalog(ctx, id, sub, token) {
   const home = ctx.config.home;
-  const fetched = await sub.api.fetchModels(token, { config: ctx.config, home });
+  // `id` is the account (D344): its record names the account the list is for.
+  const fetched = await sub.api.fetchModels(token, { config: ctx.config, home, account: id });
   const valid = fetched && Array.isArray(fetched.models) && fetched.models.length > 0 && fetched.limits;
   if (!valid || fetched.fallback) {
     // A 401 rides along, so the route can refresh the token and ask again.

@@ -76,10 +76,12 @@ function toResponsesToolChoice(choice) {
 export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
   const home = config.home;
   const storeOpts = home ? { home } : {};
+  // Which account (D344): `codex-2` for a second one, the type for the first.
+  const account = config.account ?? SUB_ID;
   let active = typeof config.model === 'string' ? config.model : null;
 
-  const connected = () => Boolean(readSub(SUB_ID, storeOpts));
-  const offered = () => subSelection(SUB_ID, storeOpts);
+  const connected = () => Boolean(readSub(account, storeOpts));
+  const offered = () => subSelection(account, storeOpts);
 
   function currentModel() {
     const list = offered();
@@ -88,10 +90,10 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
   }
 
   function currentEffort() {
-    return config.effort ?? subEffort(SUB_ID, { ...storeOpts, fallback: DEFAULT_EFFORT });
+    return config.effort ?? subEffort(account, { ...storeOpts, fallback: DEFAULT_EFFORT });
   }
 
-  const limitsNow = () => subLimits(SUB_ID, currentModel(), storeOpts) ?? {};
+  const limitsNow = () => subLimits(account, currentModel(), storeOpts) ?? {};
 
   /**
    * The parameters a turn carries, and `stream` builds its body from this.
@@ -114,7 +116,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     // so it reads the one `accessToken` would return, in its order: a stored
     // access token first, then an API key.
     if (viaKey === null) {
-      const stored = readSub(SUB_ID, storeOpts);
+      const stored = readSub(account, storeOpts);
       viaKey = isApiKey(stored?.accessToken || stored?.apiKey || '');
     }
     let model = toWireModel(forModel || currentModel());
@@ -157,13 +159,13 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
 
     let token;
     try {
-      token = await accessToken({ home });
+      token = await accessToken({ home, account });
     } catch (err) {
       yield errorEvent(new ProviderError(err.code ?? 'oauth_failed', err.message));
       return;
     }
 
-    const stored = readSub(SUB_ID, storeOpts);
+    const stored = readSub(account, storeOpts);
     const viaKey = isApiKey(token);
     const accountId = stored?.accountId;
     // One resolution for the body and for Overview: the model, the rung and the
@@ -280,7 +282,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       const headers = {
         authorization: `Bearer ${token}`,
         'content-type': 'application/json',
-        'user-agent': subUserAgent(SUB_ID, { config, home }),
+        'user-agent': subUserAgent(SUB_ID, { config, home, account }),
       };
       if (accountId) headers['ChatGPT-Account-Id'] = accountId;
 
@@ -353,7 +355,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
 
           if (res.status === 401 && attempt === 0) {
             try {
-              const freshToken = await accessToken({ home, forceRefresh: true });
+              const freshToken = await accessToken({ home, forceRefresh: true, account });
               if (freshToken && freshToken !== token) {
                 token = freshToken;
                 headers.authorization = `Bearer ${freshToken}`;
@@ -535,7 +537,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         // Condense older tool results in-flight so long agentic loops stay within budget
         // The model's own window: a flat 1,050,000 put the half-window trigger
         // at 525,000 tokens whatever the model was (D278).
-        const contextLimit = subLimits(SUB_ID, model, storeOpts)?.contextTokens ?? 272_000;
+        const contextLimit = subLimits(account, model, storeOpts)?.contextTokens ?? 272_000;
       compactResponsesTools(inputItems, { contextLimit });
       }
     } else {
@@ -745,7 +747,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
   async function test() {
     if (!connected()) return { ok: false, code: 'not_connected', detail: 'Not signed in to Codex.' };
     try {
-      await accessToken({ home });
+      await accessToken({ home, account });
       return { ok: true };
     } catch (err) {
       return { ok: false, code: err.code ?? 'oauth_failed', detail: err.message };
@@ -768,7 +770,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       // The output ceiling rides here rather than on `describe`, which reports
       // only what a request carries — and no Codex request carries a cap.
       return offered().map((id) => {
-        const stated = subLimits(SUB_ID, id, storeOpts);
+        const stated = subLimits(account, id, storeOpts);
         return { id, vendor: 'openai', contextTokens: stated?.contextTokens, maxOutputTokens: stated?.maxOutputTokens };
       });
     },
@@ -786,7 +788,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       return {
         efforts: EFFORTS,
         effort: currentEffort(),
-        fastModels: offered().filter((id) => subLimits(SUB_ID, id, storeOpts)?.fast === true),
+        fastModels: offered().filter((id) => subLimits(account, id, storeOpts)?.fast === true),
       };
     },
     describe,

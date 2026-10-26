@@ -52,7 +52,7 @@ export function extractEmail(data = {}) {
   return data.email || null;
 }
 
-export async function exchangeCode({ code, redirectUri, config = {}, home, deps = {} } = {}) {
+export async function exchangeCode({ code, redirectUri, config = {}, home, deps = {}, account = SUB_ID } = {}) {
   const c = codexConfig(config);
   const data = await tokenRequest(c, {
     client_id: c.clientId,
@@ -63,7 +63,7 @@ export async function exchangeCode({ code, redirectUri, config = {}, home, deps 
 
   const refreshToken = data.refresh_token || data.access_token;
   const email = extractEmail(data);
-  saveSub(SUB_ID, {
+  saveSub(account, {
     refreshToken,
     accessToken: data.access_token,
     accountId: data.account_id,
@@ -75,27 +75,28 @@ export async function exchangeCode({ code, redirectUri, config = {}, home, deps 
   // and a 403 about permission can be answered by editing this file.
     ...deriveSubUserAgents(SUB_ID, config),
   }, home ? { home } : {});
-  cacheAccess(data.access_token || refreshToken, data.expires_in || 3600, home);
+  cacheAccess(data.access_token || refreshToken, data.expires_in || 3600, home, account);
   return { email, expiresAt: expiryFrom(data.expires_in) };
 }
 
 const cachedByHome = new Map();
 const SKEW_MS = 60_000;
 
-function cacheKey(home) {
-  return home ? String(home) : '__default__';
+/** Per home and per account (D344): two accounts of one type hold two tokens. */
+function cacheKey(home, account = SUB_ID) {
+  return `${home ? String(home) : '__default__'}|${account}`;
 }
 
 function expiryFrom(expiresIn) {
   return Date.now() + (Number(expiresIn) || 3600) * 1000;
 }
 
-function cacheAccess(token, expiresIn, home = null) {
-  cachedByHome.set(cacheKey(home), { token, expiresAt: expiryFrom(expiresIn) });
+function cacheAccess(token, expiresIn, home = null, account = SUB_ID) {
+  cachedByHome.set(cacheKey(home, account), { token, expiresAt: expiryFrom(expiresIn) });
 }
 
-function getCached(home = null) {
-  const entry = cachedByHome.get(cacheKey(home));
+function getCached(home = null, account = SUB_ID) {
+  const entry = cachedByHome.get(cacheKey(home, account));
   if (entry?.token && Date.now() < entry.expiresAt - SKEW_MS) {
     return entry.token;
   }
@@ -124,13 +125,13 @@ const refreshing = new Map();
  * file. Nothing is read from `~/.codex` here: that file seeds a record that
  * does not exist yet, and is not consulted after.
  */
-export async function accessToken({ config = {}, home, deps = {}, forceRefresh = false } = {}) {
-  const cached = getCached(home);
+export async function accessToken({ config = {}, home, deps = {}, forceRefresh = false, account = SUB_ID } = {}) {
+  const cached = getCached(home, account);
   if (!forceRefresh && cached) return cached;
 
-  if (forceRefresh) forgetAccess({ home });
+  if (forceRefresh) forgetAccess({ home, account });
 
-  const stored = readSub(SUB_ID, home ? { home } : {});
+  const stored = readSub(account, home ? { home } : {});
   if (!stored) {
     const err = new Error('Not signed in to Codex.');
     err.code = 'not_connected';
@@ -141,11 +142,11 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
   const usable = stored.accessToken && (expiresAt === null || Date.now() < expiresAt - SKEW_MS);
   if (usable && !(forceRefresh && stored.refreshToken)) {
     const left = expiresAt === null ? 3600 : (expiresAt - Date.now()) / 1000;
-    cacheAccess(stored.accessToken, Math.min(3600, left), home);
+    cacheAccess(stored.accessToken, Math.min(3600, left), home, account);
     const em = extractEmail({ access_token: stored.accessToken });
     if (em && stored.email !== em) {
       stored.email = em;
-      saveSub(SUB_ID, stored, home ? { home } : {});
+      saveSub(account, stored, home ? { home } : {});
     }
     return stored.accessToken;
   }
@@ -153,9 +154,9 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
   if (!stored.accessToken && stored.apiKey) return stored.apiKey;
 
   if (stored.refreshToken) {
-    const key = cacheKey(home);
+    const key = cacheKey(home, account);
     if (!refreshing.has(key)) {
-      refreshing.set(key, refreshInto(stored, { config, home, deps }).finally(() => refreshing.delete(key)));
+      refreshing.set(key, refreshInto(stored, { config, home, deps, account }).finally(() => refreshing.delete(key)));
     }
     try {
       return await refreshing.get(key);
@@ -173,7 +174,7 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
   throw err;
 }
 
-async function refreshInto(stored, { config, home, deps }) {
+async function refreshInto(stored, { config, home, deps, account }) {
   const c = codexConfig(config);
   const data = await tokenRequest(c, {
     client_id: c.clientId,
@@ -186,18 +187,18 @@ async function refreshInto(stored, { config, home, deps }) {
     throw err;
   }
   const exp = tokenExpiry(data.access_token);
-  cacheAccess(data.access_token, data.expires_in || (exp ? (exp - Date.now()) / 1000 : 3600), home);
+  cacheAccess(data.access_token, data.expires_in || (exp ? (exp - Date.now()) / 1000 : 3600), home, account);
   const next = { ...stored, accessToken: data.access_token };
   if (data.refresh_token) next.refreshToken = data.refresh_token;
   const email = extractEmail(data);
   if (email) next.email = email;
-  saveSub(SUB_ID, next, home ? { home } : {});
+  saveSub(account, next, home ? { home } : {});
   return data.access_token;
 }
 
-export function forgetAccess({ home } = {}) {
+export function forgetAccess({ home, account = SUB_ID } = {}) {
   if (home !== undefined && home !== null) {
-    cachedByHome.delete(cacheKey(home));
+    cachedByHome.delete(cacheKey(home, account));
   } else {
     cachedByHome.clear();
   }

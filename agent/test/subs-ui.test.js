@@ -54,7 +54,7 @@ function liftQuota({ reply }) {
   const send = async (type, payload) => { calls.push({ type, payload }); return reply(calls.length); };
   const renderSubQuota = new Function(
     'document', 'send', 'MSG', 'explainReply',
-    `${slice('quotaBar')}\n${slice('resetHint')}\n${slice('renderSubQuota')}\nreturn renderSubQuota;`,
+    `${slice('subTypeOf')}\n${slice('quotaBar')}\n${slice('resetHint')}\n${slice('renderSubQuota')}\nreturn renderSubQuota;`,
   )(document, send, { SUB_QUOTA: 'aida/subQuota' }, (r) => r.error ?? 'failed');
   return { renderSubQuota, document, calls };
 }
@@ -187,7 +187,7 @@ test('a Refresh is marked as one, and a first open is not (both ask the backend 
   };
   const renderSubDetail = new Function(
     'document', 'send', 'MSG', 'explainReply', 'showError', 'loadProviders', 'saveSubModels', 'tokens',
-    `${slice('quotaBar')}\n${slice('resetHint')}\n${slice('renderSubQuota')}\n${slice('renderSubDetail')}\nreturn renderSubDetail;`,
+    `${slice('subTypeOf')}\n${slice('quotaBar')}\n${slice('resetHint')}\n${slice('renderSubQuota')}\n${slice('renderSubDetail')}\nreturn renderSubDetail;`,
   )(document, send, { SUB_MODELS: 'aida/subModels', SUB_QUOTA: 'aida/subQuota' }, (r) => r.error, () => {}, () => {}, () => {}, () => null);
 
   const body = document.createElement('div');
@@ -203,7 +203,7 @@ function liftDetail(reply) {
   const send = async (type) => (type === 'aida/subModels' ? { ok: true, data: reply } : { ok: true, data: {} });
   const renderSubDetail = new Function(
     'document', 'send', 'MSG', 'explainReply', 'showError', 'loadProviders', 'saveSubModels', 'tokens',
-    `${slice('quotaBar')}\n${slice('resetHint')}\n${slice('renderSubQuota')}\n${slice('renderSubDetail')}\nreturn renderSubDetail;`,
+    `${slice('subTypeOf')}\n${slice('quotaBar')}\n${slice('resetHint')}\n${slice('renderSubQuota')}\n${slice('renderSubDetail')}\nreturn renderSubDetail;`,
   )(document, send, { SUB_MODELS: 'aida/subModels', SUB_QUOTA: 'aida/subQuota' }, (r) => r.error, () => {}, () => {}, () => {}, () => null);
   return { document, renderSubDetail };
 }
@@ -443,4 +443,139 @@ test('a card records only a fold somebody performed, not the one the paint queue
   // The old in-memory scrape is gone: it only survived a redraw, and it could
   // only remember *open*, so a card just folded shut sprang back.
   assert.doesNotMatch(slice('loadSubs'), /details\[open\]/);
+});
+
+/* ---------- more than one account per subscription (D344) ---------- */
+
+function liftChoices() {
+  const subTypes = panelJs.match(/^const SUB_TYPES = .*$/m)[0];
+  return new Function(
+    `${subTypes}\n${slice('subTypeOf')}\n${slice('subProviderName')}\n${slice('vendorModel')}\n${slice('chatChoices')}\n${slice('displayChoiceLabel')}\n`
+    + 'return { chatChoices, displayChoiceLabel, subTypeOf };',
+  )();
+}
+
+test('the picker names an account by its handle once its type has two', () => {
+  const { chatChoices } = liftChoices();
+  const sub = (name, type, handle, models, connected = true) => ({ name, type, handle, connected, ok: true, models });
+  const opus = [{ id: 'claude-opus-5', vendor: 'anthropic' }];
+  const luna = [{ id: 'gpt-5.6-luna', vendor: 'openai' }];
+  const labels = chatChoices([
+    sub('claude', 'claude', '#m1', opus),
+    sub('claude-2', 'claude', '#m2', opus),
+    sub('codex', 'codex', '#m1', luna),
+    sub('codex-2', 'codex', '#m2', luna, false),
+  ]).map((c) => [c.provider, c.label]);
+  assert.deepEqual(labels, [
+    ['claude', 'subs · claude #m1 · anthropic/claude-opus-5'],
+    ['claude-2', 'subs · claude #m2 · anthropic/claude-opus-5'],
+    ['codex', 'subs · codex · openai/gpt-5.6-luna'],
+  ], 'Codex has one account signed in, so it says nothing about accounts');
+});
+
+test('a conversation on a removed account names it by its handle, as unavailable', () => {
+  const { displayChoiceLabel, subTypeOf } = liftChoices();
+  assert.equal(displayChoiceLabel('claude-3::claude-opus-5'), 'claude #m3 · claude-opus-5');
+  assert.equal(displayChoiceLabel('claude::claude-opus-5'), 'claude · claude-opus-5');
+  assert.equal(displayChoiceLabel('openrouter::openai/gpt-5'), 'openrouter · openai/gpt-5');
+  assert.equal(subTypeOf('antigravity-9'), 'antigravity');
+  assert.equal(subTypeOf('codex'), 'codex');
+});
+
+function liftConnect({ reply }) {
+  const seen = { sent: [], tabs: [], polled: [], errors: [] };
+  const connectSub = new Function(
+    'send', 'MSG', 'chrome', 'pollSubs', 'cancelSubPoll', 'loadSubs', 'loadProviders', 'showError', 'explainReply', 'document',
+    `${slice('connectSub')}\nreturn connectSub;`,
+  )(
+    async (type, body) => { seen.sent.push({ type, body }); return reply(); },
+    { SUB_LOGIN: 'aida/subLogin', SUB_ADD_ACCOUNT: 'aida/subAddAccount' },
+    { tabs: { create: ({ url }) => seen.tabs.push(url) } },
+    (id) => seen.polled.push(id),
+    () => {},
+    () => {},
+    () => {},
+    (_target, text) => seen.errors.push(text),
+    (r) => r.error ?? 'failed',
+    { createElement: () => ({ addEventListener() {}, remove() {} }) },
+  );
+  const row = { kids: [], append(n) { this.kids.push(n); } };
+  const button = { textContent: 'Add account', disabled: false, parentElement: row };
+  return { connectSub, seen, button };
+}
+
+test('Add account asks for the next #mN, opens its sign-in, and waits on that account', async () => {
+  const { connectSub, seen, button } = liftConnect({
+    reply: () => ({ ok: true, data: { account: 'claude-2', handle: '#m2', authUrl: 'https://claude.ai/oauth?x' } }),
+  });
+  await connectSub('claude', button, null, { add: true });
+  assert.deepEqual(seen.sent, [{ type: 'aida/subAddAccount', body: { id: 'claude' } }]);
+  assert.deepEqual(seen.tabs, ['https://claude.ai/oauth?x']);
+  assert.deepEqual(seen.polled, ['claude-2'], 'the new account, not the type');
+  assert.equal(button.textContent, 'Waiting for sign-in…');
+});
+
+test('a refused Add account puts its own label back, and says why', async () => {
+  const { connectSub, seen, button } = liftConnect({ reply: () => ({ ok: false, error: 'too_many_accounts' }) });
+  await connectSub('claude', button, null, { add: true });
+  assert.equal(button.textContent, 'Add account');
+  assert.equal(button.disabled, false);
+  assert.match(seen.errors[0], /too_many_accounts/);
+});
+
+/** A document with enough of a node to build a whole subscription card into. */
+function cardDom() {
+  const make = (tag) => ({
+    tag,
+    className: '',
+    textContent: '',
+    title: '',
+    dataset: {},
+    style: {},
+    children: [],
+    attrs: {},
+    handlers: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    append(...kids) { this.children.push(...kids); },
+    insertBefore(kid, ref) {
+      const i = this.children.indexOf(ref);
+      this.children.splice(i < 0 ? this.children.length : i, 0, kid);
+    },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    addEventListener(type, fn) { this.handlers[type] = fn; },
+  });
+  return { createElement: make };
+}
+
+function liftCard() {
+  const document = cardDom();
+  return new Function(
+    'document', 'send', 'MSG', 'subFolds', 'subStartsOpen', 'connectSub', 'flushSubModels', 'loadSubs', 'loadProviders',
+    'renderSubDetail', 'showError', 'explainReply', 'subRefetchNote',
+    `${slice('subCard')}\nreturn subCard;`,
+  )(document, async () => ({ ok: true }), {}, new Map(), () => false, () => {}, async () => {}, () => {}, () => {},
+    async () => {}, () => {}, () => '', () => '');
+}
+
+const buttonsOf = (card) => flatten(card).filter((n) => n.tag === 'button');
+const titleOf = (card) => flatten(card).find((n) => n.className === 'sub-title').textContent;
+
+test('each account is its own card: #m1 adds accounts, #m2 has no Refetch and leaves on Sign out', () => {
+  const subCard = liftCard();
+  const base = { built: true, connected: true, label: 'Anthropic Claude', email: 'one@example.com' };
+  const first = subCard({ ...base, id: 'claude', type: 'claude', handle: '#m1', accounts: 2, cliFile: '~/.claude/.credentials.json' });
+  const second = subCard({ ...base, id: 'claude-2', type: 'claude', handle: '#m2', accounts: 2, cliFile: null, email: 'two@example.com' });
+
+  assert.equal(titleOf(first), 'Anthropic Claude #m1');
+  assert.equal(titleOf(second), 'Anthropic Claude #m2');
+  assert.deepEqual(buttonsOf(first).map((b) => b.textContent), ['Sign out', 'Refetch', 'Refresh', 'Add account']);
+  assert.deepEqual(buttonsOf(second).map((b) => b.textContent), ['Sign out', 'Refresh']);
+  assert.equal(buttonsOf(second)[0].title, 'Sign out and remove #m2');
+
+  const alone = subCard({ ...base, id: 'codex', type: 'codex', handle: '#m1', accounts: 1, cliFile: null, label: 'OpenAI Codex' });
+  assert.equal(titleOf(alone), 'OpenAI Codex', 'one account: no handle to tell apart');
+  assert.ok(buttonsOf(alone).some((b) => b.textContent === 'Add account'));
+
+  const out = subCard({ ...base, id: 'codex', type: 'codex', handle: '#m1', accounts: 1, connected: false, label: 'OpenAI Codex' });
+  assert.ok(!buttonsOf(out).some((b) => b.textContent === 'Add account'), 'signed out: sign in first');
 });

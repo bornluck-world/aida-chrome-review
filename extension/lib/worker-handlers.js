@@ -25,6 +25,7 @@ export function createHandlers(extras = {}) {
     [MSG.PROVIDERS]: () => agent.providers(),
     [MSG.SUBS]: () => agent.subs(),
     [MSG.SUB_LOGIN]: ({ id }) => agent.subLogin(id),
+    [MSG.SUB_ADD_ACCOUNT]: ({ id }) => agent.subAddAccount(id),
     [MSG.SUB_LOGOUT]: ({ id }) => agent.subLogout(id),
     [MSG.SUB_MODELS]: ({ id, saved }) => agent.subModels(id, { saved: saved === true }),
     [MSG.SUB_QUOTA]: ({ id }) => agent.subQuota(id),

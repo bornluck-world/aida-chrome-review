@@ -15,6 +15,7 @@ export const MSG = {
   // tab; a built one can be connected, its models and quota read.
   SUBS: 'aida/subs',
   SUB_LOGIN: 'aida/subLogin',
+  SUB_ADD_ACCOUNT: 'aida/subAddAccount',
   SUB_LOGOUT: 'aida/subLogout',
   SUB_MODELS: 'aida/subModels',
   SUB_QUOTA: 'aida/subQuota',

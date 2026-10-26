@@ -5,6 +5,7 @@ import { createOpenAICompatProvider } from './openai-compat.js';
 import { createLocalProvider } from './local.js';
 import { createAntigravityProvider } from './antigravity.js';
 import { SUB_IDS } from '../subs/index.js';
+import { accountType, accountNumber, accountHandle, isExtraAccount, extraAccounts } from '../subs/accounts.js';
 import { ProviderError } from './base.js';
 import { resolveApiEntry } from './api-catalog.js';
 import { providerKey, keySource } from './keys.js';
@@ -24,6 +25,9 @@ import { providerKey, keySource } from './keys.js';
  * carries no meaning; these three are the built-in ids the registry defines.
  */
 export const SUB_NAMES = SUB_IDS;
+
+/** A subscription's account past the first (`claude-2`), by its provider name (D344). */
+const isSubAccount = (name) => isExtraAccount(name) && SUB_NAMES.has(accountType(name));
 
 const FACTORIES = {
   anthropic: createAnthropicProvider,
@@ -57,8 +61,19 @@ export function createRegistry(config) {
    * nothing references it any more. So the old instance is disposed first, and
    * only the named entry is touched.
    */
+  /**
+   * An account past the first has no config entry of its own (D344). It is its
+   * type's entry — a model named there applies to every account — plus which
+   * account it is, and it exists while its record does.
+   */
+  function accountEntry(name) {
+    if (!isSubAccount(name)) return null;
+    const type = accountType(name);
+    return { ...(config.providers?.[type] ?? {}), type, account: name };
+  }
+
   function build(name) {
-    const entry = config.providers?.[name];
+    const entry = config.providers?.[name] ?? accountEntry(name);
     if (!entry) {
       broken.set(name, { code: 'unknown_provider', detail: `No provider named "${name}".` });
       return;
@@ -127,6 +142,10 @@ export function createRegistry(config) {
   }
 
   for (const name of Object.keys(config.providers ?? {})) build(name);
+  // Every signed-in account past the first, as a provider of its type.
+  for (const type of SUB_NAMES) {
+    for (const name of extraAccounts(type, config.home ? { home: config.home } : {})) build(name);
+  }
 
   /**
    * Marks a provider added from Models → API, so the panel can offer to remove
@@ -204,7 +223,7 @@ export function createRegistry(config) {
       // The panel polls this, so a key dropped into a file shows up as a
       // working provider on the next refresh rather than at the next restart.
       revive();
-      return [
+      return inAccountOrder([
         ...[...providers.values()].map((p) => ({
           name: p.name,
           type: p.type,
@@ -238,6 +257,9 @@ export function createRegistry(config) {
           ...(p.type === 'local'
             ? { modelFile: p.modelFile, expectedBytes: p.expectedBytes }
             : {}),
+          // Which account of its type a subscription is, as the panel shows it
+          // (D344): `#m1` for the type itself.
+          ...(SUB_NAMES.has(p.type) ? { handle: accountHandle(p.name) } : {}),
         })),
         ...[...broken.entries()].map(([name, why]) => ({
           name,
@@ -251,7 +273,7 @@ export function createRegistry(config) {
           key: keySource(name, config.providers?.[name]?.type ?? 'openai-compat'),
           ...endpointOf(name),
         })),
-      ];
+      ]);
     },
     get size() {
       return providers.size;
@@ -260,3 +282,18 @@ export function createRegistry(config) {
 }
 
 export { ProviderError };
+
+/**
+ * Each account right after its type (D344): `claude`, `claude-2`, `claude-3`,
+ * then whatever came next. An account is built after every configured
+ * provider, so in build order it would trail the whole list.
+ */
+function inAccountOrder(rows) {
+  const at = new Map(rows.map((r, i) => [r.name, i]));
+  const place = (r, i) => {
+    if (!isSubAccount(r.name)) return i;
+    const base = at.get(accountType(r.name));
+    return base === undefined ? i : base + accountNumber(r.name) / 10;
+  };
+  return rows.map((r, i) => [place(r, i), r]).sort((a, b) => a[0] - b[0]).map(([, r]) => r);
+}

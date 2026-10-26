@@ -1,5 +1,6 @@
 import { subStatus, subEffort, cliCredentialLabel } from './store.js';
 import { subsExpanded } from '../panel-state.js';
+import { accountType, accountHandle, extraAccounts, isExtraAccount } from './accounts.js';
 import * as antigravityAuth from './antigravity/auth.js';
 import * as antigravityApi from './antigravity/api.js';
 import * as codexAuth from './codex/auth.js';
@@ -66,31 +67,49 @@ export const SUB_IDS = new Set(DESCRIPTORS.map((d) => d.id));
 
 export function createSubs(config = {}) {
   return {
-    /** Descriptor lookup for the route layer. Null for an unknown id. */
+    /**
+     * Descriptor lookup for the route layer. Null for an unknown id. An
+     * account past the first (`claude-2`) answers with its type's (D344).
+     */
     get(id) {
-      return byId.get(id) ?? null;
+      return byId.get(id) ?? (isExtraAccount(id) ? byId.get(accountType(id)) ?? null : null);
     },
 
     /**
      * What the panel draws: every subscription, whether it is built, and — for
      * the ones that are — whether it is connected and as whom. Never a token.
+     *
+     * One entry per account (D344): a type's first, then each signed-in
+     * account past it, each with its `type`, its `handle` (`#m2`) and how many
+     * accounts the type has.
      */
     list() {
       const opts = config.home ? { home: config.home } : {};
       // Read once for the whole list rather than per card: it is one file, and
       // the answer has to be the same for every row drawn from this paint.
       const folded = subsExpanded(opts);
-      return DESCRIPTORS.map((d) => {
+      return DESCRIPTORS.flatMap((d) => {
+        if (!d.built) {
+          const expanded = typeof folded[d.id] === 'boolean' ? folded[d.id] : null;
+          return [{ id: d.id, type: d.id, label: d.label, built: false, connected: false, expanded }];
+        }
+        const ids = [d.id, ...extraAccounts(d.id, opts)];
+        return ids.map((id) => account(d, id, ids.length));
+      });
+
+      function account(d, id, accounts) {
         // `null`, not `false`. Absent means nobody has folded this card either
         // way, and the panel's own rule — a connected card opens — is what
         // should apply then. `false` would say "left shut", which is a
         // different thing and would fold every connected card on first sight.
-        const expanded = typeof folded[d.id] === 'boolean' ? folded[d.id] : null;
-        if (!d.built) return { id: d.id, label: d.label, built: false, connected: false, expanded };
-        const status = subStatus(d.id, opts);
-        const effort = subEffort(d.id, { ...opts, fallback: d.defaultEffort, efforts: d.efforts });
+        const expanded = typeof folded[id] === 'boolean' ? folded[id] : null;
+        const status = subStatus(id, opts);
+        const effort = subEffort(id, { ...opts, fallback: d.defaultEffort, efforts: d.efforts });
         return {
-          id: d.id,
+          id,
+          type: d.id,
+          handle: accountHandle(id),
+          accounts,
           label: d.label,
           built: true,
           connected: status.connected,
@@ -101,10 +120,11 @@ export function createSubs(config = {}) {
           // choice rather than assuming every sub offers the same six.
           efforts: d.efforts ?? null,
           // The CLI file a Refetch copies tokens from, as `~/…`; `null` for a
-          // subscription with none (Antigravity), which gets no such button.
-          cliFile: cliCredentialLabel(d.id),
+          // subscription with none (Antigravity), and for an account past the
+          // first, which gets no such button.
+          cliFile: cliCredentialLabel(id),
         };
-      });
+      }
     },
 
     /** The merged config passed through to a descriptor's auth/api calls. */

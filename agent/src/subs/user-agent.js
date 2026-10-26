@@ -117,11 +117,12 @@ export function deriveSubUserAgents(id, config = {}) {
  * `'api'` value rather than to nothing, because a request with no `User-Agent`
  * is the case these backends refuse hardest.
  */
-export function subUserAgent(id, { kind = 'api', config = {}, home = config.home } = {}) {
+export function subUserAgent(id, { kind = 'api', config = {}, home = config.home, account = id } = {}) {
   const field = kind === 'auth' && DERIVERS[id]?.auth ? 'authUserAgent' : 'userAgent';
   let stored = null;
   try {
-    stored = usable(readSub(id, home ? { home } : {})?.[field]);
+    // The account's own record (D344); what is derived is by type.
+    stored = usable(readSub(account, home ? { home } : {})?.[field]);
   } catch { /* Nothing signed in, or a record that will not parse: fall through. */ }
   const stated = usable(config.subs?.[id]?.[field]);
   return stored ?? stated ?? deriveSubUserAgents(id, config)[field] ?? FLOORS[id]?.() ?? null;
@@ -151,13 +152,13 @@ const FLOORS = {
  * subscription nobody has signed into has no place to keep this, and creating
  * one would invent a connection.
  */
-export function recordSubUserAgents(id, { config = {}, home = config.home } = {}) {
+export function recordSubUserAgents(id, { config = {}, home = config.home, account = id } = {}) {
   if (!DERIVERS[id]) return null;
   if (id === 'antigravity') resetUserAgentCache();
-  const stored = readSub(id, home ? { home } : {});
+  const stored = readSub(account, home ? { home } : {});
   if (!stored) return null;
   const derived = deriveSubUserAgents(id, config);
   if (!Object.keys(derived).length) return null;
-  saveSub(id, { ...stored, ...derived }, home ? { home } : {});
+  saveSub(account, { ...stored, ...derived }, home ? { home } : {});
   return derived;
 }

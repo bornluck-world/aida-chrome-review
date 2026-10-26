@@ -354,6 +354,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
   // override and in tests, where `aidaHome()` and the agent's home diverge.
   const home = config.home;
   const storeOpts = home ? { home } : {};
+  // Which account (D344): `antigravity-2` for a second one, the type for the first.
+  const account = config.account ?? SUB_ID;
   const c = antigravityConfig({ subs: { antigravity: config.antigravity ?? {} } });
   // Only reached when the backend has stated nothing and the config asks for
   // nothing — a floor, not a policy.
@@ -374,8 +376,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
   // reset below whenever it is no longer among the ticked models.
   let active = typeof config.model === 'string' ? config.model : null;
 
-  const connected = () => Boolean(readSub(SUB_ID, storeOpts));
-  const offered = () => subSelection(SUB_ID, storeOpts);
+  const connected = () => Boolean(readSub(account, storeOpts));
+  const offered = () => subSelection(account, storeOpts);
 
   /** The model a turn would go to: the active choice if still ticked, else the first ticked. */
   function currentModel() {
@@ -395,7 +397,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
    * back `Request contains an invalid argument`. The subscription resells
    * three houses' models; one set of numbers for all of them was never right.
    */
-  const limitsFor = (model) => subLimits(SUB_ID, model, storeOpts) ?? {};
+  const limitsFor = (model) => subLimits(account, model, storeOpts) ?? {};
   const limitsNow = () => limitsFor(currentModel());
 
   /**
@@ -491,7 +493,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
 
     let token;
     try {
-      token = await accessToken({ home });
+      token = await accessToken({ home, account });
     } catch (err) {
       yield errorEvent(new ProviderError(err.code ?? 'oauth_failed', err.message, { retryable: false }));
       return;
@@ -556,7 +558,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
           headers: {
             authorization: `Bearer ${token}`,
             'content-type': 'application/json',
-            'user-agent': subUserAgent(SUB_ID, { config, home }),
+            'user-agent': subUserAgent(SUB_ID, { config, home, account }),
             'x-goog-api-client': c.apiClient,
           },
           body: JSON.stringify(body),
@@ -580,8 +582,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       if (res?.status === 401 && !refreshed) {
         refreshed = true;
         try {
-          forgetAccess({ home });
-          const fresh = await accessToken({ home });
+          forgetAccess({ home, account });
+          const fresh = await accessToken({ home, account });
           if (fresh && fresh !== token) {
             token = fresh;
             attempt -= 1;
@@ -730,7 +732,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
   async function test() {
     if (!connected()) return { ok: false, code: 'not_connected', detail: 'Not signed in to Antigravity.' };
     try {
-      await accessToken({ home });
+      await accessToken({ home, account });
       return { ok: true };
     } catch (err) {
       return { ok: false, code: err.code ?? 'oauth_failed', detail: err.message };
@@ -776,7 +778,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     // out ([D178](../../../SUMMARIZE.md#d178)).
     get models() {
       if (!connected()) return [];
-      const stated = subLimits(SUB_ID, null, storeOpts) ?? {};
+      const stated = subLimits(account, null, storeOpts) ?? {};
       // The maker, not the reseller — see `vendorOf`. `null` where the family is
       // unknown, which the picker reads as "name the subscription instead".
       return offered().map((id) => ({
@@ -808,7 +810,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     // control for both kinds. A subscription's rung is per subscription rather
     // than per model, which is why there is no `byModel` here.
     get options() {
-      return { efforts: EFFORTS, effort: subEffort(SUB_ID, { ...storeOpts, fallback: DEFAULT_EFFORT, efforts: EFFORTS }) };
+      return { efforts: EFFORTS, effort: subEffort(account, { ...storeOpts, fallback: DEFAULT_EFFORT, efforts: EFFORTS }) };
     },
     describe,
     setModel,

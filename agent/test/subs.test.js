@@ -1544,7 +1544,7 @@ test('the picker skips a provider with no model and labels a subscription "subs"
   // test that spelled it out again would pass while the two disagreed.
   const subTypes = panelJs.match(/^const SUB_TYPES = new Set\(\[.*\]\);$/m)[0];
   const chatChoices = new Function(
-    `${subTypes}\n${lift('vendorModel')}\n${lift('chatChoices')}\nreturn chatChoices;`,
+    `${subTypes}\n${lift('subTypeOf')}\n${lift('subProviderName')}\n${lift('vendorModel')}\n${lift('chatChoices')}\nreturn chatChoices;`,
   )();
 
   const choices = chatChoices([
@@ -1635,7 +1635,7 @@ function liftPicker() {
   };
   const subTypes = panelJs.match(/^const SUB_TYPES = new Set\(\[.*\]\);$/m)[0];
   return new Function(
-    `${subTypes}\n${lift('vendorModel')}\n${lift('chatChoices')}\n${lift('effortOptionsFor')}`
+    `${subTypes}\n${lift('subTypeOf')}\n${lift('subProviderName')}\n${lift('vendorModel')}\n${lift('chatChoices')}\n${lift('effortOptionsFor')}`
     + `\nreturn { chatChoices, effortOptionsFor };`,
   )();
 }
@@ -1761,8 +1761,9 @@ test('signing in clears the ticks before it seeds them, and signing out clears t
   const source = readFileSync(new URL('../src/routes/subs.js', import.meta.url), 'utf8');
   const callback = source.slice(source.indexOf('const { email } = await sub.auth.exchangeCode('));
   const body = callback.slice(0, callback.indexOf('log.info(' + String.fromCharCode(39) + 'sub_connected'));
-  assert.ok(body.includes('clearSubSelection(subId'), 'the sign-in clears what was ticked');
-  assert.ok(body.indexOf('clearSubSelection(subId') < body.indexOf('ensureDefaultSelection('),
+  // `account`: the account this sign-in is for (D344).
+  assert.ok(body.includes('clearSubSelection(account'), 'the sign-in clears what was ticked');
+  assert.ok(body.indexOf('clearSubSelection(account') < body.indexOf('ensureDefaultSelection('),
     'and clears it *before* seeding, or the seeding is skipped');
 
   // And the way out. Driven through the real route, because the store rebuilds

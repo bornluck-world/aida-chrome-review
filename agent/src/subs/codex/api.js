@@ -64,7 +64,7 @@ const MONTHLY_PLANS = new Set(['free', 'go']);
 
 export async function fetchModels(token, opts = {}) {
   const fetchImpl = opts.deps?.fetchImpl ?? fetch;
-  const stored = readSub('codex', opts.home ? { home: opts.home } : {});
+  const stored = readSub(opts.account ?? 'codex', opts.home ? { home: opts.home } : {});
   const accountId = stored?.accountId || null;
 
   // A 401 is said on whatever comes back instead, so the route can refresh
@@ -121,7 +121,7 @@ export async function fetchModels(token, opts = {}) {
 }
 
 export async function fetchQuota(token, opts = {}) {
-  const stored = readSub('codex', opts.home ? { home: opts.home } : {});
+  const stored = readSub(opts.account ?? 'codex', opts.home ? { home: opts.home } : {});
   const accountId = stored?.accountId || null;
   const windows = [];
   const buckets = [];
@@ -251,7 +251,7 @@ export async function fetchQuota(token, opts = {}) {
 
         if (data.email && stored?.email !== data.email) {
           stored.email = data.email;
-          saveSub('codex', stored, opts.home ? { home: opts.home } : {});
+          saveSub(opts.account ?? 'codex', stored, opts.home ? { home: opts.home } : {});
         }
 
         if (stored) {
@@ -264,7 +264,7 @@ export async function fetchQuota(token, opts = {}) {
             planType: data.plan_type,
             cachedAt: Date.now(),
           };
-          saveSub('codex', stored, opts.home ? { home: opts.home } : {});
+          saveSub(opts.account ?? 'codex', stored, opts.home ? { home: opts.home } : {});
         }
 
         return {

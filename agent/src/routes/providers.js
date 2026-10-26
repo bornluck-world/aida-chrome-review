@@ -410,7 +410,7 @@ export function providerRoutes(ctx) {
     if (SUB_NAMES.has(provider.type)) {
       return res.status(400).json({
         error: 'use_subs_route',
-        detail: `${provider.name} is a subscription — tick its models at PUT /subs/${provider.type}/models.`,
+        detail: `${provider.name} is a subscription — tick its models at PUT /subs/${provider.name}/models.`,
       });
     }
     const { models } = req.body ?? {};

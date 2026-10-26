@@ -340,6 +340,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D341](#d341) | A subagent's reply is never cut; one over 30,000 characters is also saved whole as a `.md` file | 2026-10-23 |
 | [D342](#d342) | `ask_agent` returns the final answer fitted to the room left, with the `.md` path when cut; `add_agent` creates reliably; `update_agent` and `remove_agent` | 2026-10-23 |
 | [D343](#d343) | A command's output and the command itself are kept whole on the record, and go back out whole on every later turn | 2026-10-26 |
+| [D344](#d344) | More than one account per subscription: `#m1`, `#m2`… numbered within Claude, Codex and Antigravity, each with its own ticks | 2026-10-27 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -18627,3 +18628,111 @@ Tests:
 - Full suite: 2,000 total, 1,975 passing, 1 failing, 24 skipped. The failure,
   "upload leaves a guard too" (`browser-dialogs.test.js`), fails without this
   change too. An earlier run also hit the D265 flake.
+
+## D344
+
+**More than one account per subscription — 2026-10-27**
+
+Asked for: add accounts under each of Claude, ChatGPT (Codex) and Google
+(Antigravity), so the picker offers `#m1` = account 1 and `#m2` = account 2 of
+the same type. Decided with the user:
+- handles are numbered within each type;
+- each account keeps its own ticks;
+- the names stay "OpenAI Codex" and "Google Antigravity".
+
+**Shape.**
+- **Account 1 is the subscription as it was:** provider `claude`, record
+  `.aida/subs/claude.json`. Nothing migrates.
+- **Account N (2–9) is provider `claude-N`,** record `claude-N.json`. It is a
+  provider of type `claude`, built from the type's config entry plus
+  `account`. An extra account exists only as its record.
+- **Shared code.** The helpers live in `subs/accounts.js`:
+  - `accountType`, `accountNumber`, `accountHandle`;
+  - `extraAccounts` and `nextAccount`;
+  - `sameAccountAs`;
+  - `beginSignIn` / `takeSignIn`.
+
+**Agent.**
+- **Auth modules** (`subs/*/auth.js`):
+  - `exchangeCode`, `accessToken` and `forgetAccess` take `account`,
+    defaulting to the type.
+  - The token cache and the one-refresh-at-a-time map are keyed by home and
+    account.
+- **API helpers** (`codex/api.js`, `claude/api.js`) read and write
+  `opts.account`'s record. `subUserAgent` and `recordSubUserAgents` read the
+  account's record but derive by type.
+- **Providers** read `config.account ?? SUB_ID` for every store read and
+  token call.
+- **The registry** (`providers/index.js`):
+  - builds every signed-in extra account at start;
+  - builds one from its type's entry on `reload(name)`;
+  - lists each right after its type, with `handle`.
+- **`subs.list()`** gives one entry per account, each with `type`, `handle` and
+  `accounts`. `subs.get('claude-2')` answers with Claude's descriptor, so most
+  routes needed only `account: req.params.id` on their auth calls.
+- **Sign-in.**
+  - `POST /subs/:type/accounts` takes the lowest free number (409
+    `too_many_accounts` past nine) and returns `{ account, handle, authUrl }`.
+  - The callback address is fixed per type by each vendor's registration, and
+    Codex and Antigravity send no `state`. So the target account is held per
+    type in memory, one at a time and for ten minutes, as `pkce.js` holds its
+    verifier.
+  - `login` on an extra account signs that one in again. On an account that
+    isn't there it answers 404 `unknown_account`.
+  - Google's URL adds `select_account` when adding.
+- **One person, one account.** After the exchange, an address another account
+  of the type already has is refused ("already … #m1"), and the slot is put
+  back as it was (`replaceSub`). Two records holding one sign-in would rotate
+  each other's refresh token out.
+- **Sign out of an extra account** deletes its record without a
+  `.disconnected` marker (it has no CLI file to hold off) and removes its
+  provider.
+- **Refetch** and finding a CLI's sign-in stay with `#m1`. A CLI holds one
+  sign-in.
+
+**Panel.**
+- **One card per account.** The title is "Anthropic Claude #m2" once a type
+  has two accounts. `#m1`'s card has **Add account** while signed in. An extra
+  account's card has no Refetch, and its Sign out says it removes the account.
+- **Waiting for a new account.** `connectSub(id, button, target, { add })`
+  sends `SUB_ADD_ACCOUNT` and polls for the account the agent named.
+- **Picker labels** read `subs · claude #m2 · …` once a type has two connected
+  accounts, and stay as before with one.
+- **A removed account.** A conversation on it shows "claude #m2 · … —
+  unavailable" and is blocked until another model is picked. This is D188's
+  rule rather than the fallback to `#m1` the plan first offered: a binding
+  never answers as something else.
+- **Ticks of two accounts** changed within the debounce: the first is saved
+  rather than replaced.
+
+Tests:
+- `sub-accounts.test.js` (11):
+  - helpers;
+  - the sign-in hold;
+  - Add account end to end with Google stubbed: `#m2` written, `#m1`
+    untouched, listed after `#m1`, `select_account`;
+  - the same address refused for a new slot and for an existing one;
+  - a plain callback is `#m1`;
+  - sign-out removes `#m2` and its provider;
+  - 404 and 409;
+  - ticks and tokens per account for all three types;
+  - a provider reads its account;
+  - the registry builds accounts at start.
+- `subs-ui.test.js` (+5): picker labels, the removed-account label, Add
+  account's send and wait, its refusal, and the cards.
+- Lifts of `chatChoices`, `displayChoiceLabel` and `renderSubQuota` in
+  `subs-ui`, `subs`, `chat-model-binding` and `agents-ui` take the new
+  helpers. A source check in `subs.test.js` reads `clearSubSelection(account`.
+- **Mutation-checked:** each of the following, put back, fails at least one
+  test:
+  - the duplicate check;
+  - the per-account cache key;
+  - the callback's account;
+  - the start-up build;
+  - logout's provider removal;
+  - the provider's account;
+  - the picker handle;
+  - the wait on the new account;
+  - the Add account button.
+- Full suite: 2,016 total, 1,991 passing, 1 failing, 24 skipped. The failure,
+  "upload leaves a guard too", fails without this change too (D343).

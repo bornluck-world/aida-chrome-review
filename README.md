@@ -1485,3 +1485,29 @@ its current model list, and save it to `.aida/subs/<id>.json`.
   credential file (`~/.codex/auth.json`, `~/.claude/.credentials.json`) no
   longer starts with a built-in model list ticked. Its first read asks the
   backend and ticks the subscription's defaults.
+
+## More than one account per subscription
+
+Anthropic Claude, OpenAI Codex and Google Antigravity can each be signed into
+with up to nine accounts. Each account is shown as `#m1`, `#m2` and so on,
+numbered within its subscription.
+
+- **Adding one.** On the subscription's card, once its first account is signed
+  in, press **Add account**. Sign in with the other account in the page that
+  opens. If your browser is already signed in to the first account, switch
+  accounts on that page or open the link in a private window. Google shows its
+  account chooser for you.
+- **Its own card.** Each account gets a card, for example **Anthropic Claude
+  #m2**, with its own model ticks, quota, Refresh and Sign out. Signing out of
+  `#m2` or later removes that account.
+- **In the picker.** Once a subscription has two accounts, its models are
+  listed once per account: `subs · claude #m1 · …` and `subs · claude #m2 · …`.
+  A conversation, agent or scheduled task keeps the account it was set to.
+- **Files.** `#m1` is `.aida/subs/claude.json`, as before. `#m2` is
+  `.aida/subs/claude-2.json`, and so on.
+- **Limits.**
+  - The same account can't be added twice. Two copies of one sign-in would
+    sign each other out.
+  - **Refetch** from a CLI's credential file is for `#m1` only.
+  - A conversation set to an account that was removed shows its model as
+    unavailable until you pick another.

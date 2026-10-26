@@ -62,14 +62,14 @@ export async function fetchModels(token, opts = {}) {
 }
 
 export async function fetchQuota(token, opts = {}) {
-  const stored = readSub('claude', opts.home ? { home: opts.home } : {});
+  const stored = readSub(opts.account ?? 'claude', opts.home ? { home: opts.home } : {});
 
   if (token && stored && emailIsStale(stored)) {
     fetchEmail(token, { ...opts.deps, config: opts.config, home: opts.home }).then((em) => {
       if (em) {
         stored.email = em;
         stored.emailFrom = emailFingerprint(stored.refreshToken || stored.accessToken);
-        saveSub('claude', stored, opts.home ? { home: opts.home } : {});
+        saveSub(opts.account ?? 'claude', stored, opts.home ? { home: opts.home } : {});
       }
     }).catch(() => {});
   }
@@ -191,7 +191,7 @@ export async function fetchQuota(token, opts = {}) {
             limits: data.limits,
             cachedAt: Date.now(),
           };
-          saveSub('claude', stored, opts.home ? { home: opts.home } : {});
+          saveSub(opts.account ?? 'claude', stored, opts.home ? { home: opts.home } : {});
         }
 
         return {

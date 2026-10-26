@@ -234,6 +234,14 @@ export async function subLogin(id) {
   return request(`/subs/${encodeURIComponent(id)}/login`, { method: 'POST' });
 }
 
+/**
+ * Add an account to a subscription (D344): the agent picks the next `#mN` and
+ * hands back its consent URL, as Connect does.
+ */
+export async function subAddAccount(id) {
+  return request(`/subs/${encodeURIComponent(id)}/accounts`, { method: 'POST' });
+}
+
 /** Sign out: drop the stored refresh token. */
 export async function subLogout(id) {
   return request(`/subs/${encodeURIComponent(id)}/logout`, { method: 'POST' });

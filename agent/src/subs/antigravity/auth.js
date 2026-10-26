@@ -22,8 +22,12 @@ import { deriveSubUserAgents } from '../user-agent.js';
 
 const SUB_ID = 'antigravity';
 
-/** The consent URL to send the browser to. */
-export function authUrl({ redirectUri, config = {} } = {}) {
+/**
+ * The consent URL to send the browser to. Adding an account asks Google to
+ * show its account chooser too (D344): with one Google session open it would
+ * otherwise sign in as that one, which is the account already here.
+ */
+export function authUrl({ redirectUri, config = {}, addAccount = false } = {}) {
   const c = antigravityConfig(config);
   const params = new URLSearchParams({
     client_id: c.clientId,
@@ -34,7 +38,7 @@ export function authUrl({ redirectUri, config = {} } = {}) {
     // Forces a refresh token even on a re-authorisation Google would otherwise
     // answer without one — the durable credential is the whole point of the
     // flow, and a silent omission would leave the subscription unable to renew.
-    prompt: 'consent',
+    prompt: addAccount ? 'consent select_account' : 'consent',
   });
   return `${c.authUrl}?${params.toString()}`;
 }
@@ -85,7 +89,7 @@ async function fetchEmail(accessToken, { fetchImpl = fetch } = {}) {
  * through to the store so the credential lands in the same `.aida` the rest of
  * the agent uses — which matters under an `AIDA_HOME` override and in tests.
  */
-export async function exchangeCode({ code, redirectUri, config = {}, home, deps = {} } = {}) {
+export async function exchangeCode({ code, redirectUri, config = {}, home, deps = {}, account = SUB_ID } = {}) {
   const c = antigravityConfig(config);
   const data = await tokenRequest(c, {
     client_id: c.clientId,
@@ -102,7 +106,7 @@ export async function exchangeCode({ code, redirectUri, config = {}, home, deps 
   }
 
   const email = await fetchEmail(data.access_token, deps);
-  saveSub(SUB_ID, {
+  saveSub(account, {
     refreshToken: data.refresh_token,
     email,
   // Recorded here because signing in is one of the two moments this value is
@@ -112,7 +116,7 @@ export async function exchangeCode({ code, redirectUri, config = {}, home, deps 
   // and a 403 about permission can be answered by editing this file.
     ...deriveSubUserAgents(SUB_ID, config),
   }, storeOpts(home));
-  cacheAccess(data.access_token, data.expires_in, home);
+  cacheAccess(data.access_token, data.expires_in, home, account);
   return { email, expiresAt: expiryFrom(data.expires_in) };
 }
 
@@ -124,27 +128,27 @@ function storeOpts(home) {
 /**
  * The in-memory access-token cache.
  *
- * Keyed on nothing — there is one Antigravity subscription — and never written
- * to disk. Refreshed a minute before expiry so a request never races the
+ * Keyed on the home and the account (D344), and never written to disk. Refreshed a minute before expiry so a request never races the
  * boundary.
  */
 const cachedByHome = new Map();
 const SKEW_MS = 60_000;
 
-function cacheKey(home) {
-  return home ? String(home) : '__default__';
+/** Per home and per account (D344): two accounts of one type hold two tokens. */
+function cacheKey(home, account = SUB_ID) {
+  return `${home ? String(home) : '__default__'}|${account}`;
 }
 
 function expiryFrom(expiresIn) {
   return Date.now() + (Number(expiresIn) || 3600) * 1000;
 }
 
-function cacheAccess(token, expiresIn, home = null) {
-  cachedByHome.set(cacheKey(home), { token, expiresAt: expiryFrom(expiresIn) });
+function cacheAccess(token, expiresIn, home = null, account = SUB_ID) {
+  cachedByHome.set(cacheKey(home, account), { token, expiresAt: expiryFrom(expiresIn) });
 }
 
-function getCached(home = null) {
-  const entry = cachedByHome.get(cacheKey(home));
+function getCached(home = null, account = SUB_ID) {
+  const entry = cachedByHome.get(cacheKey(home, account));
   if (entry?.token && Date.now() < entry.expiresAt - SKEW_MS) {
     return entry.token;
   }
@@ -159,13 +163,13 @@ function getCached(home = null) {
  * revoked token) surfaces as `oauth_failed`, which is the same distinction: the
  * subscription is present but no longer valid.
  */
-export async function accessToken({ config = {}, home, deps = {}, forceRefresh = false } = {}) {
+export async function accessToken({ config = {}, home, deps = {}, forceRefresh = false, account = SUB_ID } = {}) {
   // `forceRefresh` after a 401: Google's refresh token does not rotate, so
   // asking again spends nothing.
-  const cached = forceRefresh ? null : getCached(home);
+  const cached = forceRefresh ? null : getCached(home, account);
   if (cached) return cached;
 
-  const stored = readSub(SUB_ID, storeOpts(home));
+  const stored = readSub(account, storeOpts(home));
   if (!stored) {
     const err = new Error('Not signed in to Antigravity.');
     err.code = 'not_connected';
@@ -180,14 +184,14 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
     grant_type: 'refresh_token',
   }, deps);
 
-  cacheAccess(data.access_token, data.expires_in, home);
+  cacheAccess(data.access_token, data.expires_in, home, account);
   return data.access_token;
 }
 
 /** Drop the cached access token — used on sign-out so a later call re-checks the store. */
-export function forgetAccess({ home } = {}) {
+export function forgetAccess({ home, account = SUB_ID } = {}) {
   if (home !== undefined && home !== null) {
-    cachedByHome.delete(cacheKey(home));
+    cachedByHome.delete(cacheKey(home, account));
   } else {
     cachedByHome.clear();
   }
