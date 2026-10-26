@@ -6,8 +6,9 @@ import { estimateTokens } from '../providers/tokenizer.js';
  * a model working through a directory a file at a time is not malfunctioning at
  * the ninth file. But nothing bounded what those rounds *weigh*. Each round
  * appends two entries to the in-flight conversation, and each tool result
- * carries up to `MAX_RESULT_CHARS` (24,000) characters of command output. Twenty
- * shell calls is around 480 KB — roughly 120,000 tokens — inside a single turn.
+ * carries a command's whole output (D343), up to the job's 256 KB capture.
+ * Twenty shell calls at 24,000 characters is around 480 KB — roughly 120,000
+ * tokens — inside a single turn.
  *
  * The panel's compaction cannot help here. It is driven by `done`, which the
  * route deliberately withholds on every round that made a tool call, so the one

@@ -1269,27 +1269,17 @@ function turnActions(wrap, bubble) {
 }
 
 /**
- * What the record keeps of one piece of a turn.
+ * A run's command and output are kept whole on the record (D343), and so go
+ * back out whole on every later turn. A record cut to its head and tail left
+ * the model answering from part of a file it had read in full a turn before.
+ * What bounds one run is the shell's capture (`maxOutputBytes`); what bounds
+ * a conversation is compaction.
  *
- * The middle is what goes. A command's last lines say what happened — the
- * error, the summary, the exit — and its first say what it was doing; the run
- * of identical progress lines between them is the part nobody reads twice. The
- * old rule kept the tail alone, which loses the command's own opening and, on a
- * long build, the only line that says which target was being built.
- *
- * Weighted towards the tail two to one, for the reason the tail-only rule
- * existed in the first place.
+ * Collapse is the one reader that still takes a part: it hands the summariser
+ * hundreds of runs at once, and asks what they established, not what they
+ * printed.
  */
-const KEPT_OUTPUT_CHARS = 4_000;
-/**
- * A subagent's reply is kept whole on the call's record, not cut to the 4,000 a
- * command's output keeps: it is the answer the parent's model was handed, and
- * the card shows its end with the rest above it (D281). Bounded only so one run
- * stays inside the session route's 40,000 characters, with the task beside it.
- */
-const KEPT_AGENT_REPLY_CHARS = 30_000;
-/** A command is short and *is* the record of what was done, so it is kept whole to here. */
-const KEPT_COMMAND_CHARS = 8_000;
+const DESCRIBED_OUTPUT_CHARS = 4_000;
 /**
  * Reasoning is working, and the conclusion already reached the prose — so this
  * is smaller than the 100,000 the session route will accept.
@@ -1298,6 +1288,9 @@ const KEPT_THINKING_CHARS = 4_000;
 
 /**
  * Head and tail, with the cut stated.
+ *
+ * The middle is what goes. A text's last lines say what happened and its first
+ * say what it was doing; weighted towards the tail two to one.
  *
  * Said rather than implied, always: a pane holding part of an output looks
  * exactly like a command that produced that much, and there is nothing in the
@@ -1329,7 +1322,8 @@ function condense(text, keep) {
 }
 
 /**
- * One tool call, as small as it can be while still being evidence.
+ * One tool call as the record keeps it: its command and output whole (D343),
+ * its reasoning condensed.
  *
  * Idempotent, because it runs twice: once when the command exits, which is the
  * moment the record is fixed, and again on the way to disk for a call that
@@ -1337,9 +1331,8 @@ function condense(text, keep) {
  * already made is carried rather than recounted.
  */
 function condenseRun(run) {
-  const command = condense(run.command ?? '', KEPT_COMMAND_CHARS);
-  const output = condense(run.output ?? '', run.agent ? KEPT_AGENT_REPLY_CHARS : KEPT_OUTPUT_CHARS);
-  const cut = (run.clipped ?? 0) + command.cut + output.cut;
+  // A record written before D343 may carry a cut; it is carried, not recounted.
+  const cut = run.clipped ?? 0;
   return {
     // Carried, never regenerated: this function runs again on every save, and
     // an id that changed there would break the one thing it exists for.
@@ -1349,11 +1342,11 @@ function condenseRun(run) {
     // are: this function runs again on every save, and a pointer dropped here
     // would un-collapse the run the next time the turn was written down.
     ...(run.compactId ? { compactId: run.compactId } : {}),
-    command: command.text,
+    command: run.command ?? '',
     // The reasoning that produced it, drawn before its card in the box.
     ...(run.thought ? { thought: condense(run.thought, KEPT_THINKING_CHARS).text } : {}),
     ...(run.purpose ? { purpose: run.purpose } : {}),
-    ...(output.text ? { output: output.text } : {}),
+    ...(run.output ? { output: run.output } : {}),
     ...(cut ? { clipped: cut } : {}),
     ...(run.status ? { status: run.status } : {}),
     ...(run.tone ? { tone: run.tone } : {}),
@@ -7711,14 +7704,14 @@ async function collapseRuns(runs, button, { onDone = null } = {}) {
   const res = await send(MSG.CHAT_DESCRIBE_RUN, {
     model: selectedModel ?? undefined,
     provider,
-    // Condensed on the way out. A live card holds everything the job printed —
-    // megabytes, on a build — and `condense` is idempotent, so a run already
-    // condensed for the record passes through unchanged.
+    // Condensed on the way out. The record holds everything the job printed —
+    // megabytes, on a build — and the summariser reads hundreds of runs in
+    // one request.
     runs: wanted.map((run) => ({
       command: run.command,
       purpose: run.purpose,
       status: run.status,
-      output: condense(run.output ?? '', KEPT_OUTPUT_CHARS).text,
+      output: condense(run.output ?? '', DESCRIBED_OUTPUT_CHARS).text,
     })),
   });
   button.disabled = false;

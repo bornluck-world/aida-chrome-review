@@ -108,8 +108,6 @@ export function buildShellTool(shells) {
   };
 }
 
-const MAX_RESULT_CHARS = 24_000;
-
 /**
  * Execute one tool call end to end: policy, approval, run, collect.
  *
@@ -311,10 +309,10 @@ function formatResult(ctx, job, result) {
   // Bash reaches this too. Most Unix tools drop colour into a pipe on their
   // own, but `CLICOLOR_FORCE`/`FORCE_COLOR` are set for the panel's benefit
   // and the ones that honour them arrive here coloured.
-  let output = stripAnsi(ctx.jobs.output(job)).trim();
-  if (output.length > MAX_RESULT_CHARS) {
-    output = `${output.slice(0, MAX_RESULT_CHARS)}\n…[output truncated]`;
-  }
+  //
+  // Whole (D343): what bounds it is the job's capture (`maxOutputBytes`), and
+  // what keeps a long turn inside the window is compact-tools.js.
+  const output = stripAnsi(ctx.jobs.output(job)).trim();
 
   // The shell leads the result for the same reason it leads the approval card.
   // A model that asked for one shell and reads output from another has no way

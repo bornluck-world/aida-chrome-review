@@ -378,8 +378,7 @@ test('a turn stores how it was produced, and it survives a round trip', async (t
 
 test('a caller cannot make a session file that is slow to open', async (t) => {
   // A session is read and rewritten whole on every save, so one enormous field
-  // costs every later open. The panel caps stored output per call; these bound
-  // anything that is not the panel.
+  // costs every later open. These bound anything that is not the panel.
   const { startTestAgent } = await import('./helpers.js');
   const agent = await startTestAgent();
   t.after(() => agent.close());
@@ -393,7 +392,8 @@ test('a caller cannot make a session file that is slow to open', async (t) => {
 
   assert.equal(await patch({ thinking: 'x'.repeat(100_001) }), 400);
   assert.equal(await patch({ thinking: 'x'.repeat(100_000) }), 200);
-  assert.equal(await patch({ tools: [{ command: 'x', output: 'y'.repeat(40_000) }] }), 400);
+  // A run's output is kept whole (D343): the shell's capture bounds it, not this.
+  assert.equal(await patch({ tools: [{ command: 'x'.repeat(20_000), output: 'y'.repeat(300_000) }] }), 200);
   // A turn of several hundred rounds is the case this panel exists for, so the
   // cap has to be above them rather than in the middle of them: at 100 the
   // 101st command made every later save fail and the record froze mid-turn.

@@ -339,6 +339,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D340](#d340) | CVE-2026-111497 (Node's Brotli decoder): the agent refuses compressed request bodies, and runs on Node 26.12.1 | 2026-10-23 |
 | [D341](#d341) | A subagent's reply is never cut; one over 30,000 characters is also saved whole as a `.md` file | 2026-10-23 |
 | [D342](#d342) | `ask_agent` returns the final answer fitted to the room left, with the `.md` path when cut; `add_agent` creates reliably; `update_agent` and `remove_agent` | 2026-10-23 |
+| [D343](#d343) | A command's output and the command itself are kept whole on the record, and go back out whole on every later turn | 2026-10-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -18559,3 +18560,70 @@ Tests:
   - no hint in `missing`.
 - **Full suite:** 1,999 total, 1,985 passing, 0 failing, 14 skipped. An
   earlier run had one more failure that didn't come back.
+
+## D343
+
+**A run is kept whole, and later turns read all of it — 2026-10-26**
+
+Asked for: Overview showed `… 109,385 characters not kept …` inside a file the
+model had read a turn earlier; the user's answer to how to keep it was "send
+it whole every turn, and no character limit".
+
+**Before.** When a command finished, its record kept 4,000 characters of the
+output, head and tail (`KEPT_OUTPUT_CHARS`, D164), and 8,000 of the command
+(`KEPT_COMMAND_CHARS`); a subagent's reply kept 30,000 (D281). Every later
+turn re-sent that record (`withEvidence`), so the model answered from the
+start and end of a file it believed it had read. The session route refused a
+run over 40,000 characters (`TOOL_RUN_LIMIT`). And in the turn that ran it,
+the shell tool handed the model only the first 24,000 characters
+(`MAX_RESULT_CHARS`) and "…[output truncated]", so the model never saw the
+rest even then.
+
+**Now.**
+- **Whole on the record.** The panel's `condenseRun` and the agent's
+  `runRecord` (scribe.js) copy the command and output through unchanged.
+  `KEPT_OUTPUT_CHARS`, `KEPT_COMMAND_CHARS` and `KEPT_AGENT_REPLY_CHARS` are
+  gone from both. A `clipped` count an older record carries is kept, so a run
+  cut before this still says so on the wire.
+- **No per-run limit.** `TOOL_RUN_LIMIT` is gone from `PATCH /sessions/:id`.
+- **Whole in the turn too.** `MAX_RESULT_CHARS` is gone from shell-tool.js:
+  the tool result carries the whole output.
+- **Still bounded, elsewhere:**
+  - the shell's capture, `maxOutputBytes` (256 KB by default, 1 MB for a
+    terminal);
+  - the conversation backstop, `MAX_CHARS` (4,000,000) on the chat route;
+  - compaction, as the conversation nears the model's window;
+  - within one turn, tool-result compaction (D278), past half the window.
+- **Collapse still condenses.** It hands the summariser hundreds of runs at
+  once, so each output goes at 4,000 characters (`DESCRIBED_OUTPUT_CHARS`).
+- Reasoning on a run is still condensed to 4,000: it is not on the wire.
+- **Cost.** A long output is now re-sent on every turn until the
+  conversation is compacted. Cached prefixes make the repeat cheaper where a
+  vendor caches, but it still counts against the window.
+- Records already cut stay cut; the middle was never stored.
+- `REPLY_FILE_CHARS` (D341) stays at 30,000: a long subagent answer is still
+  copied to a `.md` file. It no longer has to equal a kept length.
+
+Tests:
+- `evidence.test.js`:
+  - a 140,000-character output and a 20,000-character command come through
+    `condenseRun` whole, twice;
+  - an old `clipped` is carried;
+  - the wire carries all of it;
+  - scribe's `runRecord` keeps the run whole.
+- `agents-ui.test.js`: a command's output is no longer cut.
+- `sessions.test.js`: a 320,000-character run saves.
+- `ask-agent.test.js`:
+  - the saved record of a long reply is the whole reply plus the file's path;
+  - the "threshold equals the scribe's kept length" test is gone;
+  - the 0600 check on the reply file runs only off Windows (D191). It failed
+    there before this change.
+- `chat-ui.test.js`: Collapse's line names `DESCRIBED_OUTPUT_CHARS`.
+- `shell-tool.test.js`: a 60,000-character output reaches the tool result
+  whole.
+- Mutation-checked: putting back a 4,000 cut in the panel, the scribe, or a
+  40,000 limit in the route fails 6 tests; a 24,000 cut in the shell tool
+  fails the new shell test.
+- Full suite: 2,000 total, 1,975 passing, 1 failing, 24 skipped. The failure,
+  "upload leaves a guard too" (`browser-dialogs.test.js`), fails without this
+  change too. An earlier run also hit the D265 flake.

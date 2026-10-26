@@ -176,6 +176,27 @@ test('a command far longer than a command line still runs', async (t) => {
   assert.match(result.content, /len=40000/);
 });
 
+test('a long output reaches the model whole, not its first 24,000 characters (D343)', async (t) => {
+  const agent = await startTestAgent({ shellMode: 'auto' });
+  t.after(() => agent.close());
+  const shell = shellFor(agent, t);
+  if (!shell) return;
+
+  const command = shell.id === 'powershell'
+    ? "Write-Output ('a' * 60000 + 'END')"
+    : "head -c 60000 /dev/zero | tr '\\0' a; printf END";
+  const result = await runShellTool({
+    ctx: agent.ctx,
+    input: { command },
+    emit: () => {},
+    cwd: join(agent.ctx.config.flowScriptDirectory, 'conversation-wide'),
+  });
+
+  assert.equal(result.isError, false);
+  assert.match(result.content, new RegExp(`a{60000}END`));
+  assert.doesNotMatch(result.content, /output truncated/);
+});
+
 test('a spawn the platform refuses ends the job instead of throwing', async (t) => {
   // The backstop, not the fix. `start` used to throw out of `decide`, which
   // returns before releasing the promise the chat turn waits on: the approval

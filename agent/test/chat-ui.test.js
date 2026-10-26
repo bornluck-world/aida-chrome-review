@@ -1377,7 +1377,7 @@ test('collapsing runs is a compaction of runs', () => {
   assert.match(body, /previous: null/);
   // The output is condensed on the way out: a live card holds everything the
   // job printed, which on a build is megabytes.
-  assert.match(body, /output: condense\(run\.output \?\? '', KEPT_OUTPUT_CHARS\)\.text/);
+  assert.match(body, /output: condense\(run\.output \?\? '', DESCRIBED_OUTPUT_CHARS\)\.text/);
   // Redrawn by the caller, in place. Re-rendering the log would move the thing
   // being read.
   assert.match(body, /onDone\?\.\(res\.data\.description\)/);

@@ -28,16 +28,12 @@ import { log } from '../logger.js';
  * redraw storm D216 exists to prevent. The end of the turn is the news.
  */
 
-/** What a run's output is kept at, matching the panel's own limit. */
-const KEPT_OUTPUT_CHARS = 4_000;
 /**
- * A subagent's reply is kept whole on the call's record, not cut to the 4,000 a
- * command's output keeps: it is the answer the parent's model was handed, and
- * the card shows its end with the rest above it (D281). Bounded only so one run
- * stays inside the session route's 40,000 characters, with the task beside it.
+ * A run's command and output are written whole, as the panel keeps them
+ * (D343): they go back out on every later turn, and a cut record left the
+ * model answering from part of what it had read. Reasoning is condensed; it
+ * is not on the wire.
  */
-const KEPT_AGENT_REPLY_CHARS = 30_000;
-const KEPT_COMMAND_CHARS = 8_000;
 const KEPT_THINKING_CHARS = 4_000;
 /** How often the file is rewritten while the reply is still arriving. */
 const WRITE_EVERY_MS = 1_000;
@@ -79,23 +75,20 @@ function runStatus(run) {
 }
 
 export function runRecord(run, output) {
-  const command = condense(run.command ?? '', KEPT_COMMAND_CHARS);
-  const kept = condense(output ?? '', run.agent ? KEPT_AGENT_REPLY_CHARS : KEPT_OUTPUT_CHARS);
   const denied = run.state === 'denied';
   // `failed`: it never got as far as an exit code — a window that would not
   // open (D321).
   const bad = denied || run.failed === true || (Number.isInteger(run.exitCode) && run.exitCode !== 0);
   return {
     jobId: run.jobId,
-    command: command.text,
+    command: run.command ?? '',
     // What a Rerun needs to ask for the same run again (D318): the shell it
     // ran in, and that it was started to keep running.
     ...(typeof run.shell === 'string' && run.shell ? { shell: run.shell } : {}),
     ...(run.background ? { background: true } : {}),
     // The reasoning this command came from, drawn above its card (turns.js).
     ...(run.thought ? { thought: condense(run.thought, KEPT_THINKING_CHARS).text } : {}),
-    ...(kept.text ? { output: kept.text } : {}),
-    ...(command.cut + kept.cut ? { clipped: command.cut + kept.cut } : {}),
+    ...(output ? { output } : {}),
     // Only a run that has ended carries a status, which is what tells a
     // reopened transcript a finished command from one still going.
     ...(run.state === 'finished' || denied

@@ -51,11 +51,9 @@ const PROGRESS_EVERY_MS = 400;
  * A reply longer than this is also written whole to a `.md` file in the asking
  * conversation's workdir, and its path comes back as `replyFile` (D341).
  *
- * The reply itself is never cut: the parent's model gets every character in the
- * tool result. But the call's saved record keeps 30,000 characters (scribe's
- * `KEPT_AGENT_REPLY_CHARS`), so a later turn reading the transcript sees head
- * and tail only. The file is where the rest still is, for that turn and for
- * you. Same number as the scribe's, pinned by a test.
+ * The call's saved record keeps the reply whole (D343), so this is no longer
+ * where the rest of a record is; it is a copy of a long answer kept beside the
+ * conversation, for you, and for a reply cut to the room the turn has left.
  */
 export const REPLY_FILE_CHARS = 30_000;
 /**
@@ -368,7 +366,7 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   parentTurn.emit({ type: 'tool_started', jobId: callId, command: `${AGENT_TOOL_NAME} ${who.name}: ${task}`, agent: { ...who } });
 
   const finish = (payload) => {
-    // The file's path goes last, where the record's head-and-tail cut keeps it.
+    // The file's path goes last, after the reply.
     const saved = payload.replyFile ? `\n\n[The whole reply is saved at ${payload.replyFile}]` : '';
     const output = `${payload.reply ?? payload.detail ?? ''}${saved}`;
     parentTurn.emit({

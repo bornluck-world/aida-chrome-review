@@ -15,10 +15,10 @@ import { rerunCommand, RerunError } from '../chat/rerun.js';
 /**
  * What a turn may carry about how it was produced.
  *
- * Generous against what the panel writes — it caps stored output at 4,000
- * characters a call — and a bound rather than a target. These exist so a caller
- * that is not the panel cannot make a session file that is slow to open:
- * each file is read and rewritten whole.
+ * A bound rather than a target, so a caller that is not the panel cannot make
+ * a session file that is slow to open: each file is read and rewritten whole.
+ * A run's command and output have none (D343): they are kept whole, and what
+ * bounds them is the shell's capture.
  */
 const THINKING_LIMIT = 100_000;
 /**
@@ -30,7 +30,6 @@ const THINKING_LIMIT = 100_000;
  * group can say which lines it stands for, and they are never shown.
  */
 const ID_LIMIT = 64;
-const TOOL_RUN_LIMIT = 40_000;
 /**
  * How many tool runs one turn may carry.
  *
@@ -40,9 +39,9 @@ const TOOL_RUN_LIMIT = 40_000;
  * on working. Turns of several hundred rounds are the case this panel exists
  * for, and the number has to be above them rather than in the middle of them.
  *
- * The real limits are elsewhere and are the ones worth having: each run is
- * capped at `TOOL_RUN_LIMIT` characters, and the whole request at `MAX_CHARS`.
- * This only stops an array so long that reading the file becomes the problem.
+ * The real limit is elsewhere and is the one worth having: the whole request
+ * at `MAX_CHARS`. This only stops an array so long that reading the file
+ * becomes the problem.
  */
 const TOOLS_PER_MESSAGE = 2_000;
 /** A tool loop has no round cap (D126). The number written to disk has one. */
@@ -287,8 +286,6 @@ function invalidPatch(body) {
           if (run.clipped !== undefined && !Number.isFinite(run.clipped)) return 'tool run clipped must be a number';
           if ((run.shell?.length ?? 0) > ID_LIMIT) return `tool run shell must be at most ${ID_LIMIT} characters`;
           if (run.background !== undefined && typeof run.background !== 'boolean') return 'tool run background must be a boolean';
-          const size = (run.command?.length ?? 0) + (run.output?.length ?? 0);
-          if (size > TOOL_RUN_LIMIT) return `each tool run must be at most ${TOOL_RUN_LIMIT} characters`;
         }
       }
     }

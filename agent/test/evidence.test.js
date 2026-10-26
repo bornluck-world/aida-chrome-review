@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { contentChars, contentProblem } from '../src/providers/content.js';
+import { runRecord } from '../src/chat/scribe.js';
 
 const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
 
@@ -30,11 +31,12 @@ function lift(names) {
   });
   // The panel's own numbers, taken from the panel. A test that restated them
   // would pass while the two disagreed, which is the whole failure mode.
-  const limits = panelJs.match(/^const KEPT_\w+ = [\d_]+;$/gm).join('\n');
+  const limits = panelJs.match(/^const (?:KEPT|DESCRIBED)_\w+ = [\d_]+;$/gm).join('\n');
   return new Function(`${limits}\n${sources.join('\n')}\nreturn ${wanted[0]};`)();
 }
 
-const KEPT_OUTPUT_CHARS = Number(panelJs.match(/const KEPT_OUTPUT_CHARS = ([\d_]+);/)[1].replace(/_/g, ''));
+// What Collapse hands the summariser of one run: the one place a run's output is still cut.
+const KEPT_OUTPUT_CHARS = Number(panelJs.match(/const DESCRIBED_OUTPUT_CHARS = ([\d_]+);/)[1].replace(/_/g, ''));
 
 test('what is kept is the head and the tail, and the cut is stated', () => {
   const condense = lift('condense');
@@ -63,27 +65,41 @@ test('what is kept is the head and the tail, and the cut is stated', () => {
   assert.ok(tail.length > head.length, 'weighted towards the end');
 });
 
-test('condensing a run twice does not count the same cut twice', () => {
+test('a run is kept whole however long, so a later turn reads all of it (D343)', () => {
   // It runs at the moment a command exits, and again on the way to disk for a
-  // call that never got to exit. The second pass must be a no-op.
+  // call that never got to exit. Neither pass takes anything.
   const condenseRun = lift(['condenseRun', 'condense']);
-  const run = {
-    command: 'npm run build',
-    purpose: 'build it',
-    output: 'x'.repeat(10_000),
-    status: 'Exit 1',
-    tone: 'bad',
-  };
+  const output = `head\n${'x'.repeat(140_000)}\ntail`;
+  const command = `cat <<'EOF'\n${'y'.repeat(20_000)}\nEOF`;
+  const run = { command, purpose: 'read it', output, status: 'Exit 0', tone: 'ok' };
 
   const once = condenseRun(run);
-  assert.ok(once.clipped > 0 && once.clipped < 10_000, `${once.clipped} characters cut`);
-  assert.ok(once.output.length <= KEPT_OUTPUT_CHARS);
-  assert.equal(once.command, 'npm run build', 'a command is kept whole');
-  assert.equal(once.status, 'Exit 1');
+  assert.equal(once.output, output, 'every character of the output');
+  assert.equal(once.command, command, 'and of the command');
+  assert.equal(once.clipped, undefined, 'with nothing said to be missing');
+  assert.equal(once.status, 'Exit 0');
+  assert.deepEqual(condenseRun(once), once, 'a second pass changes nothing');
 
-  const twice = condenseRun(once);
-  assert.equal(twice.clipped, once.clipped, 'the cut is carried, not recounted');
-  assert.equal(twice.output, once.output, 'and nothing more is taken');
+  // A record written before D343 still says what it lost.
+  const old = condenseRun({ command: 'ls', output: 'a\n… 9,000 characters not kept …\nb', clipped: 9_000 });
+  assert.equal(old.clipped, 9_000, 'the cut is carried, not recounted');
+
+  // And it goes out whole: what the record holds is what the wire carries.
+  const wire = lift('withEvidence')({ role: 'assistant', content: 'done', tools: [once] });
+  assert.ok(wire.includes(output));
+  assert.doesNotMatch(wire, /not kept/);
+});
+
+test("the agent's own record of a run is whole too, as the panel's is (D343)", () => {
+  const output = `head
+${'x'.repeat(140_000)}
+tail`;
+  const command = `printf '${'y'.repeat(20_000)}'`;
+  const kept = runRecord({ jobId: 'j-1', command, state: 'finished', exitCode: 0 }, output);
+  assert.equal(kept.output, output);
+  assert.equal(kept.command, command);
+  assert.equal(kept.clipped, undefined);
+  assert.equal(kept.status, 'Exit 0');
 });
 
 test('a reply carries what it ran, and the model can read it', () => {

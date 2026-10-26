@@ -415,17 +415,12 @@ test('a reply past what the record keeps is also saved whole as a .md file, and 
   assert.ok(text.endsWith(`${huge}\n`));
   assert.match(text, /^# Reply from #a1 \(Price Scout\)\n/);
   assert.match(text, /- Task: write it all down\n/);
-  assert.equal(statSync(file).mode & 0o777, 0o600);
+  // Windows has no owner-only mode bits to read back (D191).
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
 
   await agent.ctx.sessions.flushAll();
   const run = agent.ctx.sessions.get(a.id).messages.at(-1).tools?.[0];
-  assert.ok(run.output.endsWith(`[The whole reply is saved at ${file}]`), 'the cut record still points at the file');
-});
-
-test("the file threshold is the scribe's kept length", () => {
-  const scribe = readFileSync(new URL('../src/chat/scribe.js', import.meta.url), 'utf8');
-  const kept = Number(scribe.match(/^const KEPT_AGENT_REPLY_CHARS = ([\d_]+);/m)[1].replace(/_/g, ''));
-  assert.equal(REPLY_FILE_CHARS, kept);
+  assert.equal(run.output, `${huge}\n\n[The whole reply is saved at ${file}]`, 'the record keeps it whole (D343), and points at the file');
 });
 
 test('only the final answer comes back, not what the child said between its commands', async (t) => {
@@ -651,7 +646,7 @@ test('a child\'s approval is put to the parent\'s readers, and parks when they l
   await back.body.cancel().catch(() => {});
 });
 
-test('the parent keeps the whole reply on the call\'s record, not the 4,000 a command keeps', async (t) => {
+test("the parent keeps the whole reply on the call's record, as it does a command's output", async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });

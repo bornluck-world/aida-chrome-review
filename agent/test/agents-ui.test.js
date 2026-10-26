@@ -394,9 +394,7 @@ test('the panel keeps who answered when it writes a call down', () => {
   // Every run the panel saves goes through `condenseRun`; one that dropped
   // `agent` overwrote the agent's record and was redrawn as "Ran command".
   const condenseRun = new Function(`
-    ${line(/^const KEPT_COMMAND_CHARS = .*$/m)}
-    ${line(/^const KEPT_OUTPUT_CHARS = .*$/m)}
-    ${line(/^const KEPT_AGENT_REPLY_CHARS = .*$/m)}
+    ${line(/^const KEPT_THINKING_CHARS = .*$/m)}
     ${source('condense')}
     ${source('condenseRun')}
     return condenseRun;
@@ -404,14 +402,13 @@ test('the panel keeps who answered when it writes a call down', () => {
   const kept = condenseRun({ id: 't-1', jobId: 'a-1', command: 'ask_agent b: go', output: '42', status: 'Agent: done', tone: 'ok', agent });
   assert.deepEqual(kept.agent, agent);
 
-  // And the reply whole (D281): a command's output is cut to 4,000, an agent's
-  // answer is not — the card shows its end and keeps the rest above it.
-  const long = 'x'.repeat(12_000);
+  // And the reply whole (D281), as a command's output now is too (D343).
+  const long = 'x'.repeat(60_000);
   const call = condenseRun({ jobId: 'a-2', command: 'ask_agent b: go', output: long, status: 'Agent: done', agent });
   assert.equal(call.output, long);
   assert.equal(call.clipped, undefined);
   const command = condenseRun({ jobId: 'j-1', command: 'cat big.log', output: long, status: 'Exit 0' });
-  assert.ok(command.output.length <= 4_000, 'a command is still cut');
+  assert.equal(command.output, long, 'a command is not cut either');
 });
 
 test('the reply box opens at its end without being scrolled there', () => {
