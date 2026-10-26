@@ -10014,7 +10014,7 @@ let providerCache = [];
  * here instead of a silent mislabel: an unlisted one reads as `api`, which is
  * the wrong answer about how it is paid for and looks like nothing is broken.
  */
-const SUB_TYPES = new Set(['antigravity', 'codex', 'claude']);
+const SUB_TYPES = new Set(['antigravity', 'antigravity-cli', 'codex', 'claude']);
 
 /** The subscription an account belongs to: `claude-2` → `claude` (D344). */
 function subTypeOf(id) {

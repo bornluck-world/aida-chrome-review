@@ -44,9 +44,15 @@ export const ANTIGRAVITY = {
  * A rotated client secret, a staging base, a different project — all reachable
  * without a code change. `config.subs?.antigravity` is merged over the
  * constants; anything it does not name keeps its default.
+ *
+ * The CLI (`type` `antigravity-cli`, D345) is the IDE's backend and client
+ * without `x-goog-api-client`, which it does not send; `config.subs
+ * ['antigravity-cli']` is merged over that.
  */
-export function antigravityConfig(config = {}) {
-  return { ...ANTIGRAVITY, ...(config.subs?.antigravity ?? {}) };
+export function antigravityConfig(config = {}, type = 'antigravity') {
+  const ide = { ...ANTIGRAVITY, ...(config.subs?.antigravity ?? {}) };
+  if (type !== 'antigravity-cli') return ide;
+  return { ...ide, apiClient: null, ...(config.subs?.['antigravity-cli'] ?? {}) };
 }
 
 /* ---------------------------------------------------------------------------

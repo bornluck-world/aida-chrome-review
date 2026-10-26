@@ -1486,9 +1486,27 @@ its current model list, and save it to `.aida/subs/<id>.json`.
   longer starts with a built-in model list ticked. Its first read asks the
   backend and ticks the subscription's defaults.
 
+## Google Antigravity CLI
+
+**Google Antigravity CLI** is its own subscription, next to Google Antigravity
+IDE. It signs in through Google the same way and reaches the same models, and it
+presents itself as the Antigravity CLI (`agy`) rather than the IDE. Its sign-in,
+accounts, model ticks and quota are separate from the IDE's.
+
+- **Its header** is `antigravity/cli/<version> (aidev_client; os_type=…; arch=…;
+  cl=…; auth_method=consumer)`. The version is read from the installed `agy`
+  (`%LOCALAPPDATA%\agy\bin\agy.exe` on Windows, or `~/.local/bin/agy`) at
+  sign-in and on Refresh. With no `agy` installed, it claims 1.4.7.
+- **Overrides** go in `config.subs["antigravity-cli"]`:
+  - `userAgent` states the header outright;
+  - `cliPath` points at an `agy` somewhere else;
+  - `cliVersion` pins the version.
+- AIDA does not read the CLI's own sign-in. Sign in from the card.
+
 ## More than one account per subscription
 
-Anthropic Claude, OpenAI Codex and Google Antigravity IDE can each be signed into
+Anthropic Claude, OpenAI Codex, Google Antigravity IDE and Google Antigravity
+CLI can each be signed into
 with up to nine accounts. Each account is shown as `#m1`, `#m2` and so on,
 numbered within its subscription.
 

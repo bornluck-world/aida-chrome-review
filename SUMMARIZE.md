@@ -341,6 +341,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D342](#d342) | `ask_agent` returns the final answer fitted to the room left, with the `.md` path when cut; `add_agent` creates reliably; `update_agent` and `remove_agent` | 2026-10-23 |
 | [D343](#d343) | A command's output and the command itself are kept whole on the record, and go back out whole on every later turn | 2026-10-26 |
 | [D344](#d344) | More than one account per subscription: `#m1`, `#m2`… numbered within Claude, Codex and Antigravity, each with its own ticks | 2026-10-27 |
+| [D345](#d345) | Google Antigravity CLI: its own subscription, on the IDE's sign-in and backend under the CLI's captured header; the IDE is renamed Google Antigravity IDE | 2026-10-27 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -18736,3 +18737,87 @@ Tests:
   - the Add account button.
 - Full suite: 2,016 total, 1,991 passing, 1 failing, 24 skipped. The failure,
   "upload leaves a guard too", fails without this change too (D343).
+
+## D345
+
+**Google Antigravity CLI — 2026-10-27**
+
+Asked for: a new model type, Google Antigravity CLI, done the same as Google
+Antigravity IDE (the old "Google Antigravity", renamed in `0df5c1f`), checked
+from PowerShell.
+
+**What was found on this machine.**
+- `agy.exe` 1.4.7 is in `%LOCALAPPDATA%\agy\bin\` (not on PATH), with its
+  settings in `~/.gemini/antigravity-cli/`.
+- It is an agent CLI on the same Go language server (1.4.7) as the IDE. It was
+  signed in: `agy models` listed 13 models.
+- A capture of `agy -p` and `agy models`, with the user's consent, through
+  `proxy/capture.mjs --app agy.exe --redact`, recorded:
+  - **Host and calls:** `daily-cloudcode-pa.googleapis.com`, the IDE's host,
+    with the same `v1internal:*` calls (`loadCodeAssist`,
+    `fetchAvailableModels`, `streamGenerateContent`,
+    `retrieveUserQuotaSummary`).
+  - **Header:**
+    `antigravity/cli/1.4.7 (aidev_client; os_type=windows; arch=amd64;
+    cl=1006008713; auth_method=consumer)`.
+  - **No `x-goog-api-client`.**
+  - The capture was stopped, its trust-store authority removed (checked), and
+    its folder deleted. Only the header, the host and the paths were read.
+- `agy.exe` carries the IDE's OAuth client id (checked as a boolean). It
+  shares both of the IDE language server's client ids and has one more.
+- A live call with AIDA's IDE-signed token under the CLI's header answered 200
+  with 26 models, with and without `x-goog-api-client`.
+
+**Built.**
+- **`subs/antigravity/cli.js`:**
+  - the header (`cliUserAgent`, memoised like the IDE's);
+  - the version from `agy --version` at sign-in and Refresh, with a floor of
+    1.4.7;
+  - `cl=` only for a version whose build was captured (`CLI_BUILDS`);
+  - the `auth` and `api` the descriptor uses: the IDE's, called with the
+    CLI's type and accounts.
+- **Shared IDE code takes a type,** defaulting to the IDE:
+  - `antigravityConfig(config, type)` (the CLI's `apiClient` is null);
+  - the API helper's `post` (its header, and `x-goog-api-client` only when
+    set);
+  - `exchangeCode` (which header is written at sign-in);
+  - the provider (`config.subType`, its header and its `type`).
+- **Wiring:**
+  - descriptor `antigravity-cli`, "Google Antigravity CLI", beside the IDE;
+  - a factory in the provider registry;
+  - seeded in `server.js` as the other three are;
+  - a deriver in `user-agent.js`;
+  - `SUB_TYPES` in the panel.
+- **Inherited from the IDE's code:** sign-in at `/subs/antigravity-cli/callback`,
+  accounts (`antigravity-cli-2`…, D344), ticks, quota, Refresh. There is no
+  Refetch, since AIDA does not read the CLI's own sign-in.
+
+Tests:
+- `antigravity-cli.test.js` (7):
+  - the captured header, exactly;
+  - no build for an uncaptured version;
+  - version detection and paths;
+  - the config;
+  - model and quota calls under the CLI's header without
+    `x-goog-api-client`, and the IDE's unchanged;
+  - a provider turn under the derived header with the CLI's own token;
+  - the card, sign-in end to end with Google stubbed (the CLI's header
+    written, the IDE untouched), and Add account to `antigravity-cli-2`;
+  - a second CLI account built at start.
+- Expected lists of subscriptions in `subs.test.js` and `cli-refetch.test.js`
+  include it.
+- **Mutation-checked:** each of the following, put back, fails at least one
+  test:
+  - the null `apiClient`;
+  - the provider's header type;
+  - the sign-in header;
+  - the API helper's header type;
+  - the build-per-version rule;
+  - the provider's reported type.
+
+  The provider's header was first missed, because a stored header answers
+  for any type. The stream test now stores none.
+- Full suite: 2,023 total, 1,997 passing, 2 failing, 24 skipped:
+  - "upload leaves a guard too" fails without this change too (D343);
+  - "an off task does not fire on its time…" (`scheduler-every.test.js`)
+    passed 3 of 3 runs on its own: timing under load.

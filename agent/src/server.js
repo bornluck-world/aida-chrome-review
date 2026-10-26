@@ -92,6 +92,7 @@ export function createContext(config, { pairing, shells, peerAddress } = {}) {
   // (persisted to config.json by the Chat picker) is carried through.
   config.providers = { ...(config.providers ?? {}) };
   config.providers.antigravity = { type: 'antigravity', ...config.providers.antigravity, home: config.home };
+  config.providers['antigravity-cli'] = { type: 'antigravity-cli', ...config.providers['antigravity-cli'], home: config.home };
   config.providers.codex = { type: 'codex', ...config.providers.codex, home: config.home };
   config.providers.claude = { type: 'claude', ...config.providers.claude, home: config.home };
 

@@ -3,6 +3,7 @@ import { subsExpanded } from '../panel-state.js';
 import { accountType, accountHandle, extraAccounts, isExtraAccount } from './accounts.js';
 import * as antigravityAuth from './antigravity/auth.js';
 import * as antigravityApi from './antigravity/api.js';
+import { auth as antigravityCliAuth, api as antigravityCliApi } from './antigravity/cli.js';
 import * as codexAuth from './codex/auth.js';
 import * as codexApi from './codex/api.js';
 import * as claudeAuth from './claude/auth.js';
@@ -15,8 +16,8 @@ import { DEFAULT_EFFORT as CLAUDE_EFFORT, EFFORTS as CLAUDE_EFFORTS } from './cl
  * The subscription registry.
  *
  * A subscription is a model source you sign into rather than configure.
- * Google Antigravity IDE, OpenAI Codex, and Anthropic Claude are first-class built
- * subscriptions.
+ * Google Antigravity IDE and CLI, OpenAI Codex, and Anthropic Claude are
+ * first-class built subscriptions.
  */
 
 const DESCRIPTORS = [
@@ -31,6 +32,18 @@ const DESCRIPTORS = [
     built: true,
     auth: antigravityAuth,
     api: antigravityApi,
+    defaultModels: ['gemini-3.8-flash-high'],
+    defaultEffort: ANTIGRAVITY_EFFORT,
+    efforts: ANTIGRAVITY_EFFORTS,
+  },
+  {
+    // The CLI (`agy`) on the IDE's backend, under its own header (D345): its
+    // own accounts, ticks and quota.
+    id: 'antigravity-cli',
+    label: 'Google Antigravity CLI',
+    built: true,
+    auth: antigravityCliAuth,
+    api: antigravityCliApi,
     defaultModels: ['gemini-3.8-flash-high'],
     defaultEffort: ANTIGRAVITY_EFFORT,
     efforts: ANTIGRAVITY_EFFORTS,

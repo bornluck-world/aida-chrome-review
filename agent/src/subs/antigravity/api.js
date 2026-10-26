@@ -8,7 +8,8 @@ import { log } from '../../logger.js';
  * Pure over an access token — nothing here reads the store or refreshes a
  * credential, so the auth layer and the API layer can be tested apart. Each
  * call is the same POST shape the IDE sends: the CloudCode host, a bearer
- * token, the derived `User-Agent`, and `x-goog-api-client`.
+ * token, the derived `User-Agent`, and `x-goog-api-client`. `type` is
+ * `antigravity-cli` for the CLI (D345): its header, and no `x-goog-api-client`.
  */
 
 function headers(token, c, ua) {
@@ -16,15 +17,15 @@ function headers(token, c, ua) {
     authorization: `Bearer ${token}`,
     'content-type': 'application/json',
     'user-agent': ua,
-    'x-goog-api-client': c.apiClient,
+    ...(c.apiClient ? { 'x-goog-api-client': c.apiClient } : {}),
   };
 }
 
-async function post(path, body, token, { config = {}, fetchImpl = fetch, home = config.home } = {}) {
-  const c = antigravityConfig(config);
+async function post(path, body, token, { config = {}, fetchImpl = fetch, home = config.home, type = 'antigravity', account = type } = {}) {
+  const c = antigravityConfig(config, type);
   const res = await fetchImpl(`${c.apiBase}${path}`, {
     method: 'POST',
-    headers: headers(token, c, subUserAgent('antigravity', { config, home })),
+    headers: headers(token, c, subUserAgent(type, { config, home, account })),
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
@@ -203,7 +204,7 @@ function clampFraction(value) {
 }
 
 export async function fetchQuota(token, opts = {}) {
-  const c = antigravityConfig(opts.config ?? {});
+  const c = antigravityConfig(opts.config ?? {}, opts.type);
   const body = { project: c.project };
   const [summary, perModel] = await Promise.all([
     post('/v1internal:retrieveUserQuotaSummary', body, token, opts),

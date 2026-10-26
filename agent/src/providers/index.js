@@ -37,6 +37,8 @@ const FACTORIES = {
   // so its models share the Chat dropdown; usable only once connected, which it
   // reads live from the subs store ([D178](../../SUMMARIZE.md#d178)).
   antigravity: createAntigravityProvider,
+  // The Antigravity CLI: the IDE's adapter under the CLI's header (D345).
+  'antigravity-cli': (args) => createAntigravityProvider({ ...args, config: { ...args.config, subType: 'antigravity-cli' } }),
   codex: createCodexProvider,
   claude: createClaudeSubProvider,
 };

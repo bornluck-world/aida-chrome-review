@@ -349,14 +349,16 @@ function toGeminiToolConfig(choice) {
 }
 
 export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
+  // The IDE, or the CLI on the same backend under its own header (D345).
+  const type = config.subType ?? SUB_ID;
   // `home` is seeded onto the provider entry so the store reads the same
   // `.aida` the rest of the agent does — it matters under an `AIDA_HOME`
   // override and in tests, where `aidaHome()` and the agent's home diverge.
   const home = config.home;
   const storeOpts = home ? { home } : {};
   // Which account (D344): `antigravity-2` for a second one, the type for the first.
-  const account = config.account ?? SUB_ID;
-  const c = antigravityConfig({ subs: { antigravity: config.antigravity ?? {} } });
+  const account = config.account ?? type;
+  const c = antigravityConfig({ subs: { antigravity: config.antigravity ?? {} } }, type);
   // Only reached when the backend has stated nothing and the config asks for
   // nothing — a floor, not a policy.
   const FALLBACK_MAX_OUTPUT = 8_192;
@@ -558,8 +560,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
           headers: {
             authorization: `Bearer ${token}`,
             'content-type': 'application/json',
-            'user-agent': subUserAgent(SUB_ID, { config, home, account }),
-            'x-goog-api-client': c.apiClient,
+            'user-agent': subUserAgent(type, { config, home, account }),
+            ...(c.apiClient ? { 'x-goog-api-client': c.apiClient } : {}),
           },
           body: JSON.stringify(body),
           signal,
@@ -755,7 +757,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
   return {
     name,
     count(text) { return estimateTokens(text); },
-    type: 'antigravity',
+    type,
     get model() {
       return currentModel();
     },

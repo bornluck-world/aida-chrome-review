@@ -1,6 +1,7 @@
 import { readSub, saveSub } from './store.js';
 import { codexUserAgent, claudeUserAgent, extensionInstalls } from './extension-version.js';
 import { userAgent as antigravityUserAgent, resetUserAgentCache } from './antigravity/constants.js';
+import { cliUserAgent as antigravityCliUserAgent, resetCliUserAgentCache } from './antigravity/cli.js';
 
 /**
  * The header a subscription presents itself with, and where it comes from.
@@ -47,6 +48,10 @@ const DERIVERS = {
     // applies. `userAgent` has been stripped out of it by the caller; see
     // `deriveSubUserAgents` for why that key cannot be honoured here.
     api: (subConfig) => antigravityUserAgent(subConfig),
+  },
+  // The installed `agy`'s version, and the build it was captured with (D345).
+  'antigravity-cli': {
+    api: (subConfig) => antigravityCliUserAgent(subConfig),
   },
   codex: {
     // Only with a client to read (D316). With none installed this used to
@@ -155,6 +160,7 @@ const FLOORS = {
 export function recordSubUserAgents(id, { config = {}, home = config.home, account = id } = {}) {
   if (!DERIVERS[id]) return null;
   if (id === 'antigravity') resetUserAgentCache();
+  if (id === 'antigravity-cli') resetCliUserAgentCache();
   const stored = readSub(account, home ? { home } : {});
   if (!stored) return null;
   const derived = deriveSubUserAgents(id, config);

@@ -89,7 +89,7 @@ async function fetchEmail(accessToken, { fetchImpl = fetch } = {}) {
  * through to the store so the credential lands in the same `.aida` the rest of
  * the agent uses — which matters under an `AIDA_HOME` override and in tests.
  */
-export async function exchangeCode({ code, redirectUri, config = {}, home, deps = {}, account = SUB_ID } = {}) {
+export async function exchangeCode({ code, redirectUri, config = {}, home, deps = {}, type = SUB_ID, account = type } = {}) {
   const c = antigravityConfig(config);
   const data = await tokenRequest(c, {
     client_id: c.clientId,
@@ -114,7 +114,8 @@ export async function exchangeCode({ code, redirectUri, config = {}, home, deps 
   // subscription will present itself as until somebody presses Refresh — so a
   // VS Code update mid-session cannot quietly change who AIDA claims to be,
   // and a 403 about permission can be answered by editing this file.
-    ...deriveSubUserAgents(SUB_ID, config),
+    // The type's own header: the IDE's or the CLI's (D345).
+    ...deriveSubUserAgents(type, config),
   }, storeOpts(home));
   cacheAccess(data.access_token, data.expires_in, home, account);
   return { email, expiresAt: expiryFrom(data.expires_in) };
