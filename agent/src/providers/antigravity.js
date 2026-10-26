@@ -430,8 +430,10 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
      * itself publishes for every Gemini variant that states one.
      */
     // A Claude model's depth is its name's level, and the IDE sends that with a
-    // budget of 0 — the level is the setting, not a number of tokens.
+    // budget of 0 — the level is the setting, not a number of tokens. The CLI
+    // sends the level alone, with no budget field at all (D346).
     const thinkingLevel = stated.supportsThinking === false ? null : thinkingLevelFor(model);
+    const levelOnly = Boolean(thinkingLevel) && type === 'antigravity-cli';
     const thinkingBudget = stated.supportsThinking === false
       ? null
       : thinkingLevel ? 0
@@ -463,7 +465,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       thinking: thinkingBudget === null
         ? 'off · stated'
         : thinkingLevel
-          ? `level ${thinkingLevel} · budget 0 · signed`
+          ? `level ${thinkingLevel}${levelOnly ? '' : ' · budget 0'} · signed`
           : `budget ${thinkingBudget === DYNAMIC_THINKING ? 'dynamic' : thinkingBudget} · signed`,
       thinkingBudget,
       thinkingLevel,
@@ -530,7 +532,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
             : {
                 thinkingConfig: {
                   includeThoughts: true,
-                  thinkingBudget: params.thinkingBudget,
+                  // The CLI's Claude turns carry the level and no budget (D346).
+                  ...(type === 'antigravity-cli' && params.thinkingLevel ? {} : { thinkingBudget: params.thinkingBudget }),
                   ...(params.thinkingLevel ? { thinkingLevel: params.thinkingLevel } : {}),
                 },
               }),

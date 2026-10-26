@@ -65,7 +65,7 @@ So an IDE-client token is accepted under the CLI's identity. AIDA's 26 is the ba
   - `cl=` is sent only for a version whose build was captured (`1.4.7` → `1006008713`); any other version sends no `cl`.
   - Overrides go in `config.subs["antigravity-cli"]`: `userAgent`, `cliPath`, `cliVersion`.
 - **No `x-goog-api-client`** on any of its calls.
-- **Its body** is the IDE's body shape, which differs from the CLI's in the ways listed in the next section.
+- **Its body** is the IDE's body shape, which differs from the CLI's in the ways listed in the next section, except one: its Claude turns send `thinkingLevel` with no `thinkingBudget`, as the CLI does (D346).
 
 ### Generation body (second capture, 2026-10-27)
 Two `agy -p` turns, each a new conversation: one on `gemini-3.8-flash-high`, one on `claude-sonnet-5-5-high`. Each turn sent two `streamGenerateContent` requests: an `agent` request (the turn) and a `checkpoint` request. Bodies were read for structure only. Prompt and system text were counted, not read, and ids were compared as booleans.
@@ -81,7 +81,7 @@ Two `agy -p` turns, each a new conversation: one on `gemini-3.8-flash-high`, one
 | `sessionId` | `-3750763034362895579` on both turns: the FNV-1a empty-input constant, as the IDE sends | FNV-1a of the conversation id (D275) |
 | `labels` | `trajectory_id`, `cascade_id`, `root_cascade_id`, `request_id`, `last_step_index: "0"`, `model_enum` (`M318` flash-high, `M405` sonnet-high), `used_claude`, `used_claude_conservative`, `used_non_gemini_model` | `trajectory_id` only (D284) |
 | Flash `generationConfig` | `{ "maxOutputTokens": 65536, "thinkingConfig": { "includeThoughts": true, "thinkingBudget": -1 } }` | Same |
-| Claude `generationConfig` | `{ "maxOutputTokens": 128000, "thinkingConfig": { "includeThoughts": true, "thinkingLevel": "HIGH" } }`. **No `thinkingBudget`.** | Adds `"thinkingBudget": 0`, as the IDE sent (2026-10-07) |
+| Claude `generationConfig` | `{ "maxOutputTokens": 128000, "thinkingConfig": { "includeThoughts": true, "thinkingLevel": "HIGH" } }`. **No `thinkingBudget`.** | Since D346, the same on the CLI subscription; the IDE subscription still adds `"thinkingBudget": 0`, as the IDE sent (2026-10-07) |
 
 How the ids relate, on both turns:
 - `cascade_id` equals `root_cascade_id`.
@@ -99,7 +99,7 @@ One per turn. AIDA sends nothing like it.
 - **`generationConfig`:** `{ "thinkingConfig": { "includeThoughts": true, "thinkingLevel": "LOW" } }`, with no `maxOutputTokens`.
 
 #### Differences that could matter
-- **Claude's `thinkingBudget: 0`.** The CLI leaves it out, and the IDE sent it. AIDA's CLI subscription sends it, following the IDE. Not changed.
+- **Claude's `thinkingBudget: 0`.** The CLI leaves it out, and the IDE sent it. **Matched (D346):** AIDA's CLI subscription now leaves it out too, and its IDE subscription keeps it. Overview reads `level HIGH · signed` for the CLI and `level HIGH · budget 0 · signed` for the IDE.
 - **The rest are fidelity only:** `requestId`, the extra labels, the `checkpoint` request, tools split per entry, and `sessionId`. D275 measured that `sessionId` does not affect caching. Whether the others affect anything was not tested.
 
 ### Not pursued

@@ -342,6 +342,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D343](#d343) | A command's output and the command itself are kept whole on the record, and go back out whole on every later turn | 2026-10-26 |
 | [D344](#d344) | More than one account per subscription: `#m1`, `#m2`… numbered within Claude, Codex and Antigravity, each with its own ticks | 2026-10-27 |
 | [D345](#d345) | Google Antigravity CLI: its own subscription, on the IDE's sign-in and backend under the CLI's captured header; the IDE is renamed Google Antigravity IDE | 2026-10-27 |
+| [D346](#d346) | The Antigravity CLI's Claude turns send `thinkingLevel` with no `thinkingBudget`, as the CLI does; the IDE keeps budget 0 | 2026-10-27 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -18821,3 +18822,33 @@ Tests:
   - "upload leaves a guard too" fails without this change too (D343);
   - "an off task does not fire on its time…" (`scheduler-every.test.js`)
     passed 3 of 3 runs on its own: timing under load.
+
+## D346
+
+**The Antigravity CLI's Claude turns send no thinking budget — 2026-10-27**
+
+Asked for: drop `thinkingBudget: 0` for Claude models, to match the CLI
+exactly.
+
+- **What was captured.** A second redacted capture of `agy` 1.4.7 (recorded
+  in `docs/user-agent-findings.md`):
+  - Claude Sonnet High: `thinkingConfig: { includeThoughts: true,
+    thinkingLevel: "HIGH" }`, with no budget.
+  - The IDE sent `thinkingBudget: 0` beside the level (2026-10-07).
+  - Gemini Flash on the CLI keeps `thinkingBudget: -1`.
+- **Changed** in `providers/antigravity.js`:
+  - On the `antigravity-cli` type, a model with a `thinkingLevel` (Claude)
+    sends no `thinkingBudget` field.
+  - `describe()` says `level HIGH · signed` for it, so Overview matches what
+    is sent.
+  - The internal `thinkingBudget` stays 0, because null there means "thinking
+    off" (temperature, the reasoning check).
+  - The IDE type is unchanged.
+- **Tests:** `antigravity-cli.test.js` (+1) checks three things:
+  - a CLI Claude turn sends `{ includeThoughts: true, thinkingLevel: "HIGH" }`
+    and says so;
+  - an IDE Claude turn still sends `thinkingBudget: 0`;
+  - CLI Flash still sends `-1`.
+
+  Putting the budget back fails that test. The 15 files that drive the
+  Antigravity provider or its thinking settings pass (199 tests).

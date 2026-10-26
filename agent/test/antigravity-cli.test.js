@@ -190,3 +190,42 @@ test('a second CLI account is built at start as a provider of the CLI', (t) => {
     ['antigravity-cli-2', '#m2'],
   ]);
 });
+
+/** The `thinkingConfig` one turn sends, and what Overview says of it. */
+async function thinkingSent(t, { type, model, stated }) {
+  const home = tempHome(t);
+  forgetAccess();
+  saveSub(type, { refreshToken: `r-${type}`, userAgent: 'test/1' }, { home });
+  setSubModels(type, [model], { home });
+  setSubLimits(type, { [model]: stated }, { home });
+  const provider = createAntigravityProvider({ name: type, config: { home, subType: type } });
+  let body = null;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (String(url).includes('oauth2.googleapis.com/token')) {
+      return new Response(JSON.stringify({ access_token: 'a', expires_in: 3600 }), { status: 200 });
+    }
+    body = JSON.parse(init.body);
+    const event = { response: { candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] } };
+    return new Response(`data: ${JSON.stringify(event)}\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  });
+  for await (const event of provider.stream({ messages: [{ role: 'user', content: 'hi' }], model })) {
+    if (event.type === 'error') throw new Error(event.error?.message ?? 'turn failed');
+  }
+  t.mock.restoreAll();
+  forgetAccess();
+  return { config: body.request.generationConfig.thinkingConfig, shown: provider.describe({ model }).thinking };
+}
+
+test('a CLI Claude turn sends its level and no budget, as the CLI does; the IDE still sends budget 0 (D346)', async (t) => {
+  const claude = { maxOutputTokens: 128_000 };
+  const cli = await thinkingSent(t, { type: 'antigravity-cli', model: 'claude-sonnet-5-5-high', stated: claude });
+  assert.deepEqual(cli.config, { includeThoughts: true, thinkingLevel: 'HIGH' });
+  assert.equal(cli.shown, 'level HIGH · signed', 'and Overview says what is sent');
+
+  const ide = await thinkingSent(t, { type: 'antigravity', model: 'claude-sonnet-5-5-high', stated: claude });
+  assert.deepEqual(ide.config, { includeThoughts: true, thinkingBudget: 0, thinkingLevel: 'HIGH' });
+  assert.equal(ide.shown, 'level HIGH · budget 0 · signed');
+
+  const flash = await thinkingSent(t, { type: 'antigravity-cli', model: 'gemini-3.8-flash-high', stated: { maxOutputTokens: 65_536 } });
+  assert.deepEqual(flash.config, { includeThoughts: true, thinkingBudget: -1 }, 'Flash keeps its budget on the CLI, as captured');
+});
