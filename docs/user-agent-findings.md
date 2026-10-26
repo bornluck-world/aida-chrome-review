@@ -1,5 +1,75 @@
 # Findings: official client User-Agents, Cache-Control, and AIDA live verification
 
+## Latest capture: 2026-10-27 — Google Antigravity CLI (`agy`)
+
+This adds the Antigravity CLI. The 2026-10-06 IDE, Claude and Codex findings below still stand.
+
+One capture of `agy.exe` with `proxy/capture.mjs start --app agy.exe --redact --for 10m`. It covered two commands: `agy -p "Reply with the single word: ok"` (answered `ok`) and `agy models`. Only request lines, `Host` and `User-Agent` were read from it. The capture was stopped, its CA was confirmed removed from the user trust store, and its folder was deleted: **no capture files are kept.**
+
+### The install
+- **Binary:** `%LOCALAPPDATA%\agy\bin\agy.exe`, version `1.4.7` (`agy --version`), installed 2026-10-27. It is **not on PATH**.
+- **Settings and logs:** `~/.gemini/antigravity-cli/` (`log/`, `cache/`, `conversations/`, `brain/`), beside `~/.gemini/antigravity-ide/` and `~/.gemini/antigravity/`.
+- **What it is:** an agent CLI, like Claude Code, with print mode (`-p`), `--model`, `--effort`, MCP and plugins. The log shows the same Go language server as the IDE (`Language server version: 1.4.7`).
+- **Sign-in:** there is no `login` subcommand; it signs in interactively. Its log before sign-in reads `You are not logged into Antigravity`. After sign-in, `agy models` lists 13 models: Gemini 4 Argon and Gemini 3.8 Flash at low, medium and high; Claude Opus 5.5 and Sonnet 5.5 at low, medium and high; and GPT-OSS 120B Medium.
+
+### Requests captured
+| Count | Request |
+| ---: | --- |
+| 6 | `POST /v1internal:loadCodeAssist` |
+| 6 | `POST /v1internal:retrieveUserQuotaSummary` |
+| 4 | `POST /v1internal:listExperiments` |
+| 3 | `POST /v1internal:fetchUserInfo` |
+| 2 | `POST /v1internal:fetchAvailableModels` |
+| 2 | `POST /v1internal:streamGenerateContent?alt=sse` |
+| 2 | `POST /v1internal:fetchAdminControls` |
+| 1 | `POST /v1internal:writeTrajectoryAcls` |
+| 6 | `POST /log` |
+| 4 | `GET /v1alpha:fetchConfig` |
+| 3 | `GET /oauth2/v2/userinfo` |
+| 2 + 2 | `POST /api/client/register`, `GET /api/client/features` (a feature-flag service at `34.54.84.110`) |
+
+The `v1internal:*` calls are the IDE's calls on the IDE's host. No token refresh happened during the capture: the stored access token was still valid.
+
+### Request identity
+- **Host:** `daily-cloudcode-pa.googleapis.com`, the same as the IDE's.
+- **User-Agent:** identical on `streamGenerateContent`, `fetchAvailableModels` and `loadCodeAssist`:
+  `antigravity/cli/1.4.7 (aidev_client; os_type=windows; arch=amd64; cl=1006008713; auth_method=consumer)`
+  - Compared with the IDE's `antigravity/ide/2.5.5 (aidev_client; os_type=windows; arch=amd64)`, it differs in three ways: `cli` replaces `ide`, the version is the CLI's own, and it adds `cl=<build>` and `auth_method=consumer`.
+  - In the binary the header is a runtime format (`%s/%s (%s)`, `os_type=%s`, `cl=%d`, `auth_method=%s`), so the exact string comes only from the wire. `1006008713` is in the binary's build data, not next to the format.
+- **No `x-goog-api-client`.** The IDE sends `gl-go/1.28`; the CLI sends none.
+- Other headers on `fetchAvailableModels` and `loadCodeAssist`: `Content-Type: application/json`, `Accept-Encoding: gzip`, `x-cloudaicompanion-trace-id: <16 hex>`.
+
+### Sign-in client
+- `agy.exe` contains the IDE's OAuth client id. This was checked as a boolean against the id in `agent/src/subs/antigravity/constants.js`, and no id was printed.
+- It holds 3 distinct `*.apps.googleusercontent.com` ids. The IDE's `language_server_windows_x64.exe` holds 2, and both of those are among the CLI's 3.
+- Which of the three the CLI's own sign-in uses was not seen, because no token request was captured.
+
+### AIDA live verification (2026-10-27)
+`POST /v1internal:fetchAvailableModels` was sent with AIDA's stored Antigravity token (signed in through the IDE's client) under the CLI's header. Only status codes and counts were printed:
+
+| `User-Agent` | `x-goog-api-client` | Result |
+| --- | --- | --- |
+| CLI header above | not sent (as the CLI) | HTTP 200, 26 models |
+| CLI header above | `gl-go/1.28` | HTTP 200, 26 models |
+
+So an IDE-client token is accepted under the CLI's identity. AIDA's 26 is the backend's whole list; `agy models` shows 13 of them.
+
+### What AIDA sends now (D345)
+- **A new subscription,** `antigravity-cli` ("Google Antigravity CLI"), on the IDE's sign-in, host and `v1internal:*` calls. It has its own records (`.aida/subs/antigravity-cli*.json`), accounts, ticks and quota.
+- **Its header:** `antigravity/cli/<version> (aidev_client; os_type=…; arch=…; cl=…; auth_method=consumer)`.
+  - The version comes from `agy --version` at sign-in and Refresh, with a floor of `1.4.7`.
+  - `cl=` is sent only for a version whose build was captured (`1.4.7` → `1006008713`); any other version sends no `cl`.
+  - Overrides go in `config.subs["antigravity-cli"]`: `userAgent`, `cliPath`, `cliVersion`.
+- **No `x-goog-api-client`** on any of its calls.
+- **Not compared yet:** the CLI's `streamGenerateContent` body (envelope, `labels`, `requestId`, `toolConfig`) was not read. AIDA sends the IDE's body shape for both.
+
+### Open
+- Whether the CLI's quota is separate from the IDE's for the same Google account (both read `retrieveUserQuotaSummary`).
+- Which OAuth client the CLI's own sign-in uses, and its token-request shape. A capture that spans a token refresh would show it.
+- The CLI's generation body, against the IDE's.
+
+---
+
 ## Latest capture: 2026-10-06
 
 These observations supersede the older Codex, Claude, and Antigravity findings in the historical sections below.
