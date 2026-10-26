@@ -1488,7 +1488,7 @@ its current model list, and save it to `.aida/subs/<id>.json`.
 
 ## More than one account per subscription
 
-Anthropic Claude, OpenAI Codex and Google Antigravity can each be signed into
+Anthropic Claude, OpenAI Codex and Google Antigravity IDE can each be signed into
 with up to nine accounts. Each account is shown as `#m1`, `#m2` and so on,
 numbered within its subscription.
 

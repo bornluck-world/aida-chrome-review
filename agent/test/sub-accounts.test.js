@@ -132,7 +132,7 @@ test('Add account signs a second Google account into #m2, a provider of its own 
 
   const done = await call('/subs/antigravity/callback?code=the-code');
   assert.equal(done.status, 200);
-  assert.match(done.body, /Signed in to Google Antigravity #m2/);
+  assert.match(done.body, /Signed in to Google Antigravity IDE #m2/);
   assert.equal(readSub('antigravity-2', { home }).email, 'two@example.com');
   assert.equal(readSub('antigravity', { home }).email, 'one@example.com', '#m1 is untouched');
   assert.equal(readSub('antigravity', { home }).refreshToken, 'r-one');
@@ -163,7 +163,7 @@ test('one person is one account: the same address again is refused, and the slot
   assert.equal((await call('/subs/antigravity/accounts', 'POST')).body.account, 'antigravity-3');
   const refused = await call('/subs/antigravity/callback?code=c');
   assert.equal(refused.status, 400);
-  assert.match(refused.body, /already Google Antigravity #m1/);
+  assert.match(refused.body, /already Google Antigravity IDE #m1/);
   assert.equal(existsSync(join(home, 'subs', 'antigravity-3.json')), false);
   assert.ok(!agent.ctx.providers.list().some((p) => p.name === 'antigravity-3'));
 

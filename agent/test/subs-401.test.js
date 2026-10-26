@@ -174,7 +174,7 @@ test('Antigravity: refused twice, the route answers 401 signin_expired with no R
   const models = await get('/subs/antigravity/models');
   assert.equal(models.status, 401);
   assert.equal(models.body.error, 'signin_expired');
-  assert.equal(models.body.detail, 'Google Antigravity sign-in expired: sign in again.');
+  assert.equal(models.body.detail, 'Google Antigravity IDE sign-in expired: sign in again.');
   assert.equal(tokenCalls(calls, 'oauth2.googleapis.com').length, 2, 'the first token, then one forced refresh');
   assert.equal(calls.filter((c) => c.url.includes('fetchAvailableModels')).length, 2, 'asked twice, no more');
 });
@@ -189,7 +189,7 @@ test('a refresh token the endpoint refuses before anything is asked says sign-in
   const quota = await get('/subs/antigravity/quota');
   assert.equal(quota.status, 401);
   assert.equal(quota.body.error, 'signin_expired');
-  assert.match(quota.body.detail, /^Google Antigravity sign-in expired: sign in again\. \(/);
+  assert.match(quota.body.detail, /^Google Antigravity IDE sign-in expired: sign in again\. \(/);
 });
 
 test('a chat turn still refused after its own refresh says the sign-in expired', async (t) => {

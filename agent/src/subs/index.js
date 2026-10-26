@@ -15,7 +15,7 @@ import { DEFAULT_EFFORT as CLAUDE_EFFORT, EFFORTS as CLAUDE_EFFORTS } from './cl
  * The subscription registry.
  *
  * A subscription is a model source you sign into rather than configure.
- * Google Antigravity, OpenAI Codex, and Anthropic Claude are first-class built
+ * Google Antigravity IDE, OpenAI Codex, and Anthropic Claude are first-class built
  * subscriptions.
  */
 
@@ -27,7 +27,7 @@ const DESCRIPTORS = [
     // "Anthropic Claude" it also read as the odd one out, as though it were a
     // different kind of thing. The id stays `antigravity` — it is a path
     // segment, a filename in `.aida/subs/`, and a provider key.
-    label: 'Google Antigravity',
+    label: 'Google Antigravity IDE',
     built: true,
     auth: antigravityAuth,
     api: antigravityApi,
