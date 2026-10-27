@@ -36,6 +36,30 @@ So, as far as these files show:
 ### What the step number in `requestId` is
 In `agent/<cascade_id>/<ms>/<trajectory_id>/<step>`, `step` is **the index the planner response this request produces will take in `steps`**. `labels.last_step_index` is the index of the step just before it.
 
+**Samples.** These are rebuilt from the real ids in this PC's databases, not copied from a capture, because the capture files were deleted. The `<ms>` value is the `.db` file's modification time, so it is close to the request time but not the sent value.
+
+The CLI's first turn, conversation `8a0ab73d…` from the second 2026-10-27 capture (steps `0:USER 1:PLAN`):
+```json
+"requestId": "agent/8a0ab73d-1019-44ea-a01e-9c102946bff2/1793047535277/053cd4f0-000b-47f0-b3ca-54050c9f803c/1",
+"labels": {
+  "trajectory_id": "053cd4f0-000b-47f0-b3ca-54050c9f803c",
+  "cascade_id": "8a0ab73d-1019-44ea-a01e-9c102946bff2",
+  "root_cascade_id": "8a0ab73d-1019-44ea-a01e-9c102946bff2",
+  "request_id": "053cd4f0-000b-47f0-b3ca-54050c9f803c-0",
+  "last_step_index": "0"
+}
+```
+`model_enum` and the `used_*` labels are left out of this sample.
+
+The IDE, Chat A's last captured turn (steps `92:USER 93:PLAN`; captured step 93):
+```json
+"requestId": "agent/280947c9-d590-4740-b020-17cb34be73ab/1791399974067/c0646383-fa7c-408e-b79e-e923988d2da3/93",
+"labels": { "trajectory_id": "c0646383-fa7c-408e-b79e-e923988d2da3", "last_step_index": "92" }
+```
+IDE 2.5.5 also sent `last_execution_id`, `model_enum` and the `used_*` labels, which are left out here.
+
+The predicted next request inside a tool round, for the same conversation: after `93:PLAN` calls a tool, the steps are `94:RUN_COMMAND 95:EPHEMERAL 96:PLAN`. So the request carries `…/c0646383-…/96` and `last_step_index: "95"`. **To prove.**
+
 These step types were decoded from the `CORTEX_STEP_TYPE` enum in `agy.exe`:
 
 | # | Name | # | Name |
