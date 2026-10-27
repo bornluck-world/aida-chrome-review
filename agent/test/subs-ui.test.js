@@ -560,7 +560,7 @@ function liftCard() {
 const buttonsOf = (card) => flatten(card).filter((n) => n.tag === 'button');
 const titleOf = (card) => flatten(card).find((n) => n.className === 'sub-title').textContent;
 
-test('each account is its own card: #m1 adds accounts, #m2 has no Refetch and leaves on Sign out', () => {
+test('each account is its own card: #m2 has no Refetch and leaves on Sign out', () => {
   const subCard = liftCard();
   const base = { built: true, connected: true, label: 'Anthropic Claude', email: 'one@example.com' };
   const first = subCard({ ...base, id: 'claude', type: 'claude', handle: '#m1', accounts: 2, cliFile: '~/.claude/.credentials.json' });
@@ -568,34 +568,150 @@ test('each account is its own card: #m1 adds accounts, #m2 has no Refetch and le
 
   assert.equal(titleOf(first), 'Anthropic Claude #m1');
   assert.equal(titleOf(second), 'Anthropic Claude #m2');
-  assert.deepEqual(buttonsOf(first).map((b) => b.textContent), ['Add account', 'Sign out', 'Refetch', 'Refresh']);
+  assert.deepEqual(buttonsOf(first).map((b) => b.textContent), ['Sign out', 'Refetch', 'Refresh'], 'Add account is in the head now (D348)');
   assert.deepEqual(buttonsOf(second).map((b) => b.textContent), ['Sign out', 'Refresh']);
   assert.equal(buttonsOf(second)[0].title, 'Sign out and remove #m2');
 
   const alone = subCard({ ...base, id: 'codex', type: 'codex', handle: '#m1', accounts: 1, cliFile: null, label: 'OpenAI Codex' });
   assert.equal(titleOf(alone), 'OpenAI Codex', 'one account: no handle to tell apart');
-  assert.ok(buttonsOf(alone).some((b) => b.textContent === 'Add account'));
-
-  const out = subCard({ ...base, id: 'codex', type: 'codex', handle: '#m1', accounts: 1, connected: false, label: 'OpenAI Codex' });
-  assert.ok(!buttonsOf(out).some((b) => b.textContent === 'Add account'), 'signed out: sign in first');
+  assert.ok(!buttonsOf(alone).some((b) => b.textContent === 'Add account'));
 });
 
-test('Add account sits beside Sign out in the header row, which the web panel hides (D347)', async () => {
-  const subCard = liftCard();
-  const card = subCard({ built: true, connected: true, label: 'OpenAI Codex', id: 'codex', type: 'codex', handle: '#m1', accounts: 1 });
-  const actions = flatten(card).find((n) => n.className === 'sub-actions');
-  assert.deepEqual(actions.children.map((b) => b.textContent), ['Add account', 'Sign out']);
-  const status = flatten(card).find((n) => n.className === 'sub-status');
-  assert.ok(!flatten(status).some((n) => n.textContent === 'Add account'), 'no longer beside Refresh');
+/** The head's Add account and its menu, lifted with a stub page around them (D348). */
+function liftAddAccount({ subs = [], polling = false } = {}) {
+  const make = (tag) => {
+    const node = {
+      tag,
+      className: '',
+      textContent: '',
+      title: '',
+      hidden: false,
+      disabled: false,
+      dataset: {},
+      style: {},
+      children: [],
+      attrs: {},
+      handlers: {},
+      parentElement: null,
+      append(...kids) { for (const k of kids) { k.parentElement = this; this.children.push(k); } },
+      replaceChildren(...kids) { this.children = []; this.append(...kids); },
+      remove() { const p = this.parentElement; if (p) p.children = p.children.filter((c) => c !== this); },
+      setAttribute(k, v) { this.attrs[k] = v; },
+      addEventListener(type, fn) { this.handlers[type] = fn; },
+      contains(n) { return n === this || this.children.some((c) => c.contains?.(n)); },
+      querySelectorAll(sel) { return flatten(this).filter((n) => sel === '.sub-cancel' && n.className.includes('sub-cancel')); },
+      querySelector(sel) {
+        const m = /data-sub="([^"]+)"/.exec(sel);
+        if (m) return this.children.find((c) => c.dataset.sub === m[1]) ?? null;
+        if (sel === '.sub-note') return flatten(this).find((n) => n.className === 'sub-note') ?? null;
+        return null;
+      },
+      getBoundingClientRect: () => ({ left: 200, right: 340, top: 10, bottom: 34 }),
+    };
+    return node;
+  };
+  const head = make('div');
+  const button = make('button');
+  button.textContent = 'Waiting for sign-in…';
+  button.disabled = true;
+  head.append(button);
+  const menu = make('div');
+  menu.hidden = true;
+  const list = make('div');
+  const nodes = { subsAddAccount: button, subsAddMenu: menu, subsList: list };
+  const connects = [];
+  const api = new Function(
+    'document', 'el', 'window', 'connectSub', 'subsPoll', 'subsShown',
+    `const SUB_MAX_ACCOUNTS = 9;\n${slice('subsToAdd')}\n${slice('renderSubsAdd')}\n${slice('setSubsAddMenu')}\n${slice('addSubAccount')}\n`
+    + 'return { subsToAdd, renderSubsAdd, setSubsAddMenu, addSubAccount };',
+  )({ createElement: make }, (id) => nodes[id] ?? null, { innerWidth: 360 },
+    (...args) => connects.push(args), polling ? {} : null, subs);
+  return { ...api, button, menu, list, head, connects, make };
+}
 
-  // In the <summary>: the click must not fold the card, and opens it so an error shows.
-  const add = actions.children[0];
-  let prevented = 0;
-  const e = { preventDefault() { prevented += 1; }, stopPropagation() { prevented += 1; } };
-  await add.handlers.click(e);
-  assert.equal(prevented, 2);
+const signedIn = (id, label, accounts = 1, extra = {}) => ({ id, type: id, label, built: true, connected: true, accounts, ...extra });
+
+test('Add account in the head lists only signed-in subscriptions, with their counts, a full one greyed', () => {
+  const subs = [
+    signedIn('claude', 'Anthropic Claude', 2),
+    { ...signedIn('claude', 'Anthropic Claude', 2), id: 'claude-2' },
+    signedIn('codex', 'OpenAI Codex', 9),
+    { ...signedIn('antigravity', 'Google Antigravity IDE'), connected: false },
+    { id: 'gemini', label: 'Gemini', built: false, connected: false },
+  ];
+  const { setSubsAddMenu, renderSubsAdd, button, menu } = liftAddAccount({ subs });
+  renderSubsAdd();
+  assert.equal(button.textContent, 'Add account');
+  assert.equal(button.disabled, false);
+
+  setSubsAddMenu(true);
+  assert.equal(menu.hidden, false);
+  assert.equal(button.attrs['aria-expanded'], 'true');
+  assert.deepEqual(menu.children.map((i) => [i.textContent, i.children[0].textContent, i.disabled]), [
+    ['Anthropic Claude', '2 of 9 accounts', false],
+    ['OpenAI Codex', '9 of 9 accounts · full', true],
+  ], 'the first account of each signed-in one; #m2, signed-out and unbuilt ones are not choices');
+  assert.equal(menu.style.top, '40px');
+  assert.equal(menu.style.right, '20px', 'under the button, right edges together');
+
+  setSubsAddMenu(false);
+  assert.equal(menu.hidden, true);
+  assert.equal(button.attrs['aria-expanded'], 'false');
+});
+
+test('picking one starts its add sign-in on the head button, with errors going into its opened card', () => {
+  const { setSubsAddMenu, button, menu, list, make, connects } = liftAddAccount({ subs: [signedIn('codex', 'OpenAI Codex')] });
+  const card = make('details');
+  card.dataset.sub = 'codex';
+  const note = make('div');
+  note.className = 'sub-note';
+  card.append(note);
+  list.append(card);
+
+  setSubsAddMenu(true);
+  let stopped = 0;
+  menu.children[0].handlers.click({ stopPropagation() { stopped += 1; } });
+  assert.equal(stopped, 1, 'the document click that closes menus does not see it');
+  assert.equal(menu.hidden, true);
   assert.equal(card.attrs.open, '');
+  assert.equal(connects.length, 1);
+  const [id, onButton, errorTarget, opts] = connects[0];
+  assert.deepEqual([id, onButton, errorTarget, opts], ['codex', button, note, { add: true }]);
+});
 
+test('with nothing signed in the head button is off and says why; mid sign-in it is left alone', () => {
+  const none = liftAddAccount({ subs: [{ ...signedIn('codex', 'OpenAI Codex'), connected: false }] });
+  none.renderSubsAdd();
+  assert.equal(none.button.disabled, true);
+  assert.match(none.button.attrs['aria-label'], /Sign in to a subscription first/);
+
+  const busy = liftAddAccount({ subs: [signedIn('codex', 'OpenAI Codex')], polling: true });
+  const cancel = busy.make('button');
+  cancel.className = 'secondary sub-btn sub-cancel';
+  busy.head.append(cancel);
+  busy.renderSubsAdd();
+  assert.equal(busy.button.textContent, 'Waiting for sign-in…');
+  assert.ok(busy.head.children.includes(cancel));
+
+  // The wait over (signed in, or out of time): the redraw puts it back.
+  const done = liftAddAccount({ subs: [signedIn('codex', 'OpenAI Codex', 2)] });
+  const left = done.make('button');
+  left.className = 'secondary sub-btn sub-cancel';
+  done.head.append(left);
+  done.renderSubsAdd();
+  assert.equal(done.button.textContent, 'Add account');
+  assert.equal(done.button.disabled, false);
+  assert.ok(!done.head.children.includes(left), 'the Cancel goes with the wait');
+});
+
+test('Add account is one button in the Subscriptions head, hidden in the web panel, with the agent\'s limit', () => {
+  const html = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
+  assert.match(html, /<strong>Subscriptions<\/strong>[\s\S]*?id="subsAddAccount"[\s\S]*?<\/div>\s*<div class="attach-menu subs-add-menu" id="subsAddMenu" role="menu" hidden><\/div>/);
+  assert.match(panelJs, /\n  subsShown = res\.data\.subs;\n  renderSubsAdd\(\);\n}/, 'redrawn with the list');
   const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
-  assert.match(css, /html\[data-web\] \.sub-actions \{\s*display: none !important;/);
+  const hidden = css.slice(css.indexOf('html[data-web] #flowBtn,'), css.indexOf('display: none', css.indexOf('html[data-web] #flowBtn,')));
+  assert.ok(hidden.includes('html[data-web] #subsAddAccount,'));
+  assert.ok(hidden.includes('html[data-web] #subsAddMenu,'));
+  const accounts = readFileSync(new URL('../src/subs/accounts.js', import.meta.url), 'utf8');
+  assert.equal(Number(/MAX_ACCOUNTS = (\d+)/.exec(accounts)[1]), Number(/const SUB_MAX_ACCOUNTS = (\d+);/.exec(panelJs)[1]));
 });

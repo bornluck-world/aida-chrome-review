@@ -15453,26 +15453,8 @@ function subCard(sub, { saved = false } = {}) {
   actions.className = 'sub-actions';
 
   if (sub.connected) {
-    // Add account (D344): on the type's own card once it is signed in, since
-    // a second account is a second of something already here. Beside Sign out
-    // in the header (D347): both are sign-ins, so the web panel, which signs
-    // nothing in, hides it with the rest of `.sub-actions`.
-    if (!sub.type || sub.id === sub.type) {
-      const add = document.createElement('button');
-      add.type = 'button';
-      add.className = 'secondary sub-btn sub-add-account';
-      add.textContent = 'Add account';
-      add.title = `Sign in to another ${sub.label} account. In the browser, choose that account, or use a private window`;
-      add.addEventListener('click', (e) => {
-        // In the `<summary>`, as Sign out: a click must not fold the card.
-        e.preventDefault();
-        e.stopPropagation();
-        // Opened, so a failure written into the body is seen.
-        card.setAttribute('open', '');
-        connectSub(sub.id, add, note, { add: true });
-      });
-      actions.append(add);
-    }
+    // Add account is not here: it is one button in the Subscriptions head,
+    // which asks which subscription (D348).
     const out = document.createElement('button');
     out.type = 'button';
     out.className = 'secondary danger sub-btn';
@@ -15773,7 +15755,101 @@ async function loadSubs({ saved = false } = {}) {
   // only across this paint.
   list.innerHTML = '';
   for (const sub of res.data.subs) list.append(subCard(sub, { saved }));
+  subsShown = res.data.subs;
+  renderSubsAdd();
 }
+
+/**
+ * Add account, in the Subscriptions head (D348).
+ *
+ * One button for every subscription, since the head is shared: it opens a
+ * menu of the subscriptions whose first account is signed in, each with how
+ * many accounts it has, and the one picked runs the same sign-in a card's own
+ * button used to (D344). A subscription at the limit is listed, greyed. The
+ * menu every time, even with one choice, so which subscription the account is
+ * going into is seen before a browser page opens.
+ *
+ * Hidden in the web panel with the other sign-ins (panel.css, D247).
+ */
+const SUB_MAX_ACCOUNTS = 9;
+/** The subscriptions last drawn, for the menu. */
+let subsShown = [];
+
+/** The ones an account can be added to: built, and the first account signed in. */
+function subsToAdd(subs) {
+  return (subs ?? []).filter((s) => s.built && s.connected && (!s.type || s.id === s.type));
+}
+
+/**
+ * The head button as the list now stands. Left alone mid sign-in, when it is
+ * the "Waiting for sign-in…" line with its Cancel; the redraw that ends the
+ * wait (signed in, or out of time) is what puts it back.
+ */
+function renderSubsAdd() {
+  const button = el('subsAddAccount');
+  if (!button || subsPoll) return;
+  for (const cancel of button.parentElement?.querySelectorAll('.sub-cancel') ?? []) cancel.remove();
+  button.textContent = 'Add account';
+  const ready = subsToAdd(subsShown).length > 0;
+  button.disabled = !ready;
+  button.setAttribute('aria-label', ready
+    ? 'Sign another account into a subscription'
+    : 'Sign in to a subscription first; then more accounts can be added to it');
+}
+
+function setSubsAddMenu(open) {
+  const menu = el('subsAddMenu');
+  const button = el('subsAddAccount');
+  if (!menu || !button) return;
+  if (open) {
+    menu.replaceChildren(...subsToAdd(subsShown).map((sub) => {
+      const count = Number.isInteger(sub.accounts) ? sub.accounts : 1;
+      const full = count >= SUB_MAX_ACCOUNTS;
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'attach-option';
+      item.setAttribute('role', 'menuitem');
+      item.textContent = sub.label;
+      const caption = document.createElement('span');
+      caption.textContent = `${count} of ${SUB_MAX_ACCOUNTS} accounts${full ? ' · full' : ''}`;
+      item.append(caption);
+      item.disabled = full;
+      item.addEventListener('click', (event) => {
+        event.stopPropagation();
+        setSubsAddMenu(false);
+        addSubAccount(sub);
+      });
+      return item;
+    }));
+  }
+  menu.hidden = !open;
+  button.setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  // Under the button, right edges together: it sits at the head's right end.
+  const box = button.getBoundingClientRect();
+  menu.style.top = `${box.bottom + 6}px`;
+  menu.style.right = `${Math.max(8, window.innerWidth - box.right)}px`;
+}
+
+/** Start the sign-in for another account of `sub`; a failure goes into its card. */
+function addSubAccount(sub) {
+  const card = el('subsList')?.querySelector(`.sub-card[data-sub="${sub.id}"]`);
+  // Opened, so a failure written into its body is seen.
+  card?.setAttribute('open', '');
+  connectSub(sub.id, el('subsAddAccount'), card?.querySelector('.sub-note') ?? el('subsList'), { add: true });
+}
+
+el('subsAddAccount')?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  setSubsAddMenu(el('subsAddMenu')?.hidden !== false);
+});
+// Anywhere else closes it, and Escape: as the Attach menu.
+document.addEventListener('click', (event) => {
+  if (el('subsAddMenu')?.hidden === false && !el('subsAddMenu').contains(event.target)) setSubsAddMenu(false);
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && el('subsAddMenu')?.hidden === false) setSubsAddMenu(false);
+});
 
 /**
  * Which source the Models view is showing: subscriptions, hosted APIs, local

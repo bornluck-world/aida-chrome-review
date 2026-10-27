@@ -344,6 +344,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D345](#d345) | Google Antigravity CLI: its own subscription, on the IDE's sign-in and backend under the CLI's captured header; the IDE is renamed Google Antigravity IDE | 2026-10-27 |
 | [D346](#d346) | The Antigravity CLI's Claude turns send `thinkingLevel` with no `thinkingBudget`, as the CLI does; the IDE keeps budget 0 | 2026-10-27 |
 | [D347](#d347) | Add account moves beside Sign out in the subscription card's header, so the web panel hides it | 2026-10-27 |
+| [D348](#d348) | Add account is one button in the Subscriptions header, with a menu of the signed-in subscriptions; hidden on the web panel | 2026-10-27 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -18884,3 +18885,83 @@ Tests (`subs-ui.test.js`, +1, 1 changed):
   - the click is stopped twice and opens the card;
   - the CSS still hides `.sub-actions` under `data-web`.
 - Full suite: 2,025 total, 2,011 passing, 0 failing, 14 skipped.
+
+## D348
+
+**Add account in the Subscriptions header — 2026-10-27**
+
+Asked for: move "Add account" to `models-head`. Plan shown first, then "ok
+proceed". This replaces D347's placement beside Sign out on each card.
+
+**The plan, as agreed.** The header is shared by every subscription, so one
+button there has to ask which subscription. It opens a menu every time, even
+with one choice, so you see which subscription the account goes into before
+a browser page opens.
+
+**Done.**
+- **`index.html`:** `#subsAddAccount`, an `icon-button` like Add endpoint, in
+  the Subscriptions header, starting disabled. `#subsAddMenu` sits under the
+  header and reuses the Attach menu's look (`attach-menu`, `attach-option`).
+- **`panel.js`**
+  - **The cards.** `subCard` no longer builds the button; a card's header row
+    is Sign out alone.
+  - **`loadSubs`** keeps the list in `subsShown` and calls `renderSubsAdd()`.
+  - **`subsToAdd`** picks built subscriptions whose first account is signed
+    in. `#m2` and later, signed-out and unbuilt ones are left out.
+  - **`renderSubsAdd`**
+    - Disables the button when there are none, with an `aria-label` saying to
+      sign in first.
+    - Does nothing while a sign-in is being waited on (`subsPoll`), when the
+      button reads "Waiting for sign-in…" next to its Cancel.
+    - Otherwise puts the label back and removes a leftover Cancel. So the
+      redraw that ends the wait, signed in or timed out, resets it.
+  - **`setSubsAddMenu`**
+    - Each item is the subscription's label with "N of 9 accounts". At 9 it
+      adds "· full" and the item is disabled. `SUB_MAX_ACCOUNTS` is pinned to
+      the agent's `MAX_ACCOUNTS`.
+    - The menu is placed under the button with their right edges lined up.
+    - A click elsewhere or Escape closes it, as with the Attach menu.
+  - **`addSubAccount`** opens that subscription's card and runs
+    `connectSub(id, headButton, card's .sub-note, { add: true })`, the same
+    sign-in as D344. Progress shows on the header button and a failure in
+    the card.
+- **`panel.css`**
+  - `html[data-web] #subsAddAccount` and `#subsAddMenu` are added to the web
+    panel's hide list (D247).
+  - `.models-head > .icon-button` is `flex: none; white-space: nowrap`.
+    Rendered at 360px, "Add account" broke onto two lines next to the
+    caption. This also keeps Add endpoint and the Agents tab's Add on one
+    line.
+  - The disabled header button is dimmed.
+- **Render check:** headless Chrome at 360px shows the label on one line and
+  the menu under it, right-aligned, with a full subscription greyed.
+
+Tests (`subs-ui.test.js`, +4, 1 changed, D347's test replaced):
+- The menu lists only signed-in first accounts, with counts and a full one
+  disabled, and is placed and closed as described.
+- Picking an item stops the click, closes the menu, opens the card and calls
+  `connectSub` with the header button, the card's note and `{ add: true }`.
+- With nothing signed in the button is disabled. Mid sign-in it is left
+  alone, and afterwards it is reset and the Cancel removed.
+- The markup, the redraw from `loadSubs`, the web panel hiding, and the limit
+  matching the agent's.
+- The cards' button order is now Sign out, Refetch, Refresh.
+- Mutation-checked. Each of these makes the tests fail:
+  - listing signed-out subscriptions;
+  - resetting mid sign-in;
+  - not greying a full one;
+  - not opening the card;
+  - showing it on the web panel;
+  - never redrawing.
+
+**Full suite:** 2,028 total, 2,011 passing, **3 failing**, 14 skipped.
+- **Not from this change.** They fail the same with it stashed.
+- **The tests:** `providers.test.js` "a broken provider is reported…" and "a
+  name that is not a built subscription…", and `local-provider.test.js` "a
+  local provider is configured…".
+- **The cause.** They build a registry without `home`, so `extraAccounts`
+  reads the real `.aida/subs`. A second Antigravity CLI account was signed in
+  there on 2026-10-27 (`antigravity-cli-2.json`). The registry then holds one
+  more provider than the tests expect.
+- **A leak in the tests, not the code:** they should get a throwaway home.
+  Left for the user to decide.

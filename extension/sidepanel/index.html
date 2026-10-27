@@ -439,7 +439,12 @@
             <strong>Subscriptions</strong>
             <span class="models-caption">Signed into, not configured. Models and quota come from the provider.</span>
           </div>
+          <!-- Add account (D344) for every subscription at once (D348): it asks
+               which, from the ones signed in. Hidden in the web panel. -->
+          <button type="button" class="icon-button" id="subsAddAccount" aria-haspopup="menu" aria-expanded="false"
+            aria-label="Sign another account into a subscription" data-balloon-pos="left" disabled>Add account</button>
         </div>
+        <div class="attach-menu subs-add-menu" id="subsAddMenu" role="menu" hidden></div>
         <!--
           One collapsible per subscription, filled in by `panel.js` from
           GET /subs. A built one connects and shows its models and quota; a

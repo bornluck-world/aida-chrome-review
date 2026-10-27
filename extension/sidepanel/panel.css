@@ -2515,6 +2515,11 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 }
 .models-head strong { font-size: 12px; }
 .models-head > div { display: flex; flex-direction: column; gap: 1px; margin-right: auto; }
+/* A head's button keeps its label on one line; the caption beside it wraps
+   instead. At 360px "Add account" broke in two (D348). */
+.models-head > .icon-button { flex: none; white-space: nowrap; }
+/* Add account with nothing signed in yet: off, and looks it. */
+#subsAddAccount:disabled { opacity: 0.4; cursor: default; border-color: transparent; }
 .models-caption { color: var(--muted); font-size: 10.5px; }
 
 /*
@@ -3613,6 +3618,9 @@ html[data-web] #attachShotRegion,
 html[data-web] #attachShotWindow,
 html[data-web] #attachShotDesktop,
 html[data-web] #attachMonitors,
+/* Add account in the Subscriptions head (D348): a sign-in, as below. */
+html[data-web] #subsAddAccount,
+html[data-web] #subsAddMenu,
 /*
  * And a subscription's Connect and Sign out, for a different reason than the
  * rest of this list: signing in is the extension's job, and the served panel
