@@ -1,5 +1,115 @@
 # Findings: official client User-Agents, Cache-Control, and AIDA live verification
 
+## `cascade_id` and `trajectory_id` — 2026-10-28 (local files, no capture)
+
+This is read from the conversation databases the IDE and CLI keep on disk, plus enum names decoded from `agy.exe` 1.4.7. No new traffic was captured. Items marked **To prove** still need wire evidence from another PC (see *Research to run on another PC* below).
+
+### Where the ids live
+- Each conversation is a SQLite file: `~/.gemini/antigravity-ide/conversations/<cascade_id>.db` for the IDE and `~/.gemini/antigravity-cli/conversations/<cascade_id>.db` for the CLI. Its `brain/<cascade_id>/` folder has the same name.
+- The table `trajectory_meta (trajectory_id, cascade_id, trajectory_type, source)` maps the trajectory to its cascade.
+- The table `steps (idx, step_type, status, has_subtrajectory, …)` holds the trajectory's steps in order.
+- Other tables: `parent_references`, empty in every file; `gen_metadata`, `executor_metadata`, `trajectory_metadata_blob`, `battle_mode_infos`.
+
+### What the databases show
+Every file on this PC was read: 9 IDE conversations and 3 CLI conversations. Only ids and integers were read.
+
+| | IDE (9 files) | CLI (3 files) |
+| --- | --- | --- |
+| `cascade_id` equals the file name | 9 of 9 | 3 of 3 |
+| `trajectory_meta` rows per file | 1 | 1 |
+| `trajectory_type` | 4 = `CORTEX_TRAJECTORY_TYPE_CASCADE` | 4 = `CASCADE` |
+| `source` | 1 = `CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT` | 17 = `CORTEX_TRAJECTORY_SOURCE_CLI` |
+| UUID version of both ids | 4 | 4 |
+
+**The databases match the wire.** Both ids of each conversation captured on 2026-10-07 are the same pair in the database:
+
+| Chat | File (`cascade_id`) | `trajectory_meta.trajectory_id` | Captured `labels.trajectory_id` |
+| --- | --- | --- | --- |
+| A | `280947c9-d590-4740-b020-17cb34be73ab` | `c0646383-fa7c-408e-b79e-e923988d2da3` | same |
+| B | `a8a002c4-4e39-46d7-8083-4082876b7cee` | `7a490d37-3e89-42fe-9a10-d18f5dcd1c4e` | same |
+
+So, as far as these files show:
+- **A cascade is one conversation, and its id names the file.** The IDE called it the conversation id (2026-10-07). The CLI sends it as `labels.cascade_id` and `labels.root_cascade_id`, and as `requestId`'s second segment.
+- **A trajectory is the cascade's step log, with one trajectory per cascade.** That holds even for the longest file (528 steps, three checkpoints, see below).
+- **The two ids are separate UUIDv4s.** The trajectory id is not derived from the cascade id in any visible way. Whether either is random (`uuid.New`) or made from something is **to prove**: two installs are needed to tell.
+
+### What the step number in `requestId` is
+In `agent/<cascade_id>/<ms>/<trajectory_id>/<step>`, `step` is **the index the planner response this request produces will take in `steps`**. `labels.last_step_index` is the index of the step just before it.
+
+These step types were decoded from the `CORTEX_STEP_TYPE` enum in `agy.exe`:
+
+| # | Name | # | Name |
+| ---: | --- | ---: | --- |
+| 14 | `USER_INPUT` | 21 | `RUN_COMMAND` |
+| 15 | `PLANNER_RESPONSE` | 5 | `CODE_ACTION` |
+| 90 | `EPHEMERAL_MESSAGE` | 8 | `VIEW_FILE` |
+| 101 | `SYSTEM_MESSAGE` | 9 | `LIST_DIRECTORY` |
+| 17 | `ERROR_MESSAGE` | 23 | `CHECKPOINT` |
+| 98 | `CONVERSATION_HISTORY` | 99 | `KNOWLEDGE_ARTIFACTS` |
+
+The evidence:
+- **Chat A**, indices 82–93: `USER PLAN USER PLAN …`, with every `PLANNER_RESPONSE` on an odd index. The steps captured on the wire were 83, 85, …, 93: exactly those planner responses.
+- **Chat B**, indices 81–93: `USER SYSTEM PLAN USER PLAN …`. The captured steps 83–93 are again the planner responses. At step 83 the step before is `SYSTEM_MESSAGE` (82), not the user input, so `last_step_index` is "the previous step", whatever its type.
+- **The CLI's first turn** is `0:USER 1:PLAN`. Its wire carried step `1` and `last_step_index: "0"`.
+- **Tool rounds use up indices.** That is why both chats stood at 83 although their histories differ. Chat A got there through many `USER`/`ERROR_MESSAGE` pairs and plain turns. Chat B got there through tool rounds like `4:PLAN 5:RUN 6:CHECKPOINT 7:EPHEMERAL 8:PLAN 9:USER 10:EPHEMERAL 11:PLAN 12:RUN 13:EPHEMERAL 14:PLAN`. **Errors use up indices too.**
+- **So a tool round's next request should carry step +3**: the tool step, an `EPHEMERAL_MESSAGE`, then the planner response. Add 1 more if a checkpoint lands between them. **To prove** on the wire: no capture of a tool-running turn exists.
+
+### Checkpoints (compaction) keep the trajectory
+- Every conversation that ran a tool has one `CHECKPOINT` early: index 6, or 20 in Chat A.
+- The longest IDE conversation (`5b5c3eef…`, 528 steps) has two more checkpoints. Each is followed by `CONVERSATION_HISTORY` and `KNOWLEDGE_ARTIFACTS` steps, at 262/269–270 and 507/509–510, which look like a compaction.
+- That file still holds **one** trajectory row, so a checkpoint does not start a new trajectory in the database.
+- **To prove:** that the request after a checkpoint still sends the same `trajectory_id` and keeps counting `step`. This answers the open CHECKLIST item "whether a compaction starts a new trajectory": the databases say no.
+- The CLI's per-turn `checkpoint` request (`requestId: "checkpoint/<uuid>"`, `gemini-3.5-flash-lite`) leaves **no** `CHECKPOINT` step in the CLI files. The enum also has `CORTEX_TRAJECTORY_TYPE_CHECKPOINT` (6). Whether that request is its own trajectory is **to prove**.
+
+### Labels: the CLI against the IDE
+| Label | CLI 1.4.7 (2026-10-27) | IDE 2.5.5 (2026-10-07, as recorded below) |
+| --- | --- | --- |
+| `trajectory_id` | yes | yes |
+| `cascade_id` | yes | not recorded |
+| `root_cascade_id` | yes, equal to `cascade_id` | not recorded |
+| `request_id` | `<trajectory_id>-0` | not recorded |
+| `last_step_index` | `step − 1` | `step − 1` |
+| `last_execution_id` | no | a new UUID per request |
+
+- **`root_cascade_id`.** The enum has `CORTEX_TRAJECTORY_SOURCE_SUBAGENT` (16) and `CORTEX_STEP_TYPE_INVOKE_SUBAGENT` (127). So `root_cascade_id` is probably the top conversation's cascade when a subagent runs in its own cascade, and equal to `cascade_id` otherwise. **To prove.**
+- **The `-0` in `request_id`.** It may count requests at the same step (a retry) or something else. **To prove.**
+
+### What AIDA sends (unchanged)
+- **Sent:** only `labels.trajectory_id`, a UUIDv4 made from the conversation id and fixed for its life (D284). That fits "one trajectory per cascade, kept through checkpoints".
+- **Not sent:** `cascade_id`, `root_cascade_id`, `request_id`, `last_step_index` and the top-level `requestId`.
+- **To send them as the CLI does, AIDA would need three things:**
+  - a second UUIDv4 per conversation for the cascade;
+  - `root_cascade_id` equal to it, at least for non-subagent turns;
+  - a step count that follows the rules above: user input, planner response, each tool step, an ephemeral message per tool round, errors and checkpoints.
+
+  Nothing was changed. D275 measured that `sessionId` does not affect caching, and whether these labels affect anything was not tested.
+
+### Research to run on another PC
+**Offline, with no capture.** This checks that the file layout is not specific to this machine.
+1. List the ids of every conversation. This reads ids only, never prompt text:
+   ```
+   python -c "import sqlite3,glob,os; [print(os.path.basename(p)[:-3], *sqlite3.connect(f'file:{p}?mode=ro',uri=True).execute('select trajectory_id,cascade_id,trajectory_type,source from trajectory_meta').fetchall()) for p in glob.glob(os.path.expanduser('~/.gemini/antigravity*/conversations/*.db'))]"
+   ```
+   Expect `cascade_id` equal to the file name, one row per file, type 4, and source 1 (IDE) or 17 (CLI).
+2. Read one conversation's step order:
+   ```
+   python -c "import sqlite3,sys; print([r for r in sqlite3.connect(f'file:{sys.argv[1]}?mode=ro',uri=True).execute('select idx,step_type from steps order by idx')])" <file.db>
+   ```
+
+**With a capture** (`proxy/capture.mjs start --app agy.exe --redact --for 10m`). Afterwards, compare each request's `requestId` and `labels` against that conversation's `.db`.
+
+3. **Several turns in one CLI conversation.** `trajectory_id` and `cascade_id` should be the same on every turn, and each `step` should equal a `PLANNER_RESPONSE` index in `steps`.
+4. **A turn that runs a tool**, for example asking it to list a folder. Record `step` and `last_step_index` on each request of the tool round, then check the predicted +3 against `steps`.
+5. **A long conversation that reaches a `CHECKPOINT`.** The request after it should carry the same `trajectory_id`, with `step` continuing.
+6. **Two new conversations, on two PCs if possible.** Confirm both ids are fresh UUIDv4s each time and unrelated to anything else on the machine.
+7. **A subagent, if the CLI starts one.** Compare `root_cascade_id` with `cascade_id`, and check whether a new `.db` and a `parent_references` row appear.
+8. **`labels.request_id`.** See whether the suffix leaves `-0` on a retry, or on a second request at the same step.
+9. **The current IDE version.** Check whether it now sends `cascade_id`, `root_cascade_id` and `request_id` labels; IDE 2.5.5 was not recorded sending them.
+
+Never paste a capture file: it holds credentials in full.
+
+---
+
 ## Latest capture: 2026-10-27 — Google Antigravity CLI (`agy`)
 
 This adds the Antigravity CLI. The 2026-10-06 IDE, Claude and Codex findings below still stand.
@@ -247,7 +357,7 @@ Three captures of Antigravity IDE, two conversations, 12 `streamGenerateContent`
    - `conversationId`: the conversation's UUID, also its `brain/<id>` directory named in the system prompt.
    - `trajectoryId`: the same value as `labels.trajectory_id`.
    - `step`: +2 per turn without tools (83 → 85 → … → 93 in both chats), each chat keeping its own count while the two were interleaved. `labels.last_step_index` is always `step − 1`.
-   - **How a tool round counts is not known.** The two chats are unrelated (no history in common; Chat B's history as sent to Flash holds 23 function calls, Chat A's holds 1), yet both stood at step 83 when first captured. Either tool calls do not advance the step or the equality is a coincidence. A capture of a turn that runs a tool would settle it.
+   - **How a tool round counts is not known.** The two chats are unrelated (no history in common; Chat B's history as sent to Flash holds 23 function calls, Chat A's holds 1), yet both stood at step 83 when first captured. Either tool calls do not advance the step or the equality is a coincidence. A capture of a turn that runs a tool would settle it. *2026-10-28: the conversation databases settle it apart from that capture. Tool steps do use up indices, and the equality is a coincidence. See `cascade_id` and `trajectory_id` at the top.*
 5. **The rest of `labels`**, which AIDA does not send:
    - `last_execution_id`: a new UUID on every request.
    - `model_enum`: the model's `model` field from `fetchAvailableModels` (`MODEL_PLACEHOLDER_M318` flash-high; Claude M400–M402 opus low/medium/high, M403–M405 sonnet low/medium/high).
