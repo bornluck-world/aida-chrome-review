@@ -7,7 +7,7 @@ This is read from three sources:
 - enum names decoded from `agy.exe` 1.4.7;
 - four live `agy` turns run on 2026-10-28 (see *Tested 2026-10-28* below).
 
-No traffic was captured: the capture was refused by this session's permission check. Items marked **To prove** still need wire evidence from another PC (see *Research to run on another PC* below).
+After the user approved it, three more turns were captured on the wire (see *Captured 2026-10-28* below). Items still marked **To prove** need wire evidence from another PC (see *Research to run on another PC* below).
 
 ### Where the ids live
 - Each conversation is a SQLite file: `~/.gemini/antigravity-ide/conversations/<cascade_id>.db` for the IDE and `~/.gemini/antigravity-cli/conversations/<cascade_id>.db` for the CLI. Its `brain/<cascade_id>/` folder has the same name.
@@ -43,7 +43,7 @@ So, as far as these files show:
 ### What the step number in `requestId` is
 In `agent/<cascade_id>/<ms>/<trajectory_id>/<step>`, `step` is **the index the planner response this request produces will take in `steps`**. `labels.last_step_index` is the index of the step just before it.
 
-**Samples.** These are rebuilt from the real ids in this PC's databases, not copied from a capture, because the capture files were deleted. The `<ms>` value is the `.db` file's modification time, so it is close to the request time but not the sent value.
+**Samples.** For a captured sample, see *Captured 2026-10-28* below. The two here are rebuilt from the real ids in this PC's databases, because the earlier capture files were deleted. The `<ms>` value is the `.db` file's modification time, so it is close to the request time but not the sent value.
 
 The CLI's first turn, conversation `8a0ab73d…` from the second 2026-10-27 capture (steps `0:USER 1:PLAN`):
 ```json
@@ -123,14 +123,57 @@ What this proves, from the client's own record:
 - `last_step_index` `"0"`;
 - `cascade_id` equal to `root_cascade_id`.
 
-For the IDE, Chat A's stored `last_step_index` values 82, 84, …, 92 (requests 22–27) are the six requests captured on 2026-10-07 at steps 83–93. So `gen_metadata` is a faithful log of the labels sent. **The top-level `requestId` is not stored**, so its timestamp and step segment still need a capture.
+For the IDE, Chat A's stored `last_step_index` values 82, 84, …, 92 (requests 22–27) are the six requests captured on 2026-10-07 at steps 83–93. So `gen_metadata` is a faithful log of the labels sent. The top-level `requestId` is not stored, so it was captured next.
+
+### Captured 2026-10-28: `requestId` on the wire
+A redacted capture of `agy.exe` (`proxy/capture.mjs start --app agy.exe --redact --for 10m`), over three `agy -p` runs on `gemini-3.8-flash-high`:
+1. a new conversation, `b39a9e24-d886-4a1e-8da9-4b6eb76fd5b2`: reply "one";
+2. `--conversation b39a9e24…`: reply "two";
+3. `--conversation b39a9e24…`: read `alpha.txt` with the file tool and reply with its contents.
+
+Only `requestType`, `model`, `requestId`, the id labels and each response's `Date` header were read. The capture was then stopped, its CA confirmed out of the user trust store (0 left, proxy setting off), and its folder deleted.
+
+The steps: `0:USER 1:PLAN | 2:USER 3:SYS 4:PLAN | 5:USER 6:SYS 7:PLAN 8:GENERIC 9:PLAN`. Here `<C>` is the cascade, `<T>` is the trajectory `e3b1dbd0-0a3b-4d96-8632-18051b2c3e5d`, and `<exec N>` is turn N's execution id.
+
+| # | `requestType` | `requestId` | `request_id` | `last_step_index` | `last_execution_id` |
+| ---: | --- | --- | --- | ---: | --- |
+| 0 | `checkpoint` (`gemini-3.5-flash-lite`) | `checkpoint/bb976a06-ab46-4e0f-96e1-6c5fa11a8145` | — (no labels) | — | — |
+| 1 | `agent` | `agent/<C>/1793130470153/<T>/1` | `<T>-0` | 0 | none |
+| 2 | `agent` | `agent/<C>/1793130478086/<T>/4` | `<T>-1` | 3 | `<exec 1>` |
+| 3 | `agent` | `agent/<C>/1793130484499/<T>/7` | `<T>-2` | 6 | `<exec 2>` |
+| 4 | `agent` (after the tool) | `agent/<C>/1793130488300/<T>/9` | `<T>-3` | 8 | `<exec 2>` |
+
+Request 1 in full:
+```json
+"requestId": "agent/b39a9e24-d886-4a1e-8da9-4b6eb76fd5b2/1793130470153/e3b1dbd0-0a3b-4d96-8632-18051b2c3e5d/1",
+"labels": {
+  "trajectory_id": "e3b1dbd0-0a3b-4d96-8632-18051b2c3e5d",
+  "cascade_id": "b39a9e24-d886-4a1e-8da9-4b6eb76fd5b2",
+  "root_cascade_id": "b39a9e24-d886-4a1e-8da9-4b6eb76fd5b2",
+  "request_id": "e3b1dbd0-0a3b-4d96-8632-18051b2c3e5d-0",
+  "last_step_index": "0",
+  "model_enum": "MODEL_PLACEHOLDER_M318",
+  "used_claude": "false",
+  "used_claude_conservative": "false",
+  "used_non_gemini_model": "false"
+}
+```
+
+Proven on the wire:
+- **The `requestId` step segment is `last_step_index + 1`** on every request: 1, 4, 7, 9. That is the index of the `PLAN` step the request produces.
+- **A CLI tool round is +2** (7 → 9).
+- **`requestId`'s second segment is the cascade and its fourth is the trajectory,** the same on every turn of the conversation, resumed or not.
+- **The `<ms>` segment is the request's own send time.** It is new on each request, including the one after the tool (3.8 s later). Each value is 0.7–1.5 s before that response's `Date` header, which has one-second resolution.
+- **The wire labels match the conversation's `gen_metadata` exactly,** for all four `agent` requests.
+- **The `used_*` labels are `"false"`** in a Flash-only conversation. In the IDE's they were `"true"` on Flash turns too, because those conversations had used Claude before.
+- **The `checkpoint` request is sent once per conversation, before its first turn,** not once per turn. The 2026-10-27 runs each started a new conversation, so each had one. Its UUID appears in no file under `~/.gemini/antigravity-cli`, so it is a fresh id per checkpoint request.
 
 ### Checkpoints (compaction) keep the trajectory
 - Every conversation that ran a tool has one `CHECKPOINT` early: index 6, or 20 in Chat A.
 - The longest IDE conversation (`5b5c3eef…`, 528 steps) has two more checkpoints. Each is followed by `CONVERSATION_HISTORY` and `KNOWLEDGE_ARTIFACTS` steps, at 262/269–270 and 507/509–510, which look like a compaction.
 - That file still holds **one** trajectory row, so a checkpoint does not start a new trajectory in the database.
 - **To prove:** that the request after a checkpoint still sends the same `trajectory_id` and keeps counting `step`. This answers the open CHECKLIST item "whether a compaction starts a new trajectory": the databases say no.
-- The CLI's per-turn `checkpoint` request (`requestId: "checkpoint/<uuid>"`, `gemini-3.5-flash-lite`) leaves **no** `CHECKPOINT` step in the CLI files. The enum also has `CORTEX_TRAJECTORY_TYPE_CHECKPOINT` (6). Whether that request is its own trajectory is **to prove**.
+- The CLI's `checkpoint` request (`requestId: "checkpoint/<uuid>"`, `gemini-3.5-flash-lite`) is sent once per conversation, before its first turn (*Captured 2026-10-28*). It leaves **no** `CHECKPOINT` step in the CLI files. The enum also has `CORTEX_TRAJECTORY_TYPE_CHECKPOINT` (6). Whether that request is its own trajectory is **to prove**.
 
 ### Labels: the CLI against the IDE
 | Label | CLI 1.4.7 (2026-10-27) | IDE 2.5.5 (2026-10-07, as recorded below) |
@@ -178,7 +221,7 @@ For the IDE, Chat A's stored `last_step_index` values 82, 84, …, 92 (requests 
 
 The labels are already proven from `gen_metadata`, and that can be repeated offline on the other PC by running `agy` turns and reading `gen_metadata`. What still needs the wire:
 
-4. **Several turns in one CLI conversation, one with a tool.** Check that `requestId`'s last segment equals `last_step_index + 1` on each request: 1, 4, 7, 11, 13 for the test above. Check that its second and fourth segments are the cascade and trajectory, and what its timestamp is (the send time, or the turn's start).
+4. **Several turns in one CLI conversation, one with a tool.** Done on this PC (*Captured 2026-10-28*); repeat it there to see that it is not machine-specific.
 5. **A long conversation that reaches a `CHECKPOINT`.** The request after it should carry the same `trajectory_id`, with `step` continuing.
 6. **Two new conversations, on two PCs if possible.** Confirm both ids are fresh UUIDv4s each time and unrelated to anything else on the machine.
 7. **A subagent, if the CLI starts one.** Compare `root_cascade_id` with `cascade_id`, and check whether a new `.db` and a `parent_references` row appear.
@@ -281,7 +324,7 @@ How the ids relate, on both turns:
 There is no `last_execution_id` label: it names the previous turn's execution, and these were first turns (see the 2026-10-28 section).
 
 #### The `checkpoint` request
-One per turn. AIDA sends nothing like it.
+One per run here, because each run was a new conversation. *2026-10-28: it is one per conversation, before the first turn.* AIDA sends nothing like it.
 - **Envelope:** `model: "gemini-3.5-flash-lite"`, `requestType: "checkpoint"`, `requestId: "checkpoint/<uuid>"`.
 - **Body:** no `tools` and no `labels`. The system prompt is 520 characters and `sessionId` is the same constant.
 - **`generationConfig`:** `{ "thinkingConfig": { "includeThoughts": true, "thinkingLevel": "LOW" } }`, with no `maxOutputTokens`.
