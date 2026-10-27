@@ -1,9 +1,28 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createRegistry } from '../src/providers/index.js';
 import { keyEnvVar } from '../src/providers/base.js';
 import { createOpenAICompatProvider } from '../src/providers/openai-compat.js';
 import { startTestAgent } from './helpers.js';
+
+/*
+ * A throwaway AIDA home for this file. `createRegistry` and the key lookups it
+ * makes fall back to `aidaHome()`, which is the checkout's own `.aida`: these
+ * tests used to read the real keys and subscription records there, and failed
+ * once a second account was signed in (D349). Each test file is its own
+ * process, so this stops at the file.
+ */
+const REGISTRY_HOME = mkdtempSync(join(tmpdir(), 'aida-registry-'));
+const previousAidaHome = process.env.AIDA_HOME;
+process.env.AIDA_HOME = REGISTRY_HOME;
+after(() => {
+  if (previousAidaHome === undefined) delete process.env.AIDA_HOME;
+  else process.env.AIDA_HOME = previousAidaHome;
+  rmSync(REGISTRY_HOME, { recursive: true, force: true });
+});
 
 test('key env var naming is stable and per-provider', () => {
   assert.equal(keyEnvVar('anthropic', 'anthropic'), 'ANTHROPIC_API_KEY');

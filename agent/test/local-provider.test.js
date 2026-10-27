@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,6 +7,22 @@ import { createRegistry } from '../src/providers/index.js';
 import { createLocalProvider } from '../src/providers/local.js';
 import { modelPath, modelStatus, DEFAULT_MODEL, MODEL_CATALOG } from '../src/providers/model-store.js';
 import { API_CATALOG } from '../src/providers/api-catalog.js';
+
+/*
+ * A throwaway AIDA home for this file. `createRegistry` and the key lookups it
+ * makes fall back to `aidaHome()`, which is the checkout's own `.aida`: these
+ * tests used to read the real keys and subscription records there, and failed
+ * once a second account was signed in (D349). Each test file is its own
+ * process, so this stops at the file.
+ */
+const REGISTRY_HOME = mkdtempSync(join(tmpdir(), 'aida-registry-'));
+const previousAidaHome = process.env.AIDA_HOME;
+process.env.AIDA_HOME = REGISTRY_HOME;
+after(() => {
+  if (previousAidaHome === undefined) delete process.env.AIDA_HOME;
+  else process.env.AIDA_HOME = previousAidaHome;
+  rmSync(REGISTRY_HOME, { recursive: true, force: true });
+});
 
 /** Everything the zero-config path invents: local weights, then hosted presets. */
 const INVENTED = [...Object.keys(MODEL_CATALOG), ...Object.keys(API_CATALOG)];

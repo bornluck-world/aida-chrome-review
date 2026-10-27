@@ -345,6 +345,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D346](#d346) | The Antigravity CLI's Claude turns send `thinkingLevel` with no `thinkingBudget`, as the CLI does; the IDE keeps budget 0 | 2026-10-27 |
 | [D347](#d347) | Add account moves beside Sign out in the subscription card's header, so the web panel hides it | 2026-10-27 |
 | [D348](#d348) | Add account is one button in the Subscriptions header, with a menu of the signed-in subscriptions; hidden on the web panel | 2026-10-27 |
+| [D349](#d349) | The registry tests run on a throwaway AIDA home, not the checkout's real `.aida` | 2026-10-27 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -18965,3 +18966,38 @@ Tests (`subs-ui.test.js`, +4, 1 changed, D347's test replaced):
   more provider than the tests expect.
 - **A leak in the tests, not the code:** they should get a throwaway home.
   Left for the user to decide.
+
+## D349
+
+**Registry tests on a throwaway home — 2026-10-27**
+
+Asked for: give the three tests D348 found failing a throwaway folder to
+read, a test-only change, and say which folder.
+
+**Which folder.**
+- **Before:** the checkout's own `.aida`. `createRegistry` falls back to
+  `aidaHome()`, which is `AIDA_HOME` or `<repo>/.aida`, for the extra
+  subscription accounts (`extraAccounts`). The key lookups (`providerKey`,
+  `keySource`) fall back the same way.
+- **Now:** a new empty folder in the OS temp directory,
+  `mkdtempSync(join(tmpdir(), 'aida-registry-'))` (on macOS
+  `/var/folders/…/T/aida-registry-XXXXXX`). It is made once per file and
+  removed in `after`. The suite already uses this pattern for
+  `startTestAgent`'s `aida-test-…`.
+
+**How.** `AIDA_HOME` points at that folder for the whole of
+`providers.test.js` and `local-provider.test.js`, and is put back in `after`.
+- **Not `home` on each call:** that would miss the key lookups the registry
+  makes without one.
+- **Scope:** node:test runs each file in its own process, so the setting
+  stops at the file.
+- **No code change.**
+
+Tests:
+- Both files: 39 passing, 0 failing.
+- Mutation-checked: without the `AIDA_HOME` line, `providers.test.js` fails 2
+  and `local-provider.test.js` fails 1 on this machine.
+- No `aida-registry-*` folder is left behind.
+- Full suite: 2,028 total, 2,014 passing, 0 failing, 14 skipped. An earlier
+  run had one failure that didn't come back; I didn't capture which test it
+  was.
