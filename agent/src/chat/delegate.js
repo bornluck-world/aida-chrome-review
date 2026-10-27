@@ -386,7 +386,7 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
     // A model told to use "a new agent" tends to ask for one by a name it made
     // up. Say how to get one rather than only that this one is not there.
     const adding = parentSession?.autoAgents === true
-      ? ' To use a conversation that is not attached, or a new one, add it first with add_agent, then ask it by the name that returns.'
+      ? ' To get a new one, create it with add_agent, then ask it by the name that returns.'
       : ' Only the conversations in the Agents tab can be asked; the user adds them there.';
     return finish({
       status: 'missing',

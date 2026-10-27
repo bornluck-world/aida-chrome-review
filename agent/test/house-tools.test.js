@@ -191,7 +191,10 @@ test('add_agent attaches a conversation, and ask_agent can reach it in the same 
   const offered = model.seen.defs[0].find((d) => d.name === 'add_agent');
   // Listed in the description, not held to an enum (D342).
   assert.equal(offered.input_schema.properties.conversation.enum, undefined);
-  assert.deepEqual(offered.input_schema.properties.mode.enum, ['attach', 'create']);
+  assert.deepEqual(offered.input_schema.properties.mode.enum, ['create', 'attach']);
+  // Create first; attach only a conversation the user asks for (D350).
+  assert.match(offered.description, /^Create a new conversation[\s\S]*Creating is the default[\s\S]*Only when the user asks for one of their existing conversations, `mode: "attach"`/);
+  assert.match(offered.description, /Existing conversations, to attach only when the user asks for one:/);
   assert.match(offered.description, new RegExp(`${b.id}: "Price Scout" — Find prices\\.`));
   assert.ok(!offered.description.includes(`${a.id}:`), 'never itself');
   assert.ok(!model.seen.tools[0].includes('ask_agent'), 'nothing to ask yet');
@@ -249,6 +252,8 @@ test('add_agent refuses, as an answer, what it cannot do', async (t) => {
 
   await send(agent, a.id);
   assert.deepEqual(model.seen.results[0].map((r) => r.status), ['refused', 'refused', 'refused', 'missing', 'added', 'limit', 'limit']);
+  // A call with nothing in it is a create without a title, not an attach (D350).
+  assert.match(model.seen.results[0][1].detail, /^To create one/);
 
   agent.ctx.config.agents = { maxAttached: 8 };
   withProviders(agent, [self]);

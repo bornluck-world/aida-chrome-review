@@ -1066,9 +1066,10 @@ final reply comes back.
 **Let the model manage agents** is a tick under the tab's heading, off until you
 tick it, per conversation. While it is on, the model is offered:
 
-- **`add_agent`**: attach a conversation (`mode: "attach"`, by id or exact
-  title), or create a new one with a title and an instruction
-  (`mode: "create"`). A new one answers with this conversation's model.
+- **`add_agent`**: create a new conversation with a title and an instruction
+  (`mode: "create"`, the default). A new one answers with this conversation's
+  model. It attaches an existing conversation (`mode: "attach"`, by id or
+  exact title) only when you ask for one.
 - **`update_agent`**: point an agent at another conversation (it keeps its
   `#aN` name and model choice), or change the model it answers with
   (`provider` and `model`, or `own_model: true`). The model is told to change

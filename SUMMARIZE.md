@@ -346,6 +346,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D347](#d347) | Add account moves beside Sign out in the subscription card's header, so the web panel hides it | 2026-10-27 |
 | [D348](#d348) | Add account is one button in the Subscriptions header, with a menu of the signed-in subscriptions; hidden on the web panel | 2026-10-27 |
 | [D349](#d349) | The registry tests run on a throwaway AIDA home, not the checkout's real `.aida` | 2026-10-27 |
+| [D350](#d350) | `add_agent` creates a new conversation by default; it attaches an existing one only when the user asks for it | 2026-10-27 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19001,3 +19002,50 @@ Tests:
 - Full suite: 2,028 total, 2,014 passing, 0 failing, 14 skipped. An earlier
   run had one failure that didn't come back; I didn't capture which test it
   was.
+
+## D350
+Asked for: `add_agent` defaults to create mode; attach mode goes in the
+checklist.
+
+**Why.** The model chose between create and attach from a list of up to 30
+titles, each with a hint. For a conversation with no instruction of its own,
+the hint is the first line of the default instruction, so most hints are the
+same and the title is the only real signal. That is too thin to pick an
+existing conversation by. Creating is predictable: the new conversation has
+the title and instruction the model wrote for the task.
+
+**What changed** in `agent/src/chat/house-tools.js`:
+- **Description:** it now opens with creating, says "Creating is the
+  default", and allows `mode: "attach"` only when the user asks for one of
+  their existing conversations. The list is headed "Existing conversations,
+  to attach only when the user asks for one".
+- **Schema:** `mode` is `['create', 'attach']`, create first, described as the
+  default. `title` and `instruction` now come before `conversation`. `mode`
+  stays required, so the model always says which.
+- **No `mode`:** a new conversation, unless the call names only a
+  conversation and no title (then attach). Before, a call with neither was
+  read as attach; now it is a create without a title, refused with "To create
+  one, pass `mode: "create"` with its `title` and an `instruction`."
+- **`ask_agent`'s `missing` result** (`delegate.js`), with the tick on, now
+  says "To get a new one, create it with add_agent".
+- **The tick's caption** (`index.html`): "it may create a new conversation as
+  an agent, or attach one you name".
+
+**Not changed:**
+- Attach still works when the user names a conversation, by id or exact
+  title.
+- `update_agent` can still point an agent at another conversation.
+- The Agents tab is unchanged; you still attach any conversation there.
+
+**Open, in CHECKLIST.md** (`feat(subagents)`): attaching on the model's own
+judgement. That needs a hint from what a conversation holds (its summary)
+rather than the default instruction, and a way to reach conversations past
+the 30 most recent.
+
+Tests:
+- `house-tools.test.js`: the description and enum order, and a call with
+  nothing in it is refused as a create.
+- `ask-agent.test.js`: the new `missing` wording.
+- Mutation-checked: restoring the old no-mode rule fails 1, and the old enum
+  order fails 1.
+- Full suite: 2,028 total, 2,014 passing, 0 failing, 14 skipped.

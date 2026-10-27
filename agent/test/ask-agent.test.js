@@ -517,7 +517,7 @@ test('a name nobody attached says how to get one: add_agent when the model may a
   agent.ctx.sessions.update(a.id, { autoAgents: true });
   parent.seen.result = null;
   await ask(agent, a.id);
-  assert.match(parent.seen.result.detail, /add it first with add_agent/);
+  assert.match(parent.seen.result.detail, /create it with add_agent/);
 });
 
 test('stopping the parent stops the child', async (t) => {

@@ -11,8 +11,8 @@ import { log } from '../logger.js';
  * Each is behind a tick on its own tab, off until the user turns it on:
  *
  *   - **`add_agent`**, **`update_agent`** and **`remove_agent`** (Agents tab,
- *     `session.autoAgents`): attach another conversation as an agent or
- *     create a new one for the purpose; point a row at another conversation
+ *     `session.autoAgents`): create a new conversation as an agent (the
+ *     default, D350) or attach one the user names; point a row at another conversation
  *     or change the model it answers with; take a row off the tab (D342). The
  *     conversation itself is never renamed or deleted by any of them. The
  *     turn's `ask_agent` is rebuilt at once, so the model can ask an agent in
@@ -149,28 +149,24 @@ function addAgentTool(ctx, session) {
     : '(none: every other conversation is attached already, or there are none)';
   return {
     name: ADD_AGENT_TOOL,
+    // Create first (D350): a list of titles is too thin to pick an existing
+    // conversation by, so the model attaches one only when the user names it.
     description:
-      'Attach another of the user\'s conversations to this one as an agent, so you can hand it '
-      + 'tasks with ask_agent; or create a new conversation for the purpose. `mode: "attach"` with '
-      + '`conversation` attaches one from the list below; `mode: "create"` with `title` and '
-      + '`instruction` creates a new one, which answers with this conversation\'s model — use it '
-      + 'when the user asks for a new agent, or nothing below fits. '
+      'Create a new conversation for a task and attach it to this one as an agent, so you can hand '
+      + 'it tasks with ask_agent. Creating is the default: `mode: "create"` with a `title` and an '
+      + '`instruction` (what it is for and how it should work). It answers with this conversation\'s '
+      + 'model. Only when the user asks for one of their existing conversations, `mode: "attach"` '
+      + 'with its id from the list below as `conversation`. '
       + `At most ${maxAttached} agents. Once added it can be asked straight away, by the name `
-      + 'this returns.\n\nConversations you can attach:\n'
+      + 'this returns.\n\nExisting conversations, to attach only when the user asks for one:\n'
       + listed,
     input_schema: {
       type: 'object',
       properties: {
         mode: {
           type: 'string',
-          enum: ['attach', 'create'],
-          description: 'attach an existing conversation, or create a new one.',
-        },
-        // No `enum`: a decoder held to one would have to fill this with an
-        // existing id even when creating (D342). Checked when called.
-        conversation: {
-          type: 'string',
-          description: 'For attach: the id of a conversation from the list.',
+          enum: ['create', 'attach'],
+          description: 'create (the default): a new conversation. attach: an existing one, only when the user asks for it.',
         },
         title: {
           type: 'string',
@@ -179,6 +175,12 @@ function addAgentTool(ctx, session) {
         instruction: {
           type: 'string',
           description: 'For create: its standing instruction — what it is for and how it should work.',
+        },
+        // No `enum`: a decoder held to one would have to fill this with an
+        // existing id even when creating (D342). Checked when called.
+        conversation: {
+          type: 'string',
+          description: 'For attach: the id of a conversation from the list.',
         },
       },
       required: ['mode'],
@@ -454,19 +456,21 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {} }) {
         return done({ status: 'limit', detail: `This conversation already has ${maxAttached} agents.` }, 'Not added: the agents are full');
       }
       const title = typeof input?.title === 'string' ? input.title.trim() : '';
-      // The mode says which; without one, a title means a new conversation.
-      // A call that passes both used to be refused, and a model asked for "a
-      // new agent" often fills `conversation` too (D342).
+      // The mode says which. Without one it is a new conversation, unless the
+      // call names only an existing one (D350). A call that passes both used
+      // to be refused, and a model asked for "a new agent" often fills
+      // `conversation` too (D342).
+      const named = typeof input?.conversation === 'string' && input.conversation.trim() !== '';
       const mode = input?.mode === 'attach' || input?.mode === 'create'
         ? input.mode
-        : (title ? 'create' : 'attach');
+        : (!title && named ? 'attach' : 'create');
       const asked = mode === 'attach' && typeof input?.conversation === 'string' ? input.conversation.trim() : '';
       const wanted = asked ? (findConversation(ctx, session, asked)?.id ?? asked) : '';
       if (mode === 'attach' && !wanted) {
         return done({ status: 'refused', detail: 'To attach, pass `conversation`: an id from the list. To make a new one, pass `mode: "create"` and a `title`.' }, 'Not added');
       }
       if (mode === 'create' && !title) {
-        return done({ status: 'refused', detail: 'To create one, pass its `title` (and an `instruction`).' }, 'Not added');
+        return done({ status: 'refused', detail: 'To create one, pass `mode: "create"` with its `title` and an `instruction`.' }, 'Not added');
       }
 
       let child;
