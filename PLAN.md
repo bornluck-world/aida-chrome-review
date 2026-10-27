@@ -1152,7 +1152,6 @@ whole document to answer.
 | | Grok and Perplexity driven through a turn — both label send *Submit* | §14.2 Phase 7 |
 | | The launcher run on **Linux** ([D161](SUMMARIZE.md#d161)) | §15.0 |
 | | **A long tool loop driven through in-turn compaction, live.** The mechanism is in and unit-tested ([D182](SUMMARIZE.md#d182)) — the newest five results stay whole, older ones condense, and a stubbed 12-round loop compacts exactly what ages out. What has not happened is a real 20-call run on Antigravity and on an `openai-compat` model, watching `chars` in `chat_finished` stop growing while the model still finishes the task from the condensed history | §17.7 |
-| | **An intermittent full-suite failure, not yet identified.** One `npm test` run on 2026-10-27 had one failure that passed on the rerun; which test was not captured. Likeliest: the ask-agent test "stopping the child alone hands the parent 'stopped'", which has failed on its own before (D336, D339: an empty reply where `/^slow/` was expected). To do: run the suite several times, capturing failures, identify it, then fix it ([D349](SUMMARIZE.md#d349)) | §0 Tests row |
 
 **Waiting on a decision** — these change what gets built, not how.
 
