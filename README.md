@@ -1511,7 +1511,8 @@ with up to nine accounts. Each account is shown as `#m1`, `#m2` and so on,
 numbered within its subscription.
 
 - **Adding one.** On the subscription's card, once its first account is signed
-  in, press **Add account**. Sign in with the other account in the page that
+  in, press **Add account**, next to Sign out in the card's header. Like
+  Connect and Sign out, it is not shown in the web panel. Sign in with the other account in the page that
   opens. If your browser is already signed in to the first account, switch
   accounts on that page or open the link in a private window. Google shows its
   account chooser for you.

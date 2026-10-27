@@ -568,7 +568,7 @@ test('each account is its own card: #m1 adds accounts, #m2 has no Refetch and le
 
   assert.equal(titleOf(first), 'Anthropic Claude #m1');
   assert.equal(titleOf(second), 'Anthropic Claude #m2');
-  assert.deepEqual(buttonsOf(first).map((b) => b.textContent), ['Sign out', 'Refetch', 'Refresh', 'Add account']);
+  assert.deepEqual(buttonsOf(first).map((b) => b.textContent), ['Add account', 'Sign out', 'Refetch', 'Refresh']);
   assert.deepEqual(buttonsOf(second).map((b) => b.textContent), ['Sign out', 'Refresh']);
   assert.equal(buttonsOf(second)[0].title, 'Sign out and remove #m2');
 
@@ -578,4 +578,24 @@ test('each account is its own card: #m1 adds accounts, #m2 has no Refetch and le
 
   const out = subCard({ ...base, id: 'codex', type: 'codex', handle: '#m1', accounts: 1, connected: false, label: 'OpenAI Codex' });
   assert.ok(!buttonsOf(out).some((b) => b.textContent === 'Add account'), 'signed out: sign in first');
+});
+
+test('Add account sits beside Sign out in the header row, which the web panel hides (D347)', async () => {
+  const subCard = liftCard();
+  const card = subCard({ built: true, connected: true, label: 'OpenAI Codex', id: 'codex', type: 'codex', handle: '#m1', accounts: 1 });
+  const actions = flatten(card).find((n) => n.className === 'sub-actions');
+  assert.deepEqual(actions.children.map((b) => b.textContent), ['Add account', 'Sign out']);
+  const status = flatten(card).find((n) => n.className === 'sub-status');
+  assert.ok(!flatten(status).some((n) => n.textContent === 'Add account'), 'no longer beside Refresh');
+
+  // In the <summary>: the click must not fold the card, and opens it so an error shows.
+  const add = actions.children[0];
+  let prevented = 0;
+  const e = { preventDefault() { prevented += 1; }, stopPropagation() { prevented += 1; } };
+  await add.handlers.click(e);
+  assert.equal(prevented, 2);
+  assert.equal(card.attrs.open, '');
+
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  assert.match(css, /html\[data-web\] \.sub-actions \{\s*display: none !important;/);
 });

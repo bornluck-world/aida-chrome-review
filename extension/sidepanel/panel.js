@@ -15453,6 +15453,26 @@ function subCard(sub, { saved = false } = {}) {
   actions.className = 'sub-actions';
 
   if (sub.connected) {
+    // Add account (D344): on the type's own card once it is signed in, since
+    // a second account is a second of something already here. Beside Sign out
+    // in the header (D347): both are sign-ins, so the web panel, which signs
+    // nothing in, hides it with the rest of `.sub-actions`.
+    if (!sub.type || sub.id === sub.type) {
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'secondary sub-btn sub-add-account';
+      add.textContent = 'Add account';
+      add.title = `Sign in to another ${sub.label} account. In the browser, choose that account, or use a private window`;
+      add.addEventListener('click', (e) => {
+        // In the `<summary>`, as Sign out: a click must not fold the card.
+        e.preventDefault();
+        e.stopPropagation();
+        // Opened, so a failure written into the body is seen.
+        card.setAttribute('open', '');
+        connectSub(sub.id, add, note, { add: true });
+      });
+      actions.append(add);
+    }
     const out = document.createElement('button');
     out.type = 'button';
     out.className = 'secondary danger sub-btn';
@@ -15560,18 +15580,6 @@ function subCard(sub, { saved = false } = {}) {
     // typing. Effort is chosen in Chat now; what is stored here still seeds a
     // conversation that has never chosen.
     status.append(refresh);
-
-    // Add account (D344): on the type's own card once it is signed in, since
-    // a second account is a second of something already here.
-    if (sub.connected && (!sub.type || sub.id === sub.type)) {
-      const add = document.createElement('button');
-      add.type = 'button';
-      add.className = 'secondary sub-btn sub-add-account';
-      add.textContent = 'Add account';
-      add.title = `Sign in to another ${sub.label} account. In the browser, choose that account, or use a private window`;
-      add.addEventListener('click', () => connectSub(sub.id, add, note, { add: true }));
-      status.append(add);
-    }
 
     // Refetch: the one way tokens come in from the CLI's own file now — the
     // saved file is the only source otherwise. Then the Refresh above, so the

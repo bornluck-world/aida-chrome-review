@@ -343,6 +343,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D344](#d344) | More than one account per subscription: `#m1`, `#m2`… numbered within Claude, Codex and Antigravity, each with its own ticks | 2026-10-27 |
 | [D345](#d345) | Google Antigravity CLI: its own subscription, on the IDE's sign-in and backend under the CLI's captured header; the IDE is renamed Google Antigravity IDE | 2026-10-27 |
 | [D346](#d346) | The Antigravity CLI's Claude turns send `thinkingLevel` with no `thinkingBudget`, as the CLI does; the IDE keeps budget 0 | 2026-10-27 |
+| [D347](#d347) | Add account moves beside Sign out in the subscription card's header, so the web panel hides it | 2026-10-27 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -18852,3 +18853,34 @@ exactly.
 
   Putting the budget back fails that test. The 6 files that drive the
   Antigravity provider or its thinking settings pass (199 tests).
+
+## D347
+
+**Add account beside Sign out — 2026-10-27**
+
+Asked for: Models → Subs → Add account: move the button beside Sign out, and
+hide it on the web panel (`data-web`).
+
+- **Moved.** `subCard` now builds Add account in `.sub-actions`, the card's
+  header row, before Sign out: Add account, then Sign out. It used to be in
+  `.sub-status` beside Refresh. The rule for when it shows is unchanged: on
+  the subscription's own card (`#m1`) once that account is signed in (D344).
+- **The click.** The button is now in the `<summary>`, so its click calls
+  `preventDefault` and `stopPropagation`, as Sign out's does, and the card
+  doesn't fold. It opens the card so a failure written into the body is seen.
+- **Hidden on the web panel** with no new rule. `html[data-web] .sub-actions`
+  already hides the whole row (D247), because signing in is the extension's
+  job and an OAuth callback is loopback. Add account is a sign-in, so it
+  belongs in that row.
+- **Width.** Rendered at 360px in headless Chrome, "Google Antigravity IDE",
+  "Anthropic Claude #m1" and "OpenAI Codex" each fit on one line with both
+  buttons.
+
+Tests (`subs-ui.test.js`, +1, 1 changed):
+- The button order is now Add account, Sign out, Refetch, Refresh.
+- A new test checks:
+  - `.sub-actions` holds Add account and Sign out, and `.sub-status` no
+    longer has Add account;
+  - the click is stopped twice and opens the card;
+  - the CSS still hides `.sub-actions` under `data-web`.
+- Full suite: 2,025 total, 2,011 passing, 0 failing, 14 skipped.
