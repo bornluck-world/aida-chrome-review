@@ -651,6 +651,8 @@ Testing verified that OpenAI's Hydra authorization server strictly enforces pre-
 
 A live test with a standalone port 1455 listener failed because the browser authorization code arrived with an expired/mismatched single-use state from an earlier process rather than the running listener, aborting before reaching the token endpoint.
 
+**Superseded by D354 (2026-10-28):** Connect is built. The agent listens on 127.0.0.1:1455 for the length of a sign-in and sends the parameters above, with `originator=codex_vscode`; `source_surface_stable_id` is not sent. Not yet seen working against OpenAI's live server.
+
 Per user instruction, the experimental Codex Connect code modifications in AIDA were revoked, leaving the codebase clean while retaining these protocol and port findings. Codex generation continues to function directly via OpenAI's backend endpoint (`https://chatgpt.com/backend-api/codex/responses`) using stored credentials (auto-discovered from `~/.codex/auth.json` or AIDA's store) without invoking `codex.exe`.
 
 ### Configuration and verification limits

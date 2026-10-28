@@ -1,9 +1,20 @@
+/**
+ * The Codex client's own registration, as the sign-in capture recorded it
+ * (`docs/user-agent-findings.md`, "Codex Connect follow-up").
+ *
+ * The client id is the one the Codex CLI and extension sign in with, so it is
+ * also the one their refresh tokens were issued to: a record copied from
+ * `~/.codex/auth.json` is refreshed with it too. `originator` is what the
+ * extension sends on the consent URL, matching the `codex_vscode` identity
+ * the requests carry.
+ */
 export const CODEX = {
-  clientId: 'pdlLIX2Y72MIl2rhLhTE9VV9bN905kBh',
+  clientId: 'app_EMoamEEZ73f0CkXaXp7hrann',
   tokenUrl: 'https://auth.openai.com/oauth/token',
   authUrl: 'https://auth.openai.com/oauth/authorize',
   apiBase: 'https://api.openai.com/v1',
-  scopes: ['openid', 'profile', 'email', 'offline_access'],
+  scopes: ['openid', 'profile', 'email', 'offline_access', 'api.connectors.read', 'api.connectors.invoke'],
+  originator: 'codex_vscode',
 };
 
 export const DEFAULT_EFFORT = 'max';

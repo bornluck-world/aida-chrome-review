@@ -33,7 +33,7 @@ Difficulty, on each point:
 
 ## fix(subs)
 
-- **medium** · A record copied from the CLI's file (auto-discovery or Refetch) shares its refresh token with the Codex/Claude app. Each refresh replaces the refresh token, so whichever refreshes first breaks the other's copy: AIDA gets stuck on 401 until Refetch, or the app gets signed out. Say on the card when the login is shared, and recommend AIDA's own sign-in. A different user in each app is not affected: AIDA refreshes only from `.aida/subs/<id>.json`
+- **medium** · A record copied from the CLI's file (auto-discovery or Refetch) shares its refresh token with the Codex/Claude app. Each refresh replaces the refresh token, so whichever refreshes first breaks the other's copy: AIDA gets stuck on 401 until Refetch, or the app gets signed out. Say on the card when the login is shared, and recommend AIDA's own sign-in (Codex's Connect is AIDA's own since D354; Claude's Connect still copies `~/.claude/.credentials.json` when it is there). A different user in each app is not affected: AIDA refreshes only from `.aida/subs/<id>.json`
 - **hard** · The Claude billing line's suffix: derived from the first user message; a fixed `81d` is sent for now — D275 (needs reverse engineering of the CLI first)
 
 ## fix(tests)

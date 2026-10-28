@@ -1504,6 +1504,26 @@ accounts, model ticks and quota are separate from the IDE's.
   - `cliVersion` pins the version.
 - AIDA does not read the CLI's own sign-in. Sign in from the card.
 
+## Signing in to OpenAI Codex
+
+Press **Connect** on the OpenAI Codex card and sign in on the OpenAI page that
+opens. The sign-in is AIDA's own, so it isn't shared with the Codex CLI or app.
+
+- **Port 1455.** OpenAI only sends the browser back to
+  `http://localhost:1455/auth/callback`, the address the Codex CLI uses. The
+  agent listens there only while a sign-in is waiting. It stops once the
+  sign-in comes back, after 10 minutes, or when a `codex login` asks for the
+  port.
+- **A `codex login` already waiting** holds the port. Connect then says so
+  rather than opening the page. Finish or close that login, then press Connect
+  again.
+- **Copying the CLI's sign-in.** Connect never copies `~/.codex/auth.json`.
+  To use the CLI's sign-in instead, press **Refetch**. A copied sign-in shares
+  its refresh token with the CLI, so whichever renews it first signs the other
+  out.
+- **Add account** asks OpenAI for its login form, so another account can be
+  entered.
+
 ## More than one account per subscription
 
 Anthropic Claude, OpenAI Codex, Google Antigravity IDE and Google Antigravity

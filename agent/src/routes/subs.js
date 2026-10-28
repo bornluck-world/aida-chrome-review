@@ -6,6 +6,8 @@ import { setSubExpanded } from '../panel-state.js';
 import { recordSubUserAgents } from '../subs/user-agent.js';
 import { log } from '../logger.js';
 import { loadCatalog } from '../subs/catalog.js';
+import { openCallbackPort } from '../subs/callback-port.js';
+import { forgetAuth } from '../subs/pkce.js';
 
 /**
  * The first time a connection's models are seen, tick the ones it is for.
@@ -71,15 +73,147 @@ async function ensureDefaultSelection(ctx, id, sub, token, available = null) {
  * given registration need not *accept* anywhere: Anthropic's pins the shape its
  * own client uses, so Claude states one (`REDIRECT` in its auth module) and
  * gets `http://localhost:<port>/callback` where everything else gets
- * `http://127.0.0.1:<port>/subs/<id>/callback`. A stated `config.subs.<id>
- * .redirectUri` wins over both, so a registration that moves can be followed
- * without a release.
+ * `http://127.0.0.1:<port>/subs/<id>/callback`. Codex's states a port as
+ * well, 1455, which `listenForCallback` opens for the sign-in. A stated
+ * `config.subs.<id>.redirectUri` wins over all of them, so a registration that
+ * moves can be followed without a release.
  */
 function redirectUri(ctx, id = 'antigravity') {
   const stated = ctx.config.subs?.[id]?.redirectUri;
   if (stated) return stated;
   const shape = ctx.subs.get(id)?.auth?.REDIRECT;
-  return `http://${shape?.host ?? '127.0.0.1'}:${ctx.config.port}${shape?.path ?? `/subs/${id}/callback`}`;
+  return `http://${shape?.host ?? '127.0.0.1'}:${shape?.port ?? ctx.config.port}${shape?.path ?? `/subs/${id}/callback`}`;
+}
+
+/**
+ * When the redirect URI names a loopback port that is not the agent's own,
+ * listen there until the callback comes back (`subs/callback-port.js`).
+ * Nothing to do for a URI on the agent's port: its routes already serve it.
+ * Throws `callback_port_busy` when another program holds the port.
+ */
+async function listenForCallback(ctx, type, uri) {
+  let target;
+  try { target = new URL(uri); } catch { return; }
+  const port = Number(target.port);
+  if (!['localhost', '127.0.0.1'].includes(target.hostname) || !port || port === Number(ctx.config.port)) return;
+  await openCallbackPort({
+    port,
+    path: target.pathname,
+    onCallback: (req, res) => answerCallback(ctx, type, req, res),
+    // Cancelled or run out: nothing is left waiting for a code.
+    onCancel: () => { forgetAuth(type); takeSignIn(type); },
+  });
+}
+
+/** The refusal for a callback port somebody else holds. */
+function portBusy(res, uri) {
+  const port = new URL(uri).port;
+  return res.status(409).json({
+    error: 'callback_port_busy',
+    detail: `Port ${port} is in use, most likely by a \`codex login\` waiting for its own sign-in. Finish or close that, then press Connect again.`,
+  });
+}
+
+/**
+ * Answer a provider's redirect: redeem the code, store the account, and leave
+ * the browser on a small self-closing page. Served from the agent's own port,
+ * or from the port a registration insists on (`subs/callback-port.js`).
+ */
+async function answerCallback(ctx, subId, req, res) {
+  const { code, state, error } = req.query;
+  // Every value on this page goes through here. `subId` is a path segment off
+  // a URL anyone can hand the browser, and it is interpolated into the markup
+  // twice — so a link could otherwise choose the script that runs on the
+  // agent's own origin, which is the origin holding the pairing token.
+  const esc = (v) => String(v).replace(/[&<>"']/g, (ch) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+  ));
+  const done = (title, body, ok) => {
+    res.status(ok ? 200 : 400).type('html').send(
+      `<!doctype html><meta charset="utf-8"><title>${esc(title)}</title>`
+      + '<body style="font-family:system-ui;text-align:center;padding-top:60px;color:#222">'
+      + `<h1 style="color:${ok ? '#2e7d32' : '#c62828'}">${esc(title)}</h1><p>${esc(body)}</p>`
+      + '<script>setTimeout(()=>window.close(),1500)</script></body>',
+    );
+  };
+
+  if (error) return done('Sign-in cancelled', 'You can close this window.', false);
+  if (typeof code !== 'string' || !code) {
+    return done('Sign-in failed', 'No authorization code was returned.', false);
+  }
+
+  try {
+    const sub = ctx.subs.get(subId);
+    if (!sub) {
+      return done('Sign-in failed', `Unknown subscription "${subId}".`, false);
+    }
+    const home = ctx.config.home;
+    const type = accountType(subId);
+    // Which account this sign-in is for (D344): the type's first, unless Add
+    // account or a later account's Connect started it.
+    const account = takeSignIn(type);
+    const before = readSub(account, { home });
+    const { email } = await sub.auth.exchangeCode({
+      // Handed to every subscription, checked by the ones that sent it. It is
+      // the provider echoing back what `authUrl` minted, so it is what tells
+      // this callback apart from a `GET` any page could have driven at a
+      // loopback port.
+      code,
+      state,
+      redirectUri: redirectUri(ctx, type),
+      config: ctx.config,
+      home,
+      account,
+    });
+    /*
+     * One person, one account slot. Two records holding one sign-in refresh
+     * it in turn, and a rotated refresh token signs the other out. Refused
+     * after the exchange, because the address is only known then, so the
+     * slot is put back as it was.
+     */
+    const twin = sameAccountAs(account, email, { home });
+    if (twin) {
+      replaceSub(account, before, { home });
+      sub.auth.forgetAccess?.({ home, account });
+      log.warn('sub_account_duplicate', { id: account, same: twin });
+      return done('Already signed in', `That account is already ${sub.label} ${accountHandle(twin)}. Sign in with another account.`, false);
+    }
+    /*
+     * Whatever was ticked belonged to whoever was signed in before.
+     *
+     * Cleared here rather than trusted, because the seeding below only runs
+     * for a connection that has *never* chosen — so a leftover list is not
+     * corrected by it, it is what stops it running. Signing in as a different
+     * account then kept the previous account's models in the dropdown, where
+     * they do not answer.
+     */
+    clearSubSelection(account, { home });
+    // An account past the first is a provider of its own, built now so its
+    // models are in the picker without a restart.
+    if (isExtraAccount(account)) ctx.providers?.reload?.(account);
+
+    // Default the Chat dropdown to this account's models, so it is populated
+    // the moment the panel refreshes rather than empty until a box is ticked.
+    // The access token was just cached by the exchange.
+    try {
+      const token = await sub.auth.accessToken({ config: ctx.config, home, account });
+      await ensureDefaultSelection(ctx, account, sub, token);
+    } catch { /* a failed default is not a failed sign-in */ }
+    log.info('sub_connected', { id: account, email: email ? '<set>' : null });
+    const named = `${sub?.label || subId}${isExtraAccount(account) ? ` ${accountHandle(account)}` : ''}`;
+    return done(`Signed in to ${named}`, 'You can close this window and return to AIDA.', true);
+  } catch (err) {
+    log.warn('sub_callback_failed', { id: subId, code: err?.code, message: err?.message });
+    // A rejected `state` already carries the sentence a person can act on —
+    // start again, or "that did not come from you" — and replacing it with
+    // "the token exchange did not complete" would describe a request that was
+    // never made. Everything else keeps the generic line, which is right for
+    // a failure whose detail belongs in the log rather than on a web page.
+    const detail = err?.code === 'oauth_state'
+      ? err.message
+      : 'The token exchange did not complete. Try again from AIDA.';
+    return done('Sign-in failed', detail, false);
+  }
 }
 
 /**
@@ -92,103 +226,7 @@ function redirectUri(ctx, id = 'antigravity') {
  */
 export function subsCallbackRoutes(ctx) {
   const router = Router();
-
-  const handle = async (subId, req, res) => {
-    const { code, state, error } = req.query;
-    // Every value on this page goes through here. `subId` is a path segment off
-    // a URL anyone can hand the browser, and it is interpolated into the markup
-    // twice — so a link could otherwise choose the script that runs on the
-    // agent's own origin, which is the origin holding the pairing token.
-    const esc = (v) => String(v).replace(/[&<>"']/g, (ch) => (
-      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
-    ));
-    const done = (title, body, ok) => {
-      res.status(ok ? 200 : 400).type('html').send(
-        `<!doctype html><meta charset="utf-8"><title>${esc(title)}</title>`
-        + '<body style="font-family:system-ui;text-align:center;padding-top:60px;color:#222">'
-        + `<h1 style="color:${ok ? '#2e7d32' : '#c62828'}">${esc(title)}</h1><p>${esc(body)}</p>`
-        + '<script>setTimeout(()=>window.close(),1500)</script></body>',
-      );
-    };
-
-    if (error) return done('Sign-in cancelled', 'You can close this window.', false);
-    if (typeof code !== 'string' || !code) {
-      return done('Sign-in failed', 'No authorization code was returned.', false);
-    }
-
-    try {
-      const sub = ctx.subs.get(subId);
-      if (!sub) {
-        return done('Sign-in failed', `Unknown subscription "${subId}".`, false);
-      }
-      const home = ctx.config.home;
-      const type = accountType(subId);
-      // Which account this sign-in is for (D344): the type's first, unless Add
-      // account or a later account's Connect started it.
-      const account = takeSignIn(type);
-      const before = readSub(account, { home });
-      const { email } = await sub.auth.exchangeCode({
-        // Handed to every subscription, checked by the ones that sent it. It is
-        // the provider echoing back what `authUrl` minted, so it is what tells
-        // this callback apart from a `GET` any page could have driven at a
-        // loopback port.
-        code,
-        state,
-        redirectUri: redirectUri(ctx, type),
-        config: ctx.config,
-        home,
-        account,
-      });
-      /*
-       * One person, one account slot. Two records holding one sign-in refresh
-       * it in turn, and a rotated refresh token signs the other out. Refused
-       * after the exchange, because the address is only known then, so the
-       * slot is put back as it was.
-       */
-      const twin = sameAccountAs(account, email, { home });
-      if (twin) {
-        replaceSub(account, before, { home });
-        sub.auth.forgetAccess?.({ home, account });
-        log.warn('sub_account_duplicate', { id: account, same: twin });
-        return done('Already signed in', `That account is already ${sub.label} ${accountHandle(twin)}. Sign in with another account.`, false);
-      }
-      /*
-       * Whatever was ticked belonged to whoever was signed in before.
-       *
-       * Cleared here rather than trusted, because the seeding below only runs
-       * for a connection that has *never* chosen — so a leftover list is not
-       * corrected by it, it is what stops it running. Signing in as a different
-       * account then kept the previous account's models in the dropdown, where
-       * they do not answer.
-       */
-      clearSubSelection(account, { home });
-      // An account past the first is a provider of its own, built now so its
-      // models are in the picker without a restart.
-      if (isExtraAccount(account)) ctx.providers?.reload?.(account);
-
-      // Default the Chat dropdown to this account's models, so it is populated
-      // the moment the panel refreshes rather than empty until a box is ticked.
-      // The access token was just cached by the exchange.
-      try {
-        const token = await sub.auth.accessToken({ config: ctx.config, home, account });
-        await ensureDefaultSelection(ctx, account, sub, token);
-      } catch { /* a failed default is not a failed sign-in */ }
-      log.info('sub_connected', { id: account, email: email ? '<set>' : null });
-      const named = `${sub?.label || subId}${isExtraAccount(account) ? ` ${accountHandle(account)}` : ''}`;
-      return done(`Signed in to ${named}`, 'You can close this window and return to AIDA.', true);
-    } catch (err) {
-      log.warn('sub_callback_failed', { id: subId, code: err?.code, message: err?.message });
-      // A rejected `state` already carries the sentence a person can act on —
-      // start again, or "that did not come from you" — and replacing it with
-      // "the token exchange did not complete" would describe a request that was
-      // never made. Everything else keeps the generic line, which is right for
-      // a failure whose detail belongs in the log rather than on a web page.
-      const detail = err?.code === 'oauth_state'
-        ? err.message
-        : 'The token exchange did not complete. Try again from AIDA.';
-      return done('Sign-in failed', detail, false);
-    }
-  };
+  const handle = (subId, req, res) => answerCallback(ctx, subId, req, res);
 
   router.get('/subs/:id/callback', (req, res) => handle(req.params.id || 'antigravity', req, res));
 
@@ -200,7 +238,9 @@ export function subsCallbackRoutes(ctx) {
   // By type: every account of one shares its callback (D344).
   for (const { id, type } of ctx.subs.list()) {
     if (type && id !== type) continue;
-    const path = ctx.subs.get(id)?.auth?.REDIRECT?.path;
+    const shape = ctx.subs.get(id)?.auth?.REDIRECT;
+    // A shape with a port of its own is served there, not here.
+    const path = shape?.port ? null : shape?.path;
     if (!path || claimed.has(path)) continue;
     claimed.add(path);
     router.get(path, (req, res) => handle(id, req, res));
@@ -228,7 +268,7 @@ export function subsRoutes(ctx) {
    * process could reach. Connection is not complete until the callback fires;
    * the panel polls `/subs` until `connected` flips.
    */
-  router.post('/subs/:id/login', (req, res) => {
+  router.post('/subs/:id/login', async (req, res) => {
     const id = req.params.id;
     const sub = ctx.subs.get(id);
     if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${id}".` });
@@ -239,7 +279,7 @@ export function subsRoutes(ctx) {
       if (!subStatus(id, { home }).connected) {
         return res.status(404).json({ error: 'unknown_account', detail: `No ${sub.label} ${accountHandle(id)}: add one with Add account.` });
       }
-    } else {
+    } else if (sub.auth.CONNECT_COPIES_CLI !== false) {
       const reconnected = reconnectSub(id, { home });
       if (reconnected) {
         log.info('sub_reconnected', { id });
@@ -247,8 +287,15 @@ export function subsRoutes(ctx) {
       }
     }
     const type = accountType(id);
+    const uri = redirectUri(ctx, type);
+    try {
+      await listenForCallback(ctx, type, uri);
+    } catch (err) {
+      if (err?.code === 'callback_port_busy') return portBusy(res, uri);
+      throw err;
+    }
     beginSignIn(type, id);
-    const url = sub.auth.authUrl({ redirectUri: redirectUri(ctx, type), config: ctx.config });
+    const url = sub.auth.authUrl({ redirectUri: uri, config: ctx.config });
     res.json({ authUrl: url });
   });
 
@@ -257,7 +304,7 @@ export function subsRoutes(ctx) {
    * through the type's own consent page. The account exists once the callback
    * writes its record; until then there is nothing to list.
    */
-  router.post('/subs/:id/accounts', (req, res) => {
+  router.post('/subs/:id/accounts', async (req, res) => {
     const type = req.params.id;
     const sub = ctx.subs.get(type);
     if (!sub?.built || isExtraAccount(type)) {
@@ -267,8 +314,15 @@ export function subsRoutes(ctx) {
     if (!next) {
       return res.status(409).json({ error: 'too_many_accounts', detail: `${sub.label} has ${MAX_ACCOUNTS} accounts already.` });
     }
+    const uri = redirectUri(ctx, type);
+    try {
+      await listenForCallback(ctx, type, uri);
+    } catch (err) {
+      if (err?.code === 'callback_port_busy') return portBusy(res, uri);
+      throw err;
+    }
     beginSignIn(type, next);
-    const url = sub.auth.authUrl({ redirectUri: redirectUri(ctx, type), config: ctx.config, addAccount: true });
+    const url = sub.auth.authUrl({ redirectUri: uri, config: ctx.config, addAccount: true });
     log.info('sub_account_adding', { id: next });
     res.json({ account: next, handle: accountHandle(next), authUrl: url });
   });

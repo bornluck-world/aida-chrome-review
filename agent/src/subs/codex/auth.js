@@ -1,25 +1,65 @@
 import { codexConfig } from './constants.js';
 import { readSub, saveSub } from '../store.js';
 import { deriveSubUserAgents } from '../user-agent.js';
+import { beginAuth, takeAuth } from '../pkce.js';
 
 const SUB_ID = 'codex';
 
-export function authUrl({ redirectUri, config = {} } = {}) {
+/**
+ * Where OpenAI sends the browser back to, and the only place it will.
+ *
+ * The registration accepts `http://localhost:1455/auth/callback` and refuses
+ * anything else — the agent's own port included — so the agent opens 1455 for
+ * the length of a sign-in, as the Codex CLI does (`subs/callback-port.js`). A
+ * `config.subs.codex.redirectUri` still wins, which is how tests move it.
+ */
+export const REDIRECT = { host: 'localhost', port: 1455, path: '/auth/callback' };
+
+/**
+ * Connect signs in on OpenAI's page, and never copies `~/.codex/auth.json`.
+ *
+ * A copied record shares its refresh token with the Codex app, and whichever
+ * refreshes first signs the other out. Copying is still there, on Refetch,
+ * for when it is what somebody wants.
+ */
+export const CONNECT_COPIES_CLI = false;
+
+/**
+ * The consent URL the Codex extension sends: PKCE, a state, and the three flags
+ * that ask for the account's organisations in the ID token and the short
+ * consent page.
+ *
+ * `addAccount` asks OpenAI for its login form rather than the account the
+ * browser is already signed in as, which would come back as a duplicate.
+ */
+export function authUrl({ redirectUri, config = {}, addAccount = false } = {}) {
   const c = codexConfig(config);
+  const { state, codeChallenge } = beginAuth(SUB_ID);
   const params = new URLSearchParams({
+    response_type: 'code',
     client_id: c.clientId,
     redirect_uri: redirectUri,
-    response_type: 'code',
     scope: c.scopes.join(' '),
+    code_challenge: codeChallenge,
+    code_challenge_method: 'S256',
+    id_token_add_organizations: 'true',
+    codex_cli_simplified_flow: 'true',
+    state,
+    originator: c.originator,
   });
+  if (addAccount) params.set('prompt', 'login');
   return `${c.authUrl}?${params.toString()}`;
 }
 
-async function tokenRequest(c, body, { fetchImpl = fetch } = {}) {
+/**
+ * One call to the token endpoint. The code exchange is form-encoded, as the
+ * capture shows the extension's was; a refresh is JSON, as the CLI sends it.
+ */
+async function tokenRequest(c, body, { fetchImpl = fetch } = {}, { form = false } = {}) {
   const res = await fetchImpl(c.tokenUrl, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
+    headers: { 'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json' },
+    body: form ? new URLSearchParams(body).toString() : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || (!data.access_token && !data.refresh_token)) {
@@ -52,21 +92,38 @@ export function extractEmail(data = {}) {
   return data.email || null;
 }
 
-export async function exchangeCode({ code, redirectUri, config = {}, home, deps = {}, account = SUB_ID } = {}) {
+/**
+ * The ChatGPT account the backend wants named in `ChatGPT-Account-Id`. The
+ * token response does not state it; the ID token does, which is where the
+ * Codex CLI reads it from before writing `tokens.account_id`.
+ */
+export function extractAccountId(data = {}) {
+  for (const tok of [data.id_token, data.access_token]) {
+    const id = decodeJwt(tok)?.['https://api.openai.com/auth']?.chatgpt_account_id;
+    if (typeof id === 'string' && id) return id;
+  }
+  return data.account_id || null;
+}
+
+export async function exchangeCode({ code, state, redirectUri, config = {}, home, deps = {}, account = SUB_ID } = {}) {
   const c = codexConfig(config);
+  // Before the network call: a code that came back with a state this agent
+  // never minted is not redeemed.
+  const { codeVerifier } = takeAuth(SUB_ID, state);
   const data = await tokenRequest(c, {
-    client_id: c.clientId,
-    code,
     grant_type: 'authorization_code',
+    code,
     redirect_uri: redirectUri,
-  }, deps);
+    client_id: c.clientId,
+    code_verifier: codeVerifier,
+  }, deps, { form: true });
 
   const refreshToken = data.refresh_token || data.access_token;
   const email = extractEmail(data);
   saveSub(account, {
     refreshToken,
     accessToken: data.access_token,
-    accountId: data.account_id,
+    accountId: extractAccountId(data),
     email,
   // Recorded here because signing in is one of the two moments this value is
   // allowed to move. What the installed client says now is what this
@@ -192,6 +249,8 @@ async function refreshInto(stored, { config, home, deps, account }) {
   if (data.refresh_token) next.refreshToken = data.refresh_token;
   const email = extractEmail(data);
   if (email) next.email = email;
+  const accountId = extractAccountId(data);
+  if (accountId) next.accountId = accountId;
   saveSub(account, next, home ? { home } : {});
   return data.access_token;
 }

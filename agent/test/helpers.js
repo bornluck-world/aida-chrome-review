@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig } from '../src/config.js';
 import { createApp, createContext } from '../src/server.js';
+import { closeCallbackPorts } from '../src/subs/callback-port.js';
 import { SHELLS } from '../src/shell/shells.js';
 
 /**
@@ -109,6 +110,8 @@ export async function startTestAgent(overrides = {}, ctxOptions = {}) {
       // keep-alive connections and in-flight SSE streams hold sockets open —
       // without this the suite hangs instead of finishing.
       ctx.live.close();
+      // A sign-in's own port (Codex's 1455), when a test opened one.
+      closeCallbackPorts();
       server.closeAllConnections?.();
       await new Promise((resolve) => server.close(resolve));
       // Conversations are written in the background; the home goes next line.

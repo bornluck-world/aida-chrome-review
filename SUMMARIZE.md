@@ -350,6 +350,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D351](#d351) | Manage → Chat List: each conversation has Compact, and its model, effort and cache length to change in place | 2026-10-28 |
 | [D352](#d352) | The Chat List's dot turns amber while a conversation is being compacted, on any device | 2026-10-28 |
 | [D353](#d353) | The Chat List's Compact runs on the agent and opens nothing; while one runs, the button is its Stop | 2026-10-28 |
+| [D354](#d354) | Codex Connect works: the agent listens on 1455 for the sign-in, with the Codex client's id and PKCE | 2026-10-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19202,3 +19203,81 @@ Checked:
 - **Mutation-checked:** 14 mutations, each caught (one only after the
   Stop-while-running case was added).
 - **Full suite:** 2,046 total, 2,032 passing, 0 failing, 14 skipped.
+
+## D354
+Asked for: make Codex's Connect work.
+
+Before this, Connect on the OpenAI Codex card copied `~/.codex/auth.json` when
+it was there. Otherwise it opened a consent page that OpenAI refused (D244):
+- **The return address.** The registration only accepts
+  `http://localhost:1455/auth/callback`, and AIDA asked for its own port.
+- **The client.** AIDA used a client id that isn't the Codex client's. Its
+  refreshes therefore used a different client from the one that issued the
+  CLI's tokens.
+
+**The sign-in** (`agent/src/subs/codex/auth.js`, `constants.js`):
+- **The client and scopes are the captured ones:** `app_EMoamEEZ73f0CkXaXp7hrann`,
+  `openid profile email offline_access api.connectors.read api.connectors.invoke`.
+- **The consent URL** carries:
+  - PKCE (S256) and a state, minted in `pkce.js` as Claude's are;
+  - `id_token_add_organizations=true` and `codex_cli_simplified_flow=true`;
+  - `originator=codex_vscode`.
+- **Add account** also sends `prompt=login`, so another account can be
+  entered. This is not yet seen on the wire.
+- **The code exchange** is form-encoded with the verifier, as captured.
+  Refresh stays JSON, as the CLI sends it, now with the Codex client id.
+- **The account id** (`ChatGPT-Account-Id`) is read from the ID token's
+  `https://api.openai.com/auth.chatgpt_account_id`, where the CLI reads it,
+  on sign-in and on refresh. Before, it was `data.account_id`, which the token
+  response doesn't have.
+- **`REDIRECT = { host: 'localhost', port: 1455, path: '/auth/callback' }`.**
+  `redirectUri` now uses a shape's own port. `config.subs.codex.redirectUri`
+  still wins.
+- **`CONNECT_COPIES_CLI = false`.** Connect always opens OpenAI's page, so the
+  sign-in isn't shared with the CLI. Copying stays on Refetch. Claude is
+  unchanged.
+
+**The port** (new `agent/src/subs/callback-port.js`):
+- **When it opens:** for a redirect URI on a loopback port that isn't the
+  agent's own, Connect and Add account open that port on 127.0.0.1 before
+  handing back the consent URL.
+- **When it closes:**
+  - once a callback with a code or an error has been answered;
+  - after 10 minutes;
+  - on `GET /cancel`, which the Codex CLI sends before taking the port. A
+    `codex login` started while AIDA waits therefore wins.
+
+  A cancel or a timeout also drops the waiting state and account.
+- **Connect pressed twice** keeps the one port; the second sign-in is the one
+  that counts.
+- **A port someone else holds** gets 409 `callback_port_busy`: "Port 1455 is in
+  use, most likely by a `codex login` waiting for its own sign-in…". The panel
+  shows it under the card.
+- **The handler is the same as the agent's own callback.** It is now a
+  module-level `answerCallback(ctx, type, req, res)` in `routes/subs.js`,
+  served from both ports. The agent's own port no longer registers
+  `/auth/callback`.
+- `startTestAgent`'s close releases any such port.
+
+Checked:
+- **Tests:**
+  - New `codex-connect.test.js`, 9 tests:
+    - the consent URL's parameters;
+    - a full sign-in through the side port: a form exchange whose verifier
+      matches the challenge, the account id from the ID token, and the port
+      closing afterwards;
+    - a forged state that is never redeemed;
+    - a busy port;
+    - `/cancel`;
+    - Connect pressed twice;
+    - no CLI copy on Connect;
+    - Add account's `prompt=login`;
+    - refresh with the Codex client id.
+
+    Ports come from `config.subs.codex.redirectUri`, so 1455 is never touched.
+  - `sub-user-agent.test.js`: its two Codex sign-ins now start one first
+    (`authUrl`), as the Claude ones do.
+- **Mutation-checked:** 9 mutations, each caught.
+- **Full suite:** 2,055 total, 2,041 passing, 0 failing, 14 skipped.
+- **Not yet run against OpenAI's live server.** This needs the agent
+  restarted and a real sign-in.
