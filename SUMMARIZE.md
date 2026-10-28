@@ -351,6 +351,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D352](#d352) | The Chat List's dot turns amber while a conversation is being compacted, on any device | 2026-10-28 |
 | [D353](#d353) | The Chat List's Compact runs on the agent and opens nothing; while one runs, the button is its Stop | 2026-10-28 |
 | [D354](#d354) | Codex Connect works: the agent listens on 1455 for the sign-in, with the Codex client's id and PKCE | 2026-10-28 |
+| [D355](#d355) | Refetch copies a CLI's sign-in only onto the same account | 2026-10-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19281,3 +19282,50 @@ Checked:
 - **Full suite:** 2,055 total, 2,041 passing, 0 failing, 14 skipped.
 - **Not yet run against OpenAI's live server.** This needs the agent
   restarted and a real sign-in.
+
+## D355
+Asked for: Refetch is dangerous. It should match the email first, and only
+then copy.
+
+Before, Refetch copied the CLI's tokens onto the card whoever the CLI was
+signed in as. A card signed in as A became B, kept A's model ticks and still
+said A. If B was already `#m2`, the two records then shared one refresh token
+and signed each other out.
+
+**The rule** (`importCliCredentials` in `agent/src/subs/store.js`):
+- **A card that names an address** takes the CLI's tokens only when the file
+  is signed in as that address. The comparison ignores case and surrounding
+  spaces.
+  - Another address gives 409 `account_mismatch`: "‹file› is signed in as B,
+    not A. Nothing was copied. To switch accounts, sign out here first."
+  - An address that can't be found out gives 409 `account_unknown`.
+- **A card that names no address** takes the tokens and learns the address.
+  A card that has one keeps its own.
+- **No record yet** (signed out) is created from the file as before, with the
+  address when it is known.
+- **An address that is already another account here** gives 409
+  `account_duplicate`: "… which is already OpenAI Codex #m2." This is checked
+  in the route, with `sameAccountAs`, and applies even to a card that names
+  nobody.
+- **Where the CLI's address comes from:**
+  - Codex: the file's ID token, then its access token, by the same reader as
+    before.
+  - Claude: its file states none, so the route asks Anthropic's profile
+    endpoint (`fetchEmail`) with the file's own access token. That happens
+    only while the token is still valid by its `expiresAt`. A token that has
+    run out is sent nowhere, and the address is then unknown.
+- `cliCredentials(id)` is new: it reads the file and its address without
+  copying anything.
+
+**Panel:** the Refetch tooltip adds "when it is signed in as the same account".
+A refusal shows as "Refetch failed: ‹reason›", as before.
+
+Checked:
+- **Tests:** `cli-refetch.test.js` has 3 new tests:
+  - another account, an unknown one, and the same one in other capitals, with
+    the card's address and ticks kept;
+  - a card with no address learning one;
+  - through the route: Claude's profile asked with the file's token, mismatch
+    then match, a run-out token sent nowhere, and a duplicate of `#m2`.
+- **Mutation-checked:** 8 mutations, each caught.
+- **Full suite:** 2,058 total, 2,044 passing, 0 failing, 14 skipped.

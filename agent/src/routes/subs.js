@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-import { subStatus, deleteSub, subSelection, setSubModels, hasSubSelection, subEffort, setSubEffort, reconnectSub, clearSubSelection, importCliCredentials, cliCredentialLabel, readSub, replaceSub } from '../subs/store.js';
+import { subStatus, deleteSub, subSelection, setSubModels, hasSubSelection, subEffort, setSubEffort, reconnectSub, clearSubSelection, importCliCredentials, cliCredentials, cliCredentialLabel, readSub, replaceSub } from '../subs/store.js';
 import { accountType, accountHandle, isExtraAccount, nextAccount, sameAccountAs, beginSignIn, takeSignIn, MAX_ACCOUNTS } from '../subs/accounts.js';
 import { setSubExpanded } from '../panel-state.js';
 import { recordSubUserAgents } from '../subs/user-agent.js';
@@ -333,18 +333,39 @@ export function subsRoutes(ctx) {
    * `.aida/subs/<id>.json`, then drop the cached token so the next request
    * uses them. The only time that file is copied from; answers which fields
    * changed, by name, never a value.
+   *
+   * Only onto the account the card already is (`importCliCredentials`). The
+   * file's address is read from its tokens, or — Claude's file states none —
+   * asked of the provider with the file's own access token while it is still
+   * good. An address that is already another account here is refused as well:
+   * two records of one sign-in refresh it in turn and sign each other out.
    */
-  router.post('/subs/:id/refetch', (req, res) => {
+  router.post('/subs/:id/refetch', async (req, res) => {
     const sub = ctx.subs.get(req.params.id);
     if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
     const home = ctx.config.home;
     try {
-      const result = importCliCredentials(req.params.id, { home });
+      const cli = cliCredentials(req.params.id);
+      let email = cli.email;
+      const live = cli.accessToken && !(Number(cli.expiresAt) > 0 && Number(cli.expiresAt) < Date.now());
+      if (!email && live && sub.auth.fetchEmail) {
+        email = await sub.auth.fetchEmail(cli.accessToken, { config: ctx.config, home });
+      }
+      const twin = sameAccountAs(req.params.id, email, { home });
+      if (twin) {
+        const err = new Error(`${cli.label} is signed in as ${email}, which is already ${sub.label} ${accountHandle(twin)}. Nothing was copied.`);
+        err.code = 'account_duplicate';
+        throw err;
+      }
+      const result = importCliCredentials(req.params.id, { home, email });
       sub.auth.forgetAccess?.({ home, account: req.params.id });
       log.info('sub_refetched', { id: req.params.id, from: result.from, created: result.created, changed: result.changed });
       res.json({ ...result, ...subStatus(req.params.id, { home }) });
     } catch (err) {
-      const status = err?.code === 'not_supported' ? 400 : err?.code === 'no_cli_credentials' ? 404 : 500;
+      const status = err?.code === 'not_supported' ? 400
+        : err?.code === 'no_cli_credentials' ? 404
+          : ['account_mismatch', 'account_unknown', 'account_duplicate'].includes(err?.code) ? 409
+            : 500;
       log.warn('sub_refetch_failed', { id: req.params.id, code: err?.code ?? null });
       res.status(status).json({ error: err?.code ?? 'refetch_failed', detail: err?.message ?? 'Refetch failed.' });
     }

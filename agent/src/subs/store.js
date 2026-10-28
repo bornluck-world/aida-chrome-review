@@ -149,16 +149,12 @@ function coded(code, message) {
 }
 
 /**
- * Copy a subscription's tokens from its CLI's credential file into
- * `.aida/subs/<id>.json` — the Refetch button, and nothing else.
- *
- * Reads used to do this on every call, so the CLI's file silently won over
- * this one; now `.aida/subs/<id>.json` is the only source, and a copy happens
- * when somebody asks for it. A subscription with no record yet is created from
- * the file, as a first sign-in from it would be. Returns which fields changed,
- * by name only.
+ * What a subscription's CLI credential file holds, without copying any of it:
+ * the address it states (or `null`), and the access token and its expiry, so
+ * a caller can ask the provider whose token it is. Throws `not_supported` or
+ * `no_cli_credentials`, as Refetch reports them.
  */
-export function importCliCredentials(id, { home = aidaHome() } = {}) {
+export function cliCredentials(id) {
   const label = cliCredentialLabel(id);
   if (!label) throw coded('not_supported', `${id} has no CLI credential file to copy from.`);
   const p = join(homedir(), ...CLI_FILES[id]);
@@ -171,14 +167,52 @@ export function importCliCredentials(id, { home = aidaHome() } = {}) {
   }
   const offered = cliPatch(id, cred, {});
   if (!offered.accessToken && !offered.refreshToken) throw coded('no_cli_credentials', `${label} holds no sign-in.`);
+  return { label, cred, email: offered.email ?? null, accessToken: offered.accessToken ?? null, expiresAt: offered.expiresAt ?? null };
+}
+
+const sameEmail = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const isEmail = (v) => typeof v === 'string' && v.includes('@');
+
+/**
+ * Copy a subscription's tokens from its CLI's credential file into
+ * `.aida/subs/<id>.json` — the Refetch button, and nothing else.
+ *
+ * Reads used to do this on every call, so the CLI's file silently won over
+ * this one; now `.aida/subs/<id>.json` is the only source, and a copy happens
+ * when somebody asks for it. A subscription with no record yet is created from
+ * the file, as a first sign-in from it would be. Returns which fields changed,
+ * by name only.
+ *
+ * **Only onto the same account.** A record that names an address is copied
+ * over only by a file signed in as that address: otherwise the card would turn
+ * into whoever the CLI is signed in as, keeping the other account's ticks.
+ * `email` is the file's address as the caller found it (Claude's file states
+ * none, so the route asks the provider); a file whose address is not known is
+ * refused too. Signing out first is how to copy another account in.
+ */
+export function importCliCredentials(id, { home = aidaHome(), email } = {}) {
+  const { label, cred, email: stated } = cliCredentials(id);
+  const theirs = isEmail(email) ? email : (isEmail(stated) ? stated : null);
   let stored = null;
   try { stored = JSON.parse(readFileSync(file(id, home), 'utf8')); } catch { /* none yet */ }
   if (!stored || (typeof stored.refreshToken !== 'string' && typeof stored.accessToken !== 'string')) {
     clearSubDisconnected(id, { home });
-    if (!autoDiscoverSub(id, home)) throw coded('no_cli_credentials', `${label} holds no sign-in.`);
+    const made = autoDiscoverSub(id, home);
+    if (!made) throw coded('no_cli_credentials', `${label} holds no sign-in.`);
+    if (theirs && made.email !== theirs) write(id, { ...made, email: theirs }, home);
     return { from: label, created: true, changed: ['accessToken', 'refreshToken'] };
   }
+  if (isEmail(stored.email)) {
+    if (!theirs) {
+      throw coded('account_unknown', `Can't tell which account ${label} is signed in as, so nothing was copied over ${stored.email}. To copy it anyway, sign out here first.`);
+    }
+    if (!sameEmail(theirs, stored.email)) {
+      throw coded('account_mismatch', `${label} is signed in as ${theirs}, not ${stored.email}. Nothing was copied. To switch accounts, sign out here first.`);
+    }
+  }
   const patch = cliPatch(id, cred, stored);
+  // The card's own address is kept; one is only learnt by a card that had none.
+  if (theirs && !isEmail(stored.email)) patch.email = theirs; else delete patch.email;
   if (Object.keys(patch).length) write(id, { ...stored, ...patch }, home);
   return { from: label, created: false, changed: Object.keys(patch) };
 }

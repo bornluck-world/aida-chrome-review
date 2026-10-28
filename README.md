@@ -1521,6 +1521,17 @@ opens. The sign-in is AIDA's own, so it isn't shared with the Codex CLI or app.
   To use the CLI's sign-in instead, press **Refetch**. A copied sign-in shares
   its refresh token with the CLI, so whichever renews it first signs the other
   out.
+- **Refetch only copies the same account.** A card that names an account
+  (Codex or Claude) takes the CLI's tokens only when the CLI is signed in as
+  that address. Otherwise nothing is copied and the card says which account
+  the CLI is. Refetch is also refused when:
+  - the CLI's address can't be found out;
+  - that account is already another `#mN`.
+
+  To switch accounts, sign out on the card first. Codex's address is read from
+  the file's tokens. Claude's file has none, so AIDA asks Anthropic, using the
+  file's own token while it's still valid. A card that names no account takes
+  the CLI's address.
 - **Add account** asks OpenAI for its login form, so another account can be
   entered.
 

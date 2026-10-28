@@ -157,3 +157,116 @@ test('the refetch and reload routes', async (t) => {
   assert.equal((await post('/subs/codex/reload')).status, 200);
   assert.equal(await codexAccessToken({ home }), 'a-hand');
 });
+
+/* ---------- only onto the same account ---------- */
+
+function jwt(payload) {
+  const part = (v) => Buffer.from(JSON.stringify(v)).toString('base64url');
+  return `${part({ alg: 'none' })}.${part(payload)}.sig`;
+}
+
+const codexAs = (email, tag = 'cli') => ({ access_token: `a-${tag}`, refresh_token: `r-${tag}`, id_token: jwt({ email }) });
+
+test('Refetch copies only a CLI signed in as the card\'s own account', async () => {
+  await withHomes(async (home, userHome) => {
+    saveSub('codex', { refreshToken: 'r-own', accessToken: 'a-own', email: 'me@example.com', models: ['m'] }, { home });
+
+    writeCodexCli(userHome, codexAs('other@example.com'));
+    assert.throws(() => importCliCredentials('codex', { home }), (err) => err.code === 'account_mismatch'
+      && /signed in as other@example\.com, not me@example\.com/.test(err.message)
+      && /sign out here first/.test(err.message));
+    assert.equal(readSub('codex', { home }).refreshToken, 'r-own', 'nothing copied');
+
+    // A file whose address cannot be read is not copied over a known one.
+    writeCodexCli(userHome, { access_token: 'a-cli', refresh_token: 'r-cli' });
+    assert.throws(() => importCliCredentials('codex', { home }), { code: 'account_unknown' });
+    assert.equal(readSub('codex', { home }).refreshToken, 'r-own');
+
+    // The same account, however it is capitalised, is copied.
+    writeCodexCli(userHome, codexAs('Me@Example.com'));
+    assert.deepEqual(importCliCredentials('codex', { home }).changed, ['accessToken', 'refreshToken']);
+    const stored = readSub('codex', { home });
+    assert.equal(stored.refreshToken, 'r-cli');
+    assert.equal(stored.email, 'me@example.com', 'the card keeps its address');
+    assert.deepEqual(stored.models, ['m']);
+  });
+});
+
+test('a card that names no account takes the CLI\'s, address and all', async () => {
+  await withHomes(async (home, userHome) => {
+    saveSub('codex', { refreshToken: 'r-own', accessToken: 'a-own' }, { home });
+    writeCodexCli(userHome, codexAs('me@example.com'));
+    assert.deepEqual(importCliCredentials('codex', { home }).changed, ['accessToken', 'refreshToken', 'email']);
+    assert.equal(readSub('codex', { home }).email, 'me@example.com');
+  });
+});
+
+test('the refetch route asks Anthropic whose Claude file it is, and refuses another account', async (t) => {
+  const userHome = mkdtempSync(join(tmpdir(), 'aida-refetch-match-user-'));
+  const prior = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
+  process.env.USERPROFILE = userHome;
+  process.env.HOME = userHome;
+  const agent = await startTestAgent();
+  t.after(() => {
+    agent.close();
+    forgetClaude();
+    forgetCodex();
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(userHome, { recursive: true, force: true });
+  });
+  const home = agent.ctx.config.home;
+  const auth = { authorization: `Bearer ${agent.token}` };
+  const post = async (path) => {
+    const res = await agent.fetch(path, { method: 'POST', headers: auth });
+    return { status: res.status, body: await res.json() };
+  };
+
+  // Anthropic's profile endpoint, answering for whichever token asks.
+  const real = globalThis.fetch;
+  const profile = { email: 'other@example.com', asked: [] };
+  t.mock.method(globalThis, 'fetch', async (target, init) => {
+    const url = String(target);
+    if (url.startsWith('http://127.0.0.1')) return real(target, init);
+    if (url.includes('/oauth/profile')) {
+      profile.asked.push(init?.headers?.authorization);
+      return new Response(JSON.stringify({ account: { email: profile.email } }), { status: 200 });
+    }
+    return new Response('{}', { status: 500 });
+  });
+
+  saveSub('claude', { refreshToken: 'r-own', accessToken: 'a-own', email: 'me@example.com' }, { home });
+  writeClaudeCli(userHome, { accessToken: 'a-cli', refreshToken: 'r-cli', expiresAt: Date.now() + 3_600_000 });
+
+  const refused = await post('/subs/claude/refetch');
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.error, 'account_mismatch');
+  assert.deepEqual(profile.asked, ['Bearer a-cli'], 'asked with the CLI file\'s own token');
+  assert.equal(readSub('claude', { home }).refreshToken, 'r-own');
+
+  profile.email = 'me@example.com';
+  const copied = await post('/subs/claude/refetch');
+  assert.equal(copied.status, 200);
+  assert.equal(readSub('claude', { home }).refreshToken, 'r-cli');
+
+  // A run-out CLI token is not sent anywhere, and its account is unknown.
+  writeClaudeCli(userHome, { accessToken: 'a-old', refreshToken: 'r-other', expiresAt: Date.now() - 1000 });
+  profile.asked.length = 0;
+  const unknown = await post('/subs/claude/refetch');
+  assert.equal(unknown.status, 409);
+  assert.equal(unknown.body.error, 'account_unknown');
+  assert.deepEqual(profile.asked, []);
+
+  // An account that is already another slot here is refused, even onto a card
+  // that names nobody.
+  saveSub('codex', { refreshToken: 'r-own', accessToken: 'a-own' }, { home });
+  saveSub('codex-2', { refreshToken: 'r-two', accessToken: 'a-two', email: 'two@example.com' }, { home });
+  writeCodexCli(userHome, codexAs('two@example.com'));
+  const twin = await post('/subs/codex/refetch');
+  assert.equal(twin.status, 409);
+  assert.equal(twin.body.error, 'account_duplicate');
+  assert.match(twin.body.detail, /already OpenAI Codex #m2/);
+  assert.equal(readSub('codex', { home }).refreshToken, 'r-own');
+});

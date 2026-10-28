@@ -15694,7 +15694,7 @@ function subCard(sub, { saved = false } = {}) {
       refetch.type = 'button';
       refetch.className = 'secondary sub-btn sub-refetch';
       refetch.textContent = 'Refetch';
-      refetch.title = `Copy the tokens from ${sub.cliFile} into this subscription`;
+      refetch.title = `Copy the tokens from ${sub.cliFile} into this subscription, when it is signed in as the same account`;
       refetch.addEventListener('click', async () => {
         refetch.disabled = true;
         refetch.textContent = 'Refetching…';
