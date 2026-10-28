@@ -14622,21 +14622,30 @@ async function saveManageModel(item, change) {
 }
 
 /**
- * Compact from the Chat List (D351): open the conversation and run the Chat
- * tab's own Compact on it. A compaction is written from the transcript the
- * panel holds, so the conversation has to be the one open; and the summary
- * and its Stop are then on screen.
+ * Compact from the Chat List, where it is (D353): the agent compacts the
+ * stored conversation itself, so nothing is opened. While one runs, on any
+ * device, the same button is its Stop, as the Chat tab's is (D237).
  */
 async function compactFromManage(item) {
-  await openFromManage(item.id, 'conversation');
-  if (session?.id !== item.id) return;
-  // Running already, here or on another device: the Chat tab's button is its Stop.
-  if (ownCompaction() || conversationLocked()) return;
-  if (liveView().tail.length === 0) {
-    notice(`Nothing new to compact in “${item.title || 'Untitled conversation'}”: it is all in the summary already.`);
+  const name = item.title || 'Untitled conversation';
+  if (item.compacting) {
+    const res = await send(MSG.CHAT_COMPACT_STOP, { sessionId: item.id });
+    await loadManage();
+    showError(el('manageChatNote'), res.ok ? '' : `Could not stop compacting “${name}”: ${explainReply(res)}`, { toggleHidden: true });
     return;
   }
-  await compactChat();
+  // Amber at once, rather than after the agent's frame comes back.
+  item.compacting = true;
+  renderManage();
+  const res = await send(MSG.SESSION_COMPACT, { id: item.id, compactId: newId('c') });
+  await loadManage();
+  // A stop is the decision of whoever pressed it, not a failure to report.
+  const stopped = res.error === 'compact_stopped' || res.data?.error === 'compact_stopped';
+  showError(el('manageChatNote'), res.ok || stopped ? '' : `Could not compact “${name}”: ${explainReply(res)}`, { toggleHidden: true });
+  if (res.ok) {
+    const many = res.data?.replaced ?? 0;
+    notice(`Compacted ${many} message${many === 1 ? '' : 's'} in “${name}”. The summary is under its Memory tab.`);
+  }
 }
 
 /** One conversation: the running dot, its title, Compact and Delete; its model; its three chips. */
@@ -14673,13 +14682,14 @@ function manageChatRow(item) {
   const compact = document.createElement('button');
   compact.type = 'button';
   compact.className = 'linky manage-compact';
-  compact.textContent = item.compacting ? 'Compacting…' : 'Compact';
+  // While a summary is written, on any device, this is its Stop (D353).
+  compact.textContent = compacting ? 'Stop' : 'Compact';
   // As in Chat: not while a turn is writing into it, and not with nothing said.
-  compact.disabled = item.running === true || item.compacting === true || !(item.messageCount > 0);
-  compact.title = item.running ? 'A turn is running in it'
-    : item.compacting ? 'A summary is being written for it'
+  compact.disabled = !compacting && (item.running === true || !(item.messageCount > 0));
+  compact.title = compacting ? 'Stop compacting'
+    : item.running ? 'A turn is running in it'
       : !(item.messageCount > 0) ? 'Nothing to compact yet'
-        : 'Open this conversation and replace it with a summary, keeping the facts';
+        : 'Replace it with a summary, keeping the facts. It stays where it is; the summary goes under its Memory tab';
   compact.addEventListener('click', () => compactFromManage(item));
 
   const model = manageModelPick(item);

@@ -45,6 +45,7 @@ export function createHandlers(extras = {}) {
     [MSG.CHAT_COUNT]: ({ provider, text }) => agent.countChat({ provider, text }),
     [MSG.CHAT_COMPACT]: ({ provider, model, messages, summary, id, sessionId }) => agent.compactChat({ provider, model, messages, summary, id, sessionId }),
     [MSG.CHAT_COMPACT_STOP]: ({ id, sessionId }) => agent.stopCompact({ id, sessionId }),
+    [MSG.SESSION_COMPACT]: ({ id, compactId }) => agent.compactSession(id, compactId),
     [MSG.CHAT_DESCRIBE_RUN]: (body) => agent.describeRun(body),
     [MSG.CHAT_DRAFT_INSTRUCTION]: (body) => agent.draftInstruction(body),
     [MSG.EXEC_STATUS]: ({ jobId }) => agent.jobStatus(jobId),

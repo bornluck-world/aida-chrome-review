@@ -349,6 +349,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D350](#d350) | `add_agent` creates a new conversation by default; it attaches an existing one only when the user asks for it | 2026-10-27 |
 | [D351](#d351) | Manage → Chat List: each conversation has Compact, and its model, effort and cache length to change in place | 2026-10-28 |
 | [D352](#d352) | The Chat List's dot turns amber while a conversation is being compacted, on any device | 2026-10-28 |
+| [D353](#d353) | The Chat List's Compact runs on the agent and opens nothing; while one runs, the button is its Stop | 2026-10-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19134,3 +19135,70 @@ Checked:
   running-and-compacting case was added).
 - **Render:** headless Chrome at 360px shows the amber dot.
 - **Full suite:** 2,035 total, 2,021 passing, 0 failing, 14 skipped.
+
+## D353
+Asked for: clicking Compact in Manage should not take you to that
+conversation.
+
+This replaces D351's Compact, which opened the conversation and ran the Chat
+tab's Compact there. That was needed only because the panel wrote the
+compaction from the transcript it had open. Now the agent does the whole thing
+from the stored record.
+
+**`POST /sessions/:id/compact`** (`agent/src/routes/chat.js`):
+- **What is summarised:** the lines no compaction stands for yet
+  (`liveTail`), sent as the panel sends a compaction: reasoning and the
+  commands' evidence included, empty assistant lines left out. The summary so
+  far (`shortMemory`) goes first, to be carried forward.
+- **Which model:** the conversation's own provider and model.
+- **The record**, as the panel's `compactChat` writes it:
+  - a transcript group `{ id: "k-<uuid>", at, covers, previous, summary,
+    provider, model }` appended to `compactions`;
+  - `shortMemory` set to the summary.
+- **Who is told:**
+  - `session_changed` to the conversation's room, so a panel with it open
+    reads it again and shows the summary;
+  - the lock's `session_compacting` frame to that room, and the all-device
+    `activity` frame (D352), on and off.
+- **Refused with 409:**
+  - `turn_running`: a turn is running in it, or it is being asked as an
+    agent;
+  - `compacting`: a summary is already being written for it;
+  - `nothing_to_compact`: there is nothing new since the last summary;
+  - `no_model`: no model is bound to it.
+
+  Also 404 for an unknown conversation and 400 for a bad id. None of these
+  calls a model.
+- **Stoppable** by conversation with `/chat/compact/stop` (D237). A stopped
+  compaction leaves the record as it was.
+- **Shared code:** the summarising step of `/chat/compact` is now one function,
+  `compactTranscript`, used by both routes. `/chat/compact` behaves as before.
+
+**`wire.js`:** `wireMessages(session, { thinking: true })` and `withEvidence`
+take the panel's reasoning option, as `forWire(tail, { thinking: true })`.
+
+**Panel** (`compactFromManage`):
+- It sends `MSG.SESSION_COMPACT` and stays on the list. This is a new message,
+  handled in `worker-handlers.js` and `compactSession` in
+  `agent-client.js`.
+- The dot turns amber at once, rather than waiting for the agent's frame.
+- When it ends, the list is read again and a notice says "Compacted N
+  messages in ‹title›. The summary is under its Memory tab."
+- A refusal is shown above the list. A stop is not reported as a failure.
+- **While any device is compacting that conversation, the button is Stop,**
+  and it stays pressable even if a turn is running. It stops by conversation,
+  as the Chat tab's does.
+
+Checked:
+- **Tests:**
+  - New `session-compact.test.js`, 3 tests: the record, what was read, the
+    frames, nothing new, a second compaction chaining to the first; each
+    refusal with no model call; stop.
+  - `wire-parity.test.js`: the agent's compaction wire equals the panel's on
+    every fixture, and reasoning is only in it.
+  - `manage-ui.test.js`: the Compact tests are rewritten. Nothing is opened,
+    amber is shown during, the notice is shown after, a refusal and a stop are
+    handled, and Stop is sent by conversation and stays pressable.
+- **Mutation-checked:** 14 mutations, each caught (one only after the
+  Stop-while-running case was added).
+- **Full suite:** 2,046 total, 2,032 passing, 0 failing, 14 skipped.

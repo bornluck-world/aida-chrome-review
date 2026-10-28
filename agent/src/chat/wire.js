@@ -30,7 +30,7 @@ export function liveTail(session) {
  * An assistant line with the commands it ran written in front of it —
  * `withEvidence`, with reasoning left out as a turn sends it.
  */
-export function withEvidence(m, { describedBy = null } = {}) {
+export function withEvidence(m, { thinking = false, describedBy = null } = {}) {
   // A command the person ran again from its card (D318), or one a task they
   // scheduled ran (D321): their line, read as what they did rather than as
   // something the model ran.
@@ -41,6 +41,9 @@ export function withEvidence(m, { describedBy = null } = {}) {
   const parts = [];
   if (rerun) parts.push('[rerun] The user ran this command again themselves, from its card. The result is theirs.');
   if (scheduledRun) parts.push('[scheduled] A task the user scheduled ran this command, in a window on their machine. The result is theirs.');
+  // Only for a compaction, which is the one reader the reasoning is worth the
+  // tokens for (D353); a turn leaves it out.
+  if (thinking && m.thinking) parts.push(`[reasoning]\n${m.thinking}\n[/reasoning]`);
   const spoken = new Set();
   for (const run of m.tools ?? []) {
     if (run.compactId) {
@@ -66,12 +69,15 @@ export function withEvidence(m, { describedBy = null } = {}) {
   return parts.join('\n\n');
 }
 
-/** `forWire(liveView().tail)`: what a turn in this conversation is sent. */
-export function wireMessages(session) {
+/**
+ * `forWire(liveView().tail)`: what a turn in this conversation is sent. With
+ * `thinking`, `forWire(tail, { thinking: true })`: what a compaction is sent.
+ */
+export function wireMessages(session, { thinking = false } = {}) {
   const compactions = Array.isArray(session?.compactions) ? session.compactions : [];
   const byId = new Map(compactions.map((g) => [g.id, g]));
   const describedBy = (run) => byId.get(run.compactId) ?? null;
   return liveTail(session)
     .filter((m) => !(m.role === 'assistant' && !m.content && !m.tools?.length))
-    .map((m) => ({ role: m.role, content: withEvidence(m, { describedBy }) }));
+    .map((m) => ({ role: m.role, content: withEvidence(m, { thinking, describedBy }) }));
 }

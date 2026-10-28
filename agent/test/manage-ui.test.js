@@ -63,7 +63,7 @@ const PROVIDERS = [
   { name: 'api', type: 'openai-compat', model: 'plain', models: ['plain'] },
 ];
 
-function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalBytes: 0 }, replies = {}, open = 'c-a', storage = new Map(), providers = PROVIDERS, chat = {} } = {}) {
+function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalBytes: 0 }, replies = {}, open = 'c-a', storage = new Map(), providers = PROVIDERS } = {}) {
   const document = makeDocument();
   // An anchor's click is a download; recorded rather than followed.
   const make = document.createElement;
@@ -87,7 +87,7 @@ function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalB
     document,
     el: (id) => ids[id] ?? null,
     MSG: {
-      MANAGE: 'manage', SESSION_PATCH: 'sessionPatch', SCHEDULER_PATCH: 'patch', SCHEDULER_SEND_NOW: 'now', SESSION_DELETE: 'delete',
+      MANAGE: 'manage', SESSION_PATCH: 'sessionPatch', SESSION_COMPACT: 'sessionCompact', CHAT_COMPACT_STOP: 'compactStop', SCHEDULER_PATCH: 'patch', SCHEDULER_SEND_NOW: 'now', SESSION_DELETE: 'delete',
       UPLOADS: 'uploads', UPLOAD_PREVIEW: 'uploadPreview', UPLOAD_LINK: 'uploadLink', UPLOAD_DELETE: 'uploadDelete',
     },
     send: async (type, body) => {
@@ -131,10 +131,7 @@ function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalB
     choiceKey: (c) => `${c.provider}::${c.model}`,
     displayChoiceLabel: (key) => key.replace('::', ' · '),
     Option: function Option(text, value) { return Object.assign(document.createElement('option'), { textContent: text, value }); },
-    ownCompaction: () => chat.own ?? null,
-    conversationLocked: () => chat.locked === true,
-    liveView: () => ({ tail: chat.tail ?? [{ id: 'm1' }] }),
-    compactChat: async () => { steps.push(['compact', context.__session.id]); },
+    newId: (kind) => `${kind}-1`,
     Date, Number, String, Map, Object, Array, Boolean, JSON,
   };
   const script = `
@@ -623,7 +620,7 @@ test('Files is searched by its name, its stored name and its conversations', asy
 
 /* ---------- D351: Compact, and the model row, in the Chat List ---------- */
 
-test('a row has Compact beside Delete, off while a turn runs, while a summary is written, or with nothing said', async () => {
+test('a row has Compact beside Delete, off while a turn runs or with nothing said, and Stop while a summary is written', async () => {
   const t = tab({
     data: {
       sessions: [
@@ -642,8 +639,8 @@ test('a row has Compact beside Delete, off while a turn runs, while a summary is
   assert.deepEqual(head, ['manage-dot', 'manage-title', 'manage-compact', 'manage-delete']);
   assert.equal(idle.querySelector('.manage-compact').disabled, false);
   assert.equal(running.querySelector('.manage-compact').disabled, true);
-  assert.equal(summing.querySelector('.manage-compact').disabled, true);
-  assert.equal(summing.querySelector('.manage-compact').textContent, 'Compacting…');
+  assert.equal(summing.querySelector('.manage-compact').disabled, false, 'its Stop, from any device (D353)');
+  assert.equal(summing.querySelector('.manage-compact').textContent, 'Stop');
   // The dot is amber while it compacts, not green or grey (D352).
   assert.equal(summing.classList.contains('is-compacting'), true);
   assert.equal(summing.classList.contains('is-running'), false);
@@ -656,25 +653,53 @@ test('a row has Compact beside Delete, off while a turn runs, while a summary is
   const both = tab({ data: { sessions: [chat({ id: 'c-a', running: true, compacting: true })], tasks: [] } });
   await both.api.loadManage();
   assert.deepEqual(['is-running', 'is-compacting'].map((c) => both.chats()[0].classList.contains(c)), [false, true]);
+  assert.equal(both.chats()[0].querySelector('.manage-compact').disabled, false, 'its Stop stays pressable');
   assert.equal(empty.querySelector('.manage-compact').disabled, true);
 });
 
-test('Compact opens the conversation and runs the Chat tab\'s Compact there, or says there is nothing new', async () => {
-  const t = tab({ data: { sessions: [chat({ id: 'c-a' }), chat({ id: 'c-b', title: 'B', updatedAt: T0 - 1 })], tasks: [] } });
+test('Compact summarises the conversation on the agent and opens nothing; amber at once, then said', async () => {
+  let during = null;
+  const t = tab({
+    data: { sessions: [chat({ id: 'c-a' }), chat({ id: 'c-b', title: 'B', updatedAt: T0 - 1 })], tasks: [] },
+    replies: {
+      sessionCompact: () => {
+        during = t.chats().find((r) => r.dataset.session === 'c-b').classList.contains('is-compacting');
+        return { ok: true, data: { replaced: 4 } };
+      },
+    },
+  });
   await t.api.loadManage();
   await t.chats()[1].querySelector('.manage-compact').handlers.click();
-  assert.deepEqual(t.steps, [['view', 'chat'], ['open', 'c-b'], ['section', 'conversation'], ['compact', 'c-b']]);
+  assert.deepEqual(t.steps, [], 'no view change, nothing opened (D353)');
+  assert.deepEqual(JSON.parse(JSON.stringify(t.sent.filter((m) => m.type === 'sessionCompact').map((m) => m.body))), [{ id: 'c-b', compactId: 'c-1' }]);
+  assert.equal(during, true, 'the dot is amber while the agent works');
+  assert.equal(t.sent.filter((m) => m.type === 'manage').length, 2, 'read again after');
+  assert.match(t.context.notices[0], /^Compacted 4 messages in “B”\. The summary is under its Memory tab\.$/);
+});
 
-  const done = tab({ data: { sessions: [chat({ id: 'c-a', title: 'A' })], tasks: [] }, chat: { tail: [] } });
-  await done.api.loadManage();
-  await done.chats()[0].querySelector('.manage-compact').handlers.click();
-  assert.ok(!done.steps.some(([s]) => s === 'compact'));
-  assert.match(done.context.notices[0], /Nothing new to compact in “A”/);
+test('a refused Compact is said above the list; a stopped one is not; Stop ends one running anywhere', async () => {
+  const refused = tab({
+    data: { sessions: [chat({ id: 'c-a', title: 'A' })], tasks: [] },
+    replies: { sessionCompact: { ok: false, error: 'nothing_to_compact', detail: 'Everything in it is in the summary already.' } },
+  });
+  await refused.api.loadManage();
+  await refused.chats()[0].querySelector('.manage-compact').handlers.click();
+  assert.equal(refused.ids.manageChatNote.textContent, 'Could not compact “A”: Everything in it is in the summary already.');
+  assert.deepEqual(refused.context.notices, []);
 
-  const locked = tab({ data: { sessions: [chat({ id: 'c-a' })], tasks: [] }, chat: { locked: true } });
-  await locked.api.loadManage();
-  await locked.chats()[0].querySelector('.manage-compact').handlers.click();
-  assert.ok(!locked.steps.some(([s]) => s === 'compact'), 'one running already: the Chat tab shows its Stop');
+  const stopped = tab({
+    data: { sessions: [chat({ id: 'c-a' })], tasks: [] },
+    replies: { sessionCompact: { ok: false, error: 'compact_stopped', detail: 'stopped' } },
+  });
+  await stopped.api.loadManage();
+  await stopped.chats()[0].querySelector('.manage-compact').handlers.click();
+  assert.equal(stopped.ids.manageChatNote.textContent, '', 'a stop is a decision, not a failure');
+
+  const running = tab({ data: { sessions: [chat({ id: 'c-a', compacting: true })], tasks: [] } });
+  await running.api.loadManage();
+  await running.chats()[0].querySelector('.manage-compact').handlers.click();
+  assert.deepEqual(JSON.parse(JSON.stringify(running.sent.filter((m) => m.type === 'compactStop').map((m) => m.body))), [{ sessionId: 'c-a' }]);
+  assert.equal(running.sent.filter((m) => m.type === 'sessionCompact').length, 0);
 });
 
 test('a row\'s model is the Chat picker\'s list, with the rung and the cache length beside it where offered', async () => {

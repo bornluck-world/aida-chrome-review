@@ -23,14 +23,14 @@ function source(name) {
 }
 
 /** The panel's `forWire(liveView().tail)`, over one conversation's record. */
-function panelWire(session) {
-  const run = new Function('messages', 'compactions', `
+function panelWire(session, { thinking = false } = {}) {
+  const run = new Function('messages', 'compactions', 'thinking', `
     ${source('liveView')}
     ${source('withEvidence')}
     ${source('forWire')}
-    return forWire(liveView().tail);
+    return forWire(liveView().tail, { thinking });
   `);
-  return run(session.messages, session.compactions ?? []);
+  return run(session.messages, session.compactions ?? [], thinking);
 }
 
 const conversations = {
@@ -118,6 +118,19 @@ for (const [name, session] of Object.entries(conversations)) {
     assert.deepEqual(wireMessages(session), panelWire(session));
   });
 }
+
+// What a compaction is sent, reasoning included (D353): the Chat List's
+// Compact runs on the agent, and has to summarise what the panel's would.
+for (const [name, session] of Object.entries(conversations)) {
+  test(`a compaction on the agent reads what the panel's would: ${name}`, () => {
+    assert.deepEqual(wireMessages(session, { thinking: true }), panelWire(session, { thinking: true }));
+  });
+}
+
+test('the reasoning is in what a compaction reads, and only there', () => {
+  assert.match(JSON.stringify(wireMessages(conversations.plain, { thinking: true })), /\[reasoning\]\\nsecret reasoning/);
+  assert.ok(!JSON.stringify(wireMessages(conversations.plain)).includes('secret reasoning'));
+});
 
 test('what is sent leaves out the covered lines and the reasoning, and keeps the evidence', () => {
   const wire = wireMessages(conversations['a compaction and compacted runs']);

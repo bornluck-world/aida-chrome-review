@@ -47,6 +47,8 @@ export const MSG = {
   // Summarise the conversation so the panel can drop the transcript.
   CHAT_COMPACT: 'aida/chatCompact',
   CHAT_COMPACT_STOP: 'aida/chatCompactStop',
+  // Compact a stored conversation on the agent, from the Chat List (D353).
+  SESSION_COMPACT: 'aida/sessionCompact',
   // Say what one command established, so the panel can drop its output.
   CHAT_DESCRIBE_RUN: 'aida/chatDescribeRun',
   // Draft an instruction for a conversation from what it has done, for an

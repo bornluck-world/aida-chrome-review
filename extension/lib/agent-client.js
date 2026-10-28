@@ -716,6 +716,15 @@ export async function patchSession(id, fields) {
   return request(`/sessions/${encodeURIComponent(id)}`, { method: 'PATCH', body: fields });
 }
 
+/**
+ * Compact a stored conversation on the agent (D353): it builds the transcript
+ * from the record and saves the summary itself. `compactId` names it, so
+ * `stopCompact` can end it.
+ */
+export async function compactSession(id, compactId) {
+  return request(`/sessions/${encodeURIComponent(id)}/compact`, { method: 'POST', body: { id: compactId } });
+}
+
 /** Run a command from this conversation again, from its card (D318). */
 export async function rerunCommand(id, jobId) {
   return request(`/sessions/${encodeURIComponent(id)}/rerun`, { method: 'POST', body: { jobId } });

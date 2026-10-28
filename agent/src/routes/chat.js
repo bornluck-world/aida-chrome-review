@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { Router } from 'express';
 import { openStream } from '../sse.js';
 import { errorEvent } from '../providers/base.js';
@@ -19,7 +21,7 @@ import { startScribe } from '../chat/scribe.js';
 import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed } from '../chat/delegate.js';
 import { houseTools, createHouseCalls, clockLine, HOUSE_TOOLS } from '../chat/house-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
-import { wireMessages } from '../chat/wire.js';
+import { wireMessages, liveTail } from '../chat/wire.js';
 import { log } from '../logger.js';
 
 /**
@@ -1474,32 +1476,17 @@ export function chatRoutes(ctx) {
   });
 
   /**
-   * Summarise a conversation so it can be dropped.
-   *
-   * The summary goes back to the caller rather than being applied here: the
-   * agent holds no conversation state — the panel owns the history and sends
-   * it whole on every turn — so compaction is the panel replacing what it
-   * keeps, and this is the one step it cannot do itself.
+   * Summarise a transcript, holding the conversation's lock while it runs:
+   * the work of `/chat/compact`, shared with `/sessions/:id/compact` (D353),
+   * which builds the transcript from the record instead of being sent it.
+   * Answers `{ summary, replaced, model }`, or `{ status, error, detail }`.
    */
-  router.post('/chat/compact', async (req, res) => {
-    const invalid = validateTranscript(req.body);
-    if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });
-    // What the previous compaction of this conversation produced, if there was
-    // one. Optional, and checked like anything else that arrives over HTTP.
-    if (req.body.summary !== undefined && typeof req.body.summary !== 'string') {
-      return res.status(400).json({ error: 'invalid_request', detail: 'summary must be a string' });
-    }
-    // Which conversation is being compacted, so the lock has something to be
-    // about (D236). Optional: a caller that is not a panel has none.
-    if (req.body.sessionId !== undefined && !isSessionId(req.body.sessionId)) {
-      return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
-    }
-
+  async function compactTranscript(body) {
     let provider;
     try {
-      provider = ctx.providers.resolve(req.body.provider);
+      provider = ctx.providers.resolve(body.provider);
     } catch (err) {
-      return res.status(400).json({ error: err.code, detail: err.message });
+      return { status: 400, error: err.code, detail: err.message };
     }
 
     /**
@@ -1511,8 +1498,8 @@ export function chatRoutes(ctx) {
      * this being absent — with no way to carry the first summary forward,
      * keeping both was the only way not to lose it.
      */
-    const earlier = (req.body.summary ?? '').trim();
-    const lines = req.body.messages
+    const earlier = (body.summary ?? '').trim();
+    const lines = body.messages
       // `flatten`, not the value: content may be parts rather than a string,
       // and interpolating an array of them gave `User: [object Object]` — the
       // question's text lost from the summary, silently, on any turn that
@@ -1554,7 +1541,7 @@ export function chatRoutes(ctx) {
     // rather than whatever happens to be running. An unnamed compaction still
     // runs — it simply cannot be interrupted, which is the old behaviour minus
     // the clock that used to interrupt it.
-    const id = typeof req.body.id === 'string' && req.body.id ? req.body.id : null;
+    const id = typeof body.id === 'string' && body.id ? body.id : null;
     const control = new AbortController();
     /*
      * Held for the whole compaction, and every device on this conversation is
@@ -1566,7 +1553,7 @@ export function chatRoutes(ctx) {
      * button that starts a compaction is the one that would have to be free
      * to send — but a second device could, and nothing said so.
      */
-    const sessionId = isSessionId(req.body.sessionId) ? req.body.sessionId : null;
+    const sessionId = isSessionId(body.sessionId) ? body.sessionId : null;
     const held = ctx.compactions.start(id, { sessionId, control });
     if (sessionId) ctx.live?.announceCompacting?.(sessionId, true);
     // Every device too, not only the room: the Chat List's dot shows it (D352).
@@ -1579,8 +1566,8 @@ export function chatRoutes(ctx) {
         system,
         advice: 'Compact a shorter conversation, or switch to a faster model for this.',
         signal: control.signal,
-        model: namedModel(req.body, provider),
-        maxTokens: Math.max(Math.floor(outputCeilingFor(provider, namedModel(req.body, provider)) * 0.8), 1_024),
+        model: namedModel(body, provider),
+        maxTokens: Math.max(Math.floor(outputCeilingFor(provider, namedModel(body, provider)) * 0.8), 1_024),
       });
     } finally {
       // Whatever happened — answered, stopped, threw — this one is no longer
@@ -1594,13 +1581,114 @@ export function chatRoutes(ctx) {
         ctx.live?.announceActivity?.(sessionId, 'compact');
       }
     }
-    if (answer.error) return res.status(answer.status).json({ error: answer.error, detail: answer.detail });
+    if (answer.error) return { status: answer.status, error: answer.error, detail: answer.detail };
 
-    log.info('chat_compacted', { provider: provider.name, messages: req.body.messages.length, chars: answer.summary.length });
+    log.info('chat_compacted', { provider: provider.name, messages: body.messages.length, chars: answer.summary.length });
     // Which model wrote it, so the compaction record can say. A summary that
     // lost half a conversation is first of all a question about who produced
     // it, and the picker has usually moved on by the time anyone asks.
-    res.json({ summary: answer.summary, replaced: req.body.messages.length, model: provider.model ?? null });
+    return { summary: answer.summary, replaced: body.messages.length, model: provider.model ?? null, provider: provider.name };
+  }
+
+  /**
+   * Summarise a conversation so it can be dropped.
+   *
+   * The summary goes back to the caller rather than being applied here: the
+   * agent holds no conversation state — the panel owns the history and sends
+   * it whole on every turn — so compaction is the panel replacing what it
+   * keeps, and this is the one step it cannot do itself.
+   */
+  router.post('/chat/compact', async (req, res) => {
+    const invalid = validateTranscript(req.body);
+    if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });
+    // What the previous compaction of this conversation produced, if there was
+    // one. Optional, and checked like anything else that arrives over HTTP.
+    if (req.body.summary !== undefined && typeof req.body.summary !== 'string') {
+      return res.status(400).json({ error: 'invalid_request', detail: 'summary must be a string' });
+    }
+    // Which conversation is being compacted, so the lock has something to be
+    // about (D236). Optional: a caller that is not a panel has none.
+    if (req.body.sessionId !== undefined && !isSessionId(req.body.sessionId)) {
+      return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    }
+
+    const done = await compactTranscript(req.body);
+    if (done.error) return res.status(done.status).json({ error: done.error, detail: done.detail });
+    res.json({ summary: done.summary, replaced: done.replaced, model: done.model });
+  });
+
+  /**
+   * Compact one stored conversation here, with no panel holding it (D353):
+   * the Chat List's Compact.
+   *
+   * The panel's Compact sends the transcript it has open and writes the
+   * record itself. This does both from the stored record, the same way:
+   * - **What is summarised:** the lines no compaction stands for yet
+   *   (`liveTail`), sent as the panel sends them, reasoning included
+   *   (`wireMessages(…, { thinking: true })`), after the summary so far
+   *   (`shortMemory`).
+   * - **With** the conversation's own model.
+   * - **The record:** a transcript group `{ id, at, covers, previous,
+   *   summary, provider, model }`, as `compactChat` in panel.js writes it, and
+   *   `shortMemory` set to the summary.
+   * - **Told:** `session_changed` to the conversation's room, so a panel with
+   *   it open reads it again; the lock's own frames come from
+   *   `compactTranscript`.
+   *
+   * Refused while a turn runs in it or it is being asked as an agent (the
+   * summary would miss what is being written), while a summary is already
+   * being written, and with nothing new to summarise.
+   */
+  router.post('/sessions/:id/compact', async (req, res) => {
+    const sessionId = req.params.id;
+    if (!isSessionId(sessionId)) return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    const session = ctx.sessions.get(sessionId);
+    if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${sessionId}.` });
+    if (ctx.compactions.busy(sessionId)) {
+      return res.status(409).json({ error: 'compacting', detail: 'A summary is already being written for it.' });
+    }
+    if (!isFree(ctx, sessionId) || isClaimed(ctx, sessionId)) {
+      return res.status(409).json({ error: 'turn_running', detail: 'A turn is running in it. Compact it when the turn ends.' });
+    }
+    const tail = liveTail(session);
+    const messages = wireMessages(session, { thinking: true });
+    if (tail.length === 0 || messages.length === 0) {
+      return res.status(409).json({ error: 'nothing_to_compact', detail: 'Everything in it is in the summary already.' });
+    }
+    if (!session.provider) {
+      return res.status(409).json({ error: 'no_model', detail: 'It has no model to write the summary with. Choose one first.' });
+    }
+
+    const id = typeof req.body?.id === 'string' && req.body.id ? req.body.id : null;
+    const done = await compactTranscript({
+      provider: session.provider,
+      ...(session.model ? { model: session.model } : {}),
+      messages,
+      ...(session.shortMemory?.trim() ? { summary: session.shortMemory } : {}),
+      id,
+      sessionId,
+    });
+    if (done.error) return res.status(done.status).json({ error: done.error, detail: done.detail });
+
+    // Read again: a rename or a setting may have landed while it was written.
+    const now = ctx.sessions.get(sessionId);
+    if (!now) return res.status(404).json({ error: 'unknown_session', detail: 'The conversation was deleted while it was compacted.' });
+    const compactions = Array.isArray(now.compactions) ? now.compactions : [];
+    const previous = compactions.filter((g) => (g.kind ?? 'transcript') === 'transcript').at(-1) ?? null;
+    const group = {
+      id: `k-${randomUUID()}`,
+      at: Date.now(),
+      covers: tail.map((m) => m.id),
+      previous: previous?.id ?? null,
+      summary: done.summary,
+      provider: done.provider,
+      ...(done.model ? { model: done.model } : {}),
+    };
+    const saved = ctx.sessions.update(sessionId, { compactions: [...compactions, group], shortMemory: done.summary });
+    await ctx.sessions.flush(sessionId);
+    ctx.live?.announce?.(sessionId, saved.at, null);
+    log.info('session_compacted', { id: sessionId, covers: group.covers.length });
+    res.json({ compaction: group, replaced: group.covers.length });
   });
 
   /**
