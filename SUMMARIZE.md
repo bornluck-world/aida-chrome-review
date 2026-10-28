@@ -347,6 +347,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D348](#d348) | Add account is one button in the Subscriptions header, with a menu of the signed-in subscriptions; hidden on the web panel | 2026-10-27 |
 | [D349](#d349) | The registry tests run on a throwaway AIDA home, not the checkout's real `.aida` | 2026-10-27 |
 | [D350](#d350) | `add_agent` creates a new conversation by default; it attaches an existing one only when the user asks for it | 2026-10-27 |
+| [D351](#d351) | Manage → Chat List: each conversation has Compact, and its model, effort and cache length to change in place | 2026-10-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19049,3 +19050,58 @@ Tests:
 - Mutation-checked: restoring the old no-mode rule fails 1, and the old enum
   order fails 1.
 - Full suite: 2,028 total, 2,014 passing, 0 failing, 14 skipped.
+
+## D351
+Asked for, on Manage → Chat List: add compact; model selection, effort,
+cache.
+
+**Each conversation's row now has:**
+- **Compact**, beside Delete. It opens the conversation and runs the Chat
+  tab's own Compact on it.
+  - **Why it opens the conversation:** a compaction is written from the
+    transcript the panel holds, so the conversation has to be the open one.
+    It also puts the summary, and the Stop for a slow one, on screen.
+  - **Off** while a turn is running in it, while a summary is being written
+    for it on any device (shown as "Compacting…"), or with no messages.
+  - When everything is already in the summary, it says "Nothing new to
+    compact in ‹title›" and calls no model.
+  - When a compaction is already running, it does nothing more: the Chat
+    tab's button is that compaction's Stop.
+- **A model select** in place of the model text. It offers the same choices
+  as the Chat tab's picker (`chatChoices`). A model no longer offered shows as
+  "‹model› — unavailable"; a conversation with none shows "No model chosen".
+- **An effort select** beside it, only when the model has rungs. It shows the
+  conversation's rung, or the provider's default when it chose none.
+- **A cache select** (5m / 1h), only where the provider offers Claude's hour
+  on that model.
+
+**Saving.** A change is saved at once with a session PATCH, with no Apply,
+since the row holds one conversation's binding:
+- **Effort or cache alone:** just that field.
+- **Another model:** the new model's default rung, the standard Codex tier
+  (`fast: false`), and the hour-long cache kept only when the same provider
+  still offers it on the new model. This is the same rule the Chat tab
+  follows on a model switch.
+
+The list is read again after each save. A refusal is shown above the list.
+The conversation open in Chat follows by its `session_meta` frame, as it does
+for a change made on another device.
+
+**Elsewhere:**
+- `GET /manage` (`agent/src/routes/manage.js`): each row also carries
+  `effort`, `fast`, `cacheTtl` and `compacting`.
+- The Chat List is redrawn whenever the provider list is read again, so its
+  model lists follow the Models tab.
+- The caption under the heading says what the row's controls do.
+
+Checked:
+- **Tests:** `manage-ui.test.js` adds 6 (Compact's place and when it is off;
+  Compact opening and compacting, nothing new, and already locked; the model
+  row's choices; what each change saves; a refused change; the redraw on a
+  provider read). `manage-routes.test.js` covers the new fields.
+- **Mutation-checked:** 8 mutations, each caught.
+- **Render:** headless Chrome at 360px. The model, effort and cache selects fit
+  on one line, and Compact sits beside Delete.
+- **Full suite:** 2,034 total, 2,020 passing, 0 failing, 14 skipped. A run
+  before that had one failure that passed on the rerun; it is the
+  intermittent one in CHECKLIST.md, and again its name was not captured.

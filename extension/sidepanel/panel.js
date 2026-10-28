@@ -9995,8 +9995,9 @@ async function loadProviders() {
   }
 
   renderChatModels(configured);
-  // An agent's model is picked from the same list.
+  // An agent's model is picked from the same list, and so is a Chat List row's.
   if (chatSection === 'agents') renderAgents();
+  if (activeView === 'manage') renderManage();
 }
 
 /* ---------- Chat: which model answers ---------- */
@@ -14539,7 +14540,106 @@ function manageChip(text, title, onClick) {
   return chip;
 }
 
-/** One conversation: the running dot, its title and model, its three chips, and Delete. */
+/**
+ * A conversation's model, rung and cache length, edited in its Chat List row
+ * (D351). The same choices as the Chat tab's picker, from the same function,
+ * and saved the moment one changes: the row holds one conversation's binding,
+ * so there is nothing to apply together with it. A rung or cache length is
+ * left out where the model has nothing to choose.
+ */
+function manageModelPick(item) {
+  const cell = document.createElement('span');
+  cell.className = 'manage-model-pick';
+  const name = item.title || 'Untitled conversation';
+
+  const select = document.createElement('select');
+  select.className = 'manage-model';
+  select.setAttribute('aria-label', `Model for “${name}”`);
+  const choices = chatChoices(providerCache);
+  const current = item.provider ? `${item.provider}::${item.model ?? ''}` : '';
+  if (!current) select.append(new Option('No model chosen', ''));
+  else if (!choices.some((c) => choiceKey(c) === current)) {
+    select.append(new Option(`${displayChoiceLabel(current)} — unavailable`, current));
+  }
+  for (const choice of choices) select.append(new Option(choice.label, choiceKey(choice)));
+  select.value = current;
+  select.title = current ? displayChoiceLabel(current) : 'No model chosen';
+  select.addEventListener('change', () => {
+    if (!select.value) return undefined;
+    const [provider, model] = select.value.split('::');
+    const offered = effortOptionsFor(providerCache, provider, model);
+    // Another model is another decision, as in the Chat tab: its own default
+    // rung, the standard tier, and the hour-long cache only where it stays on
+    // offer with the same provider.
+    const keepHour = item.cacheTtl === '1h' && item.provider === provider && cacheHourOffered(provider, model);
+    return saveManageModel(item, { provider, model, effort: offered.disabled ? null : offered.effort, fast: false, cacheTtl: keepHour ? '1h' : null });
+  });
+  cell.append(select);
+  if (!item.provider) return cell;
+
+  const model = item.model ?? providerCache.find((p) => p.name === item.provider)?.model ?? null;
+  const offered = effortOptionsFor(providerCache, item.provider, model);
+  if (!offered.disabled) {
+    const effort = document.createElement('select');
+    effort.className = 'manage-effort';
+    effort.setAttribute('aria-label', `Reasoning effort for “${name}”`);
+    effort.title = `Reasoning effort for ${model ?? item.provider}`;
+    const rung = item.effort ?? offered.effort;
+    if (rung && !offered.efforts.includes(rung)) effort.append(new Option(`${rung} (not offered)`, rung));
+    for (const r of offered.efforts) effort.append(new Option(r, r));
+    effort.value = rung;
+    effort.addEventListener('change', () => saveManageModel(item, { effort: effort.value }));
+    cell.append(effort);
+  }
+  if (cacheHourOffered(item.provider, model)) {
+    const cache = document.createElement('select');
+    cache.className = 'manage-cache';
+    cache.setAttribute('aria-label', `Claude cache length for “${name}”`);
+    cache.title = 'How long Claude keeps this conversation’s prompt cache. 5m: the default. 1h: survives longer pauses; writing the cache costs more';
+    cache.append(new Option('5m', ''), new Option('1h', '1h'));
+    cache.value = item.cacheTtl === '1h' ? '1h' : '';
+    cache.addEventListener('change', () => saveManageModel(item, { cacheTtl: cache.value || null }));
+    cell.append(cache);
+  }
+  return cell;
+}
+
+/** Whether a provider offers Claude's hour-long cache on this model (D306, D326). */
+function cacheHourOffered(provider, model) {
+  const item = providerCache.find((p) => p.name === provider);
+  const models = item?.options?.cacheTtlModels;
+  return Array.isArray(item?.options?.cacheTtls) && item.options.cacheTtls.includes('1h')
+    && (!Array.isArray(models) || models.includes(model));
+}
+
+/** Save a Chat List row's model change to its conversation, then read the list again. */
+async function saveManageModel(item, change) {
+  const res = await send(MSG.SESSION_PATCH, { id: item.id, ...change });
+  // The conversation open in Chat follows by its `session_meta` frame, the
+  // same way a change made on another device reaches it.
+  await loadManage();
+  showError(el('manageChatNote'), res.ok ? '' : `Could not change the model of “${item.title || 'Untitled conversation'}”: ${explainReply(res)}`, { toggleHidden: true });
+}
+
+/**
+ * Compact from the Chat List (D351): open the conversation and run the Chat
+ * tab's own Compact on it. A compaction is written from the transcript the
+ * panel holds, so the conversation has to be the one open; and the summary
+ * and its Stop are then on screen.
+ */
+async function compactFromManage(item) {
+  await openFromManage(item.id, 'conversation');
+  if (session?.id !== item.id) return;
+  // Running already, here or on another device: the Chat tab's button is its Stop.
+  if (ownCompaction() || conversationLocked()) return;
+  if (liveView().tail.length === 0) {
+    notice(`Nothing new to compact in “${item.title || 'Untitled conversation'}”: it is all in the summary already.`);
+    return;
+  }
+  await compactChat();
+}
+
+/** One conversation: the running dot, its title, Compact and Delete; its model; its three chips. */
 function manageChatRow(item) {
   const row = document.createElement('div');
   row.className = 'manage-chat';
@@ -14567,9 +14667,19 @@ function manageChatRow(item) {
   del.title = item.running ? 'A turn is running in it' : (del.disabled ? 'The last conversation stays' : 'Delete this conversation');
   del.addEventListener('click', () => askDeleteSession(item));
 
-  const model = document.createElement('span');
-  model.className = 'manage-model';
-  model.textContent = [item.provider, item.model].filter(Boolean).join(' · ') || 'no model';
+  const compact = document.createElement('button');
+  compact.type = 'button';
+  compact.className = 'linky manage-compact';
+  compact.textContent = item.compacting ? 'Compacting…' : 'Compact';
+  // As in Chat: not while a turn is writing into it, and not with nothing said.
+  compact.disabled = item.running === true || item.compacting === true || !(item.messageCount > 0);
+  compact.title = item.running ? 'A turn is running in it'
+    : item.compacting ? 'A summary is being written for it'
+      : !(item.messageCount > 0) ? 'Nothing to compact yet'
+        : 'Open this conversation and replace it with a summary, keeping the facts';
+  compact.addEventListener('click', () => compactFromManage(item));
+
+  const model = manageModelPick(item);
 
   const when = document.createElement('span');
   when.className = 'manage-when';
@@ -14589,7 +14699,7 @@ function manageChatRow(item) {
 
   const head = document.createElement('div');
   head.className = 'manage-chat-head';
-  head.append(dot, title, del);
+  head.append(dot, title, compact, del);
   const meta = document.createElement('div');
   meta.className = 'manage-chat-meta';
   meta.append(model, when);

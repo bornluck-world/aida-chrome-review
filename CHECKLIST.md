@@ -38,7 +38,7 @@ Difficulty, on each point:
 
 ## fix(tests)
 
-- **medium** · An intermittent full-suite failure, not yet identified. One `npm test` run on 2026-10-27 (during D349) had one failure that passed on the rerun; which test was not captured. Likeliest: the ask-agent test "stopping the child alone hands the parent 'stopped'", which has failed on its own before (D336, D339: an empty reply where `/^slow/` was expected). Run the suite several times keeping each failure's name, identify it, then fix it.
+- **medium** · An intermittent full-suite failure, not yet identified. One `npm test` run on 2026-10-27 (during D349) and one on 2026-10-28 (during D351) each had one failure that passed on the rerun; which test was not captured either time. Likeliest: the ask-agent test "stopping the child alone hands the parent 'stopped'", which has failed on its own before (D336, D339: an empty reply where `/^slow/` was expected). Run the suite several times keeping each failure's name, identify it, then fix it.
 
 ## feat(subagents)
 

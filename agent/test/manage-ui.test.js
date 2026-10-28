@@ -51,12 +51,19 @@ function makeDocument() {
 
 const LIFTED = [
   'firedLabel', 'taskOrderKey', 'readTaskOrder', 'orderedTasks', 'manageMatches', 'manageChatFields', 'manageTaskFields', 'manageShown', 'manageTaskNumbers', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageGrouped', 'manageGroupHead', 'manageCount', 'manageChip', 'manageChatRow', 'manageTaskRow',
+  'effortOptionsFor', 'cacheHourOffered', 'manageModelPick', 'saveManageModel', 'compactFromManage',
   'renderManage', 'loadManage', 'refreshManageSoon', 'setManageTaskView', 'openFromManage', 'setManageTaskOn', 'runManageTask',
   'askDeleteSession', 'closeDeleteConfirm', 'confirmDeleteSession',
   'formatBytes', 'manageFileFields', 'uploadPreviewType', 'previewManageFile', 'downloadManageFile', 'loadManageFiles', 'manageFileRow', 'renderManageFiles', 'setManageSection',
 ];
 
-function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalBytes: 0 }, replies = {}, open = 'c-a', storage = new Map() } = {}) {
+/** What the Models tab reads: one subscription with rungs and the hour-long cache, one API model with neither. */
+const PROVIDERS = [
+  { name: 'claude', type: 'claude', model: 'opus', models: ['opus', 'haiku'], options: { efforts: ['low', 'high'], effort: 'high', cacheTtls: ['5m', '1h'], cacheTtlModels: ['opus'] } },
+  { name: 'api', type: 'openai-compat', model: 'plain', models: ['plain'] },
+];
+
+function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalBytes: 0 }, replies = {}, open = 'c-a', storage = new Map(), providers = PROVIDERS, chat = {} } = {}) {
   const document = makeDocument();
   // An anchor's click is a download; recorded rather than followed.
   const make = document.createElement;
@@ -80,7 +87,7 @@ function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalB
     document,
     el: (id) => ids[id] ?? null,
     MSG: {
-      MANAGE: 'manage', SCHEDULER_PATCH: 'patch', SCHEDULER_SEND_NOW: 'now', SESSION_DELETE: 'delete',
+      MANAGE: 'manage', SESSION_PATCH: 'sessionPatch', SCHEDULER_PATCH: 'patch', SCHEDULER_SEND_NOW: 'now', SESSION_DELETE: 'delete',
       UPLOADS: 'uploads', UPLOAD_PREVIEW: 'uploadPreview', UPLOAD_LINK: 'uploadLink', UPLOAD_DELETE: 'uploadDelete',
     },
     send: async (type, body) => {
@@ -117,6 +124,17 @@ function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalB
     flash: (button, text) => { button.textContent = text; },
     copyText: async (text) => { context.copied.push(text); return true; },
     __session: { id: open, title: 'A' },
+    // The Chat tab's model list and its compaction, stood in for.
+    providerCache: providers,
+    SUB_TYPES: new Set(['claude', 'codex', 'antigravity']),
+    chatChoices: (list) => list.flatMap((p) => p.models.map((m) => ({ provider: p.name, model: m, label: `${p.name} · ${m}` }))),
+    choiceKey: (c) => `${c.provider}::${c.model}`,
+    displayChoiceLabel: (key) => key.replace('::', ' · '),
+    Option: function Option(text, value) { return Object.assign(document.createElement('option'), { textContent: text, value }); },
+    ownCompaction: () => chat.own ?? null,
+    conversationLocked: () => chat.locked === true,
+    liveView: () => ({ tail: chat.tail ?? [{ id: 'm1' }] }),
+    compactChat: async () => { steps.push(['compact', context.__session.id]); },
     Date, Number, String, Map, Object, Array, Boolean, JSON,
   };
   const script = `
@@ -194,7 +212,7 @@ test('Chat List: running first, then the most recent; dot, title, model, three c
   assert.equal(running.classList.contains('is-running'), true, 'the green dot');
   assert.equal(idle.classList.contains('is-running'), false);
   assert.equal(running.querySelector('.manage-title').textContent, 'Running');
-  assert.equal(running.querySelector('.manage-model').textContent, 'codex · gpt-6-luna');
+  assert.equal(running.querySelector('.manage-model').value, 'codex::gpt-6-luna');
   assert.deepEqual(running.querySelector('.manage-chips').children.map((c) => c.classList.contains('manage-chip-chat')), [true, false, false], 'first, as Conversation is the first tab');
   assert.equal(running.querySelector('.manage-chip-chat').textContent, '3 messages');
   assert.equal(idle.querySelector('.manage-chip-chat').textContent, '1 message');
@@ -601,4 +619,123 @@ test('Files is searched by its name, its stored name and its conversations', asy
   t.api.search = { chats: '', tasks: '', files: 'nothing-here' };
   t.api.renderManage();
   assert.equal(t.ids.manageFileList.textContent, 'No upload matches “nothing-here”.');
+});
+
+/* ---------- D351: Compact, and the model row, in the Chat List ---------- */
+
+test('a row has Compact beside Delete, off while a turn runs, while a summary is written, or with nothing said', async () => {
+  const t = tab({
+    data: {
+      sessions: [
+        chat({ id: 'c-a', updatedAt: T0 }),
+        chat({ id: 'c-run', updatedAt: T0 - 1, running: true }),
+        chat({ id: 'c-sum', updatedAt: T0 - 2, compacting: true }),
+        chat({ id: 'c-new', updatedAt: T0 - 3, messageCount: 0 }),
+      ],
+      tasks: [],
+    },
+  });
+  await t.api.loadManage();
+  // Running first.
+  const [running, idle, summing, empty] = t.chats();
+  const head = idle.querySelector('.manage-chat-head').children.map((c) => c.className.split(' ').pop());
+  assert.deepEqual(head, ['manage-dot', 'manage-title', 'manage-compact', 'manage-delete']);
+  assert.equal(idle.querySelector('.manage-compact').disabled, false);
+  assert.equal(running.querySelector('.manage-compact').disabled, true);
+  assert.equal(summing.querySelector('.manage-compact').disabled, true);
+  assert.equal(summing.querySelector('.manage-compact').textContent, 'Compacting…');
+  assert.equal(empty.querySelector('.manage-compact').disabled, true);
+});
+
+test('Compact opens the conversation and runs the Chat tab\'s Compact there, or says there is nothing new', async () => {
+  const t = tab({ data: { sessions: [chat({ id: 'c-a' }), chat({ id: 'c-b', title: 'B', updatedAt: T0 - 1 })], tasks: [] } });
+  await t.api.loadManage();
+  await t.chats()[1].querySelector('.manage-compact').handlers.click();
+  assert.deepEqual(t.steps, [['view', 'chat'], ['open', 'c-b'], ['section', 'conversation'], ['compact', 'c-b']]);
+
+  const done = tab({ data: { sessions: [chat({ id: 'c-a', title: 'A' })], tasks: [] }, chat: { tail: [] } });
+  await done.api.loadManage();
+  await done.chats()[0].querySelector('.manage-compact').handlers.click();
+  assert.ok(!done.steps.some(([s]) => s === 'compact'));
+  assert.match(done.context.notices[0], /Nothing new to compact in “A”/);
+
+  const locked = tab({ data: { sessions: [chat({ id: 'c-a' })], tasks: [] }, chat: { locked: true } });
+  await locked.api.loadManage();
+  await locked.chats()[0].querySelector('.manage-compact').handlers.click();
+  assert.ok(!locked.steps.some(([s]) => s === 'compact'), 'one running already: the Chat tab shows its Stop');
+});
+
+test('a row\'s model is the Chat picker\'s list, with the rung and the cache length beside it where offered', async () => {
+  const t = tab({
+    data: {
+      sessions: [
+        chat({ id: 'c-a', provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '1h', updatedAt: T0 }),
+        chat({ id: 'c-b', provider: 'claude', model: 'haiku', updatedAt: T0 - 1 }),
+        chat({ id: 'c-c', provider: 'api', model: 'plain', updatedAt: T0 - 2 }),
+        chat({ id: 'c-d', provider: 'gone', model: 'old', updatedAt: T0 - 3 }),
+        chat({ id: 'c-e', provider: null, model: null, updatedAt: T0 - 4 }),
+      ],
+      tasks: [],
+    },
+  });
+  await t.api.loadManage();
+  const [opus, haiku, plain, gone, none] = t.chats();
+  const pick = (row) => row.querySelector('.manage-model-pick').children.map((c) => c.className);
+  const options = (row, cls) => row.querySelector(cls).children.map((o) => o.value);
+
+  assert.deepEqual(pick(opus), ['manage-model', 'manage-effort', 'manage-cache']);
+  assert.deepEqual(options(opus, '.manage-model'), ['claude::opus', 'claude::haiku', 'api::plain']);
+  assert.equal(opus.querySelector('.manage-model').value, 'claude::opus');
+  assert.equal(opus.querySelector('.manage-effort').value, 'low');
+  assert.equal(opus.querySelector('.manage-cache').value, '1h');
+  assert.deepEqual(pick(haiku), ['manage-model', 'manage-effort'], 'no hour-long cache on a model not listed for it');
+  assert.equal(haiku.querySelector('.manage-effort').value, 'high', 'the provider\'s rung when the conversation chose none');
+  assert.deepEqual(pick(plain), ['manage-model'], 'nothing to choose: nothing drawn');
+  assert.equal(gone.querySelector('.manage-model').children[0].textContent, 'gone · old — unavailable');
+  assert.equal(gone.querySelector('.manage-model').value, 'gone::old');
+  assert.equal(none.querySelector('.manage-model').children[0].textContent, 'No model chosen');
+  assert.equal(none.querySelector('.manage-model').value, '');
+});
+
+test('a change in the model row is saved to that conversation at once, and the list is read again', async () => {
+  const t = tab({
+    data: { sessions: [chat({ id: 'c-a', provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '1h' })], tasks: [] },
+  });
+  await t.api.loadManage();
+  const row = () => t.chats()[0];
+  const patches = () => JSON.parse(JSON.stringify(t.sent.filter((m) => m.type === 'sessionPatch').map((m) => m.body)));
+
+  row().querySelector('.manage-effort').value = 'high';
+  await row().querySelector('.manage-effort').handlers.change();
+  row().querySelector('.manage-cache').value = '';
+  await row().querySelector('.manage-cache').handlers.change();
+  assert.deepEqual(patches(), [{ id: 'c-a', effort: 'high' }, { id: 'c-a', cacheTtl: null }]);
+
+  // Another model: its default rung, the standard tier, and the hour kept
+  // only where the same provider still offers it.
+  row().querySelector('.manage-model').value = 'claude::haiku';
+  await row().querySelector('.manage-model').handlers.change();
+  row().querySelector('.manage-model').value = 'api::plain';
+  await row().querySelector('.manage-model').handlers.change();
+  assert.deepEqual(patches().slice(2), [
+    { id: 'c-a', provider: 'claude', model: 'haiku', effort: 'high', fast: false, cacheTtl: null },
+    { id: 'c-a', provider: 'api', model: 'plain', effort: null, fast: false, cacheTtl: null },
+  ]);
+  assert.equal(t.sent.filter((m) => m.type === 'manage').length, 5, 'read again after each');
+});
+
+test('a refused model change is said above the list', async () => {
+  const t = tab({
+    data: { sessions: [chat({ id: 'c-a', title: 'A', provider: 'claude', model: 'opus' })], tasks: [] },
+    replies: { sessionPatch: { ok: false, error: 'invalid', detail: 'no such model' } },
+  });
+  await t.api.loadManage();
+  await t.chats()[0].querySelector('.manage-effort').handlers.change();
+  assert.equal(t.ids.manageChatNote.textContent, 'Could not change the model of “A”: no such model');
+  assert.equal(t.ids.manageChatNote.hidden, false);
+});
+
+test('the Chat List is redrawn when the provider list is read again, so its model lists follow', () => {
+  const body = source('loadProviders');
+  assert.match(body, /if \(activeView === 'manage'\) renderManage\(\);/);
 });

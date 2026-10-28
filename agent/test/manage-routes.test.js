@@ -39,6 +39,13 @@ test('every conversation with its model, counts and running state, and every tas
     { title: 'Scheduled', provider: 'stub', model: 's-1', running: false, agents: 1, tasks: 2, tasksOn: 1 },
   );
   assert.ok(Number.isFinite(row.updatedAt));
+  // The rest of the model row, and whether a summary is being written (D351).
+  assert.deepEqual({ effort: row.effort, fast: row.fast, cacheTtl: row.cacheTtl, compacting: row.compacting }, { effort: null, fast: false, cacheTtl: null, compacting: false });
+  await call('PATCH', `/sessions/${kit.sessionId}`, { effort: 'high', fast: true, cacheTtl: '1h' });
+  const release = kit.ctx.compactions.start('c-test', { sessionId: kit.sessionId });
+  const tuned = (await call('GET', '/manage')).body.sessions.find((s) => s.id === kit.sessionId);
+  assert.deepEqual({ effort: tuned.effort, fast: tuned.fast, cacheTtl: tuned.cacheTtl, compacting: tuned.compacting }, { effort: 'high', fast: true, cacheTtl: '1h', compacting: true });
+  kit.ctx.compactions.done(release ?? 'c-test');
   assert.equal(row.messages, undefined, 'no transcript on a row');
   assert.equal(row.instruction, undefined);
   assert.deepEqual(first.body.tasks.map((x) => [x.text, x.sessionTitle]), [['one', 'Scheduled'], ['two', 'Scheduled'], ['three', 'Other']]);
