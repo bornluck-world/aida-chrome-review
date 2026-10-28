@@ -1642,6 +1642,40 @@ A localhost port that runs PowerShell is a real attack surface. Any page in any 
 
 **The CDP debug port is a ninth requirement wearing the harness's clothes.** The browser runs with `--remote-debugging-port`, and anything that reaches `127.0.0.1:19222` can read every signed-in session in that profile — the httpOnly cookies included, because CDP is past TLS termination. This is not a hole in AIDA; it is a property of a debuggable browser, and it is why `cdp/cdp.mjs storage` ([D159](SUMMARIZE.md#d159)) — which exports exactly that — lives **only** in the harness. Nothing on the agent, the model, or the MCP surface reaches it, for the same reason `GET /providers` never returns a key: AIDA's relay posture is to *drive the page the user is signed into*, never to *hold the user's site logins*, and a cookie export crosses that line. The port itself is credential-equivalent; keep it on loopback, and treat a machine with it open the way you would treat one with the user logged into every one of those sites — which is what it is.
 
+
+### Subscription refresh tokens — as of [D357](SUMMARIZE.md#d357)
+
+A refresh token is the long-lived secret in `.aida/subs/<id>.json`. It is sent
+only to its provider's token endpoint, to get a new access token. It is never
+sent as a bearer and never sent to an API.
+
+**For all three:**
+- **One source:** only `.aida/subs/<id>.json`.
+  - A CLI's file (`~/.codex/auth.json`, `~/.claude/.credentials.json`) comes
+    in only by Refetch, and only onto the same account (D355).
+  - Neither reading a subscription nor Connect copies one (D357).
+- **On demand only:** a token is renewed when a request needs it, not on a
+  timer.
+- **After a 401:** one forced renewal, then one retry.
+- **One renewal at a time per account:** concurrent requests share it, because
+  a rotating refresh token is spent by the first use.
+
+| | Renewed when | Rotates? | Saved | Renewal refused |
+|---|---|---|---|---|
+| **Antigravity** | For every access token: about hourly, after a restart, after a 401 | No, Google keeps it | The refresh token only. Access tokens stay in memory. | Error; the card and the turn say the sign-in expired. |
+| **Claude** | About 1 min before `expiresAt`, or after a 401 | **Yes**, saved at once | Refresh token, access token, `expiresAt` | Re-reads the file, in case a Refetch saved a newer token, and uses that. Otherwise the current access token goes out once (its 401 forces a last renewal). Then an error. |
+| **Codex** | About 1 min before the access token's `exp` (10 days measured), or after a 401 | **Yes**, saved at once with the account id | Refresh token, access token, account id | **Error** (`oauth_failed`, and `signin_expired` on a turn). Nothing is sent: neither the old token nor the refresh token (D357). |
+
+**A login shared with a CLI** (Claude, Codex) breaks in one direction or the
+other, because whoever renews first spends the shared refresh token:
+- **If the CLI renews first,** AIDA's next renewal is refused and the card
+  says the sign-in expired. Refetch repairs it for the same account; Connect
+  gives AIDA a login of its own.
+- **If AIDA renews first,** the CLI is signed out.
+- **Antigravity isn't affected,** since its refresh token doesn't rotate.
+
+Only people who press Refetch can end up sharing (CHECKLIST `fix(subs)`).
+
 ---
 
 ## 7. Extension notes
