@@ -63,6 +63,9 @@ test('the lock is held for the whole compaction and let go however it ends', asy
   // What the room is told, without needing a second socket.
   const said = [];
   agent.ctx.live.announceCompacting = (id, compacting) => { said.push({ id, compacting }); return 1; };
+  // And every device, for the Chat List's dot (D352).
+  const activity = [];
+  agent.ctx.live.announceActivity = (id, change) => { activity.push([id, change]); return 1; };
 
   const sync = () => agent.fetch(`/sessions/${session.id}/sync`, { headers: auth(agent) }).then((r) => r.json());
   assert.equal((await sync()).compacting, false, 'nothing is compacting to begin with');
@@ -81,6 +84,7 @@ test('the lock is held for the whole compaction and let go however it ends', asy
   for (let i = 0; i < 100 && !(await sync()).compacting; i += 1) await new Promise((r) => setTimeout(r, 20));
   assert.equal((await sync()).compacting, true, 'the conversation reports itself locked');
   assert.deepEqual(said, [{ id: session.id, compacting: true }]);
+  assert.deepEqual(activity, [[session.id, 'compact']]);
 
   release();
   const res = await compaction;
@@ -89,6 +93,7 @@ test('the lock is held for the whole compaction and let go however it ends', asy
 
   assert.equal((await sync()).compacting, false, 'and it is let go when the summary lands');
   assert.deepEqual(said.at(-1), { id: session.id, compacting: false });
+  assert.deepEqual(activity, [[session.id, 'compact'], [session.id, 'compact']], 'told again when it ends');
 });
 
 test('a compaction that is stopped, or that fails, does not leave the conversation locked', async (t) => {

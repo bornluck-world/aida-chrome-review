@@ -14644,11 +14644,14 @@ function manageChatRow(item) {
   const row = document.createElement('div');
   row.className = 'manage-chat';
   row.dataset.session = item.id;
-  row.classList.toggle('is-running', item.running === true);
+  // Amber while a summary is written for it (D352), on whichever device.
+  const compacting = item.compacting === true;
+  row.classList.toggle('is-running', item.running === true && !compacting);
+  row.classList.toggle('is-compacting', compacting);
 
   const dot = document.createElement('span');
   dot.className = 'manage-dot';
-  dot.title = item.running ? 'A turn is running' : 'Idle';
+  dot.title = compacting ? 'Compacting: a summary is being written' : (item.running ? 'A turn is running' : 'Idle');
   dot.setAttribute('aria-label', dot.title);
 
   const title = document.createElement('button');
@@ -14683,7 +14686,7 @@ function manageChatRow(item) {
 
   const when = document.createElement('span');
   when.className = 'manage-when';
-  when.textContent = item.running ? 'running now' : `last ${firedLabel(item.updatedAt)}`;
+  when.textContent = compacting ? 'compacting now' : (item.running ? 'running now' : `last ${firedLabel(item.updatedAt)}`);
 
   // First, as Conversation is the first of Chat's tabs.
   const talk = manageChip(manageCount(item.messageCount ?? 0, 'message'), 'Open its Conversation tab', () => openFromManage(item.id, 'conversation'));

@@ -1569,6 +1569,8 @@ export function chatRoutes(ctx) {
     const sessionId = isSessionId(req.body.sessionId) ? req.body.sessionId : null;
     const held = ctx.compactions.start(id, { sessionId, control });
     if (sessionId) ctx.live?.announceCompacting?.(sessionId, true);
+    // Every device too, not only the room: the Chat List's dot shows it (D352).
+    if (sessionId) ctx.live?.announceActivity?.(sessionId, 'compact');
 
     let answer;
     try {
@@ -1587,7 +1589,10 @@ export function chatRoutes(ctx) {
       // breath: a conversation nobody can send to because of a compaction
       // nobody is running is worse than the race this prevents.
       ctx.compactions.done(held);
-      if (sessionId && !ctx.compactions.busy(sessionId)) ctx.live?.announceCompacting?.(sessionId, false);
+      if (sessionId && !ctx.compactions.busy(sessionId)) {
+        ctx.live?.announceCompacting?.(sessionId, false);
+        ctx.live?.announceActivity?.(sessionId, 'compact');
+      }
     }
     if (answer.error) return res.status(answer.status).json({ error: answer.error, detail: answer.detail });
 

@@ -348,6 +348,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D349](#d349) | The registry tests run on a throwaway AIDA home, not the checkout's real `.aida` | 2026-10-27 |
 | [D350](#d350) | `add_agent` creates a new conversation by default; it attaches an existing one only when the user asks for it | 2026-10-27 |
 | [D351](#d351) | Manage → Chat List: each conversation has Compact, and its model, effort and cache length to change in place | 2026-10-28 |
+| [D352](#d352) | The Chat List's dot turns amber while a conversation is being compacted, on any device | 2026-10-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19105,3 +19106,31 @@ Checked:
 - **Full suite:** 2,034 total, 2,020 passing, 0 failing, 14 skipped. A run
   before that had one failure that passed on the rerun; it is the
   intermittent one in CHECKLIST.md, and again its name was not captured.
+
+## D352
+Asked for: during compact, the status dot also changes colour.
+
+**In the Chat List row** (`manageChatRow`):
+- While a summary is being written for the conversation, the dot is **amber**
+  (`--warn`, with the same halo the green one has).
+- The time line reads "compacting now", and the dot's title reads
+  "Compacting: a summary is being written".
+- If a turn is running at the same moment, which a second device can cause,
+  amber wins, so the dot never carries two states at once.
+- Otherwise the dot is green while a turn runs and grey when idle, as before.
+
+**How it reaches every device.** `session_compacting` (D236) goes only to the
+devices that have that conversation open, so a Chat List showing every
+conversation never heard it. `/chat/compact` now also sends the all-device
+`activity` frame (`change: 'compact'`) when a compaction starts and when its
+lock is let go. Manage already reads its list again on every `activity` frame,
+and `GET /manage` has carried `compacting` since D351.
+
+Checked:
+- **Tests:** `compact-lock.test.js` checks both frames.
+  `manage-ui.test.js` checks the amber class, title and time line, that amber
+  wins over running, and the CSS colour.
+- **Mutation-checked:** 5 mutations, each caught (one only after the
+  running-and-compacting case was added).
+- **Render:** headless Chrome at 360px shows the amber dot.
+- **Full suite:** 2,035 total, 2,021 passing, 0 failing, 14 skipped.

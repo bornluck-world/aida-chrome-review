@@ -644,6 +644,18 @@ test('a row has Compact beside Delete, off while a turn runs, while a summary is
   assert.equal(running.querySelector('.manage-compact').disabled, true);
   assert.equal(summing.querySelector('.manage-compact').disabled, true);
   assert.equal(summing.querySelector('.manage-compact').textContent, 'Compacting…');
+  // The dot is amber while it compacts, not green or grey (D352).
+  assert.equal(summing.classList.contains('is-compacting'), true);
+  assert.equal(summing.classList.contains('is-running'), false);
+  assert.equal(summing.querySelector('.manage-dot').title, 'Compacting: a summary is being written');
+  assert.equal(summing.querySelector('.manage-when').textContent, 'compacting now');
+  assert.equal(idle.classList.contains('is-compacting'), false);
+  assert.equal(running.classList.contains('is-compacting'), false);
+
+  // Both at once, which a second device can cause: amber wins, so it is never two colours.
+  const both = tab({ data: { sessions: [chat({ id: 'c-a', running: true, compacting: true })], tasks: [] } });
+  await both.api.loadManage();
+  assert.deepEqual(['is-running', 'is-compacting'].map((c) => both.chats()[0].classList.contains(c)), [false, true]);
   assert.equal(empty.querySelector('.manage-compact').disabled, true);
 });
 
@@ -738,4 +750,11 @@ test('a refused model change is said above the list', async () => {
 test('the Chat List is redrawn when the provider list is read again, so its model lists follow', () => {
   const body = source('loadProviders');
   assert.match(body, /if \(activeView === 'manage'\) renderManage\(\);/);
+});
+
+test('the compacting dot is its own colour, and a compaction starting or ending redraws Manage', () => {
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  assert.match(css, /\.manage-chat\.is-compacting \.manage-dot \{\s*background: var\(--warn\);/);
+  // Every `activity` frame, whatever changed, reads Manage again.
+  assert.match(panelJs, /event\?\.type === 'activity'\) \{[\s\S]*?refreshManageSoon\(\);/);
 });

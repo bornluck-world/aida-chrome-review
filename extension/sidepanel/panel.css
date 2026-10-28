@@ -4024,6 +4024,11 @@ html[data-web] body.panel {
   background: var(--ok);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent);
 }
+/* A summary being written for it (D352). */
+.manage-chat.is-compacting .manage-dot {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 25%, transparent);
+}
 .manage-title {
   flex: 1;
   min-width: 0;
