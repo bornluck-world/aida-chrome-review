@@ -353,6 +353,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D354](#d354) | Codex Connect works: the agent listens on 1455 for the sign-in, with the Codex client's id and PKCE | 2026-10-28 |
 | [D355](#d355) | Refetch copies a CLI's sign-in only onto the same account | 2026-10-28 |
 | [D356](#d356) | With no CLI file on the machine, Refetch is greyed out and says so | 2026-10-28 |
+| [D357](#d357) | A CLI's sign-in is copied only by Refetch; a refused Codex refresh is an error, never the refresh token as a bearer | 2026-10-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19360,3 +19361,54 @@ Checked:
     and enabled when unsaid.
 - **Mutation-checked:** 3 mutations, each caught.
 - **Full suite:** 2,059 total, 2,045 passing, 0 failing, 14 skipped.
+
+## D357
+Asked for: the two pending suggestions, after the agent was restarted.
+
+**1. A CLI's sign-in is copied only by Refetch** (`agent/src/subs/store.js`,
+`routes/subs.js`):
+- **Before**, `readSub` copied `~/.codex/auth.json` or
+  `~/.claude/.credentials.json` in the first time a subscription with no
+  record was read. A fresh install therefore came up "Connected" on a login
+  shared with the CLI. That is the setup where a renewal on either side signs
+  the other out, and it skipped D355's check against the other accounts.
+- **Before**, Connect did the same through `reconnectSub`, for Claude, and for
+  Codex until D354.
+- **Now**, `readSub` returns `null` for no record. `reconnectSub` and Codex's
+  `CONNECT_COPIES_CLI` are removed. Connect always opens the provider's page.
+- **Refetch is unchanged** (D355, D356) and is the one way a CLI's file comes
+  in. It still creates a record when there is none.
+- The sign-out marker (`<id>.disconnected`) stays; nothing reads past it now.
+
+**2. A refused Codex refresh is an error** (`agent/src/subs/codex/auth.js`,
+`providers/codex.js`):
+- **Before**, when the token endpoint refused the refresh, `accessToken`
+  returned `stored.accessToken || stored.refreshToken`. A record with no
+  access token sent its refresh token, the long-lived secret, to the API as a
+  bearer. A record with one sent a token already known bad.
+- **Now**, the refusal is thrown as `oauth_failed`. A refresh is only reached
+  when the stored token is past its `exp` or a 401 has just refused it.
+- **A chat turn** turns that into `signin_expired`: "Codex sign-in expired:
+  sign in again, or Refetch, on the Subs tab. (‹reason›)". The quota route
+  already answered `oauth_failed` as `signin_expired`.
+- Claude's fallback only ever returns an access token, and is unchanged.
+
+Checked:
+- **Tests:**
+  - `codex-connect.test.js`, 3 new tests:
+    - a refused refresh throws with no access token, with an expired one, and
+      after a forced refresh;
+    - a chat turn says the sign-in expired, asks only the token endpoint, and
+      never sends the refresh token;
+    - Claude's Connect copies nothing, and a CLI file alone isn't "connected".
+  - `sub-catalog.test.js`: a CLI file makes no record on read, only on
+    Refetch.
+  - `subs-codex-claude.test.js`: the image test gives Codex an access token.
+    It had passed only by sending the refresh token as a bearer.
+- **Mutation-checked:** 5 mutations, each caught.
+- **Full suite:** 2,062 total, 2,048 passing, 0 failing, 14 skipped.
+  - An earlier run had one unrelated failure, the intermittent ask-agent
+    "stopping the child alone…". It was captured by name this time, passed
+    3 of 3 runs on its own, and is now named in CHECKLIST `fix(tests)`.
+- **Live:** the agent on 8787 was restarted by the user at 18:09, after D356.
+  This change needs another restart.

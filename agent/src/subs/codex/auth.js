@@ -16,15 +16,6 @@ const SUB_ID = 'codex';
 export const REDIRECT = { host: 'localhost', port: 1455, path: '/auth/callback' };
 
 /**
- * Connect signs in on OpenAI's page, and never copies `~/.codex/auth.json`.
- *
- * A copied record shares its refresh token with the Codex app, and whichever
- * refreshes first signs the other out. Copying is still there, on Refetch,
- * for when it is what somebody wants.
- */
-export const CONNECT_COPIES_CLI = false;
-
-/**
  * The consent URL the Codex extension sends: PKCE, a state, and the three flags
  * that ask for the account's organisations in the ID token and the short
  * consent page.
@@ -215,13 +206,11 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
     if (!refreshing.has(key)) {
       refreshing.set(key, refreshInto(stored, { config, home, deps, account }).finally(() => refreshing.delete(key)));
     }
-    try {
-      return await refreshing.get(key);
-    } catch {
-      // A refresh the backend refused: the stored access token, if any, goes
-      // out and its 401 says so; failing that, the old last resort.
-      return stored.accessToken || stored.refreshToken;
-    }
+    // A refresh the backend refused is the error. The stored access token is
+    // known bad by now — out of date, or just refused with a 401 — and the
+    // refresh token is never sent as a bearer: it is the long-lived secret,
+    // and no API takes it.
+    return await refreshing.get(key);
   }
 
   if (stored.accessToken) return stored.accessToken;

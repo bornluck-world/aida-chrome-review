@@ -1483,8 +1483,8 @@ its current model list, and save it to `.aida/subs/<id>.json`.
   extension's version (see above), so an out-of-date extension can be given an
   older catalog.
 - **New sign-ins start empty.** A subscription first set up from a CLI's
-  credential file (`~/.codex/auth.json`, `~/.claude/.credentials.json`) no
-  longer starts with a built-in model list ticked. Its first read asks the
+  credential file (`~/.codex/auth.json`, `~/.claude/.credentials.json`) by
+  Refetch no longer starts with a built-in model list ticked. Its first read asks the
   backend and ticks the subscription's defaults.
 
 ## Google Antigravity CLI
@@ -1517,9 +1517,11 @@ opens. The sign-in is AIDA's own, so it isn't shared with the Codex CLI or app.
 - **A `codex login` already waiting** holds the port. Connect then says so
   rather than opening the page. Finish or close that login, then press Connect
   again.
-- **Copying the CLI's sign-in.** Connect never copies `~/.codex/auth.json`.
-  To use the CLI's sign-in instead, press **Refetch**. A copied sign-in shares
-  its refresh token with the CLI, so whichever renews it first signs the other
+- **Copying the CLI's sign-in.** AIDA never copies `~/.codex/auth.json` or
+  `~/.claude/.credentials.json` by itself, not on Connect and not on a fresh
+  install. A CLI's file on the machine does not count as signed in. To use the
+  CLI's sign-in instead, press **Refetch**. A copied sign-in shares its
+  refresh token with the CLI, so whichever renews it first signs the other
   out.
 - **Refetch only copies the same account.** A card that names an account
   (Codex or Claude) takes the CLI's tokens only when the CLI is signed in as

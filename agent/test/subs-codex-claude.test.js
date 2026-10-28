@@ -1140,7 +1140,9 @@ test('all subs support multimodal vision image content (claude, codex, antigravi
       assert.equal(agImagePart?.inlineData?.mimeType, 'image/png');
 
       // 3. Codex
-      saveSub('codex', { refreshToken: 'r', sessionKey: 'sess-test' }, { home });
+      // An access token too: a refresh token alone is never sent as a bearer,
+      // and the refresh grant would meet the stub below instead of a token.
+      saveSub('codex', { refreshToken: 'r', accessToken: 'a-fixture', sessionKey: 'sess-test' }, { home });
       const codex = createCodexProvider({ config: { home } });
       for await (const _ of codex.stream({ messages: imageMessage })) {}
       const codexItems = capturedRequests['codex']?.input;

@@ -33,12 +33,12 @@ Difficulty, on each point:
 
 ## fix(subs)
 
-- **medium** · A record copied from the CLI's file (auto-discovery or Refetch) shares its refresh token with the Codex/Claude app. Each refresh replaces the refresh token, so whichever refreshes first breaks the other's copy: AIDA gets stuck on 401 until Refetch, or the app gets signed out. Say on the card when the login is shared, and recommend AIDA's own sign-in (Codex's Connect is AIDA's own since D354; Claude's Connect still copies `~/.claude/.credentials.json` when it is there). A different user in each app is not affected: AIDA refreshes only from `.aida/subs/<id>.json`
+- **medium** · A record copied from the CLI's file (auto-discovery or Refetch) shares its refresh token with the Codex/Claude app. Each refresh replaces the refresh token, so whichever refreshes first breaks the other's copy: AIDA gets stuck on 401 until Refetch, or the app gets signed out. Say on the card when the login is shared, and recommend AIDA's own sign-in. Since D357 a record is copied only by Refetch, never by Connect or a first read, so only people who press it are affected. A different user in each app is not affected: AIDA refreshes only from `.aida/subs/<id>.json`
 - **hard** · The Claude billing line's suffix: derived from the first user message; a fixed `81d` is sent for now — D275 (needs reverse engineering of the CLI first)
 
 ## fix(tests)
 
-- **medium** · An intermittent full-suite failure, not yet identified. One `npm test` run on 2026-10-27 (during D349) and one on 2026-10-28 (during D351) each had one failure that passed on the rerun; which test was not captured either time. Likeliest: the ask-agent test "stopping the child alone hands the parent 'stopped'", which has failed on its own before (D336, D339: an empty reply where `/^slow/` was expected). Run the suite several times keeping each failure's name, identify it, then fix it.
+- **medium** · An intermittent full-suite failure: the ask-agent test "stopping the child alone hands the parent 'stopped' and lets it carry on" (`agent/test/ask-agent.test.js:545`). Captured by name on 2026-10-28 (during D357): an empty reply where `/^slow/` was expected, the same as D336 and D339; it passed 3 of 3 runs on its own. Runs on 2026-10-27 (D349) and 2026-10-28 (D351) had one uncaptured failure each, likely this one. Fix the race between the stop and the child's first text.
 
 ## feat(subagents)
 

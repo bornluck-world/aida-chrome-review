@@ -161,6 +161,12 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     try {
       token = await accessToken({ home, account });
     } catch (err) {
+      // The token endpoint refused the saved refresh token: the sign-in is
+      // gone, said as the 401 below says it, with the way back.
+      if (err?.code === 'oauth_failed') {
+        yield errorEvent(new ProviderError('signin_expired', `Codex sign-in expired: sign in again, or Refetch, on the Subs tab. (${err.message})`));
+        return;
+      }
       yield errorEvent(new ProviderError(err.code ?? 'oauth_failed', err.message));
       return;
     }

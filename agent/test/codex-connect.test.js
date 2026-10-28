@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 import { startTestAgent } from './helpers.js';
 import { readSub, saveSub, deleteSub } from '../src/subs/store.js';
-import { REDIRECT, CONNECT_COPIES_CLI, accessToken, forgetAccess } from '../src/subs/codex/auth.js';
+import { REDIRECT, accessToken, forgetAccess } from '../src/subs/codex/auth.js';
 import { CODEX } from '../src/subs/codex/constants.js';
 
 /**
@@ -94,9 +94,8 @@ async function answers(port) {
   }
 }
 
-test('the redirect is the one the registration accepts, and Connect does not copy the CLI', () => {
+test('the redirect is the one the registration accepts', () => {
   assert.deepEqual(REDIRECT, { host: 'localhost', port: 1455, path: '/auth/callback' });
-  assert.equal(CONNECT_COPIES_CLI, false);
   // The client the CLI's refresh tokens were issued to, so a copied record
   // refreshes with it too.
   assert.equal(CODEX.clientId, 'app_EMoamEEZ73f0CkXaXp7hrann');
@@ -249,4 +248,59 @@ test('a refresh uses the Codex client id, and keeps the account id the ID token 
   assert.equal(body.refresh_token, 'cli-refresh');
   assert.equal(readSub('codex', { home }).accountId, 'acct-new');
   forgetAccess({ home });
+});
+
+test('a refused refresh is an error, and the refresh token is never sent as a bearer', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'aida-codex-refused-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 }));
+
+  // No access token at all: this used to hand back the refresh token.
+  saveSub('codex', { refreshToken: 'the-secret' }, { home });
+  await assert.rejects(accessToken({ home }), { code: 'oauth_failed', message: /invalid_grant/ });
+
+  // An access token past its exp is not sent either.
+  forgetAccess({ home });
+  saveSub('codex', { refreshToken: 'the-secret', accessToken: jwt({ exp: 1 }) }, { home });
+  await assert.rejects(accessToken({ home }), { code: 'oauth_failed' });
+
+  // Nor after a 401 forced the refresh.
+  forgetAccess({ home });
+  saveSub('codex', { refreshToken: 'the-secret', accessToken: jwt({ exp: Math.floor(Date.now() / 1000) + 3600 }) }, { home });
+  await assert.rejects(accessToken({ home, forceRefresh: true }), { code: 'oauth_failed' });
+  forgetAccess({ home });
+});
+
+test('a chat turn on a refused refresh says the sign-in expired, and the way back', async (t) => {
+  const { createCodexProvider } = await import('../src/providers/codex.js');
+  const home = mkdtempSync(join(tmpdir(), 'aida-codex-turn-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const sent = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    sent.push({ url: String(url), auth: init?.headers?.authorization ?? null });
+    return new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 });
+  });
+  saveSub('codex', { refreshToken: 'the-secret' }, { home });
+  const events = [];
+  for await (const e of createCodexProvider({ config: { home } }).stream({ messages: [{ role: 'user', content: 'hi' }] })) events.push(e);
+  const err = events.find((e) => e.type === 'error');
+  assert.equal(err.code, 'signin_expired');
+  assert.match(err.message, /^Codex sign-in expired: sign in again, or Refetch, on the Subs tab\./);
+  assert.ok(sent.every((r) => r.url === CODEX.tokenUrl), 'only the token endpoint was asked');
+  assert.ok(!sent.some((r) => String(r.auth).includes('the-secret')));
+  forgetAccess({ home });
+});
+
+test('Claude\'s Connect does not copy ~/.claude/.credentials.json either', async (t) => {
+  const port = await freePort();
+  const { home, call } = await withAgent(t, port);
+  mkdirSync(join(userHome, '.claude'), { recursive: true });
+  writeFileSync(join(userHome, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { refreshToken: 'cli-r', accessToken: 'cli-a' } }));
+  t.after(() => rmSync(join(userHome, '.claude'), { recursive: true, force: true }));
+
+  assert.equal((await call('/subs')).body.subs.find((s) => s.id === 'claude').connected, false, 'a CLI file alone is not a sign-in');
+  const started = await call('/subs/claude/login', 'POST');
+  assert.equal(started.status, 200);
+  assert.match(started.body.authUrl, /^https:\/\//);
+  assert.equal(readSub('claude', { home }), null);
 });

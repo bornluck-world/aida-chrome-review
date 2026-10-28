@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-import { subStatus, deleteSub, subSelection, setSubModels, hasSubSelection, subEffort, setSubEffort, reconnectSub, clearSubSelection, importCliCredentials, cliCredentials, cliCredentialLabel, readSub, replaceSub } from '../subs/store.js';
+import { subStatus, deleteSub, subSelection, setSubModels, hasSubSelection, subEffort, setSubEffort, clearSubSelection, importCliCredentials, cliCredentials, cliCredentialLabel, readSub, replaceSub } from '../subs/store.js';
 import { accountType, accountHandle, isExtraAccount, nextAccount, sameAccountAs, beginSignIn, takeSignIn, MAX_ACCOUNTS } from '../subs/accounts.js';
 import { setSubExpanded } from '../panel-state.js';
 import { recordSubUserAgents } from '../subs/user-agent.js';
@@ -279,13 +279,9 @@ export function subsRoutes(ctx) {
       if (!subStatus(id, { home }).connected) {
         return res.status(404).json({ error: 'unknown_account', detail: `No ${sub.label} ${accountHandle(id)}: add one with Add account.` });
       }
-    } else if (sub.auth.CONNECT_COPIES_CLI !== false) {
-      const reconnected = reconnectSub(id, { home });
-      if (reconnected) {
-        log.info('sub_reconnected', { id });
-        return res.json({ connected: true });
-      }
     }
+    // Connect always signs in on the provider's page, and never copies a CLI's
+    // file: that login would be shared with the CLI. Refetch copies, on request.
     const type = accountType(id);
     const uri = redirectUri(ctx, type);
     try {
@@ -394,10 +390,10 @@ export function subsRoutes(ctx) {
     if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${req.params.id}".` });
     const extra = isExtraAccount(req.params.id);
     sub.auth.forgetAccess?.({ home: ctx.config.home, account: req.params.id });
-    // Before the record goes, and not only as part of it going: the store
-    // rebuilds a record from a CLI credential file when it finds one, and a
-    // signed-out subscription must not come back wearing the last account's
-    // ticks. Harmless when the delete below removes the file outright.
+    // Before the record goes, and not only as part of it going: a Refetch
+    // afterwards makes a record again, and a signed-out subscription must not
+    // come back wearing the last account's ticks. Harmless when the delete
+    // below removes the file outright.
     clearSubSelection(req.params.id, { home: ctx.config.home });
     const had = deleteSub(req.params.id, { home: ctx.config.home, mark: !extra });
     if (extra) ctx.providers?.forget?.(req.params.id);

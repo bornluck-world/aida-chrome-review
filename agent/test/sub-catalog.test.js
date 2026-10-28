@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { mergeCatalog, loadCatalog } from '../src/subs/catalog.js';
-import { saveSub, readSub, subLimits, subCatalog, setSubLimits, setSubCatalog, hasSubSelection } from '../src/subs/store.js';
+import { saveSub, readSub, subLimits, subCatalog, setSubLimits, setSubCatalog, hasSubSelection, importCliCredentials } from '../src/subs/store.js';
 
 /*
  * A throwaway user home for the whole file. `readSub` builds a record from a
@@ -128,6 +128,9 @@ test('a record made from a CLI\'s credential file carries no model list and no t
   writeFileSync(join(userHome, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { refreshToken: 'r-fake' } }));
   for (const id of ['codex', 'claude']) {
     const home = tempDir('aida-catalog-');
+    // Only Refetch makes one: reading a subscription copies nothing in.
+    assert.equal(readSub(id, { home }), null, `${id}: no record until Refetch`);
+    importCliCredentials(id, { home });
     const record = readSub(id, { home });
     assert.equal(record.refreshToken, 'r-fake', `${id} was made from the file`);
     assert.equal(record.models, undefined, `${id}: nothing ticked before the backend has been asked`);

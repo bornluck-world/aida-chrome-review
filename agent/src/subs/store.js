@@ -108,10 +108,6 @@ export function clearSubDisconnected(id, { home = aidaHome() } = {}) {
   } catch {}
 }
 
-export function reconnectSub(id, { home = aidaHome() } = {}) {
-  clearSubDisconnected(id, { home });
-  return autoDiscoverSub(id, home);
-}
 
 /** The CLI credential file each subscription can copy its tokens from. */
 const CLI_FILES = {
@@ -230,9 +226,10 @@ export function readSub(id, { home = aidaHome() } = {}) {
     // (that is `importCliCredentials`, on request), so this file is the source.
     if (raw && (typeof raw.refreshToken === 'string' || typeof raw.accessToken === 'string')) return raw;
   } catch { /* no file or unreadable */ }
-  if (existsSync(disconnectedFile(id, home))) return null;
-  const discovered = autoDiscoverSub(id, home);
-  if (discovered) return discovered;
+  // No record is no sign-in. A CLI's file used to be copied in here the first
+  // time a subscription was read, which signed a fresh install in with a login
+  // shared with the CLI — the one setup where a renewal on either side signs
+  // the other out. It comes in on Refetch now, or not at all.
   return null;
 }
 
