@@ -1,4 +1,4 @@
-import { subStatus, subEffort, cliCredentialLabel } from './store.js';
+import { subStatus, subEffort, cliCredentialLabel, cliCredentialFound } from './store.js';
 import { subsExpanded } from '../panel-state.js';
 import { accountType, accountHandle, extraAccounts, isExtraAccount } from './accounts.js';
 import * as antigravityAuth from './antigravity/auth.js';
@@ -136,6 +136,9 @@ export function createSubs(config = {}) {
           // subscription with none (Antigravity), and for an account past the
           // first, which gets no such button.
           cliFile: cliCredentialLabel(id),
+          // Whether that file is on this machine now. Without it, Refetch can
+          // only fail, so the card greys it out and says why.
+          cliFileFound: cliCredentialFound(id),
         };
       }
     },

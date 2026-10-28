@@ -352,6 +352,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D353](#d353) | The Chat List's Compact runs on the agent and opens nothing; while one runs, the button is its Stop | 2026-10-28 |
 | [D354](#d354) | Codex Connect works: the agent listens on 1455 for the sign-in, with the Codex client's id and PKCE | 2026-10-28 |
 | [D355](#d355) | Refetch copies a CLI's sign-in only onto the same account | 2026-10-28 |
+| [D356](#d356) | With no CLI file on the machine, Refetch is greyed out and says so | 2026-10-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19329,3 +19330,33 @@ Checked:
     then match, a run-out token sent nowhere, and a duplicate of `#m2`.
 - **Mutation-checked:** 8 mutations, each caught.
 - **Full suite:** 2,058 total, 2,044 passing, 0 failing, 14 skipped.
+
+## D356
+Asked for: when the CLI isn't installed, grey Refetch out with "No
+~/.codex/auth.json on this machine".
+
+Before, the Codex and Claude cards always drew Refetch. The agent sent only
+where the CLI file would be (`cliFile`), not whether it was there, so without
+the CLI the button could only fail with "No ~/.codex/auth.json to copy from."
+
+- **Agent:**
+  - `GET /subs` adds `cliFileFound` to each subscription: whether its CLI file
+    exists now (`cliCredentialFound` in `store.js`). It is `false` for a
+    subscription with none.
+  - It is read on every listing, so a `codex login` done since shows on the
+    next redraw of the Subs tab.
+- **Panel** (`subCard`):
+  - With `cliFileFound === false`, Refetch is drawn disabled, greyed by the
+    global `button:disabled` style, with the tooltip "No ‹cliFile› on this
+    machine".
+  - An agent that doesn't send the field keeps the button as before.
+- Connect needs no CLI, for Codex (D354) or Claude.
+
+Checked:
+- **Tests:**
+  - `cli-refetch.test.js`: `cliFileFound` is false everywhere with no files,
+    and true for Codex after its file is written.
+  - `subs-ui.test.js`, 1 new test: greyed with the reason, enabled when found,
+    and enabled when unsaid.
+- **Mutation-checked:** 3 mutations, each caught.
+- **Full suite:** 2,059 total, 2,045 passing, 0 failing, 14 skipped.

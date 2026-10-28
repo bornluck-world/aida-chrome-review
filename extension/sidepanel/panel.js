@@ -15695,6 +15695,12 @@ function subCard(sub, { saved = false } = {}) {
       refetch.className = 'secondary sub-btn sub-refetch';
       refetch.textContent = 'Refetch';
       refetch.title = `Copy the tokens from ${sub.cliFile} into this subscription, when it is signed in as the same account`;
+      // No CLI on this machine: the button stays, greyed, so the reason is
+      // there to read. `false` only, so an agent that does not say keeps it.
+      if (sub.cliFileFound === false) {
+        refetch.disabled = true;
+        refetch.title = `No ${sub.cliFile} on this machine`;
+      }
       refetch.addEventListener('click', async () => {
         refetch.disabled = true;
         refetch.textContent = 'Refetching…';

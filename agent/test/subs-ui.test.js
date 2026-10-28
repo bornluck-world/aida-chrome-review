@@ -577,6 +577,23 @@ test('each account is its own card: #m2 has no Refetch and leaves on Sign out', 
   assert.ok(!buttonsOf(alone).some((b) => b.textContent === 'Add account'));
 });
 
+test('with no CLI file on this machine, Refetch is greyed out and says why', () => {
+  const subCard = liftCard();
+  const base = { built: true, connected: true, label: 'OpenAI Codex', id: 'codex', type: 'codex', handle: '#m1', accounts: 1, cliFile: '~/.codex/auth.json' };
+  const refetchOf = (card) => buttonsOf(card).find((b) => b.textContent === 'Refetch');
+
+  const missing = refetchOf(subCard({ ...base, cliFileFound: false }));
+  assert.equal(missing.disabled, true);
+  assert.equal(missing.title, 'No ~/.codex/auth.json on this machine');
+
+  const there = refetchOf(subCard({ ...base, cliFileFound: true }));
+  assert.notEqual(there.disabled, true);
+  assert.match(there.title, /^Copy the tokens from ~\/\.codex\/auth\.json/);
+
+  // An agent that does not say keeps the button as it was.
+  assert.notEqual(refetchOf(subCard(base)).disabled, true);
+});
+
 /** The head's Add account and its menu, lifted with a stub page around them (D348). */
 function liftAddAccount({ subs = [], polling = false } = {}) {
   const make = (tag) => {

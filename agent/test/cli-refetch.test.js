@@ -140,9 +140,15 @@ test('the refetch and reload routes', async (t) => {
   const by = Object.fromEntries(listed.subs.map((s) => [s.id, s.cliFile]));
   assert.deepEqual(by, { antigravity: null, 'antigravity-cli': null, codex: '~/.codex/auth.json', claude: '~/.claude/.credentials.json' });
 
+  // And whether the file is there, so the card can grey Refetch out.
+  const found = (subs) => Object.fromEntries(subs.map((s) => [s.id, s.cliFileFound]));
+  assert.deepEqual(found(listed.subs), { antigravity: false, 'antigravity-cli': false, codex: false, claude: false });
+
   // The agent holds the saved token in memory...
   assert.equal(await codexAccessToken({ home }), 'a-own');
   writeCodexCli(userHome, { access_token: 'a-cli', refresh_token: 'r-cli' });
+  const relisted = await (await agent.fetch('/subs', { headers: auth })).json();
+  assert.equal(found(relisted.subs).codex, true, 'read again on every listing, so a `codex login` since is seen');
   const res = await post('/subs/codex/refetch');
   assert.equal(res.status, 200);
   const body = await res.json();

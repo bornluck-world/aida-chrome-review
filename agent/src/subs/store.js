@@ -124,6 +124,11 @@ export function cliCredentialLabel(id) {
   return CLI_FILES[id] ? `~/${CLI_FILES[id].join('/')}` : null;
 }
 
+/** Whether that file is on this machine, so the panel can say so before Refetch is pressed. */
+export function cliCredentialFound(id) {
+  return CLI_FILES[id] ? existsSync(join(homedir(), ...CLI_FILES[id])) : false;
+}
+
 /** The fields of `raw` the CLI's file states differently, as a patch. */
 function cliPatch(id, cred, raw) {
   const want = {};

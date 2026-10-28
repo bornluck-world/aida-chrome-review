@@ -1532,6 +1532,9 @@ opens. The sign-in is AIDA's own, so it isn't shared with the Codex CLI or app.
   the file's tokens. Claude's file has none, so AIDA asks Anthropic, using the
   file's own token while it's still valid. A card that names no account takes
   the CLI's address.
+- **No CLI on this machine.** Refetch is greyed out, with "No
+  ~/.codex/auth.json on this machine" as its tooltip. Connect doesn't need the
+  CLI.
 - **Add account** asks OpenAI for its login form, so another account can be
   entered.
 
