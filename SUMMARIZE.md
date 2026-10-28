@@ -354,6 +354,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D355](#d355) | Refetch copies a CLI's sign-in only onto the same account | 2026-10-28 |
 | [D356](#d356) | With no CLI file on the machine, Refetch is greyed out and says so | 2026-10-28 |
 | [D357](#d357) | A CLI's sign-in is copied only by Refetch; a refused Codex refresh is an error, never the refresh token as a bearer | 2026-10-28 |
+| [D358](#d358) | A web-panel page with a stale CSRF token reloads itself instead of failing every change | 2026-10-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19412,3 +19413,50 @@ Checked:
     3 of 3 runs on its own, and is now named in CHECKLIST `fix(tests)`.
 - **Live:** the agent on 8787 was restarted by the user at 18:09, after D356.
   This change needs another restart.
+
+## D358
+Asked for: "Could not compact “[1.3] Teams Notes”: csrf_failed". Make it heal
+itself.
+
+**What `csrf_failed` is:** a 403 from the agent's auth (`web/routes.js`
+`authenticate`). It is sent for a web-panel request whose session cookie is
+valid but whose `x-aida-csrf` header doesn't match that session.
+- **The side panel can't get it.** The extension sends the bearer token,
+  which `requireAuth` checks first.
+- **The new compact route is not at fault.** Reproduced through a web
+  sign-in, `POST /sessions/:id/compact` passes CSRF and answers normally.
+- **How a page goes stale:**
+  1. Signing in again, in another tab or window of the same browser, replaces
+     the session cookie that every tab shares.
+  2. Each page keeps the token it was served with (the `aida-csrf` meta), so
+     the older page's every change is refused.
+  3. Before this change nothing reset it: only a 401 sent the page to
+     sign-in.
+- **Not confirmed for this report.** The live log showed no web sign-in since
+  2026-10-27, and sessions are kept in memory, so the exact moment wasn't
+  found.
+
+**The fix** (`extension/lib/agent-client.js`):
+- `endedSession(res, data)` now reloads the web panel on a 403 whose error is
+  `csrf_failed`, as it already did on a 401.
+- **What the reload gets:** the agent serves the panel again with the current
+  session's token, or the sign-in page when there is no session left.
+- **Only that error.** Another 403, such as `remote_forbidden`, is about the
+  request, so it leaves the page alone.
+- **All five call sites** now pass the parsed reply. The four streaming ones
+  read the body before the check, rather than after.
+- **The extension is unaffected:** it has no `__AIDA_WEB__`, so there is
+  nothing to reload.
+- **The WebSocket needs nothing of its own.** A stale token closes it at
+  `hello`, the panel falls back to HTTP, and that request heals the page.
+
+Checked:
+- **Tests:** new `web-stale-csrf.test.js`, 3 tests, through the real client:
+  - `csrf_failed` reloads on a request and on a stream;
+  - a 401 still reloads, and another 403 doesn't;
+  - the extension is untouched.
+- **Mutation-checked:** 3 mutations, each caught.
+- **Full suite:** 2,065 total, 2,051 passing, 0 failing, 14 skipped.
+  - The first run had one failure: the known intermittent ask-agent test
+    "stopping the child alone…" (CHECKLIST `fix(tests)`). The rerun was clean.
+- **Live:** needs an extension reload, and a reload of any open web-panel tab.

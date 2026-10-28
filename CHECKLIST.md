@@ -38,7 +38,7 @@ Difficulty, on each point:
 
 ## fix(tests)
 
-- **medium** · An intermittent full-suite failure: the ask-agent test "stopping the child alone hands the parent 'stopped' and lets it carry on" (`agent/test/ask-agent.test.js:545`). Captured by name on 2026-10-28 (during D357): an empty reply where `/^slow/` was expected, the same as D336 and D339; it passed 3 of 3 runs on its own. Runs on 2026-10-27 (D349) and 2026-10-28 (D351) had one uncaptured failure each, likely this one. Fix the race between the stop and the child's first text.
+- **medium** · An intermittent full-suite failure: the ask-agent test "stopping the child alone hands the parent 'stopped' and lets it carry on" (`agent/test/ask-agent.test.js:545`). Captured by name on 2026-10-28 (during D357): an empty reply where `/^slow/` was expected, the same as D336 and D339; it passed 3 of 3 runs on its own. Seen again on 2026-10-28 during D358, clean on the rerun. Runs on 2026-10-27 (D349) and 2026-10-28 (D351) had one uncaptured failure each, likely this one. Fix the race between the stop and the child's first text.
 
 ## feat(subagents)
 

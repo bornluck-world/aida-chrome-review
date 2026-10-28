@@ -91,9 +91,17 @@ export function closeLive() {
  * or removed from the extension, or twelve hours passed. The page would
  * otherwise go on showing a panel whose every button fails, since it only
  * re-checks its status while it is *not* ready. The shim sends it to sign-in.
+ *
+ * A 403 `csrf_failed` is the same page gone stale another way: the session
+ * cookie is good, but it belongs to a later sign-in — in another tab, or
+ * another window of this browser, which share the cookie — and this page still
+ * holds the CSRF token it was first served with. Every change it makes is then
+ * refused, and stays refused. The same reload heals it: the agent serves the
+ * panel again with the current session's token, or the sign-in page if there
+ * is no session left.
  */
-function endedSession(res) {
-  if (res.status === 401) webPanel()?.signedOut?.();
+function endedSession(res, data) {
+  if (res.status === 401 || (res.status === 403 && data?.error === 'csrf_failed')) webPanel()?.signedOut?.();
 }
 
 async function request(path, { method = 'GET', body, raw, token, port } = {}) {
@@ -126,7 +134,7 @@ async function request(path, { method = 'GET', body, raw, token, port } = {}) {
   const data = text ? safeParse(text) : null;
 
   if (!res.ok) {
-    endedSession(res);
+    endedSession(res, data);
     throw new AgentError(data?.error ?? `http_${res.status}`, res.status, data?.detail);
   }
   return data;
@@ -512,8 +520,8 @@ export async function* jobStream(jobId, { signal } = {}) {
   // it finished, or whenever it last restarted — and the caller says so on the
   // card rather than treating it as a failure.
   if (!res.ok) {
-    endedSession(res);
     const data = safeParse(await res.text());
+    endedSession(res, data);
     throw new AgentError(data?.error ?? `http_${res.status}`, res.status);
   }
 
@@ -554,8 +562,8 @@ export async function* turnStream(turnId, { signal } = {}) {
     throw new AgentError('agent_unreachable', 0);
   }
   if (!res.ok) {
-    endedSession(res);
     const data = safeParse(await res.text());
+    endedSession(res, data);
     throw new AgentError(data?.error ?? `http_${res.status}`, res.status);
   }
 
@@ -918,8 +926,8 @@ export async function* browserStream(kind, body = {}, { signal } = {}) {
     throw new AgentError('agent_unreachable', 0);
   }
   if (!res.ok) {
-    endedSession(res);
     const data = safeParse(await res.text());
+    endedSession(res, data);
     throw new AgentError(data?.error ?? `http_${res.status}`, res.status);
   }
   yield* sseEvents(res);
@@ -1177,8 +1185,8 @@ export async function* chat({ messages, system, provider, model, effort, session
   }
 
   if (!res.ok) {
-    endedSession(res);
     const data = safeParse(await res.text());
+    endedSession(res, data);
     // The detail too: a `busy` refusal says why, and the panel shows it (D310).
     throw new AgentError(data?.error ?? `http_${res.status}`, res.status, typeof data?.detail === 'string' ? data.detail : null);
   }
