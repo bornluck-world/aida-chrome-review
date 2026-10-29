@@ -7097,7 +7097,14 @@ function applySessionMeta(meta) {
   const renamed = typeof meta.title === 'string' && listed && listed.title !== meta.title;
   if (renamed) listed.title = meta.title;
   if (meta.id !== session?.id) {
+    // Another conversation's model, kept on its entry: the Agents tab names it
+    // for a row on its own model (D362).
+    const rebound = Boolean(listed) && Object.hasOwn(meta, 'provider')
+      && ((meta.provider ?? null) !== (listed.provider ?? null) || (meta.model ?? null) !== (listed.model ?? null));
+    if (rebound) Object.assign(listed, { provider: meta.provider ?? null, model: meta.model ?? null });
     if (renamed) renderSessionPicker();
+    const attached = Array.isArray(session?.agents) && session.agents.some((a) => a?.id === meta.id);
+    if ((renamed || rebound) && attached && chatSection === 'agents') renderAgents();
     return;
   }
   const next = {
@@ -11069,6 +11076,33 @@ function agentTuning(row, save) {
   return out;
 }
 
+/**
+ * A row's conversation and model, written out under it (D362): both selects
+ * cut a long name short, and a tooltip has to be found.
+ *
+ * Its own model is named here, which the option leaves out (D294): the tab is
+ * now drawn again when an attached conversation's title or model changes on
+ * any device (`applySessionMeta`), so the name does not go stale.
+ */
+function agentLine(row, listed) {
+  const text = document.createElement('p');
+  text.className = 'agent-line';
+  if (!listed) {
+    text.textContent = 'A conversation that is gone';
+    return text;
+  }
+  let model;
+  if (row.provider) {
+    const key = `${row.provider}::${row.model ?? ''}`;
+    const offered = chatChoices(providerCache).some((c) => choiceKey(c) === key);
+    model = `answers with ${modelTitle(row.provider, row.model)}${offered ? '' : ' — unavailable'}`;
+  } else {
+    model = listed.provider ? `its own model: ${modelTitle(listed.provider, listed.model)}` : 'no model chosen yet';
+  }
+  text.textContent = `“${listed.title || 'Untitled'}” · ${model}`;
+  return text;
+}
+
 /** A conversation's own instruction, or '' when it runs on the default. */
 function ownInstruction(conversation) {
   return typeof conversation?.instruction === 'string' ? conversation.instruction.trim() : '';
@@ -11352,7 +11386,7 @@ function renderAgents() {
     if (listed) actions.append(rebuildButton(row, listed, bare));
     actions.append(remove);
 
-    line.append(handle, pick, pickCell, actions);
+    line.append(handle, pick, pickCell, actions, agentLine(row, listed));
     if (listed && !bare) line.append(instructionView(row.id, ownInstruction(listed)));
     if (bare) {
       // What the parent's model is told about this agent is its title and the

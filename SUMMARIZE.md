@@ -358,6 +358,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D359](#d359) | A compaction record names the model that wrote the summary, not the provider's current one | 2026-10-29 |
 | [D360](#d360) | Hover tooltips name the conversation and model in full on the Agents tab and the Chat List | 2026-10-29 |
 | [D361](#d361) | Each agent row has an on/off tick; an agent switched off is kept and not offered | 2026-10-29 |
+| [D362](#d362) | Each agent row shows its conversation and model in words, before the flag | 2026-10-30 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19625,3 +19626,46 @@ Checked:
     file-pick with and without this change. None touches what changed here.
     The dialog tests are a new CHECKLIST `fix(tests)` item.
 - **Live:** needs an agent restart and an extension reload.
+
+## D362
+
+**Each agent row shows its conversation and model in words, before the flag.** 2026-10-30.
+
+Asked: "agent tab -> only showing html "title" not enough, display before
+class="agent-flag"". Second of D361 to D365.
+
+**The line** (`agentLine` in `extension/sidepanel/panel.js`, `.agent-line` in
+`panel.css`):
+- It spans the row, after the four cells and before the instruction view or
+  `.agent-flag`.
+- What it says:
+  - with a model chosen: "“Price Scout” · answers with codex #m1 · gpt-6.1-sol",
+    plus " — unavailable" when that model is off;
+  - with its own model: "“…” · its own model: …", or "· no model chosen yet";
+  - "A conversation that is gone" when the conversation was deleted.
+- The D360 tooltips stay.
+
+**It doesn't go stale.** D294 left the model's name out of the "Its own
+model" option because the row wasn't redrawn when the child's model changed.
+Now `applySessionMeta`, for a conversation other than the open one:
+- keeps the frame's `provider` and `model` on that conversation's list entry
+  (before, only its title);
+- redraws the Agents tab when that conversation is attached here, something
+  actually moved, and the tab is showing.
+
+Every device gets `session_meta` for every conversation, so a change made
+anywhere reaches the line.
+
+Checked:
+- **Tests:** 2 new in `agents-ui.test.js`, and the flag test updated for
+  the line coming before it.
+  - The line's wording in all five cases.
+  - `applySessionMeta`, lifted:
+    - a rebind or a rename of an attached conversation redraws;
+    - nothing moved, an unattached conversation, or another tab showing
+      doesn't redraw, and the model is still kept on the entry.
+  - A D360 test changed the shared fixture in place; it uses copies now.
+- **Mutation-checked:** 6 mutations, each caught.
+- **Full suite:** 2,078 total, 2,062 passing, 1 failing, 14 skipped. The
+  failure is the macOS dialog-app timeout (CHECKLIST `fix(tests)`).
+- **Live:** needs an extension reload.

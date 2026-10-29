@@ -114,6 +114,7 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     ${source('hoverTitle')}
     ${source('agentChoices')}
     ${source('agentModelSelect')}
+    ${source('agentLine')}
     ${source('ownInstruction')}
     ${source('rebuildButton')}
     ${source('openAgentsOf')}
@@ -505,16 +506,18 @@ test('a conversation with no instruction of its own is flagged, and ↻ is what 
   const [written, bare] = rows;
 
   assert.ok(!written.classList.contains('is-bare'));
-  assert.equal(written.children.length, 5, 'no flag on a row with an instruction');
-  assert.equal(written.children[4].className, 'agent-instruction', 'its instruction instead');
+  assert.equal(written.children.length, 6, 'no flag on a row with an instruction');
+  assert.equal(written.children[4].className, 'agent-line', 'its line first');
+  assert.equal(written.children[5].className, 'agent-instruction', 'its instruction instead');
   assert.ok(!rebuildOf(written).classList.contains('is-wanted'));
 
   assert.ok(bare.classList.contains('is-bare'));
-  const flag = bare.children[4];
+  const flag = bare.children[5];
   assert.equal(flag.className, 'agent-flag');
   assert.match(flag.textContent, /No instruction of its own/);
   assert.match(flag.textContent, /only by its title/);
-  assert.equal(bare.children.length, 5, 'the flag, and no instruction to show');
+  assert.equal(bare.children[4].className, 'agent-line', 'the line, before the flag');
+  assert.equal(bare.children.length, 6, 'the flag, and no instruction to show');
   assert.ok(rebuildOf(bare).classList.contains('is-wanted'));
   assert.equal(rebuildOf(bare).textContent, '↻');
 });
@@ -751,7 +754,8 @@ test('opening Agents re-reads the list without opening anything; a failed read k
 
 test('hovering a row shows its conversation and model in full, as they are now', () => {
   const rows = [{ id: 'c-b' }, { id: 'c-c', provider: 'other', model: 'o-9' }, { id: 'c-d' }, { id: 'c-z' }, { id: 'c-a2', provider: 'gone', model: 'g-1' }];
-  const names = [...list, { id: 'c-a2', title: '' }];
+  // Copies: this test renames one and rebinds another.
+  const names = [...list.map((x) => ({ ...x })), { id: 'c-a2', title: '' }];
   const lifted = liftAgents({ agents: rows, list: names, choices });
   const pick = (i) => lifted.rows[i].children[1];
 
@@ -816,4 +820,66 @@ test('each row has an on/off tick: unticked is saved as off, greyed, counted, an
 
 test('saving the list keeps a row\'s off', () => {
   assert.match(source('saveAgents'), /\.\.\.\(a\.off === true \? \{ off: true \} : \{\}\)/);
+});
+
+test('under each row, its conversation and model in words, before the flag', () => {
+  const names = [...list.map((x) => ({ ...x })), { id: 'c-e', title: '' }];
+  const lifted = liftAgents({
+    agents: [{ id: 'c-b' }, { id: 'c-c', provider: 'other', model: 'o-9' }, { id: 'c-d' }, { id: 'c-z' }, { id: 'c-e', provider: 'gone', model: 'g-1' }],
+    list: names,
+    choices,
+  });
+  const lineOf = (row) => row.children.find((c) => c.className === 'agent-line').textContent;
+  assert.deepEqual(lifted.rows.map(lineOf), [
+    '“Price Scout” · its own model: child · c-1',
+    '“Coder” · answers with other · o-9',
+    '“Notes” · no model chosen yet',
+    'A conversation that is gone',
+    '“Untitled” · answers with gone · g-1 — unavailable',
+  ]);
+});
+
+test('a title or model changed in an attached conversation, on any device, redraws the Agents tab', () => {
+  const body = source('applySessionMeta');
+  const run = (state, meta) => new Function('state', `
+    let { session, sessionList, chatSection } = state;
+    const metaStamps = new Map();
+    const isStamp = () => false;
+    const renderSessionPicker = () => state.picker.push(1);
+    const refreshSessionSettings = () => {};
+    const renderAgents = () => state.drawn.push(1);
+    ${body}
+    applySessionMeta(${JSON.stringify(meta)});
+  `)(state);
+  const fresh = (over = {}) => ({
+    session: { id: 'c-a', agents: [{ id: 'c-b' }] },
+    sessionList: [{ id: 'c-a' }, { id: 'c-b', title: 'Scout', provider: 'child', model: 'c-1' }, { id: 'c-x', title: 'X' }],
+    chatSection: 'agents',
+    picker: [],
+    drawn: [],
+    ...over,
+  });
+
+  const moved = fresh();
+  run(moved, { id: 'c-b', title: 'Scout', provider: 'other', model: 'o-9' });
+  assert.deepEqual([moved.sessionList[1].provider, moved.sessionList[1].model], ['other', 'o-9'], 'kept on its entry');
+  assert.equal(moved.drawn.length, 1);
+
+  const renamed = fresh();
+  run(renamed, { id: 'c-b', title: 'Scout, EU', provider: 'child', model: 'c-1' });
+  assert.equal(renamed.drawn.length, 1);
+  assert.equal(renamed.picker.length, 1);
+
+  const same = fresh();
+  run(same, { id: 'c-b', title: 'Scout', provider: 'child', model: 'c-1' });
+  assert.equal(same.drawn.length, 0, 'nothing moved: no redraw, which would close an open select');
+
+  const notAttached = fresh();
+  run(notAttached, { id: 'c-x', title: 'X2', provider: 'other', model: 'o-9' });
+  assert.equal(notAttached.drawn.length, 0);
+
+  const elsewhere = fresh({ chatSection: 'overview' });
+  run(elsewhere, { id: 'c-b', title: 'Scout', provider: 'other', model: 'o-9' });
+  assert.equal(elsewhere.drawn.length, 0, 'drawn when the tab is opened');
+  assert.equal(elsewhere.sessionList[1].provider, 'other');
 });

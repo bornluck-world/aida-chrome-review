@@ -3777,6 +3777,15 @@ html[data-web] body.panel {
   color: var(--fg);
 }
 .agent-parent-model { font-family: var(--mono); font-size: 10px; color: var(--muted); }
+/* The row's conversation and model in words, across the row, above the flag (D362). */
+.agent-line {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 /* The flag spans the row, under the two selects. */
 .agent-flag {
   grid-column: 1 / -1;
