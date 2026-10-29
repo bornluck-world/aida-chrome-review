@@ -356,6 +356,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D357](#d357) | A CLI's sign-in is copied only by Refetch; a refused Codex refresh is an error, never the refresh token as a bearer | 2026-10-28 |
 | [D358](#d358) | A web-panel page with a stale CSRF token reloads itself instead of failing every change | 2026-10-28 |
 | [D359](#d359) | A compaction record names the model that wrote the summary, not the provider's current one | 2026-10-29 |
+| [D360](#d360) | Hover tooltips name the conversation and model in full on the Agents tab and the Chat List | 2026-10-29 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19496,3 +19497,69 @@ Checked:
 - **Mutation-checked:** putting `provider.model` back fails it.
 - **Full suite:** 2,066 total, 2,052 passing, 0 failing, 14 skipped.
 - **Live:** needs an agent restart.
+
+## D360
+
+**Hover tooltips name the conversation and model in full on the Agents tab and the Chat List.** 2026-10-29.
+
+Asked: "under Agent tab -> hover on title or model -> show html "title"; chat
+list hover on model -> show html "title"". Then: add the model's name to the
+effort and cache pickers too, and in the Chat List change only the model
+dropdown.
+
+**The tooltips** (native `title`, in `extension/sidepanel/panel.js`):
+- **Read on hover.** `hoverTitle(element, text)` sets the title when the row
+  is drawn and again on each `pointerenter`. A rename, or another device
+  binding another model, can happen without a redraw, and the next hover
+  still shows it.
+- **Agents tab, conversation:** the full title. A row whose conversation was
+  deleted shows "A conversation that is gone", and one with no title shows
+  "Untitled".
+- **Agents tab, model:**
+  - with a model chosen, the chosen option's text in full, including
+    " — unavailable";
+  - with its own model, "Its own model: codex #m1 · gpt-6.1-sol", or "Its
+    own model: none chosen yet". The option still says only "Its own model"
+    (D294), because a name there went stale. The tooltip is read when you
+    hover, so it can't go stale.
+- **Chat List, model:** the chosen option's text in full, including
+  " — unavailable" and "No model chosen". Before, it was set only when the
+  row was drawn, and never said "unavailable".
+- **Effort and cache pickers**, in both places: their tooltips now name the
+  model, e.g. "Reasoning effort for claude #m1 · claude-opus-5-5", through
+  `modelTitle(provider, model)`.
+  - A conversation bound to a provider alone is named with that provider's
+    current model.
+- The Chat List's title button keeps "Open this conversation".
+
+**The Chat List no longer redraws under the pointer.**
+- The list redraws every row whenever any conversation's turn starts or ends
+  (`activity`). That replaced the model cell under the pointer, which dropped
+  its tooltip and closed an open dropdown. Found by reading the code; I
+  didn't watch it happen.
+- While a model cell is hovered or holds focus, the rows are left as they
+  are, and drawn once it is let go (`holdWhileUsed`, `heldModelCell`).
+- **Checked live, not trusted from the events.** `isConnected`,
+  `matches(':hover')` and focus are read at each redraw. So a cell hidden
+  along with the view can never hold the list.
+- **A change is drawn at once.** Another model brings other rungs, so a
+  model, effort or cache change releases the hold before it reads the list
+  again.
+
+Checked:
+- **Tests:** 5 new.
+  - `agents-ui.test.js`, 2 tests:
+    - conversation and model tooltips: a deleted conversation, an untitled
+      one, a rename, its own model, a chosen model, an unavailable one, and
+      a child that binds another model;
+    - effort and cache tooltips naming the model.
+  - `manage-ui.test.js`, 3 tests:
+    - the model, effort and cache tooltips;
+    - the hold: a hovered row isn't replaced, is drawn once released, and a
+      disconnected cell holds nothing;
+    - a change redraws at once.
+- **Mutation-checked:** 9 mutations, each caught.
+- **Full suite:** 2,071 total, 2,057 passing, 0 failing, 14 skipped.
+- **Not checked in a real browser:** native tooltips don't show in headless
+  Chrome.
+- **Live:** needs an extension reload.

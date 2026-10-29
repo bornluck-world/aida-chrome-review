@@ -51,6 +51,7 @@ function makeDocument() {
 
 const LIFTED = [
   'firedLabel', 'taskOrderKey', 'readTaskOrder', 'orderedTasks', 'manageMatches', 'manageChatFields', 'manageTaskFields', 'manageShown', 'manageTaskNumbers', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageGrouped', 'manageGroupHead', 'manageCount', 'manageChip', 'manageChatRow', 'manageTaskRow',
+  'modelTitle', 'chosenText', 'hoverTitle', 'heldModelCell', 'holdWhileUsed',
   'effortOptionsFor', 'cacheHourOffered', 'manageModelPick', 'saveManageModel', 'compactFromManage',
   'renderManage', 'loadManage', 'refreshManageSoon', 'setManageTaskView', 'openFromManage', 'setManageTaskOn', 'runManageTask',
   'askDeleteSession', 'closeDeleteConfirm', 'confirmDeleteSession',
@@ -144,6 +145,8 @@ function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalB
     let manageSearch = { chats: '', tasks: '', files: '' };
     let manageSection = 'chats';
     let manageFiles = { files: [], totalBytes: 0 };
+    let manageHeldCell = null;
+    let manageRedrawWaiting = false;
     let sessionList = [{ id: 'c-a' }, { id: 'c-b' }];
     let messages = [];
     let turnInFlight = false;
@@ -782,4 +785,72 @@ test('the compacting dot is its own colour, and a compaction starting or ending 
   assert.match(css, /\.manage-chat\.is-compacting \.manage-dot \{\s*background: var\(--warn\);/);
   // Every `activity` frame, whatever changed, reads Manage again.
   assert.match(panelJs, /event\?\.type === 'activity'\) \{[\s\S]*?refreshManageSoon\(\);/);
+});
+
+test('Chat List: hovering the model shows it in full; its rung and cache length name the model too', async () => {
+  const t = tab({
+    data: {
+      sessions: [
+        chat({ id: 'c-a', title: 'A', provider: 'claude', model: 'opus' }),
+        chat({ id: 'c-b', title: 'B', provider: 'gone', model: 'g-1' }),
+        chat({ id: 'c-c', title: 'C', provider: null, model: null }),
+      ],
+      tasks: [],
+    },
+  });
+  await t.api.loadManage();
+  const pick = (id) => t.chats().find((r) => r.dataset.session === id).querySelector('.manage-model-pick');
+  const model = pick('c-a').querySelector('.manage-model');
+  assert.equal(model.title, 'claude · opus');
+  model.title = '';
+  model.handlers.pointerenter();
+  assert.equal(model.title, 'claude · opus', 'read again on hover');
+  assert.equal(pick('c-b').querySelector('.manage-model').title, 'gone · g-1 — unavailable');
+  assert.equal(pick('c-c').querySelector('.manage-model').title, 'No model chosen');
+
+  assert.equal(pick('c-a').querySelector('.manage-effort').title, 'Reasoning effort for claude · opus');
+  assert.match(pick('c-a').querySelector('.manage-cache').title, /prompt cache, on claude · opus\. 5m/);
+});
+
+test('Chat List: a model cell under the pointer is not redrawn under it, and is drawn once let go', async () => {
+  const t = tab({ data: { sessions: [chat({ id: 'c-a', title: 'A', provider: 'claude', model: 'opus' })], tasks: [] } });
+  await t.api.loadManage();
+  const row = t.chats()[0];
+  const cell = row.querySelector('.manage-model-pick');
+  let hovered = true;
+  Object.assign(cell, { isConnected: true, matches: () => hovered, contains: () => false });
+  cell.handlers.pointerenter();
+
+  // A turn starts in another conversation: the list is read again.
+  t.context.__data = { sessions: [chat({ id: 'c-a', title: 'A', provider: 'claude', model: 'opus', running: true })], tasks: [] };
+  await t.api.loadManage();
+  assert.equal(t.chats()[0], row, 'the row under the pointer stays');
+
+  // Let go: drawn now.
+  hovered = false;
+  cell.handlers.pointerleave();
+  t.timers.at(-1).fn();
+  assert.notEqual(t.chats()[0], row);
+  assert.equal(t.chats()[0].querySelector('.manage-dot').title, 'A turn is running', 'with what changed meanwhile');
+
+  // A cell no longer on the page holds nothing, whatever the events said.
+  const next = t.chats()[0].querySelector('.manage-model-pick');
+  Object.assign(next, { isConnected: false, matches: () => true, contains: () => true });
+  next.handlers.focusin();
+  const before = t.chats()[0];
+  await t.api.loadManage();
+  assert.notEqual(t.chats()[0], before);
+});
+
+test('Chat List: changing the model redraws at once, though the pointer is still on it', async () => {
+  const t = tab({ data: { sessions: [chat({ id: 'c-a', title: 'A', provider: 'claude', model: 'opus' })], tasks: [] } });
+  await t.api.loadManage();
+  const row = t.chats()[0];
+  const cell = row.querySelector('.manage-model-pick');
+  Object.assign(cell, { isConnected: true, matches: () => true, contains: () => true });
+  cell.handlers.focusin();
+  const model = cell.querySelector('.manage-model');
+  model.value = 'claude::haiku';
+  await model.handlers.change();
+  assert.notEqual(t.chats()[0], row, 'another model has other rungs beside it');
 });

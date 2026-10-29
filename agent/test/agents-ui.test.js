@@ -109,6 +109,9 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     ${line(/^const instructionOpen = .*$/m)}
     ${source('subTypeOf')}
     ${source('displayChoiceLabel')}
+    ${source('modelTitle')}
+    ${source('chosenText')}
+    ${source('hoverTitle')}
     ${source('agentChoices')}
     ${source('agentModelSelect')}
     ${source('ownInstruction')}
@@ -743,4 +746,42 @@ test('opening Agents re-reads the list without opening anything; a failed read k
   await failed.api.refreshAgentLinks();
   assert.deepEqual(failed.api.list, [{ id: 'c-a' }]);
   assert.equal(failed.scope.drawn, 0);
+});
+
+test('hovering a row shows its conversation and model in full, as they are now', () => {
+  const rows = [{ id: 'c-b' }, { id: 'c-c', provider: 'other', model: 'o-9' }, { id: 'c-d' }, { id: 'c-z' }, { id: 'c-a2', provider: 'gone', model: 'g-1' }];
+  const names = [...list, { id: 'c-a2', title: '' }];
+  const lifted = liftAgents({ agents: rows, list: names, choices });
+  const pick = (i) => lifted.rows[i].children[1];
+
+  assert.equal(pick(0).title, 'Price Scout');
+  assert.equal(pick(3).title, 'A conversation that is gone');
+  assert.equal(pick(4).title, 'Untitled');
+  // Renamed elsewhere, with no redraw: the next hover has it.
+  names[1].title = 'Price Scout, Europe';
+  pick(0).handlers.pointerenter();
+  assert.equal(pick(0).title, 'Price Scout, Europe');
+
+  // Its own model, named on hover; a chosen one, as the option reads.
+  assert.equal(modelOf(lifted.rows[0]).title, 'Its own model: child · c-1');
+  assert.equal(modelOf(lifted.rows[1]).title, 'other · o-9');
+  assert.equal(modelOf(lifted.rows[2]).title, 'Its own model: none chosen yet');
+  assert.equal(modelOf(lifted.rows[4]).title, 'gone · g-1 — unavailable');
+  // The child binds another model, on another device: the next hover follows.
+  Object.assign(names[1], { provider: 'other', model: 'o-9' });
+  modelOf(lifted.rows[0]).handlers.pointerenter();
+  assert.equal(modelOf(lifted.rows[0]).title, 'Its own model: other · o-9');
+});
+
+test('an agent\'s rung and cache length name the model they are for', () => {
+  const providers = [{ name: 'claude', type: 'claude', model: 'opus', models: ['opus'], options: { efforts: ['low', 'high'], effort: 'high', cacheTtls: ['5m', '1h'] } }];
+  const { rows } = liftAgents({
+    agents: [{ id: 'c-b', provider: 'claude', model: 'opus' }],
+    list,
+    choices: [{ provider: 'claude', model: 'opus', label: 'claude · opus' }],
+    providers,
+  });
+  const cell = rows[0].children[2];
+  assert.equal(cell.querySelector('.agent-effort').title, 'Reasoning effort for claude · opus');
+  assert.match(cell.querySelector('.agent-cache').title, /this agent’s prompt cache, on claude · opus\. 5m/);
 });

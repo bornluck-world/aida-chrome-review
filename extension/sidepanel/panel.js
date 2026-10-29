@@ -10199,6 +10199,31 @@ function displayChoiceLabel(key) {
   return `${who} · ${model}`;
 }
 
+/**
+ * A model named for a tooltip: `codex #m1 · gpt-6.1-sol`. A conversation bound
+ * to a provider alone answers with that provider's current model, so that is
+ * the one named.
+ */
+function modelTitle(provider, model) {
+  const named = model ?? providerCache.find((p) => p.name === provider)?.model ?? null;
+  return named ? displayChoiceLabel(`${provider}::${named}`) : displayChoiceLabel(`${provider}::`).replace(/ · $/, '');
+}
+
+/** What a select shows, in full: the text of its chosen option. */
+function chosenText(select) {
+  return [...select.children].find((o) => o.value === select.value)?.textContent ?? '';
+}
+
+/**
+ * A tooltip read when the pointer arrives rather than when the row was drawn.
+ * What it names can change without a redraw (a rename, another device binding
+ * another model), so it is written now and again on each hover.
+ */
+function hoverTitle(element, text) {
+  element.title = text();
+  element.addEventListener('pointerenter', () => { element.title = text(); });
+}
+
 /** What is actually in force, against which a pending change is measured. */
 let appliedChoice = null;
 
@@ -10994,6 +11019,13 @@ function agentModelSelect(row) {
   }
   for (const choice of choices) select.append(new Option(choice.label, choiceKey(choice)));
   select.value = current;
+  // The option says only "Its own model" (D294); the tooltip, read on hover,
+  // names the model the child has bound now.
+  hoverTitle(select, () => {
+    if (select.value) return chosenText(select);
+    const child = sessionList.find((s) => s.id === row.id);
+    return `Its own model: ${child?.provider ? modelTitle(child.provider, child.model) : 'none chosen yet'}`;
+  });
   return select;
 }
 
@@ -11012,7 +11044,7 @@ function agentTuning(row, save) {
     const effort = document.createElement('select');
     effort.className = 'agent-effort';
     effort.setAttribute('aria-label', 'Reasoning effort this agent answers with');
-    effort.title = `Reasoning effort for ${row.model ?? row.provider}`;
+    effort.title = `Reasoning effort for ${modelTitle(row.provider, row.model)}`;
     const current = row.effort ?? offered.effort;
     if (current && !offered.efforts.includes(current)) effort.append(new Option(`${current} (not offered)`, current));
     for (const rung of offered.efforts) effort.append(new Option(rung, rung));
@@ -11026,7 +11058,7 @@ function agentTuning(row, save) {
     const cache = document.createElement('select');
     cache.className = 'agent-cache';
     cache.setAttribute('aria-label', 'Claude cache length for this agent');
-    cache.title = 'How long Claude keeps this agent’s prompt cache. 5m: the default. 1h: survives longer pauses; writing the cache costs more';
+    cache.title = `How long Claude keeps this agent’s prompt cache, on ${modelTitle(row.provider, row.model)}. 5m: the default. 1h: survives longer pauses; writing the cache costs more`;
     cache.append(new Option('5m', ''), new Option('1h', '1h'));
     cache.value = row.cacheTtl === '1h' ? '1h' : '';
     cache.addEventListener('change', () => save({ cacheTtl: cache.value || null }));
@@ -11260,6 +11292,11 @@ function renderAgents() {
     if (!listed) pick.append(new Option('A conversation that is gone', row.id));
     for (const s of agentChoices(rows, row.id)) pick.append(new Option(s.title || 'Untitled', s.id));
     pick.value = row.id;
+    // The title in full, as it is now: the select cuts a long one short.
+    hoverTitle(pick, () => {
+      const chosen = sessionList.find((s) => s.id === pick.value);
+      return chosen ? (chosen.title || 'Untitled') : 'A conversation that is gone';
+    });
     // Another conversation is another agent: its model choice starts over.
     pick.addEventListener('change', () => saveAgents(rows.map((r, i) => (
       i === index ? { id: pick.value, provider: null, model: null } : r))));
@@ -14563,7 +14600,7 @@ function manageModelPick(item) {
   }
   for (const choice of choices) select.append(new Option(choice.label, choiceKey(choice)));
   select.value = current;
-  select.title = current ? displayChoiceLabel(current) : 'No model chosen';
+  hoverTitle(select, () => chosenText(select));
   select.addEventListener('change', () => {
     if (!select.value) return undefined;
     const [provider, model] = select.value.split('::');
@@ -14575,6 +14612,7 @@ function manageModelPick(item) {
     return saveManageModel(item, { provider, model, effort: offered.disabled ? null : offered.effort, fast: false, cacheTtl: keepHour ? '1h' : null });
   });
   cell.append(select);
+  holdWhileUsed(cell);
   if (!item.provider) return cell;
 
   const model = item.model ?? providerCache.find((p) => p.name === item.provider)?.model ?? null;
@@ -14583,7 +14621,7 @@ function manageModelPick(item) {
     const effort = document.createElement('select');
     effort.className = 'manage-effort';
     effort.setAttribute('aria-label', `Reasoning effort for “${name}”`);
-    effort.title = `Reasoning effort for ${model ?? item.provider}`;
+    effort.title = `Reasoning effort for ${modelTitle(item.provider, model)}`;
     const rung = item.effort ?? offered.effort;
     if (rung && !offered.efforts.includes(rung)) effort.append(new Option(`${rung} (not offered)`, rung));
     for (const r of offered.efforts) effort.append(new Option(r, r));
@@ -14595,7 +14633,7 @@ function manageModelPick(item) {
     const cache = document.createElement('select');
     cache.className = 'manage-cache';
     cache.setAttribute('aria-label', `Claude cache length for “${name}”`);
-    cache.title = 'How long Claude keeps this conversation’s prompt cache. 5m: the default. 1h: survives longer pauses; writing the cache costs more';
+    cache.title = `How long Claude keeps this conversation’s prompt cache, on ${modelTitle(item.provider, model)}. 5m: the default. 1h: survives longer pauses; writing the cache costs more`;
     cache.append(new Option('5m', ''), new Option('1h', '1h'));
     cache.value = item.cacheTtl === '1h' ? '1h' : '';
     cache.addEventListener('change', () => saveManageModel(item, { cacheTtl: cache.value || null }));
@@ -14612,8 +14650,41 @@ function cacheHourOffered(provider, model) {
     && (!Array.isArray(models) || models.includes(model));
 }
 
+/**
+ * The Chat List model cell the pointer is over, or that holds focus.
+ *
+ * The list is drawn again whenever any conversation's turn starts or ends, and
+ * drawing it again replaced the cell under the pointer: its tooltip went with
+ * it, and an open dropdown closed. While a cell is in use the rows are left as
+ * they are, and drawn once it is let go.
+ */
+let manageHeldCell = null;
+let manageRedrawWaiting = false;
+
+function heldModelCell() {
+  const cell = manageHeldCell;
+  // Read live, not trusted from the events: a cell hidden with the view never
+  // hears the pointer leave, and must not hold the list after it.
+  if (cell?.isConnected && (cell.matches(':hover') || cell.contains(document.activeElement))) return cell;
+  manageHeldCell = null;
+  return null;
+}
+
+function holdWhileUsed(cell) {
+  const hold = () => { manageHeldCell = cell; };
+  const release = () => setTimeout(() => {
+    if (manageRedrawWaiting && !heldModelCell()) renderManage();
+  }, 0);
+  cell.addEventListener('pointerenter', hold);
+  cell.addEventListener('focusin', hold);
+  cell.addEventListener('pointerleave', release);
+  cell.addEventListener('focusout', release);
+}
+
 /** Save a Chat List row's model change to its conversation, then read the list again. */
 async function saveManageModel(item, change) {
+  // A change is drawn at once: another model has other rungs beside it.
+  manageHeldCell = null;
   const res = await send(MSG.SESSION_PATCH, { id: item.id, ...change });
   // The conversation open in Chat follows by its `session_meta` frame, the
   // same way a change made on another device reaches it.
@@ -14824,7 +14895,9 @@ function renderManage() {
   const tasks = manageData.tasks ?? [];
   const chats = el('manageChatList');
   const found = manageChatOrder(sessions).filter((s) => manageMatches(manageSearch.chats, manageChatFields(s)));
-  if (chats) {
+  if (chats && heldModelCell()) manageRedrawWaiting = true;
+  else if (chats) {
+    manageRedrawWaiting = false;
     if (chats.classList.contains('has-error')) showError(chats, '');
     chats.replaceChildren(...found.map(manageChatRow));
     if (!sessions.length) chats.textContent = 'No conversations yet.';
