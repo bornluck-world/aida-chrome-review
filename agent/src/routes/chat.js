@@ -689,7 +689,7 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
  * because those two are answered differently on each transport: a route
  * has a status code to refuse with, and a socket has only a frame.
  */
-export async function runChatTurn(ctx, { body, provider, stream, client = null, delegated = null, headless = false, scheduled = null, onTurn = null }) {
+export async function runChatTurn(ctx, { body, provider, stream, client = null, delegated = null, headless = false, scheduled = null, bare = false, onTurn = null }) {
 
   /**
    * The turn owns the loop; this response only watches it.
@@ -857,7 +857,15 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
   const session = body.sessionId && ctx.sessions?.ensureKeys
     ? ctx.sessions.ensureKeys(body.sessionId)
     : sessionOf(ctx, body.sessionId);
-  const { system, systemParts, tools, used: skillsUsed } = composeTurn(ctx, provider, body.system, session, model, { delegated });
+  /*
+   * Prompt only (D363), for a scheduled task that asks for it: nothing is
+   * composed — no instruction, skills, memory, working directory or clock,
+   * and no tool of any kind. An option of the caller's, never read from the
+   * request body.
+   */
+  const { system, systemParts, tools, used: skillsUsed } = bare
+    ? { system: '', systemParts: [], tools: [], used: [] }
+    : composeTurn(ctx, provider, body.system, session, model, { delegated });
   // Every command this turn runs lands in the conversation's own directory,
   // which is also what the prompt above told the model.
   const cwd = session ? sessionWorkdir(ctx.config, session.id) : null;

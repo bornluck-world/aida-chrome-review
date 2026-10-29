@@ -359,6 +359,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D360](#d360) | Hover tooltips name the conversation and model in full on the Agents tab and the Chat List | 2026-10-29 |
 | [D361](#d361) | Each agent row has an on/off tick; an agent switched off is kept and not offered | 2026-10-29 |
 | [D362](#d362) | Each agent row shows its conversation and model in words, before the flag | 2026-10-30 |
+| [D363](#d363) | A prompt task can choose its model, and can send the prompt alone (Prompt only) | 2026-10-30 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19669,3 +19670,83 @@ Checked:
 - **Full suite:** 2,078 total, 2,062 passing, 1 failing, 14 skipped. The
   failure is the macOS dialog-app timeout (CHECKLIST `fix(tests)`).
 - **Live:** needs an extension reload.
+
+## D363
+
+**A prompt task can choose its model, and can send the prompt alone (Prompt only).** 2026-10-30.
+
+Asked: "scheduler -> can choose model to send + can also only send prompt to
+provider without any other context (tickable)". Agreed details:
+- Prompt only sends the text alone.
+- New tasks, and every task the model adds, follow the conversation's model;
+  the user changes it later.
+
+Third of D361 to D365.
+
+**Stored** (`agent/src/chat/scheduler.js`): three fields on a prompt task.
+- **`provider` and `model`:** null means the conversation's own.
+- **`bare`:** true for Prompt only.
+- A command has none of them.
+- **Checked at save** (`checkModel`, `checkBare`):
+  - the provider must be registered;
+  - a model needs its provider;
+  - `bare` must be true or false.
+  - Changing the provider without a model sets that provider's default.
+- Kept by Duplicate, and copied onto the queued entry at the fire, like the
+  text.
+- Taken by both routes, `POST /scheduler` and `PATCH /scheduler/:id`. The
+  extension's `addTask` and its worker handler pass them through.
+- **Not the model's to set.** `schedule_task` passes the scheduler a fixed
+  list of fields, so anything else in the model's input is dropped.
+
+**Sent** (`runPrompt`):
+- **A chosen model** is used for this task's sends only. The conversation's
+  binding isn't touched, and the reply records the model that answered.
+  - The conversation's effort setting goes only with the conversation's own
+    model.
+  - A chosen model that the provider no longer lists fails the send:
+    "The task's model is not available: … no longer offers …". It's never
+    sent with another model.
+- **Prompt only:**
+  - `headlessBody({ bare })` sends one user message, the prompt, with no
+    `system`.
+  - `runHeadless` passes `bare` to `runChatTurn`, which then composes nothing:
+    no instruction, skills, memory, working directory or clock, and no tool
+    of any kind.
+  - `bare` is an option of the caller's and never read from a request body.
+  - The question and reply are still written into the conversation.
+  - Codex already handles an empty system: it leaves `instructions` out.
+    Not tried live against any provider.
+
+**Panel** (`extension/sidepanel/panel.js`, `panel.css`):
+- A `.task-sendwith` line under the head, hidden for a command, holds:
+  - the model select (`taskModelSelect`): "The conversation's model", then
+    the chat picker's list, with " — unavailable" for a stored model no
+    longer offered, and a hover tooltip;
+  - a **Prompt only** tick.
+- Both save at once, like the on/off tick. A new task is added with them, and
+  the in-place redraw puts back what the agent has.
+- The Manage Scheduler List's kind label adds the model and "prompt only",
+  e.g. "Prompt · once · claude · opus · prompt only".
+- README: a Scheduler point.
+
+Checked:
+- **Tests:** 9 new, plus the stored-fields test updated for the three new
+  fields.
+  - New `scheduler-model.test.js`, 5 tests:
+    - sent with the task's model while the conversation keeps its own, and
+      without the conversation's effort;
+    - a model no longer offered fails the send and isn't sent with another;
+    - Prompt only sends exactly one message, with no system and no tools, and
+      unticked sends the full context again;
+    - what is refused, and what commands and duplicates keep;
+    - the routes take the fields, and `schedule_task` can't set them.
+  - `scheduler-ui.test.js`, 3 tests: the line and its options, saving at
+    once, the add, and the redraw.
+  - `manage-ui.test.js`, 1 test: the list label.
+- **Mutation-checked:** 17 mutations, each caught. The 17th was caught only
+  after adding a check that a command naming a provider that's gone is still
+  added.
+- **Full suite:** 2,087 total, 2,071 passing, 1 failing, 14 skipped. The
+  failure is the macOS dialog-app timeout (CHECKLIST `fix(tests)`).
+- **Live:** needs an agent restart and an extension reload.

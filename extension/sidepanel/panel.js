@@ -11716,6 +11716,8 @@ function nextLabel(task) {
  */
 function paintTaskShape(row, { kind, when }) {
   row.querySelector('.task-shell').hidden = kind !== 'command';
+  // A command runs no model: no model to choose, no context to leave out.
+  row.querySelector('.task-sendwith').hidden = kind !== 'prompt';
   row.querySelector('.task-time').hidden = when !== 'at';
   row.querySelector('.task-cron').hidden = when !== 'every';
   row.querySelector('.task-next').hidden = when !== 'every';
@@ -11834,6 +11836,32 @@ function taskSelect(className, label, options, value) {
 }
 
 /**
+ * A prompt task's model (D363): "The conversation's model", then the chat
+ * picker's list. A chosen model no longer offered stays shown as unavailable,
+ * as it does in the chat picker.
+ */
+function taskModelSelect(task) {
+  const select = document.createElement('select');
+  select.className = 'task-model';
+  select.setAttribute('aria-label', 'Model this task is sent with');
+  select.append(new Option('The conversation’s model', ''));
+  const choices = chatChoices(providerCache);
+  const current = taskModelKey(task);
+  if (current && !choices.some((c) => choiceKey(c) === current)) {
+    select.append(new Option(`${displayChoiceLabel(current)} — unavailable`, current));
+  }
+  for (const choice of choices) select.append(new Option(choice.label, choiceKey(choice)));
+  select.value = current;
+  hoverTitle(select, () => (select.value ? chosenText(select) : 'Sent with the conversation’s own model, whatever it is then'));
+  return select;
+}
+
+/** A task's model as a picker value: `provider::model`, or '' for the conversation's. */
+function taskModelKey(task) {
+  return task?.provider ? `${task.provider}::${task.model ?? ''}` : '';
+}
+
+/**
  * One row: what it is (prompt or command, and the shell), when it runs (at a
  * time or every so often), the text, the time or the cron line, and the chip,
  * Send now, Duplicate and ×.
@@ -11892,6 +11920,22 @@ function taskRow(task) {
   const head = document.createElement('div');
   head.className = 'task-head';
   head.append(handle, enabled, kind, shell, whenKind, up, down);
+
+  // A prompt's model and Prompt only (D363), on a line of their own under the head.
+  const model = taskModelSelect(task);
+  const bare = document.createElement('input');
+  bare.type = 'checkbox';
+  bare.className = 'task-bare';
+  bare.checked = task.bare === true;
+  const bareLabel = document.createElement('label');
+  bareLabel.className = 'task-bare-label';
+  bareLabel.title = 'Send only the prompt’s text: no instruction, history, memory, skills, tools or files. The reply is still written here';
+  const bareText = document.createElement('span');
+  bareText.textContent = 'Prompt only';
+  bareLabel.append(bare, bareText);
+  const sendWith = document.createElement('div');
+  sendWith.className = 'task-sendwith';
+  sendWith.append(model, bareLabel);
 
   // What it is for, in the person's words; optional, and never sent (D291).
   const desc = document.createElement('input');
@@ -11958,6 +12002,13 @@ function taskRow(task) {
   when.addEventListener('input', edited);
   cron.addEventListener('input', edited);
   shell.addEventListener('change', edited);
+  // A choice, not typing: saved at once, as the on/off tick is.
+  const chosen = () => {
+    clearTimeout(taskTimers.get(row.dataset.task));
+    saveTaskRow(row);
+  };
+  model.addEventListener('change', chosen);
+  bare.addEventListener('change', chosen);
   kind.addEventListener('change', () => {
     paintTaskShape(row, { kind: kind.value, when: whenKind.value });
     edited();
@@ -11981,7 +12032,7 @@ function taskRow(task) {
   actions.className = 'task-actions';
   actions.append(by, chip, now, copy, remove);
   // When before what: the timing sits under the head, above the text.
-  row.append(head, desc, timing, prompt, actions);
+  row.append(head, sendWith, desc, timing, prompt, actions);
   paintTaskShape(row, { kind: task.kind ?? 'prompt', when: task.when ?? 'at' });
   paintTaskStatus(row, task);
   return row;
@@ -12018,6 +12069,8 @@ function renderScheduler() {
         row.querySelector('.task-desc').value = task.description ?? '';
         row.querySelector('.task-kind').value = task.kind ?? 'prompt';
         row.querySelector('.task-shell').value = task.shell ?? '';
+        row.querySelector('.task-model').value = taskModelKey(task);
+        row.querySelector('.task-bare').checked = task.bare === true;
         row.querySelector('.task-when').value = task.when ?? 'at';
         row.querySelector('.task-prompt').value = task.text ?? '';
         row.querySelector('.task-time').value = Number.isFinite(task.at) ? toLocalInput(task.at) : '';
@@ -12080,6 +12133,9 @@ async function saveTaskRow(row) {
   const description = row.querySelector('.task-desc').value;
   const kind = row.querySelector('.task-kind').value;
   const shell = row.querySelector('.task-shell').value || null;
+  const modelKey = row.querySelector('.task-model').value;
+  const [provider, model] = modelKey ? modelKey.split('::') : [null, null];
+  const sendWith = { provider: provider || null, model: model || null, bare: row.querySelector('.task-bare').checked };
   const when = row.querySelector('.task-when').value;
   const text = row.querySelector('.task-prompt').value;
   const at = fromLocalInput(row.querySelector('.task-time').value);
@@ -12096,7 +12152,7 @@ async function saveTaskRow(row) {
       description,
       kind,
       text,
-      ...(kind === 'command' ? { shell } : {}),
+      ...(kind === 'command' ? { shell } : sendWith),
       ...(when === 'every' ? timing : { when, at: at ?? draftTask.at }),
     });
     draftSaving = false;
@@ -12123,6 +12179,8 @@ async function saveTaskRow(row) {
   if (kind !== task.kind) fields.kind = kind;
   if (text !== task.text && text.trim()) fields.text = text;
   if (kind === 'command' && shell !== (task.shell ?? null)) fields.shell = shell;
+  if (kind === 'prompt' && modelKey !== taskModelKey(task)) Object.assign(fields, { provider: sendWith.provider, model: sendWith.model });
+  if (kind === 'prompt' && sendWith.bare !== (task.bare === true)) fields.bare = sendWith.bare;
   if (when !== task.when) Object.assign(fields, timing);
   else if (when === 'every' && cron !== task.cron) fields.cron = cron;
   // Compared to the second, which is all the time box shows: a stored time
@@ -14882,7 +14940,12 @@ function manageTaskRow(task, number = null) {
 
   const kind = document.createElement('span');
   kind.className = 'manage-task-kind';
-  kind.textContent = `${command ? 'Command' : 'Prompt'} · ${task.when === 'every' ? `every ${task.cron}` : 'once'}`;
+  // A prompt's own model and Prompt only, when it has them (D363).
+  const sendWith = command ? '' : [
+    task.provider ? modelTitle(task.provider, task.model) : '',
+    task.bare === true ? 'prompt only' : '',
+  ].filter(Boolean).map((x) => ` · ${x}`).join('');
+  kind.textContent = `${command ? 'Command' : 'Prompt'} · ${task.when === 'every' ? `every ${task.cron}` : 'once'}${sendWith}`;
   kind.title = kind.textContent;
 
   const what = document.createElement('div');

@@ -109,13 +109,19 @@ function makeDocument() {
 
 const LIFTED = [
   'toLocalInput', 'fromLocalInput', 'firedLabel', 'nextLabel', 'paintTaskShape', 'taskProblem', 'paintTaskStatus',
+  'modelTitle', 'chosenText', 'hoverTitle', 'taskModelKey', 'taskModelSelect',
   'decideTask', 'taskSelect', 'taskOrderKey', 'readTaskOrder', 'writeTaskOrder', 'orderedTasks', 'numberTasks',
   'saveTaskOrderFromRows', 'placeTaskRow', 'startTaskDrag', 'moveTaskRow', 'taskRow',
   'renderScheduler', 'scheduleTaskSave', 'flushTaskRow', 'replaceTask', 'saveTaskRow',
   'sendTaskNow', 'copyTask', 'removeTask', 'autoTicks', 'renderAutoTicks',
 ];
 
-function tab({ tasks = [], limit = 20, replies = {}, storage = new Map() } = {}) {
+const PROVIDERS = [
+  { name: 'codex', model: 'gpt-x', models: ['gpt-x', 'gpt-y'] },
+  { name: 'claude', model: 'opus', models: ['opus'] },
+];
+
+function tab({ tasks = [], limit = 20, replies = {}, storage = new Map(), providers = PROVIDERS } = {}) {
   const document = makeDocument();
   const ids = {};
   for (const id of ['schedulerList', 'schedulerCount', 'schedulerAdd']) ids[id] = document.createElement(id === 'schedulerAdd' ? 'button' : 'div');
@@ -150,6 +156,12 @@ function tab({ tasks = [], limit = 20, replies = {}, storage = new Map() } = {})
     Object,
     Array,
     Boolean,
+    // The chat picker's list, stood in for (D363).
+    providerCache: providers,
+    chatChoices: (list) => list.flatMap((p) => p.models.map((m) => ({ provider: p.name, model: m, label: `${p.name} · ${m}` }))),
+    choiceKey: (c) => `${c.provider}::${c.model}`,
+    displayChoiceLabel: (key) => key.replace('::', ' · ').replace(/ · $/, ''),
+    Option: function Option(text, value) { return Object.assign(document.createElement('option'), { textContent: text, value }); },
   };
   const script = `
     let session = { id: 'c-open-0001' };
@@ -228,8 +240,8 @@ test('each row: kind, shell, when; the text; the time or cron line; chip, Send n
   assert.deepEqual(head, ['task-handle', 'task-enabled', 'task-kind', 'task-shell', 'task-when', 'linky task-up', 'linky task-down']);
   const timing = row.querySelector('.task-timing').children.map((c) => c.className);
   assert.deepEqual(timing, ['task-time', 'task-cron', 'task-next']);
-  assert.deepEqual(row.children.map((c) => c.className), ['task-head', 'task-desc', 'task-timing', 'task-prompt', 'task-actions'],
-    'the head, the description, the timing, the text, the actions; nothing else');
+  assert.deepEqual(row.children.map((c) => c.className), ['task-head', 'task-sendwith', 'task-desc', 'task-timing', 'task-prompt', 'task-actions'],
+    'the head, the model line, the description, the timing, the text, the actions; nothing else');
 });
 
 test('a task the model added says so beside its fire-time chip (D313)', () => {
@@ -699,4 +711,66 @@ test('a prompt whose time has passed is still saved, and the row says it will no
   t.api.tasks = [task({ at: past, firedFor: past, lastFiredAt: past })];
   t.api.renderScheduler();
   assert.equal(row.querySelector('.task-next').hidden, true, 'one that fired at that time has nothing to say');
+});
+
+/* ---------- a prompt's model and Prompt only (D363) ---------- */
+
+test('a prompt row offers the conversation\'s model first, then the chat picker\'s, and a Prompt only tick; a command row hides both', () => {
+  const t = tab({ tasks: [task(), task({ id: 't-b-0002', kind: 'command', text: 'ls' }), task({ id: 't-c-0003', provider: 'gone', model: 'g-1', bare: true })] });
+  t.api.renderScheduler();
+  const line = (id) => t.row(id).querySelector('.task-sendwith');
+  const model = (id) => t.row(id).querySelector('.task-model');
+
+  assert.deepEqual(model('t-a-0001').children.map((o) => [o.value, o.textContent]), [
+    ['', 'The conversation’s model'], ['codex::gpt-x', 'codex · gpt-x'], ['codex::gpt-y', 'codex · gpt-y'], ['claude::opus', 'claude · opus'],
+  ]);
+  assert.equal(model('t-a-0001').value, '');
+  assert.equal(t.row('t-a-0001').querySelector('.task-bare').checked, false);
+  assert.equal(line('t-a-0001').hidden, false);
+  assert.equal(line('t-b-0002').hidden, true, 'a command runs no model');
+
+  assert.equal(model('t-c-0003').value, 'gone::g-1');
+  assert.equal(model('t-c-0003').children[1].textContent, 'gone · g-1 — unavailable');
+  assert.equal(t.row('t-c-0003').querySelector('.task-bare').checked, true);
+});
+
+test('choosing a model or ticking Prompt only saves at once; back to the conversation\'s model sends nulls', async () => {
+  const t = tab({ tasks: [task()], replies: { patch: (body) => ({ ok: true, data: task({ ...body, id: 't-a-0001' }) }) } });
+  t.api.renderScheduler();
+  const row = t.row('t-a-0001');
+  const model = row.querySelector('.task-model');
+  model.value = 'claude::opus';
+  await model.handlers.change();
+  assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', provider: 'claude', model: 'opus' } }));
+
+  t.api.tasks = [task({ provider: 'claude', model: 'opus' })];
+  const bare = row.querySelector('.task-bare');
+  bare.checked = true;
+  await bare.handlers.change();
+  assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', bare: true } }));
+
+  t.api.tasks = [task({ provider: 'claude', model: 'opus', bare: true })];
+  model.value = '';
+  await model.handlers.change();
+  assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', provider: null, model: null } }));
+});
+
+test('a new prompt task is added with its model and Prompt only; a redraw puts back what the agent has', async () => {
+  const t = tab({ replies: { add: (body) => ({ ok: true, data: task({ ...body, id: 't-n-0009' }) }) } });
+  t.api.draft = task({ id: undefined, text: '' });
+  t.api.renderScheduler();
+  const row = t.row('draft');
+  row.querySelector('.task-model').value = 'codex::gpt-y';
+  row.querySelector('.task-bare').checked = true;
+  row.querySelector('.task-prompt').value = 'hello';
+  await t.api.saveTaskRow(row);
+  const added = t.sent.find((m) => m.type === 'add').body;
+  assert.equal(JSON.stringify([added.provider, added.model, added.bare]), JSON.stringify(['codex', 'gpt-y', true]));
+
+  // Changed on another device: the row follows, when nobody is in it.
+  t.api.tasks = [task({ id: 't-n-0009', text: 'hello', provider: 'claude', model: 'opus', bare: false })];
+  t.api.renderScheduler();
+  const now = t.row('t-n-0009');
+  assert.equal(now.querySelector('.task-model').value, 'claude::opus');
+  assert.equal(now.querySelector('.task-bare').checked, false);
 });

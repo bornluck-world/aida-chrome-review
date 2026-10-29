@@ -854,3 +854,18 @@ test('Chat List: changing the model redraws at once, though the pointer is still
   await model.handlers.change();
   assert.notEqual(t.chats()[0], row, 'another model has other rungs beside it');
 });
+
+test('the Scheduler List names a prompt task\'s own model and Prompt only', async () => {
+  const t = tab({
+    data: {
+      sessions: [chat({ id: 'c-a', title: 'A' })],
+      tasks: [
+        task({ id: 't-1', provider: 'claude', model: 'opus', bare: true }),
+        task({ id: 't-2', at: T0 + 2 * HOUR, next: T0 + 2 * HOUR, provider: null, model: null, bare: false }),
+      ],
+    },
+  });
+  await t.api.loadManage();
+  const kinds = t.tasks().map((r) => r.querySelector('.manage-task-kind').textContent);
+  assert.deepEqual(kinds.sort(), ['Prompt · once', 'Prompt · once · claude · opus · prompt only']);
+});

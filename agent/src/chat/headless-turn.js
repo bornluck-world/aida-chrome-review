@@ -44,7 +44,20 @@ export function headlessStream() {
  * is framed with who asked and what to hand back. `question` carries any
  * other fields for the stored line; the agent decides which of them it keeps.
  */
-export function headlessBody(session, { provider, model, effort = null, ask, wire = ask, question = {} }) {
+export function headlessBody(session, { provider, model, effort = null, ask, wire = ask, question = {}, bare = false }) {
+  // Prompt only (D363): the prompt and nothing else, not the history and not
+  // the instruction. `runHeadless({ bare })` leaves out the rest.
+  if (bare) {
+    return {
+      sessionId: session.id,
+      messageId: `m-${randomUUID()}`,
+      question: { id: `m-${randomUUID()}`, content: ask, ...question },
+      messages: [{ role: 'user', content: wire }],
+      provider: provider.name,
+      model,
+      ...(effort ? { effort } : {}),
+    };
+  }
   // The conversation's own instruction, else the default the panel shows for
   // it — the same text a panel would send as `system`.
   const instruction = typeof session.instruction === 'string' ? session.instruction : DEFAULT_INSTRUCTION;
@@ -69,7 +82,7 @@ export function headlessBody(session, { provider, model, effort = null, ask, wir
  * for parks the turn until a panel opens the conversation, as a detached
  * turn's always has.
  */
-export function runHeadless({ body, provider, runTurn, delegated = null, scheduled = null, onTurn = null }) {
+export function runHeadless({ body, provider, runTurn, delegated = null, scheduled = null, bare = false, onTurn = null }) {
   return runTurn({
     body,
     provider,
@@ -77,6 +90,7 @@ export function runHeadless({ body, provider, runTurn, delegated = null, schedul
     headless: true,
     ...(delegated ? { delegated } : {}),
     ...(scheduled ? { scheduled } : {}),
+    ...(bare ? { bare: true } : {}),
     onTurn,
   });
 }

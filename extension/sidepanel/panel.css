@@ -3904,6 +3904,11 @@ html[data-web] body.panel {
 .task-head { grid-column: 1 / -1; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
 .task-head select { font: inherit; font-size: 12px; min-width: 0; flex: 0 1 auto; text-overflow: ellipsis; }
 .task-desc { grid-column: 1 / -1; min-width: 0; font: inherit; font-size: 12px; }
+/* A prompt's model and Prompt only (D363), under the head. */
+.task-sendwith { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.task-sendwith[hidden] { display: none; }
+.task-sendwith .task-model { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 12px; text-overflow: ellipsis; }
+.task-bare-label { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; white-space: nowrap; cursor: pointer; }
 /* Under the head, above the text: when, then what. */
 .task-timing { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .task-time { min-width: 0; font: inherit; }

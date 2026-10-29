@@ -750,10 +750,11 @@ export async function listTasks(sessionId) {
 
 /**
  * Add a task: `kind` (prompt or command), `text`, `shell` for a command, and
- * `when` (at or every) with `at` or `cron` (D289).
+ * `when` (at or every) with `at` or `cron` (D289). A prompt may name its
+ * `provider` and `model`, and be `bare`: Prompt only (D363).
  */
-export async function addTask({ sessionId, kind, text, shell, when, at, cron, enabled, description }) {
-  return request('/scheduler', { method: 'POST', body: { sessionId, kind, text, shell, when, at, cron, enabled, description } });
+export async function addTask({ sessionId, kind, text, shell, provider, model, bare, when, at, cron, enabled, description }) {
+  return request('/scheduler', { method: 'POST', body: { sessionId, kind, text, shell, provider, model, bare, when, at, cron, enabled, description } });
 }
 
 /** Change any of a task's fields: only the fields given are sent. */
