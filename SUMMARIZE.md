@@ -365,6 +365,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D366](#d366) | Prompt only becomes Ping, a third kind of scheduled task beside Prompt and Command | 2026-10-30 |
 | [D367](#d367) | Overview's Agents names the model an agent on its own model answers with | 2026-10-30 |
 | [D368](#d368) | `list_tasks` names the model each prompt or ping is sent with | 2026-10-30 |
+| [D369](#d369) | Changing the model keeps the effort on show when the new model offers it | 2026-10-30 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19999,3 +20000,42 @@ Checked:
   conversation's.
 - **Mutation-checked:** 2 mutations (the field, the short line), each caught.
 - **Live:** needs an agent restart.
+
+## D369
+
+**Changing the model keeps the effort on show when the new model offers it.** 2026-10-30.
+
+Asked: "when changing the model, sometime the effort will change together".
+
+Why it changed: picking another model in the chat's model row rebuilt the
+effort control (`renderChatEffort`) and selected the conversation's own rung
+only when the model picked was the one the conversation was already on. Any
+other model showed **its** default instead (Codex `max`, Claude `high`), and
+Apply then saved that default. "Sometimes" was every switch to a different
+model whose default differed from the rung in use.
+
+**Panel** (`extension/sidepanel/panel.js`):
+- `shownEffort()`: the rung the control shows, or null when it is greyed out
+  (a model with no rung), so "none" from such a model is never carried.
+- `renderChatEffort(providers, { carry })`: a carried rung wins when the new
+  model offers it; otherwise the conversation's own rung for its own model,
+  then the model's default, as before.
+- A carried draw leaves `appliedEffort` alone, so Apply still compares with
+  the rung in force. Cancel draws without `carry`, and puts the rung in force
+  back.
+- The model select's `change` and Continue with another model (D364) both
+  carry the rung on show.
+- Unchanged, by design: a scheduled task with its own model (D363) and an
+  agent row with its own model choice do not take the conversation's rung.
+
+Checked:
+- **Tests:**
+  - New `effort-carry.test.js`, 3 tests: a rung picked and not yet applied
+    is carried to a model that offers it while the rung in force is left
+    alone; a rung the new model lacks falls back to its default, and a
+    greyed-out "none" is not carried; Cancel draws the rung in force again.
+  - `continue-ui.test.js`: Continue passes the rung on show.
+- **Mutation-checked:** 3 mutations (the carry, the `appliedEffort` guard,
+  the greyed-out check), each caught; the guard only after the first test
+  picked a rung different from the one in force.
+- **Live:** needs an extension reload.

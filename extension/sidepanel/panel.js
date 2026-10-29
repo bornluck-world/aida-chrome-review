@@ -4267,8 +4267,9 @@ async function continueWith(wrap, key) {
     notice('That model is no longer offered. Choose another.');
     return;
   }
-  // As a change in the picker would: the new model's rungs, tier and cache.
-  renderChatEffort(providerCache);
+  // As a change in the picker would: the new model's rungs, tier and cache,
+  // and the rung on show kept where the new model offers it (D369).
+  renderChatEffort(providerCache, { carry: shownEffort() });
   await applyChatModel();
   // Refused: Apply has said why, and nothing is sent on the old model.
   if (`${session.provider}::${session.model ?? ''}` !== key) return;
@@ -10433,7 +10434,8 @@ async function applyChatModel() {
 el('chatModel')?.addEventListener('change', () => {
   // A different model has different rungs, and may have none at all, so the
   // effort control is rebuilt rather than left showing the last model's list.
-  renderChatEffort(providerCache);
+  // The rung on show goes with it when the new model offers it (D369).
+  renderChatEffort(providerCache, { carry: shownEffort() });
   syncChatModelButtons();
 });
 el('chatModelEffort')?.addEventListener('change', syncChatModelButtons);
@@ -10484,8 +10486,22 @@ function effortOptionsFor(providers, provider, model) {
   return { efforts, effort: per.effort ?? efforts[0], disabled: false };
 }
 
-/** Draw the effort control for whichever choice the model select is showing. */
-function renderChatEffort(providers) {
+/** The rung the effort control shows, or null when it is greyed out: no rung was chosen. */
+function shownEffort() {
+  const select = el('chatModelEffort');
+  return select && !select.disabled && select.value ? select.value : null;
+}
+
+/**
+ * Draw the effort control for whichever choice the model select is showing.
+ *
+ * `carry` is the rung on show before the model was changed (D369): kept when
+ * the new model offers it, so switching model no longer resets the rung to
+ * the new model's default. A rung the new model lacks falls back to that
+ * default. Not the rung in force, so `appliedEffort` is left alone: Apply
+ * still sees what changed.
+ */
+function renderChatEffort(providers, { carry = null } = {}) {
   const select = el('chatModelEffort');
   const choice = el('chatModel')?.value;
   if (!select) return;
@@ -10505,9 +10521,11 @@ function renderChatEffort(providers) {
   // This conversation's own rung wins, when it has one. What the provider
   // stores is the default for a conversation that never chose — and it is
   // shared, so reading it here would show one session another's rung.
-  const effort = session?.effort && session.provider === provider && session.model === model
-    ? session.effort
-    : offered.effort;
+  const effort = carry && efforts.includes(carry)
+    ? carry
+    : (session?.effort && session.provider === provider && session.model === model
+      ? session.effort
+      : offered.effort);
   select.innerHTML = '';
   // A stored rung the model does not offer is shown rather than silently
   // replaced — the same treatment the api provider's own row gives it, because
@@ -10526,7 +10544,7 @@ function renderChatEffort(providers) {
   select.title = disabled
     ? 'This model has no reasoning effort to set'
     : `Reasoning effort for ${model}`;
-  appliedEffort = select.value;
+  if (!carry) appliedEffort = select.value;
   renderChatFast(providers, provider, model);
   renderChatCache(providers, provider, model);
 }

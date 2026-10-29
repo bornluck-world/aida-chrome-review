@@ -75,7 +75,9 @@ function lift({ messages, refuse = false, providers = PROVIDERS } = {}) {
     providerCache: providers,
     chatChoices: () => choices,
     el: (id) => (id === 'chatModel' ? chatModel : null),
-    renderChatEffort: () => steps.push(['effort']),
+    // The rung on show is carried to the new model (D369).
+    shownEffort: () => 'high',
+    renderChatEffort: (_providers, { carry } = {}) => steps.push(['effort', carry]),
     // Apply, as it behaves: the binding becomes the picker's, unless refused.
     applyChatModel: async () => {
       steps.push(['apply', chatModel.value]);
@@ -100,7 +102,7 @@ function lift({ messages, refuse = false, providers = PROVIDERS } = {}) {
     notice: (text) => steps.push(['notice', text]),
   };
   const api = new Function('document', 'Option', 'scope', `
-    let { messages, session, providerCache, chatChoices, el, renderChatEffort, applyChatModel, turn, newId, runTurn, setBusy, syncChatBar, readerSent, notice } = scope;
+    let { messages, session, providerCache, chatChoices, el, shownEffort, renderChatEffort, applyChatModel, turn, newId, runTurn, setBusy, syncChatBar, readerSent, notice } = scope;
     let turnInFlight = false;
     let pendingAsk = null;
     const choiceKey = (c) => \`\${c.provider}::\${c.model}\`;
@@ -170,7 +172,7 @@ test('Continue with nothing written: switches the model as Apply does, then asks
   const { api, steps, scope } = lift({ messages });
   const wrap = node('div');
   await api.continueWith(wrap, 'claude::opus');
-  assert.deepEqual(steps, [['effort'], ['apply', 'claude::opus'], ['run']]);
+  assert.deepEqual(steps, [['effort', 'high'], ['apply', 'claude::opus'], ['run']]);
   assert.deepEqual([scope.session.provider, scope.session.model], ['claude', 'opus'], 'for good');
   assert.equal(wrap.removed, true);
   assert.equal(messages.length, 1, 'no second copy of the question');
@@ -190,7 +192,7 @@ test('Continue refused by Apply, or offered a model gone since, sends nothing', 
   const refused = lift({ messages: [{ role: 'user', content: 'q' }], refuse: true });
   const wrap = node('div');
   await refused.api.continueWith(wrap, 'claude::opus');
-  assert.deepEqual(refused.steps, [['effort'], ['apply', 'claude::opus']]);
+  assert.deepEqual(refused.steps, [['effort', 'high'], ['apply', 'claude::opus']]);
   assert.equal(wrap.removed, false);
 
   const gone = lift({ messages: [{ role: 'user', content: 'q' }] });
