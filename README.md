@@ -1058,6 +1058,16 @@ other conversation**, with its own instruction, skills, tools, memory and
 history. The question is marked "Asked by ‹conversation›" there, and only the
 final reply comes back.
 
+- **Compacted after each task.** When a call ends `done`, the agent compacts
+  that conversation itself, as the Chat List's Compact does. What it did
+  becomes its summary, so being asked again and again doesn't fill its
+  window.
+  - It uses the conversation's own model, or the one that just answered when
+    it has none.
+  - The asking conversation gets its answer first. A call to the same agent
+    made while the summary is being written waits for it rather than
+    answering `busy`.
+  - A task that stopped or failed isn't compacted.
 - **On or off.** The tick beside `#a1` decides whether the model may ask
   that row. Unticked, the row stays, greyed out with its settings, and the
   model isn't offered it. The other rows keep their numbers, so with `#a2` off

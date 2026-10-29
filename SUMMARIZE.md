@@ -361,6 +361,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D362](#d362) | Each agent row shows its conversation and model in words, before the flag | 2026-10-30 |
 | [D363](#d363) | A prompt task can choose its model, and can send the prompt alone (Prompt only) | 2026-10-30 |
 | [D364](#d364) | A failed turn offers Continue with another model, which switches the conversation and carries on | 2026-10-30 |
+| [D365](#d365) | A conversation asked as an agent is compacted after each task it finishes | 2026-10-30 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19812,3 +19813,65 @@ Checked:
   failure is the macOS dialog-app timeout (CHECKLIST `fix(tests)`).
 - **Not tried in a real browser.**
 - **Live:** needs an extension reload.
+
+## D365
+
+**A conversation asked as an agent is compacted after each task it finishes.** 2026-10-30.
+
+Asked: "every time agent finish a task with summary (call auto compact)".
+Agreed: after agent tasks only, not after scheduled tasks. Last of D361 to
+D365.
+
+**Why.** Automatic compaction lived only in the panel, at 90% of the window. A
+conversation asked as an agent runs with no panel, so it never compacted, and
+every call added to its history until the window was full.
+
+**The shared part** (`agent/src/routes/chat.js`):
+- `compactTranscript` moved out of `chatRoutes` to module level, as
+  `compactTranscript(ctx, body)`.
+- The Chat List route's work (D353) is now `compactStoredSession(ctx,
+  sessionId, { id, provider, model })`. It has the same checks, the same
+  record and the same announce, and answers `{ ok, … }` instead of writing a
+  response.
+  - `provider` and `model` pick the model that writes the summary; left out,
+    it's the conversation's own.
+  - The route is now a thin caller.
+- `runChatTurn` passes it to `askAgent` as `compact`, as `runTurn` is passed,
+  because importing it would make a cycle.
+
+**After a call** (`agent/src/chat/delegate.js`):
+- When the child's turn ends `done`, `compactAfterTask` starts the compaction
+  before the parent is answered, so its lock is taken in the same step. The
+  parent isn't kept waiting for it.
+- **Model:** the child's own. If the child has no model of its own, the one
+  that just answered.
+- **Waiting:** `runningCalls` keeps a `settling` promise per child. The next
+  call to that child awaits it before taking a slot, instead of being
+  answered `busy`.
+- **Failures:**
+  - a failed compaction is logged as `agent_compact_failed` and leaves the
+    child as it was;
+  - "nothing to compact" isn't treated as a failure.
+  - This differs from the plan, which said it would also be shown as a note
+    in the child. Only the log has it.
+- A call that ends `stopped` or `failed` isn't compacted.
+- Scheduled tasks aren't covered, as agreed.
+
+Checked:
+- **Tests:** 5 new in `ask-agent.test.js`:
+  - compacted with the child's own model, covering everything, with the
+    parent's answer unaffected;
+  - with no model of its own, the one that answered;
+  - with a model of its own, that one, even when the attachment answered
+    with another;
+  - a failed task isn't compacted;
+  - a second call made while the summary is held waits, and both end
+    `done`, in the order task, summary, task.
+  - The child stubs in `ask-agent` and `agent-parallel` now keep summarising
+    calls apart from the child's turns, so call counts and the concurrency
+    cap measure turns.
+- **Mutation-checked:** 7 mutations, each caught. The 7th was caught only
+  after adding the own-model case.
+- **Full suite:** 2,099 total, 2,083 passing, 1 failing, 14 skipped. The
+  failure is the macOS dialog-app timeout (CHECKLIST `fix(tests)`).
+- **Live:** needs an agent restart.

@@ -15,6 +15,13 @@ import { join } from 'node:path';
 
 const auth = (agent) => ({ authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(check, ms = 3_000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('condition never held');
+    await wait(5);
+  }
+}
 
 function withProviders(agent, providers) {
   const byName = new Map(providers.map((p) => [p.name, p]));
@@ -90,13 +97,23 @@ function executingParent({ call }) {
 
 function childProvider({ name = 'child', reply = 'child answer', everyMs = 5, chunks = null, before = null } = {}) {
   const calls = [];
+  const summaries = [];
   return {
     calls,
+    summaries,
     name,
     type: 'stub',
     model: 'c-1',
     supportsTools: true,
     async *stream({ messages, system, tools, model, signal }) {
+      // The summary written after each task (D365): kept apart, so `calls`
+      // stays the child's turns.
+      if (String(system).startsWith('Summarise the conversation')) {
+        summaries.push({ messages, system, model });
+        yield { type: 'text', text: `summary by ${name}` };
+        yield { type: 'done', stopReason: 'end_turn' };
+        return;
+      }
       calls.push({ messages, system, tools: (tools ?? []).map((t) => t.name), model });
       if (before) {
         for await (const event of before({ messages, signal })) yield event;
@@ -689,4 +706,123 @@ test('an agent switched off is not offered, the others keep their names, and nam
   withProviders(agent, [quiet, child]);
   await ask(agent, a.id);
   assert.equal(quiet.seen.rounds[0].tools.some((x) => x.name === 'ask_agent'), false);
+});
+
+/* ---------- compacted after each task (D365) ---------- */
+
+test('after a task it finished, the child is compacted with its own model; the parent\'s answer is not held for it', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const child = childProvider();
+  const parent = parentProvider({ call: { agent: '#a1', task: 'find the price' } });
+  withProviders(agent, [parent, child]);
+  const { a, b } = twoConversations(agent);
+
+  await ask(agent, a.id);
+  assert.equal(parent.seen.result.status, 'done');
+  assert.equal(parent.seen.result.reply, 'child answer');
+  await waitFor(() => (agent.ctx.sessions.get(b.id).compactions ?? []).length === 1);
+  const record = agent.ctx.sessions.get(b.id);
+  assert.equal(record.shortMemory, 'summary by child');
+  const [group] = record.compactions;
+  assert.deepEqual([group.provider, group.model], ['child', 'c-1'], "the child's own model");
+  assert.equal(group.covers.length, record.messages.length, 'everything so far, the task included');
+  assert.equal(child.summaries.length, 1);
+  assert.match(child.summaries[0].messages[0].content, /find the price/);
+});
+
+test('a child with no model of its own is compacted with the one that just answered', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const child = childProvider();
+  const other = childProvider({ name: 'other' });
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
+  withProviders(agent, [parent, child, other]);
+  const { a, b } = twoConversations(agent, { attach: { provider: 'other', model: 'o-7' }, child: { provider: null, model: null } });
+
+  await ask(agent, a.id);
+  assert.equal(parent.seen.result.status, 'done');
+  await waitFor(() => (agent.ctx.sessions.get(b.id).compactions ?? []).length === 1);
+  assert.deepEqual([other.summaries.length, child.summaries.length], [1, 0]);
+  assert.equal(other.summaries[0].model, 'o-7');
+});
+
+test('a task that failed is not compacted', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const child = childProvider({
+    // eslint-disable-next-line require-yield
+    async *before() { throw new ProviderError('upstream_failed', 'down'); },
+  });
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
+  withProviders(agent, [parent, child]);
+  const { a, b } = twoConversations(agent);
+
+  await ask(agent, a.id);
+  assert.equal(parent.seen.result.status, 'failed');
+  await wait(50);
+  assert.equal(child.summaries.length, 0);
+  assert.equal((agent.ctx.sessions.get(b.id).compactions ?? []).length, 0);
+});
+
+test('asked again while that compaction is still being written, the call waits for it instead of answering busy', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const order = [];
+  let releaseSummary = () => {};
+  const child = childProvider();
+  const plain = child.stream;
+  child.stream = async function* stream(args) {
+    if (String(args.system).startsWith('Summarise the conversation')) {
+      order.push('summary started');
+      await new Promise((r) => { releaseSummary = r; });
+      order.push('summary done');
+    } else {
+      order.push('task');
+    }
+    yield* plain.call(this, args);
+  };
+  // Asks #a1 twice, one round after the other.
+  const results = [];
+  const parent = {
+    name: 'parent',
+    type: 'stub',
+    model: 'p-1',
+    supportsTools: true,
+    async *stream({ messages }) {
+      const last = messages.at(-1);
+      const part = Array.isArray(last?.content) ? last.content.find((p) => p.type === 'tool_result') : null;
+      if (part) results.push(JSON.parse(part.content));
+      if (results.length < 2) {
+        if (results.length === 1) setTimeout(() => releaseSummary(), 80);
+        yield { type: 'tool_use', id: `call-${results.length + 1}`, name: 'ask_agent', input: { agent: '#a1', task: `task ${results.length + 1}` } };
+        yield { type: 'done', stopReason: 'tool_use' };
+        return;
+      }
+      yield { type: 'text', text: 'both done' };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  };
+  withProviders(agent, [parent, child]);
+  const { a } = twoConversations(agent);
+
+  await ask(agent, a.id);
+  assert.deepEqual(results.map((r) => r.status), ['done', 'done'], 'the second was not answered busy');
+  assert.deepEqual(order.slice(0, 4), ['task', 'summary started', 'summary done', 'task'], 'it waited for the summary');
+});
+
+test('a child with a model of its own is compacted with it, even when the attachment answered with another', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const child = childProvider();
+  const other = childProvider({ name: 'other' });
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
+  withProviders(agent, [parent, child, other]);
+  const { a, b } = twoConversations(agent, { attach: { provider: 'other', model: 'o-7' } });
+
+  await ask(agent, a.id);
+  assert.equal(other.calls.length, 1, 'the attachment\'s model answered');
+  await waitFor(() => (agent.ctx.sessions.get(b.id).compactions ?? []).length === 1);
+  assert.deepEqual([child.summaries.length, other.summaries.length], [1, 0], "the child's own wrote the summary");
 });

@@ -197,6 +197,31 @@ export function agentTool(ctx, session, { delegated = false, provider = null } =
   };
 }
 
+/**
+ * Compact a child after a task it finished (D365), so being asked again and
+ * again does not fill its window: what it did becomes its summary, as the
+ * Chat List's Compact makes one.
+ *
+ * Started here, before the parent is answered, so the lock is taken in the
+ * same step and nothing slips in first; the parent is not kept waiting for
+ * it. With the child's own model, or with the one that just answered when it
+ * has none. A failure is logged and leaves the child as it was; "nothing to
+ * compact" is not one.
+ */
+function compactAfterTask(state, compact, child, { provider, model }) {
+  const writer = child.provider ? {} : { provider: provider.name, model };
+  const going = Promise.resolve(compact(child.id, writer))
+    .then((done) => {
+      if (done?.ok) log.info('agent_compacted', { sessionId: child.id, covers: done.replaced });
+      else if (done?.error !== 'nothing_to_compact') log.warn('agent_compact_failed', { sessionId: child.id, error: done?.error ?? null, detail: done?.detail ?? null });
+    })
+    .catch((err) => log.warn('agent_compact_failed', { sessionId: child.id, message: err?.message }))
+    .finally(() => {
+      if (state.settling.get(child.id) === going) state.settling.delete(child.id);
+    });
+  state.settling.set(child.id, going);
+}
+
 /** Not running a turn and not compacting. */
 export function isFree(ctx, id) {
   if (!ctx.sessions?.get(id)) return false;
@@ -219,7 +244,9 @@ const runningByCtx = new WeakMap();
 function runningCalls(ctx) {
   let state = runningByCtx.get(ctx);
   if (!state) {
-    state = { calls: new Map(), claimed: new Set(), waiters: new Set() };
+    // `settling`: the compaction each child is having after its last task
+    // (D365), by conversation, so the next call waits for it.
+    state = { calls: new Map(), claimed: new Set(), waiters: new Set(), settling: new Map() };
     runningByCtx.set(ctx, state);
   }
   return state;
@@ -352,7 +379,7 @@ function saveReply(ctx, { parentSession, who, task, reply, callId }) {
  * passed in rather than imported: they live in `routes/chat.js`, which imports
  * this file.
  */
-export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [], input, runTurn, validate, room = null }) {
+export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [], input, runTurn, validate, compact = null, room = null }) {
   const name = typeof input?.agent === 'string' ? input.agent.trim() : '';
   const task = typeof input?.task === 'string' ? input.task.trim() : '';
   const callId = `a-${randomUUID()}`;
@@ -428,6 +455,11 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
 
   const { maxRunning } = agentLimits(ctx.config);
   const state = runningCalls(ctx);
+  // The compaction that followed this child's last task is waited for, not
+  // answered busy (D365): it is the end of that task, and asking again
+  // straight after is the ordinary case.
+  const settling = state.settling.get(child.id);
+  if (settling) await settling;
   const slot = await takeSlot(state, callId, parentTurn, maxRunning);
   if (slot === 'limit') {
     return finish({ status: 'limit', agent: who.name, detail: `${state.calls.size} subagents are already running; at most ${maxRunning} run at once.` });
@@ -594,6 +626,7 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
         : `The whole reply is in the conversation "${child.title}".`);
   }
   progress('ended', { state: status });
+  if (status === 'done' && compact) compactAfterTask(state, compact, child, { provider, model });
   return finish({
     status,
     agent: who.name,

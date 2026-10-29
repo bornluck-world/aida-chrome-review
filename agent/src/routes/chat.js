@@ -959,6 +959,8 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         input,
         runTurn: (options) => runChatTurn(ctx, options),
         validate: validateBody,
+        // After a task it finished, the child is compacted (D365).
+        compact: (id, options) => compactStoredSession(ctx, id, options),
         room: roomLeft,
       });
     }
@@ -1323,6 +1325,182 @@ export function followTurn(ctx, turnId, stream) {
   return true;
 }
 
+/**
+ * Summarise a transcript, holding the conversation's lock while it runs:
+ * the work of `/chat/compact`, shared with `/sessions/:id/compact` (D353),
+ * which builds the transcript from the record instead of being sent it.
+ * Answers `{ summary, replaced, model }`, or `{ status, error, detail }`.
+ */
+async function compactTranscript(ctx, body) {
+  let provider;
+  try {
+    provider = ctx.providers.resolve(body.provider);
+  } catch (err) {
+    return { status: 400, error: err.code, detail: err.message };
+  }
+
+  /**
+   * The earlier summary at the head of the transcript, under its own label.
+   *
+   * A compaction now supersedes the one before it rather than being appended
+   * to it: the panel sends what the last one produced, and what comes back
+   * stands for the whole conversation to date. Appending was a workaround for
+   * this being absent — with no way to carry the first summary forward,
+   * keeping both was the only way not to lose it.
+   */
+  const earlier = (body.summary ?? '').trim();
+  const lines = body.messages
+    // `flatten`, not the value: content may be parts rather than a string,
+    // and interpolating an array of them gave `User: [object Object]` — the
+    // question's text lost from the summary, silently, on any turn that
+    // carried a picture. An image becomes a note that one was there, which
+    // is what stops "what does this say" reading as incoherence.
+    .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${flatten(m.content)}`)
+    .join('\n\n');
+  const transcript = earlier
+    ? `Summary of earlier conversation:\n${earlier}\n\nConversation since:\n\n${lines}`
+    : lines;
+
+  /*
+   * The instruction, which is the only part of the call that differs
+   * between summarising a conversation and describing one command.
+   */
+  const system =
+    'Summarise the conversation below so it can replace the full transcript. '
+    + 'Keep decisions, facts established, file paths, names and numbers exactly. '
+    + 'Drop pleasantries and repetition. Write it as notes, not prose, and do not '
+    + 'add anything that is not in the transcript.'
+    // Evidence is on the wire now, so it is in front of this model: a
+    // turn carries what it ran and what came back. The distinction is
+    // the whole value of having it here — "checked the node version" is
+    // the note a summariser writes by default, and "node v22.14.0" is
+    // the one that stops the next turn running the command again.
+    + ' Where a turn records a command it ran, keep what the output'
+    + ' established — the version, the path, the error — rather than'
+    + ' noting that a command was run.'
+    + (earlier
+      // Superseding, not describing. Without this the model writes "the
+      // earlier summary covered setup", and one compaction later the
+      // conversation has forgotten what setup was.
+      ? ' The transcript opens with a summary of earlier conversation.'
+        + ' Carry its facts forward into your summary; do not describe it'
+        + ' or refer to it as a summary.'
+      : '');
+
+  // The caller names its own compaction, so it can stop the one it started
+  // rather than whatever happens to be running. An unnamed compaction still
+  // runs — it simply cannot be interrupted, which is the old behaviour minus
+  // the clock that used to interrupt it.
+  const id = typeof body.id === 'string' && body.id ? body.id : null;
+  const control = new AbortController();
+  /*
+   * Held for the whole compaction, and every device on this conversation is
+   * told (D236).
+   *
+   * A turn started while this runs answers a transcript that is about to be
+   * replaced by a summary of itself, and the two saves then race over which
+   * version of the conversation survives. One device could not do it — the
+   * button that starts a compaction is the one that would have to be free
+   * to send — but a second device could, and nothing said so.
+   */
+  const sessionId = isSessionId(body.sessionId) ? body.sessionId : null;
+  const held = ctx.compactions.start(id, { sessionId, control });
+  if (sessionId) ctx.live?.announceCompacting?.(sessionId, true);
+  // Every device too, not only the room: the Chat List's dot shows it (D352).
+  if (sessionId) ctx.live?.announceActivity?.(sessionId, 'compact');
+
+  // The conversation's model when the caller named one, else the provider's
+  // current choice: one value for the call and for the record, so the record
+  // names the model that wrote the summary, not whatever the shared provider
+  // points at now.
+  const model = namedModel(body, provider) ?? null;
+  let answer;
+  try {
+    answer = await askForSummary(ctx, provider, {
+      text: transcript,
+      system,
+      advice: 'Compact a shorter conversation, or switch to a faster model for this.',
+      signal: control.signal,
+      model,
+      maxTokens: Math.max(Math.floor(outputCeilingFor(provider, model) * 0.8), 1_024),
+    });
+  } finally {
+    // Whatever happened — answered, stopped, threw — this one is no longer
+    // running, and a registry that kept it would let a later stop abort a
+    // controller nothing is listening to. The lock goes with it, in the same
+    // breath: a conversation nobody can send to because of a compaction
+    // nobody is running is worse than the race this prevents.
+    ctx.compactions.done(held);
+    if (sessionId && !ctx.compactions.busy(sessionId)) {
+      ctx.live?.announceCompacting?.(sessionId, false);
+      ctx.live?.announceActivity?.(sessionId, 'compact');
+    }
+  }
+  if (answer.error) return { status: answer.status, error: answer.error, detail: answer.detail };
+
+  log.info('chat_compacted', { provider: provider.name, model, messages: body.messages.length, chars: answer.summary.length });
+  // Which model wrote it, so the compaction record can say. A summary that
+  // lost half a conversation is first of all a question about who produced
+  // it, and the picker has usually moved on by the time anyone asks.
+  return { summary: answer.summary, replaced: body.messages.length, model, provider: provider.name };
+}
+
+/**
+ * Compact one stored conversation where it is, with no panel holding it
+ * (D353): the work of `/sessions/:id/compact`, and of the compaction that
+ * follows an agent's task (D365).
+ *
+ * `provider` and `model` name the model to write the summary with; left out,
+ * the conversation's own. Answers `{ ok: true, compaction, replaced }`, or
+ * `{ ok: false, status, error, detail }`; it never throws.
+ */
+export async function compactStoredSession(ctx, sessionId, { id = null, provider = null, model = null } = {}) {
+  const refuse = (status, error, detail) => ({ ok: false, status, error, detail });
+  if (!isSessionId(sessionId)) return refuse(400, 'invalid_session_id', 'not a session id');
+  const session = ctx.sessions.get(sessionId);
+  if (!session) return refuse(404, 'unknown_session', `No session ${sessionId}.`);
+  if (ctx.compactions.busy(sessionId)) return refuse(409, 'compacting', 'A summary is already being written for it.');
+  if (!isFree(ctx, sessionId) || isClaimed(ctx, sessionId)) {
+    return refuse(409, 'turn_running', 'A turn is running in it. Compact it when the turn ends.');
+  }
+  const tail = liveTail(session);
+  const messages = wireMessages(session, { thinking: true });
+  if (tail.length === 0 || messages.length === 0) return refuse(409, 'nothing_to_compact', 'Everything in it is in the summary already.');
+  const writer = provider ?? session.provider;
+  if (!writer) return refuse(409, 'no_model', 'It has no model to write the summary with. Choose one first.');
+  const named = provider ? model : session.model;
+
+  const done = await compactTranscript(ctx, {
+    provider: writer,
+    ...(named ? { model: named } : {}),
+    messages,
+    ...(session.shortMemory?.trim() ? { summary: session.shortMemory } : {}),
+    id,
+    sessionId,
+  });
+  if (done.error) return refuse(done.status, done.error, done.detail);
+
+  // Read again: a rename or a setting may have landed while it was written.
+  const now = ctx.sessions.get(sessionId);
+  if (!now) return refuse(404, 'unknown_session', 'The conversation was deleted while it was compacted.');
+  const compactions = Array.isArray(now.compactions) ? now.compactions : [];
+  const previous = compactions.filter((g) => (g.kind ?? 'transcript') === 'transcript').at(-1) ?? null;
+  const group = {
+    id: `k-${randomUUID()}`,
+    at: Date.now(),
+    covers: tail.map((m) => m.id),
+    previous: previous?.id ?? null,
+    summary: done.summary,
+    provider: done.provider,
+    ...(done.model ? { model: done.model } : {}),
+  };
+  const saved = ctx.sessions.update(sessionId, { compactions: [...compactions, group], shortMemory: done.summary });
+  await ctx.sessions.flush(sessionId);
+  ctx.live?.announce?.(sessionId, saved.at, null);
+  log.info('session_compacted', { id: sessionId, covers: group.covers.length });
+  return { ok: true, compaction: group, replaced: group.covers.length };
+}
+
 export function chatRoutes(ctx) {
   const router = Router();
 
@@ -1483,125 +1661,6 @@ export function chatRoutes(ctx) {
     });
   });
 
-  /**
-   * Summarise a transcript, holding the conversation's lock while it runs:
-   * the work of `/chat/compact`, shared with `/sessions/:id/compact` (D353),
-   * which builds the transcript from the record instead of being sent it.
-   * Answers `{ summary, replaced, model }`, or `{ status, error, detail }`.
-   */
-  async function compactTranscript(body) {
-    let provider;
-    try {
-      provider = ctx.providers.resolve(body.provider);
-    } catch (err) {
-      return { status: 400, error: err.code, detail: err.message };
-    }
-
-    /**
-     * The earlier summary at the head of the transcript, under its own label.
-     *
-     * A compaction now supersedes the one before it rather than being appended
-     * to it: the panel sends what the last one produced, and what comes back
-     * stands for the whole conversation to date. Appending was a workaround for
-     * this being absent — with no way to carry the first summary forward,
-     * keeping both was the only way not to lose it.
-     */
-    const earlier = (body.summary ?? '').trim();
-    const lines = body.messages
-      // `flatten`, not the value: content may be parts rather than a string,
-      // and interpolating an array of them gave `User: [object Object]` — the
-      // question's text lost from the summary, silently, on any turn that
-      // carried a picture. An image becomes a note that one was there, which
-      // is what stops "what does this say" reading as incoherence.
-      .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${flatten(m.content)}`)
-      .join('\n\n');
-    const transcript = earlier
-      ? `Summary of earlier conversation:\n${earlier}\n\nConversation since:\n\n${lines}`
-      : lines;
-
-    /*
-     * The instruction, which is the only part of the call that differs
-     * between summarising a conversation and describing one command.
-     */
-    const system =
-      'Summarise the conversation below so it can replace the full transcript. '
-      + 'Keep decisions, facts established, file paths, names and numbers exactly. '
-      + 'Drop pleasantries and repetition. Write it as notes, not prose, and do not '
-      + 'add anything that is not in the transcript.'
-      // Evidence is on the wire now, so it is in front of this model: a
-      // turn carries what it ran and what came back. The distinction is
-      // the whole value of having it here — "checked the node version" is
-      // the note a summariser writes by default, and "node v22.14.0" is
-      // the one that stops the next turn running the command again.
-      + ' Where a turn records a command it ran, keep what the output'
-      + ' established — the version, the path, the error — rather than'
-      + ' noting that a command was run.'
-      + (earlier
-        // Superseding, not describing. Without this the model writes "the
-        // earlier summary covered setup", and one compaction later the
-        // conversation has forgotten what setup was.
-        ? ' The transcript opens with a summary of earlier conversation.'
-          + ' Carry its facts forward into your summary; do not describe it'
-          + ' or refer to it as a summary.'
-        : '');
-
-    // The caller names its own compaction, so it can stop the one it started
-    // rather than whatever happens to be running. An unnamed compaction still
-    // runs — it simply cannot be interrupted, which is the old behaviour minus
-    // the clock that used to interrupt it.
-    const id = typeof body.id === 'string' && body.id ? body.id : null;
-    const control = new AbortController();
-    /*
-     * Held for the whole compaction, and every device on this conversation is
-     * told (D236).
-     *
-     * A turn started while this runs answers a transcript that is about to be
-     * replaced by a summary of itself, and the two saves then race over which
-     * version of the conversation survives. One device could not do it — the
-     * button that starts a compaction is the one that would have to be free
-     * to send — but a second device could, and nothing said so.
-     */
-    const sessionId = isSessionId(body.sessionId) ? body.sessionId : null;
-    const held = ctx.compactions.start(id, { sessionId, control });
-    if (sessionId) ctx.live?.announceCompacting?.(sessionId, true);
-    // Every device too, not only the room: the Chat List's dot shows it (D352).
-    if (sessionId) ctx.live?.announceActivity?.(sessionId, 'compact');
-
-    // The conversation's model when the caller named one, else the provider's
-    // current choice: one value for the call and for the record, so the record
-    // names the model that wrote the summary, not whatever the shared provider
-    // points at now.
-    const model = namedModel(body, provider) ?? null;
-    let answer;
-    try {
-      answer = await askForSummary(ctx, provider, {
-        text: transcript,
-        system,
-        advice: 'Compact a shorter conversation, or switch to a faster model for this.',
-        signal: control.signal,
-        model,
-        maxTokens: Math.max(Math.floor(outputCeilingFor(provider, model) * 0.8), 1_024),
-      });
-    } finally {
-      // Whatever happened — answered, stopped, threw — this one is no longer
-      // running, and a registry that kept it would let a later stop abort a
-      // controller nothing is listening to. The lock goes with it, in the same
-      // breath: a conversation nobody can send to because of a compaction
-      // nobody is running is worse than the race this prevents.
-      ctx.compactions.done(held);
-      if (sessionId && !ctx.compactions.busy(sessionId)) {
-        ctx.live?.announceCompacting?.(sessionId, false);
-        ctx.live?.announceActivity?.(sessionId, 'compact');
-      }
-    }
-    if (answer.error) return { status: answer.status, error: answer.error, detail: answer.detail };
-
-    log.info('chat_compacted', { provider: provider.name, model, messages: body.messages.length, chars: answer.summary.length });
-    // Which model wrote it, so the compaction record can say. A summary that
-    // lost half a conversation is first of all a question about who produced
-    // it, and the picker has usually moved on by the time anyone asks.
-    return { summary: answer.summary, replaced: body.messages.length, model, provider: provider.name };
-  }
 
   /**
    * Summarise a conversation so it can be dropped.
@@ -1625,7 +1684,7 @@ export function chatRoutes(ctx) {
       return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
     }
 
-    const done = await compactTranscript(req.body);
+    const done = await compactTranscript(ctx, req.body);
     if (done.error) return res.status(done.status).json({ error: done.error, detail: done.detail });
     res.json({ summary: done.summary, replaced: done.replaced, model: done.model });
   });
@@ -1653,55 +1712,10 @@ export function chatRoutes(ctx) {
    * being written, and with nothing new to summarise.
    */
   router.post('/sessions/:id/compact', async (req, res) => {
-    const sessionId = req.params.id;
-    if (!isSessionId(sessionId)) return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
-    const session = ctx.sessions.get(sessionId);
-    if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${sessionId}.` });
-    if (ctx.compactions.busy(sessionId)) {
-      return res.status(409).json({ error: 'compacting', detail: 'A summary is already being written for it.' });
-    }
-    if (!isFree(ctx, sessionId) || isClaimed(ctx, sessionId)) {
-      return res.status(409).json({ error: 'turn_running', detail: 'A turn is running in it. Compact it when the turn ends.' });
-    }
-    const tail = liveTail(session);
-    const messages = wireMessages(session, { thinking: true });
-    if (tail.length === 0 || messages.length === 0) {
-      return res.status(409).json({ error: 'nothing_to_compact', detail: 'Everything in it is in the summary already.' });
-    }
-    if (!session.provider) {
-      return res.status(409).json({ error: 'no_model', detail: 'It has no model to write the summary with. Choose one first.' });
-    }
-
     const id = typeof req.body?.id === 'string' && req.body.id ? req.body.id : null;
-    const done = await compactTranscript({
-      provider: session.provider,
-      ...(session.model ? { model: session.model } : {}),
-      messages,
-      ...(session.shortMemory?.trim() ? { summary: session.shortMemory } : {}),
-      id,
-      sessionId,
-    });
-    if (done.error) return res.status(done.status).json({ error: done.error, detail: done.detail });
-
-    // Read again: a rename or a setting may have landed while it was written.
-    const now = ctx.sessions.get(sessionId);
-    if (!now) return res.status(404).json({ error: 'unknown_session', detail: 'The conversation was deleted while it was compacted.' });
-    const compactions = Array.isArray(now.compactions) ? now.compactions : [];
-    const previous = compactions.filter((g) => (g.kind ?? 'transcript') === 'transcript').at(-1) ?? null;
-    const group = {
-      id: `k-${randomUUID()}`,
-      at: Date.now(),
-      covers: tail.map((m) => m.id),
-      previous: previous?.id ?? null,
-      summary: done.summary,
-      provider: done.provider,
-      ...(done.model ? { model: done.model } : {}),
-    };
-    const saved = ctx.sessions.update(sessionId, { compactions: [...compactions, group], shortMemory: done.summary });
-    await ctx.sessions.flush(sessionId);
-    ctx.live?.announce?.(sessionId, saved.at, null);
-    log.info('session_compacted', { id: sessionId, covers: group.covers.length });
-    res.json({ compaction: group, replaced: group.covers.length });
+    const done = await compactStoredSession(ctx, req.params.id, { id });
+    if (!done.ok) return res.status(done.status).json({ error: done.error, detail: done.detail });
+    res.json({ compaction: done.compaction, replaced: done.replaced });
   });
 
   /**

@@ -197,6 +197,13 @@ function slowChildren(ms = 120) {
     model: 'c-1',
     supportsTools: true,
     async *stream({ system, signal }) {
+      // The summary written after each task (D365) is not a child turn, and
+      // the cap is about turns: answered at once, and not counted.
+      if (String(system).startsWith('Summarise the conversation')) {
+        yield { type: 'text', text: 'summary' };
+        yield { type: 'done', stopReason: 'end_turn' };
+        return;
+      }
       live.now += 1;
       live.peak = Math.max(live.peak, live.now);
       try {
