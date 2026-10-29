@@ -432,7 +432,8 @@ test('the question rides with the turn, and a started turn is picked up', () => 
   const stored = panelJs.slice(panelJs.indexOf('function storedQuestion('));
   const shape = stored.slice(0, stored.indexOf('\n}\n'));
   assert.match(shape, /m\?\.role === 'user'/);
-  assert.match(shape, /\{ id: m\.id, content: m\.content, at: m\.at \}/);
+  assert.match(shape, /\{ id: m\.id, content: m\.content, at: m\.at, \.\.\.\(m\.continued === true \? \{ continued: true \} : \{\}\) \}/,
+    'and whether Continue sent it (D364)');
   assert.doesNotMatch(shape, /role:/, 'the role is the agent\'s to set');
   const live = panelJs.slice(panelJs.indexOf("if (event?.type === 'turn_started') {"));
   assert.match(live.slice(0, 400), /!port/, 'a device already drawing a turn leaves it alone');

@@ -1469,7 +1469,7 @@ function storedQuestion(list) {
     const m = list[i];
     // A rerun or scheduled command's line is the person's, but it is not a
     // question (D318, D321).
-    if (m?.role === 'user' && !userCommandLine(m)) return { id: m.id, content: m.content, at: m.at };
+    if (m?.role === 'user' && !userCommandLine(m)) return { id: m.id, content: m.content, at: m.at, ...(m.continued === true ? { continued: true } : {}) };
   }
   return undefined;
 }
@@ -3965,7 +3965,7 @@ function runTurn({ followId = null } = {}) {
         // What it managed before the error is still what it did. The last
         // round already wrote itself down; this keeps anything said since.
         recordTurn();
-        offerRetry(turn('error', explain(event)).wrap);
+        offerRecovery(turn('error', explain(event)).wrap, event, { provider: turnProvider, model: turnModel });
         finish();
         break;
       }
@@ -4177,6 +4177,12 @@ function offerRetry(wrap) {
   // is right for Copy and wrong for the one control that says what to do about
   // what just went wrong.
   row.className = 'turn-retry';
+  row.append(retryButton(wrap));
+  wrap.append(row);
+}
+
+/** Try again: the same question, on the same model. */
+function retryButton(wrap) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'linky';
@@ -4190,8 +4196,108 @@ function offerRetry(wrap) {
     wrap.remove();
     runTurn();
   });
-  row.append(button);
-  wrap.append(row);
+  return button;
+}
+
+/**
+ * Failures no other model can help with: the panel, the pairing or the agent
+ * itself. Every other failure is offered Continue (D364).
+ */
+const NOT_THE_MODEL = new Set(['not_paired', 'agent_unreachable', 'extension_stale']);
+
+/** What a continued turn says, when the model had already started its answer. */
+const CONTINUE_TEXT = 'Continue from where you stopped.';
+
+/**
+ * What to do about a failed turn (D364): **Try again**, as before, when no
+ * reply was written yet; and **Continue with [model]**, on any failure that
+ * came from the model's side — a limit reached, a sign-in expired, the
+ * provider down.
+ *
+ * Continue switches the conversation's model for good, exactly as Apply does:
+ * the limit will still be there on the next turn. It then asks again when
+ * nothing was written, or, when part of a reply or some commands were, sends
+ * `CONTINUE_TEXT` so the new model carries on from what is already there —
+ * which it sees, commands and their output included. That line is marked as
+ * Continue's, not the person's typing.
+ *
+ * The list is the chat picker's, less the model that failed, starting at the
+ * first other one.
+ */
+function offerRecovery(wrap, event = {}, failed = {}) {
+  if (!wrap) return;
+  const row = document.createElement('div');
+  row.className = 'turn-retry';
+  if (messages.at(-1)?.role === 'user') row.append(retryButton(wrap));
+
+  const failedModel = failed.model ?? providerCache.find((p) => p.name === failed.provider)?.model ?? '';
+  const failedKey = failed.provider ? `${failed.provider}::${failedModel}` : null;
+  const choices = NOT_THE_MODEL.has(event?.code) ? [] : chatChoices(providerCache).filter((c) => choiceKey(c) !== failedKey);
+  if (choices.length) {
+    const label = document.createElement('span');
+    label.className = 'turn-continue-label';
+    label.textContent = 'Continue with';
+    const select = document.createElement('select');
+    select.className = 'turn-continue-model';
+    select.setAttribute('aria-label', 'Model to continue with');
+    for (const choice of choices) select.append(new Option(choice.label, choiceKey(choice)));
+    select.value = choiceKey(choices[0]);
+    hoverTitle(select, () => chosenText(select));
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.className = 'linky turn-continue';
+    go.textContent = 'Continue';
+    go.title = 'Switch this conversation to that model and carry on';
+    go.addEventListener('click', () => continueWith(wrap, select.value));
+    const group = document.createElement('span');
+    group.className = 'turn-continue-group';
+    group.append(label, select, go);
+    row.append(group);
+  }
+  if (row.children.length) wrap.append(row);
+}
+
+/** Switch to `key` as Apply would, then carry on (D364). */
+async function continueWith(wrap, key) {
+  if (turnInFlight || !session) return;
+  const picker = el('chatModel');
+  if (!picker) return;
+  picker.value = key;
+  if (picker.value !== key) {
+    notice('That model is no longer offered. Choose another.');
+    return;
+  }
+  // As a change in the picker would: the new model's rungs, tier and cache.
+  renderChatEffort(providerCache);
+  await applyChatModel();
+  // Refused: Apply has said why, and nothing is sent on the old model.
+  if (`${session.provider}::${session.model ?? ''}` !== key) return;
+  if (turnInFlight) return;
+  wrap.remove();
+  if (messages.at(-1)?.role === 'user') {
+    runTurn();
+    return;
+  }
+  // Part of a reply is there: a line saying to carry on, and not the box's
+  // attachments, which are for the next thing typed.
+  messages.push({ id: newId('m'), role: 'user', content: CONTINUE_TEXT, at: Date.now(), continued: true });
+  const drawn = turn('user', CONTINUE_TEXT, '', messages.length - 1, messages.at(-1).at);
+  markContinued(drawn);
+  pendingAsk = { id: messages.at(-1).id, wrap: drawn.wrap, text: '', images: [] };
+  // No `readerSent()`: it is Send's alone (flow-ui), and Continue is pressed
+  // on the failed turn, which is already at the end.
+  syncChatBar();
+  setBusy(true);
+  runTurn();
+}
+
+/** A line Continue sent, not the person (D364). */
+function markContinued(t) {
+  const label = t?.wrap?.querySelector('.who > span');
+  if (!label) return;
+  t.wrap.classList.add('is-continued');
+  label.textContent = 'Continue';
+  label.title = 'Sent by Continue with another model, after a failed turn';
 }
 
 function explain(event) {
@@ -7526,6 +7632,8 @@ async function openSessionNow(id, { inPlace = false } = {}) {
       // ran (D321). Kept for the same reason: dropped, a save would turn a
       // scheduled command's line into an empty question.
       ...(typeof m.scheduled === 'string' && m.scheduled ? { scheduled: m.scheduled } : {}),
+      // Sent by Continue after a failed turn (D364), drawn as Continue's.
+      ...(m.continued === true ? { continued: true } : {}),
     });
   }
   // Short-term memory travels with the conversation: a session compacted last
@@ -8198,6 +8306,7 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
     // and stamps as it always did: the row shows what the record holds.
     stampWho(t, m);
     if (m.role === 'user' && m.from?.sessionId) askedBy(t, m.from);
+    if (m.role === 'user' && m.continued === true) markContinued(t);
     const commandLine = userCommandLine(m);
     if (commandLine) markRerunLine(t, commandLine);
     // How much work it took, beside who did it. Written by the turn that made

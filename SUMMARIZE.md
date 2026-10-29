@@ -360,6 +360,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D361](#d361) | Each agent row has an on/off tick; an agent switched off is kept and not offered | 2026-10-29 |
 | [D362](#d362) | Each agent row shows its conversation and model in words, before the flag | 2026-10-30 |
 | [D363](#d363) | A prompt task can choose its model, and can send the prompt alone (Prompt only) | 2026-10-30 |
+| [D364](#d364) | A failed turn offers Continue with another model, which switches the conversation and carries on | 2026-10-30 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19750,3 +19751,64 @@ Checked:
 - **Full suite:** 2,087 total, 2,071 passing, 1 failing, 14 skipped. The
   failure is the macOS dialog-app timeout (CHECKLIST `fix(tests)`).
 - **Live:** needs an agent restart and an extension reload.
+
+## D364
+
+**A failed turn offers Continue with another model, which switches the conversation and carries on.** 2026-10-30.
+
+Asked: "when model hit limit, user can change model to continue". Agreed:
+- the switch is for good;
+- it's offered on every failed turn, not only on limits.
+
+Fourth of D361 to D365.
+
+**What was missing.** A failed turn offered **Try again** only when no reply
+had been written. When the limit came after part of a reply or some commands,
+there was no button at all. Changing the model meant using the picker and
+Apply, then typing something.
+
+**Now** (`extension/sidepanel/panel.js`, panel only):
+- **`offerRecovery`** replaces `offerRetry` on the error card. The
+  dropped-connection note keeps `offerRetry`. The card offers:
+  - **Try again** (`retryButton`, shared) when the conversation ends with the
+    question;
+  - **Continue with [model] Continue**:
+    - the list is the chat picker's, less the model that failed (provider's
+      default resolved), preselected to the first other one, with a tooltip;
+    - not offered for `not_paired`, `agent_unreachable` or `extension_stale`,
+      where no other model helps.
+- **`continueWith`:**
+  1. Sets the chat picker to that model and rebuilds its effort, tier and
+     cache as a picker change does, then calls `applyChatModel`. The
+     conversation's model is switched for good, saved and announced as Apply
+     does.
+  2. Stops if Apply refused it (Apply's notice says why), if the model is no
+     longer in the picker, or if a turn is running.
+  3. **Nothing written:** runs the same question again, with no second copy.
+  4. **Part of a reply:** pushes a user line "Continue from where you
+     stopped." with `continued: true`, then runs the turn. The box's
+     attachments are left for the next thing typed.
+- **Marking the line.** It's drawn as **Continue** (`markContinued`), live and
+  on reload.
+  - `continued` rides on the question through `storedQuestion`.
+  - The agent stores unknown question fields as they are.
+  - It's kept by the load whitelist.
+- It doesn't call `readerSent()`: that scroll is Send's alone (the `flow-ui`
+  guard), and the card is already at the end.
+- README: "When a turn fails: Continue with another model".
+
+Checked:
+- **Tests:** new `continue-ui.test.js`, 7 tests, with the code lifted:
+  - what the row offers, and which failures get Continue;
+  - after part of a reply, only Continue, and no row when nothing else is
+    offered;
+  - Continue with nothing written, and after part of a reply;
+  - refused, gone, or a turn running: nothing is sent;
+  - the mark on reload.
+  - `chat-ui` and `session-sync` assertions updated for `retryButton`,
+    `offerRecovery` and `continued`.
+- **Mutation-checked:** 12 mutations, each caught.
+- **Full suite:** 2,094 total, 2,078 passing, 1 failing, 14 skipped. The
+  failure is the macOS dialog-app timeout (CHECKLIST `fix(tests)`).
+- **Not tried in a real browser.**
+- **Live:** needs an extension reload.

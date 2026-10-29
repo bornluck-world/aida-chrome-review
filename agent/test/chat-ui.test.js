@@ -1536,11 +1536,15 @@ test('a failed turn offers to run itself again, and only when that is honest', (
   // saying something has recorded that half, so retrying would either
   // duplicate it or throw it away.
   assert.match(body, /messages\.at\(-1\)\?\.role !== 'user'/);
-  assert.match(body, /if \(turnInFlight\) return;/, 'and never on top of a running turn');
-  assert.match(body, /runTurn\(\);/);
+  // The button itself, shared with Continue's row (D364).
+  const button = panelJs.slice(panelJs.indexOf('function retryButton(wrap)'));
+  const press = button.slice(0, button.indexOf('\n}\n'));
+  assert.match(press, /if \(turnInFlight\) return;/, 'and never on top of a running turn');
+  assert.match(press, /runTurn\(\);/);
 
-  // Offered by both endings a turn can have without a reply.
-  assert.match(panelJs, /offerRetry\(turn\('error', explain\(event\)\)\.wrap\)/);
+  // Offered by both endings a turn can have without a reply: a failure,
+  // with Continue beside it (D364), and a dropped connection.
+  assert.match(panelJs, /offerRecovery\(turn\('error', explain\(event\)\)\.wrap, event, \{ provider: turnProvider, model: turnModel \}\)/);
   assert.match(panelJs, /offerRetry\(turn\('note', 'The connection to the agent dropped/);
 
   // Not `.turn-actions`, which is hidden until its turn is hovered — right for

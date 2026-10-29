@@ -1027,6 +1027,22 @@ rather than trusting the model's account of it.
 > about, but instructions are not a boundary. `"disabled": ["browser-control"]`
 > is, and so is running your automation browser on a separate profile.
 
+### When a turn fails: Continue with another model
+
+A failed turn's card offers **Try again** (the same question on the same model,
+only when no reply was written yet) and **Continue with [model] Continue**. The
+second one is offered on any failure from the model's side: a usage or rate
+limit, an expired sign-in, the provider down. The list is the chat picker's,
+without the model that failed.
+
+- **Continue switches the conversation's model for good**, exactly as Apply
+  does, since a limit will still be there on the next turn.
+- **Nothing written yet:** it asks the same question again.
+- **Part of a reply or some commands written:** it sends "Continue from where
+  you stopped.", drawn as **Continue**'s line rather than yours. The new model
+  sees everything so far, commands and their output included.
+- Not offered when the problem is the panel, the pairing or the agent itself.
+
 ### Agents
 
 Any conversation can be attached to another as a **subagent**. Open **Agents**
