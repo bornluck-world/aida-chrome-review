@@ -364,6 +364,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D365](#d365) | A conversation asked as an agent is compacted after each task it finishes | 2026-10-30 |
 | [D366](#d366) | Prompt only becomes Ping, a third kind of scheduled task beside Prompt and Command | 2026-10-30 |
 | [D367](#d367) | Overview's Agents names the model an agent on its own model answers with | 2026-10-30 |
+| [D368](#d368) | `list_tasks` names the model each prompt or ping is sent with | 2026-10-30 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19973,3 +19974,28 @@ Checked:
 - **Mutation-checked:** 2 mutations (the named model, the Overview redraw),
   each caught.
 - **Live:** needs an extension reload.
+
+## D368
+
+**`list_tasks` names the model each prompt or ping is sent with.** 2026-10-30.
+
+Asked: "list task also add models". Since D363 a task can choose its own
+model in the panel, but the model's task lists never said which: a task
+the user moved to another model read the same as one on the conversation's.
+
+**The model's tools** (`agent/src/chat/house-tools.js`):
+- `taskModelWords`: a prompt's or ping's model in words, as the agent lists
+  write it: "p-9 via p", "its default model via p" for a provider with no
+  model chosen, or "this conversation's model". A command has none.
+- `list_tasks` (and `update_task`'s answer, which is the same record) gains
+  `model` on every prompt and ping. Its description says so.
+- The short list in `schedule_task`'s description adds "with p-9 via p" only
+  to a task that chose a model, so the line stays short for the rest.
+- The model still can't set a task's model.
+
+Checked:
+- **Tests:** `house-tools.test.js`, 1 new: the three wordings in
+  `list_tasks`, and the short list naming a chosen model and not the
+  conversation's.
+- **Mutation-checked:** 2 mutations (the field, the short line), each caught.
+- **Live:** needs an agent restart.

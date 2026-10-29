@@ -257,11 +257,22 @@ function removeAgentTool(ctx, session) {
   };
 }
 
+/**
+ * The model a prompt or ping is sent with, in words (D368): its own choice
+ * (D363), else this conversation's. Null for a command, which runs none.
+ */
+function taskModelWords(task) {
+  if (task.kind === 'command') return null;
+  return task.provider ? `${task.model ?? 'its default model'} via ${task.provider}` : 'this conversation\'s model';
+}
+
 function taskLine(task) {
   const when = task.when === 'every' ? `every \`${task.cron}\`` : `at ${localStamp(task.at)}`;
   const what = task.kind;
   const label = task.description ? `${task.description}: ` : '';
-  return `- ${task.id}: ${when} — ${what} ${label}"${oneLine(task.text, TEXT_IN_LIST)}" (${task.enabled === false ? 'off' : 'on'})`;
+  // Only a model the task chose: the rest go with this conversation's.
+  const model = task.provider ? ` with ${taskModelWords(task)}` : '';
+  return `- ${task.id}: ${when} — ${what} ${label}"${oneLine(task.text, TEXT_IN_LIST)}"${model} (${task.enabled === false ? 'off' : 'on'})`;
 }
 
 /** A task as `list_tasks` and `update_task` hand it to the model: times local, text whole. */
@@ -271,7 +282,7 @@ function taskRead(task) {
     id: task.id,
     kind: task.kind,
     text: text.length > TEXT_IN_READ ? `${text.slice(0, TEXT_IN_READ - 1)}…` : text,
-    ...(task.kind === 'command' ? { shell: task.shell ?? null } : {}),
+    ...(task.kind === 'command' ? { shell: task.shell ?? null } : { model: taskModelWords(task) }),
     when: task.when,
     ...(task.when === 'at' ? { at: localStamp(task.at) } : { cron: task.cron }),
     next: Number.isFinite(task.next) ? localStamp(task.next) : null,
@@ -333,7 +344,8 @@ function listTool(ctx, session) {
   return {
     name: LIST_TOOL,
     description:
-      'Read this conversation\'s scheduled tasks in full: the whole text, when each runs next, '
+      'Read this conversation\'s scheduled tasks in full: the whole text, the model a prompt or ping '
+      + 'is sent with, when each runs next, '
       + 'whether it is on, when it last ran and any error it hit, and whether it is running now.',
     input_schema: { type: 'object', properties: {} },
   };

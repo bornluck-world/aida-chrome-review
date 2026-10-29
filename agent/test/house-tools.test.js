@@ -564,6 +564,29 @@ test('list_tasks reads this conversation\'s tasks in full, and is offered only o
   assert.match(task.next, /^\d{4}-\d{2}-\d{2} 09:00$/);
 });
 
+test('list_tasks names the model each prompt or ping is sent with; the short list names a chosen one', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const model = scripted([[{ name: 'list_tasks', input: {} }]]);
+  withProviders(agent, [model]);
+  const a = conversation(agent, { autoTasks: true });
+  const at = Date.now() + 3_600_000;
+  const own = agent.ctx.scheduler.add({ sessionId: a.id, text: 'own', when: 'at', at });
+  const chosen = agent.ctx.scheduler.add({ sessionId: a.id, kind: 'ping', text: 'chosen', provider: 'p', model: 'p-9', when: 'at', at });
+  const fallback = agent.ctx.scheduler.add({ sessionId: a.id, text: 'default', provider: 'p', when: 'at', at });
+
+  await send(agent, a.id);
+  const read = Object.fromEntries(model.seen.results[0][0].tasks.map((x) => [x.id, x.model]));
+  assert.deepEqual(read, {
+    [own.id]: 'this conversation\'s model',
+    [chosen.id]: 'p-9 via p',
+    [fallback.id]: 'its default model via p',
+  });
+  const listed = model.seen.defs[0].find((d) => d.name === 'schedule_task').description;
+  assert.match(listed, new RegExp(`${chosen.id}: .*"chosen" with p-9 via p \\(on\\)`));
+  assert.match(listed, new RegExp(`${own.id}: .*"own" \\(on\\)`), 'the conversation\'s own is not spelled out in the short list');
+});
+
 test('update_task changes only what it is given, and refuses what it cannot read', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
