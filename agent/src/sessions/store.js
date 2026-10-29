@@ -145,6 +145,9 @@ function agentRow(a) {
   const row = { id: a.id, provider: a.provider ?? null, model: a.model ?? null };
   if (a.provider && typeof a.effort === 'string' && a.effort) row.effort = a.effort;
   if (a.provider && a.cacheTtl === '1h') row.cacheTtl = '1h';
+  // Switched off in the Agents tab: kept, with its settings, and not offered.
+  // Absent is on, so a list saved before this reads as it did.
+  if (a.off === true) row.off = true;
   return row;
 }
 

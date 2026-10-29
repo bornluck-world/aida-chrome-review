@@ -121,6 +121,13 @@ test('the attached agents, numbered as the Agents tab numbers them, with their m
   assert.deepEqual(overviewAgentLines(null, list), [['None attached — add one on the Agents tab.', 'idle']]);
 });
 
+test('an agent switched off is listed with "off", greyed', () => {
+  const { overviewAgentLines } = lift();
+  assert.deepEqual(overviewAgentLines([{ id: 'c-b', provider: null, model: null, off: true }], [{ id: 'c-b', title: 'Scout' }]), [
+    ['#a1 Scout · its own model · off', 'idle'],
+  ]);
+});
+
 test('refresh reads this conversation\'s live turn, newest first, and ticks only while one runs', async () => {
   const turns = [
     { sessionId: 'c-other', state: 'running', startedAt: 9 },

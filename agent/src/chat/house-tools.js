@@ -204,7 +204,8 @@ function updateAgentTool(ctx, session) {
   if (!agents.length) return null;
   const choices = agentChoices(ctx, session);
   const rows = agents.map((a) => `- ${a.name}: "${oneLine(a.child.title, TITLE_CHARS)}" (${a.id}) — `
-    + (a.provider ? `${a.model ?? 'its default model'} via ${a.provider}` : 'its own model')).join('\n');
+    + (a.provider ? `${a.model ?? 'its default model'} via ${a.provider}` : 'its own model')
+    + (a.off ? ' (switched off by the user)' : '')).join('\n');
   const others = choices.length
     ? choices.map((s) => `- ${s.id}: "${oneLine(s.title, TITLE_CHARS)}"`).join('\n')
     : '(none)';

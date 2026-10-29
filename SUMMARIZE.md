@@ -357,6 +357,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D358](#d358) | A web-panel page with a stale CSRF token reloads itself instead of failing every change | 2026-10-28 |
 | [D359](#d359) | A compaction record names the model that wrote the summary, not the provider's current one | 2026-10-29 |
 | [D360](#d360) | Hover tooltips name the conversation and model in full on the Agents tab and the Chat List | 2026-10-29 |
+| [D361](#d361) | Each agent row has an on/off tick; an agent switched off is kept and not offered | 2026-10-29 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19563,3 +19564,64 @@ Checked:
 - **Not checked in a real browser:** native tooltips don't show in headless
   Chrome.
 - **Live:** needs an extension reload.
+
+## D361
+
+**Each agent row has an on/off tick; an agent switched off is kept and not offered.** 2026-10-29.
+
+Asked: "agent tab -> agent put a checkbox for selecting can use this agent or
+not". This is the first of five agreed changes (D361 to D365).
+
+**Stored:**
+- `off: true` on the agent entry (`agentRow` in `sessions/store.js`). A
+  missing value means on, so lists saved before this read as they did.
+- `invalidPatch` refuses an `off` that isn't true or false.
+- It travels in the meta like the rest of the list, so other devices follow.
+
+**What the model sees** (`chat/delegate.js`):
+- `attachedAgents` carries `off`, and `agentTool` offers only the rows that
+  are on.
+- Names stay tied to the row's position: with `#a1` off, the model is offered
+  `#a2` and `#a3`. An earlier "ask #a3" in the transcript still means the same
+  conversation.
+- With every row off, there's no `ask_agent` at all.
+- A model that names an off row anyway gets `status: 'off'`, "switched off in
+  the Agents tab. Only the user switches it on.", and nothing is asked of the
+  child.
+- `update_agent`'s list marks a row "(switched off by the user)". The tool
+  copies the row whole, so a model change made through it keeps the row off.
+
+**Panel** (`extension/sidepanel/panel.js`, `panel.css`):
+- The tick sits in the same cell as `#aN`, a `label.agent-handle` holding
+  `.agent-on` and `.agent-name`, so the grid keeps its four columns.
+- **A row that is off** is greyed (`.is-off`) and keeps every control.
+- **A change of conversation or model keeps `off`** (`keepOff`), and so
+  does `saveAgents`.
+- **Counts:** the tab's count reads "2 of 8 · 1 off". Overview's agent lines
+  end in "· off", greyed.
+- README: an "On or off" point under Agents.
+
+Checked:
+- **Tests:** 5 new.
+  - `ask-agent.test.js`:
+    - an off row is not offered and the others keep their names;
+    - naming it answers `off`, and the child is never asked;
+    - with every row off, there's no `ask_agent`.
+  - `agents-attach.test.js`: stored as `off`, absent when on, refused when
+    not boolean, and announced.
+  - `agents-ui.test.js`:
+    - the tick, the grey, the count, saving on and off;
+    - `off` kept through a change of conversation or model;
+    - `saveAgents` keeps `off`.
+  - `overview-now.test.js`: the "· off" line.
+- **Mutation-checked:** 8 mutations, each caught.
+- **Full suite:** 2,076 total, 14 skipped, over four runs.
+  - **Run 1:** 1 failure, the known ask-agent "stopping the child alone…".
+  - **Runs 2 to 4:** 1 to 2 failures each, from the two macOS dialog-app
+    tests in `file-pick.test.js`, which time out while LaunchServices
+    launches a real app under load. Run 2 also failed the ask-agent test,
+    and a scheduler-every test failed in one run.
+  - All of them pass on their own: ask-agent 5 of 5, scheduler 3 of 3,
+    file-pick with and without this change. None touches what changed here.
+    The dialog tests are a new CHECKLIST `fix(tests)` item.
+- **Live:** needs an agent restart and an extension reload.

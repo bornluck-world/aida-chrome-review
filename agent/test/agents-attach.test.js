@@ -177,3 +177,27 @@ test('/health says how many agents a conversation may attach, from config.json',
   t.after(() => raised.close());
   assert.deepEqual((await (await raised.fetch('/health')).json()).agents, { maxAttached: 12 });
 });
+
+test('a row can be switched off: stored as off, absent when on, refused when not true or false, and it reaches other devices', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const a = agent.ctx.sessions.create({ title: 'A' });
+  const b = agent.ctx.sessions.create({ title: 'B' });
+  const c = agent.ctx.sessions.create({ title: 'C' });
+  const metas = [];
+  const announce = agent.ctx.live.announceMeta;
+  agent.ctx.live.announceMeta = (...args) => { metas.push(args); return announce?.(...args); };
+
+  const ok = await patch(agent, a.id, { agents: [{ id: b.id, off: true }, { id: c.id, off: false }] });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(agent.ctx.sessions.get(a.id).agents, [
+    { id: b.id, provider: null, model: null, off: true },
+    { id: c.id, provider: null, model: null },
+  ]);
+  assert.ok(metas.length >= 1, 'a setting change, told to the other devices');
+  assert.deepEqual(attachedAgents(agent.ctx, agent.ctx.sessions.get(a.id)).map((x) => [x.name, x.off]), [['#a1', true], ['#a2', false]]);
+
+  const refused = await patch(agent, a.id, { agents: [{ id: b.id, off: 'yes' }] });
+  assert.equal(refused.status, 400);
+  assert.match(refused.body.detail, /off must be true or false/);
+});

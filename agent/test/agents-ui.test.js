@@ -158,8 +158,9 @@ test('each row is its #aN, a conversation and a model, then ↻ and ×', () => {
   const { rows } = liftAgents({ agents: [{ id: 'c-b' }, { id: 'c-c', provider: 'other', model: 'o-9' }], list, choices });
   assert.equal(rows.length, 2);
   // The name the model calls it by, which is the row's place in the list.
-  assert.deepEqual(rows.map((row) => row.children[0].textContent), ['#a1', '#a2']);
+  assert.deepEqual(rows.map((row) => row.children[0].querySelector('.agent-name').textContent), ['#a1', '#a2']);
   assert.equal(rows[0].children[0].className, 'agent-handle');
+  assert.equal(rows[0].children[0].children[0].className, 'agent-on', 'its on/off tick, in the same cell');
   for (const row of rows) {
     assert.equal(row.children[1].className, 'agent-conversation');
     // The model's cell holds the model and, beside it, any rung or cache length.
@@ -784,4 +785,35 @@ test('an agent\'s rung and cache length name the model they are for', () => {
   const cell = rows[0].children[2];
   assert.equal(cell.querySelector('.agent-effort').title, 'Reasoning effort for claude · opus');
   assert.match(cell.querySelector('.agent-cache').title, /this agent’s prompt cache, on claude · opus\. 5m/);
+});
+
+test('each row has an on/off tick: unticked is saved as off, greyed, counted, and kept through a change of conversation or model', () => {
+  const lifted = liftAgents({ agents: [{ id: 'c-b' }, { id: 'c-c', provider: 'other', model: 'o-9', off: true }], list, choices });
+  const tick = (i) => lifted.rows[i].children[0].querySelector('.agent-on');
+  assert.equal(tick(0).checked, true);
+  assert.equal(tick(1).checked, false);
+  assert.match(lifted.rows[1].className, /\bis-off\b/);
+  assert.doesNotMatch(lifted.rows[0].className, /is-off/);
+  assert.equal(lifted.ids.agentCount.textContent, '2 of 8 · 1 off');
+
+  tick(0).checked = false;
+  tick(0).handlers.change();
+  assert.deepEqual(lifted.saved.at(-1)[0], { id: 'c-b', off: true });
+  tick(1).checked = true;
+  tick(1).handlers.change();
+  assert.deepEqual(lifted.saved.at(-1)[1], { id: 'c-c', provider: 'other', model: 'o-9' }, 'on is no field at all');
+
+  // Pointing the off row at another conversation, or another model, keeps it off.
+  const pick = lifted.rows[1].children[1];
+  pick.value = 'c-d';
+  pick.handlers.change();
+  assert.deepEqual(lifted.saved.at(-1)[1], { id: 'c-d', provider: null, model: null, off: true });
+  const model = modelOf(lifted.rows[1]);
+  model.value = 'child::c-1';
+  model.handlers.change();
+  assert.deepEqual(lifted.saved.at(-1)[1], { id: 'c-c', provider: 'child', model: 'c-1', off: true });
+});
+
+test('saving the list keeps a row\'s off', () => {
+  assert.match(source('saveAgents'), /\.\.\.\(a\.off === true \? \{ off: true \} : \{\}\)/);
 });

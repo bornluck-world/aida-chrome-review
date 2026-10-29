@@ -101,6 +101,7 @@ function invalidPatch(body) {
       if (a.cacheTtl !== undefined && a.cacheTtl !== null && a.cacheTtl !== '5m' && a.cacheTtl !== '1h') {
         return 'agent cacheTtl must be "5m", "1h" or null';
       }
+      if (a.off !== undefined && typeof a.off !== 'boolean') return 'agent off must be true or false';
     }
     if (new Set(body.agents.map((a) => a.id)).size !== body.agents.length) {
       return 'a conversation can be attached only once';

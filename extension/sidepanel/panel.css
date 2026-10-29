@@ -3702,6 +3702,12 @@ html[data-web] body.panel {
   border-bottom: 1px solid var(--line);
 }
 .agent-row select { width: 100%; min-width: 0; }
+/* The on/off tick beside #aN; a row switched off stays, greyed, with its settings. */
+.agent-handle { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.agent-handle .agent-on { margin: 0; }
+.agent-row.is-off .agent-name,
+.agent-row.is-off .agent-conversation,
+.agent-row.is-off .agent-model-pick { opacity: 0.5; }
 /* The model, then its rung and cache length when it has them, as in the chat row. */
 .agent-model-pick { display: flex; gap: 4px; min-width: 0; }
 .agent-model-pick .agent-model { flex: 1 1 auto; }

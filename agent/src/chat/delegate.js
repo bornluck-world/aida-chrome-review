@@ -138,6 +138,7 @@ export function attachedAgents(ctx, session) {
       model: entry.model ?? null,
       effort: entry.effort ?? null,
       cacheTtl: entry.cacheTtl ?? null,
+      off: entry.off === true,
       child,
       name: agentName(index),
       hint: hintOf(child),
@@ -161,7 +162,10 @@ function modelLabel(agent) {
  */
 export function agentTool(ctx, session, { delegated = false, provider = null } = {}) {
   if (delegated || !session || !provider?.supportsTools) return null;
-  const agents = attachedAgents(ctx, session);
+  // Only the ones switched on. Each keeps its row's name, so with #a2 off the
+  // model is offered #a1 and #a3, and "#a3" earlier in the transcript is still
+  // the same conversation.
+  const agents = attachedAgents(ctx, session).filter((a) => !a.off);
   if (agents.length === 0) return null;
   const listed = agents
     .map((a) => `- ${a.name}: "${a.child.title}" — ${a.hint} (${modelLabel(a)})`)
@@ -393,6 +397,13 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
       agent: who.name,
       detail: `No attached conversation is called "${who.name}".${adding}`,
       attached: agents.map((a) => a.name),
+    });
+  }
+  if (found.off) {
+    return finish({
+      status: 'off',
+      agent: who.name,
+      detail: `"${found.child.title}" is switched off in the Agents tab. Only the user switches it on.`,
     });
   }
   const child = found.child;

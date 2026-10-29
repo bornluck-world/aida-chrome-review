@@ -10943,7 +10943,9 @@ function overviewAgentLines(agents, list) {
     const found = list.find((s) => s.id === entry.id);
     const title = found ? (found.title || 'Untitled') : 'a conversation that is gone';
     const model = entry.provider ? displayChoiceLabel(`${entry.provider}::${entry.model ?? ''}`) : 'its own model';
-    return [`#a${index + 1} ${title} · ${model}`, found ? '' : 'idle'];
+    // Switched off: listed, as the tab lists it, and greyed as not offered.
+    const off = entry.off === true ? ' · off' : '';
+    return [`#a${index + 1} ${title} · ${model}${off}`, found && !off ? '' : 'idle'];
   });
 }
 
@@ -11272,18 +11274,39 @@ function renderAgents() {
   if (!host) return;
   host.replaceChildren();
   const rows = Array.isArray(session?.agents) ? session.agents : [];
-  el('agentCount').textContent = rows.length ? `${rows.length} of ${maxAgents}` : 'None yet';
+  const off = rows.filter((r) => r.off === true).length;
+  el('agentCount').textContent = rows.length ? `${rows.length} of ${maxAgents}${off ? ` · ${off} off` : ''}` : 'None yet';
 
   rows.forEach((row, index) => {
     const line = document.createElement('div');
-    line.className = 'agent-row';
+    line.className = row.off === true ? 'agent-row is-off' : 'agent-row';
     line.dataset.agent = row.id;
+    // Kept through a change of conversation or model: whether the model may
+    // ask this row is the user's choice, not the choice of what it points at.
+    const keepOff = (next) => (row.off === true ? { ...next, off: true } : next);
 
-    // The name the model calls it by — `#a1` for the first row — so what
-    // `ask_agent` says in the transcript can be matched to a row here.
-    const handle = document.createElement('span');
+    // On or off, then the name the model calls it by — `#a1` for the first
+    // row — so what `ask_agent` says in the transcript can be matched to a row
+    // here. In one cell, so the grid keeps its four columns.
+    const on = document.createElement('input');
+    on.type = 'checkbox';
+    on.className = 'agent-on';
+    on.checked = row.off !== true;
+    on.title = on.checked
+      ? 'On: the model may ask this conversation. Untick to keep it here without offering it'
+      : 'Off: kept here, and not offered to the model. Tick to offer it again';
+    on.setAttribute('aria-label', `Let the model ask #a${index + 1}`);
+    on.addEventListener('change', () => saveAgents(rows.map((r, i) => {
+      if (i !== index) return r;
+      const { off: _off, ...rest } = r;
+      return on.checked ? rest : { ...rest, off: true };
+    })));
+    const name = document.createElement('span');
+    name.className = 'agent-name';
+    name.textContent = `#a${index + 1}`;
+    const handle = document.createElement('label');
     handle.className = 'agent-handle';
-    handle.textContent = `#a${index + 1}`;
+    handle.append(on, name);
 
     const listed = sessionList.find((s) => s.id === row.id) ?? null;
     const pick = document.createElement('select');
@@ -11299,13 +11322,13 @@ function renderAgents() {
     });
     // Another conversation is another agent: its model choice starts over.
     pick.addEventListener('change', () => saveAgents(rows.map((r, i) => (
-      i === index ? { id: pick.value, provider: null, model: null } : r))));
+      i === index ? keepOff({ id: pick.value, provider: null, model: null }) : r))));
 
     const model = agentModelSelect(row);
     model.addEventListener('change', () => {
       const [provider, chosen] = model.value ? model.value.split('::') : [null, null];
       // Another model is another decision: its rung and cache length start over.
-      saveAgents(rows.map((r, i) => (i === index ? { id: r.id, provider, model: chosen || null } : r)));
+      saveAgents(rows.map((r, i) => (i === index ? keepOff({ id: r.id, provider, model: chosen || null }) : r)));
     });
     // The model with its rung and cache length beside it, in one cell, so the
     // grid keeps its four columns.
@@ -11368,6 +11391,7 @@ async function saveAgents(next) {
     model: a.model ?? null,
     ...(a.provider && a.effort ? { effort: a.effort } : {}),
     ...(a.provider && a.cacheTtl === '1h' ? { cacheTtl: '1h' } : {}),
+    ...(a.off === true ? { off: true } : {}),
   }));
   const res = await send(MSG.SESSION_PATCH, { id, agents: agents.length ? agents : null });
   if (!res.ok) {

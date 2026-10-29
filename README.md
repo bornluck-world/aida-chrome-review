@@ -1042,6 +1042,10 @@ other conversation**, with its own instruction, skills, tools, memory and
 history. The question is marked "Asked by ‹conversation›" there, and only the
 final reply comes back.
 
+- **On or off.** The tick beside `#a1` decides whether the model may ask
+  that row. Unticked, the row stays, greyed out with its settings, and the
+  model isn't offered it. The other rows keep their numbers, so with `#a2` off
+  the model is offered `#a1` and `#a3`.
 - **Only a free conversation is asked.** One that is running a turn or
   compacting answers `busy` at once.
 - **One level.** A conversation answering as a subagent cannot ask its own.

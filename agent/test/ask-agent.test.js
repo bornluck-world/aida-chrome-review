@@ -663,3 +663,30 @@ test("the parent keeps the whole reply on the call's record, as it does a comman
   assert.equal(run.clipped, undefined);
 });
 
+
+test('an agent switched off is not offered, the others keep their names, and naming it anyway answers off', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const child = childProvider();
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
+  withProviders(agent, [parent, child]);
+  const { a, b } = twoConversations(agent);
+  const c = agent.ctx.sessions.create({ title: 'Coder' });
+  const d = agent.ctx.sessions.create({ title: 'Notes' });
+  agent.ctx.sessions.update(a.id, { agents: [{ id: b.id, off: true }, { id: c.id }, { id: d.id }] });
+
+  await ask(agent, a.id);
+  const offered = parent.seen.rounds[0].tools.find((x) => x.name === 'ask_agent');
+  assert.deepEqual(offered.input_schema.properties.agent.enum, ['#a2', '#a3'], 'not #a1; the others keep their row\'s name');
+  assert.doesNotMatch(offered.description, /Price Scout/);
+  assert.equal(parent.seen.result.status, 'off');
+  assert.match(parent.seen.result.detail, /switched off in the Agents tab/);
+  assert.equal(child.calls.length, 0, 'nothing was asked of it');
+
+  // All of them off: nothing to offer.
+  agent.ctx.sessions.update(a.id, { agents: [{ id: b.id, off: true }, { id: c.id, off: true }] });
+  const quiet = parentProvider({ call: { agent: '#a2', task: 'go' } });
+  withProviders(agent, [quiet, child]);
+  await ask(agent, a.id);
+  assert.equal(quiet.seen.rounds[0].tools.some((x) => x.name === 'ask_agent'), false);
+});

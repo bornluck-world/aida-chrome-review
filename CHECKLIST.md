@@ -39,6 +39,7 @@ Difficulty, on each point:
 ## fix(tests)
 
 - **medium** · An intermittent full-suite failure: the ask-agent test "stopping the child alone hands the parent 'stopped' and lets it carry on" (`agent/test/ask-agent.test.js:545`). Captured by name on 2026-10-28 (during D357): an empty reply where `/^slow/` was expected, the same as D336 and D339; it passed 3 of 3 runs on its own. Seen again on 2026-10-28 during D358, clean on the rerun. Runs on 2026-10-27 (D349) and 2026-10-28 (D351) had one uncaptured failure each, likely this one. Fix the race between the stop and the child's first text.
+- **medium** · The two macOS dialog-app tests in `agent/test/file-pick.test.js` time out under full-suite load: "on macOS the dialog is asked by an app of its own…" (15 s limit) and "a dialog nobody answers closes the app…" (then ENOENT on `app.pid`). They build and launch a real app through LaunchServices (`open`). They failed in 3 of 4 full runs on 2026-10-29 during D361, with load around 4, and pass on their own with and without D361's change. Give them a longer limit, or run them outside the parallel suite. Seen once alongside them: the scheduler-every test "an off task does not fire on its time…", which passed 3 of 3 on its own.
 
 ## feat(subagents)
 
