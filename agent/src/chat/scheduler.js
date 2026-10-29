@@ -51,17 +51,18 @@ import { startCommandLine } from './rerun.js';
  *   - **`enabled: false`** stops a task firing on its time (D291) — Send now
  *     still sends it. Turned back on, it fires from then on; what passed
  *     while it was off is missed, the same rule as the agent being off.
- *   - **`provider` / `model`** (D363): a prompt task may name the model it is
- *     sent with. Null follows the conversation's own, as every task did
- *     before; a chosen one is used for this task's sends only and never
- *     changes the conversation's binding. One that is gone fails the send.
- *   - **`bare: true`** (D363): Prompt only. The provider gets the prompt's
- *     text and nothing else — no instruction, history, memory, skills, tools,
- *     agents or working directory. The question and the reply are still
- *     written into the conversation, so the result can be read there.
- *   - Neither is the model's to set: `schedule_task` names its fields, and a
- *     task it adds follows the conversation's model with full context.
+ *   - **`provider` / `model`** (D363): a prompt or ping task may name the
+ *     model it is sent with. Null follows the conversation's own, as every
+ *     task did before; a chosen one is used for this task's sends only and
+ *     never changes the conversation's binding. One that is gone fails the
+ *     send. Not the model's to set: a task `schedule_task` adds follows the
+ *     conversation's model.
  *   - **`kind: "prompt"`** is sent into the conversation as a user message.
+ *     **`kind: "ping"`** (D366, Prompt only before it) sends its text and
+ *     nothing else — no instruction, history, memory, skills, tools, agents
+ *     or working directory; an empty one sends `ping`. The question and the
+ *     reply are still written into the conversation, so the result can be
+ *     read there. A task stored with `bare: true` reads as a ping.
  *     **`kind: "command"`** is run by the chosen shell, with no model, in a
  *     window the user can see, with no approval asked (the task is the
  *     person's; execution off still refuses it). What it prints is copied
@@ -113,7 +114,9 @@ export function isTaskId(id) {
   return typeof id === 'string' && /^t-[a-z0-9]{1,12}-[a-z0-9]{1,8}$/.test(id);
 }
 
-export const KINDS = ['prompt', 'command'];
+export const KINDS = ['prompt', 'ping', 'command'];
+/** What an empty ping sends. */
+export const PING_TEXT = 'ping';
 export const WHENS = ['at', 'every'];
 
 /**
@@ -135,9 +138,8 @@ function stored(task) {
     text: task.text,
     shell: task.kind === 'command' ? (task.shell ?? null) : null,
     // A command runs no model, so it has neither.
-    provider: task.kind === 'prompt' ? (task.provider ?? null) : null,
-    model: task.kind === 'prompt' && task.provider ? (task.model ?? null) : null,
-    bare: task.kind === 'prompt' && task.bare === true,
+    provider: task.kind !== 'command' ? (task.provider ?? null) : null,
+    model: task.kind !== 'command' && task.provider ? (task.model ?? null) : null,
     when: task.when,
     at: task.when === 'at' ? task.at : null,
     cron: task.when === 'every' ? task.cron : null,
@@ -155,11 +157,13 @@ function stored(task) {
 /**
  * A task read from disk, or null when it is not one. A task saved before
  * D289 has `prompt` and `at` and nothing else: it reads as a prompt at a time.
+ * A prompt saved with `bare: true` (D363) is what a ping is now (D366).
  */
 function readTask(raw) {
   if (!raw || typeof raw !== 'object') return null;
   if (!isTaskId(raw.id) || typeof raw.sessionId !== 'string' || !raw.sessionId) return null;
-  const kind = KINDS.includes(raw.kind) ? raw.kind : 'prompt';
+  const named = KINDS.includes(raw.kind) ? raw.kind : 'prompt';
+  const kind = named === 'prompt' && raw.bare === true ? 'ping' : named;
   const text = typeof raw.text === 'string' ? raw.text : raw.prompt;
   if (typeof text !== 'string' || !text.trim()) return null;
   const when = WHENS.includes(raw.when) ? raw.when : 'at';
@@ -308,10 +312,10 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
       return;
     }
     if (!waitingFor(task)) {
-      // The model and Prompt only as they were at the fire, like the text.
+      // The kind and model as they were at the fire, like the text.
       const entry = {
         taskId: task.id, sessionId: task.sessionId, kind: task.kind, text: task.text, shell: task.shell ?? null,
-        provider: task.provider ?? null, model: task.model ?? null, bare: task.bare === true, how, firedAt: t,
+        provider: task.provider ?? null, model: task.model ?? null, how, firedAt: t,
       };
       const queue = queues.get(task.sessionId) ?? [];
       // Send now goes to the front: it was asked for by somebody watching.
@@ -372,7 +376,7 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
       // The conversation's rung goes with the conversation's model only.
       effort: chosen ? null : (session.effort ?? null),
       ask: entry.text,
-      bare: entry.bare === true,
+      bare: entry.kind === 'ping',
     });
     const invalid = validate(body);
     if (invalid) return failed(entry, `It could not be sent: ${invalid}.`);
@@ -390,7 +394,7 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
       provider,
       runTurn,
       scheduled: entry.taskId,
-      bare: entry.bare === true,
+      bare: entry.kind === 'ping',
       onTurn: (t) => {
         turn = t;
         t.events.once('end', (snap) => { if (snap?.state === ctx.turns.STATE.STOPPED) stoppedNow(); });
@@ -563,6 +567,7 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
   }
 
   function checkText(text, kind = 'prompt') {
+    if (kind === 'ping' && (text === undefined || text === null || (typeof text === 'string' && !text.trim()))) return PING_TEXT;
     const what = kind === 'command' ? 'command' : 'prompt';
     if (typeof text !== 'string' || !text.trim()) throw new SchedulerError(`empty_${what}`, `The ${what} is empty.`);
     if (text.length > PROMPT_LIMIT) {
@@ -606,13 +611,8 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
     return { provider, model };
   }
 
-  function checkBare(bare) {
-    if (typeof bare !== 'boolean') throw new SchedulerError('invalid_bare', 'bare must be true or false.');
-    return bare;
-  }
-
   function checkKind(kind) {
-    if (!KINDS.includes(kind)) throw new SchedulerError('invalid_kind', 'A task is a prompt or a command.');
+    if (!KINDS.includes(kind)) throw new SchedulerError('invalid_kind', 'A task is a prompt, a ping or a command.');
     return kind;
   }
 
@@ -697,23 +697,22 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
     },
 
     /**
-     * Add a task. `kind` (prompt, the default, or command), `text` — or
+     * Add a task. `kind` (prompt, the default, ping or command), `text` — or
      * `prompt`, the name before D289 — `shell` for a command, and `when` (at,
      * the default, or every) with `at` or `cron`. `createdBy` is the agent's
      * own to set (D313): the route never passes it.
      */
-    add({ sessionId, kind = 'prompt', text, prompt, shell = null, provider = null, model = null, bare = false, when = 'at', at, cron, enabled = true, description = '', createdBy = null } = {}) {
+    add({ sessionId, kind = 'prompt', text, prompt, shell = null, provider = null, model = null, when = 'at', at, cron, enabled = true, description = '', createdBy = null } = {}) {
       checkConversation(sessionId);
       checkKind(kind);
       const words = checkText(text ?? prompt, kind);
       const timing = checkWhen(when, { at, cron });
       const picked = kind === 'command' ? checkShell(shell) : null;
-      const chosen = kind === 'prompt' ? checkModel(provider, model) : { provider: null, model: null };
-      const only = kind === 'prompt' ? checkBare(bare) : false;
+      const chosen = kind !== 'command' ? checkModel(provider, model) : { provider: null, model: null };
       const on = checkEnabled(enabled);
       const label = checkDescription(description);
       checkRoom(sessionId);
-      return created(sessionId, { kind, text: words, shell: picked, ...chosen, bare: only, ...timing, enabled: on, description: label, createdBy: createdByOf(createdBy) });
+      return created(sessionId, { kind, text: words, shell: picked, ...chosen, ...timing, enabled: on, description: label, createdBy: createdByOf(createdBy) });
     },
 
     /**
@@ -724,7 +723,7 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
     update(id, patch = {}) {
       const task = find(id);
       const has = (k) => Object.hasOwn(patch ?? {}, k);
-      const keys = ['kind', 'text', 'prompt', 'shell', 'provider', 'model', 'bare', 'when', 'at', 'cron', 'enabled', 'description'];
+      const keys = ['kind', 'text', 'prompt', 'shell', 'provider', 'model', 'when', 'at', 'cron', 'enabled', 'description'];
       if (!keys.some(has)) throw new SchedulerError('nothing_to_change', `Send any of ${keys.join(', ')}.`);
       const kind = has('kind') ? checkKind(patch.kind) : task.kind;
       const text = has('text') || has('prompt') ? checkText(has('text') ? patch.text : patch.prompt, kind) : task.text;
@@ -736,13 +735,12 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
       const enabled = has('enabled') ? checkEnabled(patch.enabled) : task.enabled !== false;
       const description = has('description') ? checkDescription(patch.description) : (task.description ?? '');
       // Another provider without a model is that provider's default.
-      const chosen = kind !== 'prompt'
+      const chosen = kind === 'command'
         ? { provider: null, model: null }
         : has('provider') || has('model')
           ? checkModel(has('provider') ? patch.provider : task.provider, has('model') ? patch.model : (has('provider') ? null : task.model))
           : { provider: task.provider ?? null, model: task.model ?? null };
-      const bare = kind === 'prompt' && (has('bare') ? checkBare(patch.bare) : task.bare === true);
-      Object.assign(task, { kind, text, shell, ...chosen, bare, ...timing, enabled, description });
+      Object.assign(task, { kind, text, shell, ...chosen, ...timing, enabled, description });
       task.updatedAt = now();
       save();
       announce(task.sessionId);
@@ -760,7 +758,7 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
       checkRoom(task.sessionId);
       const { kind, text, shell, when, at, cron } = task;
       return created(task.sessionId, {
-        kind, text, shell, provider: task.provider ?? null, model: task.model ?? null, bare: task.bare === true,
+        kind, text, shell, provider: task.provider ?? null, model: task.model ?? null,
         when, at, cron, enabled: false, description: task.description ?? '',
       });
     },

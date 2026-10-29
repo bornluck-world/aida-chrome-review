@@ -362,6 +362,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D363](#d363) | A prompt task can choose its model, and can send the prompt alone (Prompt only) | 2026-10-30 |
 | [D364](#d364) | A failed turn offers Continue with another model, which switches the conversation and carries on | 2026-10-30 |
 | [D365](#d365) | A conversation asked as an agent is compacted after each task it finishes | 2026-10-30 |
+| [D366](#d366) | Prompt only becomes Ping, a third kind of scheduled task beside Prompt and Command | 2026-10-30 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19875,3 +19876,70 @@ Checked:
 - **Full suite:** 2,099 total, 2,083 passing, 1 failing, 14 skipped. The
   failure is the macOS dialog-app timeout (CHECKLIST `fix(tests)`).
 - **Live:** needs an agent restart.
+
+## D366
+
+**Prompt only becomes Ping, a third kind of scheduled task beside Prompt and Command.** 2026-10-30.
+
+Asked: "scheduler -> the tick of prompt change to put at dropdown, let us
+discuss a suitable name", then "now have command, prompt, i wish like
+something ping", then "yes, just ping, model can create them". Agreed:
+- The name is **Ping**: the kind dropdown reads Prompt · Ping · Command, and
+  the Prompt only tick (D363) is gone.
+- An empty ping sends `ping`.
+- The model's `schedule_task` and `update_task` can make one.
+
+**Stored** (`agent/src/chat/scheduler.js`):
+- `KINDS` is `prompt`, `ping`, `command`. The `bare` field is gone from the
+  store, `checkBare` with it, and both routes and the extension's `addTask`
+  stop passing it.
+- A ping keeps `provider` and `model` as a prompt does; a command still has
+  neither.
+- **Empty text:** `checkText` turns an empty or missing ping text into
+  `PING_TEXT` (`ping`). An empty prompt or command is still refused.
+- **Read from disk:** a `prompt` saved with `bare: true` reads as a `ping`, so
+  a task made under D363 keeps working. `bare` on any other kind is dropped.
+- **Sent:** `runPrompt` passes `bare: entry.kind === 'ping'` to
+  `headlessBody` and `runHeadless`, so a ping is sent exactly as Prompt only
+  was. A ping holds the conversation while it runs, as a prompt does.
+
+**The model's tools** (`agent/src/chat/house-tools.js`):
+- `schedule_task` offers `kind` as `prompt`, `ping`, `command` (without
+  `command` when the machine has no shell), says what a ping is, and saves a
+  ping switched on, like a prompt.
+- `update_task` always offers `kind` now, since a prompt can become a ping
+  even with no shell. It accepts `ping`.
+- The model still can't choose a task's model.
+
+**Panel** (`extension/sidepanel/panel.js`, `panel.css`):
+- The kind select reads Prompt · Ping · Command, with a hover tooltip saying
+  what each does.
+- The model line shows for a prompt and a ping, and is hidden for a command.
+- Switching an empty row to Ping fills its text with `ping` (the panel's
+  `PING_TEXT`), so a new ping saves as it stands. The placeholder reads `ping`.
+- Manage's kind label reads e.g. "Ping · once · claude · opus".
+- README: the Scheduler points.
+
+Checked:
+- **Tests:**
+  - `scheduler-model.test.js`: the D363 Prompt only tests now cover a ping:
+    - what it sends;
+    - that an empty ping sends `ping` while an empty prompt is refused;
+    - what the routes take;
+    - that `schedule_task` adds a ping switched on, and `update_task` turns
+      a prompt into one.
+  - `scheduler-store.test.js`, 1 new test: a stored `bare: true` prompt reads
+    as a ping, and `bare` is not kept. The stored-fields test loses `bare`.
+  - `scheduler-ui.test.js`: the kind options, a ping keeping its model, the
+    switch to Ping, and an empty draft filled with `ping` (1 new test).
+  - `manage-ui.test.js`: the Ping label.
+  - `house-tools.test.js`: the kind enum.
+- **Mutation-checked:** 3 mutations (the read-back of `bare`, the bare send,
+  the panel's fill), each caught.
+- **Full suite:** 2,101 total, 3 failing before the enum fix, then the
+  enum's own test passes. The 2 left are not this change's:
+  - the known D265 flake "stopping the child alone…";
+  - "upload leaves a guard too", which fails on master too (a Windows
+    `/D:/` path).
+- **Live:** needs an agent restart and an extension reload.
+

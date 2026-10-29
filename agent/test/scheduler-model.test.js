@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { schedulerAgent } from './scheduler-kit.js';
 
 /**
- * A prompt task's own model, and Prompt only (D363): what a task may choose
- * about how it is sent, and what reaches the provider when it does.
+ * A prompt task's own model (D363), and a ping (D366, Prompt only before it):
+ * what a task may choose about how it is sent, and what reaches the provider
+ * when it does.
  */
 
 /** A provider that records the whole request: messages, system, tools, model. */
@@ -47,7 +48,7 @@ test('a task with its own model is sent with it; the conversation keeps its own'
   furnished(kit);
 
   const task = kit.scheduler.add({ sessionId: kit.sessionId, prompt: 'status?', provider: 'other', model: 'other-9', at: kit.clock.t + 60_500 });
-  assert.deepEqual([task.provider, task.model, task.bare], ['other', 'other-9', false]);
+  assert.deepEqual([task.kind, task.provider, task.model], ['prompt', 'other', 'other-9']);
   kit.scheduler.sendNow(task.id);
   await kit.drain();
 
@@ -82,14 +83,14 @@ test('a task model that is gone, or no longer offered, fails the send and falls 
   assert.equal(own.calls.length + other.calls.length, 0, 'not sent to another');
 });
 
-test('Prompt only sends the prompt alone: no history, instruction, memory, tools or clock', async (t) => {
+test('a ping sends its text alone: no history, instruction, memory, tools or clock', async (t) => {
   const own = recorder('own');
   const kit = await schedulerAgent({ providers: [own] });
   t.after(() => kit.close());
   furnished(kit);
 
-  const task = kit.scheduler.add({ sessionId: kit.sessionId, prompt: 'just this', bare: true, at: kit.clock.t + 60_500 });
-  assert.equal(task.bare, true);
+  const task = kit.scheduler.add({ sessionId: kit.sessionId, kind: 'ping', text: 'just this', at: kit.clock.t + 60_500 });
+  assert.equal(task.kind, 'ping');
   kit.scheduler.sendNow(task.id);
   await kit.drain();
 
@@ -102,8 +103,8 @@ test('Prompt only sends the prompt alone: no history, instruction, memory, tools
   assert.equal(kit.asked().at(-1).content, 'just this');
   assert.equal(kit.replies().at(-1).content, 'own answered');
 
-  // Unticked: the full context again.
-  kit.scheduler.update(task.id, { bare: false });
+  // A prompt again: the full context.
+  kit.scheduler.update(task.id, { kind: 'prompt' });
   kit.scheduler.sendNow(task.id);
   await kit.drain();
   const full = own.calls[1];
@@ -120,38 +121,41 @@ test('what is refused, what a command keeps, and what a duplicate keeps', async 
 
   assert.throws(() => add({ provider: 'nobody' }), { code: 'unknown_provider' });
   assert.throws(() => add({ model: 'm-1' }), { code: 'invalid_model' });
-  assert.throws(() => add({ bare: 'yes' }), { code: 'invalid_bare' });
+  assert.throws(() => add({ kind: 'pong' }), { code: 'invalid_kind' });
+  // An empty ping sends "ping"; an empty prompt is still refused.
+  assert.equal(add({ kind: 'ping', prompt: '  ' }).text, 'ping');
+  assert.throws(() => add({ prompt: '  ' }), { code: 'empty_prompt' });
 
-  // A command runs no model: neither is kept.
-  const command = kit.scheduler.add({ sessionId: kit.sessionId, kind: 'command', text: 'echo hi', provider: 'other', bare: true, at });
-  assert.deepEqual([command.provider, command.model, command.bare], [null, null, false]);
+  // A command runs no model: none is kept.
+  const command = kit.scheduler.add({ sessionId: kit.sessionId, kind: 'command', text: 'echo hi', provider: 'other', at });
+  assert.deepEqual([command.provider, command.model], [null, null]);
   // Not even checked for one: a command naming a provider that is gone is still a command.
   assert.doesNotThrow(() => kit.scheduler.add({ sessionId: kit.sessionId, kind: 'command', text: 'echo hi', provider: 'nobody', at }));
 
   // Another provider without a model is that provider's default.
-  const task = add({ provider: 'other', model: 'other-9', bare: true });
+  const task = add({ kind: 'ping', provider: 'other', model: 'other-9' });
   assert.deepEqual([kit.scheduler.update(task.id, { provider: 'own' }).model], [null]);
 
   const copy = kit.scheduler.copy(task.id);
-  assert.deepEqual([copy.provider, copy.model, copy.bare], ['own', null, true]);
+  assert.deepEqual([copy.kind, copy.provider, copy.model], ['ping', 'own', null]);
 });
 
-test('the routes take both, and the model\'s schedule_task cannot set either', async (t) => {
+test('the routes take a ping and a model; the model\'s schedule_task adds a ping but cannot choose its model', async (t) => {
   const kit = await schedulerAgent({ providers: [recorder('own'), recorder('other')] });
   t.after(() => kit.close());
   const auth = { authorization: `Bearer ${kit.agent.token}`, 'content-type': 'application/json' };
   const post = await kit.agent.fetch('/scheduler', {
     method: 'POST',
     headers: auth,
-    body: JSON.stringify({ sessionId: kit.sessionId, text: 'p', provider: 'other', model: 'other-9', bare: true, at: kit.clock.t + 60_500 }),
+    body: JSON.stringify({ sessionId: kit.sessionId, kind: 'ping', text: 'p', provider: 'other', model: 'other-9', at: kit.clock.t + 60_500 }),
   }).then((r) => r.json());
-  assert.deepEqual([post.provider, post.model, post.bare], ['other', 'other-9', true]);
+  assert.deepEqual([post.kind, post.provider, post.model], ['ping', 'other', 'other-9']);
   const patched = await kit.agent.fetch(`/scheduler/${post.id}`, {
     method: 'PATCH',
     headers: auth,
-    body: JSON.stringify({ provider: null, bare: false }),
+    body: JSON.stringify({ provider: null, kind: 'prompt' }),
   }).then((r) => r.json());
-  assert.deepEqual([patched.provider, patched.model, patched.bare], [null, null, false]);
+  assert.deepEqual([patched.kind, patched.provider, patched.model], ['prompt', null, null]);
 
   // schedule_task names its fields; anything else in the model's input is dropped.
   const { createHouseCalls } = await import('../src/chat/house-tools.js');
@@ -160,9 +164,19 @@ test('the routes take both, and the model\'s schedule_task cannot set either', a
   const house = createHouseCalls(kit.ctx, { turn, sessionId: kit.sessionId, refresh: () => {} });
   const soon = new Date(Date.now() + 3_600_000);
   const local = `${soon.getFullYear()}-${String(soon.getMonth() + 1).padStart(2, '0')}-${String(soon.getDate()).padStart(2, '0')}T${String(soon.getHours()).padStart(2, '0')}:${String(soon.getMinutes()).padStart(2, '0')}`;
-  const said = await house.run('schedule_task', { text: 'from the model', when: 'at', at: local, provider: 'other', model: 'other-9', bare: true });
+  const said = await house.run('schedule_task', { text: 'from the model', when: 'at', at: local, provider: 'other', model: 'other-9' });
   assert.equal(said.isError, false, said.content);
   const made = kit.scheduler.list(kit.sessionId).find((x) => x.text === 'from the model');
   assert.ok(made, 'the model added it');
-  assert.deepEqual([made.provider, made.model, made.bare], [null, null, false], "the conversation's model, full context");
+  assert.deepEqual([made.kind, made.provider, made.model], ['prompt', null, null], "the conversation's model, full context");
+
+  // A ping it may add, switched on; an empty one sends "ping".
+  const pinged = await house.run('schedule_task', { kind: 'ping', text: '', when: 'at', at: local, provider: 'other' });
+  assert.equal(pinged.isError, false, pinged.content);
+  const ping = kit.scheduler.list(kit.sessionId).find((x) => x.kind === 'ping');
+  assert.deepEqual([ping.text, ping.enabled, ping.provider], ['ping', true, null]);
+  // And turn a prompt into one.
+  const changed = await house.run('update_task', { id: made.id, kind: 'ping' });
+  assert.equal(changed.isError, false, changed.content);
+  assert.equal(kit.scheduler.list(kit.sessionId).find((x) => x.id === made.id).kind, 'ping');
 });

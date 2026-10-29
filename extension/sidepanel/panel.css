@@ -3913,7 +3913,6 @@ html[data-web] body.panel {
 .task-sendwith { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; }
 .task-sendwith[hidden] { display: none; }
 .task-sendwith .task-model { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 12px; text-overflow: ellipsis; }
-.task-bare-label { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; white-space: nowrap; cursor: pointer; }
 /* Under the head, above the text: when, then what. */
 .task-timing { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .task-time { min-width: 0; font: inherit; }

@@ -1119,7 +1119,7 @@ answers `missing`, with how to add it.
 A conversation can hold **tasks**. Open **Scheduler** (left of Overview), press
 **Add task**, and fill in its row:
 
-- **Prompt or Command.** A **prompt** is sent into the conversation as an
+- **Prompt, Ping or Command.** A **prompt** is sent into the conversation as an
   ordinary message, answered by its own model, instruction, skills, tools,
   memory and working directory, as if you had typed it then. A **command** is
   run by the shell you pick, with no model, in a terminal window you can see —
@@ -1130,17 +1130,18 @@ A conversation can hold **tasks**. Open **Scheduler** (left of Overview), press
   turn as something you did. The window stays open as your shell when the
   command ends. The copy goes through a pipe, so a program that only draws
   colour or a progress bar on a terminal draws it plainly (D321).
-- **A prompt's model and Prompt only** (D363), on the line under the head:
-  - **The model.** "The conversation's model" (the default), or any model the
-    chat picker offers. A chosen model is used for this task's sends only; the
-    conversation keeps its own. If the chosen model is gone or no longer
-    offered, the send fails with that reason on the task's chip, and nothing
-    is sent with another model.
-  - **Prompt only.** When ticked, the provider gets the prompt's text and
-    nothing else: no instruction, history, memory, skills, tools or files. The
-    question and the reply are still written into the conversation.
-  - A task the model adds itself (`schedule_task`) can't set either. It follows
-    the conversation's model with full context, and you can change it after.
+  A **ping** (D366) sends its text and nothing else: no instruction, history,
+  memory, skills, tools or files. It is for checking that a model answers.
+  Its question and reply are still written into the conversation. An empty
+  ping sends `ping`, and a row switched to Ping starts with that text.
+- **A prompt's or ping's model** (D363), on the line under the head:
+  "The conversation's model" (the default), or any model the chat picker
+  offers. A chosen model is used for this task's sends only; the conversation
+  keeps its own. If the chosen model is gone or no longer offered, the send
+  fails with that reason on the task's chip, and nothing is sent with another
+  model. A task the model adds itself (`schedule_task`) can be a prompt or a
+  ping but can't choose a model: it follows the conversation's, and you can
+  change it after.
 - **At or Every.** **At** fires once, at a date and time to the second. **Every**
   takes a standard five-field cron line — `minute hour day-of-month month
   day-of-week`, in this machine's local time, with `*`, lists, ranges, steps,

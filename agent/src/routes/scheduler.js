@@ -35,13 +35,13 @@ export function schedulerRoutes(ctx) {
   }));
 
   router.post('/scheduler', handle((req, res) => {
-    const { sessionId, kind, text, prompt, shell, provider, model, bare, when, at, cron, enabled, description } = req.body ?? {};
-    return res.status(201).json(ctx.scheduler.add({ sessionId, kind, text, prompt, shell, provider, model, bare, when, at, cron, enabled, description }));
+    const { sessionId, kind, text, prompt, shell, provider, model, when, at, cron, enabled, description } = req.body ?? {};
+    return res.status(201).json(ctx.scheduler.add({ sessionId, kind, text, prompt, shell, provider, model, when, at, cron, enabled, description }));
   }));
 
   router.patch('/scheduler/:id', handle((req, res) => {
     const patch = {};
-    for (const key of ['kind', 'text', 'prompt', 'shell', 'provider', 'model', 'bare', 'when', 'at', 'cron', 'enabled', 'description']) {
+    for (const key of ['kind', 'text', 'prompt', 'shell', 'provider', 'model', 'when', 'at', 'cron', 'enabled', 'description']) {
       if (Object.hasOwn(req.body ?? {}, key)) patch[key] = req.body[key];
     }
     return res.json(ctx.scheduler.update(req.params.id, patch));

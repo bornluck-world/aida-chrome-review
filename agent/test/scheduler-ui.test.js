@@ -166,6 +166,7 @@ function tab({ tasks = [], limit = 20, replies = {}, storage = new Map(), provid
   const script = `
     let session = { id: 'c-open-0001' };
     let schedulerTasks = [];
+    const PING_TEXT = 'ping';
     let schedulerFor = 'c-open-0001';
     let schedulerLimit = 20;
     let schedulerShells = { options: [{ id: 'bash', label: 'bash 5.2' }, { id: 'powershell', label: 'PowerShell 7' }], defaultId: 'bash' };
@@ -713,10 +714,10 @@ test('a prompt whose time has passed is still saved, and the row says it will no
   assert.equal(row.querySelector('.task-next').hidden, true, 'one that fired at that time has nothing to say');
 });
 
-/* ---------- a prompt's model and Prompt only (D363) ---------- */
+/* ---------- a task's model (D363), and a ping (D366) ---------- */
 
-test('a prompt row offers the conversation\'s model first, then the chat picker\'s, and a Prompt only tick; a command row hides both', () => {
-  const t = tab({ tasks: [task(), task({ id: 't-b-0002', kind: 'command', text: 'ls' }), task({ id: 't-c-0003', provider: 'gone', model: 'g-1', bare: true })] });
+test('a prompt or ping row offers the conversation\'s model first, then the chat picker\'s; a command row hides it', () => {
+  const t = tab({ tasks: [task(), task({ id: 't-b-0002', kind: 'command', text: 'ls' }), task({ id: 't-c-0003', kind: 'ping', provider: 'gone', model: 'g-1' })] });
   t.api.renderScheduler();
   const line = (id) => t.row(id).querySelector('.task-sendwith');
   const model = (id) => t.row(id).querySelector('.task-model');
@@ -725,16 +726,18 @@ test('a prompt row offers the conversation\'s model first, then the chat picker\
     ['', 'The conversation’s model'], ['codex::gpt-x', 'codex · gpt-x'], ['codex::gpt-y', 'codex · gpt-y'], ['claude::opus', 'claude · opus'],
   ]);
   assert.equal(model('t-a-0001').value, '');
-  assert.equal(t.row('t-a-0001').querySelector('.task-bare').checked, false);
   assert.equal(line('t-a-0001').hidden, false);
   assert.equal(line('t-b-0002').hidden, true, 'a command runs no model');
+  assert.equal(line('t-c-0003').hidden, false, 'a ping has one');
+  assert.equal(t.row('t-a-0001').querySelector('.task-bare'), null, 'no Prompt only tick: a ping is a kind');
 
+  assert.equal(t.row('t-c-0003').querySelector('.task-kind').value, 'ping');
+  assert.deepEqual(t.row('t-c-0003').querySelector('.task-kind').children.map((o) => o.textContent), ['Prompt', 'Ping', 'Command']);
   assert.equal(model('t-c-0003').value, 'gone::g-1');
   assert.equal(model('t-c-0003').children[1].textContent, 'gone · g-1 — unavailable');
-  assert.equal(t.row('t-c-0003').querySelector('.task-bare').checked, true);
 });
 
-test('choosing a model or ticking Prompt only saves at once; back to the conversation\'s model sends nulls', async () => {
+test('choosing a model saves at once; back to the conversation\'s model sends nulls; Ping is a kind', async () => {
   const t = tab({ tasks: [task()], replies: { patch: (body) => ({ ok: true, data: task({ ...body, id: 't-a-0001' }) }) } });
   t.api.renderScheduler();
   const row = t.row('t-a-0001');
@@ -744,33 +747,50 @@ test('choosing a model or ticking Prompt only saves at once; back to the convers
   assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', provider: 'claude', model: 'opus' } }));
 
   t.api.tasks = [task({ provider: 'claude', model: 'opus' })];
-  const bare = row.querySelector('.task-bare');
-  bare.checked = true;
-  await bare.handlers.change();
-  assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', bare: true } }));
+  const kind = row.querySelector('.task-kind');
+  kind.value = 'ping';
+  kind.handlers.change();
+  await t.api.saveTaskRow(row);
+  assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', kind: 'ping' } }));
+  assert.equal(row.querySelector('.task-prompt').placeholder, 'ping');
 
-  t.api.tasks = [task({ provider: 'claude', model: 'opus', bare: true })];
+  // A ping keeps its model, and goes back to the conversation's the same way.
+  t.api.tasks = [task({ kind: 'ping', provider: 'claude', model: 'opus' })];
   model.value = '';
   await model.handlers.change();
   assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', provider: null, model: null } }));
 });
 
-test('a new prompt task is added with its model and Prompt only; a redraw puts back what the agent has', async () => {
+test('an empty draft turned into a Ping is filled with "ping", so it saves as it stands', async () => {
+  const t = tab({ replies: { add: (body) => ({ ok: true, data: task({ ...body, id: 't-n-0009' }) }) } });
+  t.api.draft = task({ id: undefined, text: '' });
+  t.api.renderScheduler();
+  const row = t.row('draft');
+  const kind = row.querySelector('.task-kind');
+  kind.value = 'ping';
+  kind.handlers.change();
+  assert.equal(row.querySelector('.task-prompt').value, 'ping');
+  await t.api.saveTaskRow(row);
+  const added = t.sent.find((m) => m.type === 'add').body;
+  assert.equal(JSON.stringify([added.kind, added.text]), JSON.stringify(['ping', 'ping']));
+  assert.equal('bare' in added, false);
+});
+
+test('a new prompt task is added with its model; a redraw puts back what the agent has', async () => {
   const t = tab({ replies: { add: (body) => ({ ok: true, data: task({ ...body, id: 't-n-0009' }) }) } });
   t.api.draft = task({ id: undefined, text: '' });
   t.api.renderScheduler();
   const row = t.row('draft');
   row.querySelector('.task-model').value = 'codex::gpt-y';
-  row.querySelector('.task-bare').checked = true;
   row.querySelector('.task-prompt').value = 'hello';
   await t.api.saveTaskRow(row);
   const added = t.sent.find((m) => m.type === 'add').body;
-  assert.equal(JSON.stringify([added.provider, added.model, added.bare]), JSON.stringify(['codex', 'gpt-y', true]));
+  assert.equal(JSON.stringify([added.kind, added.provider, added.model]), JSON.stringify(['prompt', 'codex', 'gpt-y']));
 
   // Changed on another device: the row follows, when nobody is in it.
-  t.api.tasks = [task({ id: 't-n-0009', text: 'hello', provider: 'claude', model: 'opus', bare: false })];
+  t.api.tasks = [task({ id: 't-n-0009', kind: 'ping', text: 'hello', provider: 'claude', model: 'opus' })];
   t.api.renderScheduler();
   const now = t.row('t-n-0009');
   assert.equal(now.querySelector('.task-model').value, 'claude::opus');
-  assert.equal(now.querySelector('.task-bare').checked, false);
+  assert.equal(now.querySelector('.task-kind').value, 'ping');
 });

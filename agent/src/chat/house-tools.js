@@ -19,8 +19,8 @@ import { log } from '../logger.js';
  *     its next round.
  *   - **`schedule_task`**, **`list_tasks`**, **`update_task`** and
  *     **`cancel_task`** (Scheduler tab, `session.autoTasks`): add, read,
- *     change or remove this conversation's tasks. A prompt task is saved on
- *     and fires on its time. **A command task is saved off**: the model can
+ *     change or remove this conversation's tasks. A prompt or ping task (D366)
+ *     is saved on and fires on its time. **A command task is saved off**: the model can
  *     write one, never run one — only the user's tick in the Scheduler tab
  *     turns it on, and a change the model makes to its command, shell or time
  *     turns it off again.
@@ -259,7 +259,7 @@ function removeAgentTool(ctx, session) {
 
 function taskLine(task) {
   const when = task.when === 'every' ? `every \`${task.cron}\`` : `at ${localStamp(task.at)}`;
-  const what = task.kind === 'command' ? 'command' : 'prompt';
+  const what = task.kind;
   const label = task.description ? `${task.description}: ` : '';
   return `- ${task.id}: ${when} — ${what} ${label}"${oneLine(task.text, TEXT_IN_LIST)}" (${task.enabled === false ? 'off' : 'on'})`;
 }
@@ -293,6 +293,8 @@ function scheduleTool(ctx, session) {
     description:
       'Schedule a task in this conversation. A prompt task sends its text into this conversation '
       + 'at the time, answered then by this conversation\'s model as if the user had typed it. '
+      + 'A ping task sends only its text to the model, with no instructions, history, memory or tools, '
+      + 'and its reply is written here: for checking that the model answers. An empty ping sends "ping". '
       + (shells.length
         ? 'A command task runs a shell command in a window at the time — it is saved switched off, '
           + 'and only the user can turn it on in the Scheduler tab: you cannot run it. '
@@ -308,10 +310,10 @@ function scheduleTool(ctx, session) {
       properties: {
         kind: {
           type: 'string',
-          enum: shells.length ? ['prompt', 'command'] : ['prompt'],
-          description: 'prompt (the default) or command.',
+          enum: shells.length ? ['prompt', 'ping', 'command'] : ['prompt', 'ping'],
+          description: 'prompt (the default), ping or command.',
         },
-        text: { type: 'string', description: 'The prompt to send, or the command to run.' },
+        text: { type: 'string', description: 'The prompt or ping to send, or the command to run.' },
         ...(shells.length
           ? { shell: { type: 'string', enum: shells, description: `For a command: which shell. Defaults to ${ctx.shells?.defaultId ?? shells[0]}.` } }
           : {}),
@@ -355,8 +357,8 @@ function updateTool(ctx, session) {
       type: 'object',
       properties: {
         id: { type: 'string', enum: tasks.map((t) => t.id), description: 'The task to change.' },
-        ...(shells.length ? { kind: { type: 'string', enum: ['prompt', 'command'], description: 'prompt or command.' } } : {}),
-        text: { type: 'string', description: 'The new prompt, or the new command.' },
+        kind: { type: 'string', enum: shells.length ? ['prompt', 'ping', 'command'] : ['prompt', 'ping'], description: 'prompt, ping or command.' },
+        text: { type: 'string', description: 'The new prompt or ping, or the new command.' },
         ...(shells.length ? { shell: { type: 'string', enum: shells, description: 'For a command: which shell.' } } : {}),
         when: { type: 'string', enum: ['at', 'every'], description: 'Once at a time, or repeating.' },
         at: { type: 'string', description: 'For "at": the local time, like 2026-10-14T09:00.' },
@@ -526,7 +528,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {} }) {
       if (added >= TASKS_PER_TURN) {
         return done({ status: 'limit', detail: `At most ${TASKS_PER_TURN} tasks may be added in one turn.` }, 'Not scheduled: too many this turn');
       }
-      const kind = input?.kind === 'command' ? 'command' : 'prompt';
+      const kind = input?.kind === 'command' || input?.kind === 'ping' ? input.kind : 'prompt';
       const when = input?.when === 'every' ? 'every' : (input?.when === 'at' ? 'at' : null);
       if (!when) return done({ status: 'refused', detail: '`when` must be "at" or "every".' }, 'Not scheduled');
       let at;
@@ -573,7 +575,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {} }) {
         ...(task.kind === 'command'
           ? { detail: 'Saved switched off. It runs only after the user turns it on in the Scheduler tab; you cannot run it.' }
           : {}),
-      }, `Scheduled ${task.kind === 'command' ? 'command (off until you turn it on)' : 'prompt'} · ${where}`);
+      }, `Scheduled ${task.kind === 'command' ? 'command (off until you turn it on)' : task.kind} · ${where}`);
     });
   }
 
@@ -602,7 +604,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {} }) {
       const given = (key) => input?.[key] !== undefined && input?.[key] !== null;
       const patch = {};
       if (given('kind')) {
-        if (input.kind !== 'prompt' && input.kind !== 'command') return done({ status: 'refused', detail: '`kind` must be "prompt" or "command".' }, 'Not changed');
+        if (!['prompt', 'ping', 'command'].includes(input.kind)) return done({ status: 'refused', detail: '`kind` must be "prompt", "ping" or "command".' }, 'Not changed');
         patch.kind = input.kind;
       }
       if (given('text')) patch.text = input.text;

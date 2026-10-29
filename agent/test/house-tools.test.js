@@ -484,7 +484,7 @@ test('a command task the model adds is saved off, and the model is told it canno
 
   await send(agent, a.id);
   const offered = model.seen.defs[0].find((d) => d.name === 'schedule_task');
-  assert.deepEqual(offered.input_schema.properties.kind.enum, ['prompt', 'command']);
+  assert.deepEqual(offered.input_schema.properties.kind.enum, ['prompt', 'ping', 'command']);
   assert.match(offered.description, /saved switched off/);
   const result = model.seen.results[0][0];
   assert.equal(result.status, 'scheduled');

@@ -19,7 +19,7 @@ test('tasks survive a restart, field for field', async (t) => {
 
   const onDisk = JSON.parse(readFileSync(join(kit.ctx.config.home, 'scheduler.json'), 'utf8'));
   assert.deepEqual(Object.keys(onDisk.tasks[0]).sort(),
-    ['at', 'bare', 'createdAt', 'createdBy', 'cron', 'description', 'enabled', 'firedFor', 'id', 'kind', 'lastError', 'lastFiredAt', 'model', 'provider', 'sessionId', 'shell', 'text', 'updatedAt', 'when']);
+    ['at', 'createdAt', 'createdBy', 'cron', 'description', 'enabled', 'firedFor', 'id', 'kind', 'lastError', 'lastFiredAt', 'model', 'provider', 'sessionId', 'shell', 'text', 'updatedAt', 'when']);
   assert.equal(onDisk.tasks[0].state, undefined, 'the live state is never stored');
 
   const before = kit.scheduler.list(kit.sessionId);
@@ -61,6 +61,22 @@ test('a task that is not one is skipped, and the rest are kept', async (t) => {
   const kit = await schedulerAgent({ home });
   t.after(() => kit.close());
   assert.equal(kit.scheduler.list('c-x-1').length, 1);
+});
+
+test('a prompt saved as Prompt only (D363) reads back as a ping (D366)', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'aida-sched-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const base = { sessionId: 'c-x-1', text: 'hello', when: 'at', at: 2e12, createdAt: 1e12 };
+  writeFileSync(join(home, 'scheduler.json'), JSON.stringify({ tasks: [
+    { ...base, id: 't-abc123-0001', kind: 'prompt', bare: true },
+    { ...base, id: 't-abc123-0002', kind: 'prompt', bare: false },
+    { ...base, id: 't-abc123-0003', kind: 'command', bare: true },
+  ] }));
+  const kit = await schedulerAgent({ home });
+  t.after(() => kit.close());
+  const tasks = kit.scheduler.list('c-x-1');
+  assert.deepEqual(tasks.map((x) => x.kind), ['ping', 'prompt', 'command']);
+  assert.ok(tasks.every((x) => !('bare' in x)), 'bare is not kept');
 });
 
 test('the limits: per conversation and in all', async (t) => {
