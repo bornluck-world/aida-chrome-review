@@ -1559,6 +1559,11 @@ export function chatRoutes(ctx) {
     // Every device too, not only the room: the Chat List's dot shows it (D352).
     if (sessionId) ctx.live?.announceActivity?.(sessionId, 'compact');
 
+    // The conversation's model when the caller named one, else the provider's
+    // current choice: one value for the call and for the record, so the record
+    // names the model that wrote the summary, not whatever the shared provider
+    // points at now.
+    const model = namedModel(body, provider) ?? null;
     let answer;
     try {
       answer = await askForSummary(ctx, provider, {
@@ -1566,8 +1571,8 @@ export function chatRoutes(ctx) {
         system,
         advice: 'Compact a shorter conversation, or switch to a faster model for this.',
         signal: control.signal,
-        model: namedModel(body, provider),
-        maxTokens: Math.max(Math.floor(outputCeilingFor(provider, namedModel(body, provider)) * 0.8), 1_024),
+        model,
+        maxTokens: Math.max(Math.floor(outputCeilingFor(provider, model) * 0.8), 1_024),
       });
     } finally {
       // Whatever happened — answered, stopped, threw — this one is no longer
@@ -1583,11 +1588,11 @@ export function chatRoutes(ctx) {
     }
     if (answer.error) return { status: answer.status, error: answer.error, detail: answer.detail };
 
-    log.info('chat_compacted', { provider: provider.name, messages: body.messages.length, chars: answer.summary.length });
+    log.info('chat_compacted', { provider: provider.name, model, messages: body.messages.length, chars: answer.summary.length });
     // Which model wrote it, so the compaction record can say. A summary that
     // lost half a conversation is first of all a question about who produced
     // it, and the picker has usually moved on by the time anyone asks.
-    return { summary: answer.summary, replaced: body.messages.length, model: provider.model ?? null, provider: provider.name };
+    return { summary: answer.summary, replaced: body.messages.length, model, provider: provider.name };
   }
 
   /**

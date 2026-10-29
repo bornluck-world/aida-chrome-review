@@ -24,8 +24,8 @@ function summariser({ hold = false } = {}) {
       type: 'stub',
       model: 'sum-1',
       supportsTools: false,
-      async *stream({ messages, system, signal }) {
-        seen.push({ messages, system });
+      async *stream({ messages, system, signal, model }) {
+        seen.push({ messages, system, model });
         await Promise.race([held, new Promise((r) => signal?.addEventListener('abort', r, { once: true }))]);
         if (signal?.aborted) return;
         n += 1;
@@ -164,4 +164,36 @@ test('a compaction run here is stopped by its conversation, and leaves the recor
   assert.equal(agent.ctx.compactions.busy(s.id), false);
   const record = agent.ctx.sessions.get(s.id);
   assert.deepEqual([record.compactions.length, record.shortMemory ?? ''], [0, '']);
+});
+
+test("the summary is written with the conversation's model, and the record names that model, not the provider's current one", async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const { provider, seen } = summariser();
+  withProvider(agent, provider);
+  // The provider points at sum-1 for everyone; this conversation chose sum-2.
+  const s = conversation(agent, { model: 'sum-2' });
+
+  const listed = await compact(agent, s.id);
+  assert.equal(listed.status, 200);
+  assert.equal(seen[0].model, 'sum-2', 'asked of the conversation\'s model');
+  assert.deepEqual([listed.body.compaction.provider, listed.body.compaction.model], ['sum', 'sum-2']);
+  assert.equal(agent.ctx.sessions.get(s.id).compactions[0].model, 'sum-2');
+
+  // The panel's Compact: it sends the model and writes the record from the answer.
+  const panel = await agent.fetch('/chat/compact', {
+    method: 'POST',
+    headers: auth(agent),
+    body: JSON.stringify({ provider: 'sum', model: 'sum-2', messages: [{ role: 'user', content: 'hello' }] }),
+  }).then((r) => r.json());
+  assert.equal(seen[1].model, 'sum-2');
+  assert.equal(panel.model, 'sum-2');
+
+  // Naming none: the provider's current model, and the record says so.
+  const unnamed = await agent.fetch('/chat/compact', {
+    method: 'POST',
+    headers: auth(agent),
+    body: JSON.stringify({ provider: 'sum', messages: [{ role: 'user', content: 'hello' }] }),
+  }).then((r) => r.json());
+  assert.equal(unnamed.model, 'sum-1');
 });

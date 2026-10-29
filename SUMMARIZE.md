@@ -355,6 +355,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D356](#d356) | With no CLI file on the machine, Refetch is greyed out and says so | 2026-10-28 |
 | [D357](#d357) | A CLI's sign-in is copied only by Refetch; a refused Codex refresh is an error, never the refresh token as a bearer | 2026-10-28 |
 | [D358](#d358) | A web-panel page with a stale CSRF token reloads itself instead of failing every change | 2026-10-28 |
+| [D359](#d359) | A compaction record names the model that wrote the summary, not the provider's current one | 2026-10-29 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19460,3 +19461,38 @@ Checked:
   - The first run had one failure: the known intermittent ask-agent test
     "stopping the child alone…" (CHECKLIST `fix(tests)`). The rerun was clean.
 - **Live:** needs an extension reload, and a reload of any open web-panel tab.
+
+## D359
+
+**A compaction record names the model that wrote the summary, not the provider's current one.** 2026-10-29.
+
+Asked: "codex during compact not using own model?"
+
+**What was wrong.** The summary was already requested with the
+conversation's own model; both Compact buttons send it. But
+`compactTranscript` in `agent/src/routes/chat.js` labelled the result with
+`provider.model`, the provider's current default. So the record and the
+"written by" line showed the wrong model whenever the two differed.
+- In the live records, 3 of the 6 compactions since 2026-10-20 that ran on
+  the conversation's own provider were mislabelled:
+  - one Codex conversation on gpt-6.1-sol was recorded as gpt-6-astra;
+  - two Claude conversations on claude-opus-5-5 were recorded as
+    claude-opus-5.
+- Existing records are left as they are; only new compactions change.
+
+**The fix:**
+- One `model` value (the named one, else the provider's current one) is used
+  for the call, the output budget, the answer and the record.
+- The `chat_compacted` log line now includes `model`.
+- Both callers take the label from the agent's answer: the panel's Compact
+  through `/chat/compact`, and the Chat List's through
+  `/sessions/:id/compact`. So the one change covers both.
+
+Checked:
+- **Tests:** a new test in `session-compact.test.js`. The conversation uses
+  a model other than the provider's default. It checks the summariser is
+  asked with that model and the record names it, on both routes. With no
+  model named, the record names the provider's current one.
+- **Mutation-checked:** putting `provider.model` back fails it.
+- **Full suite:** 2,066 total, 2,052 passing, 0 failing, 14 skipped.
+- **Live:** needs an agent restart.
