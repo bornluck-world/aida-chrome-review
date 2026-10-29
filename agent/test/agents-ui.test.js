@@ -839,7 +839,7 @@ test('under each row, its conversation and model in words, before the flag', () 
   ]);
 });
 
-test('a title or model changed in an attached conversation, on any device, redraws the Agents tab', () => {
+test('a title or model changed in an attached conversation, on any device, redraws the Agents tab and Overview\'s Agents', () => {
   const body = source('applySessionMeta');
   const run = (state, meta) => new Function('state', `
     let { session, sessionList, chatSection } = state;
@@ -848,6 +848,10 @@ test('a title or model changed in an attached conversation, on any device, redra
     const renderSessionPicker = () => state.picker.push(1);
     const refreshSessionSettings = () => {};
     const renderAgents = () => state.drawn.push(1);
+    const overviewOpen = () => chatSection === 'overview';
+    const el = (id) => id;
+    const overviewAgentLines = (agents, list) => agents.map((a) => list.find((x) => x.id === a.id).model);
+    const paintNowLines = (host, lines) => state.overview.push([host, lines]);
     ${body}
     applySessionMeta(${JSON.stringify(meta)});
   `)(state);
@@ -857,6 +861,7 @@ test('a title or model changed in an attached conversation, on any device, redra
     chatSection: 'agents',
     picker: [],
     drawn: [],
+    overview: [],
     ...over,
   });
 
@@ -882,4 +887,10 @@ test('a title or model changed in an attached conversation, on any device, redra
   run(elsewhere, { id: 'c-b', title: 'Scout', provider: 'other', model: 'o-9' });
   assert.equal(elsewhere.drawn.length, 0, 'drawn when the tab is opened');
   assert.equal(elsewhere.sessionList[1].provider, 'other');
+  // Overview names an own-model agent's model (D367), so it is drawn again.
+  assert.deepEqual(elsewhere.overview, [['overviewAgents', ['o-9']]]);
+  assert.deepEqual(moved.overview, [], 'Overview not open: not drawn');
+  const stillOverview = fresh({ chatSection: 'overview' });
+  run(stillOverview, { id: 'c-b', title: 'Scout', provider: 'child', model: 'c-1' });
+  assert.deepEqual(stillOverview.overview, [], 'nothing moved: not drawn');
 });

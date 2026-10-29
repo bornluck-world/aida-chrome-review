@@ -363,6 +363,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D364](#d364) | A failed turn offers Continue with another model, which switches the conversation and carries on | 2026-10-30 |
 | [D365](#d365) | A conversation asked as an agent is compacted after each task it finishes | 2026-10-30 |
 | [D366](#d366) | Prompt only becomes Ping, a third kind of scheduled task beside Prompt and Command | 2026-10-30 |
+| [D367](#d367) | Overview's Agents names the model an agent on its own model answers with | 2026-10-30 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -19943,3 +19944,32 @@ Checked:
     `/D:/` path).
 - **Live:** needs an agent restart and an extension reload.
 
+## D367
+
+**Overview's Agents names the model an agent on its own model answers with.** 2026-10-30.
+
+Asked: "overview need to show agent model too if choosing own model".
+
+Before, Overview's Agents line for a row on its own model read only
+"#a1 Scout · its own model", while the Agents tab (D362) and `ask_agent`'s
+description already named that model.
+
+**Panel** (`extension/sidepanel/panel.js`):
+- `overviewAgentLines`: a row on its own model reads "its own model: claude ·
+  opus", from the attached conversation's entry in `sessionList`. One with no
+  model yet reads "no model chosen yet", as the Agents tab says. A
+  conversation that is gone still reads "its own model".
+- `applySessionMeta`: when an attached conversation is renamed or changes
+  model on any device and Overview is open, its Agents lines are drawn again,
+  as the Agents tab already was, so the name does not go stale.
+
+Checked:
+- **Tests:**
+  - `overview-now.test.js`: the agent lines with a named own model, no model
+    yet, a gone conversation, and switched off; the refresh fixture names its
+    model.
+  - `agents-ui.test.js`: the redraw test also checks Overview is drawn again
+    when it is open and something moved, and not otherwise.
+- **Mutation-checked:** 2 mutations (the named model, the Overview redraw),
+  each caught.
+- **Live:** needs an extension reload.

@@ -7211,6 +7211,7 @@ function applySessionMeta(meta) {
     if (renamed) renderSessionPicker();
     const attached = Array.isArray(session?.agents) && session.agents.some((a) => a?.id === meta.id);
     if ((renamed || rebound) && attached && chatSection === 'agents') renderAgents();
+    if ((renamed || rebound) && attached && overviewOpen()) paintNowLines(el('overviewAgents'), overviewAgentLines(session.agents, sessionList));
     return;
   }
   const next = {
@@ -11058,7 +11059,9 @@ function overviewAgentLines(agents, list) {
   return agents.map((entry, index) => {
     const found = list.find((s) => s.id === entry.id);
     const title = found ? (found.title || 'Untitled') : 'a conversation that is gone';
-    const model = entry.provider ? displayChoiceLabel(`${entry.provider}::${entry.model ?? ''}`) : 'its own model';
+    // On its own model, that model is named too, as the Agents tab names it (D367).
+    const own = found?.provider ? `its own model: ${displayChoiceLabel(`${found.provider}::${found.model ?? ''}`)}` : (found ? 'no model chosen yet' : 'its own model');
+    const model = entry.provider ? displayChoiceLabel(`${entry.provider}::${entry.model ?? ''}`) : own;
     // Switched off: listed, as the tab lists it, and greyed as not offered.
     const off = entry.off === true ? ' · off' : '';
     return [`#a${index + 1} ${title} · ${model}${off}`, found && !off ? '' : 'idle'];

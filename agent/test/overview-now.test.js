@@ -108,23 +108,26 @@ test('each subagent call out: which agent and what it is doing', () => {
 
 test('the attached agents, numbered as the Agents tab numbers them, with their model', () => {
   const { overviewAgentLines } = lift();
-  const list = [{ id: 'c-b', title: 'Scout' }, { id: 'c-c', title: '' }];
+  const list = [{ id: 'c-b', title: 'Scout', provider: 'claude', model: 'opus' }, { id: 'c-c', title: '' }, { id: 'c-d', title: 'New' }];
   assert.deepEqual(overviewAgentLines([
     { id: 'c-b', provider: null, model: null },
     { id: 'c-c', provider: 'codex', model: 'gpt-5.5' },
     { id: 'c-gone', provider: null, model: null },
+    { id: 'c-d', provider: null, model: null },
   ], list), [
-    ['#a1 Scout · its own model', ''],
+    // On its own model, that model is named (D367).
+    ['#a1 Scout · its own model: claude · opus', ''],
     ['#a2 Untitled · codex · gpt-5.5', ''],
     ['#a3 a conversation that is gone · its own model', 'idle'],
+    ['#a4 New · no model chosen yet', ''],
   ]);
   assert.deepEqual(overviewAgentLines(null, list), [['None attached — add one on the Agents tab.', 'idle']]);
 });
 
 test('an agent switched off is listed with "off", greyed', () => {
   const { overviewAgentLines } = lift();
-  assert.deepEqual(overviewAgentLines([{ id: 'c-b', provider: null, model: null, off: true }], [{ id: 'c-b', title: 'Scout' }]), [
-    ['#a1 Scout · its own model · off', 'idle'],
+  assert.deepEqual(overviewAgentLines([{ id: 'c-b', provider: null, model: null, off: true }], [{ id: 'c-b', title: 'Scout', provider: 'local', model: 'lfm' }]), [
+    ['#a1 Scout · its own model: local · lfm · off', 'idle'],
   ]);
 });
 
@@ -134,11 +137,11 @@ test('refresh reads this conversation\'s live turn, newest first, and ticks only
     { sessionId: 'c-me', state: 'done', startedAt: 8 },
     { sessionId: 'c-me', state: 'running', startedAt: 5, now: 5, model: 'm', provider: 'p' },
   ];
-  const live = lift({ session: { id: 'c-me', agents: [{ id: 'c-b' }] }, sessionList: [{ id: 'c-b', title: 'Scout' }], turns });
+  const live = lift({ session: { id: 'c-me', agents: [{ id: 'c-b' }] }, sessionList: [{ id: 'c-b', title: 'Scout', provider: 'p', model: 'm' }], turns });
   await live.refreshOverviewNow();
   assert.deepEqual(live.asked, ['turns']);
   assert.equal(live.text('overviewNow')[0][0], 'Running · p · m · 0s');
-  assert.deepEqual(live.text('overviewAgents'), [['#a1 Scout · its own model', 'now-line']]);
+  assert.deepEqual(live.text('overviewAgents'), [['#a1 Scout · its own model: p · m', 'now-line']]);
   assert.deepEqual(live.timers, [2000], 'read again while it runs');
 
   const idle = lift({ session: { id: 'c-me' }, turns: [{ sessionId: 'c-me', state: 'done' }] });
