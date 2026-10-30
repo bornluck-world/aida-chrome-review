@@ -1267,13 +1267,15 @@
       <section class="chat-section" id="manageTasksPanel" hidden>
         <div class="models-head">
           <strong>Scheduled tasks <span class="section-count" id="manageTaskCount"></span></strong>
+          <button type="button" class="icon-button manage-refresh" id="manageTaskRefresh" title="Read the scheduled tasks again">Refresh</button>
+        </div>
+        <div class="manage-caption-row">
+          <span class="models-caption" id="manageTaskCaption"></span>
           <nav class="manage-views" aria-label="How the tasks are listed">
             <button class="models-tab active" id="manageViewQueue" type="button" aria-selected="true">Queue</button>
             <button class="models-tab" id="manageViewByChat" type="button" aria-selected="false">By chat</button>
           </nav>
-          <button type="button" class="icon-button manage-refresh" id="manageTaskRefresh" title="Read the scheduled tasks again">Refresh</button>
         </div>
-        <span class="models-caption" id="manageTaskCaption"></span>
         <input type="search" class="manage-search" id="manageTaskSearch" placeholder="Search #tN, description, command or conversation" aria-label="Search scheduled tasks" spellcheck="false" autocomplete="off" />
         <p class="task-error" id="manageTaskNote" hidden></p>
         <div class="section-list" id="manageTaskList"></div>

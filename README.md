@@ -1220,7 +1220,9 @@ to plan something and remind you, or to move a reminder to Friday.
 (every conversation), **Scheduler List** (every task) and **Files** (what is in
 `.aida/uploads`). Each list redraws when something changes on any device, and
 has a **Refresh** button at the right of its heading to read it again now
-([D371](SUMMARIZE.md#d371)).
+([D371](SUMMARIZE.md#d371)). On Scheduler List, **Queue** (tasks that are on,
+soonest first) or **By chat** (every task, by conversation) sits at the right
+of the line under the heading ([D372](SUMMARIZE.md#d372)).
 
 - **Order.** Conversations with a turn running come first, then the one chatted
   in most recently. That is the time of its last message, not of its last

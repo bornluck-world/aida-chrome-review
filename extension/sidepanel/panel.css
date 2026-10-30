@@ -4016,12 +4016,13 @@ html[data-web] body.panel {
 
 /* ---------- Manage ---------- */
 
-/* Queue or By chat, at the right of the Scheduled tasks head. */
-.manage-views { display: flex; gap: 4px; margin-left: auto; }
-.manage-views .models-tab { padding: 2px 8px; font-size: 10px; }
-/* Refresh at the head's right; on Scheduler List, after Queue and By chat (D371). */
+/* Queue or By chat, at the right of the Scheduled tasks caption, which wraps beside it (D372). */
+.manage-caption-row { display: flex; align-items: flex-start; gap: 8px; }
+.manage-caption-row > .models-caption { flex: 1; min-width: 0; line-height: 1.45; }
+.manage-views { display: flex; flex: none; gap: 4px; margin-left: auto; }
+.manage-views .models-tab { padding: 2px 8px; font-size: 10px; white-space: nowrap; }
+/* Refresh at the head's right (D371). */
 .models-head > .manage-refresh { flex: none; margin-left: auto; padding: 2px 6px; white-space: nowrap; }
-.models-head > .manage-views + .manage-refresh { margin-left: 0; }
 .manage-refresh:disabled { opacity: 0.5; cursor: default; }
 
 #manageChatList,

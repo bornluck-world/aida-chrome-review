@@ -738,7 +738,9 @@ test('a prompt or ping row offers the conversation\'s model first, then the chat
 });
 
 test('choosing a model saves at once; back to the conversation\'s model sends nulls; Ping is a kind', async () => {
-  const t = tab({ tasks: [task()], replies: { patch: (body) => ({ ok: true, data: task({ ...body, id: 't-a-0001' }) }) } });
+  // One time for every copy of the task: two Date.now() a second apart read as a new time and send `at`.
+  const at = Date.now() + HOUR;
+  const t = tab({ tasks: [task({ at })], replies: { patch: (body) => ({ ok: true, data: task({ at, ...body, id: 't-a-0001' }) }) } });
   t.api.renderScheduler();
   const row = t.row('t-a-0001');
   const model = row.querySelector('.task-model');
@@ -746,7 +748,7 @@ test('choosing a model saves at once; back to the conversation\'s model sends nu
   await model.handlers.change();
   assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', provider: 'claude', model: 'opus' } }));
 
-  t.api.tasks = [task({ provider: 'claude', model: 'opus' })];
+  t.api.tasks = [task({ at, provider: 'claude', model: 'opus' })];
   const kind = row.querySelector('.task-kind');
   kind.value = 'ping';
   kind.handlers.change();
@@ -755,7 +757,7 @@ test('choosing a model saves at once; back to the conversation\'s model sends nu
   assert.equal(row.querySelector('.task-prompt').placeholder, 'ping');
 
   // A ping keeps its model, and goes back to the conversation's the same way.
-  t.api.tasks = [task({ kind: 'ping', provider: 'claude', model: 'opus' })];
+  t.api.tasks = [task({ at, kind: 'ping', provider: 'claude', model: 'opus' })];
   model.value = '';
   await model.handlers.change();
   assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', provider: null, model: null } }));

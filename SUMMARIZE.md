@@ -368,6 +368,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D369](#d369) | Changing the model keeps the effort on show when the new model offers it | 2026-10-30 |
 | [D370](#d370) | A CDP command brings its page to the front first, when it is not already showing | 2026-10-30 |
 | [D371](#d371) | Chat List: Compact is greyed out with nothing new and says why, Delete is ×, conversations go by last chat, and each Manage list has Refresh | 2026-10-30 |
+| [D372](#d372) | Scheduler List: Queue and By chat move to the right of the caption | 2026-10-30 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -20176,3 +20177,42 @@ Checked:
   last) and the tests were made to tell them apart.
 - **Live:** not tried in a browser; needs an agent restart and an extension
   reload.
+
+## D372
+
+**Scheduler List: Queue and By chat move to the right of the caption.** 2026-10-30.
+
+Asked: "class=manage-views put right side of class=models-caption".
+
+- `index.html`: the `manage-views` nav leaves the Scheduled tasks head and sits
+  after `manageTaskCaption`, both in a new `manage-caption-row`. The head keeps
+  the title, the count and Refresh, so Refresh is at the right as on the other
+  two lists.
+- `panel.css`: `.manage-caption-row` is a flex row; the caption takes the room
+  and wraps (`flex: 1; min-width: 0`), and the two buttons keep their size and
+  stay on one line (`flex: none`, `white-space: nowrap`), top-aligned with the
+  caption's first line. The D371 rule that put Refresh after the views
+  (`.manage-views + .manage-refresh`) is gone, since nothing follows them in the
+  head now.
+
+Checked:
+- **Tests:** `manage-ui.test.js` now pins the views out of the head and right
+  after the caption in one `manage-caption-row`, and that row as flex in the
+  CSS. The Refresh test's "at the head's end" check now measures against the
+  count, which the views no longer sit between.
+- **Mutation-checked:** the old `index.html` fails the test.
+- **A flaky Scheduler test, found on the full run and fixed:**
+  - "choosing a model saves at once…" in `scheduler-ui.test.js` failed once,
+    and failed once in 12 parallel runs of that file. The fixture's `at` is
+    `Date.now() + HOUR`, worked out again by each `task()`: for the drawn row,
+    for `t.api.tasks` and in the fake patch reply. When a second ticked over in
+    between, the row's time no longer matched the task's, so the save also sent
+    `at`.
+  - The test now uses one `at` for every copy. With every `task()` call forced
+    a second later, the old test fails and the new one passes. The panel
+    itself was right.
+- **Full suite:** 2,118 total, 2,101 passing, 14 skipped. Three tests failed:
+  the two macOS dialog-app timeouts (CHECKLIST) and the Scheduler test above,
+  which has since been fixed.
+- **Live:** not tried in a browser; needs an extension reload. Nothing in the
+  agent changed.

@@ -11,6 +11,7 @@ import { runInNewContext } from 'node:vm';
 
 const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
 const panelHtml = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
+const panelCss = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
 const source = (name) => {
   const at = panelJs.search(new RegExp(`\\n(async )?function ${name}\\(`));
   assert.ok(at >= 0, `${name} is in panel.js`);
@@ -191,6 +192,11 @@ test('Manage sits beside Chat, with Chat List and Scheduler List inside, and Que
   assert.match(panelHtml, /id="manageTabTasks"[^>]*>Scheduler List</);
   assert.match(panelHtml, /id="manageViewQueue"[^>]*>Queue</);
   assert.match(panelHtml, /id="manageViewByChat"[^>]*>By chat</);
+  // On the caption's line, at its right; the head keeps the title and Refresh (D372).
+  const head = panelHtml.slice(panelHtml.indexOf('id="manageTaskCount"'), panelHtml.indexOf('</div>', panelHtml.indexOf('id="manageTaskCount"')));
+  assert.equal(head.includes('manage-views'), false, 'not in the head');
+  assert.match(panelHtml, /<div class="manage-caption-row">\s*<span class="models-caption" id="manageTaskCaption"><\/span>\s*<nav class="manage-views"/);
+  assert.match(panelCss, /\.manage-caption-row \{ display: flex;/);
   assert.match(panelJs, /\['manageBtn', 'manage'\]/);
   assert.match(panelJs, /const WEB_PANEL_VIEWS = new Set\(\['chat', 'models', 'manage'\]\)/, 'on the web panel too');
 });
@@ -947,7 +953,7 @@ test('the Chat List is ordered by the last chat, not the last change, and says t
 });
 
 test('Refresh on each Manage list reads it again; off while it reads, and back after, failed or not (D371)', async () => {
-  for (const [id, before] of [['manageChatRefresh', 'manageChatCount'], ['manageTaskRefresh', 'manageViewByChat'], ['manageFileRefresh', 'manageFileCount']]) {
+  for (const [id, before] of [['manageChatRefresh', 'manageChatCount'], ['manageTaskRefresh', 'manageTaskCount'], ['manageFileRefresh', 'manageFileCount']]) {
     assert.match(panelHtml, new RegExp(`id="${id}"[^>]*>Refresh<`), id);
     assert.ok(panelHtml.indexOf(`id="${id}"`) > panelHtml.indexOf(`id="${before}"`), `${id} at the head's end`);
   }
