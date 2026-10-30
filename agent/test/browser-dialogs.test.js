@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** The visibility check every attach starts with (bringToFront): a page in front says so. */
 const shown = (method, params) => method === 'Runtime.evaluate' && params?.expression === 'document.visibilityState';
@@ -212,7 +213,7 @@ test('upload leaves a guard too', async () => {
     if (method === 'DOM.querySelector') return { nodeId: 5 };
     return plain(method, params, sessionId, options);
   };
-  await uploadFiles('example.com', [new URL(import.meta.url).pathname], {
+  await uploadFiles('example.com', [fileURLToPath(import.meta.url)], {
     selector: '#file', connect: async () => session, guard: async (id) => guarded.push(id),
   });
   assert.deepEqual(guarded, ['T1']);

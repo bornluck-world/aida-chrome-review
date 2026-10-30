@@ -36,11 +36,9 @@ Difficulty, on each point:
 - **medium** · A record copied from the CLI's file (auto-discovery or Refetch) shares its refresh token with the Codex/Claude app. Each refresh replaces the refresh token, so whichever refreshes first breaks the other's copy: AIDA gets stuck on 401 until Refetch, or the app gets signed out. Say on the card when the login is shared, and recommend AIDA's own sign-in. Since D357 a record is copied only by Refetch, never by Connect or a first read, so only people who press it are affected. A different user in each app is not affected: AIDA refreshes only from `.aida/subs/<id>.json`
 - **hard** · The Claude billing line's suffix: derived from the first user message (2.1.289 sent `81d`, `f4d` and `69e` in one capture, the same for the same message whatever the model); a fixed `81d` is sent for now — D275 (needs reverse engineering of the CLI first)
 
-## fix(tests)
+## test(windows)
 
-- **easy** · "upload leaves a guard too" (`agent/test/browser-dialogs.test.js:206`) fails on Windows on every run, on `master` too: `no file at /<repo>/agent/test/browser-dialogs.test.js`, from `resolveUploads` in `cdp/cdp.mjs`. The test passes `new URL(import.meta.url).pathname`, which keeps a `/` before the drive letter on Windows; `fileURLToPath(import.meta.url)` gives a real path. The line came with D333 (2026-10-19), after D332 had the whole suite passing on Windows. Found 2026-10-30 during D366.
-- **medium** · An intermittent full-suite failure: the ask-agent test "stopping the child alone hands the parent 'stopped' and lets it carry on" (`agent/test/ask-agent.test.js:545`). Captured by name on 2026-10-28 (during D357): an empty reply where `/^slow/` was expected, the same as D336 and D339; it passed 3 of 3 runs on its own. Seen again on 2026-10-28 during D358, clean on the rerun, and on 2026-10-30 during D366 and D371 (3 of 3 alone after D371). Runs on 2026-10-27 (D349) and 2026-10-28 (D351) had one uncaptured failure each, likely this one. Fix the race between the stop and the child's first text.
-- **medium** · The two macOS dialog-app tests in `agent/test/file-pick.test.js` time out under full-suite load: "on macOS the dialog is asked by an app of its own…" (15 s limit) and "a dialog nobody answers closes the app…" (then ENOENT on `app.pid`). They build and launch a real app through LaunchServices (`open`). They failed in 3 of 4 full runs on 2026-10-29 during D361, with load around 4, and pass on their own with and without D361's change. Give them a longer limit, or run them outside the parallel suite. Seen once alongside them: the scheduler-every test "an off task does not fire on its time…", which passed 3 of 3 on its own.
+- **easy** · Run the whole suite on Windows to confirm D373's fix to "upload leaves a guard too" (`agent/test/browser-dialogs.test.js`), which now passes `fileURLToPath(import.meta.url)` instead of a URL's `pathname` (`/D:/…`). macOS cannot tell the two apart. D332 last had the suite passing on Windows — D373
 
 ## test(cdp)
 
@@ -73,4 +71,5 @@ Difficulty, on each point:
 
 ## watch
 
+- The scheduler-every test "an off task does not fire on its time…": failed once in a full run on 2026-10-29 (D361), beside the macOS dialog-app timeouts, and passed 3 of 3 on its own. Not seen since; look into it if it comes back — D373
 - Markdown parsing compatibility (emphasis nesting, list indentation, blockquote boundaries, table edge cases, inline-code whitespace): fix from real replies that render wrong, not toward CommonMark in the abstract — the parsers are tuned to how models write

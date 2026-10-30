@@ -568,17 +568,47 @@ test('stopping the child alone hands the parent "stopped" and lets it carry on',
   const { a, b } = twoConversations(agent);
 
   const asking = ask(agent, a.id);
+  // Stopped once it has said something: a turn is listed as running before its
+  // first word, and a stop in between leaves nothing to hand back. Under load
+  // that gap was wide enough to hit (CHECKLIST, D336, D339).
   let childTurn = null;
-  for (let i = 0; i < 100 && !childTurn; i += 1) {
-    childTurn = agent.ctx.turns.list().find((turn) => turn.sessionId === b.id && turn.state === 'running');
+  for (let i = 0; i < 300 && !childTurn; i += 1) {
+    childTurn = agent.ctx.turns.list().find((turn) => turn.sessionId === b.id && turn.state === 'running' && turn.text.length > 0);
     if (!childTurn) await wait(10);
   }
+  assert.ok(childTurn, 'the child started and wrote');
   await agent.fetch(`/chat/turns/${childTurn.id}/stop`, { method: 'POST', headers: auth(agent) });
   const events = await asking;
 
   assert.equal(parent.seen.result.status, 'stopped');
   assert.match(parent.seen.result.reply, /^slow/);
   assert.ok(events.some((e) => e.type === 'text' && /parent heard: stopped/.test(e.text)));
+});
+
+test('a child stopped before its first word hands the parent "stopped" with an empty reply', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
+  // Silent until it is stopped, so the stop is sure to come first.
+  const child = childProvider({ chunks: ['late'], before: async function* ({ signal }) {
+    while (!signal?.aborted) await wait(10);
+  } });
+  withProviders(agent, [parent, child]);
+  const { a, b } = twoConversations(agent);
+
+  const asking = ask(agent, a.id);
+  let childTurn = null;
+  for (let i = 0; i < 300 && !childTurn; i += 1) {
+    childTurn = agent.ctx.turns.list().find((turn) => turn.sessionId === b.id && turn.state === 'running');
+    if (!childTurn) await wait(10);
+  }
+  assert.ok(childTurn, 'the child started');
+  await agent.fetch(`/chat/turns/${childTurn.id}/stop`, { method: 'POST', headers: auth(agent) });
+  const events = await asking;
+
+  assert.equal(parent.seen.result.status, 'stopped');
+  assert.equal(parent.seen.result.reply, '');
+  assert.ok(events.some((e) => e.type === 'text' && /parent heard: stopped/.test(e.text)), 'and the parent carries on');
 });
 
 test('no more than maxRunning children at once; the next one is told so', async (t) => {

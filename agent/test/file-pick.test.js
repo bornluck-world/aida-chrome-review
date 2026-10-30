@@ -449,9 +449,14 @@ function appPicker(t, body, { timeoutMs } = {}) {
   // `dir` instead. `exec`, so the process the picker signals is the script.
   const bin = join(dir, 'bash');
   writeFileSync(bin, `#!/bin/bash\nshift 3\nexec /bin/bash --noprofile --norc ${JSON.stringify(join(dir, 'pick.sh'))} "$@"\n`, { mode: 0o755 });
-  const picker = createFilePicker({ shells: { found: { bash: { bin } } }, platform: 'darwin', timeoutMs });
-  return { cache, pidMark, picker, script };
+  const pickerFor = (ms) => createFilePicker({ shells: { found: { bash: { bin } } }, platform: 'darwin', timeoutMs: ms });
+  return { cache, pidMark, picker: pickerFor(timeoutMs), pickerFor, script };
 }
+
+// Each builds and launches a real app through LaunchServices: about 3 s and
+// 4 s alone, past the suite's 15 s under full-suite load (CHECKLIST). The time
+// is the machine's, not the code's, so they get room of their own.
+const appTest = { ...notMac, timeout: 90_000 };
 
 const alive = (pid) => {
   try {
@@ -462,7 +467,7 @@ const alive = (pid) => {
   }
 };
 
-test('on macOS the dialog is asked by an app of its own, built once and rebuilt when the script changes', notMac, async (t) => {
+test('on macOS the dialog is asked by an app of its own, built once and rebuilt when the script changes', appTest, async (t) => {
   // Run by osascript the dialog opened behind the browser; asked by the Finder
   // it came forward only once an Automation permission was granted. An app
   // launched by `open` is brought to the front by LaunchServices, and the
@@ -494,12 +499,30 @@ test('on macOS the dialog is asked by an app of its own, built once and rebuilt 
   assert.notEqual(now[0], built[0]);
 });
 
-test('a dialog nobody answers closes the app, which no tree kill reaches', notMac, async (t) => {
+test('a dialog nobody answers closes the app, which no tree kill reaches', appTest, async (t) => {
   // `open` starts the app, so it is launchd's child and not the script's. The
   // picker sends TERM first; the script closes the app by the pid it wrote.
-  const { pidMark, picker } = appPicker(t, '  delay 60', { timeoutMs: 4_000 });
+  // Under full-suite load the app took about 7 s to be built and launched, and
+  // a 4 s deadline closed it before it had written its pid. So a first pick
+  // builds it and answers, and the deadline for the one that waits is twice
+  // what that took: more than a launch alone needs, and still 4 s on an idle
+  // machine. The hold file makes the same app, not rebuilt, wait.
+  const hold = join(mkdtempSync(join(tmpdir(), 'aida-pick-hold-')), 'hold');
+  t.after(() => rmSync(dirname(hold), { recursive: true, force: true }));
+  const { pidMark, picker: warm, pickerFor } = appPicker(t, [
+    `  if (do shell script "test -e " & quoted form of ${JSON.stringify(hold)} & " && echo held || echo free") is "held" then`,
+    '    delay 60',
+    '  else',
+    '    do shell script "printf %s " & quoted form of "{\\"ok\\":true,\\"paths\\":[\\"/warm\\"]}" & " > " & quoted form of answerPath',
+    '  end if',
+  ].join('\n'), { timeoutMs: 45_000 });
+  const started = Date.now();
+  assert.deepEqual((await warm.pick({ title: 'x' })).paths, ['/warm']);
+  const deadline = Math.min(30_000, Math.max(4_000, 2 * (Date.now() - started)));
+  rmSync(pidMark, { force: true });
+  writeFileSync(hold, '');
 
-  await assert.rejects(picker.pick({ title: 'x' }), (err) => err.code === 'picker_timeout');
+  await assert.rejects(pickerFor(deadline).pick({ title: 'x' }), (err) => err.code === 'picker_timeout');
   const pid = Number(readFileSync(pidMark, 'utf8').trim());
   assert.ok(pid > 0);
   for (let i = 0; i < 30 && alive(pid); i += 1) await new Promise((r) => setTimeout(r, 100));

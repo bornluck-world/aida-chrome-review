@@ -369,6 +369,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D370](#d370) | A CDP command brings its page to the front first, when it is not already showing | 2026-10-30 |
 | [D371](#d371) | Chat List: Compact is greyed out with nothing new and says why, Delete is ×, conversations go by last chat, and each Manage list has Refresh | 2026-10-30 |
 | [D372](#d372) | Scheduler List: Queue and By chat move to the right of the caption | 2026-10-30 |
+| [D373](#d373) | Three test fixes: the Windows upload path, the ask-agent stop race, and room for the macOS dialog-app tests | 2026-10-30 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -20216,3 +20217,58 @@ Checked:
   which has since been fixed.
 - **Live:** not tried in a browser; needs an extension reload. Nothing in the
   agent changed.
+
+## D373
+
+**Three test fixes: the Windows upload path, the ask-agent stop race, and room for the macOS dialog-app tests.** 2026-10-30.
+
+Asked: the three CHECKLIST `fix(tests)` items, "go this 3". Only tests changed.
+
+**The Windows upload path** (`browser-dialogs.test.js`, "upload leaves a guard
+too"): the test handed `uploadFiles` `new URL(import.meta.url).pathname`, which
+on Windows is `/D:/…` with a `/` before the drive letter, so `resolveUploads`
+found no file. It now passes `fileURLToPath(import.meta.url)`, a real path on
+every system. The same on macOS either way, so it is confirmed only by a run on
+Windows. No other test turns a file URL into a path this way.
+
+**The ask-agent stop race** (`ask-agent.test.js`, "stopping the child alone
+hands the parent 'stopped' and lets it carry on"):
+- The test pressed Stop as soon as the child's turn was listed as running. A
+  turn is listed before its first word, so under load the stop could land
+  first, leaving an empty reply where `/^slow/` was expected (D336, D339).
+- It now waits for the turn's `text` to be non-empty, for up to 3 s, and says
+  so when the child never started.
+- New, "a child stopped before its first word hands the parent 'stopped' with
+  an empty reply": the case the race hit by chance, now asked for on purpose,
+  with a child that stays silent until stopped. The parent gets `stopped`, an
+  empty reply, and carries on.
+
+**The macOS dialog-app tests** (`file-pick.test.js`):
+- Both build and launch a real app through LaunchServices, about 3 s and 4 s
+  alone, and ran past the suite's 15 s `--test-timeout` under full-suite load.
+  They now take `appTest`, `notMac` plus a 90 s limit of their own (a per-test
+  `timeout` wins over `--test-timeout`).
+- "A dialog nobody answers closes the app…" had a 4 s picker deadline that
+  covered building the app as well as launching it. Caught under full-suite
+  load: at 8 s the app had been up for 1 s and had not yet written its pid, so
+  build and launch took about 7 s. Busy loops on every core did not reproduce
+  it; the full suite's launches and disk use did, every run.
+- So its stand-in script answers at once unless a hold file exists. A first
+  pick, with a 45 s deadline, builds the app and answers. Then the pid file is
+  removed (a dead earlier app cannot pass for the one under test), the hold
+  file is made, and the same app, not rebuilt, is launched by a second picker
+  whose deadline is twice what the first pick took, between 4 s and 30 s. That
+  first pick included the build, so it is more than a launch alone needs; on an
+  idle machine the deadline is still 4 s, and the test about 5 s.
+- `appPicker` returns `pickerFor(ms)` beside `picker` for that second picker.
+
+Checked:
+- **Each fix against the failure it is for:**
+  - ask-agent: with the child's first word held back 150 ms, the old test
+    fails and the new one passes.
+  - macOS: with only the 60 s limit and an 8 s deadline, "a dialog nobody
+    answers…" still failed in 4 of 4 full runs, on the warm pick; with the
+    deadline from the warm pick's time, 0 of 3. No "AIDA Files" app or
+    temporary folder is left after them.
+- **Full suite:** 3 runs in a row, each 2,119 total, 2,105 passing, 0 failing,
+  14 skipped.
