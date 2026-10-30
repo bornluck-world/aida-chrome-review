@@ -266,12 +266,27 @@ const metaOf = (s) => JSON.stringify([
   s.fast ?? null, s.cacheTtl ?? null, s.autoAgents === true, s.autoTasks === true,
 ]);
 
+/**
+ * When it was last chatted in: the newest line's own time (`at`, stamped when
+ * the line is first written), not `updatedAt`, which a rename, a model change,
+ * a compaction or an agent attached all move too (D371). A last line with no
+ * `at` (written before lines were stamped) falls back to `updatedAt`; no lines
+ * at all, to when it was made, so a new conversation is still the newest.
+ */
+export function chattedAt(session) {
+  const messages = Array.isArray(session?.messages) ? session.messages : [];
+  if (messages.length === 0) return session?.createdAt ?? session?.updatedAt ?? 0;
+  // Kept in time order (inTimeOrder), so the last line is the newest.
+  const last = messages.at(-1)?.at;
+  return Number.isFinite(last) ? last : (session.updatedAt ?? session.createdAt ?? 0);
+}
+
 function summarise(session) {
   const { messages, compactions, ...rest } = session;
   // Compactions go the same way the transcript does, and for the same reason:
   // each one carries a whole summary, so twenty sessions in a dropdown would
   // drag every summary they have ever produced along with them.
-  return { ...rest, messageCount: messages.length, compactionCount: compactions?.length ?? 0 };
+  return { ...rest, messageCount: messages.length, compactionCount: compactions?.length ?? 0, chattedAt: chattedAt(session) };
 }
 
 export function createSessionStore({ home = aidaHome() } = {}) {
@@ -369,12 +384,15 @@ export function createSessionStore({ home = aidaHome() } = {}) {
   }
 
   return {
-    /** Newest first: the session you want is almost always the one you last used. */
+    /**
+     * Last chatted in first: the session you want is almost always the one you
+     * last talked in, not the one last renamed or rebound (D371).
+     */
     list() {
       return [...sessions.values()]
         .filter((s) => s.hide !== true)
-        .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
-        .map(summarise);
+        .map(summarise)
+        .sort((a, b) => b.chattedAt - a.chattedAt);
     },
 
     get(id) {

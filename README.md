@@ -1214,6 +1214,28 @@ to plan something and remind you, or to move a reminder to Friday.
   reach only this conversation's tasks, and a subagent turn is offered none of
   them.
 
+### Manage
+
+**Manage**, beside Chat, lists everything at once in three tabs: **Chat List**
+(every conversation), **Scheduler List** (every task) and **Files** (what is in
+`.aida/uploads`). Each list redraws when something changes on any device, and
+has a **Refresh** button at the right of its heading to read it again now
+([D371](SUMMARIZE.md#d371)).
+
+- **Order.** Conversations with a turn running come first, then the one chatted
+  in most recently. That is the time of its last message, not of its last
+  change, so renaming a conversation or changing its model doesn't move it up.
+  The "last …" time on each row is that time too. The Chat tab's conversation
+  picker and the Agents tab use the same order.
+- **Compact** summarises a conversation without opening it. It is greyed out
+  while a turn runs in it, when it has no messages, and when everything in it
+  is already in the summary. Hover it to see how often and when it was last
+  compacted, and how many messages came in since. While a summary is being
+  written, the button is its Stop.
+- **× deletes** a conversation. It sits at the right end of the chips line,
+  asks first, and is greyed out while a turn runs and for the last
+  conversation.
+
 > **A GPU device loss poisons the process.** Seen once with Qwen3.5 on Vulkan:
 > after `ErrorDeviceLost`, every later turn failed instantly with "Eval has
 > failed" until the agent was restarted. A failed generation now disposes the

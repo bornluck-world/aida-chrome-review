@@ -367,6 +367,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D368](#d368) | `list_tasks` names the model each prompt or ping is sent with | 2026-10-30 |
 | [D369](#d369) | Changing the model keeps the effort on show when the new model offers it | 2026-10-30 |
 | [D370](#d370) | A CDP command brings its page to the front first, when it is not already showing | 2026-10-30 |
+| [D371](#d371) | Chat List: Compact is greyed out with nothing new and says why, Delete is ×, conversations go by last chat, and each Manage list has Refresh | 2026-10-30 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -20104,3 +20105,74 @@ Checked:
   and the first tab went `hidden`. Attaching again to the tab already showing
   took 7 ms and raised nothing. Not tried on a frozen tab, or on a headed Chrome
   behind another app.
+
+## D371
+
+**Chat List: Compact is greyed out with nothing new and says why, Delete is ×, conversations go by last chat, and each Manage list has Refresh.** 2026-10-30.
+
+Asked: "chat list -> compact -> if the chat is compacted or cannot be compact
+(show html title of compact status), disable it; delete button position put
+same line right side of chips, rename to x"; then "the chat is not sort by last
+modified -> sort by last chat"; then "chatlist, scheduler list and file all add
+a refresh button". Settled: "greyed out only while nothing is new", and the
+Chat tab's conversation picker sorted the same way.
+
+**Compact** (`agent/src/routes/manage.js`, `manageChatRow` and
+`manageCompactTitle` in `panel.js`):
+- Each `/manage` row carries `compactions` (how many), `compactedAt` (the last
+  one's `at`), `toCompact` (lines no compaction covers, `liveTail`) and
+  `compactable`, the compaction route's own `nothing_to_compact` rule
+  (`liveTail` not empty and `wireMessages` not empty), so the button never
+  offers what the agent would refuse.
+- Greyed out while a turn runs, with no messages, and when `compactable` is
+  `false`. Lines that came after a compaction make it pressable again. An agent
+  not yet restarted sends no `compactable`, and Compact behaves as before.
+- Its hover: "Stop compacting", "A turn is running in it", "Nothing to compact
+  yet", "Compacted 2 times, last ‹time›. Nothing new since.", "Compacted once,
+  last ‹time›. 6 messages since. Compact replaces them with a summary…", or
+  "Not compacted yet. Compact replaces it with a summary…".
+
+**Delete** is `×` at the right end of the chips line (`margin-left: auto`), with
+`aria-label` "Delete this conversation". Same greyed-out rules, same
+confirmation. The title line is now the dot, the title and Compact.
+
+**Last chat** (`chattedAt` in `agent/src/sessions/store.js`):
+- The last line's `at`. Lines are kept in time order, so it is the newest. A
+  last line without `at` (written before lines were stamped) falls back to
+  `updatedAt`; no lines, to `createdAt`, so a new conversation is still on top.
+- `summarise` adds it, and `list()` sorts by it. That one list feeds the Chat
+  tab's picker, the Agents tab's choices and `add_agent`'s 30 most recent, so
+  all of them follow the last chat now. `updatedAt` moved on every rename,
+  model change, compaction and agent attached.
+- The Chat List orders running first, then by `lastChatAt` (`chattedAt`, or
+  `updatedAt` from an older agent), and its "last …" shows that time. The
+  caption reads "Running first, then the most recent chat."
+
+**Refresh** (`index.html`, `refreshManageList`): a Refresh button at the right
+of each Manage list's head; on Scheduler List after Queue and By chat. Chat List
+and Scheduler List call `loadManage`, Files calls `loadManageFiles`. Greyed out
+and "Refreshing…" while it reads, a second press meanwhile does nothing, and it
+comes back either way.
+
+Checked:
+- **Tests:**
+  - `manage-ui.test.js`, 4 new: Delete as × last on the chips line, labelled,
+    greyed out while running, the same confirmation, pushed right in the CSS;
+    Compact's state and hover for compacted-nothing-new, new-since,
+    never-compacted, no messages, running, compacting, and an older agent's row;
+    the order by last chat (a renamed row stays down, an older agent's row by
+    `updatedAt`, running first) and the "last …" time; Refresh in each head,
+    its loader, greyed out while reading, one read for two presses, and back
+    after a failure. Two existing tests now expect Delete off the title line.
+  - `manage-routes.test.js`, 1 new: the fields for no lines, never compacted,
+    compacted with nothing new (and the compaction route refusing it the same
+    way), only an empty assistant line since, and new lines since; the last
+    compaction's time out of two.
+  - `sessions.test.js`, 1 new: the list by last chat; a rename or model pick
+    does not move a conversation; a conversation with lines keeps its line's
+    time through a rename; a line without `at` falls back to `updatedAt`.
+- **Mutation-checked:** 15 mutations, each caught. Two survived at first (the
+  `at` fallback always taken, and the first compaction's time taken for the
+  last) and the tests were made to tell them apart.
+- **Live:** not tried in a browser; needs an agent restart and an extension
+  reload.

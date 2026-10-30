@@ -4019,6 +4019,10 @@ html[data-web] body.panel {
 /* Queue or By chat, at the right of the Scheduled tasks head. */
 .manage-views { display: flex; gap: 4px; margin-left: auto; }
 .manage-views .models-tab { padding: 2px 8px; font-size: 10px; }
+/* Refresh at the head's right; on Scheduler List, after Queue and By chat (D371). */
+.models-head > .manage-refresh { flex: none; margin-left: auto; padding: 2px 6px; white-space: nowrap; }
+.models-head > .manage-views + .manage-refresh { margin-left: 0; }
+.manage-refresh:disabled { opacity: 0.5; cursor: default; }
 
 #manageChatList,
 #manageTaskList { gap: 6px; }
@@ -4085,6 +4089,8 @@ html[data-web] body.panel {
 .manage-model-pick .manage-effort,
 .manage-model-pick .manage-cache { flex: 0 0 auto; width: auto; }
 .manage-chips { display: flex; flex-wrap: wrap; gap: 4px; padding-left: 15px; }
+/* Delete as × at the chips line's right end (D371). */
+.manage-chips > .manage-delete { margin-left: auto; padding: 0 4px; font-size: 14px; line-height: 1; }
 .manage-chip {
   width: auto;
   border: 1px solid var(--line);

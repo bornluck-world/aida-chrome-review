@@ -631,3 +631,42 @@ test('reload rejects unsafe or mismatched ids and keeps cached data for unreadab
     assert.equal(store.reload(session.id).title, 'keep');
   });
 });
+
+test('the list is ordered by the last chat, not the last change: a rename or a model pick does not move it (D371)', async () => {
+  await withHome(async (home) => {
+    const store = createSessionStore({ home });
+    let clock = 1_000;
+    const realNow = Date.now;
+    Date.now = () => clock;
+    try {
+      const a = store.create({ title: 'A' });
+      clock += 10;
+      const b = store.create({ title: 'B' });
+      clock += 10;
+      assert.deepEqual(store.list().map((s) => s.title), ['B', 'A'], 'no lines yet: by when it was made');
+
+      store.writeMessage(a.id, { id: 'm-1', role: 'user', content: 'hi' });
+      clock += 10;
+      assert.deepEqual(store.list().map((s) => s.title), ['A', 'B']);
+      assert.equal(store.list()[0].chattedAt, 1_020, "its line's own time");
+
+      // A rename and a model pick are changes, not chats.
+      store.update(b.id, { title: 'B renamed', model: 'other' });
+      clock += 10;
+      assert.deepEqual(store.list().map((s) => s.title), ['A', 'B renamed']);
+      assert.ok(store.list()[1].updatedAt > store.list()[0].chattedAt, 'though it was changed last');
+      // And one with lines keeps its line's time through a rename.
+      store.update(a.id, { title: 'A renamed' });
+      clock += 10;
+      assert.equal(store.list().find((s) => s.id === a.id).chattedAt, 1_020);
+
+      // A line with no `at`, from before lines were stamped: its updatedAt.
+      store.update(b.id, { messages: [{ id: 'm-old', role: 'user', content: 'from long ago' }] });
+      assert.equal(store.list()[0].title, 'B renamed');
+      assert.equal(store.list()[0].chattedAt, store.list()[0].updatedAt);
+    } finally {
+      Date.now = realNow;
+      await Promise.all(store.list().map((s) => store.flush(s.id)));
+    }
+  });
+});

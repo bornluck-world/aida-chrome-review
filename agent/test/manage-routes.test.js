@@ -89,3 +89,35 @@ test('activity is told to every device for a task change, a turn starting and en
   await call('PATCH', `/sessions/${kit.sessionId}`, { agents: [] });
   assert.deepEqual(told.at(-1), [kit.sessionId, 'agents']);
 });
+
+test("a row says how far it is compacted and whether Compact has anything to do, by the compaction route's own rule (D371)", async (t) => {
+  const { kit, call } = await manage();
+  t.after(() => kit.close());
+  const row = async (id) => (await call('GET', '/manage')).body.sessions.find((s) => s.id === id);
+  const id = kit.conversation('Talk');
+
+  const empty = await row(id);
+  assert.deepEqual([empty.compactions, empty.compactedAt, empty.toCompact, empty.compactable], [0, null, 0, false]);
+  assert.equal(empty.chattedAt, kit.ctx.sessions.get(id).createdAt, 'no lines: when it was made');
+
+  kit.ctx.sessions.writeMessage(id, { id: 'm-1', role: 'user', content: 'q' });
+  kit.ctx.sessions.writeMessage(id, { id: 'm-2', role: 'assistant', content: 'a' });
+  const never = await row(id);
+  assert.deepEqual([never.compactions, never.toCompact, never.compactable], [0, 2, true]);
+  assert.equal(never.chattedAt, kit.ctx.sessions.get(id).messages.at(-1).at);
+
+  // Compacted, nothing since: what the route would refuse as nothing_to_compact.
+  kit.ctx.sessions.update(id, { compactions: [{ id: 'g-0', at: 1_600_000_000_000, covers: ['m-1'] }, { id: 'g-1', at: 1_700_000_000_000, covers: ['m-2'] }] });
+  const done = await row(id);
+  assert.deepEqual([done.compactions, done.compactedAt, done.toCompact, done.compactable], [2, 1_700_000_000_000, 0, false], 'the last one');
+  const refused = await call('POST', `/sessions/${id}/compact`, {});
+  assert.equal(refused.body.error, 'nothing_to_compact', 'the same answer the button gives');
+
+  // Only an empty assistant line since: still nothing the route would send.
+  kit.ctx.sessions.writeMessage(id, { id: 'm-3', role: 'assistant', content: '' });
+  assert.deepEqual([(await row(id)).toCompact, (await row(id)).compactable], [1, false]);
+
+  kit.ctx.sessions.writeMessage(id, { id: 'm-4', role: 'user', content: 'more' });
+  const more = await row(id);
+  assert.deepEqual([more.toCompact, more.compactable], [2, true]);
+});

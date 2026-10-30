@@ -1,6 +1,7 @@
 import { Router } from 'express';
 
 import { TURN_STATE } from '../chat/turns.js';
+import { liveTail, wireMessages } from '../chat/wire.js';
 
 const ENDED = new Set([TURN_STATE.DONE, TURN_STATE.STOPPED, TURN_STATE.FAILED]);
 
@@ -21,6 +22,9 @@ export function manageRoutes(ctx) {
     const tasks = ctx.scheduler?.listAll?.() ?? [];
     const sessions = ctx.sessions.list().map((s) => {
       const own = tasks.filter((t) => t.sessionId === s.id);
+      const whole = ctx.sessions.get(s.id);
+      const groups = Array.isArray(whole?.compactions) ? whole.compactions : [];
+      const tail = whole ? liveTail(whole) : [];
       return {
         id: s.id,
         title: s.title,
@@ -39,6 +43,15 @@ export function manageRoutes(ctx) {
         tasks: own.length,
         tasksOn: own.filter((t) => t.enabled !== false).length,
         messageCount: s.messageCount ?? 0,
+        // When it was last chatted in, which the list is ordered by (D371).
+        chattedAt: s.chattedAt ?? null,
+        // Its Compact's state (D371): how often, when last, what is new since,
+        // and the compaction route's own `nothing_to_compact` rule, so the
+        // button never offers what the agent would refuse.
+        compactions: groups.length,
+        compactedAt: groups.at(-1)?.at ?? null,
+        toCompact: tail.length,
+        compactable: tail.length > 0 && wireMessages(whole).length > 0,
       };
     });
     const titles = new Map(sessions.map((s) => [s.id, s.title]));

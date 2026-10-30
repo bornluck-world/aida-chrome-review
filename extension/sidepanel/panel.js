@@ -14743,8 +14743,17 @@ function manageShown(shown, total, query) {
 }
 
 /** Running first, then the most recently active. */
+/**
+ * When a conversation was last chatted in (D371): `chattedAt`, its newest
+ * line's time, not `updatedAt`, which a rename or a model change moves too.
+ * `updatedAt` only from an agent that does not send it yet.
+ */
+function lastChatAt(item) {
+  return item.chattedAt ?? item.updatedAt ?? 0;
+}
+
 function manageChatOrder(sessions) {
-  return [...sessions].sort((a, b) => (Number(b.running === true) - Number(a.running === true)) || ((b.updatedAt ?? 0) - (a.updatedAt ?? 0)));
+  return [...sessions].sort((a, b) => (Number(b.running === true) - Number(a.running === true)) || (lastChatAt(b) - lastChatAt(a)));
 }
 
 /** Queue: only tasks that are on and will fire, soonest first. */
@@ -14960,7 +14969,23 @@ async function compactFromManage(item) {
   }
 }
 
-/** One conversation: the running dot, its title, Compact and Delete; its model; its three chips. */
+/**
+ * What Compact's hover says (D371): why it is off, or how far the conversation
+ * is compacted already and what a press would summarise.
+ */
+function manageCompactTitle(item) {
+  if (item.compacting === true) return 'Stop compacting';
+  if (item.running === true) return 'A turn is running in it';
+  if (!(item.messageCount > 0)) return 'Nothing to compact yet';
+  const times = item.compactions ?? 0;
+  const done = times > 0 ? `Compacted ${times === 1 ? 'once' : `${times} times`}, last ${firedLabel(item.compactedAt)}.` : 'Not compacted yet.';
+  if (item.compactable === false) return `${done} Nothing new since.`;
+  const since = times > 0 && Number.isFinite(item.toCompact) ? ` ${manageCount(item.toCompact, 'message')} since.` : '';
+  const what = times > 0 ? 'them' : 'it';
+  return `${done}${since} Compact replaces ${what} with a summary, keeping the facts. It stays where it is; the summary goes under its Memory tab`;
+}
+
+/** One conversation: the running dot, its title, Compact; its model; its three chips and Delete (×). */
 function manageChatRow(item) {
   const row = document.createElement('div');
   row.className = 'manage-chat';
@@ -14985,7 +15010,9 @@ function manageChatRow(item) {
   const del = document.createElement('button');
   del.type = 'button';
   del.className = 'linky manage-delete';
-  del.textContent = 'Delete';
+  // × at the end of the chips line (D371); the confirmation is unchanged.
+  del.textContent = '×';
+  del.setAttribute('aria-label', 'Delete this conversation');
   // As in Chat: not while a turn writes into it, and never the last one.
   del.disabled = item.running === true || (manageData.sessions?.length ?? 0) <= 1;
   del.title = item.running ? 'A turn is running in it' : (del.disabled ? 'The last conversation stays' : 'Delete this conversation');
@@ -14996,19 +15023,17 @@ function manageChatRow(item) {
   compact.className = 'linky manage-compact';
   // While a summary is written, on any device, this is its Stop (D353).
   compact.textContent = compacting ? 'Stop' : 'Compact';
-  // As in Chat: not while a turn is writing into it, and not with nothing said.
-  compact.disabled = !compacting && (item.running === true || !(item.messageCount > 0));
-  compact.title = compacting ? 'Stop compacting'
-    : item.running ? 'A turn is running in it'
-      : !(item.messageCount > 0) ? 'Nothing to compact yet'
-        : 'Replace it with a summary, keeping the facts. It stays where it is; the summary goes under its Memory tab';
+  // As in Chat: not while a turn is writing into it, not with nothing said,
+  // and not when everything in it is in the summary already (D371).
+  compact.disabled = !compacting && (item.running === true || !(item.messageCount > 0) || item.compactable === false);
+  compact.title = manageCompactTitle(item);
   compact.addEventListener('click', () => compactFromManage(item));
 
   const model = manageModelPick(item);
 
   const when = document.createElement('span');
   when.className = 'manage-when';
-  when.textContent = compacting ? 'compacting now' : (item.running ? 'running now' : `last ${firedLabel(item.updatedAt)}`);
+  when.textContent = compacting ? 'compacting now' : (item.running ? 'running now' : `last ${firedLabel(lastChatAt(item))}`);
 
   // First, as Conversation is the first of Chat's tabs.
   const talk = manageChip(manageCount(item.messageCount ?? 0, 'message'), 'Open its Conversation tab', () => openFromManage(item.id, 'conversation'));
@@ -15024,13 +15049,13 @@ function manageChatRow(item) {
 
   const head = document.createElement('div');
   head.className = 'manage-chat-head';
-  head.append(dot, title, compact, del);
+  head.append(dot, title, compact);
   const meta = document.createElement('div');
   meta.className = 'manage-chat-meta';
   meta.append(model, when);
   const chips = document.createElement('div');
   chips.className = 'manage-chips';
-  chips.append(talk, agents, tasks);
+  chips.append(talk, agents, tasks, del);
   row.append(head, meta, chips);
   return row;
 }
@@ -15409,6 +15434,28 @@ el('manageTabTasks')?.addEventListener('click', () => setManageSection('tasks'))
 el('manageTabFiles')?.addEventListener('click', () => setManageSection('files'));
 el('manageViewQueue')?.addEventListener('click', () => setManageTaskView('queue'));
 el('manageViewByChat')?.addEventListener('click', () => setManageTaskView('bychat'));
+
+/**
+ * Refresh, on each Manage list (D371): read it again now. The lists already
+ * redraw on every live frame; this is for one that was missed, as after the
+ * panel reconnects. Off and saying so while it reads, and back either way.
+ */
+async function refreshManageList(button, load) {
+  if (!button || button.disabled) return;
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = 'Refreshing…';
+  try {
+    await load();
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
+for (const [id, load] of [['manageChatRefresh', () => loadManage()], ['manageTaskRefresh', () => loadManage()], ['manageFileRefresh', () => loadManageFiles()]]) {
+  el(id)?.addEventListener('click', (e) => refreshManageList(e.currentTarget, load));
+}
 for (const [id, list] of [['manageChatSearch', 'chats'], ['manageTaskSearch', 'tasks'], ['manageFileSearch', 'files']]) {
   el(id)?.addEventListener('input', (e) => {
     manageSearch = { ...manageSearch, [list]: e.target.value };

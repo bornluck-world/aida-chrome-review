@@ -50,12 +50,12 @@ function makeDocument() {
 }
 
 const LIFTED = [
-  'firedLabel', 'taskOrderKey', 'readTaskOrder', 'orderedTasks', 'manageMatches', 'manageChatFields', 'manageTaskFields', 'manageShown', 'manageTaskNumbers', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageGrouped', 'manageGroupHead', 'manageCount', 'manageChip', 'manageChatRow', 'manageTaskRow',
+  'firedLabel', 'taskOrderKey', 'readTaskOrder', 'orderedTasks', 'manageMatches', 'manageChatFields', 'manageTaskFields', 'manageShown', 'manageTaskNumbers', 'lastChatAt', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageGrouped', 'manageGroupHead', 'manageCount', 'manageChip', 'manageCompactTitle', 'manageChatRow', 'manageTaskRow',
   'modelTitle', 'chosenText', 'hoverTitle', 'heldModelCell', 'holdWhileUsed',
   'effortOptionsFor', 'cacheHourOffered', 'manageModelPick', 'saveManageModel', 'compactFromManage',
   'renderManage', 'loadManage', 'refreshManageSoon', 'setManageTaskView', 'openFromManage', 'setManageTaskOn', 'runManageTask',
   'askDeleteSession', 'closeDeleteConfirm', 'confirmDeleteSession',
-  'formatBytes', 'manageFileFields', 'uploadPreviewType', 'previewManageFile', 'downloadManageFile', 'loadManageFiles', 'manageFileRow', 'renderManageFiles', 'setManageSection',
+  'formatBytes', 'manageFileFields', 'uploadPreviewType', 'previewManageFile', 'downloadManageFile', 'loadManageFiles', 'manageFileRow', 'renderManageFiles', 'setManageSection', 'refreshManageList',
 ];
 
 /** What the Models tab reads: one subscription with rungs and the hour-long cache, one API model with neither. */
@@ -213,7 +213,7 @@ test('Chat List: running first, then the most recent; dot, title, model, three c
   assert.equal(idle.classList.contains('is-running'), false);
   assert.equal(running.querySelector('.manage-title').textContent, 'Running');
   assert.equal(running.querySelector('.manage-model').value, 'codex::gpt-6-luna');
-  assert.deepEqual(running.querySelector('.manage-chips').children.map((c) => c.classList.contains('manage-chip-chat')), [true, false, false], 'first, as Conversation is the first tab');
+  assert.deepEqual(running.querySelector('.manage-chips').children.map((c) => c.classList.contains('manage-chip-chat')), [true, false, false, false], 'first, as Conversation is the first tab');
   assert.equal(running.querySelector('.manage-chip-chat').textContent, '3 messages');
   assert.equal(idle.querySelector('.manage-chip-chat').textContent, '1 message');
   assert.equal(t.chats()[2].querySelector('.manage-chip-chat').textContent, '3 messages');
@@ -639,7 +639,7 @@ test('a row has Compact beside Delete, off while a turn runs or with nothing sai
   // Running first.
   const [running, idle, summing, empty] = t.chats();
   const head = idle.querySelector('.manage-chat-head').children.map((c) => c.className.split(' ').pop());
-  assert.deepEqual(head, ['manage-dot', 'manage-title', 'manage-compact', 'manage-delete']);
+  assert.deepEqual(head, ['manage-dot', 'manage-title', 'manage-compact'], 'Delete is on the chips line now (D371)');
   assert.equal(idle.querySelector('.manage-compact').disabled, false);
   assert.equal(running.querySelector('.manage-compact').disabled, true);
   assert.equal(summing.querySelector('.manage-compact').disabled, false, 'its Stop, from any device (D353)');
@@ -868,4 +868,110 @@ test('the Scheduler List names a ping, and a task\'s own model', async () => {
   await t.api.loadManage();
   const kinds = t.tasks().map((r) => r.querySelector('.manage-task-kind').textContent);
   assert.deepEqual(kinds.sort(), ['Ping · once · claude · opus', 'Prompt · once']);
+});
+
+test('Delete is × at the end of the chips line, named for a screen reader, off by the same rules (D371)', async () => {
+  const t = tab({ data: { sessions: [chat({ id: 'c-a' }), chat({ id: 'c-run', running: true })], tasks: [] } });
+  await t.api.loadManage();
+  const [running, idle] = t.chats();
+  const chips = idle.querySelector('.manage-chips').children;
+  const del = chips.at(-1);
+  assert.equal(del.classList.contains('manage-delete'), true, 'last, after the three chips');
+  assert.equal(chips.length, 4);
+  assert.equal(del.textContent, '×');
+  assert.equal(del.getAttribute('aria-label'), 'Delete this conversation');
+  assert.equal(del.title, 'Delete this conversation');
+  assert.equal(idle.querySelector('.manage-chat-head').querySelector('.manage-delete'), null, 'gone from the title line');
+  assert.equal(running.querySelector('.manage-delete').disabled, true);
+  await idle.querySelector('.manage-delete').handlers.click();
+  assert.equal(t.ids.sessionDeleteConfirm.hidden, false, 'the same confirmation');
+
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  assert.match(css, /\.manage-chips > \.manage-delete \{[^}]*margin-left: auto;/, 'pushed to the right');
+});
+
+test('Compact is off, and says why, when everything is in the summary; on again for what came since (D371)', async () => {
+  const at = new Date(2026, 9, 30, 14, 2, 0).getTime();
+  const t = tab({
+    data: {
+      sessions: [
+        chat({ id: 'c-done', updatedAt: T0, compactions: 2, compactedAt: at, toCompact: 0, compactable: false }),
+        chat({ id: 'c-more', updatedAt: T0 - 1, compactions: 1, compactedAt: at, toCompact: 6, compactable: true }),
+        chat({ id: 'c-never', updatedAt: T0 - 2, compactions: 0, compactedAt: null, toCompact: 3, compactable: true }),
+        chat({ id: 'c-empty', updatedAt: T0 - 3, messageCount: 0, compactions: 0, toCompact: 0, compactable: false }),
+        chat({ id: 'c-old', updatedAt: T0 - 4 }),
+      ],
+      tasks: [],
+    },
+  });
+  await t.api.loadManage();
+  const by = Object.fromEntries(t.chats().map((r) => [r.dataset.session, r.querySelector('.manage-compact')]));
+  assert.equal(by['c-done'].disabled, true);
+  assert.equal(by['c-done'].title, 'Compacted 2 times, last 2026-10-30 (Fri) 14:02:00. Nothing new since.');
+  assert.equal(by['c-more'].disabled, false);
+  assert.match(by['c-more'].title, /^Compacted once, last 2026-10-30 \(Fri\) 14:02:00\. 6 messages since\. Compact replaces them with a summary/);
+  assert.equal(by['c-never'].disabled, false);
+  assert.match(by['c-never'].title, /^Not compacted yet\. Compact replaces it with a summary/);
+  assert.equal(by['c-empty'].disabled, true);
+  assert.equal(by['c-empty'].title, 'Nothing to compact yet');
+  // An agent not yet restarted sends no `compactable`: as before, on.
+  assert.equal(by['c-old'].disabled, false);
+
+  // Running and compacting still say their own thing first.
+  const busy = tab({ data: { sessions: [chat({ id: 'c-r', running: true, compactable: false }), chat({ id: 'c-s', compacting: true, compactable: false })], tasks: [] } });
+  await busy.api.loadManage();
+  const [r, c] = busy.chats().map((x) => x.querySelector('.manage-compact'));
+  assert.deepEqual([r.disabled, r.title], [true, 'A turn is running in it']);
+  assert.deepEqual([c.disabled, c.title, c.textContent], [false, 'Stop compacting', 'Stop'], 'its Stop is never greyed out');
+});
+
+test('the Chat List is ordered by the last chat, not the last change, and says that time (D371)', async () => {
+  const t = tab({
+    data: {
+      sessions: [
+        // Renamed a moment ago, last chatted in two hours back.
+        chat({ id: 'c-renamed', title: 'Renamed', updatedAt: T0, chattedAt: T0 - 2 * HOUR }),
+        chat({ id: 'c-talked', title: 'Talked', updatedAt: T0 - 3 * HOUR, chattedAt: T0 - HOUR }),
+        chat({ id: 'c-run', title: 'Running', updatedAt: T0 - 9 * HOUR, chattedAt: T0 - 9 * HOUR, running: true }),
+        // From an agent that does not send chattedAt yet.
+        chat({ id: 'c-legacy', title: 'Legacy', updatedAt: T0 - 90 * 60_000 }),
+      ],
+      tasks: [],
+    },
+  });
+  await t.api.loadManage();
+  assert.deepEqual(t.chats().map((r) => r.dataset.session), ['c-run', 'c-talked', 'c-legacy', 'c-renamed']);
+  const talked = t.chats()[1];
+  assert.equal(talked.querySelector('.manage-when').textContent, `last ${t.api.firedLabel(T0 - HOUR)}`);
+  assert.match(panelHtml, /Running first, then the most recent chat\./);
+});
+
+test('Refresh on each Manage list reads it again; off while it reads, and back after, failed or not (D371)', async () => {
+  for (const [id, before] of [['manageChatRefresh', 'manageChatCount'], ['manageTaskRefresh', 'manageViewByChat'], ['manageFileRefresh', 'manageFileCount']]) {
+    assert.match(panelHtml, new RegExp(`id="${id}"[^>]*>Refresh<`), id);
+    assert.ok(panelHtml.indexOf(`id="${id}"`) > panelHtml.indexOf(`id="${before}"`), `${id} at the head's end`);
+  }
+  assert.match(panelJs, /\['manageChatRefresh', \(\) => loadManage\(\)\], \['manageTaskRefresh', \(\) => loadManage\(\)\], \['manageFileRefresh', \(\) => loadManageFiles\(\)\]/);
+
+  const t = tab({ data: { sessions: [chat()], tasks: [] } });
+  const button = t.context.document.createElement('button');
+  button.textContent = 'Refresh';
+  let seen = null;
+  await t.api.refreshManageList(button, async () => { seen = [button.disabled, button.textContent]; await t.api.loadManage(); });
+  assert.deepEqual(seen, [true, 'Refreshing…']);
+  assert.deepEqual([button.disabled, button.textContent], [false, 'Refresh']);
+  assert.equal(t.sent.filter((m) => m.type === 'manage').length, 1, 'read once');
+
+  // Pressed again while it reads: once.
+  let release;
+  const slow = () => new Promise((r) => { release = r; });
+  const first = t.api.refreshManageList(button, slow);
+  let second = 0;
+  await t.api.refreshManageList(button, async () => { second += 1; });
+  release();
+  await first;
+  assert.equal(second, 0);
+
+  await assert.rejects(t.api.refreshManageList(button, async () => { throw new Error('gone'); }));
+  assert.deepEqual([button.disabled, button.textContent], [false, 'Refresh'], 'pressable again after a failure');
 });
