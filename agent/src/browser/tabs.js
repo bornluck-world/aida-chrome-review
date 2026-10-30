@@ -1,5 +1,6 @@
 import {
   CdpSession,
+  bringToFront,
   frameTargets,
   evaluateInFrame,
   findFrame,
@@ -775,6 +776,8 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
           targetId: target.targetId,
           flatten: true,
         });
+        // A tab in the background may not answer until it is shown.
+        await bringToFront(session, target.targetId, sessionId);
         const { result, exceptionDetails } = await session.send('Runtime.evaluate', {
           expression: READ_PAGE,
           returnByValue: true,

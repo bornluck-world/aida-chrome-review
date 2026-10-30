@@ -996,6 +996,15 @@ and `eval --frame` runs in one of them — without it the top frame is all the
 model can see, and an element inside an iframe reads as an element that is not
 there ([D203](SUMMARIZE.md#d203)).
 
+**The page comes to the front first.** A tab in the background, or in a Chrome
+window behind another app, may not answer until it is shown: Chrome throttles
+and freezes hidden tabs, and some sites pause themselves. So every command that
+acts on a page (`eval`, `upload`, `frames`, `storage`, `network`), the relay's
+CDP transport and the Tabs reader first ask the page whether it is showing. A
+page that is showing is left where it is. One that is hidden, or doesn't answer
+within a second, has its tab selected and its window raised before anything
+else is sent ([D370](SUMMARIZE.md#d370)).
+
 **Dialogs are answered.** An `alert`, `confirm`, `prompt` or "Leave site?" that
 `eval` or `upload` opens is answered at once, so it neither hangs the command nor
 stays in front of your page ([D333](SUMMARIZE.md#d333)). By default it presses

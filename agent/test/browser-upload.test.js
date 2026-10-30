@@ -7,6 +7,10 @@ import { fileURLToPath } from 'node:url';
 
 import { uploadFiles, resolveUploads, attachToPage, dismissDialogs, evaluateIn } from '../../cdp/cdp.mjs';
 
+/** The visibility check every attach starts with (bringToFront): a page in front says so. */
+const shown = (method, params) => method === 'Runtime.evaluate' && params?.expression === 'document.visibilityState';
+const SHOWN = { result: { value: 'visible', type: 'string' } };
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ME = fileURLToPath(import.meta.url);
 const dismissPs1 = readFileSync(join(HERE, '../../cdp/dismiss-dialog.ps1'), 'utf8');
@@ -58,6 +62,7 @@ function fakeSession({
     listeners(method) { return (handlers.get(method) ?? []).length; },
     emit(method, params) { (handlers.get(method) ?? []).forEach((fn) => fn(params)); },
     async send(method, params = {}, sessionId) {
+      if (shown(method, params)) return SHOWN;
       sent.push({ method, params, sessionId });
       if (method === 'Target.getTargets') return { targetInfos: targets };
       if (method === 'Target.attachToTarget') return { sessionId: `s-${params.targetId}` };
@@ -194,6 +199,7 @@ test('a target with no Page domain still attaches', async () => {
   // network watching to fix nothing.
   const session = fakeSession();
   session.send = async (method, params) => {
+    if (shown(method, params)) return SHOWN;
     if (method === 'Target.attachToTarget') return { sessionId: 's-W1' };
     if (method === 'Page.setInterceptFileChooserDialog') throw new Error("'Page.setInterceptFileChooserDialog' wasn't found");
     return {};
@@ -207,6 +213,7 @@ test('eval attaches with the dialog already switched off', async () => {
   // dialog that outlives the command.
   const session = fakeSession();
   session.send = async function (method, params, sessionId) {
+    if (shown(method, params)) return SHOWN;
     this.sent.push({ method, params, sessionId });
     if (method === 'Target.getTargets') {
       return { targetInfos: [{ targetId: 'T1', type: 'page', url: 'https://example.com/x', title: 'x' }] };

@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 
 import { createBrowserTabs, SCRIPTS } from '../src/browser/tabs.js';
 
+/** The visibility check every attach starts with (bringToFront): a page in front says so. */
+const shown = (method, params) => method === 'Runtime.evaluate' && params?.expression === 'document.visibilityState';
+const SHOWN = { result: { value: 'visible', type: 'string' } };
+
 /**
  * A CDP session that answers from a script.
  *
@@ -46,6 +50,7 @@ function fakeSession(targets, { evaluate, trees = {} } = {}) {
       if (at !== -1) list.splice(at, 1);
     },
     async send(method, params, sessionId) {
+      if (shown(method, params)) return SHOWN;
       const id = sessionId === undefined ? null : String(sessionId).replace(/^s-/, '');
       if (method === 'Target.getTargets') return { targetInfos: targets };
       if (method === 'Target.attachToTarget') {

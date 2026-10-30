@@ -1,4 +1,4 @@
-import { CdpSession } from '../../../cdp/cdp.mjs';
+import { CdpSession, bringToFront } from '../../../cdp/cdp.mjs';
 import {
   SITES,
   pageProbe,
@@ -58,6 +58,9 @@ export function createCdpTransport(config, { connect: connectFn = connect } = {}
       targetId: target.targetId,
       flatten: true,
     });
+    // A site's tab that is hidden may stop answering, or stop generating, until
+    // it is shown (D63); a poll sent to it would then wait on nobody.
+    await bringToFront(session, target.targetId, sessionId);
     return { session, sessionId, site, targetId: target.targetId, url: target.url };
   }
 

@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 
 import { frameTargets, evaluateInFrame, findFrame, framesReport, evaluateIn } from '../../cdp/cdp.mjs';
 
+/** The visibility check every attach starts with (bringToFront): a page in front says so. */
+const shown = (method, params) => method === 'Runtime.evaluate' && params?.expression === 'document.visibilityState';
+const SHOWN = { result: { value: 'visible', type: 'string' } };
+
 /**
  * Every frame of a page, and how to evaluate in each one.
  *
@@ -54,6 +58,7 @@ function fakeSession({ targets = [], trees = {}, noContextFor = [], refuseAttach
       return (handlers.get(method) ?? []).length;
     },
     async send(method, params, sessionId) {
+      if (shown(method, params)) return SHOWN;
       const id = sessionId === undefined ? null : String(sessionId).replace(/^s-/, '');
       if (method === 'Target.getTargets') return { targetInfos: targets };
       if (method === 'Target.attachToTarget') {
@@ -302,6 +307,7 @@ function evalSession({ reply }) {
   const session = fakeSession({ targets, trees });
   const send = session.send.bind(session);
   session.send = async (method, params, sessionId) => {
+    if (shown(method, params)) return SHOWN;
     if (method === 'Runtime.evaluate') {
       const frameId = params.contextId
         ? String(params.contextId).replace(/^c:/, '')

@@ -366,6 +366,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D367](#d367) | Overview's Agents names the model an agent on its own model answers with | 2026-10-30 |
 | [D368](#d368) | `list_tasks` names the model each prompt or ping is sent with | 2026-10-30 |
 | [D369](#d369) | Changing the model keeps the effort on show when the new model offers it | 2026-10-30 |
+| [D370](#d370) | A CDP command brings its page to the front first, when it is not already showing | 2026-10-30 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -20039,3 +20040,67 @@ Checked:
   the greyed-out check), each caught; the guard only after the first test
   picked a rung different from the one in force.
 - **Live:** needs an extension reload.
+
+## D370
+
+**A CDP command brings its page to the front first, when it is not already showing.** 2026-10-30.
+
+Asked: "dialog not popup but will stop when the page is not responding to the
+cdp, by right need smooth, this should not be a blockage for a smooth run; no
+matter how the cdp should let the page active first".
+
+Why it changed: a page in the background may not answer at all. Chrome
+throttles a hidden tab and freezes one left hidden long enough, a site can stop
+its own work when its tab is hidden (D63), and a window covered by another app
+counts as hidden too. An evaluate sent to such a page waited until somebody
+looked at that tab: the command stopped, and carried on the moment Chrome was
+clicked. Worse, `attachToPage` asks for `Page.enable` first, and a frozen page
+not answering it was reported as a dialog that had opened while nothing was
+attached (D333).
+
+**`bringToFront(session, targetId, sessionId)`** (`cdp/cdp.mjs`):
+- Asks the page `document.visibilityState`, with a one-second limit
+  (`VISIBLE_MS`).
+- `visible`: left where it is, so a relay poll every few seconds does not drag
+  Chrome over your other work each time (the lesson of the Flow pitfall).
+- `hidden`, or no answer (a frozen page): `Target.activateTarget`, sent on the
+  browser's session and not the page's, so the page that answers nothing else
+  cannot hold it up. It selects the tab and raises its window. Failure is
+  swallowed.
+
+**Where it runs:**
+- `attachToPage`, before the dialog check, so every `cdp.mjs` command that acts
+  on a page gets it: `eval`, `upload`, `frames`, `storage`, `network` (pages
+  only; a worker has no tab).
+- `frameTargets`: the page only, not its out-of-process frames.
+- The relay's CDP transport (`attach`), so `webchat.probe`, `submit`, `poll` and
+  `stop` all act on a tab that is showing.
+- The Tabs reader's `read`. `reselect` and `shot` already raised their tab.
+- **Not** the probe that asks which tab is in front, nor the dialog guard: they
+  look at pages without acting on them, and raising each would change the
+  answer the probe is there to give.
+
+Trade-off, accepted as asked: a hidden tab is now raised even for a site that
+replies in the background (ChatGPT), and over CDP nothing hands the tab back
+afterwards, as the bridge does (D63).
+
+Checked:
+- **Tests:**
+  - New `bring-to-front.test.js`, 7 tests: a hidden page and a frozen one are
+    raised and a showing one is not; the visibility check has the one-second
+    limit and the raise goes on the browser's session; a failed raise does not
+    fail the command; the raise comes before the dialog check, and
+    `activate: false` skips both; `eval` raises a background tab, then
+    evaluates; a page is raised for its frames and the frames are not; the
+    relay raises a hidden site tab before polling and leaves a showing one;
+    the Tabs reader raises a named background tab before reading.
+  - The fake browsers in `browser-dialogs`, `browser-tabs`, `browser-upload`
+    and `cdp-frames` answer the visibility check with `visible`.
+- **Mutation-checked:** 7 mutations (the visible check, the attach call, the
+  frames-only-top rule, the time limit, the relay call, the Tabs call, the
+  browser session), each caught.
+- **Live:** a headless Chrome on a spare port with a throwaway profile. A tab
+  opened in the background said `hidden`, was raised and then said `visible`,
+  and the first tab went `hidden`. Attaching again to the tab already showing
+  took 7 ms and raised nothing. Not tried on a frozen tab, or on a headed Chrome
+  behind another app.

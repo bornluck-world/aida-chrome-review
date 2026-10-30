@@ -42,6 +42,10 @@ Difficulty, on each point:
 - **medium** · An intermittent full-suite failure: the ask-agent test "stopping the child alone hands the parent 'stopped' and lets it carry on" (`agent/test/ask-agent.test.js:545`). Captured by name on 2026-10-28 (during D357): an empty reply where `/^slow/` was expected, the same as D336 and D339; it passed 3 of 3 runs on its own. Seen again on 2026-10-28 during D358, clean on the rerun, and on 2026-10-30 during D366. Runs on 2026-10-27 (D349) and 2026-10-28 (D351) had one uncaptured failure each, likely this one. Fix the race between the stop and the child's first text.
 - **medium** · The two macOS dialog-app tests in `agent/test/file-pick.test.js` time out under full-suite load: "on macOS the dialog is asked by an app of its own…" (15 s limit) and "a dialog nobody answers closes the app…" (then ENOENT on `app.pid`). They build and launch a real app through LaunchServices (`open`). They failed in 3 of 4 full runs on 2026-10-29 during D361, with load around 4, and pass on their own with and without D361's change. Give them a longer limit, or run them outside the parallel suite. Seen once alongside them: the scheduler-every test "an off task does not fire on its time…", which passed 3 of 3 on its own.
 
+## test(cdp)
+
+- **easy** · Try D370 on a real headed Chrome, which a headless one cannot show: a tab left in the background long enough to be frozen, and Chrome behind another app on macOS and Windows. Check that `cdp.mjs eval` and a relay poll go through without anyone clicking on Chrome, and that a tab already showing is not raised. On Windows, check whether the raised window comes to the front or only flashes in the taskbar — D370
+
 ## feat(subagents)
 
 - **easy** · A compaction that fails after an agent's task (D365) is only logged (`agent_compact_failed`). Show it in the child conversation too, and, if wanted, a per-agent "compact after each task" tick — D365

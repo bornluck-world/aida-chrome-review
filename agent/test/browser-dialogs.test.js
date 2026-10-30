@@ -4,6 +4,10 @@ import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+/** The visibility check every attach starts with (bringToFront): a page in front says so. */
+const shown = (method, params) => method === 'Runtime.evaluate' && params?.expression === 'document.visibilityState';
+const SHOWN = { result: { value: 'visible', type: 'string' } };
+
 import {
   attachToPage,
   answerDialogs,
@@ -50,6 +54,7 @@ function fakeSession({ blocked = false, noPage = false, targets } = {}) {
     emit(method, params, sessionId) { [...(handlers.get(method) ?? [])].forEach((fn) => fn(params, sessionId)); },
     onEvaluate: null,
     async send(method, params = {}, sessionId, options) {
+      if (shown(method, params)) return SHOWN;
       sent.push({ method, params, sessionId, options });
       if (method === 'Target.getTargets') {
         return { targetInfos: targets ?? [{ targetId: 'T1', type: 'page', url: 'https://example.com/form', title: 'form' }] };

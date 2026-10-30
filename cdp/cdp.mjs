@@ -286,13 +286,58 @@ export async function pickTarget(session, match, { types = ['page'] } = {}) {
  * either, and refusing to attach to it over a dialog it cannot open would break
  * network watching to fix nothing.
  */
-export async function attachToPage(session, targetId, { dialogs = dialogPolicy } = {}) {
+export async function attachToPage(session, targetId, { dialogs = dialogPolicy, activate = true } = {}) {
   const { sessionId } = await session.send('Target.attachToTarget', { targetId, flatten: true });
+  // Forward before anything else is asked: a frozen page answers nothing, and
+  // the dialog check below would then blame a dialog that is not there.
+  if (activate) await bringToFront(session, targetId, sessionId);
   // Dialogs first: a page held by one answers nothing, the interception
   // included, and this is the call that says so in three seconds, not twenty.
   if (dialogs) await answerDialogs(session, sessionId, dialogs);
   await session.send('Page.setInterceptFileChooserDialog', { enabled: true }, sessionId, { timeoutMs: DIALOG_ENABLE_MS }).catch(() => {});
   return sessionId;
+}
+
+/**
+ * Bring a page to the front before anything is asked of it.
+ *
+ * **A page in the background is a page that may not answer.** Chrome throttles
+ * a hidden tab and freezes one left hidden long enough; a site can stop its
+ * own work the moment its tab is hidden (D63); and a window covered by another
+ * app counts as hidden too. An evaluate sent to such a page sits there until
+ * somebody happens to look at that tab, which reads as a command that hangs
+ * for no reason and finishes the instant you click on Chrome. So the tab comes
+ * forward first, on every command that acts on one, and a run does not depend
+ * on what was in front when it started.
+ *
+ * **Only when it is not already showing.** A page that says `visible` within a
+ * second is running and is left where it is, so a poll every few seconds does
+ * not drag Chrome over whatever you are working in each time. Anything else —
+ * `hidden`, or no answer at all, which is what a frozen page gives — is raised.
+ * `Target.activateTarget` is a browser command, answered by the browser and
+ * not by the page, so it works on the very page that would answer nothing
+ * else; it selects the tab and raises its window. Its failure is swallowed: a
+ * target with no tab to bring forward is not a reason to refuse it.
+ *
+ * Not for the probe that asks which tab is in front, nor for the dialog guard:
+ * both look at pages without anyone acting on them, and raising each would
+ * change the very answer the probe is there to give.
+ *
+ * Returns whether it had to raise the page.
+ */
+export const VISIBLE_MS = 1_000;
+export const ACTIVATE_MS = 3_000;
+
+export async function bringToFront(session, targetId, sessionId) {
+  const seen = await session.send(
+    'Runtime.evaluate',
+    { expression: 'document.visibilityState', returnByValue: true },
+    sessionId,
+    { timeoutMs: VISIBLE_MS },
+  ).catch(() => null);
+  if (seen?.result?.value === 'visible') return false;
+  await session.send('Target.activateTarget', { targetId }, undefined, { timeoutMs: ACTIVATE_MS }).catch(() => {});
+  return true;
 }
 
 /* ---------- JavaScript dialogs ---------- */
@@ -987,7 +1032,8 @@ export async function frameTargets(session, targetId, { contextWaitMs = 500 } = 
 
     let sessionId = null;
     try {
-      sessionId = await attachToPage(session, id);
+      // The page comes forward; a frame inside it has no tab of its own.
+      sessionId = await attachToPage(session, id, { activate: kind === 'top' });
       opened.push(sessionId);
     } catch (err) {
       frames.push({
@@ -1557,7 +1603,7 @@ export async function watchNetwork(match, {
 } = {}) {
   const session = await CdpSession.connect(await browserSocketUrl());
   const target = await pickTarget(session, match, { types: ['page', 'service_worker', 'worker', 'other'] });
-  const sessionId = await attachToPage(session, target.targetId);
+  const sessionId = await attachToPage(session, target.targetId, { activate: target.type === 'page' });
 
   const log = createNetworkLog({
     filter,
