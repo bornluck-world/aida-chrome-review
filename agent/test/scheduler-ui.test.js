@@ -110,6 +110,7 @@ function makeDocument() {
 const LIFTED = [
   'toLocalInput', 'fromLocalInput', 'firedLabel', 'nextLabel', 'paintTaskShape', 'taskProblem', 'paintTaskStatus',
   'modelTitle', 'chosenText', 'hoverTitle', 'taskModelKey', 'taskModelSelect',
+  'effortOptionsFor', 'taskTuning', 'paintTaskTuning', 'taskTuningFields',
   'decideTask', 'taskSelect', 'taskOrderKey', 'readTaskOrder', 'writeTaskOrder', 'orderedTasks', 'numberTasks',
   'saveTaskOrderFromRows', 'placeTaskRow', 'startTaskDrag', 'moveTaskRow', 'taskRow',
   'renderScheduler', 'scheduleTaskSave', 'flushTaskRow', 'replaceTask', 'saveTaskRow',
@@ -160,6 +161,7 @@ function tab({ tasks = [], limit = 20, replies = {}, storage = new Map(), provid
     providerCache: providers,
     chatChoices: (list) => list.flatMap((p) => p.models.map((m) => ({ provider: p.name, model: m, label: `${p.name} · ${m}` }))),
     choiceKey: (c) => `${c.provider}::${c.model}`,
+    SUB_TYPES: new Set(['codex', 'claude', 'antigravity']),
     displayChoiceLabel: (key) => key.replace('::', ' · ').replace(/ · $/, ''),
     Option: function Option(text, value) { return Object.assign(document.createElement('option'), { textContent: text, value }); },
   };
@@ -795,4 +797,110 @@ test('a new prompt task is added with its model; a redraw puts back what the age
   const now = t.row('t-n-0009');
   assert.equal(now.querySelector('.task-model').value, 'claude::opus');
   assert.equal(now.querySelector('.task-kind').value, 'ping');
+});
+
+/* ---------- a chosen model's rung and cache length (D375) ---------- */
+
+const TUNED = [
+  { name: 'codex', type: 'codex', model: 'gpt-x', models: ['gpt-x', 'gpt-y'], options: { efforts: ['low', 'medium', 'high', 'max'], effort: 'max' } },
+  { name: 'claude', type: 'claude', model: 'opus', models: ['opus', 'haiku'], options: { efforts: ['low', 'medium', 'high'], effort: 'high', cacheTtls: ['5m', '1h'], cacheTtlModels: ['opus'] } },
+  { name: 'gemini', type: 'antigravity', model: 'g', models: ['g'], options: { efforts: ['none'], effort: 'none' } },
+];
+
+test('a chosen model has its rung beside it, and the hour-long cache where it is offered; the conversation\'s model has neither', () => {
+  const t = tab({
+    providers: TUNED,
+    tasks: [
+      task(),
+      task({ id: 't-b-0002', provider: 'codex', model: 'gpt-y' }),
+      task({ id: 't-c-0003', provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '1h' }),
+      task({ id: 't-d-0004', provider: 'claude', model: 'haiku' }),
+      task({ id: 't-e-0005', provider: 'gemini', model: 'g' }),
+    ],
+  });
+  t.api.renderScheduler();
+  const effort = (id) => t.row(id).querySelector('.task-effort');
+  const cache = (id) => t.row(id).querySelector('.task-cache');
+
+  assert.ok(effort('t-a-0001') === null, 'the conversation\'s own rung applies');
+  assert.ok(cache('t-a-0001') === null);
+  assert.deepEqual(effort('t-b-0002').children.map((o) => o.value), ['low', 'medium', 'high', 'max']);
+  assert.equal(effort('t-b-0002').value, 'max', 'none chosen: the model\'s default');
+  assert.equal(effort('t-b-0002').title, 'Reasoning effort for codex · gpt-y');
+  assert.ok(cache('t-b-0002') === null, 'no hour on Codex');
+  assert.equal(effort('t-c-0003').value, 'low');
+  assert.deepEqual(cache('t-c-0003').children.map((o) => [o.value, o.textContent]), [['', '5m'], ['1h', '1h']]);
+  assert.equal(cache('t-c-0003').value, '1h');
+  assert.ok(cache('t-d-0004') === null, 'the hour is not offered on haiku');
+  assert.ok(effort('t-e-0005') === null, 'a model with no rungs');
+  assert.ok(effort('t-c-0003').parentNode === t.row('t-c-0003').querySelector('.task-sendwith'), 'beside the model');
+
+  // Changed on another device: the row follows, when nobody is in it.
+  t.api.tasks = t.api.tasks.map((x) => (x.id === 't-c-0003' ? { ...x, effort: 'high', cacheTtl: null } : x));
+  t.api.renderScheduler();
+  assert.equal(effort('t-c-0003').value, 'high');
+  assert.equal(cache('t-c-0003').value, '');
+});
+
+test('the rung and cache length save at once, with only what changed', async () => {
+  const at = Date.now() + HOUR;
+  // Answered as the agent does: the task with the change in it.
+  let t = null;
+  const patch = (body) => {
+    const { id, ...change } = body;
+    return { ok: true, data: { ...t.api.tasks.find((x) => x.id === id), ...change } };
+  };
+  t = tab({ providers: TUNED, tasks: [task({ at, provider: 'claude', model: 'opus' })], replies: { patch } });
+  t.api.renderScheduler();
+  const row = t.row('t-a-0001');
+  // Looked up each time: a save redraws them from what the agent answers.
+  const control = (name) => row.querySelector(`.task-${name}`);
+  control('effort').value = 'medium';
+  await control('effort').handlers.change();
+  assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', effort: 'medium' } }));
+
+  control('cache').value = '1h';
+  await control('cache').handlers.change();
+  assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', cacheTtl: '1h' } }));
+  assert.equal(control('effort').value, 'medium', 'redrawn from the answer, as saved');
+
+  control('cache').value = '';
+  await control('cache').handlers.change();
+  assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', cacheTtl: null } }));
+
+  // An edit elsewhere in the row does not resend them.
+  row.querySelector('.task-desc').value = 'nightly';
+  await t.api.saveTaskRow(row);
+  assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', description: 'nightly' } }));
+});
+
+test('another model redraws the rung and cache length at its defaults, and sends only the model', async () => {
+  const at = Date.now() + HOUR;
+  const t = tab({ providers: TUNED, tasks: [task({ at, provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '1h' })] });
+  t.api.renderScheduler();
+  const row = t.row('t-a-0001');
+  const model = row.querySelector('.task-model');
+  model.value = 'codex::gpt-x';
+  await model.handlers.change();
+  assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', provider: 'codex', model: 'gpt-x' } }));
+  assert.equal(row.querySelector('.task-effort').value, 'max', 'Codex\'s default, not the low it had');
+  assert.ok(row.querySelector('.task-cache') === null, 'no hour on Codex');
+
+  model.value = '';
+  await model.handlers.change();
+  assert.ok(row.querySelector('.task-effort') === null, 'the conversation\'s model: none');
+
+  // A draft on a chosen model is added with a rung picked for it.
+  const d = tab({ providers: TUNED, replies: { add: (body) => ({ ok: true, data: task({ ...body, id: 't-n-0009' }) }) } });
+  d.api.draft = task({ id: undefined, text: '' });
+  d.api.renderScheduler();
+  const draft = d.row('draft');
+  const pick = draft.querySelector('.task-model');
+  pick.value = 'claude::opus';
+  pick.handlers.change();
+  draft.querySelector('.task-effort').value = 'low';
+  draft.querySelector('.task-prompt').value = 'hello';
+  await d.api.saveTaskRow(draft);
+  const added = d.sent.find((m) => m.type === 'add').body;
+  assert.equal(JSON.stringify([added.provider, added.model, added.effort, added.cacheTtl]), JSON.stringify(['claude', 'opus', 'low', undefined]));
 });

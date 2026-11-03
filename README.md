@@ -1153,6 +1153,11 @@ A conversation can hold **tasks**. Open **Scheduler** (left of Overview), press
   model. A task the model adds itself (`schedule_task`) can be a prompt or a
   ping but can't choose a model: it follows the conversation's, and you can
   change it after.
+  - With a chosen model, its **effort** and, on a Claude model that offers
+    it, its **cache length** (5m or 1h) sit beside it (D375), as on an Agents
+    row. Each starts at the model's default, and choosing another model
+    starts both over. With the conversation's model there are none: the
+    conversation's own effort and cache length are used.
 - **At or Every.** **At** fires once, at a date and time to the second. **Every**
   takes a standard five-field cron line — `minute hour day-of-month month
   day-of-week`, in this machine's local time, with `*`, lists, ranges, steps,

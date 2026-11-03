@@ -371,6 +371,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D372](#d372) | Scheduler List: Queue and By chat move to the right of the caption | 2026-10-30 |
 | [D373](#d373) | Three test fixes: the Windows upload path, the ask-agent stop race, and room for the macOS dialog-app tests | 2026-10-30 |
 | [D374](#d374) | An agent's reply reaches the parent before the agent compacts, and the parent waits for the summary before going on | 2026-11-04 |
+| [D375](#d375) | A scheduled task's chosen model has its effort and cache length beside it | 2026-11-04 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -20324,4 +20325,76 @@ Checked:
   a stop, no `compacting` progress, locking before the reply, and a second
   asker not waiting for the summary.
 - **Full suite:** 2,121 total, 2,097 passing, 0 failing.
+- **Live:** needs an agent restart and an extension reload.
+
+## D375
+
+**A scheduled task's chosen model has its effort and cache length beside it.** 2026-11-04.
+
+Asked: "scheduler model selection lack effort and cache".
+
+Why it changed: since D363 a prompt or ping task can choose its own model,
+but only the model. A chosen model was always sent at its default rung, with
+the 5-minute cache, and there was no way to set either. An Agents row with
+its own model has had both since D306/D326.
+
+**The agent:**
+- `scheduler.js`: tasks gain `effort` (a rung's name, or null for the
+  model's default) and `cacheTtl` (`1h`, or null for 5 minutes), kept only
+  with a chosen model and never on a command. `checkTuning` refuses a rung
+  with no chosen model (`invalid_effort`), and a cache length other than
+  5m/1h/null (`invalid_cache`). With the conversation's model a `1h` is
+  dropped, not refused.
+- Update: choosing another model clears both unless they come in the same
+  patch; changing anything else keeps them. Duplicate keeps them. A queued
+  entry carries them as they were at the fire.
+- Send: with its own model the task's rung goes in the body and its cache
+  length goes to `runHeadless({ cacheTtl })`. `runChatTurn` takes `cacheTtl`,
+  and `turnCacheTtl` prefers it over the conversation's (the Agents row's
+  `delegated.cacheTtl` still wins for a subagent call). Either way the hour is
+  sent only where the provider offers it on that model. With the
+  conversation's model, the conversation's rung and cache length, as before.
+- `routes/scheduler.js`, `agent-client.js`, `worker-handlers.js`: both fields
+  are passed through on add and patch.
+
+**Panel** (`extension/sidepanel/panel.js`):
+- `taskTuning`, beside the model on the task's model line: the effort select
+  where the model has rungs, and the 5m/1h select where Claude offers the
+  hour on that model. None with the conversation's model. Built like
+  `agentTuning`.
+- `paintTaskTuning`: redraws them for a newly picked model, at its defaults,
+  and on a refresh from another device, only when what they show would
+  change. Each saves at once.
+- `taskTuningFields`: a save sends a rung only when it differs from the
+  task's own (or from the model's default for a model just picked), and a
+  cache length only when it changed. Picking another model sends only the
+  model, and the agent clears the old rung.
+- The Manage Scheduler List adds the rung and "1h cache" after a task's own
+  model.
+
+**Not changed:** the model's own tools (`schedule_task`, `update_task`)
+still can't choose a model, so they can't set these either. `list_tasks`
+does not name the rung.
+
+**README:** Scheduler, "A prompt's or ping's model".
+
+Checked:
+- **Tests:**
+  - `scheduler-model.test.js`, 3 new: what reaches the provider (the task's
+    rung and hour on its own model, the 5 minutes when it has none though the
+    conversation has the hour, the conversation's rung and hour on the
+    conversation's model); another model starting both over, and the
+    refusals; the routes.
+  - `scheduler-ui.test.js`, 3 new: which controls each model gets, and a
+    redraw from another device; each saves only what changed; another model
+    redraws at its defaults and sends only the model, and a draft is added
+    with a rung picked for it.
+  - `manage-ui.test.js`: the Scheduler List line.
+  - `scheduler-store.test.js`: the stored keys include both.
+- **Mutation-checked:** 10 mutations, each caught: the chosen rung ignored,
+  the cache length not passed, the route ignoring it, another model keeping
+  the old rung, the fields not stored, no redraw on a new model, the rung
+  always sent, the hour offered on every model, no redraw on a refresh, and
+  the Manage line.
+- **Full suite:** 2,127 total, 2,103 passing, 0 failing, 24 skipped.
 - **Live:** needs an agent restart and an extension reload.

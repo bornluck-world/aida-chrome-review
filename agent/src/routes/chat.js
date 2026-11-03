@@ -518,12 +518,13 @@ function hourOffered(provider, model = null) {
 
 /**
  * A subagent call on a model its Agents row chose carries that row's cache
- * length instead of the conversation's (`delegated.cacheTtl`, set only then).
+ * length instead of the conversation's (`delegated.cacheTtl`, set only then),
+ * and a scheduled task on a model it chose carries the task's (`cacheTtl`,
+ * likewise set only then, D375).
  */
-function turnCacheTtl(session, provider, delegated, model = null) {
-  if (delegated && Object.hasOwn(delegated, 'cacheTtl')) {
-    return delegated.cacheTtl === '1h' && hourOffered(provider, model) ? '1h' : null;
-  }
+function turnCacheTtl(session, provider, delegated, model = null, chosen = undefined) {
+  const own = delegated && Object.hasOwn(delegated, 'cacheTtl') ? delegated.cacheTtl : chosen;
+  if (own !== undefined) return own === '1h' && hourOffered(provider, model) ? '1h' : null;
   return cacheTtlFor(session, provider, model);
 }
 
@@ -689,7 +690,7 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
  * because those two are answered differently on each transport: a route
  * has a status code to refuse with, and a socket has only a frame.
  */
-export async function runChatTurn(ctx, { body, provider, stream, client = null, delegated = null, headless = false, scheduled = null, bare = false, onTurn = null }) {
+export async function runChatTurn(ctx, { body, provider, stream, client = null, delegated = null, headless = false, scheduled = null, bare = false, cacheTtl = undefined, onTurn = null }) {
 
   /**
    * The turn owns the loop; this response only watches it.
@@ -1060,7 +1061,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         // writes before any turn; only Codex reads it.
         serviceTier: serviceTierFor(session, provider, model),
         // Claude's cache length, when this conversation chose an hour (D306).
-        cacheTtl: turnCacheTtl(session, provider, delegated, model),
+        cacheTtl: turnCacheTtl(session, provider, delegated, model, cacheTtl),
         signal: turn.signal,
         sessionId: session?.id ?? body.sessionId ?? null,
         // Codex's `prompt_cache_key`, as the record holds it (D283).

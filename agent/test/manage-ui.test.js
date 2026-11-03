@@ -868,12 +868,14 @@ test('the Scheduler List names a ping, and a task\'s own model', async () => {
       tasks: [
         task({ id: 't-1', kind: 'ping', provider: 'claude', model: 'opus' }),
         task({ id: 't-2', at: T0 + 2 * HOUR, next: T0 + 2 * HOUR, provider: null, model: null }),
+        // With its rung and an hour's cache (D375).
+        task({ id: 't-3', at: T0 + 3 * HOUR, next: T0 + 3 * HOUR, provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '1h' }),
       ],
     },
   });
   await t.api.loadManage();
   const kinds = t.tasks().map((r) => r.querySelector('.manage-task-kind').textContent);
-  assert.deepEqual(kinds.sort(), ['Ping · once · claude · opus', 'Prompt · once']);
+  assert.deepEqual(kinds.sort(), ['Ping · once · claude · opus', 'Prompt · once', 'Prompt · once · claude · opus · low · 1h cache']);
 });
 
 test('Delete is × at the end of the chips line, named for a screen reader, off by the same rules (D371)', async () => {

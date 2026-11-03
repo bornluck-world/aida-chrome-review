@@ -11997,6 +11997,74 @@ function taskModelKey(task) {
 }
 
 /**
+ * The rung and cache length beside a task's chosen model (D375), as an Agents
+ * row has them (`agentTuning`): only for a model the task chose, since with
+ * the conversation's model the conversation's own apply, and each only where
+ * that model has something to choose. `choice` is the task, or a model just
+ * picked for it, whose rung and cache length start over.
+ */
+function taskTuning(choice) {
+  if (!choice?.provider) return [];
+  const item = providerCache.find((p) => p.name === choice.provider);
+  const out = [];
+  const offered = effortOptionsFor(providerCache, choice.provider, choice.model ?? item?.model);
+  if (!offered.disabled) {
+    const effort = document.createElement('select');
+    effort.className = 'task-effort';
+    effort.setAttribute('aria-label', 'Reasoning effort this task is sent with');
+    effort.title = `Reasoning effort for ${modelTitle(choice.provider, choice.model)}`;
+    // The model's default, shown when none was chosen: a save sends only a change from it.
+    effort.dataset.fallback = offered.effort;
+    const current = choice.effort ?? offered.effort;
+    if (current && !offered.efforts.includes(current)) effort.append(new Option(`${current} (not offered)`, current));
+    for (const rung of offered.efforts) effort.append(new Option(rung, rung));
+    effort.value = current;
+    out.push(effort);
+  }
+  const hourModels = item?.options?.cacheTtlModels;
+  if (Array.isArray(item?.options?.cacheTtls) && item.options.cacheTtls.includes('1h')
+    && (!Array.isArray(hourModels) || hourModels.includes(choice.model ?? item?.model))) {
+    const cache = document.createElement('select');
+    cache.className = 'task-cache';
+    cache.setAttribute('aria-label', 'Claude cache length for this task');
+    cache.title = `How long Claude keeps this task’s prompt cache, on ${modelTitle(choice.provider, choice.model)}. 5m: the default. 1h: survives longer pauses; writing the cache costs more`;
+    cache.append(new Option('5m', ''), new Option('1h', '1h'));
+    cache.value = choice.cacheTtl === '1h' ? '1h' : '';
+    out.push(cache);
+  }
+  return out;
+}
+
+/** Draw a row's rung and cache length for `choice`, in place of the ones it had; each is saved at once. */
+function paintTaskTuning(row, choice) {
+  const sendWith = row.querySelector('.task-sendwith');
+  if (!sendWith) return;
+  // Redrawn only when they would differ, so a refresh from outside leaves them be.
+  const drawn = JSON.stringify([choice?.provider ?? null, choice?.model ?? null, choice?.effort ?? null, choice?.cacheTtl ?? null]);
+  if (sendWith.dataset.tuned === drawn) return;
+  sendWith.dataset.tuned = drawn;
+  row.querySelector('.task-effort')?.remove();
+  row.querySelector('.task-cache')?.remove();
+  for (const control of taskTuning(choice)) {
+    control.addEventListener('change', () => {
+      clearTimeout(taskTimers.get(row.dataset.task));
+      return saveTaskRow(row);
+    });
+    sendWith.append(control);
+  }
+}
+
+/** What a row's rung and cache length hold that differs from `from`: what a save sends of them. */
+function taskTuningFields(row, from = {}) {
+  const fields = {};
+  const effort = row.querySelector('.task-effort');
+  if (effort && effort.value !== (from.effort ?? effort.dataset.fallback)) fields.effort = effort.value;
+  const cache = row.querySelector('.task-cache');
+  if (cache && cache.value !== (from.cacheTtl === '1h' ? '1h' : '')) fields.cacheTtl = cache.value || null;
+  return fields;
+}
+
+/**
  * One row: what it is (prompt or command, and the shell), when it runs (at a
  * time or every so often), the text, the time or the cron line, and the chip,
  * Send now, Duplicate and ×.
@@ -12060,7 +12128,8 @@ function taskRow(task) {
   head.className = 'task-head';
   head.append(handle, enabled, kind, shell, whenKind, up, down);
 
-  // A prompt's or ping's model (D363), on a line of its own under the head.
+  // A prompt's or ping's model (D363), on a line of its own under the head,
+  // with its rung and cache length beside it (D375).
   const model = taskModelSelect(task);
   const sendWith = document.createElement('div');
   sendWith.className = 'task-sendwith';
@@ -12136,7 +12205,12 @@ function taskRow(task) {
     clearTimeout(taskTimers.get(row.dataset.task));
     saveTaskRow(row);
   };
-  model.addEventListener('change', chosen);
+  model.addEventListener('change', () => {
+    // Another model is another decision: its rung and cache length start over.
+    const [provider, picked] = model.value ? model.value.split('::') : [null, null];
+    paintTaskTuning(row, provider ? { provider, model: picked || null } : null);
+    chosen();
+  });
   kind.addEventListener('change', () => {
     // A ping starts from what an empty one sends, so it saves as it stands.
     if (kind.value === 'ping' && !prompt.value.trim()) prompt.value = PING_TEXT;
@@ -12163,6 +12237,7 @@ function taskRow(task) {
   actions.append(by, chip, now, copy, remove);
   // When before what: the timing sits under the head, above the text.
   row.append(head, sendWith, desc, timing, prompt, actions);
+  paintTaskTuning(row, task);
   paintTaskShape(row, { kind: task.kind ?? 'prompt', when: task.when ?? 'at' });
   paintTaskStatus(row, task);
   return row;
@@ -12200,6 +12275,7 @@ function renderScheduler() {
         row.querySelector('.task-kind').value = task.kind ?? 'prompt';
         row.querySelector('.task-shell').value = task.shell ?? '';
         row.querySelector('.task-model').value = taskModelKey(task);
+        paintTaskTuning(row, task);
         row.querySelector('.task-when').value = task.when ?? 'at';
         row.querySelector('.task-prompt').value = task.text ?? '';
         row.querySelector('.task-time').value = Number.isFinite(task.at) ? toLocalInput(task.at) : '';
@@ -12281,7 +12357,7 @@ async function saveTaskRow(row) {
       description,
       kind,
       text,
-      ...(kind === 'command' ? { shell } : sendWith),
+      ...(kind === 'command' ? { shell } : { ...sendWith, ...taskTuningFields(row) }),
       ...(when === 'every' ? timing : { when, at: at ?? draftTask.at }),
     });
     draftSaving = false;
@@ -12309,6 +12385,8 @@ async function saveTaskRow(row) {
   if (text !== task.text && text.trim()) fields.text = text;
   if (kind === 'command' && shell !== (task.shell ?? null)) fields.shell = shell;
   if (kind !== 'command' && modelKey !== taskModelKey(task)) Object.assign(fields, { provider: sendWith.provider, model: sendWith.model });
+  // Against the task's own for its own model; a model just picked starts from its defaults (D375).
+  if (kind !== 'command') Object.assign(fields, taskTuningFields(row, modelKey === taskModelKey(task) ? task : {}));
   if (when !== task.when) Object.assign(fields, timing);
   else if (when === 'every' && cron !== task.cron) fields.cron = cron;
   // Compared to the second, which is all the time box shows: a stored time
@@ -15093,8 +15171,9 @@ function manageTaskRow(task, number = null) {
 
   const kind = document.createElement('span');
   kind.className = 'manage-task-kind';
-  // A prompt's or ping's own model, when it has one (D363).
-  const sendWith = !command && task.provider ? ` · ${modelTitle(task.provider, task.model)}` : '';
+  // A prompt's or ping's own model, when it has one (D363), with its rung and an hour's cache (D375).
+  const tuned = `${task.effort ? ` · ${task.effort}` : ''}${task.cacheTtl === '1h' ? ' · 1h cache' : ''}`;
+  const sendWith = !command && task.provider ? ` · ${modelTitle(task.provider, task.model)}${tuned}` : '';
   const kindName = command ? 'Command' : (task.kind === 'ping' ? 'Ping' : 'Prompt');
   kind.textContent = `${kindName} · ${task.when === 'every' ? `every ${task.cron}` : 'once'}${sendWith}`;
   kind.title = kind.textContent;

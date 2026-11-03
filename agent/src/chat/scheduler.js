@@ -57,6 +57,11 @@ import { startCommandLine } from './rerun.js';
  *     never changes the conversation's binding. One that is gone fails the
  *     send. Not the model's to set: a task `schedule_task` adds follows the
  *     conversation's model.
+ *   - **`effort` / `cacheTtl`** (D375): the rung and the cache length that go
+ *     with a chosen model, as an Agents row has them. Null is the model's
+ *     own default rung and the 5-minute cache; with the conversation's model
+ *     the conversation's own apply, so a task keeps neither. Choosing another
+ *     model starts both over.
  *   - **`kind: "prompt"`** is sent into the conversation as a user message.
  *     **`kind: "ping"`** (D366, Prompt only before it) sends its text and
  *     nothing else — no instruction, history, memory, skills, tools, agents
@@ -140,6 +145,8 @@ function stored(task) {
     // A command runs no model, so it has neither.
     provider: task.kind !== 'command' ? (task.provider ?? null) : null,
     model: task.kind !== 'command' && task.provider ? (task.model ?? null) : null,
+    effort: task.kind !== 'command' && task.provider ? (task.effort ?? null) : null,
+    cacheTtl: task.kind !== 'command' && task.provider && task.cacheTtl === '1h' ? '1h' : null,
     when: task.when,
     at: task.when === 'at' ? task.at : null,
     cron: task.when === 'every' ? task.cron : null,
@@ -315,7 +322,8 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
       // The kind and model as they were at the fire, like the text.
       const entry = {
         taskId: task.id, sessionId: task.sessionId, kind: task.kind, text: task.text, shell: task.shell ?? null,
-        provider: task.provider ?? null, model: task.model ?? null, how, firedAt: t,
+        provider: task.provider ?? null, model: task.model ?? null,
+        effort: task.effort ?? null, cacheTtl: task.cacheTtl ?? null, how, firedAt: t,
       };
       const queue = queues.get(task.sessionId) ?? [];
       // Send now goes to the front: it was asked for by somebody watching.
@@ -373,8 +381,9 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
     const body = headlessBody(session, {
       provider,
       model,
-      // The conversation's rung goes with the conversation's model only.
-      effort: chosen ? null : (session.effort ?? null),
+      // The conversation's rung goes with the conversation's model only; a
+      // chosen model has the task's own (D375), else its default.
+      effort: chosen ? (entry.effort ?? null) : (session.effort ?? null),
       ask: entry.text,
       bare: entry.kind === 'ping',
     });
@@ -395,6 +404,8 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
       runTurn,
       scheduled: entry.taskId,
       bare: entry.kind === 'ping',
+      // Likewise the cache length: the task's with its own model.
+      ...(chosen ? { cacheTtl: entry.cacheTtl ?? null } : {}),
       onTurn: (t) => {
         turn = t;
         t.events.once('end', (snap) => { if (snap?.state === ctx.turns.STATE.STOPPED) stoppedNow(); });
@@ -611,6 +622,25 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
     return { provider, model };
   }
 
+  /**
+   * The rung and cache length a chosen model is sent with (D375): a rung's
+   * name or null for the model's default, and `1h` or null for 5 minutes.
+   * With the conversation's model, neither.
+   */
+  function checkTuning(provider, effort, cacheTtl) {
+    if (effort !== null && effort !== undefined && effort !== '') {
+      if (typeof effort !== 'string' || effort.length > 40) throw new SchedulerError('invalid_effort', 'The effort must be a rung, or null.');
+      if (!provider) throw new SchedulerError('invalid_effort', 'An effort needs a model chosen for the task.');
+    }
+    if (cacheTtl !== null && cacheTtl !== undefined && cacheTtl !== '' && cacheTtl !== '5m' && cacheTtl !== '1h') {
+      throw new SchedulerError('invalid_cache', 'The cache length must be "5m", "1h" or null.');
+    }
+    return {
+      effort: provider && effort ? effort : null,
+      cacheTtl: provider && cacheTtl === '1h' ? '1h' : null,
+    };
+  }
+
   function checkKind(kind) {
     if (!KINDS.includes(kind)) throw new SchedulerError('invalid_kind', 'A task is a prompt, a ping or a command.');
     return kind;
@@ -702,17 +732,18 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
      * the default, or every) with `at` or `cron`. `createdBy` is the agent's
      * own to set (D313): the route never passes it.
      */
-    add({ sessionId, kind = 'prompt', text, prompt, shell = null, provider = null, model = null, when = 'at', at, cron, enabled = true, description = '', createdBy = null } = {}) {
+    add({ sessionId, kind = 'prompt', text, prompt, shell = null, provider = null, model = null, effort = null, cacheTtl = null, when = 'at', at, cron, enabled = true, description = '', createdBy = null } = {}) {
       checkConversation(sessionId);
       checkKind(kind);
       const words = checkText(text ?? prompt, kind);
       const timing = checkWhen(when, { at, cron });
       const picked = kind === 'command' ? checkShell(shell) : null;
       const chosen = kind !== 'command' ? checkModel(provider, model) : { provider: null, model: null };
+      const tuning = checkTuning(chosen.provider, effort, cacheTtl);
       const on = checkEnabled(enabled);
       const label = checkDescription(description);
       checkRoom(sessionId);
-      return created(sessionId, { kind, text: words, shell: picked, ...chosen, ...timing, enabled: on, description: label, createdBy: createdByOf(createdBy) });
+      return created(sessionId, { kind, text: words, shell: picked, ...chosen, ...tuning, ...timing, enabled: on, description: label, createdBy: createdByOf(createdBy) });
     },
 
     /**
@@ -723,7 +754,7 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
     update(id, patch = {}) {
       const task = find(id);
       const has = (k) => Object.hasOwn(patch ?? {}, k);
-      const keys = ['kind', 'text', 'prompt', 'shell', 'provider', 'model', 'when', 'at', 'cron', 'enabled', 'description'];
+      const keys = ['kind', 'text', 'prompt', 'shell', 'provider', 'model', 'effort', 'cacheTtl', 'when', 'at', 'cron', 'enabled', 'description'];
       if (!keys.some(has)) throw new SchedulerError('nothing_to_change', `Send any of ${keys.join(', ')}.`);
       const kind = has('kind') ? checkKind(patch.kind) : task.kind;
       const text = has('text') || has('prompt') ? checkText(has('text') ? patch.text : patch.prompt, kind) : task.text;
@@ -740,7 +771,15 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
         : has('provider') || has('model')
           ? checkModel(has('provider') ? patch.provider : task.provider, has('model') ? patch.model : (has('provider') ? null : task.model))
           : { provider: task.provider ?? null, model: task.model ?? null };
-      Object.assign(task, { kind, text, shell, ...chosen, ...timing, enabled, description });
+      // Another model starts its rung and cache length over, unless they are
+      // sent with it (D375).
+      const sameModel = chosen.provider === (task.provider ?? null) && chosen.model === (task.model ?? null);
+      const tuning = checkTuning(
+        chosen.provider,
+        has('effort') ? patch.effort : (sameModel ? task.effort : null),
+        has('cacheTtl') ? patch.cacheTtl : (sameModel ? task.cacheTtl : null),
+      );
+      Object.assign(task, { kind, text, shell, ...chosen, ...tuning, ...timing, enabled, description });
       task.updatedAt = now();
       save();
       announce(task.sessionId);
@@ -759,6 +798,7 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
       const { kind, text, shell, when, at, cron } = task;
       return created(task.sessionId, {
         kind, text, shell, provider: task.provider ?? null, model: task.model ?? null,
+        effort: task.effort ?? null, cacheTtl: task.cacheTtl ?? null,
         when, at, cron, enabled: false, description: task.description ?? '',
       });
     },
