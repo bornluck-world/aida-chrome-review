@@ -3671,6 +3671,9 @@ function runTurn({ followId = null } = {}) {
           if (event.state === 'started') working.set(`${name} is running a command`);
         } else if (event.phase === 'error') {
           setAgentLine(asked, event.message ? `Error: ${event.message}` : 'Error');
+        } else if (event.phase === 'compacting') {
+          // Its reply is in already; this turn goes on once it is summarised (D374).
+          working.set(`${name} is compacting`);
         }
         follow();
         break;

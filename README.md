@@ -1073,9 +1073,11 @@ final reply comes back.
   window.
   - It uses the conversation's own model, or the one that just answered when
     it has none.
-  - The asking conversation gets its answer first. A call to the same agent
-    made while the summary is being written waits for it rather than
-    answering `busy`.
+  - The asking conversation gets its answer first, and then waits for the
+    summary before going on: its card shows the reply, and the line beside
+    Stop says the agent is compacting. Stop ends the wait, not the summary.
+  - A call to the same agent made while the summary is being written, from
+    another conversation, waits for it rather than answering `busy`.
   - A task that stopped or failed isn't compacted.
 - **On or off.** The tick beside `#a1` decides whether the model may ask
   that row. Unticked, the row stays, greyed out with its settings, and the

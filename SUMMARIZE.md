@@ -370,6 +370,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D371](#d371) | Chat List: Compact is greyed out with nothing new and says why, Delete is ×, conversations go by last chat, and each Manage list has Refresh | 2026-10-30 |
 | [D372](#d372) | Scheduler List: Queue and By chat move to the right of the caption | 2026-10-30 |
 | [D373](#d373) | Three test fixes: the Windows upload path, the ask-agent stop race, and room for the macOS dialog-app tests | 2026-10-30 |
+| [D374](#d374) | An agent's reply reaches the parent before the agent compacts, and the parent waits for the summary before going on | 2026-11-04 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -20272,3 +20273,55 @@ Checked:
     temporary folder is left after them.
 - **Full suite:** 3 runs in a row, each 2,119 total, 2,105 passing, 0 failing,
   14 skipped.
+
+## D374
+
+**An agent's reply reaches the parent before the agent compacts, and the parent waits for the summary before going on.** 2026-11-04.
+
+Asked: "now when chat calling agent, and doing compact, need to pass back to
+parent before auto compact", then "go ahead ... and agent autocompact, parent
+will wait until finish then only continue".
+
+Why it changed: since D365 the compaction after an agent's task was started
+before `finish()` handed the reply back. In that one step, ahead of the
+parent's `tool_finished`, the child was locked, every device was told it was
+compacting, and the summary request was already on its way to the model. The
+parent then went on at once, so its next request ran alongside the summary,
+often on the same account (a Codex Plus limit is shared by both).
+
+**The agent** (`agent/src/chat/delegate.js`):
+- `askAgent` calls `finish()` first (the parent's `tool_finished` and the
+  log line), then sends `agent_progress` with phase `compacting`, then starts
+  `compactAfterTask`. Still no `await` between the reply and the lock, so
+  nothing can get into the child in between.
+- The parent then waits for the summary before its call returns, so its next
+  request goes out only once the summary is written. A failed summary is
+  logged and the parent goes on as before.
+- `untilStopped`: a stop of the parent ends the wait, not the summary, which
+  finishes in the background and is still waited for by the next call to that
+  agent (`settling`).
+- `compactAfterTask` returns the compaction it started.
+
+**Panel** (`extension/sidepanel/panel.js`): the `compacting` phase sets the
+line beside Stop to "<agent> is compacting". The card already shows the reply.
+
+**README:** Agents, "Compacted after each task", says the parent waits.
+
+Checked:
+- **Tests** (`ask-agent.test.js`):
+  - The first D365 test now expects the summary written by the time the
+    parent's turn ends.
+  - New: the child is locked only after the parent's call has its reply, the
+    summary is done before the parent's next request, and `tool_finished`
+    comes before the `compacting` progress.
+  - New: stopping the parent while it waits ends its loop (`chat_finished`
+    logged) with the summary still being written, and the summary is saved
+    once it finishes.
+  - Rewritten: the "waits instead of busy" test asked the same agent again
+    from the same parent, which can no longer happen mid-summary. It now asks
+    from a second conversation.
+- **Mutation-checked:** 5 mutations, each caught: not waiting, waiting through
+  a stop, no `compacting` progress, locking before the reply, and a second
+  asker not waiting for the summary.
+- **Full suite:** 2,121 total, 2,097 passing, 0 failing.
+- **Live:** needs an agent restart and an extension reload.

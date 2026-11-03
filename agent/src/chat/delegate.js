@@ -202,11 +202,13 @@ export function agentTool(ctx, session, { delegated = false, provider = null } =
  * again does not fill its window: what it did becomes its summary, as the
  * Chat List's Compact makes one.
  *
- * Started here, before the parent is answered, so the lock is taken in the
- * same step and nothing slips in first; the parent is not kept waiting for
- * it. With the child's own model, or with the one that just answered when it
- * has none. A failure is logged and leaves the child as it was; "nothing to
- * compact" is not one.
+ * Started once the parent has been handed the reply (D374), in the same step,
+ * so the lock is taken before anything can slip into the child. The parent
+ * then waits for it before going on, so its next request never races the
+ * summary for the same account; a stop ends that wait, not the summary. With
+ * the child's own model, or with the one that just answered when it has none.
+ * A failure is logged and leaves the child as it was; "nothing to compact" is
+ * not one. Answers the compaction, which never rejects.
  */
 function compactAfterTask(state, compact, child, { provider, model }) {
   const writer = child.provider ? {} : { provider: provider.name, model };
@@ -220,6 +222,19 @@ function compactAfterTask(state, compact, child, { provider, model }) {
       if (state.settling.get(child.id) === going) state.settling.delete(child.id);
     });
   state.settling.set(child.id, going);
+  return going;
+}
+
+/** Until `promise` settles, or `signal` aborts, whichever is first. */
+function untilStopped(promise, signal) {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    signal.addEventListener('abort', resolve, { once: true });
+    promise.finally(() => {
+      signal.removeEventListener('abort', resolve);
+      resolve();
+    });
+  });
 }
 
 /** Not running a turn and not compacting. */
@@ -626,8 +641,7 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
         : `The whole reply is in the conversation "${child.title}".`);
   }
   progress('ended', { state: status });
-  if (status === 'done' && compact) compactAfterTask(state, compact, child, { provider, model });
-  return finish({
+  const answered = finish({
     status,
     agent: who.name,
     conversation: { id: child.id, title: child.title },
@@ -642,4 +656,11 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
     workdir: sessionWorkdir(ctx.config, child.id),
     usage: { rounds: snap.rounds ?? 0, seconds: Math.round((Date.now() - started) / 1000) },
   });
+  // The reply is the parent's before the summary starts, and the parent goes
+  // on only once it is written (D374).
+  if (status === 'done' && compact) {
+    progress('compacting');
+    await untilStopped(compactAfterTask(state, compact, child, { provider, model }), parentTurn.signal);
+  }
+  return answered;
 }
