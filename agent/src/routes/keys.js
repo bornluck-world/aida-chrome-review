@@ -2,14 +2,15 @@ import { Router } from 'express';
 
 import {
   listKeys, readKey, writeKey, removeKey, publicKey, keyIdFrom, cleanKeyLabel, cleanSecret,
-  labelTaken, fetchKeyModels,
+  labelTaken, fetchKeyModels, cleanVendor, vendorOfKey, imageModelsOf, TYPE_OF_VENDOR,
 } from '../providers/api-keys.js';
 import { selectedModels, setSelectedModels } from '../providers/selection.js';
 import { aidaHome } from '../config.js';
 import { log } from '../logger.js';
 
 /**
- * Model → Keys (D379): OpenAI Platform keys, as many as you like.
+ * Model → Keys (D379): OpenAI Platform keys and Google AI Studio keys (D380),
+ * as many as you like.
  *
  * Each one is checked with `GET /v1/models` before it is kept — that call is
  * free and is the list of what the key can call — and becomes the provider
@@ -30,9 +31,11 @@ export function keyRoutes(ctx) {
   router.post('/keys', async (req, res) => {
     let label;
     let key;
+    let vendor;
     try {
+      vendor = cleanVendor(req.body?.vendor);
       label = cleanKeyLabel(req.body?.label);
-      key = cleanSecret(req.body?.key);
+      key = cleanSecret(req.body?.key, vendor);
     } catch (err) {
       return refuse(res, 400, err);
     }
@@ -45,7 +48,7 @@ export function keyRoutes(ctx) {
     }
     let models;
     try {
-      models = await fetchKeyModels(key, { fetchImpl });
+      models = await fetchKeyModels(key, { vendor, fetchImpl });
     } catch (err) {
       return refuse(res, err.code === 'key_refused' ? 400 : 502, err);
     }
@@ -54,7 +57,7 @@ export function keyRoutes(ctx) {
     const record = writeKey({
       id: keyIdFrom(label, taken),
       label,
-      vendor: 'openai',
+      vendor,
       key,
       addedAt: now,
       checkedAt: now,
@@ -63,11 +66,14 @@ export function keyRoutes(ctx) {
       models,
     }, { home: home() });
     ctx.providers?.reload?.(record.id);
-    log.info('apikey_added', { id: record.id, models: models.length });
+    log.info('apikey_added', { id: record.id, vendor, type: TYPE_OF_VENDOR[vendor], models: models.length });
     res.status(201).json({ key: shown(record) });
   });
 
-  /** Rename, replace the secret, or switch Fast. A new secret is checked first. */
+  /**
+   * Rename, replace the secret, switch Fast (OpenAI only), or choose the
+   * picture model (one the key lists). A new secret is checked first.
+   */
   router.put('/keys/:id', async (req, res) => {
     const record = readKey(req.params.id, { home: home() });
     if (!record) return res.status(404).json({ error: 'not_found', detail: 'No such key.' });
@@ -81,15 +87,23 @@ export function keyRoutes(ctx) {
       }
       if (req.body?.fast !== undefined) {
         if (typeof req.body.fast !== 'boolean') throw Object.assign(new Error('fast is true or false.'), { code: 'invalid_request' });
+        // Google's API has no faster tier to ask for (D380).
+        if (vendorOfKey(record) !== 'openai') throw Object.assign(new Error('Fast is an OpenAI key\'s switch.'), { code: 'invalid_request' });
         next.fast = req.body.fast;
       }
-      if (req.body?.key !== undefined) next.key = cleanSecret(req.body.key);
+      if (req.body?.imageModel !== undefined) {
+        if (!imageModelsOf(record).includes(req.body.imageModel)) {
+          throw Object.assign(new Error('imageModel: a picture model this key lists.'), { code: 'invalid_request' });
+        }
+        next.imageModel = req.body.imageModel;
+      }
+      if (req.body?.key !== undefined) next.key = cleanSecret(req.body.key, vendorOfKey(record));
     } catch (err) {
       return refuse(res, 400, err);
     }
     if (next.key !== record.key) {
       try {
-        next.models = await fetchKeyModels(next.key, { fetchImpl });
+        next.models = await fetchKeyModels(next.key, { vendor: vendorOfKey(record), fetchImpl });
       } catch (err) {
         return refuse(res, err.code === 'key_refused' ? 400 : 502, err);
       }
@@ -101,6 +115,7 @@ export function keyRoutes(ctx) {
     ctx.providers?.reload?.(record.id);
     log.info('apikey_updated', {
       id: record.id, renamed: next.label !== record.label, replaced: next.key !== record.key, fast: next.fast === true,
+      imageModel: next.imageModel ?? null,
     });
     res.json({ key: shown(next) });
   });
@@ -114,7 +129,7 @@ export function keyRoutes(ctx) {
     if (!record) return res.status(404).json({ error: 'not_found', detail: 'No such key.' });
     const next = { ...record, checkedAt: Date.now() };
     try {
-      next.models = await fetchKeyModels(record.key, { fetchImpl });
+      next.models = await fetchKeyModels(record.key, { vendor: vendorOfKey(record), fetchImpl });
       next.status = 'ok';
       next.detail = null;
     } catch (err) {

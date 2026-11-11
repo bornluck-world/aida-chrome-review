@@ -10,6 +10,11 @@ import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { flatten } from './content.js';
 import { parseSSE } from './sse.js';
 import { log } from '../logger.js';
+import { aidaHome } from '../config.js';
+import {
+  readKey, GEMINI_API, GOOGLE_KEY_TYPE, keyModelLimits, imageModelOf, errorText, googleOutOfCredit,
+} from './api-keys.js';
+import { selectedModels } from './selection.js';
 
 /**
  * A conversation's id as the IDE's `request.sessionId`: a signed 64-bit
@@ -364,6 +369,8 @@ export const ANTIGRAVITY_IMAGE_MODEL = 'gemini-3.1-flash-image';
 export const ANTIGRAVITY_IMAGE_ATTEMPT_MS = 60_000;
 export const ANTIGRAVITY_IMAGE_ATTEMPTS = 3;
 const IMAGE_MODEL_TTL_MS = 60 * 60 * 1000;
+/** A picture through a Google key: one call, which answers in seconds when it answers (D380). */
+export const KEY_IMAGE_TIMEOUT_MS = 120_000;
 
 export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
   // The IDE, or the CLI on the same backend under its own header (D345).
@@ -395,8 +402,20 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
   // reset below whenever it is no longer among the ticked models.
   let active = typeof config.model === 'string' ? config.model : null;
 
-  const connected = () => Boolean(readSub(account, storeOpts));
-  const offered = () => subSelection(account, storeOpts);
+  /*
+   * A Google AI Studio key from Model → Keys (D380): the same Gemini request,
+   * without the Antigravity envelope, sent to the public Gemini API with the
+   * key, and billed to the Cloud billing account linked to the key's project.
+   * Its key, name, chosen picture model and model list are read from
+   * `.aida/apikeys/<name>.json` on every use; its ticks are `.aida/models.json`.
+   */
+  const platform = config.platform === true;
+  const keyHome = home ?? aidaHome();
+  const keyRecord = () => (platform ? readKey(name, { home: keyHome }) : null);
+  const who = () => (platform ? `Google key "${keyRecord()?.label ?? name}"` : 'Antigravity');
+
+  const connected = () => (platform ? Boolean(keyRecord()) : Boolean(readSub(account, storeOpts)));
+  const offered = () => (platform ? selectedModels(name, { home: keyHome }) : subSelection(account, storeOpts));
 
   /** The model a turn would go to: the active choice if still ticked, else the first ticked. */
   function currentModel() {
@@ -416,7 +435,17 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
    * back `Request contains an invalid argument`. The subscription resells
    * three houses' models; one set of numbers for all of them was never right.
    */
-  const limitsFor = (model) => subLimits(account, model, storeOpts) ?? {};
+  const limitsFor = (model) => {
+    if (!platform) return subLimits(account, model, storeOpts) ?? {};
+    // A key's model list states the window, the ceiling and whether a model
+    // thinks, as Google lists them (D380).
+    const listed = keyModelLimits(keyRecord(), model);
+    return {
+      ...(listed.contextTokens ? { contextTokens: listed.contextTokens } : {}),
+      ...(listed.maxOutputTokens ? { maxOutputTokens: listed.maxOutputTokens } : {}),
+      ...(listed.thinking === false ? { supportsThinking: false } : {}),
+    };
+  };
   const limitsNow = () => limitsFor(currentModel());
 
   /**
@@ -494,8 +523,10 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       // and `sessionId` is the IDE's, not a cache key (D275, D276).
       cache: 'implicit prefix match',
       // What the IDE labels a request with, as far as AIDA sends it (D284).
-      labels: 'trajectory_id = UUIDv4 of the conversation',
+      // The public API has no labels; a key sends none (D380).
+      labels: platform ? null : 'trajectory_id = UUIDv4 of the conversation',
       contextSize: null,
+      ...(platform ? { billing: `${who()}: the Cloud billing account linked to its project` } : {}),
     };
   }
 
@@ -503,30 +534,35 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     if (!connected()) {
       // A turn to a signed-out subscription is a stated failure the panel can
       // read, not a throw that ends the turn without a reason.
-      yield errorEvent(new ProviderError('not_connected', 'Not signed in to Antigravity — connect it on the Subs tab.'));
+      yield errorEvent(platform
+        ? new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`)
+        : new ProviderError('not_connected', 'Not signed in to Antigravity — connect it on the Subs tab.'));
       return;
     }
     const model = reqModel || currentModel();
     if (!model) {
-      yield errorEvent(new ProviderError('no_model_selected', 'No Antigravity model is selected — tick one on the Subs tab.'));
+      yield errorEvent(new ProviderError('no_model_selected', platform
+        ? `No model of ${who()} is ticked — tick one on Model → Keys.`
+        : 'No Antigravity model is selected — tick one on the Subs tab.'));
       return;
     }
 
     let token;
     try {
-      token = await accessToken({ home, account });
+      token = platform ? keyRecord().key : await accessToken({ home, account });
     } catch (err) {
       yield errorEvent(new ProviderError(err.code ?? 'oauth_failed', err.message, { retryable: false }));
       return;
     }
 
     const params = describe({ maxTokens, model });
-    const llmSession = sessionIdFor(sessionId);
+    // The public API takes neither the IDE's session id nor its labels (D380).
+    const llmSession = platform ? null : sessionIdFor(sessionId);
     // The conversation's trajectory, as the IDE labels every request of a
     // cascade with one (D284): the record's, else the same one made from the
     // id; none without a conversation.
-    const trajectory = (typeof trajectoryId === 'string' && trajectoryId) || trajectoryIdFor(sessionId);
-    const body = {
+    const trajectory = platform ? null : ((typeof trajectoryId === 'string' && trajectoryId) || trajectoryIdFor(sessionId));
+    const envelope = {
       project: c.project,
       model,
       // The envelope's own two fields, as the IDE sends them on every family (D275).
@@ -557,6 +593,20 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         },
       },
     };
+    // A key sends the request alone: `project`, `userAgent` and `requestType`
+    // are the Antigravity backend's envelope (D380).
+    const body = platform ? envelope.request : envelope;
+    const url = platform
+      ? `${GEMINI_API}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`
+      : `${c.apiBase}/v1internal:streamGenerateContent?alt=sse`;
+    const headers = () => (platform
+      ? { 'x-goog-api-key': token, 'content-type': 'application/json' }
+      : {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          'user-agent': subUserAgent(type, { config, home, account }),
+          ...(c.apiClient ? { 'x-goog-api-client': c.apiClient } : {}),
+        });
 
     /*
      * One rule for every failure, the shared one in `rate-limit.js` (D279):
@@ -575,14 +625,9 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
       let dropped = null;
       try {
-        res = await fetch(`${c.apiBase}/v1internal:streamGenerateContent?alt=sse`, {
+        res = await fetch(url, {
           method: 'POST',
-          headers: {
-            authorization: `Bearer ${token}`,
-            'content-type': 'application/json',
-            'user-agent': subUserAgent(type, { config, home, account }),
-            ...(c.apiClient ? { 'x-goog-api-client': c.apiClient } : {}),
-          },
+          headers: headers(),
           body: JSON.stringify(body),
           signal,
         });
@@ -601,7 +646,21 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         try { detail = JSON.parse(raw)?.error?.message || detail; } catch {}
       }
 
-      if (res?.status === 401 && !refreshed) {
+      // A key's refusals that trying again cannot mend (D380): the key, and
+      // the billing account behind it.
+      if (platform && res) {
+        const refused = res.status === 401 || res.status === 403 || (res.status === 400 && /API key|API_KEY_INVALID/i.test(detail));
+        if ((res.status === 429 || res.status === 403) && googleOutOfCredit(detail)) {
+          yield errorEvent(new ProviderError('credits_exhausted', `${who()}: the billing account has no credit or balance left (${detail}). Check AI Studio → Billing.`));
+          return;
+        }
+        if (refused) {
+          yield errorEvent(new ProviderError('key_refused', `${who()} was refused (HTTP ${res.status}): replace it on Model → Keys. ${detail}`));
+          return;
+        }
+      }
+
+      if (!platform && res?.status === 401 && !refreshed) {
         refreshed = true;
         try {
           forgetAccess({ home, account });
@@ -643,9 +702,9 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         : 'backend_error';
       yield errorEvent(new ProviderError(
         code,
-        code === 'signin_expired'
+        code === 'signin_expired' && !platform
           ? `Antigravity sign-in expired: sign in again on the Subs tab. (${detail || 'HTTP 401'})`
-          : `Antigravity: ${detail || `HTTP ${res.status}`}`,
+          : `${who()}: ${detail || `HTTP ${res.status}`}`,
         { retryable: res.status >= 500 },
       ));
       return;
@@ -752,6 +811,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
    * that rather than surfacing later as a failed turn.
    */
   async function test() {
+    if (platform) return connected() ? { ok: true } : { ok: false, code: 'not_connected', detail: `${who()} is gone.` };
     if (!connected()) return { ok: false, code: 'not_connected', detail: 'Not signed in to Antigravity.' };
     try {
       await accessToken({ home, account });
@@ -767,7 +827,9 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     }
     const list = offered();
     if (!list.includes(next)) {
-      throw new ProviderError('model_not_offered', `Antigravity is not showing "${next}" — tick it on the Subs tab first.`);
+      throw new ProviderError('model_not_offered', platform
+        ? `${who()} is not showing "${next}" — tick it on Model → Keys first.`
+        : `Antigravity is not showing "${next}" — tick it on the Subs tab first.`);
     }
     const changed = next !== active;
     active = next;
@@ -807,7 +869,78 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
    * the words, as the IDE sends an attachment. Up to three tries of a minute
    * each, a 401 refreshing the token first; a spent quota is said at once.
    */
-  async function generateImage({ prompt, aspectRatio = null, references = [], signal } = {}) {
+  async function generateImage(args = {}) {
+    return platform ? generateKeyImage(args) : generateSubImage(args);
+  }
+
+  /**
+   * One picture through a key (D380): `generateContent` on the key's chosen
+   * picture model, the request as the subscription sends it without the
+   * envelope. Billed to the key, so one more try only on a dropped
+   * connection or a 5xx.
+   */
+  async function generateKeyImage({ prompt, aspectRatio = null, references = [], signal } = {}) {
+    const record = keyRecord();
+    if (!record) throw new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`);
+    const model = imageModelOf(record);
+    const body = {
+      contents: [{
+        role: 'user',
+        parts: [...references.map((r) => ({ inlineData: { mimeType: r.mediaType, data: r.data } })), { text: prompt }],
+      }],
+      generationConfig: {
+        responseModalities: ['IMAGE'],
+        ...(aspectRatio ? { imageConfig: { aspectRatio } } : {}),
+      },
+    };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const limit = AbortSignal.timeout(KEY_IMAGE_TIMEOUT_MS);
+      let res;
+      try {
+        res = await fetch(`${GEMINI_API}/models/${encodeURIComponent(model)}:generateContent`, {
+          method: 'POST',
+          headers: { 'x-goog-api-key': record.key, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: signal ? AbortSignal.any([signal, limit]) : limit,
+        });
+      } catch (err) {
+        if (signal?.aborted) throw new ProviderError('aborted', 'Stopped.');
+        if (attempt === 0 && !limit.aborted) continue;
+        throw new ProviderError('connection_failed', limit.aborted
+          ? `Google made no picture within ${KEY_IMAGE_TIMEOUT_MS / 1000} s.`
+          : `Could not reach Google: ${err.message}`);
+      }
+      const text = await res.text();
+      if (!res.ok) {
+        if (res.status >= 500 && attempt === 0) continue;
+        const detail = errorText(text);
+        if ((res.status === 429 || res.status === 403) && googleOutOfCredit(detail)) {
+          throw new ProviderError('credits_exhausted', `${who()}: the billing account has no credit or balance left. Check AI Studio → Billing.`);
+        }
+        if (res.status === 401 || res.status === 403 || (res.status === 400 && /API key|API_KEY_INVALID/i.test(detail))) {
+          throw new ProviderError('key_refused', `${who()} was refused (HTTP ${res.status}): replace it on Model → Keys.`);
+        }
+        throw new ProviderError(res.status === 429 ? 'rate_limited' : 'image_failed', `Google refused the picture on ${model} (HTTP ${res.status}): ${detail}`);
+      }
+      let data = null;
+      try { data = JSON.parse(text); } catch { throw new ProviderError('image_failed', 'Google answered with something that is not JSON.'); }
+      const parts = data?.candidates?.[0]?.content?.parts ?? [];
+      const picture = parts.find((p) => typeof p?.inlineData?.data === 'string' && p.inlineData.data);
+      if (!picture) {
+        const said = parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join(' ').trim();
+        const why = said || data?.candidates?.[0]?.finishReason || data?.promptFeedback?.blockReason;
+        throw new ProviderError('image_failed', why ? `No picture: ${String(why).slice(0, 300)}` : 'Google answered with no picture.');
+      }
+      return {
+        data: Buffer.from(picture.inlineData.data, 'base64'),
+        mediaType: picture.inlineData.mimeType || 'image/png',
+        model: data?.modelVersion || model,
+      };
+    }
+    throw new ProviderError('image_failed', 'Google made no picture.');
+  }
+
+  async function generateSubImage({ prompt, aspectRatio = null, references = [], signal } = {}) {
     if (!connected()) throw new ProviderError('not_connected', 'Not signed in to Antigravity — connect it on the Subs tab.');
     let token = await accessToken({ home, account });
     const model = await imageModel(token, signal);
@@ -876,10 +1009,10 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     throw new ProviderError('image_failed', `Antigravity made no picture after ${ANTIGRAVITY_IMAGE_ATTEMPTS} tries (${lastProblem}).`);
   }
 
-  return {
+  const self = {
     name,
     count(text) { return estimateTokens(text); },
-    type,
+    type: platform ? GOOGLE_KEY_TYPE : type,
     generateImage,
     get model() {
       return currentModel();
@@ -903,6 +1036,9 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     // out ([D178](../../../SUMMARIZE.md#d178)).
     get models() {
       if (!connected()) return [];
+      if (platform) {
+        return offered().map((id) => ({ id, vendor: 'google', contextTokens: limitsFor(id).contextTokens ?? null }));
+      }
       const stated = subLimits(account, null, storeOpts) ?? {};
       // The maker, not the reseller — see `vendorOf`. `null` where the family is
       // unknown, which the picker reads as "name the subscription instead".
@@ -935,6 +1071,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     // control for both kinds. A subscription's rung is per subscription rather
     // than per model, which is why there is no `byModel` here.
     get options() {
+      // A key's turn sends no rung (`effort: null` above), so it offers none.
+      if (platform) return { efforts: [] };
       return { efforts: EFFORTS, effort: subEffort(account, { ...storeOpts, fallback: DEFAULT_EFFORT, efforts: EFFORTS }) };
     },
     describe,
@@ -942,4 +1080,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     stream,
     test,
   };
+  // A key's name, read live (D380). Defined, not spread: a spread reads a getter once.
+  if (platform) Object.defineProperty(self, 'label', { get: () => keyRecord()?.label ?? name, enumerable: true });
+  return self;
 }

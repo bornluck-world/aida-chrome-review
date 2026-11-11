@@ -64,7 +64,9 @@ Difficulty, on each point:
 
 ## feat(keys)
 
-- **medium** · Other vendors on Model → Keys (Anthropic, Gemini API keys), each through its own adapter — D379
+- **medium** · Other vendors on Model → Keys (Anthropic keys, through the Anthropic adapter) — D379, D380
+- **hard** · Google AI plan credit status for a Google key: Developer Program grants with per-grant amount, currency and expiry, the linked billing account, AI Studio's billing state, and a "needs verification" state when the Benefits page and AI Studio disagree (seen on 2026-11-11). Needs Google OAuth with Cloud Billing scopes; an API key reads none of it. The handover's states and test scenarios are the spec — D380
+- **easy** · Gemini 3.8 Flash through a key billed reasoning but sent no summary of it with `thinkingBudget: -1`; try `thinkingLevel` for Gemini 3.x models and keep whichever returns thoughts — D380
 - **medium** · Show the API organization's credit balance and grant expiry on a key's card. A project key can't read billing; it needs an admin key or the billing page — D379
 - **easy** · Per-key reasoning effort and a remembered model per key (today the turn's effort applies, and the first ticked model is the default) — D379
 

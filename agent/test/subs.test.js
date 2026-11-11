@@ -1542,7 +1542,8 @@ test('the picker skips a provider with no model and labels a subscription "subs"
   };
   // The panel's own set, taken from the panel rather than restated here — a
   // test that spelled it out again would pass while the two disagreed.
-  const subTypes = panelJs.match(/^const SUB_TYPES = new Set\(\[.*\]\);$/m)[0];
+  // And the keys' (D380), which the same line reads for a key's kind.
+  const subTypes = [/^const SUB_TYPES = new Set\(\[.*\]\);$/m, /^const KEY_TYPES = new Set\(\[.*\]\);$/m].map((re) => panelJs.match(re)[0]).join('\n');
   const chatChoices = new Function(
     `${subTypes}\n${lift('subTypeOf')}\n${lift('subProviderName')}\n${lift('vendorModel')}\n${lift('chatChoices')}\nreturn chatChoices;`,
   )();
@@ -1633,7 +1634,8 @@ function liftPicker() {
     assert.ok(from > 0, `${name} is not in panel.js under that name`);
     return panelJs.slice(from, panelJs.indexOf('\n}\n', from) + 2);
   };
-  const subTypes = panelJs.match(/^const SUB_TYPES = new Set\(\[.*\]\);$/m)[0];
+  // And the keys' (D380), which the same line reads for a key's kind.
+  const subTypes = [/^const SUB_TYPES = new Set\(\[.*\]\);$/m, /^const KEY_TYPES = new Set\(\[.*\]\);$/m].map((re) => panelJs.match(re)[0]).join('\n');
   return new Function(
     `${subTypes}\n${lift('subTypeOf')}\n${lift('subProviderName')}\n${lift('vendorModel')}\n${lift('chatChoices')}\n${lift('effortOptionsFor')}`
     + `\nreturn { chatChoices, effortOptionsFor };`,

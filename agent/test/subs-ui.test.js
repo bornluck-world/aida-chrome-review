@@ -448,7 +448,7 @@ test('a card records only a fold somebody performed, not the one the paint queue
 /* ---------- more than one account per subscription (D344) ---------- */
 
 function liftChoices() {
-  const subTypes = panelJs.match(/^const SUB_TYPES = .*$/m)[0];
+  const subTypes = [/^const SUB_TYPES = .*$/m, /^const KEY_TYPES = .*$/m].map((re) => panelJs.match(re)[0]).join('\n');
   return new Function(
     'providerCache',
     `${subTypes}\n${slice('subTypeOf')}\n${slice('subProviderName')}\n${slice('vendorModel')}\n${slice('chatChoices')}\n${slice('displayChoiceLabel')}\n${slice('providerShown')}\n`

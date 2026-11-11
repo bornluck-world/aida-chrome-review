@@ -12,7 +12,7 @@ import { compactResponsesTools, compactOpenAiTools } from '../chat/compact-tools
 import { runToolRound } from '../chat/tool-round.js';
 import { promptCacheKeyFor } from '../sessions/keys.js';
 import { aidaHome } from '../config.js';
-import { readKey, KEY_TYPE, OPENAI_API, errorText, outOfCredit } from './api-keys.js';
+import { readKey, KEY_TYPE, OPENAI_API, errorText, outOfCredit, imageModelOf } from './api-keys.js';
 import { selectedModels } from './selection.js';
 
 const SUB_ID = 'codex';
@@ -865,8 +865,10 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     const record = keyRecord();
     if (!record) throw new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`);
     const edit = references.length > 0;
+    // The key's chosen picture model (D380), `gpt-image-2` until one is chosen.
+    const imageModel = imageModelOf(record);
     const fields = {
-      model: CODEX_IMAGE_MODEL,
+      model: imageModel,
       prompt,
       size: codexImageSize(aspectRatio),
       quality: 'auto',
@@ -917,7 +919,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       const b64 = data?.data?.[0]?.b64_json;
       if (typeof b64 !== 'string' || !b64) throw new ProviderError('image_failed', 'OpenAI answered with no picture.');
       const format = data.output_format === 'jpg' ? 'jpeg' : (data.output_format || 'png');
-      return { data: Buffer.from(b64, 'base64'), mediaType: `image/${format}`, model: CODEX_IMAGE_MODEL, size: data.size ?? null };
+      return { data: Buffer.from(b64, 'base64'), mediaType: `image/${format}`, model: imageModel, size: data.size ?? null };
     }
     throw new ProviderError('image_failed', 'OpenAI made no picture.');
   }

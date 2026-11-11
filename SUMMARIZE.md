@@ -376,6 +376,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D377](#d377) | An added endpoint's name can be changed, its id is made from the name at Add, and it can send custom headers | 2026-11-11 |
 | [D378](#d378) | Codex and Antigravity conversations can make and change pictures with `generate_image`, shown in the chat and shown to the model only when ticked | 2026-11-11 |
 | [D379](#d379) | Model → Keys: OpenAI Platform API keys, as many as you like, each a provider through the Codex adapter, with every model listed and ticked by hand | 2026-11-11 |
+| [D380](#d380) | Model → Keys takes Google AI Studio keys too, each a provider through the Antigravity adapter at the public Gemini API, with a picture model chosen per key | 2026-11-11 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -20808,3 +20809,108 @@ Checked:
   `showError`: the card's errors now do.
 - **Live:** not run; a key's first turn needs an agent restart and an
   extension reload, and a call with your key.
+
+## D380
+
+**Model → Keys takes Google AI Studio keys too, each a provider through the Antigravity adapter at the public Gemini API, with a picture model chosen per key.** 2026-11-11.
+
+Asked: "now have codex and google ai studio; simillar, show plan", after a
+handover on the monthly Google Cloud credits a Google AI Pro plan grants for
+Gemini API use. Chosen in the questions: a picker on each key's card for the
+picture model; a standing note about the free tier. A Google key was given to
+test with.
+
+**Why the Antigravity adapter:** the public Gemini API takes the same
+`request` the Antigravity backend wraps in its envelope, and Gemini 3 needs
+its `thoughtSignature`s sent back untouched in a tool round, which that
+adapter already does. Google's OpenAI-compatible endpoint would have lost them.
+
+**Store** (`api-keys.js`):
+- A record has `vendor: 'openai' | 'google'`; one written before D380 has none
+  and is OpenAI's (`vendorOfKey`). `TYPE_OF_VENDOR` names the provider type:
+  `codex-key` or `gemini-key`.
+- A Google key is `AIza…` or the newer `AQ.…` (the key given was the second
+  shape), masked as `AIza…abcd` / `AQ.…abcd`. Each vendor refuses the other's.
+- `fetchKeyModels(key, { vendor })`: Google's is `GET /v1beta/models?pageSize=1000`
+  with the key in `x-goog-api-key` (never the URL), every page, keeping the
+  id, Google's name, `supportedGenerationMethods`, the token limits and
+  `thinking`. A 400 `API_KEY_INVALID`, 401 or 403 is `key_refused`.
+- `modelKind(id, { methods, name })` reads Google's calls: only `bidi*` is
+  `live`, `lyria` is `music`, a Nano Banana by name or id is `image`, `predict`
+  (Imagen) `image`, `predictLongRunning` (Veo) `video`, and any other
+  `generateContent` model `chat`. OpenAI ids read as before.
+- The picture model (both vendors): `imageModelsOf` lists the key's image
+  models (on Google, only those that take `generateContent`); `imageModelOf`
+  is the chosen one while listed, else `gpt-image-2` / `gemini-3.1-flash-image`
+  when listed, else the first. `keyModelLimits` gives a model's window,
+  ceiling and whether it thinks.
+- `googleOutOfCredit`: billing, prepayment, depleted credits or a spend cap; a
+  plain `RESOURCE_EXHAUSTED` or quota message is not.
+
+**Routes:** `POST /keys` takes `vendor`; Replace and Refetch ask the key's own
+vendor; `PUT /keys/:id` takes `imageModel` (one the key lists), and refuses
+`fast` on a Google key.
+
+**Provider** (`antigravity.js`, `platform` mode, type `gemini-key`):
+- A turn: `POST https://generativelanguage.googleapis.com/v1beta/models/<model>:streamGenerateContent?alt=sse`
+  with `x-goog-api-key`, the body being the `request` alone: no `project`,
+  `model`, `userAgent`, `requestType`, `sessionId` or `labels`.
+- The window and output ceiling come from the key's list; a model Google lists
+  as not thinking is sent no `thinkingConfig`, any other
+  `{ includeThoughts: true, thinkingBudget: -1 }` as before.
+- A refused key ends the turn with `key_refused`; a 429 or 403 about billing
+  with `credits_exhausted`, pointing at AI Studio → Billing; anything else takes
+  the shared ladder. No token refresh.
+- No reasoning rung (`options.efforts: []`), no Fast; Overview's `billing`
+  line names the key and "the Cloud billing account linked to its project".
+- `generateImage`: `:generateContent` on the key's picture model, references
+  as `inlineData` ahead of the words, `responseModalities: ['IMAGE']` and the
+  shape; 120 s, one more try only on a dropped connection or a 5xx; a decline
+  says Google's words or its `finishReason`.
+- The Codex key path uses the chosen picture model too.
+
+**Panel:**
+- Add key asks From: OpenAI (Codex) or Google AI Studio (Gemini); the key
+  field's placeholder follows.
+- Keys are grouped under each vendor's name, OpenAI first.
+- A Google card has no Fast; it says it is billed to the Cloud billing account
+  linked to the key's project, with Google AI plan credits first, and that a
+  project with no billing runs on the free tier, where Google may use prompts
+  to improve its products.
+- Every card with picture models has a **Pictures** picker.
+- Google's own model names are searched, and shown on hover.
+- In the Chat picker: `key · Studio · google/gemini-3.8-flash` (`KEY_TYPES`).
+
+**Not in this:** the handover's credit status (Developer Program grants, per-grant
+expiry, the linked billing account, the mismatch it saw between the Benefits
+page and AI Studio): an API key can read none of it (CHECKLIST `feat(keys)`).
+Gemini 3.8 Flash billed reasoning on the live calls without sending a summary
+of it; whether `thinkingLevel` would bring one back was not tried.
+
+**README:** the Keys section names both vendors; a line in "Pictures".
+
+Checked:
+- **Tests:**
+  - `google-keys.test.js`, 14 new: the key shapes and vendor, the list read by
+    page with the key in a header, the kinds, the picture model choice, billing
+    told from quota; through the agent, a Google key added, ticked, its picture
+    model chosen, Fast refused, refetched, and no answer carrying the key; the
+    turn's URL, header, body and its missing envelope, thinking by Google's
+    flag, the ceiling, usage; a tool call and its signed part replayed as it
+    came; a refused key and an empty billing account not retried; a gone key
+    and nothing ticked; a picture's request, a decline's reason and a billing
+    refusal; the OpenAI key's chosen picture model; the registry by vendor.
+  - `api-keys-ui.test.js`, 6 new: the vendor groups, the Google card's note,
+    no Fast and its picker, an OpenAI card's Fast and no picker, Google's
+    names searched and on hover, the picker label, and the Add form's vendor.
+  - Lifted `chatChoices` in `endpoint-label`, `subs` and `subs-ui` tests now
+    carry `KEY_TYPES`.
+- **Mutation-checked:** 52 mutations, each caught (one only after a Nano
+  Banana model whose id does not say "image" was added to the test list).
+- **Full suite:** 2,232 total, 2,218 passing, 0 failing, 14 skipped.
+- **Live**, with the given key, from a throwaway home: its list (62 models);
+  `gemini-3.8-flash` answered in 2.8 s; a tool round came back with Google's
+  own call id and its signature, and the second round answered from the
+  result; `gemini-3.1-flash-image` made a 1024×1024 JPEG in 12.3 s. The
+  test copy of the key was deleted afterwards.
+

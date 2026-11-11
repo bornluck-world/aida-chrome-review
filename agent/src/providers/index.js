@@ -9,7 +9,7 @@ import { accountType, accountNumber, accountHandle, isExtraAccount, extraAccount
 import { ProviderError } from './base.js';
 import { resolveApiEntry } from './api-catalog.js';
 import { providerKey, keySource } from './keys.js';
-import { listKeys, readKey, isKeyId, KEY_TYPE } from './api-keys.js';
+import { listKeys, readKey, isKeyId, KEY_TYPE, GOOGLE_KEY_TYPE, KEY_TYPES, TYPE_OF_VENDOR, vendorOfKey } from './api-keys.js';
 import { aidaHome } from '../config.js';
 
 /**
@@ -46,6 +46,9 @@ const FACTORIES = {
   // An OpenAI Platform key from Model → Keys (D379): the Codex adapter, sent
   // to the platform endpoint with the key.
   [KEY_TYPE]: (args) => createCodexProvider({ ...args, config: { ...args.config, platform: true } }),
+  // A Google AI Studio key (D380): the Antigravity adapter, sent to the
+  // public Gemini API with the key.
+  [GOOGLE_KEY_TYPE]: (args) => createAntigravityProvider({ ...args, config: { ...args.config, platform: true } }),
 };
 
 /**
@@ -82,7 +85,8 @@ export function createRegistry(config) {
   /** A key from Model → Keys has no config entry either (D379): it exists while its file does. */
   const keyHome = () => config.home ?? aidaHome();
   function keyEntry(name) {
-    return isKeyId(name) && readKey(name, { home: keyHome() }) ? { type: KEY_TYPE } : null;
+    const record = isKeyId(name) ? readKey(name, { home: keyHome() }) : null;
+    return record ? { type: TYPE_OF_VENDOR[vendorOfKey(record)] } : null;
   }
 
   function build(name) {
@@ -122,7 +126,7 @@ export function createRegistry(config) {
             ...entry,
             type,
             ...(SUB_NAMES.has(type) ? { home: config.home, subs: config.subs } : {}),
-            ...(type === KEY_TYPE ? { home: keyHome() } : {}),
+            ...(KEY_TYPES.has(type) ? { home: keyHome() } : {}),
           };
       const provider = factory({ name, config: resolved, apiKey });
       // Any provider may describe itself in config — context window, release
@@ -294,7 +298,7 @@ export function createRegistry(config) {
           // (D344): `#m1` for the type itself.
           ...(SUB_NAMES.has(p.type) ? { handle: accountHandle(p.name) } : {}),
           // A key's name from Model → Keys (D379), as an endpoint's label is.
-          ...(p.type === KEY_TYPE ? { label: p.label } : {}),
+          ...(KEY_TYPES.has(p.type) ? { label: p.label } : {}),
         })),
         ...[...broken.entries()].map(([name, why]) => ({
           name,

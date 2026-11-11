@@ -10450,7 +10450,7 @@ async function loadProviders() {
       // A subscription is not an API provider — it has no key and its own tab —
       // so it is kept out of this list even though it is `!isLocal`.
       // Nor is a key from Model → Keys (D379), which is drawn on its own tab.
-      keep: (item) => !isLocal(item) && !SUB_TYPES.has(item.type) && item.type !== 'codex-key',
+      keep: (item) => !isLocal(item) && !SUB_TYPES.has(item.type) && !KEY_TYPES.has(item.type),
       empty: 'No API providers configured. Set a key in the agent’s environment and restart it.',
     },
   ].filter((list) => list.el);
@@ -10509,6 +10509,9 @@ let providerCache = [];
  * the wrong answer about how it is paid for and looks like nothing is broken.
  */
 const SUB_TYPES = new Set(['antigravity', 'antigravity-cli', 'codex', 'claude']);
+
+/** Provider types that are keys from Model → Keys: OpenAI's (D379) and Google's (D380). */
+const KEY_TYPES = new Set(['codex-key', 'gemini-key']);
 
 /** The subscription an account belongs to: `claude-2` → `claude` (D344). */
 function subTypeOf(id) {
@@ -10598,7 +10601,7 @@ function chatChoices(providers) {
     // anything leaves the machine. A subscription is its own kind: it is paid
     // for already, which is the distinction `api` fails to draw.
     // A key from Model → Keys is billed to its API organization (D379).
-    const kind = SUB_TYPES.has(item.type) ? 'subs' : (item.type === 'codex-key' ? 'key' : 'api');
+    const kind = SUB_TYPES.has(item.type) ? 'subs' : (KEY_TYPES.has(item.type) ? 'key' : 'api');
     const who = kind === 'subs' ? subProviderName(item, providers) : (item.label || item.name);
     for (const entry of models) {
       const id = entry.id ?? entry;
@@ -16920,12 +16923,24 @@ function renderKeys(keys) {
   if (!keys.length) {
     const empty = document.createElement('div');
     empty.className = 'models-note';
-    empty.textContent = 'No keys yet. Add an OpenAI API key to use its organization’s credits in Chat.';
+    empty.textContent = 'No keys yet. Add an OpenAI or Google AI Studio key to use its account’s credits in Chat.';
     list.append(empty);
     return;
   }
-  for (const key of keys) list.append(keyCard(key));
+  // One group per vendor, in a fixed order, each under its name (D380).
+  for (const [vendor, title] of KEY_VENDORS) {
+    const mine = keys.filter((k) => (k.vendor ?? 'openai') === vendor);
+    if (!mine.length) continue;
+    const head = document.createElement('div');
+    head.className = 'keys-group-head';
+    head.textContent = title;
+    list.append(head);
+    for (const key of mine) list.append(keyCard(key));
+  }
 }
+
+/** The vendors on Model → Keys, in the order their groups are drawn. */
+const KEY_VENDORS = [['openai', 'OpenAI (Codex)'], ['google', 'Google AI Studio (Gemini)']];
 
 /**
  * Which of a key's models a search shows: every word in the id. Returns the
@@ -16933,7 +16948,7 @@ function renderKeys(keys) {
  */
 function keyModelMatches(models, query) {
   const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = words.length ? models.filter((m) => words.every((w) => `${m.id} ${m.kind}`.toLowerCase().includes(w))) : models;
+  const shown = words.length ? models.filter((m) => words.every((w) => `${m.id} ${m.kind} ${m.name ?? ''}`.toLowerCase().includes(w))) : models;
   return { shown, words };
 }
 
@@ -17002,17 +17017,48 @@ function keyCard(key) {
     return res;
   };
 
-  // Fast: `priority` on every turn through this key, billed higher (D379).
-  const fastRow = document.createElement('label');
-  fastRow.className = 'key-fast';
-  const fast = document.createElement('input');
-  fast.type = 'checkbox';
-  fast.checked = key.fast === true;
-  fast.addEventListener('change', () => act(fast, MSG.KEY_UPDATE, { fast: fast.checked }, 'Could not switch Fast'));
-  const fastText = document.createElement('span');
-  fastText.textContent = 'Fast — the priority tier on every turn and picture through this key, billed at a higher rate';
-  fastRow.append(fast, fastText);
-  body.append(fastRow);
+  const google = key.vendor === 'google';
+  if (google) {
+    // Who pays, and the free tier an API key cannot see from here (D380).
+    const note = document.createElement('div');
+    note.className = 'key-note';
+    note.textContent = 'Billed to the Cloud billing account linked to this key’s project; Google AI plan credits apply first. '
+      + 'A project with no billing runs on the free tier, with lower limits, and Google may use free-tier prompts to improve its products.';
+    body.append(note);
+  } else {
+    // Fast: `priority` on every turn through this key, billed higher (D379).
+    const fastRow = document.createElement('label');
+    fastRow.className = 'key-fast';
+    const fast = document.createElement('input');
+    fast.type = 'checkbox';
+    fast.checked = key.fast === true;
+    fast.addEventListener('change', () => act(fast, MSG.KEY_UPDATE, { fast: fast.checked }, 'Could not switch Fast'));
+    const fastText = document.createElement('span');
+    fastText.textContent = 'Fast — the priority tier on every turn and picture through this key, billed at a higher rate';
+    fastRow.append(fast, fastText);
+    body.append(fastRow);
+  }
+
+  // Which model makes pictures through this key: one it lists (D380).
+  if (key.imageModels?.length) {
+    const row = document.createElement('label');
+    row.className = 'key-edit key-image';
+    const label = document.createElement('span');
+    label.textContent = 'Pictures';
+    const pick = document.createElement('select');
+    pick.setAttribute('aria-label', `The model ${key.label} makes pictures with`);
+    for (const id of key.imageModels) {
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = id;
+      option.selected = id === key.imageModel;
+      pick.append(option);
+    }
+    pick.value = key.imageModel;
+    pick.addEventListener('change', () => act(pick, MSG.KEY_UPDATE, { imageModel: pick.value }, 'Could not choose the picture model'));
+    row.append(label, pick);
+    body.append(row);
+  }
 
   // Rename and replace: one row each, a field and its button.
   const editRow = (labelText, input, buttonText, onSave) => {
@@ -17040,7 +17086,7 @@ function keyCard(key) {
   }));
   const secretInput = document.createElement('input');
   secretInput.type = 'password';
-  secretInput.placeholder = 'a new sk-… key';
+  secretInput.placeholder = google ? 'a new AIza… or AQ.… key' : 'a new sk-… key';
   secretInput.autocomplete = 'off';
   secretInput.spellcheck = false;
   body.append(editRow('Key', secretInput, 'Replace', (button) => {
@@ -17121,6 +17167,8 @@ function keyCard(key) {
       const name = document.createElement('span');
       name.className = 'sub-model-name';
       markWords(name, m.id, words);
+      // Google's own name for it, where it says one (D380): "Nano Banana 2".
+      if (m.name && m.name.toLowerCase() !== m.id.toLowerCase()) label.title = m.name;
       const kind = document.createElement('span');
       kind.className = 'sub-model-ctx key-kind';
       kind.dataset.kind = m.kind;
@@ -17182,6 +17230,10 @@ function setKeyAddForm(open) {
 }
 
 el('keyAddBtn')?.addEventListener('click', () => setKeyAddForm(el('keyAddForm').hidden));
+// The key's shape follows the vendor, so the field says what to paste (D380).
+el('keyAddVendor')?.addEventListener('change', () => {
+  el('keyAddSecret').placeholder = el('keyAddVendor').value === 'google' ? 'AIza… or AQ.…' : 'sk-…';
+});
 el('keyAddCancel')?.addEventListener('click', () => setKeyAddForm(false));
 el('keyAddForm')?.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -17190,7 +17242,7 @@ el('keyAddForm')?.addEventListener('submit', async (event) => {
   save.disabled = true;
   msg.dataset.tone = 'muted';
   msg.textContent = 'Checking the key with OpenAI…';
-  const res = await send(MSG.KEY_ADD, { label: el('keyAddLabel').value, key: el('keyAddSecret').value });
+  const res = await send(MSG.KEY_ADD, { vendor: el('keyAddVendor')?.value || 'openai', label: el('keyAddLabel').value, key: el('keyAddSecret').value });
   save.disabled = false;
   if (!res.ok) {
     msg.dataset.tone = '';

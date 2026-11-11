@@ -2,7 +2,8 @@ import { readFileSync, writeFileSync, readdirSync, mkdirSync, rmSync } from 'nod
 import { join } from 'node:path';
 
 /**
- * OpenAI Platform API keys, added on Model → Keys (D379).
+ * API keys, added on Model → Keys: OpenAI Platform keys (D379) and Google AI
+ * Studio keys (D380).
  *
  * A key is billed to its API organization — the one a Pro plan's monthly API
  * credits are linked to — not to the ChatGPT subscription, so it is a source of
@@ -19,17 +20,38 @@ import { join } from 'node:path';
  * `.aida/models.json` under the provider's name (`selection.js`), so a new key
  * offers nothing until something is ticked.
  *
+ * A Google key (D380) is the same record with `vendor: 'google'`, answered by
+ * the Antigravity adapter pointed at the public Gemini API
+ * (`providers/antigravity.js`, `platform` mode), and billed to the Cloud
+ * billing account linked to the key's project, where a Google AI plan's
+ * monthly credits go. A record written before D380 has no vendor and is
+ * OpenAI's.
+ *
  * Takes `home` from its caller, as `endpoints.js` does.
  */
 
 export const KEYS_DIR = 'apikeys';
 export const KEY_TYPE = 'codex-key';
+export const GOOGLE_KEY_TYPE = 'gemini-key';
+export const VENDORS = ['openai', 'google'];
+/** The provider type that answers a vendor's key. */
+export const TYPE_OF_VENDOR = { openai: KEY_TYPE, google: GOOGLE_KEY_TYPE };
+export const KEY_TYPES = new Set(Object.values(TYPE_OF_VENDOR));
 export const KEY_PREFIX = 'key-';
 export const LABEL_MAX = 60;
 const KEY_MAX = 400;
 const ID = /^key-[a-z0-9][a-z0-9-]{0,39}$/;
 
 export const OPENAI_API = 'https://api.openai.com/v1';
+export const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta';
+
+/** The picture model a key uses until one is chosen on its card. */
+const DEFAULT_IMAGE_MODEL = { openai: 'gpt-image-2', google: 'gemini-3.1-flash-image' };
+
+/** A record's vendor: what it says, or OpenAI for one written before there was a choice. */
+export function vendorOfKey(record) {
+  return record?.vendor === 'google' ? 'google' : 'openai';
+}
 const LIST_TIMEOUT_MS = 15_000;
 
 /** Whether a provider name is a key's. */
@@ -95,7 +117,8 @@ export function removeKey(id, { home } = {}) {
 export function maskKey(key) {
   const k = String(key ?? '');
   if (k.length < 12) return '…';
-  const kind = k.match(/^sk-(proj|svcacct|admin)-/)?.[0];
+  // Google's two shapes (D380): the classic `AIza…` and the newer `AQ.…`.
+  const kind = k.match(/^sk-(proj|svcacct|admin)-/)?.[0] ?? k.match(/^(AIza|AQ\.)/)?.[0];
   const head = kind ?? (k.startsWith('sk-') ? 'sk-' : '');
   return `${head}…${k.slice(-4)}`;
 }
@@ -105,9 +128,16 @@ export function maskKey(key) {
  * Every model `/v1/models` lists can be ticked; one that cannot chat answers
  * with OpenAI's own error.
  */
-export function modelKind(id) {
+export function modelKind(id, { methods = null, name = '' } = {}) {
   const m = String(id).toLowerCase();
+  // Google says what each model is for by the calls it takes (D380).
+  const ways = Array.isArray(methods) ? methods : null;
+  if (ways?.length && ways.every((w) => /^bidi/.test(w) || w === 'countTokens')) return 'live';
   if (m.includes('embedding')) return 'embedding';
+  if (m.startsWith('lyria')) return 'music';
+  if (/nano-banana/.test(m) || /nano banana/i.test(name)) return 'image';
+  if (/^imagen/.test(m) || ways?.includes('predict')) return 'image';
+  if (/^veo/.test(m) || ways?.includes('predictLongRunning')) return 'video';
   if (m.includes('moderation')) return 'moderation';
   if (/whisper|transcribe/.test(m)) return 'transcribe';
   if (/(^|-)tts(-|$)/.test(m)) return 'speech';
@@ -118,7 +148,42 @@ export function modelKind(id) {
   if (m.includes('search')) return 'search';
   if (/^(babbage|davinci)/.test(m)) return 'legacy';
   if (/^(gpt|o\d|chatgpt|chat-|codex|computer)/.test(m)) return 'chat';
+  if (ways?.includes('generateContent')) return 'chat';
   return 'other';
+}
+
+/** A model's kind from its stored entry. */
+const kindOf = (m) => modelKind(m.id, { methods: m.methods, name: m.name });
+
+/**
+ * The models a key can make a picture with: an image model, and on Google one
+ * that answers `generateContent` (Imagen's `predict` is another call).
+ */
+export function imageModelsOf(record) {
+  const google = vendorOfKey(record) === 'google';
+  return (record?.models ?? [])
+    .filter((m) => kindOf(m) === 'image' && (!google || m.methods?.includes('generateContent')))
+    .map((m) => m.id);
+}
+
+/** The picture model a key uses: its chosen one while listed, else the default, else the first listed. */
+export function imageModelOf(record) {
+  const listed = imageModelsOf(record);
+  const vendor = vendorOfKey(record);
+  if (record?.imageModel && listed.includes(record.imageModel)) return record.imageModel;
+  if (!listed.length || listed.includes(DEFAULT_IMAGE_MODEL[vendor])) return DEFAULT_IMAGE_MODEL[vendor];
+  return listed[0];
+}
+
+/** What a key's model list says about one model: window, ceiling, whether it thinks. */
+export function keyModelLimits(record, id) {
+  const m = (record?.models ?? []).find((x) => x.id === id);
+  if (!m) return {};
+  return {
+    ...(Number.isFinite(m.inputTokenLimit) ? { contextTokens: m.inputTokenLimit } : {}),
+    ...(Number.isFinite(m.outputTokenLimit) ? { maxOutputTokens: m.outputTokenLimit } : {}),
+    ...(typeof m.thinking === 'boolean' ? { thinking: m.thinking } : {}),
+  };
 }
 
 /** A key as the panel may see it. Never the key. */
@@ -126,14 +191,22 @@ export function publicKey(record, { selected = [] } = {}) {
   return {
     id: record.id,
     label: record.label ?? record.id,
-    vendor: record.vendor ?? 'openai',
+    vendor: vendorOfKey(record),
     hint: maskKey(record.key),
     addedAt: record.addedAt ?? null,
     checkedAt: record.checkedAt ?? null,
     status: record.status ?? null,
     detail: record.detail ?? null,
     fast: record.fast === true,
-    models: (record.models ?? []).map((m) => ({ id: m.id, kind: modelKind(m.id), created: m.created ?? null })),
+    models: (record.models ?? []).map((m) => ({
+      id: m.id,
+      kind: kindOf(m),
+      created: m.created ?? null,
+      ...(m.name ? { name: m.name } : {}),
+      ...(Number.isFinite(m.inputTokenLimit) ? { contextTokens: m.inputTokenLimit } : {}),
+    })),
+    imageModels: imageModelsOf(record),
+    imageModel: imageModelOf(record),
     selected,
   };
 }
@@ -164,11 +237,28 @@ export function cleanKeyLabel(raw) {
   return label;
 }
 
-/** A key as typed: trimmed, one token, `sk-` shaped. */
-export function cleanSecret(raw) {
+/** A vendor as asked for: OpenAI unless it says Google. */
+export function cleanVendor(raw) {
+  if (raw === undefined || raw === null || raw === '') return 'openai';
+  if (!VENDORS.includes(raw)) throw Object.assign(new Error('Vendor: openai or google.'), { code: 'invalid_vendor' });
+  return raw;
+}
+
+/**
+ * A key as typed: trimmed, one token, in its vendor's shape. Google's is
+ * `AIza…` or, for newer keys, `AQ.…` (D380).
+ */
+export function cleanSecret(raw, vendor = 'openai') {
   const key = typeof raw === 'string' ? raw.trim() : '';
   if (!key) throw Object.assign(new Error('Key: paste the API key.'), { code: 'invalid_key' });
-  if (key.length > KEY_MAX || /\s/.test(key) || !key.startsWith('sk-') || key.length < 20) {
+  const plain = key.length <= KEY_MAX && key.length >= 20 && !/\s/.test(key);
+  if (vendor === 'google') {
+    if (!plain || !/^(AIza|AQ\.)[A-Za-z0-9._-]+$/.test(key)) {
+      throw Object.assign(new Error('Key: a Google AI Studio key starts with AIza or AQ. and has no spaces.'), { code: 'invalid_key' });
+    }
+    return key;
+  }
+  if (!plain || !key.startsWith('sk-')) {
     throw Object.assign(new Error('Key: an OpenAI API key starts with sk- and has no spaces.'), { code: 'invalid_key' });
   }
   return key;
@@ -180,11 +270,66 @@ export function labelTaken(label, records, except = null) {
   return records.some((r) => r.id !== except && String(r.label ?? r.id).toLowerCase() === want);
 }
 
+/** The models a key can call, from its vendor. Free, and the check that the key works. */
+export async function fetchKeyModels(key, { vendor = 'openai', fetchImpl = fetch, signal } = {}) {
+  return vendor === 'google'
+    ? fetchGoogleModels(key, { fetchImpl, signal })
+    : fetchOpenAiModels(key, { fetchImpl, signal });
+}
+
 /**
- * The models a key can call, from `GET /v1/models`: free, and the check that
- * the key works. Newest first. Throws `key_refused` on a 401 or 403.
+ * Google's list (D380): `GET /v1beta/models`, every page, with the key in
+ * `x-goog-api-key` rather than the URL, where it would sit in logs. In
+ * Google's order, which groups families. A bad key answers 400
+ * `API_KEY_INVALID`, or 401/403; each is `key_refused`.
  */
-export async function fetchKeyModels(key, { fetchImpl = fetch, signal } = {}) {
+async function fetchGoogleModels(key, { fetchImpl, signal }) {
+  const models = [];
+  let page = '';
+  for (let n = 0; n < 20; n += 1) {
+    const limit = AbortSignal.timeout(LIST_TIMEOUT_MS);
+    let res;
+    try {
+      res = await fetchImpl(`${GEMINI_API}/models?pageSize=1000${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`, {
+        headers: { 'x-goog-api-key': key },
+        signal: signal ? AbortSignal.any([signal, limit]) : limit,
+      });
+    } catch (err) {
+      throw Object.assign(new Error(limit.aborted ? 'Google did not answer within 15 s.' : `Could not reach Google: ${err.message}`), { code: 'connection_failed' });
+    }
+    const text = await res.text().catch(() => '');
+    if (res.status === 401 || res.status === 403 || (res.status === 400 && /API_KEY_INVALID|API key not valid|API key/i.test(text))) {
+      throw Object.assign(new Error(`Google refused the key (HTTP ${res.status}): ${errorText(text)}`), { code: 'key_refused' });
+    }
+    if (!res.ok) throw Object.assign(new Error(`Google answered HTTP ${res.status}: ${errorText(text)}`), { code: 'backend_error' });
+    let data;
+    try { data = JSON.parse(text); } catch {
+      throw Object.assign(new Error('Google answered with something that is not JSON.'), { code: 'backend_error' });
+    }
+    for (const m of Array.isArray(data?.models) ? data.models : []) {
+      const id = typeof m?.name === 'string' ? m.name.replace(/^models\//, '') : '';
+      if (!id) continue;
+      models.push({
+        id,
+        created: null,
+        ...(typeof m.displayName === 'string' && m.displayName ? { name: m.displayName } : {}),
+        methods: Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods.filter((x) => typeof x === 'string') : [],
+        ...(Number.isFinite(m.inputTokenLimit) ? { inputTokenLimit: m.inputTokenLimit } : {}),
+        ...(Number.isFinite(m.outputTokenLimit) ? { outputTokenLimit: m.outputTokenLimit } : {}),
+        thinking: m.thinking === true,
+      });
+    }
+    page = typeof data?.nextPageToken === 'string' ? data.nextPageToken : '';
+    if (!page) break;
+  }
+  return models;
+}
+
+/**
+ * OpenAI's list: `GET /v1/models`. Newest first. Throws `key_refused` on a
+ * 401 or 403.
+ */
+async function fetchOpenAiModels(key, { fetchImpl, signal }) {
   const limit = AbortSignal.timeout(LIST_TIMEOUT_MS);
   let res;
   try {
@@ -230,4 +375,13 @@ export function errorText(text) {
  */
 export function outOfCredit(text) {
   return /insufficient_quota|credit_balance_exhausted|billing_hard_limit/.test(String(text ?? ''));
+}
+
+/**
+ * Google's way of saying the same (D380): a billing account that is closed,
+ * missing, or out of prepaid balance, or a spend cap reached. A plain
+ * `RESOURCE_EXHAUSTED` is a rate or daily quota, which this does not match.
+ */
+export function googleOutOfCredit(text) {
+  return /billing|prepay|prepaid|credits? (are|is|have been) (depleted|exhausted)|spend(ing)? cap/i.test(String(text ?? ''));
 }

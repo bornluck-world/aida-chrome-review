@@ -1064,6 +1064,10 @@ that conversation's own subscription, the way each vendor's own client does
 - **An OpenAI API key** (Model → Keys) asks `gpt-image-2` on the platform
   (`/v1/images/generations`, or `/v1/images/edits`), billed to the key
   ([D379](SUMMARIZE.md#d379)).
+- **A Google AI Studio key** asks `gemini-3.1-flash-image` (Nano Banana 2)
+  through `:generateContent`, billed to the key. About 10–15 s. Either kind of
+  key can be set to another of its image models on its card
+  ([D380](SUMMARIZE.md#d380)).
 - **Antigravity** asks the image model the server names for the account
   (`gemini-3.1-flash-image` today) through `generateContent`. Its first try
   often never answers, so each try gets a minute and there are three; about
@@ -1336,10 +1340,24 @@ in `.aida/endpoints.json` and the key in `.aida/keys/<id>`, never in
   on one line; at most 20 headers and 8 KB. They are stored beside the URL and
   shown in the edit form, but `/providers` and the logs only say how many.
 
-### OpenAI API keys (Model → Keys)
+### API keys (Model → Keys)
 
-The **Keys** tab holds OpenAI Platform API keys, as many as you like — one per
-API organization or project ([D379](SUMMARIZE.md#d379)). Each key is its own
+The **Keys** tab holds API keys, as many as you like, from two vendors:
+**OpenAI** ([D379](SUMMARIZE.md#d379)) and **Google AI Studio**
+([D380](SUMMARIZE.md#d380)). Add key asks which. Each key is one provider in
+the Chat picker, its cards grouped under its vendor.
+
+**Google AI Studio keys** (`AIza…`, or the newer `AQ.…`) are answered by the
+Antigravity adapter at the public Gemini API
+(`generativelanguage.googleapis.com`, the key in `x-goog-api-key`), billed to
+the Cloud billing account linked to the key's project — where a Google AI plan's
+monthly credits go first — not to an Antigravity sign-in. The card lists every
+model Google gives the key, with Google's own name on hover. It has no Fast
+switch, and it notes that a project with no billing runs on the free tier,
+where Google may use prompts to improve its products. An API key can't read the
+credit balance or which billing account it lands on.
+
+**OpenAI keys** — one per API organization or project. Each key is its own
 provider in the Chat picker (`key · <name> · openai/<model>`), answered by the
 Codex adapter at `api.openai.com/v1/responses`. A key is billed to its API
 organization — where a Pro plan's monthly API credits go — not to your ChatGPT
@@ -1359,8 +1377,10 @@ subscription, and it doesn't use up Codex limits.
   `priority` service tier, billed at the platform's higher priority rate.
   Overview shows the tier and who pays.
 - **Pictures:** `generate_image` works through a key too
-  (`/v1/images/generations`, or `/v1/images/edits` to change one), billed to
-  the key.
+  (`/v1/images/generations`, or `/v1/images/edits` to change one; on Google,
+  `:generateContent` on an image model), billed to the key. Each card's
+  **Pictures** picker chooses which of the key's image models it uses
+  (`gpt-image-2` and `gemini-3.1-flash-image` until you choose).
 - **When it stops:** a refused key, or an organization with no credit left
   (`insufficient_quota`), ends the turn at once and says where to look
   (Model → Keys, or Billing → Credit grants on platform.openai.com). The

@@ -388,22 +388,30 @@
       </nav>
 
       <!--
-        OpenAI Platform keys (D379), as many as you like. Each is its own
-        provider in the Chat picker, answered through the Codex adapter and
-        billed to the key's API organization — where a Pro plan's monthly API
-        credits land — not to the ChatGPT subscription. Filled by `panel.js`
-        from GET /keys, which never carries a key: only its last four.
+        API keys, as many as you like: OpenAI Platform keys (D379), answered
+        through the Codex adapter and billed to the key's API organization, and
+        Google AI Studio keys (D380), answered through the Antigravity adapter
+        and billed to the Cloud billing account of the key's project. Each is
+        its own provider in the Chat picker, not a subscription. Filled by
+        `panel.js` from GET /keys, which never carries a key: only its last four.
       -->
       <div class="models-source" id="modelsKeysSource" hidden>
         <div class="models-head">
           <div>
             <strong>API keys</strong>
-            <span class="models-caption">OpenAI Platform keys, through Codex. Billed to the key&rsquo;s API organization and its credits, not your subscription.</span>
+            <span class="models-caption">OpenAI keys through Codex, Google AI Studio keys through Gemini. Billed to the key&rsquo;s own account and its credits, not your subscription.</span>
           </div>
           <button type="button" class="icon-button" id="keyAddBtn" aria-expanded="false" aria-controls="keyAddForm"
-            aria-label="Add an OpenAI API key" data-balloon-pos="left">Add key</button>
+            aria-label="Add an OpenAI or Google AI Studio API key" data-balloon-pos="left">Add key</button>
         </div>
         <form class="key-form" id="keyAddForm" autocomplete="off" hidden>
+          <label class="key-field">
+            <span>From</span>
+            <select id="keyAddVendor">
+              <option value="openai" selected>OpenAI (Codex)</option>
+              <option value="google">Google AI Studio (Gemini)</option>
+            </select>
+          </label>
           <label class="key-field">
             <span>Name</span>
             <input id="keyAddLabel" type="text" maxlength="60" placeholder="Personal" spellcheck="false" />
@@ -420,7 +428,7 @@
         </form>
         <div class="models-list keys-list" id="keysList"></div>
         <div class="models-note">
-          A key is checked against OpenAI&rsquo;s model list, which is free, and
+          A key is checked against its vendor&rsquo;s model list, which is free, and
           kept in <code>.aida/apikeys/</code> &mdash; never in
           <code>config.json</code>, and never shown again in full.
           Every model the key lists is here; the tag beside each says what it

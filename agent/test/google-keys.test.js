@@ -1,0 +1,403 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { startTestAgent } from './helpers.js';
+import {
+  cleanSecret, cleanVendor, maskKey, modelKind, fetchKeyModels, imageModelsOf, imageModelOf, vendorOfKey,
+  googleOutOfCredit, writeKey, publicKey,
+} from '../src/providers/api-keys.js';
+import { createAntigravityProvider } from '../src/providers/antigravity.js';
+import { createCodexProvider } from '../src/providers/codex.js';
+import { createRegistry } from '../src/providers/index.js';
+import { setSelectedModels } from '../src/providers/selection.js';
+
+/**
+ * Google AI Studio keys on Model → Keys (D380): each a provider answered by
+ * the Antigravity adapter at the public Gemini API, with a picture model
+ * chosen on its card. Nothing here reaches Google: every call to it is
+ * answered by `stubGoogle`, and every other call (the test agent's own) goes
+ * through.
+ */
+
+// Made from pieces, so no line here reads as a real key to a secret scan.
+const AI = 'AI' + 'za';
+const CLASSIC = `${AI}${'S'.repeat(20)}${'0'.repeat(11)}abcd`;
+const NEWER = `AQ.${'Ab8'}${'x'.repeat(40)}wxyz`;
+const REAL_FETCH = globalThis.fetch;
+const GEMINI = 'https://generativelanguage.googleapis.com/v1beta';
+
+const LISTED = [
+  { name: 'models/gemini-3.8-flash', displayName: 'Gemini 3.8 Flash', supportedGenerationMethods: ['generateContent', 'countTokens'], inputTokenLimit: 1048576, outputTokenLimit: 65536, thinking: true },
+  { name: 'models/gemini-2.5-flash-image', displayName: 'Nano Banana', supportedGenerationMethods: ['generateContent'], inputTokenLimit: 32768, outputTokenLimit: 32768 },
+  { name: 'models/gemini-3.1-flash-image', displayName: 'Nano Banana 2', supportedGenerationMethods: ['generateContent'], inputTokenLimit: 65536, outputTokenLimit: 65536, thinking: true },
+  { name: 'models/gemini-embedding-2', displayName: 'Gemini Embedding 2', supportedGenerationMethods: ['embedContent', 'countTokens'], inputTokenLimit: 8192, outputTokenLimit: 1 },
+  { name: 'models/imagen-5', displayName: 'Imagen 5', supportedGenerationMethods: ['predict'] },
+  { name: 'models/gemini-3.8-live', displayName: 'Gemini 3.8 Live', supportedGenerationMethods: ['bidiGenerateContent'] },
+];
+const PAGE_TWO = [
+  { name: 'models/gemini-3.8-flash-tts', displayName: 'Gemini 3.8 Flash TTS', supportedGenerationMethods: ['generateContent'], inputTokenLimit: 8192, outputTokenLimit: 16384 },
+  { name: 'models/lyria-3.5', displayName: 'Lyria 3.5', supportedGenerationMethods: ['generateContent'] },
+  { name: 'models/gemini-nano-banana-2.1', displayName: 'Nano Banana 2.1', supportedGenerationMethods: ['generateContent'], inputTokenLimit: 65536, outputTokenLimit: 65536 },
+  { name: 'models/gemma-4-31b-it', displayName: 'Gemma 4 31B IT', supportedGenerationMethods: ['generateContent'], inputTokenLimit: 262144, outputTokenLimit: 32768, thinking: false },
+];
+
+const keyOf = (init) => new Headers(init.headers).get('x-goog-api-key');
+
+/** Google as far as these tests need it: the two-page model list for a known key, a 400 for any other. */
+function stubGoogle(t, answer = () => null) {
+  const seen = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const href = String(url);
+    if (!href.startsWith('https://generativelanguage.googleapis.com/') && !href.startsWith('https://api.openai.com/')) return REAL_FETCH(url, init);
+    if (init.signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    seen.push({ url: href, init });
+    const custom = await answer(href, init, seen.length);
+    if (custom) return custom;
+    if (href.startsWith(`${GEMINI}/models?`)) {
+      if (keyOf(init) !== CLASSIC && keyOf(init) !== NEWER) {
+        return Response.json({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } }, { status: 400 });
+      }
+      return href.includes('pageToken=p2')
+        ? Response.json({ models: PAGE_TWO })
+        : Response.json({ models: LISTED, nextPageToken: 'p2' });
+    }
+    return Response.json({ error: { message: `unexpected ${href}` } }, { status: 500 });
+  };
+  t.after(() => { globalThis.fetch = REAL_FETCH; });
+  return seen;
+}
+
+function home(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'aida-googlekeys-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+async function storedModels() {
+  const t = { after() {} };
+  stubGoogle(t);
+  const models = await fetchKeyModels(NEWER, { vendor: 'google' });
+  globalThis.fetch = REAL_FETCH;
+  return models;
+}
+
+async function googleKey(dir, extra = {}) {
+  const models = await storedModels();
+  writeKey({ id: 'key-studio', label: 'Studio', vendor: 'google', key: NEWER, addedAt: 1, checkedAt: 1, status: 'ok', models, ...extra }, { home: dir });
+  return createAntigravityProvider({ name: 'key-studio', config: { home: dir, platform: true } });
+}
+
+function sse(frames) {
+  return new Response(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join(''), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
+
+async function drain(gen) {
+  const out = [];
+  for await (const e of gen) out.push(e);
+  return out;
+}
+
+/* ---------- the store ---------- */
+
+test('a Google key is AIza… or AQ.…, and each vendor refuses the other\'s shape', () => {
+  assert.equal(cleanSecret(` ${CLASSIC} `, 'google'), CLASSIC);
+  assert.equal(cleanSecret(NEWER, 'google'), NEWER);
+  assert.throws(() => cleanSecret(`sk-${'a'.repeat(30)}`, 'google'), { code: 'invalid_key', message: /AIza or AQ\./ });
+  assert.throws(() => cleanSecret(CLASSIC, 'openai'), { code: 'invalid_key', message: /sk-/ });
+  assert.throws(() => cleanSecret(`${AI} has spaces in it 0000`, 'google'), { code: 'invalid_key' });
+  assert.equal(cleanVendor(undefined), 'openai');
+  assert.equal(cleanVendor('google'), 'google');
+  assert.throws(() => cleanVendor('anthropic'), { code: 'invalid_vendor' });
+  assert.equal(maskKey(CLASSIC), `${AI}…abcd`);
+  assert.equal(maskKey(NEWER), 'AQ.…wxyz');
+  assert.equal(vendorOfKey({}), 'openai', 'a record from before D380 is OpenAI\'s');
+  assert.equal(vendorOfKey({ vendor: 'google' }), 'google');
+});
+
+test('Google\'s list is read page by page with the key in a header, never the URL', async (t) => {
+  const seen = stubGoogle(t);
+  const models = await fetchKeyModels(NEWER, { vendor: 'google' });
+  assert.equal(seen.length, 2);
+  assert.ok(seen.every((s) => !s.url.includes(NEWER) && keyOf(s.init) === NEWER));
+  assert.match(seen[1].url, /pageToken=p2/);
+  assert.deepEqual(models.map((m) => m.id), [...LISTED, ...PAGE_TWO].map((m) => m.name.slice(7)));
+  assert.deepEqual(models[0], {
+    id: 'gemini-3.8-flash', created: null, name: 'Gemini 3.8 Flash', methods: ['generateContent', 'countTokens'],
+    inputTokenLimit: 1048576, outputTokenLimit: 65536, thinking: true,
+  });
+  await assert.rejects(fetchKeyModels(`${AI}${'z'.repeat(35)}`, { vendor: 'google' }), { code: 'key_refused', message: /API key not valid/ });
+});
+
+test('what each Google model is for comes from the calls it takes and its name', async () => {
+  const models = await storedModels();
+  const kinds = Object.fromEntries(models.map((m) => [m.id, modelKind(m.id, { methods: m.methods, name: m.name })]));
+  assert.deepEqual(kinds, {
+    'gemini-3.8-flash': 'chat',
+    'gemini-2.5-flash-image': 'image',
+    'gemini-3.1-flash-image': 'image',
+    'gemini-embedding-2': 'embedding',
+    'imagen-5': 'image',
+    'gemini-3.8-live': 'live',
+    'gemini-3.8-flash-tts': 'speech',
+    'lyria-3.5': 'music',
+    'gemini-nano-banana-2.1': 'image',
+    'gemma-4-31b-it': 'chat',
+  });
+  assert.equal(modelKind('aqa', { methods: ['generateAnswer'] }), 'other');
+  assert.equal(modelKind('gpt-5.5'), 'chat', 'an OpenAI id is read as before');
+});
+
+test('the picture model is the chosen one while listed, else the default, else the first listed', async () => {
+  const models = await storedModels();
+  const google = { vendor: 'google', models };
+  assert.deepEqual(imageModelsOf(google), ['gemini-2.5-flash-image', 'gemini-3.1-flash-image', 'gemini-nano-banana-2.1'], 'not Imagen, which is another call; a Nano Banana by its name');
+  assert.equal(imageModelOf(google), 'gemini-3.1-flash-image');
+  assert.equal(imageModelOf({ ...google, imageModel: 'gemini-2.5-flash-image' }), 'gemini-2.5-flash-image');
+  assert.equal(imageModelOf({ ...google, imageModel: 'gone-image' }), 'gemini-3.1-flash-image');
+  assert.equal(imageModelOf({ vendor: 'google', models: models.filter((m) => m.id !== 'gemini-3.1-flash-image') }), 'gemini-2.5-flash-image');
+  assert.equal(imageModelOf({ models: [{ id: 'gpt-image-2' }, { id: 'gpt-image-1.5' }] }), 'gpt-image-2');
+  assert.equal(imageModelOf({ models: [{ id: 'gpt-image-2' }, { id: 'gpt-image-1.5' }], imageModel: 'gpt-image-1.5' }), 'gpt-image-1.5');
+  const shown = publicKey({ id: 'key-studio', label: 'S', vendor: 'google', key: NEWER, models }, { selected: [] });
+  assert.equal(shown.vendor, 'google');
+  assert.equal(shown.imageModel, 'gemini-3.1-flash-image');
+  assert.equal(shown.models.find((m) => m.id === 'gemini-3.1-flash-image').name, 'Nano Banana 2');
+  assert.equal(shown.models[0].contextTokens, 1048576);
+  assert.equal(JSON.stringify(shown).includes(NEWER), false);
+});
+
+test('a billing refusal is told apart from a rate or daily quota', () => {
+  assert.equal(googleOutOfCredit('Your prepayment credits are depleted. Please go to AI Studio to manage your billing.'), true);
+  assert.equal(googleOutOfCredit('This API method requires billing to be enabled.'), true);
+  assert.equal(googleOutOfCredit('Your project has exceeded its spending cap.'), true);
+  assert.equal(googleOutOfCredit('Resource has been exhausted (e.g. check quota).'), false);
+  assert.equal(googleOutOfCredit('You exceeded your current quota, please check your plan.'), false);
+});
+
+/* ---------- the routes ---------- */
+
+async function agentIn(t) {
+  const previous = process.env.AIDA_HOME;
+  const dir = mkdtempSync(join(tmpdir(), 'aida-googlekeys-agent-'));
+  process.env.AIDA_HOME = dir;
+  const agent = await startTestAgent({ home: dir });
+  t.after(async () => {
+    await agent.close();
+    if (previous === undefined) delete process.env.AIDA_HOME;
+    else process.env.AIDA_HOME = previous;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const said = [];
+  const call = async (method, path, body) => {
+    const res = await agent.fetch(path, {
+      method,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${agent.token}` },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await res.text();
+    said.push(text);
+    return { status: res.status, body: text ? JSON.parse(text) : null };
+  };
+  const providers = async () => (await call('GET', '/providers')).body.providers;
+  return { home: dir, call, providers, said };
+}
+
+test('a Google key is checked with Google, becomes a gemini-key provider, and its picture model is chosen from its list', async (t) => {
+  stubGoogle(t);
+  const { home: dir, call, providers, said } = await agentIn(t);
+  const wrongShape = await call('POST', '/keys', { vendor: 'google', label: 'Studio', key: `sk-${'a'.repeat(30)}` });
+  assert.equal(wrongShape.body.error, 'invalid_key');
+  const refused = await call('POST', '/keys', { vendor: 'google', label: 'Studio', key: `${AI}${'z'.repeat(35)}` });
+  assert.equal(refused.body.error, 'key_refused');
+
+  const added = await call('POST', '/keys', { vendor: 'google', label: 'Studio', key: NEWER });
+  assert.equal(added.status, 201);
+  assert.equal(added.body.key.vendor, 'google');
+  assert.equal(added.body.key.hint, 'AQ.…wxyz');
+  assert.equal(added.body.key.models.length, 10);
+  assert.equal(added.body.key.imageModel, 'gemini-3.1-flash-image');
+  assert.equal(JSON.parse(readFileSync(join(dir, 'apikeys', 'key-studio.json'), 'utf8')).vendor, 'google');
+
+  await call('PUT', '/keys/key-studio/models', { models: ['gemini-3.8-flash'] });
+  const row = (await providers()).find((p) => p.name === 'key-studio');
+  assert.equal(row.type, 'gemini-key');
+  assert.equal(row.label, 'Studio');
+  assert.deepEqual(row.models, [{ id: 'gemini-3.8-flash', vendor: 'google', contextTokens: 1048576 }]);
+
+  const chosen = await call('PUT', '/keys/key-studio', { imageModel: 'gemini-2.5-flash-image' });
+  assert.equal(chosen.body.key.imageModel, 'gemini-2.5-flash-image');
+  assert.equal((await call('PUT', '/keys/key-studio', { imageModel: 'imagen-5' })).status, 400, 'not one generateContent makes');
+  assert.equal((await call('PUT', '/keys/key-studio', { fast: true })).status, 400, 'Google has no Fast');
+
+  const refetched = await call('POST', '/keys/key-studio/refetch');
+  assert.equal(refetched.body.key.status, 'ok');
+  assert.equal(refetched.body.key.imageModel, 'gemini-2.5-flash-image', 'the choice survives a refetch');
+  assert.ok(said.every((text) => !text.includes(NEWER)), 'no answer carries the key');
+});
+
+/* ---------- the provider ---------- */
+
+test('a turn goes to the public Gemini API with the key in a header, and none of the Antigravity envelope', async (t) => {
+  const dir = home(t);
+  const provider = await googleKey(dir);
+  setSelectedModels('key-studio', ['gemini-3.8-flash', 'gemma-4-31b-it'], { home: dir });
+  const seen = stubGoogle(t, (url) => (url.includes(':streamGenerateContent') ? sse([
+    { candidates: [{ content: { role: 'model', parts: [{ text: 'thinking…', thought: true }] } }] },
+    { candidates: [{ content: { role: 'model', parts: [{ text: 'hello' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 2, thoughtsTokenCount: 5, cachedContentTokenCount: 4 }, modelVersion: 'gemini-3.8-flash' },
+  ]) : null));
+  assert.equal(provider.type, 'gemini-key');
+  assert.equal(provider.label, 'Studio');
+  assert.deepEqual(provider.options, { efforts: [] });
+
+  const events = await drain(provider.stream({
+    model: 'gemini-3.8-flash', system: 'be brief', sessionId: 'conv-1', trajectoryId: 'traj-1',
+    messages: [{ role: 'user', content: 'hi' }],
+    tools: [{ name: 'get_time', description: 'time', input_schema: { type: 'object', properties: {} } }],
+  }));
+  assert.equal(events.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'hello');
+  assert.equal(events.filter((e) => e.type === 'thinking').map((e) => e.text).join(''), 'thinking…');
+  const done = events.at(-1);
+  assert.equal(done.type, 'done');
+  assert.equal(done.usage.prompt_tokens, 12);
+  assert.equal(done.usage.completion_tokens, 7);
+  assert.equal(done.usage.cache_read_input_tokens, 4);
+
+  const [req] = seen;
+  assert.equal(req.url, `${GEMINI}/models/gemini-3.8-flash:streamGenerateContent?alt=sse`);
+  assert.equal(keyOf(req.init), NEWER);
+  const headers = new Headers(req.init.headers);
+  assert.equal(headers.get('authorization'), null);
+  assert.equal(headers.get('user-agent'), null);
+  const body = JSON.parse(req.init.body);
+  for (const field of ['project', 'model', 'userAgent', 'requestType', 'request', 'sessionId', 'labels']) {
+    assert.equal(field in body, false, `${field} is the backend's, not the public API's`);
+  }
+  assert.deepEqual(body.contents, [{ role: 'user', parts: [{ text: 'hi' }] }]);
+  assert.equal(body.systemInstruction.parts[0].text, 'be brief');
+  assert.equal(body.tools[0].functionDeclarations[0].name, 'get_time');
+  assert.deepEqual(body.generationConfig.thinkingConfig, { includeThoughts: true, thinkingBudget: -1 });
+  assert.equal(body.generationConfig.maxOutputTokens, 65536, 'the ceiling Google lists');
+
+  await drain(provider.stream({ model: 'gemma-4-31b-it', messages: [{ role: 'user', content: 'hi' }] }));
+  const gemma = JSON.parse(seen[1].init.body);
+  assert.equal(gemma.generationConfig.thinkingConfig, undefined, 'a model Google lists as not thinking is not asked to');
+  assert.equal(gemma.generationConfig.maxOutputTokens, 32768);
+
+  const params = provider.describe({ model: 'gemini-3.8-flash' });
+  assert.equal(params.labels, null);
+  assert.match(params.billing, /Google key "Studio": the Cloud billing account linked to its project/);
+  assert.equal(params.contextTokens, 1048576);
+});
+
+test('a tool call comes back as tool_use, and its signed part goes back as it came', async (t) => {
+  const dir = home(t);
+  const provider = await googleKey(dir);
+  const call = { functionCall: { name: 'get_time', args: {} }, thoughtSignature: 'sig-abc' };
+  const seen = stubGoogle(t, (url, init, n) => (n === 1
+    ? sse([{ candidates: [{ content: { role: 'model', parts: [call] }, finishReason: 'STOP' }] }])
+    : sse([{ candidates: [{ content: { role: 'model', parts: [{ text: 'It is noon.' }] }, finishReason: 'STOP' }] }])));
+  const first = await drain(provider.stream({ model: 'gemini-3.8-flash', messages: [{ role: 'user', content: 'time?' }], tools: [{ name: 'get_time', input_schema: { type: 'object' } }] }));
+  const use = first.find((e) => e.type === 'tool_use');
+  assert.equal(use.name, 'get_time');
+  const done = first.at(-1);
+  await drain(provider.stream({
+    model: 'gemini-3.8-flash',
+    tools: [{ name: 'get_time', input_schema: { type: 'object' } }],
+    messages: [
+      { role: 'user', content: 'time?' },
+      { role: 'assistant', content: done.content },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: use.id, content: 'noon' }] },
+    ],
+  }));
+  const replay = JSON.parse(seen[1].init.body).contents;
+  assert.deepEqual(replay[1], { role: 'model', parts: [call] }, 'the signature goes back untouched');
+  assert.deepEqual(replay[2], { role: 'user', parts: [{ functionResponse: { name: 'get_time', response: { output: 'noon' } } }] });
+});
+
+test('a refused key and an empty billing account end the turn at once, each with the way out', async (t) => {
+  const dir = home(t);
+  const provider = await googleKey(dir);
+  let answer = 'key';
+  const seen = stubGoogle(t, () => (answer === 'key'
+    ? Response.json({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } }, { status: 400 })
+    : Response.json({ error: { code: 429, message: 'Your prepayment credits are depleted. Please go to AI Studio to manage your billing.', status: 'RESOURCE_EXHAUSTED' } }, { status: 429 })));
+  let events = await drain(provider.stream({ model: 'gemini-3.8-flash', messages: [{ role: 'user', content: 'hi' }] }));
+  assert.equal(seen.length, 1, 'no retry');
+  assert.equal(events.at(-1).code, 'key_refused');
+  assert.match(events.at(-1).message, /Google key "Studio" was refused .*Model → Keys/);
+
+  answer = 'billing';
+  events = await drain(provider.stream({ model: 'gemini-3.8-flash', messages: [{ role: 'user', content: 'hi' }] }));
+  assert.equal(seen.length, 2, 'not retried');
+  assert.equal(events.at(-1).code, 'credits_exhausted');
+  assert.match(events.at(-1).message, /AI Studio → Billing/);
+});
+
+test('a key that is gone, or with nothing ticked, says so rather than calling anything', async (t) => {
+  const dir = home(t);
+  const seen = stubGoogle(t);
+  const gone = createAntigravityProvider({ name: 'key-gone', config: { home: dir, platform: true } });
+  assert.equal(gone.connected, false);
+  assert.equal((await drain(gone.stream({ model: 'gemini-3.8-flash', messages: [{ role: 'user', content: 'hi' }] }))).at(-1).code, 'not_connected');
+  const provider = await googleKey(dir);
+  const none = await drain(provider.stream({ messages: [{ role: 'user', content: 'hi' }] }));
+  assert.equal(none.at(-1).code, 'no_model_selected');
+  assert.match(none.at(-1).message, /Model → Keys/);
+  assert.equal(seen.filter((s) => s.url.includes(':stream')).length, 0);
+});
+
+test('a picture through a Google key: generateContent on the chosen model, references ahead of the words', async (t) => {
+  const dir = home(t);
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 9]).toString('base64');
+  const provider = await googleKey(dir, { imageModel: 'gemini-2.5-flash-image' });
+  const seen = stubGoogle(t, (url) => (url.includes(':generateContent')
+    ? Response.json({ candidates: [{ content: { parts: [{ text: 'here' }, { inlineData: { mimeType: 'image/png', data: png } }] } }], modelVersion: 'gemini-2.5-flash-image' })
+    : null));
+  const made = await provider.generateImage({ prompt: 'a fox', aspectRatio: '16:9', references: [{ path: '/x.jpg', mediaType: 'image/jpeg', data: 'AAAA' }] });
+  assert.equal(seen[0].url, `${GEMINI}/models/gemini-2.5-flash-image:generateContent`);
+  assert.equal(keyOf(seen[0].init), NEWER);
+  const body = JSON.parse(seen[0].init.body);
+  assert.deepEqual(body, {
+    contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/jpeg', data: 'AAAA' } }, { text: 'a fox' }] }],
+    generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9' } },
+  });
+  assert.equal(made.mediaType, 'image/png');
+  assert.equal(made.model, 'gemini-2.5-flash-image');
+  assert.deepEqual([...made.data], [0x89, 0x50, 0x4e, 0x47, 9]);
+});
+
+test('a picture Google declines says why; one the billing cannot pay for is not tried twice', async (t) => {
+  const dir = home(t);
+  const provider = await googleKey(dir);
+  let answer = 'declined';
+  const seen = stubGoogle(t, (url) => {
+    if (!url.includes(':generateContent')) return null;
+    return answer === 'declined'
+      ? Response.json({ candidates: [{ content: { parts: [] }, finishReason: 'IMAGE_SAFETY' }] })
+      : Response.json({ error: { message: 'This API method requires billing to be enabled.' } }, { status: 403 });
+  });
+  await assert.rejects(provider.generateImage({ prompt: 'x' }), { code: 'image_failed', message: /IMAGE_SAFETY/ });
+  answer = 'billing';
+  await assert.rejects(provider.generateImage({ prompt: 'x' }), { code: 'credits_exhausted' });
+  assert.equal(seen.filter((s) => s.url.includes(':generateContent')).length, 2);
+});
+
+test('an OpenAI key makes pictures with the model chosen on its card', async (t) => {
+  const dir = home(t);
+  writeKey({ id: 'key-o', label: 'O', key: `sk-${'p'.repeat(30)}`, models: [{ id: 'gpt-image-2' }, { id: 'gpt-image-1.5' }], imageModel: 'gpt-image-1.5' }, { home: dir });
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64');
+  const seen = stubGoogle(t, () => Response.json({ data: [{ b64_json: png }], output_format: 'png' }));
+  const made = await createCodexProvider({ name: 'key-o', config: { home: dir, platform: true } }).generateImage({ prompt: 'x' });
+  assert.equal(JSON.parse(seen[0].init.body).model, 'gpt-image-1.5');
+  assert.equal(made.model, 'gpt-image-1.5');
+});
+
+test('the registry builds each key by its vendor', async (t) => {
+  const dir = home(t);
+  await googleKey(dir);
+  writeKey({ id: 'key-o', label: 'O', key: `sk-${'p'.repeat(30)}`, models: [] }, { home: dir });
+  const rows = createRegistry({ home: dir, providers: {} }).list();
+  assert.deepEqual(rows.map((r) => [r.name, r.type, r.label]).sort(), [['key-o', 'codex-key', 'O'], ['key-studio', 'gemini-key', 'Studio']]);
+});

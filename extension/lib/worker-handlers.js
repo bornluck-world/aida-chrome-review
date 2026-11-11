@@ -106,7 +106,7 @@ export function createHandlers(extras = {}) {
     [MSG.SET_PROVIDER_OPTIONS]: ({ name, ...options }) => agent.setProviderOptions({ name, options }),
     [MSG.SET_PROVIDER_MODELS]: ({ name, models }) => agent.setProviderModels({ name, models }),
     [MSG.KEYS]: () => agent.apiKeys(),
-    [MSG.KEY_ADD]: ({ label, key } = {}) => agent.addApiKey({ label, key }),
+    [MSG.KEY_ADD]: ({ label, key, vendor } = {}) => agent.addApiKey({ label, key, vendor }),
     [MSG.KEY_UPDATE]: ({ id, ...fields } = {}) => agent.updateApiKey(id, fields),
     [MSG.KEY_REFETCH]: ({ id } = {}) => agent.refetchApiKey(id),
     [MSG.KEY_SET_MODELS]: ({ id, models } = {}) => agent.setApiKeyModels(id, models),

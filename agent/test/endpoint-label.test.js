@@ -315,7 +315,8 @@ const source = (name) => {
   assert.ok(at >= 0, `${name} is in panel.js`);
   return panelJs.slice(at + 1, panelJs.indexOf('\n}\n', at) + 2);
 };
-const SUB_TYPES = panelJs.match(/^const SUB_TYPES = .*$/m)[0];
+// The keys' set too (D380): `chatChoices` reads it for a key's kind.
+const SUB_TYPES = [/^const SUB_TYPES = .*$/m, /^const KEY_TYPES = .*$/m].map((re) => panelJs.match(re)[0]).join('\n');
 
 const CACHE = [
   { name: 'company-gpt', label: 'Prod GPT', type: 'openai-compat', model: MODEL, models: [{ id: MODEL }], selected: [MODEL], endpoint: { host: 'h', headers: 2 } },

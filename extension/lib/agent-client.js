@@ -375,16 +375,17 @@ export async function apiKeys() {
   return request('/keys');
 }
 
-export async function addApiKey({ label, key }) {
-  return request('/keys', { method: 'POST', body: { label, key } });
+export async function addApiKey({ label, key, vendor }) {
+  return request('/keys', { method: 'POST', body: { label, key, ...(vendor ? { vendor } : {}) } });
 }
 
-/** Rename a key, replace its secret, or switch its Fast. Only the fields given. */
-export async function updateApiKey(id, { label, key, fast } = {}) {
+/** Rename a key, replace its secret, switch its Fast, or choose its picture model. Only the fields given. */
+export async function updateApiKey(id, { label, key, fast, imageModel } = {}) {
   const body = {};
   if (label !== undefined) body.label = label;
   if (key !== undefined) body.key = key;
   if (fast !== undefined) body.fast = fast;
+  if (imageModel !== undefined) body.imageModel = imageModel;
   return request(`/keys/${encodeURIComponent(id)}`, { method: 'PUT', body });
 }
 
