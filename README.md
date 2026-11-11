@@ -1061,6 +1061,9 @@ that conversation's own subscription, the way each vendor's own client does
 
 - **Codex** asks `gpt-image-2` (`…/codex/images/generations`, or `/edits` to
   change a picture). About 15–30 s.
+- **An OpenAI API key** (Model → Keys) asks `gpt-image-2` on the platform
+  (`/v1/images/generations`, or `/v1/images/edits`), billed to the key
+  ([D379](SUMMARIZE.md#d379)).
 - **Antigravity** asks the image model the server names for the account
   (`gemini-3.1-flash-image` today) through `generateContent`. Its first try
   often never answers, so each try gets a minute and there are three; about
@@ -1332,6 +1335,36 @@ in `.aida/endpoints.json` and the key in `.aida/keys/<id>`, never in
   the other connection headers are refused. Values have to be printable ASCII
   on one line; at most 20 headers and 8 KB. They are stored beside the URL and
   shown in the edit form, but `/providers` and the logs only say how many.
+
+### OpenAI API keys (Model → Keys)
+
+The **Keys** tab holds OpenAI Platform API keys, as many as you like — one per
+API organization or project ([D379](SUMMARIZE.md#d379)). Each key is its own
+provider in the Chat picker (`key · <name> · openai/<model>`), answered by the
+Codex adapter at `api.openai.com/v1/responses`. A key is billed to its API
+organization — where a Pro plan's monthly API credits go — not to your ChatGPT
+subscription, and it doesn't use up Codex limits.
+
+- **Add key:** a name and the key. The agent checks it with
+  `GET /v1/models` (free) and keeps it in `.aida/apikeys/<id>.json`, mode
+  0600. The panel only ever sees `sk-…` and the last four characters.
+- **Models:** every model the key lists, newest first, with a tag saying what
+  it's for (chat, image, embedding, audio…) and a search box. Nothing is
+  offered in Chat until you tick it. The tag is a hint only: a model that
+  can't chat answers with OpenAI's own error.
+- **Name** can be changed at any time; the id (`key-personal`) is fixed at Add.
+  **Replace** swaps the secret after checking the new one. **Refetch models**
+  asks again, and a key OpenAI now refuses turns red with OpenAI's words.
+- **Fast**, per key: every turn and picture through it is sent at the
+  `priority` service tier, billed at the platform's higher priority rate.
+  Overview shows the tier and who pays.
+- **Pictures:** `generate_image` works through a key too
+  (`/v1/images/generations`, or `/v1/images/edits` to change one), billed to
+  the key.
+- **When it stops:** a refused key, or an organization with no credit left
+  (`insufficient_quota`), ends the turn at once and says where to look
+  (Model → Keys, or Billing → Credit grants on platform.openai.com). The
+  credit balance itself can't be read with a project key.
 
 ### Where keys live
 

@@ -62,6 +62,12 @@ Difficulty, on each point:
 - **easy** · The Codex client's other ways: GIF output (`output_format: "gif"`, `frame_count`, `frame_duration_ms`) and "the last N pictures in the conversation" as references (`num_last_images_to_include`) — D378
 - **easy** · `generate_image` for a conversation running as another's agent (today `houseTools` offers no house tool when delegated) — D378
 
+## feat(keys)
+
+- **medium** · Other vendors on Model → Keys (Anthropic, Gemini API keys), each through its own adapter — D379
+- **medium** · Show the API organization's credit balance and grant expiry on a key's card. A project key can't read billing; it needs an admin key or the billing page — D379
+- **easy** · Per-key reasoning effort and a remembered model per key (today the turn's effort applies, and the first ticked model is the default) — D379
+
 ## feat(subs)
 
 - **medium** · The rest of Antigravity's request ids, as the CLI sends them on `streamGenerateContent`. The rules were settled on 2026-10-28 from the clients' own databases and a capture (`docs/user-agent-findings.md`, "`cascade_id` and `trajectory_id`"). Only `labels.trajectory_id` is sent today (D284, which also confirmed live that `request.labels` is the right place). Each new id is made from the conversation id beside `promptCacheKey` and `trajectoryId`, kept on the record by the same rules, and `sessionId` stays the int64.

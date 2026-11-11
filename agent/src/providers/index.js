@@ -9,6 +9,8 @@ import { accountType, accountNumber, accountHandle, isExtraAccount, extraAccount
 import { ProviderError } from './base.js';
 import { resolveApiEntry } from './api-catalog.js';
 import { providerKey, keySource } from './keys.js';
+import { listKeys, readKey, isKeyId, KEY_TYPE } from './api-keys.js';
+import { aidaHome } from '../config.js';
 
 /**
  * The subscriptions, whose provider name *is* their type.
@@ -41,6 +43,9 @@ const FACTORIES = {
   'antigravity-cli': (args) => createAntigravityProvider({ ...args, config: { ...args.config, subType: 'antigravity-cli' } }),
   codex: createCodexProvider,
   claude: createClaudeSubProvider,
+  // An OpenAI Platform key from Model → Keys (D379): the Codex adapter, sent
+  // to the platform endpoint with the key.
+  [KEY_TYPE]: (args) => createCodexProvider({ ...args, config: { ...args.config, platform: true } }),
 };
 
 /**
@@ -74,8 +79,14 @@ export function createRegistry(config) {
     return { ...(config.providers?.[type] ?? {}), type, account: name };
   }
 
+  /** A key from Model → Keys has no config entry either (D379): it exists while its file does. */
+  const keyHome = () => config.home ?? aidaHome();
+  function keyEntry(name) {
+    return isKeyId(name) && readKey(name, { home: keyHome() }) ? { type: KEY_TYPE } : null;
+  }
+
   function build(name) {
-    const entry = config.providers?.[name] ?? accountEntry(name);
+    const entry = config.providers?.[name] ?? accountEntry(name) ?? keyEntry(name);
     if (!entry) {
       broken.set(name, { code: 'unknown_provider', detail: `No provider named "${name}".` });
       return;
@@ -107,7 +118,12 @@ export function createRegistry(config) {
       // accident, which is right in production and invisible everywhere else.
       const resolved = type === 'openai-compat'
         ? resolveApiEntry(name, entry)
-        : { ...entry, type, ...(SUB_NAMES.has(type) ? { home: config.home, subs: config.subs } : {}) };
+        : {
+            ...entry,
+            type,
+            ...(SUB_NAMES.has(type) ? { home: config.home, subs: config.subs } : {}),
+            ...(type === KEY_TYPE ? { home: keyHome() } : {}),
+          };
       const provider = factory({ name, config: resolved, apiKey });
       // Any provider may describe itself in config — context window, release
       // date, what it is good at. The local adapter fills this from the
@@ -147,6 +163,10 @@ export function createRegistry(config) {
   // Every signed-in account past the first, as a provider of its type.
   for (const type of SUB_NAMES) {
     for (const name of extraAccounts(type, config.home ? { home: config.home } : {})) build(name);
+  }
+  // Every key added on Model → Keys, after the configured providers.
+  for (const record of listKeys({ home: keyHome() })) {
+    if (!config.providers?.[record.id]) build(record.id);
   }
 
   /**
@@ -273,6 +293,8 @@ export function createRegistry(config) {
           // Which account of its type a subscription is, as the panel shows it
           // (D344): `#m1` for the type itself.
           ...(SUB_NAMES.has(p.type) ? { handle: accountHandle(p.name) } : {}),
+          // A key's name from Model → Keys (D379), as an endpoint's label is.
+          ...(p.type === KEY_TYPE ? { label: p.label } : {}),
         })),
         ...[...broken.entries()].map(([name, why]) => ({
           name,

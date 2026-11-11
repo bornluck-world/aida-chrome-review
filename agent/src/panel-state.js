@@ -71,7 +71,7 @@ function folds(state) {
  * now — Web led when it was the only source that needed nothing installed and
  * nothing paid for, and that stopped being the common case.
  */
-export const MODELS_TABS = ['subs', 'api', 'local', 'web'];
+export const MODELS_TABS = ['subs', 'api', 'local', 'web', 'keys'];
 
 /**
  * Which Models tab was last open. `subs` until somebody clicks something.

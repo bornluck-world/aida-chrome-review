@@ -10449,7 +10449,8 @@ async function loadProviders() {
       el: el('apiModels'),
       // A subscription is not an API provider — it has no key and its own tab —
       // so it is kept out of this list even though it is `!isLocal`.
-      keep: (item) => !isLocal(item) && !SUB_TYPES.has(item.type),
+      // Nor is a key from Model → Keys (D379), which is drawn on its own tab.
+      keep: (item) => !isLocal(item) && !SUB_TYPES.has(item.type) && item.type !== 'codex-key',
       empty: 'No API providers configured. Set a key in the agent’s environment and restart it.',
     },
   ].filter((list) => list.el);
@@ -10596,7 +10597,8 @@ function chatChoices(providers) {
     // Where it runs, so the option says whether a turn costs money and whether
     // anything leaves the machine. A subscription is its own kind: it is paid
     // for already, which is the distinction `api` fails to draw.
-    const kind = SUB_TYPES.has(item.type) ? 'subs' : 'api';
+    // A key from Model → Keys is billed to its API organization (D379).
+    const kind = SUB_TYPES.has(item.type) ? 'subs' : (item.type === 'codex-key' ? 'key' : 'api');
     const who = kind === 'subs' ? subProviderName(item, providers) : (item.label || item.name);
     for (const entry of models) {
       const id = entry.id ?? entry;
@@ -11149,7 +11151,10 @@ function parameterLines(p) {
   // Antigravity's request labels, as far as AIDA sends them (D284).
   if (p.labels) lines.push(`labels: ${p.labels}`);
   // Codex's Fast mode, named as the request names it (D277).
-  if (p.serviceTier) lines.push(`service tier: ${p.serviceTier} (x1.5)`);
+  // A key's priority is the platform's own price, not the subscription's x1.5 (D379).
+  if (p.serviceTier) lines.push(`service tier: ${p.serviceTier} (${p.serviceTierRate ?? 'x1.5'})`);
+  // Who pays, where it is not the subscription: a platform key's organization (D379).
+  if (p.billing) lines.push(`billing: ${p.billing}`);
   lines.push(`tools offered: ${p.tools ?? 0}`);
   lines.push(`stream: ${p.stream ? 'yes' : 'no'}`);
   return lines.join('\n');
@@ -16825,6 +16830,7 @@ function setModelsSource(source, { remember = true } = {}) {
     ['modelsLocalBtn', 'local'],
     ['modelsApiBtn', 'api'],
     ['modelsSubsBtn', 'subs'],
+    ['modelsKeysBtn', 'keys'],
   ]) {
     const selected = name === source;
     el(id)?.classList.toggle('active', selected);
@@ -16834,11 +16840,13 @@ function setModelsSource(source, { remember = true } = {}) {
   el('modelsLocalSource').hidden = source !== 'local';
   el('modelsApiSource').hidden = source !== 'api';
   el('modelsSubsSource').hidden = source !== 'subs';
+  if (el('modelsKeysSource')) el('modelsKeysSource').hidden = source !== 'keys';
   // The subscription list is fetched lazily, the first time the tab is shown —
   // the other three sources were already loaded when the view opened, but a
   // subscription means a network round trip the panel should not make until
   // someone asks for it.
   if (source === 'subs') loadSubs();
+  if (source === 'keys') loadKeys();
 }
 
 /**
@@ -16855,6 +16863,7 @@ async function loadModelsTab() {
   const tab = res.ok ? res.data?.modelsTab : null;
   if (typeof tab === 'string' && tab !== modelsSource) setModelsSource(tab, { remember: false });
   else if (modelsSource === 'subs') loadSubs();
+  else if (modelsSource === 'keys') loadKeys();
 }
 
 el('relayBtn')?.addEventListener('click', () => setView('relay'));
@@ -16866,12 +16875,335 @@ el('modelsRefresh')?.addEventListener('click', () => {
   if (!WEB_PANEL) refreshRelaySites();
   // A tick still on its debounce is saved first, or the redraw would undo it.
   if (modelsSource === 'subs') flushSubModels().then(() => loadSubs({ saved: true }));
+  if (modelsSource === 'keys') flushKeyModels().then(() => loadKeys());
   loadProviders();
 });
 el('modelsWebBtn')?.addEventListener('click', () => setModelsSource('web'));
 el('modelsLocalBtn')?.addEventListener('click', () => setModelsSource('local'));
 el('modelsApiBtn')?.addEventListener('click', () => setModelsSource('api'));
 el('modelsSubsBtn')?.addEventListener('click', () => setModelsSource('subs'));
+el('modelsKeysBtn')?.addEventListener('click', () => setModelsSource('keys'));
+
+/* ---------- Models → Keys: OpenAI Platform keys (D379) ---------- */
+
+/** Which key cards are open, for this panel's life: a redraw keeps them as they were. */
+const keyFolds = new Map();
+/** What each card's model search holds, so a redraw after a tick keeps it. */
+const keySearches = new Map();
+
+/** "just now", "5 min ago", "3 h ago", "2 d ago". */
+function sinceText(ms, now = Date.now()) {
+  if (!Number.isFinite(ms)) return 'never';
+  const s = Math.max(0, Math.round((now - ms) / 1000));
+  if (s < 45) return 'just now';
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
+async function loadKeys() {
+  const list = el('keysList');
+  if (!list) return;
+  if (!list.childElementCount) list.textContent = 'Loading keys…';
+  const res = await send(MSG.KEYS);
+  if (!res.ok) {
+    showError(list, `Could not load keys: ${explainReply(res)}`);
+    return;
+  }
+  renderKeys(res.data?.keys ?? []);
+}
+
+function renderKeys(keys) {
+  const list = el('keysList');
+  if (!list) return;
+  list.innerHTML = '';
+  if (!keys.length) {
+    const empty = document.createElement('div');
+    empty.className = 'models-note';
+    empty.textContent = 'No keys yet. Add an OpenAI API key to use its organization’s credits in Chat.';
+    list.append(empty);
+    return;
+  }
+  for (const key of keys) list.append(keyCard(key));
+}
+
+/**
+ * Which of a key's models a search shows: every word in the id. Returns the
+ * words, so the list can mark them.
+ */
+function keyModelMatches(models, query) {
+  const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = words.length ? models.filter((m) => words.every((w) => `${m.id} ${m.kind}`.toLowerCase().includes(w))) : models;
+  return { shown, words };
+}
+
+/** "Show in Chat — 3 of 112 ticked", with how many the search leaves. */
+function keyTickHead(chosen, total, shown) {
+  const base = `Show in Chat — ${chosen} of ${total} ticked`;
+  return shown < total ? `${base} · ${shown} match` : base;
+}
+
+/** One key's card: its name, its state, its switches, and every model it lists with a tick. */
+function keyCard(key) {
+  const card = document.createElement('details');
+  card.className = 'sub-card key-card';
+  card.dataset.key = key.id;
+  if (keyFolds.get(key.id) === true) card.setAttribute('open', '');
+  card.addEventListener('toggle', () => keyFolds.set(key.id, card.open));
+
+  const summary = document.createElement('summary');
+  const title = document.createElement('span');
+  title.className = 'sub-title';
+  title.textContent = key.label;
+  const dot = document.createElement('span');
+  dot.className = 'sub-dot';
+  const refused = key.status === 'refused';
+  dot.dataset.tone = refused ? 'bad' : 'ok';
+  dot.title = refused ? 'Refused by OpenAI' : 'Checked';
+  const state = document.createElement('span');
+  state.className = 'sub-state';
+  state.dataset.tone = refused ? 'bad' : 'muted';
+  const chosen = new Set(key.selected ?? []);
+  const stateText = () => [key.hint, refused ? 'refused' : `${chosen.size} ticked`, key.fast ? 'Fast' : null]
+    .filter(Boolean).join(' · ');
+  state.textContent = stateText();
+  summary.append(title, dot, state);
+  card.append(summary);
+
+  const body = document.createElement('div');
+  body.className = 'sub-body key-body';
+
+  const checked = document.createElement('div');
+  checked.className = 'key-checked';
+  checked.textContent = refused
+    ? `Refused ${sinceText(key.checkedAt)}: ${key.detail ?? 'OpenAI did not accept the key.'}`
+    : `Checked ${sinceText(key.checkedAt)} · ${key.models.length} models listed`;
+  if (refused) checked.dataset.tone = 'bad';
+  body.append(checked);
+
+  const msg = document.createElement('div');
+  msg.className = 'key-form-msg';
+  msg.setAttribute('role', 'status');
+
+  // Every change answers with the key as stored, and the card is drawn again
+  // from it, so what it shows is what the agent now has.
+  const redraw = (next) => {
+    keyFolds.set(next.id, true);
+    card.replaceWith(keyCard(next));
+    loadProviders();
+  };
+  const act = async (button, kind, payload, failText) => {
+    button.disabled = true;
+    showError(msg, '');
+    const res = await send(kind, { id: key.id, ...payload });
+    button.disabled = false;
+    if (!res.ok) { showError(msg, `${failText}: ${explainReply(res)}`); return null; }
+    if (res.data?.key) redraw(res.data.key);
+    return res;
+  };
+
+  // Fast: `priority` on every turn through this key, billed higher (D379).
+  const fastRow = document.createElement('label');
+  fastRow.className = 'key-fast';
+  const fast = document.createElement('input');
+  fast.type = 'checkbox';
+  fast.checked = key.fast === true;
+  fast.addEventListener('change', () => act(fast, MSG.KEY_UPDATE, { fast: fast.checked }, 'Could not switch Fast'));
+  const fastText = document.createElement('span');
+  fastText.textContent = 'Fast — the priority tier on every turn and picture through this key, billed at a higher rate';
+  fastRow.append(fast, fastText);
+  body.append(fastRow);
+
+  // Rename and replace: one row each, a field and its button.
+  const editRow = (labelText, input, buttonText, onSave) => {
+    const row = document.createElement('div');
+    row.className = 'key-edit';
+    const label = document.createElement('span');
+    label.textContent = labelText;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'secondary sub-btn';
+    button.textContent = buttonText;
+    button.addEventListener('click', () => onSave(button));
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); onSave(button); } });
+    row.append(label, input, button);
+    return row;
+  };
+  const nameInput = document.createElement('input');
+  nameInput.type = 'text';
+  nameInput.maxLength = 60;
+  nameInput.value = key.label;
+  nameInput.spellcheck = false;
+  body.append(editRow('Name', nameInput, 'Rename', (button) => {
+    if (nameInput.value.trim() === key.label) return;
+    act(button, MSG.KEY_UPDATE, { label: nameInput.value }, 'Could not rename');
+  }));
+  const secretInput = document.createElement('input');
+  secretInput.type = 'password';
+  secretInput.placeholder = 'a new sk-… key';
+  secretInput.autocomplete = 'off';
+  secretInput.spellcheck = false;
+  body.append(editRow('Key', secretInput, 'Replace', (button) => {
+    if (!secretInput.value.trim()) return;
+    act(button, MSG.KEY_UPDATE, { key: secretInput.value }, 'Could not replace the key')
+      .then(() => { secretInput.value = ''; });
+  }));
+
+  const actions = document.createElement('div');
+  actions.className = 'sub-actions key-actions';
+  const refetch = document.createElement('button');
+  refetch.type = 'button';
+  refetch.className = 'secondary sub-btn';
+  refetch.textContent = 'Refetch models';
+  refetch.addEventListener('click', () => act(refetch, MSG.KEY_REFETCH, {}, 'Could not refetch'));
+  // Two presses, the second within 4 s: a key removed by a stray click is one
+  // that has to be found and pasted again.
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'secondary danger sub-btn';
+  remove.textContent = 'Remove';
+  let armed = null;
+  remove.addEventListener('click', async () => {
+    if (!armed) {
+      remove.textContent = 'Remove — press again';
+      armed = setTimeout(() => { armed = null; remove.textContent = 'Remove'; }, 4000);
+      return;
+    }
+    clearTimeout(armed);
+    armed = null;
+    remove.disabled = true;
+    const res = await send(MSG.KEY_REMOVE, { id: key.id });
+    if (!res.ok) {
+      remove.disabled = false;
+      remove.textContent = 'Remove';
+      showError(msg, `Could not remove: ${explainReply(res)}`);
+      return;
+    }
+    keyFolds.delete(key.id);
+    keySearches.delete(key.id);
+    card.remove();
+    if (!el('keysList')?.childElementCount) renderKeys([]);
+    loadProviders();
+  });
+  actions.append(refetch, remove);
+  body.append(actions, msg);
+
+  // Every model the key lists, newest first, with its kind as a hint.
+  const wrap = document.createElement('div');
+  wrap.className = 'sub-models key-models';
+  const head = document.createElement('div');
+  head.className = 'sub-subhead';
+  const search = document.createElement('input');
+  search.type = 'search';
+  search.className = 'key-search';
+  search.placeholder = 'Search models…';
+  search.setAttribute('aria-label', `Search ${key.label}'s models`);
+  search.value = keySearches.get(key.id) ?? '';
+  const rows = document.createElement('div');
+  rows.className = 'key-model-rows';
+  const draw = () => {
+    keySearches.set(key.id, search.value);
+    const { shown, words } = keyModelMatches(key.models, search.value);
+    head.textContent = keyTickHead(chosen.size, key.models.length, shown.length);
+    rows.innerHTML = '';
+    for (const m of shown) {
+      const label = document.createElement('label');
+      label.className = 'sub-model';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = chosen.has(m.id);
+      box.addEventListener('change', () => {
+        if (box.checked) chosen.add(m.id); else chosen.delete(m.id);
+        head.textContent = keyTickHead(chosen.size, key.models.length, shown.length);
+        state.textContent = stateText();
+        saveKeyModels(key.id, [...chosen]);
+      });
+      const name = document.createElement('span');
+      name.className = 'sub-model-name';
+      markWords(name, m.id, words);
+      const kind = document.createElement('span');
+      kind.className = 'sub-model-ctx key-kind';
+      kind.dataset.kind = m.kind;
+      kind.textContent = m.kind;
+      label.append(box, name, kind);
+      rows.append(label);
+    }
+    if (!shown.length) {
+      const none = document.createElement('div');
+      none.className = 'models-note';
+      none.textContent = key.models.length ? 'No model matches.' : 'This key lists no models. Refetch to ask again.';
+      rows.append(none);
+    }
+  };
+  search.addEventListener('input', draw);
+  search.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && search.value) { e.preventDefault(); e.stopPropagation(); search.value = ''; draw(); }
+  });
+  draw();
+  wrap.append(head, search, rows);
+  body.append(wrap);
+  card.append(body);
+  return card;
+}
+
+/** Ticks, saved a beat after the last one, as a subscription's are. */
+let keyModelsTimer = null;
+let pendingKeyModels = null;
+
+async function flushKeyModels() {
+  if (keyModelsTimer) {
+    clearTimeout(keyModelsTimer);
+    keyModelsTimer = null;
+  }
+  if (pendingKeyModels) {
+    const { id, models } = pendingKeyModels;
+    pendingKeyModels = null;
+    const res = await send(MSG.KEY_SET_MODELS, { id, models });
+    if (res.ok) await loadProviders();
+    else notice(`Could not save the ticks: ${explainReply(res)}`);
+  }
+}
+
+function saveKeyModels(id, models) {
+  if (pendingKeyModels && pendingKeyModels.id !== id) flushKeyModels();
+  pendingKeyModels = { id, models };
+  if (keyModelsTimer) clearTimeout(keyModelsTimer);
+  keyModelsTimer = setTimeout(() => { flushKeyModels(); }, 400);
+}
+
+function setKeyAddForm(open) {
+  const form = el('keyAddForm');
+  if (!form) return;
+  form.hidden = !open;
+  el('keyAddBtn')?.setAttribute('aria-expanded', String(open));
+  showError(el('keyAddMsg'), '');
+  if (open) el('keyAddLabel')?.focus();
+  else { el('keyAddLabel').value = ''; el('keyAddSecret').value = ''; }
+}
+
+el('keyAddBtn')?.addEventListener('click', () => setKeyAddForm(el('keyAddForm').hidden));
+el('keyAddCancel')?.addEventListener('click', () => setKeyAddForm(false));
+el('keyAddForm')?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const save = el('keyAddSave');
+  const msg = el('keyAddMsg');
+  save.disabled = true;
+  msg.dataset.tone = 'muted';
+  msg.textContent = 'Checking the key with OpenAI…';
+  const res = await send(MSG.KEY_ADD, { label: el('keyAddLabel').value, key: el('keyAddSecret').value });
+  save.disabled = false;
+  if (!res.ok) {
+    msg.dataset.tone = '';
+    showError(msg, `Could not add the key: ${explainReply(res)}`);
+    return;
+  }
+  // The key is out of the field the moment the agent has it.
+  el('keyAddSecret').value = '';
+  setKeyAddForm(false);
+  keyFolds.set(res.data.key.id, true);
+  await loadKeys();
+  loadProviders();
+});
 
 el('relayRefresh')?.addEventListener('click', refreshRelaySites);
 

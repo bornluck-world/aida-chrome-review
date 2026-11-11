@@ -370,6 +370,36 @@ export async function panelState() {
 }
 
 /** Remember which Models tab is open, so the next window opens on it. */
+/** OpenAI Platform keys (D379), each with its models and ticks. Never the key itself. */
+export async function apiKeys() {
+  return request('/keys');
+}
+
+export async function addApiKey({ label, key }) {
+  return request('/keys', { method: 'POST', body: { label, key } });
+}
+
+/** Rename a key, replace its secret, or switch its Fast. Only the fields given. */
+export async function updateApiKey(id, { label, key, fast } = {}) {
+  const body = {};
+  if (label !== undefined) body.label = label;
+  if (key !== undefined) body.key = key;
+  if (fast !== undefined) body.fast = fast;
+  return request(`/keys/${encodeURIComponent(id)}`, { method: 'PUT', body });
+}
+
+export async function refetchApiKey(id) {
+  return request(`/keys/${encodeURIComponent(id)}/refetch`, { method: 'POST' });
+}
+
+export async function setApiKeyModels(id, models) {
+  return request(`/keys/${encodeURIComponent(id)}/models`, { method: 'PUT', body: { models } });
+}
+
+export async function removeApiKey(id) {
+  return request(`/keys/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
 export async function setModelsTab(tab) {
   return request('/panel/models-tab', { method: 'PUT', body: { tab } });
 }

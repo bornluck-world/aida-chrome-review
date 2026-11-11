@@ -35,10 +35,11 @@ export function canMakeImages(provider) {
 
 /**
  * The tool as the model is told it. `transparent_background` only where the
- * backend has one (Codex); Gemini has no such switch.
+ * backend has one (Codex, and an OpenAI key); Gemini has no such switch.
  */
 export function imageTool(provider) {
-  const transparent = provider?.type === 'codex';
+  // Both OpenAI paths take it: a Codex sign-in and a platform key (D379).
+  const transparent = provider?.type === 'codex' || provider?.type === 'codex-key';
   return {
     name: IMAGE_TOOL,
     description: [

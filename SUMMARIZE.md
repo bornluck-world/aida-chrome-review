@@ -375,6 +375,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D376](#d376) | The Tabs picker gets a keyword search over title, URL and id | 2026-11-11 |
 | [D377](#d377) | An added endpoint's name can be changed, its id is made from the name at Add, and it can send custom headers | 2026-11-11 |
 | [D378](#d378) | Codex and Antigravity conversations can make and change pictures with `generate_image`, shown in the chat and shown to the model only when ticked | 2026-11-11 |
+| [D379](#d379) | Model → Keys: OpenAI Platform API keys, as many as you like, each a provider through the Codex adapter, with every model listed and ticked by hand | 2026-11-11 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -20682,3 +20683,125 @@ Checked:
 - **Full suite:** 2,181 total, 2,167 passing, 0 failing, 14 skipped.
 - **Live:** the two confirming calls above. The tool through a real turn needs
   an agent restart and an extension reload.
+
+## D379
+
+**Model → Keys: OpenAI Platform API keys, as many as you like, each a provider through the Codex adapter, with every model listed and ticked by hand.** 2026-11-11.
+
+Asked: "now add new tab in model to support this — model -> [Subs, Api,
+Local, Web, Keys]; this keys for codex only now, support multiple key, list
+model with ticks; show plan", after a handover on the API credits a Pro plan
+grants to a linked API organization. Chosen in the questions: nothing ticked
+by default; every model `/v1/models` lists, not only chat ones; pictures
+included now; Fast as a switch per key.
+
+**Why a tab of its own:** a key is billed to its API organization and its
+credits, not to the ChatGPT subscription, and those credits do not raise Codex
+limits. It is neither a subscription (Subs) nor an OpenAI-compatible endpoint
+(API): it speaks the Responses API through the same adapter Codex uses, so
+tools, reasoning, `prompt_cache_key` and pictures work as they do there.
+
+**Store** (`agent/src/providers/api-keys.js`):
+- One file per key, `.aida/apikeys/<id>.json`, mode 0600: `id`, `label`,
+  `vendor`, `key`, `addedAt`, `checkedAt`, `status`, `detail`, `fast`, and
+  `models` (`id`, `created`) from the last check. Never `config.json`.
+- The id is `key-` and the name's slug, numbered past one taken (`keyIdFrom`),
+  fixed at Add; the name can change. Two keys may not share a name or a secret.
+- `publicKey` is all the panel ever gets: the last four (`sk-proj-…abcd`), the
+  models with `modelKind` (chat, image, embedding, moderation, transcribe,
+  speech, realtime, audio, video, search, legacy, other: a hint, never a
+  gate), and the ticks.
+- `fetchKeyModels`: `GET https://api.openai.com/v1/models`, free, newest
+  first; a 401 or 403 is `key_refused`. `outOfCredit` tells
+  `insufficient_quota` and `credit_balance_exhausted` from a rate limit.
+- Ticks are the ordinary `.aida/models.json` list under the provider's name.
+
+**Routes** (`agent/src/routes/keys.js`): `GET /keys`; `POST /keys` (checked
+before kept); `PUT /keys/:id` (name, Fast, or a new secret, checked first);
+`POST /keys/:id/refetch` (a refusal is kept on the record and shown, not
+answered as a failure); `PUT /keys/:id/models` (only models the key lists);
+`DELETE /keys/:id` (the file, its ticks, and its provider). No answer carries
+the key.
+
+**Provider** (`codex.js`, `platform` mode; registry type `codex-key`):
+- Built for every key file at start and on Add; `forget` on Remove. Its
+  `label` is read live, so a rename shows at the next list.
+- A turn: the Responses body Codex sends, to
+  `https://api.openai.com/v1/responses`, with `authorization: Bearer <key>`
+  and nothing that names a ChatGPT account or client (no
+  `ChatGPT-Account-Id`, no subscription User-Agent). `store: false`,
+  `reasoning.summary: auto`, `prompt_cache_key` as before.
+- An organization that must be verified for reasoning summaries (HTTP 400) is
+  asked again at once without them, and not asked for them again while the
+  provider lives; Overview's thinking line says so.
+- A 401 or 403 ends the turn with `key_refused` (no refresh, no retry); a 429
+  for spent credit ends it with `credits_exhausted` and points at Billing →
+  Credit grants; any other 429 or 5xx takes the shared retry ladder.
+- Fast is the key's own switch: `service_tier: priority` on every turn while
+  on, whatever the turn asks; the Chat Fast dropdown is not offered
+  (`fastModels: []`). Overview shows the tier with "platform priority price"
+  and a `billing` line naming the key.
+- `generateImage`: `/v1/images/generations` as JSON (`gpt-image-2`, size,
+  quality, background, `n: 1`), or `/v1/images/edits` as multipart with each
+  reference as `image[]`; one more try only on a dropped connection or a 5xx;
+  refused key and spent credit said as above. `imageTool` offers
+  `transparent_background` on a key too.
+
+**Panel** (`index.html`, `panel.js`, `panel.css`; messages `KEYS`, `KEY_ADD`,
+`KEY_UPDATE`, `KEY_REFETCH`, `KEY_SET_MODELS`, `KEY_REMOVE`, in both the
+extension and the web panel):
+- Keys is the fifth tab, remembered like the others (`MODELS_TABS`).
+- **Add key** opens a form: Name and Key (a password field). "Check and add";
+  the secret is cleared from the field once the agent has it.
+- A card per key (`keyCard`): name, a dot (green, or red when refused), the
+  last four, how many are ticked, and Fast. Inside: when it was checked (or
+  OpenAI's words for a refusal), the Fast switch, Name/Rename and Key/Replace
+  rows, Refetch models, and Remove (pressed twice within 4 s). Every change
+  draws the card again from the agent's answer.
+- Every model with a tick and its kind, and a search over id and kind (every
+  word, marked; Escape clears). Ticks save after 400 ms, as Subs' do.
+- In the Chat picker a key is its own kind: `key · Personal · openai/gpt-5.5`,
+  ticked models only. Keys are left out of the API tab's list.
+
+**Not in this:** other vendors' keys; the organization's credit balance (a
+project key can't read billing); a per-key effort or default model (CHECKLIST
+`feat(keys)`).
+
+**README:** "OpenAI API keys (Model → Keys)", new; a line in "Pictures".
+
+Checked:
+- **Tests:**
+  - `api-keys.test.js`, 19 new: the id, the mask, the kinds, the name and key
+    checks, the file mode and list order, the model list and a refusal, credit
+    told from a rate limit; through the agent, Add (checked, 0600, last four,
+    nothing ticked, offered once ticked, no answer carrying the key), a refused
+    key, a second name or key, Rename, Fast, Replace (refused keeps the old),
+    Refetch refused, Remove; the provider's URL, headers and body, Fast, the
+    unverified-summary retry, a refused key and spent credit not retried, a
+    gone key, pictures as JSON and as multipart, a picture without credit;
+    and the registry at start and after Remove.
+  - `api-keys-ui.test.js`, 12 new: the card, a tick, the search, Fast, Rename
+    and Refetch drawing from the answer, a refused key and a failed change,
+    Remove's second press, no keys, the times, the picker's `key` kind, the
+    tab and the API list, Overview's billing and tier, and the handlers.
+  - `model-ticks.test.js`: the tab order now ends in Keys.
+- **Mutation-checked:** 52 mutations, each caught (two only after their
+  tests were sharpened: the Fast dropdown read off a Codex sign-in on the same
+  machine, and the search over the kind): the URL, a subscription header, Fast
+  ignored or offered in the dropdown, the summary retry not remembered or
+  keeping the summary, a refused key or spent credit retried, a gone key
+  connected, the ticks not read, the picture's `n`, edits route, `image[]`
+  field and credit refusal, the billing line, the label; the mask, a kind, the
+  list and model order, the file mode, the id check, the refusal code, `sk-`
+  not required, an id collision, the quota code; a second name or key, an
+  unlisted tick, Remove keeping ticks or the provider, a new key unchecked, a
+  refusal not kept, a key not built on Add; the registry's entry and label;
+  transparency; and in the panel the picker kind, the API list, the tab load,
+  a tick not saved, the search's words and kind, Remove in one press, the card
+  closing on a redraw, Fast in the summary, Overview's billing, the marks,
+  Escape, the id not sent, the stored tab, and the Remove handler.
+- **Full suite:** 2,212 total, 2,198 passing, 0 failing, 14 skipped. The
+  first run had one failure, the panel's rule that every error goes through
+  `showError`: the card's errors now do.
+- **Live:** not run; a key's first turn needs an agent restart and an
+  extension reload, and a call with your key.

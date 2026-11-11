@@ -1,0 +1,264 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import { createHandlers } from '../../extension/lib/worker-handlers.js';
+import { MSG } from '../../extension/lib/messages.js';
+
+/**
+ * Model → Keys in the panel (D379): the card a key is drawn as, its ticks and
+ * search, and where a key shows in the Chat picker. The panel's own functions,
+ * lifted and run (D139) over a small DOM.
+ */
+
+const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+const panelHtml = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
+const source = (name) => {
+  let at = panelJs.indexOf(`\nfunction ${name}(`);
+  if (at < 0) at = panelJs.indexOf(`\nasync function ${name}(`);
+  assert.ok(at >= 0, `${name} is in panel.js`);
+  return panelJs.slice(at + 1, panelJs.indexOf('\n}\n', at) + 2);
+};
+const constLine = (name) => {
+  const line = panelJs.match(new RegExp(`^const ${name} = .*$`, 'm'))?.[0];
+  assert.ok(line, `${name} is a one-line const`);
+  return line;
+};
+
+class Node {
+  constructor(tag) {
+    Object.assign(this, {
+      tag, className: '', title: '', type: '', checked: false, disabled: false, value: '', placeholder: '',
+      children: [], parent: null, own: '', attrs: {}, handlers: {}, dataset: {},
+    });
+  }
+  get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join('') : this.own; }
+  set textContent(v) { this.children = []; this.own = String(v); }
+  set innerHTML(v) { this.children = []; this.own = String(v); }
+  get childElementCount() { return this.children.length; }
+  append(...kids) { for (const k of kids) { k.parent = this; this.children.push(k); } }
+  replaceChildren(...kids) { this.children = []; this.own = ''; this.append(...kids); }
+  replaceWith(node) {
+    const list = this.parent.children;
+    node.parent = this.parent;
+    list.splice(list.indexOf(this), 1, node);
+  }
+  remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  addEventListener(type, fn) { this.handlers[type] = fn; }
+  fire(type, extra = {}) { return this.handlers[type]?.({ preventDefault() {}, stopPropagation() {}, ...extra }); }
+  *walk() { for (const c of this.children) { yield c; yield* c.walk(); } }
+  find(fn) { return [...this.walk()].find(fn) ?? null; }
+  all(fn) { return [...this.walk()].filter(fn); }
+}
+
+const KEY = {
+  id: 'key-personal',
+  label: 'Personal',
+  hint: 'sk-proj-…abcd',
+  checkedAt: Date.now() - 120_000,
+  status: 'ok',
+  detail: null,
+  fast: false,
+  models: [
+    { id: 'gpt-5.5', kind: 'chat' },
+    { id: 'gpt-5.4-mini', kind: 'chat' },
+    { id: 'gpt-image-2', kind: 'image' },
+    { id: 'text-embedding-3-small', kind: 'embedding' },
+  ],
+  selected: ['gpt-5.5'],
+};
+
+function lift({ reply = { ok: true, data: {} } } = {}) {
+  const list = new Node('div');
+  const sent = [];
+  const saved = [];
+  let providersLoaded = 0;
+  const scope = {
+    document: {
+      createElement: (tag) => new Node(tag),
+      createTextNode: (text) => Object.assign(new Node('#text'), { own: String(text) }),
+    },
+    el: (id) => (id === 'keysList' ? list : null),
+    send: async (kind, payload) => { sent.push([kind, payload]); return typeof reply === 'function' ? reply(kind, payload) : reply; },
+    MSG: { KEY_UPDATE: 'update', KEY_REFETCH: 'refetch', KEY_REMOVE: 'remove' },
+    explainReply: (res) => res.error ?? 'failed',
+    showError: (host, text) => { host.textContent = text; host.className = `${host.className} ${text ? 'has-error' : ''}`.trim(); },
+    loadProviders: () => { providersLoaded += 1; },
+    saveKeyModels: (id, models) => saved.push([id, models]),
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+  };
+  const code = [
+    'const keyFolds = new Map();',
+    'const keySearches = new Map();',
+    ...['sinceText', 'keyModelMatches', 'keyTickHead', 'markWords', 'renderKeys', 'keyCard'].map(source),
+    'return { keyCard, renderKeys, keyModelMatches, keyTickHead, sinceText, keyFolds };',
+  ].join('\n');
+  const api = new Function(...Object.keys(scope), code)(...Object.values(scope));
+  return { ...api, list, sent, saved, providers: () => providersLoaded };
+}
+
+const rowsOf = (card) => card.all((n) => n.className === 'sub-model');
+const settle = () => new Promise((r) => setImmediate(r));
+
+test('a key\'s card says its name, its last four, what is ticked, and lists every model with its kind', () => {
+  const h = lift();
+  h.renderKeys([KEY]);
+  const [card] = h.list.children;
+  assert.equal(card.dataset.key, 'key-personal');
+  const summary = card.children[0];
+  assert.equal(summary.children[0].textContent, 'Personal');
+  assert.equal(summary.children[2].textContent, 'sk-proj-…abcd · 1 ticked');
+  assert.match(card.textContent, /Checked 2 min ago · 4 models listed/);
+  const rows = rowsOf(card);
+  assert.deepEqual(rows.map((r) => r.children[1].textContent), ['gpt-5.5', 'gpt-5.4-mini', 'gpt-image-2', 'text-embedding-3-small']);
+  assert.deepEqual(rows.map((r) => r.children[2].textContent), ['chat', 'chat', 'image', 'embedding']);
+  assert.deepEqual(rows.map((r) => r.children[0].checked), [true, false, false, false]);
+  assert.equal(card.find((n) => n.className === 'sub-subhead').textContent, 'Show in Chat — 1 of 4 ticked');
+  assert.equal(JSON.stringify(card, (k, v) => (k === 'parent' ? undefined : v)).includes('testkey'), false);
+});
+
+test('a tick is saved for that key, and the head and summary count it', () => {
+  const h = lift();
+  h.renderKeys([KEY]);
+  const [card] = h.list.children;
+  const box = rowsOf(card)[2].children[0];
+  box.checked = true;
+  box.fire('change');
+  assert.deepEqual(h.saved, [['key-personal', ['gpt-5.5', 'gpt-image-2']]]);
+  assert.equal(card.find((n) => n.className === 'sub-subhead').textContent, 'Show in Chat — 2 of 4 ticked');
+  assert.equal(card.children[0].children[2].textContent, 'sk-proj-…abcd · 2 ticked');
+});
+
+test('the search keeps models with every word, marks them, and Escape clears it', () => {
+  const h = lift();
+  h.renderKeys([KEY]);
+  const [card] = h.list.children;
+  const search = card.find((n) => n.className === 'key-search');
+  search.value = 'gpt 5';
+  search.fire('input');
+  assert.deepEqual(rowsOf(card).map((r) => r.children[1].textContent), ['gpt-5.5', 'gpt-5.4-mini']);
+  assert.equal(rowsOf(card)[0].children[1].children[0].tag, 'mark');
+  assert.equal(card.find((n) => n.className === 'sub-subhead').textContent, 'Show in Chat — 1 of 4 ticked · 2 match');
+  search.value = 'chat';
+  search.fire('input');
+  assert.deepEqual(rowsOf(card).map((r) => r.children[1].textContent), ['gpt-5.5', 'gpt-5.4-mini'], 'the kind is searched too');
+  search.value = 'nothing-like-it';
+  search.fire('input');
+  assert.match(card.textContent, /No model matches\./);
+  search.fire('keydown', { key: 'Escape' });
+  assert.equal(rowsOf(card).length, 4);
+});
+
+test('Fast, Rename and Refetch send what changed and draw the card again from the answer', async () => {
+  const h = lift({ reply: (kind, payload) => ({ ok: true, data: { key: { ...KEY, ...(payload.fast !== undefined ? { fast: payload.fast } : {}), ...(payload.label ? { label: payload.label } : {}) } } }) });
+  h.renderKeys([KEY]);
+  let [card] = h.list.children;
+  const fast = card.find((n) => n.className === 'key-fast').children[0];
+  fast.checked = true;
+  await fast.fire('change');
+  assert.deepEqual(h.sent.at(-1), ['update', { id: 'key-personal', fast: true }]);
+  [card] = h.list.children;
+  assert.equal(card.children[0].children[2].textContent, 'sk-proj-…abcd · 1 ticked · Fast');
+  assert.equal(card.attrs.open, '', 'kept open');
+
+  const nameRow = card.all((n) => n.className === 'key-edit')[0];
+  nameRow.children[1].value = 'Pro credits';
+  await nameRow.children[2].fire('click');
+  assert.deepEqual(h.sent.at(-1), ['update', { id: 'key-personal', label: 'Pro credits' }]);
+  [card] = h.list.children;
+  assert.equal(card.children[0].children[0].textContent, 'Pro credits');
+
+  const refetch = card.find((n) => n.textContent === 'Refetch models' && n.tag === 'button');
+  await refetch.fire('click');
+  assert.deepEqual(h.sent.at(-1), ['refetch', { id: 'key-personal' }]);
+  assert.ok(h.providers() >= 3, 'the picker is read again');
+});
+
+test('a refused key is red with OpenAI\'s words; a failed change is said on the card', async () => {
+  const h = lift({ reply: { ok: false, error: 'OpenAI refused the key' } });
+  h.renderKeys([{ ...KEY, status: 'refused', detail: 'This key was revoked.' }]);
+  const [card] = h.list.children;
+  assert.equal(card.children[0].children[1].dataset.tone, 'bad');
+  assert.match(card.children[0].children[2].textContent, /refused/);
+  assert.match(card.textContent, /Refused 2 min ago: This key was revoked\./);
+  const secretRow = card.all((n) => n.className === 'key-edit')[1];
+  secretRow.children[1].value = 'sk-new';
+  await secretRow.children[2].fire('click');
+  await settle();
+  assert.match(card.find((n) => n.className.startsWith('key-form-msg')).textContent, /Could not replace the key: OpenAI refused the key/);
+});
+
+test('Remove asks for a second press, then takes the card', async () => {
+  const h = lift({ reply: { ok: true, data: { removed: 'key-personal' } } });
+  h.renderKeys([KEY, { ...KEY, id: 'key-work', label: 'Work' }]);
+  const card = h.list.children[0];
+  const remove = card.find((n) => n.tag === 'button' && n.textContent === 'Remove');
+  await remove.fire('click');
+  assert.equal(h.sent.length, 0, 'the first press only arms it');
+  assert.equal(remove.textContent, 'Remove — press again');
+  await remove.fire('click');
+  assert.deepEqual(h.sent, [['remove', { id: 'key-personal' }]]);
+  assert.deepEqual(h.list.children.map((c) => c.dataset.key), ['key-work']);
+});
+
+test('no keys says how to start', () => {
+  const h = lift();
+  h.renderKeys([]);
+  assert.match(h.list.textContent, /No keys yet/);
+});
+
+test('times are said as a person would', () => {
+  const { sinceText } = lift();
+  const now = 1_000_000_000;
+  assert.equal(sinceText(now - 10_000, now), 'just now');
+  assert.equal(sinceText(now - 5 * 60_000, now), '5 min ago');
+  assert.equal(sinceText(now - 3 * 3_600_000, now), '3 h ago');
+  assert.equal(sinceText(now - 2 * 86_400_000, now), '2 d ago');
+  assert.equal(sinceText(null, now), 'never');
+});
+
+/* ---------- the picker and the tab ---------- */
+
+function choicesOf(providers) {
+  return new Function([
+    constLine('SUB_TYPES'),
+    ...['subTypeOf', 'subProviderName', 'vendorModel', 'chatChoices'].map(source),
+    'return chatChoices;',
+  ].join('\n'))()(providers);
+}
+
+test('a key is its own kind in the Chat picker, by its name, with only its ticked models', () => {
+  const choices = choicesOf([
+    { name: 'key-personal', type: 'codex-key', label: 'Personal', connected: true, models: [{ id: 'gpt-5.5', vendor: 'openai' }], selected: ['gpt-5.5'] },
+    { name: 'key-none', type: 'codex-key', label: 'Nothing ticked', connected: true, selected: [] },
+    { name: 'key-gone', type: 'codex-key', label: 'Gone', connected: false, models: [{ id: 'gpt-5.5' }], selected: ['gpt-5.5'] },
+  ]);
+  assert.deepEqual(choices, [{ provider: 'key-personal', model: 'gpt-5.5', label: 'key · Personal · openai/gpt-5.5' }]);
+});
+
+test('a key is drawn on its own tab, not in the API list, and the tab is remembered like the rest', () => {
+  assert.match(source('loadProviders'), /item\.type !== 'codex-key'/);
+  assert.match(source('setModelsSource'), /\['modelsKeysBtn', 'keys'\]/);
+  assert.match(source('setModelsSource'), /if \(source === 'keys'\) loadKeys\(\);/);
+  assert.match(panelJs, /el\('modelsKeysBtn'\)\?\.addEventListener\('click', \(\) => setModelsSource\('keys'\)\);/);
+  assert.match(panelHtml, /<input id="keyAddSecret" type="password"/);
+  assert.match(panelHtml, /id="modelsKeysSource" hidden/);
+});
+
+test('Overview says who pays and at what tier', () => {
+  const parameterLines = new Function(`${source('parameterLines')}\nreturn parameterLines;`)();
+  const lines = parameterLines({ model: 'gpt-5.5', serviceTier: 'priority', serviceTierRate: 'platform priority price', billing: 'OpenAI key "Personal": its API organization\'s credits' });
+  assert.match(lines, /^service tier: priority \(platform priority price\)$/m);
+  assert.match(lines, /^billing: OpenAI key "Personal": its API organization's credits$/m);
+  assert.match(parameterLines({ model: 'm', serviceTier: 'priority' }), /^service tier: priority \(x1\.5\)$/m);
+  assert.doesNotMatch(parameterLines({ model: 'm' }), /billing/);
+});
+
+test('every Keys message has a handler, in the extension and the web panel alike', () => {
+  const handlers = createHandlers();
+  for (const kind of ['KEYS', 'KEY_ADD', 'KEY_UPDATE', 'KEY_REFETCH', 'KEY_SET_MODELS', 'KEY_REMOVE']) {
+    assert.equal(typeof handlers[MSG[kind]], 'function', `${kind} has a handler`);
+  }
+});

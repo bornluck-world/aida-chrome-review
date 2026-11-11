@@ -11,6 +11,9 @@ import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS, attemptsFor } from
 import { compactResponsesTools, compactOpenAiTools } from '../chat/compact-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
 import { promptCacheKeyFor } from '../sessions/keys.js';
+import { aidaHome } from '../config.js';
+import { readKey, KEY_TYPE, OPENAI_API, errorText, outOfCredit } from './api-keys.js';
+import { selectedModels } from './selection.js';
 
 const SUB_ID = 'codex';
 const ROUNDS_WORTH_SAYING = 8;
@@ -98,20 +101,36 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
   const account = config.account ?? SUB_ID;
   let active = typeof config.model === 'string' ? config.model : null;
 
-  const connected = () => Boolean(readSub(account, storeOpts));
-  const offered = () => subSelection(account, storeOpts);
+  /*
+   * An OpenAI Platform key from Model → Keys (D379): the same Responses body,
+   * sent to `api.openai.com/v1/responses` with the key, and billed to the
+   * key's API organization. Its key, name and Fast switch are read from
+   * `.aida/apikeys/<name>.json` on every use, so an edit there is live; its
+   * ticks are the ordinary `.aida/models.json` list.
+   */
+  const platform = config.platform === true;
+  const keyHome = home ?? aidaHome();
+  const keyRecord = () => (platform ? readKey(name, { home: keyHome }) : null);
+  const who = () => (platform ? `OpenAI key "${keyRecord()?.label ?? name}"` : 'Codex');
+  // The organization refused reasoning summaries (it is not verified): asked
+  // once, then left out for as long as this provider lives.
+  let summaryRefused = false;
+
+  const connected = () => (platform ? Boolean(keyRecord()) : Boolean(readSub(account, storeOpts)));
+  const offered = () => (platform ? selectedModels(name, { home: keyHome }) : subSelection(account, storeOpts));
 
   function currentModel() {
     const list = offered();
     if (active && list.includes(active)) return active;
-    return list[0] ?? 'gpt-5.6-turbo';
+    return list[0] ?? (platform ? 'gpt-5.5' : 'gpt-5.6-turbo');
   }
 
   function currentEffort() {
+    if (platform) return config.effort ?? DEFAULT_EFFORT;
     return config.effort ?? subEffort(account, { ...storeOpts, fallback: DEFAULT_EFFORT });
   }
 
-  const limitsNow = () => subLimits(account, currentModel(), storeOpts) ?? {};
+  const limitsNow = () => (platform ? {} : subLimits(account, currentModel(), storeOpts) ?? {});
 
   /**
    * The parameters a turn carries, and `stream` builds its body from this.
@@ -133,14 +152,18 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     // `stream` passes the answer its real token gave. A preview has no token,
     // so it reads the one `accessToken` would return, in its order: a stored
     // access token first, then an API key.
-    if (viaKey === null) {
+    if (platform) {
+      // A platform key speaks Responses, as the subscription does: what
+      // `viaKey` decides below is which body, not who is paying.
+      viaKey = false;
+    } else if (viaKey === null) {
       const stored = readSub(account, storeOpts);
       viaKey = isApiKey(stored?.accessToken || stored?.apiKey || '');
     }
     let model = toWireModel(forModel || currentModel());
     // The subscription backend has no `turbo`. The fallback id `currentModel`
     // returns with nothing ticked is swapped for a family member that is.
-    if (!viaKey && model === 'gpt-5.6-turbo') {
+    if (!platform && !viaKey && model === 'gpt-5.6-turbo') {
       model = offered().find((m) => m.startsWith('gpt-5.6-')) || 'gpt-5.6-sol';
     }
     const effort = reqEffort ?? currentEffort();
@@ -152,16 +175,23 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       effort: rung,
       // What the Responses body asks for beside the rung. The Chat Completions
       // branch sends `reasoning_effort` alone.
-      thinking: rung && !viaKey ? 'summary auto' : null,
+      thinking: rung && !viaKey ? (summaryRefused ? 'no summary (organization not verified)' : 'summary auto') : null,
       // Forwarded on the Responses path when a caller names one; the route
       // never does, so a chat turn carries none.
       temperature: !viaKey && Number.isFinite(temperature) ? temperature : null,
       // OpenAI caches a matching prefix on its own; the key keeps a
       // conversation's requests together, so its prefix is found again (D276).
       cache: 'prompt_cache_key = UUIDv7 of the conversation',
-      // Fast mode, on the subscription backend only (D277).
-      serviceTier: !viaKey && serviceTier ? serviceTier : null,
+      // Fast mode, on the subscription backend only (D277). A key has its own
+      // switch on Model → Keys, and sends `priority` on every turn while on (D379).
+      serviceTier: platform
+        ? (keyRecord()?.fast === true ? 'priority' : null)
+        : (!viaKey && serviceTier ? serviceTier : null),
       contextSize: null,
+      ...(platform ? {
+        billing: `${who()}: its API organization's credits`,
+        ...(keyRecord()?.fast === true ? { serviceTierRate: 'platform priority price' } : {}),
+      } : {}),
     };
   }
 
@@ -171,13 +201,15 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
 
   async function* stream({ messages = [], system, tools, toolChoice, executeTool, effort: turnEffort, signal, model: reqModel, maxTokens, temperature, thinkingBudget, sessionId = null, promptCacheKey = null, serviceTier = null } = {}) {
     if (!connected()) {
-      yield errorEvent(new ProviderError('not_connected', 'Not signed in to Codex — connect it on the Subs tab.'));
+      yield errorEvent(platform
+        ? new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`)
+        : new ProviderError('not_connected', 'Not signed in to Codex — connect it on the Subs tab.'));
       return;
     }
 
     let token;
     try {
-      token = await accessToken({ home, account });
+      token = platform ? keyRecord().key : await accessToken({ home, account });
     } catch (err) {
       // The token endpoint refused the saved refresh token: the sign-in is
       // gone, said as the 401 below says it, with the way back.
@@ -189,8 +221,8 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       return;
     }
 
-    const stored = readSub(account, storeOpts);
-    const viaKey = isApiKey(token);
+    const stored = platform ? null : readSub(account, storeOpts);
+    const viaKey = platform ? false : isApiKey(token);
     const accountId = stored?.accountId;
     // One resolution for the body and for Overview: the model, the rung and the
     // temperature are read off `describe`, never worked out again here.
@@ -303,12 +335,17 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         inputItems.unshift({ role: 'system', content: system });
       }
 
-      const headers = {
-        authorization: `Bearer ${token}`,
-        'content-type': 'application/json',
-        'user-agent': subUserAgent(SUB_ID, { config, home, account }),
-      };
+      // A platform key sends its key and nothing that names a ChatGPT
+      // account or client: it is an ordinary API call.
+      const headers = platform
+        ? { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
+        : {
+            authorization: `Bearer ${token}`,
+            'content-type': 'application/json',
+            'user-agent': subUserAgent(SUB_ID, { config, home, account }),
+          };
       if (accountId) headers['ChatGPT-Account-Id'] = accountId;
+      const responsesUrl = platform ? `${OPENAI_API}/responses` : 'https://chatgpt.com/backend-api/codex/responses';
 
       const guard = createLoopGuard(REPEAT_LIMIT);
 
@@ -343,13 +380,15 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           ...(params.serviceTier ? { service_tier: params.serviceTier } : {}),
         };
         if (effort && effort !== 'none') {
-          reqBody.reasoning = { effort, summary: 'auto' };
+          reqBody.reasoning = summaryRefused ? { effort } : { effort, summary: 'auto' };
         }
 
         let res;
+        let spentText = null;
         for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+          spentText = null;
           try {
-            res = await fetch('https://chatgpt.com/backend-api/codex/responses', {
+            res = await fetch(responsesUrl, {
               method: 'POST',
               headers,
               body: JSON.stringify(reqBody),
@@ -377,7 +416,28 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
 
           if (res.ok) break;
 
-          if (res.status === 401 && attempt === 0) {
+          // A platform key's refusals that trying again cannot mend (D379).
+          if (platform && [400, 401, 403, 429].includes(res.status)) {
+            spentText = await res.text().catch(() => '');
+            if (res.status === 400 && !summaryRefused && reqBody.reasoning?.summary && /summar/i.test(spentText) && /verif/i.test(spentText)) {
+              // An unverified organization may not have reasoning summaries:
+              // asked without, at once, and never again from this provider.
+              summaryRefused = true;
+              delete reqBody.reasoning.summary;
+              attempt -= 1;
+              continue;
+            }
+            if (res.status === 401 || res.status === 403) {
+              yield errorEvent(new ProviderError('key_refused', `${who()} was refused (HTTP ${res.status}): replace it on Model → Keys. ${errorText(spentText)}`));
+              return;
+            }
+            if (res.status === 429 && outOfCredit(spentText)) {
+              yield errorEvent(new ProviderError('credits_exhausted', `${who()}: the API organization has no credit left (${errorText(spentText)}). Check Billing → Credit grants on platform.openai.com.`));
+              return;
+            }
+          }
+
+          if (!platform && res.status === 401 && attempt === 0) {
             try {
               const freshToken = await accessToken({ home, forceRefresh: true, account });
               if (freshToken && freshToken !== token) {
@@ -391,16 +451,16 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           const limited = res.status === 429;
           const wait = limited ? waitFor(res, attempt) : retryWaitFor(res, attempt);
           if (!wait || attempt >= attemptsFor(res.status) - 1) {
-            const text = await res.text().catch(() => '');
+            const text = spentText ?? await res.text().catch(() => '');
             const how = limited ? tooLong(res) : null;
             // Still 401 after the refresh above: the sign-in itself is gone,
             // and the way back is on the Subs tab, not in trying again.
             const expired = res.status === 401;
             const msg = how
-              ? `Codex is rate limited for ${how}. Try again later.`
+              ? `${who()} is rate limited for ${how}. Try again later.`
               : expired
                 ? `Codex sign-in expired: Refetch, or sign in again, on the Subs tab. (HTTP 401 ${text.slice(0, 200)})`
-                : `Codex: HTTP ${res.status} ${text.slice(0, 200)}`;
+                : `${who()}: HTTP ${res.status} ${text.slice(0, 200)}`;
             yield errorEvent(new ProviderError(limited ? 'rate_limited' : expired ? 'signin_expired' : 'backend_error', msg));
             return;
           }
@@ -561,7 +621,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         // Condense older tool results in-flight so long agentic loops stay within budget
         // The model's own window: a flat 1,050,000 put the half-window trigger
         // at 525,000 tokens whatever the model was (D278).
-        const contextLimit = subLimits(account, model, storeOpts)?.contextTokens ?? 272_000;
+        const contextLimit = (platform ? null : subLimits(account, model, storeOpts)?.contextTokens) ?? 272_000;
       compactResponsesTools(inputItems, { contextLimit });
       }
     } else {
@@ -769,6 +829,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
   }
 
   async function test() {
+    if (platform) return connected() ? { ok: true } : { ok: false, code: 'not_connected', detail: `${who()} is gone.` };
     if (!connected()) return { ok: false, code: 'not_connected', detail: 'Not signed in to Codex.' };
     try {
       await accessToken({ home, account });
@@ -789,7 +850,79 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
    * as a turn sends them, and the client's turn header. One more try on a
    * dropped connection, a 5xx, or a 401 after refreshing the token.
    */
-  async function generateImage({ prompt, aspectRatio = null, transparent = false, references = [], signal } = {}) {
+  async function generateImage(args = {}) {
+    if (platform) return generatePlatformImage(args);
+    return generateSubImage(args);
+  }
+
+  /**
+   * One picture through a platform key (D379): `/v1/images/generations`, or
+   * `/v1/images/edits` as multipart when there are pictures to change. Billed
+   * to the key's organization, so one try and no more, except a dropped
+   * connection or a 5xx before anything was made.
+   */
+  async function generatePlatformImage({ prompt, aspectRatio = null, transparent = false, references = [], signal } = {}) {
+    const record = keyRecord();
+    if (!record) throw new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`);
+    const edit = references.length > 0;
+    const fields = {
+      model: CODEX_IMAGE_MODEL,
+      prompt,
+      size: codexImageSize(aspectRatio),
+      quality: 'auto',
+      background: transparent ? 'transparent' : 'opaque',
+    };
+    const request = () => {
+      if (!edit) {
+        return { headers: { authorization: `Bearer ${record.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ ...fields, n: 1 }) };
+      }
+      const form = new FormData();
+      for (const [k, v] of Object.entries(fields)) form.append(k, v);
+      for (const [i, r] of references.entries()) {
+        const ext = r.mediaType.split('/')[1] === 'jpeg' ? 'jpg' : r.mediaType.split('/')[1];
+        form.append('image[]', new Blob([Buffer.from(r.data, 'base64')], { type: r.mediaType }), `reference-${i + 1}.${ext}`);
+      }
+      // No content-type: `fetch` writes the multipart boundary itself.
+      return { headers: { authorization: `Bearer ${record.key}` }, body: form };
+    };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const limit = AbortSignal.timeout(CODEX_IMAGE_TIMEOUT_MS);
+      let res;
+      try {
+        res = await fetch(`${OPENAI_API}/images/${edit ? 'edits' : 'generations'}`, {
+          method: 'POST',
+          ...request(),
+          signal: signal ? AbortSignal.any([signal, limit]) : limit,
+        });
+      } catch (err) {
+        if (signal?.aborted) throw new ProviderError('aborted', 'Stopped.');
+        if (attempt === 0 && !limit.aborted) continue;
+        throw new ProviderError('connection_failed', limit.aborted
+          ? `OpenAI made no picture within ${CODEX_IMAGE_TIMEOUT_MS / 1000} s.`
+          : `Could not reach OpenAI: ${err.message}`);
+      }
+      const text = await res.text();
+      if (!res.ok) {
+        if (res.status >= 500 && attempt === 0) continue;
+        if (res.status === 401 || res.status === 403) {
+          throw new ProviderError('key_refused', `${who()} was refused (HTTP ${res.status}): replace it on Model → Keys.`);
+        }
+        if (res.status === 429 && outOfCredit(text)) {
+          throw new ProviderError('credits_exhausted', `${who()}: the API organization has no credit left. Check Billing → Credit grants on platform.openai.com.`);
+        }
+        throw new ProviderError('image_failed', `OpenAI refused the picture (HTTP ${res.status}): ${errorText(text)}`);
+      }
+      let data;
+      try { data = JSON.parse(text); } catch { throw new ProviderError('image_failed', 'OpenAI answered with something that is not JSON.'); }
+      const b64 = data?.data?.[0]?.b64_json;
+      if (typeof b64 !== 'string' || !b64) throw new ProviderError('image_failed', 'OpenAI answered with no picture.');
+      const format = data.output_format === 'jpg' ? 'jpeg' : (data.output_format || 'png');
+      return { data: Buffer.from(b64, 'base64'), mediaType: `image/${format}`, model: CODEX_IMAGE_MODEL, size: data.size ?? null };
+    }
+    throw new ProviderError('image_failed', 'OpenAI made no picture.');
+  }
+
+  async function generateSubImage({ prompt, aspectRatio = null, transparent = false, references = [], signal } = {}) {
     if (!connected()) throw new ProviderError('not_connected', 'Not signed in to Codex — connect it on the Subs tab.');
     let token;
     try {
@@ -859,9 +992,9 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     throw new ProviderError('image_failed', 'Codex made no picture.');
   }
 
-  return {
+  const self = {
     name,
-    type: 'codex',
+    type: platform ? KEY_TYPE : 'codex',
     generateImage,
     supportsTools: true,
     count,
@@ -870,6 +1003,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     get models() {
       // The output ceiling rides here rather than on `describe`, which reports
       // only what a request carries — and no Codex request carries a cap.
+      if (platform) return offered().map((id) => ({ id, vendor: 'openai' }));
       return offered().map((id) => {
         const stated = subLimits(account, id, storeOpts);
         return { id, vendor: 'openai', contextTokens: stated?.contextTokens, maxOutputTokens: stated?.maxOutputTokens };
@@ -889,7 +1023,9 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       return {
         efforts: EFFORTS,
         effort: currentEffort(),
-        fastModels: offered().filter((id) => subLimits(account, id, storeOpts)?.fast === true),
+        // A key's Fast is its own switch on Model → Keys, not the Chat
+        // dropdown, so it offers none here (D379).
+        fastModels: platform ? [] : offered().filter((id) => subLimits(account, id, storeOpts)?.fast === true),
       };
     },
     describe,
@@ -897,4 +1033,8 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     test,
     setModel,
   };
+  // What a key is called on Model → Keys, read live so a rename shows at the
+  // next list. Defined, not spread: a spread reads a getter once.
+  if (platform) Object.defineProperty(self, 'label', { get: () => keyRecord()?.label ?? name, enumerable: true });
+  return self;
 }
