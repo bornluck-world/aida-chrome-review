@@ -104,6 +104,9 @@ test('a key\'s id is key- and its name\'s slug, numbered past one taken', () => 
 test('a key is shown by its last four characters and never in full', () => {
   assert.equal(maskKey(SECRET), 'sk-proj-…abcd');
   assert.equal(maskKey(`${SK}abcdefghijklmnop1234`), 'sk-…1234');
+  assert.equal(maskKey(`${SK}svcacct-abcdefghijklmnop1234`), 'sk-svcacct-…1234', 'a service account says so');
+  assert.equal(maskKey(`${SK}admin-abcdefghijklmnop1234`), 'sk-admin-…1234');
+  assert.equal(maskKey(`${SK}other-abcdefghijklmnop1234`), 'sk-…1234', 'an unknown kind is not shown');
   assert.equal(maskKey('short'), '…');
   const shown = publicKey({ id: 'key-a', label: 'A', key: SECRET, models: MODELS }, { selected: ['gpt-5.5'] });
   assert.equal(JSON.stringify(shown).includes(SECRET), false);

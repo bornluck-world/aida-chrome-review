@@ -20707,7 +20707,10 @@ tools, reasoning, `prompt_cache_key` and pictures work as they do there.
   `models` (`id`, `created`) from the last check. Never `config.json`.
 - The id is `key-` and the name's slug, numbered past one taken (`keyIdFrom`),
   fixed at Add; the name can change. Two keys may not share a name or a secret.
-- `publicKey` is all the panel ever gets: the last four (`sk-proj-…abcd`), the
+- `publicKey` is all the panel ever gets: the kind OpenAI writes into the key
+  (`proj`, `svcacct` or `admin`) and the last four (`sk-proj-…abcd`,
+  `sk-svcacct-…abcd`; asked for after a live test with a service-account key
+  showed only `sk-…`), the
   models with `modelKind` (chat, image, embedding, moderation, transcribe,
   speech, realtime, audio, video, search, legacy, other: a hint, never a
   gate), and the ticks.

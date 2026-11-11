@@ -87,11 +87,16 @@ export function removeKey(id, { home } = {}) {
   rmSync(file(id, home), { force: true });
 }
 
-/** `sk-…a1b2`: enough to tell two keys apart on your own screen. */
+/**
+ * `sk-proj-…a1b2`: enough to tell two keys apart on your own screen. The kind
+ * OpenAI writes into the key (project, service account, admin) is kept, since
+ * it says what the key is; nothing else of it is.
+ */
 export function maskKey(key) {
   const k = String(key ?? '');
   if (k.length < 12) return '…';
-  const head = k.startsWith('sk-proj-') ? 'sk-proj-' : (k.startsWith('sk-') ? 'sk-' : '');
+  const kind = k.match(/^sk-(proj|svcacct|admin)-/)?.[0];
+  const head = kind ?? (k.startsWith('sk-') ? 'sk-' : '');
   return `${head}…${k.slice(-4)}`;
 }
 
