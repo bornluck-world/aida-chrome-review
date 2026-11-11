@@ -1360,6 +1360,8 @@ function condenseRun(run) {
     // keep running. Carried for the reason the ids are.
     ...(typeof run.shell === 'string' && run.shell ? { shell: run.shell } : {}),
     ...(run.background ? { background: true } : {}),
+    // A picture it made (D378): where it is kept, so a reread draws it again.
+    ...(run.image ? { image: run.image } : {}),
   };
 }
 
@@ -3369,6 +3371,12 @@ function runTurn({ followId = null } = {}) {
             ...ended,
             ...(run.agent ? { agent: run.agent, output: run.output ?? '' } : {}),
           });
+          // A picture it already made (D378), for someone who opens the turn late.
+          const madeImage = run.image ?? kept?.image;
+          if (madeImage?.stored) {
+            runFor(run.jobId).image = madeImage;
+            addMadeImage(first.wrap, madeImage);
+          }
           const thought = run.thought ?? kept?.thought;
           if (thought) runFor(run.jobId).thought = thought;
           if (cards.has(run.jobId)) continue;
@@ -3799,6 +3807,12 @@ function runTurn({ followId = null } = {}) {
         }
         const run = runFor(event.jobId);
         Object.assign(run, { status, tone, ...(event.background ? { background: true } : {}) });
+        // A picture `generate_image` made (D378): shown at once, outside the
+        // box, which folds when the turn ends.
+        if (event.image?.stored) {
+          run.image = event.image;
+          addMadeImage(first.wrap, event.image);
+        }
         working.set('Waiting for the model');
         /*
          * The output is condensed here, where the command exits.
@@ -5063,6 +5077,7 @@ function strandedImages() {
 }
 
 function updateAttachmentUI() {
+  syncMadeImageTicks();
   const bar = el('attachmentBar');
   // No Tabs section: a tab is attached as its reference line in the draft and
   // nothing else, the way Page always was. The tag beside it was a second copy
@@ -5602,6 +5617,160 @@ function imageReference(item) {
   const name = item.savedName ?? item.name;
   return `Image on this machine: ${item.path}${name ? ` (${name})` : ''} · ${formatBytes(item.savedBytes ?? item.bytes)}`
     + ' — the same picture is attached to this message when the model can see.';
+}
+
+/* ---------- pictures `generate_image` made (D378) ---------- */
+
+/**
+ * Each made picture, read from the agent once: `{ blob }` or `{ error }`, by
+ * its stored name. A failed read is forgotten, so the next draw asks again.
+ */
+const madeImageReads = new Map();
+
+function madeImageBlob(image) {
+  if (!madeImageReads.has(image.stored)) {
+    madeImageReads.set(image.stored, send(MSG.UPLOAD_PREVIEW, { stored: image.stored }).then((res) => {
+      if (!res.ok || typeof res.data?.data !== 'string') {
+        madeImageReads.delete(image.stored);
+        return { error: explainReply(res) };
+      }
+      return { blob: blobFromBase64(res.data.data, res.data.mediaType || image.mediaType || 'image/png') };
+    }));
+  }
+  return madeImageReads.get(image.stored);
+}
+
+/** A turn's pictures: one strip between its box of commands and its reply. */
+function madeImageStrip(wrap) {
+  let strip = wrap.querySelector(':scope > .made-images');
+  if (!strip) {
+    strip = document.createElement('div');
+    strip.className = 'made-images';
+    wrap.querySelector(':scope > .bubble').before(strip);
+  }
+  return strip;
+}
+
+function addMadeImage(wrap, image) {
+  if (!wrap || !image?.stored) return;
+  const strip = madeImageStrip(wrap);
+  if ([...strip.children].some((fig) => fig.dataset.stored === image.stored)) return;
+  strip.append(madeImageFigure(image));
+}
+
+/**
+ * One made picture: the picture, which opens it whole; a tick that shows it to
+ * the model with the next message; what made it; and Save.
+ *
+ * The model is not shown it by default (D378): it was told the path, which is
+ * enough to change it, and a picture costs input tokens on every request it
+ * stays in. The tick is the person saying this one is worth that, once.
+ */
+function madeImageFigure(image) {
+  const fig = document.createElement('figure');
+  fig.className = 'made-image';
+  fig.dataset.stored = image.stored;
+
+  const frame = document.createElement('button');
+  frame.type = 'button';
+  frame.className = 'made-image-frame';
+  frame.title = 'Open the picture';
+  frame.setAttribute('aria-label', `Open ${image.name ?? 'the picture'}`);
+  const img = document.createElement('img');
+  img.alt = image.name ?? 'A picture the model made';
+  frame.append(img);
+
+  const caption = document.createElement('figcaption');
+  const tick = document.createElement('label');
+  tick.className = 'made-image-tick';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.checked = attachedTabsContext.some((item) => item.madeFrom === image.stored);
+  tick.title = 'Attach this picture to your next message, so the model sees it. It is not sent otherwise.';
+  tick.append(box, document.createTextNode('Show the model next message'));
+  const facts = document.createElement('span');
+  facts.className = 'made-image-facts';
+  facts.textContent = [image.edited ? 'Changed' : null, image.model, formatBytes(image.bytes)].filter(Boolean).join(' · ');
+  const save = document.createElement('button');
+  save.type = 'button';
+  save.className = 'linky';
+  save.textContent = 'Save';
+  save.title = `Save ${image.name ?? 'the picture'}`;
+  caption.append(tick, facts, save);
+  fig.append(frame, caption);
+
+  madeImageBlob(image).then(({ blob, error }) => {
+    if (blob) {
+      img.src = URL.createObjectURL(blob);
+      return;
+    }
+    fig.classList.add('is-missing');
+    frame.disabled = true;
+    box.disabled = true;
+    const why = document.createElement('span');
+    why.className = 'made-image-missing';
+    why.textContent = `The picture could not be shown: ${error}`;
+    img.replaceWith(why);
+  });
+  frame.addEventListener('click', async () => {
+    const { blob } = await madeImageBlob(image);
+    if (blob) openBlob(blob);
+  });
+  save.addEventListener('click', () => downloadManageFile({ stored: image.stored, name: image.name }));
+  box.addEventListener('change', async () => {
+    const ok = await setImageForNext(image, box.checked);
+    if (!ok) box.checked = false;
+  });
+  return fig;
+}
+
+/**
+ * Tick or untick a made picture for the next message (D378).
+ *
+ * Ticked, it joins the attachments as a picture pasted in would, with its line
+ * in the draft; sending spends it as it spends any picture, and the tick
+ * clears with it (`syncMadeImageTicks`). Unticked, both go.
+ */
+async function setImageForNext(image, on) {
+  if (!on) {
+    const was = attachedTabsContext.find((item) => item.madeFrom === image.stored);
+    attachedTabsContext = attachedTabsContext.filter((item) => item.madeFrom !== image.stored);
+    if (was) {
+      const line = imageReference(was);
+      if (input.value.includes(line)) {
+        input.value = input.value.replace(`${line}\n\n`, '').replace(line, '');
+        input.dispatchEvent(new Event('input'));
+      }
+    }
+    updateAttachmentUI();
+    return true;
+  }
+  if (attachedTabsContext.some((item) => item.madeFrom === image.stored)) return true;
+  const { blob, error } = await madeImageBlob(image);
+  if (!blob) {
+    notice(`Could not attach ${image.name ?? 'the picture'}: ${error}`);
+    return false;
+  }
+  const item = await prepareImage(blob, image.name ?? 'picture');
+  const kept = {
+    ...item, blob, path: image.path, url: image.path, savedName: image.name, savedBytes: image.bytes, madeFrom: image.stored,
+  };
+  attachedTabsContext = [...attachedTabsContext, kept];
+  const line = imageReference(kept);
+  if (!input.value.includes(line)) {
+    input.value = `${line}\n\n${input.value.replace(/^\s+/, '')}`;
+    input.dispatchEvent(new Event('input'));
+  }
+  updateAttachmentUI();
+  return true;
+}
+
+/** Every made picture's tick, as the attachments say: sending or removing one unticks it. */
+function syncMadeImageTicks() {
+  for (const fig of document.querySelectorAll('.made-image')) {
+    const box = fig.querySelector('.made-image-tick input');
+    if (box) box.checked = attachedTabsContext.some((item) => item.madeFrom === fig.dataset.stored);
+  }
 }
 
 /**
@@ -8378,6 +8547,10 @@ function drawRuns(t, runs) {
     }
     blocks.push([...reasoned([run]), replayToolCard(run)]);
   }
+
+  // Pictures the turn made (D378), every one, beside the box rather than in
+  // it: the box folds, and a picture is what the turn was for.
+  for (const run of runs) if (run.image?.stored) addMadeImage(t.wrap, run.image);
 
   const shown = blocks.slice(-RUNS_DRAWN);
   const hidden = blocks.length - shown.length;

@@ -74,6 +74,12 @@ function runStatus(run) {
   return `Exit ${run.exitCode ?? 'none'}`;
 }
 
+/** A made picture as the transcript keeps it: where it is, never its bytes. */
+function imageRecord(image) {
+  const keep = ['stored', 'path', 'name', 'mediaType', 'bytes', 'model', 'edited'];
+  return Object.fromEntries(keep.filter((k) => image[k] !== undefined && image[k] !== null).map((k) => [k, image[k]]));
+}
+
 export function runRecord(run, output) {
   const denied = run.state === 'denied';
   // `failed`: it never got as far as an exit code — a window that would not
@@ -97,6 +103,9 @@ export function runRecord(run, output) {
     // A subagent call: who answered, and how it ended in words rather than as
     // an exit code it never had (chat/delegate.js).
     ...(run.agent ? { agent: agentRecord(run.agent) } : {}),
+    // A picture it made (D378): where it is kept, so a reopened transcript
+    // draws it again.
+    ...(run.image ? { image: imageRecord(run.image) } : {}),
     ...(run.agent && run.state === 'finished'
       ? { status: `Agent: ${run.status ?? (bad ? 'failed' : 'done')}`, tone: bad ? 'bad' : 'ok' }
       : {}),

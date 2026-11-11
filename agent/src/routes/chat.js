@@ -906,7 +906,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
     for (const t of tools) offered.add(t.name);
   };
   const house = session?.id
-    ? createHouseCalls(ctx, { turn, sessionId: session.id, refresh: rebuildOwnTools })
+    ? createHouseCalls(ctx, { turn, sessionId: session.id, refresh: rebuildOwnTools, provider })
     : null;
   /*
    * The room this turn has left in its model's window, in tokens, for

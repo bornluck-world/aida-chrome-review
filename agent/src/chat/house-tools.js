@@ -4,6 +4,7 @@ import { agentLimits, attachedAgents, agentName, hintOf } from './delegate.js';
 import { SchedulerError } from './scheduler.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { log } from '../logger.js';
+import { IMAGE_TOOL, canMakeImages, imageTool, makeImage } from './images.js';
 
 /**
  * Tools that change the conversation itself, not the machine (D313).
@@ -39,7 +40,7 @@ export const UPDATE_TOOL = 'update_task';
 export const UPDATE_AGENT_TOOL = 'update_agent';
 export const REMOVE_AGENT_TOOL = 'remove_agent';
 export const HOUSE_TOOLS = new Set([
-  ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL,
+  ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, IMAGE_TOOL,
 ]);
 
 /** How many tasks one turn may add: a scheduled prompt must not breed. */
@@ -421,6 +422,9 @@ export function houseTools(ctx, session, { delegated = false, provider = null } 
       if (tool) out.push(tool);
     }
   }
+  // Wherever the model's own subscription can make a picture (D378): Codex and
+  // Antigravity. No tick: asking for a picture is asking for this.
+  if (canMakeImages(provider)) out.push(imageTool(provider));
   return out;
 }
 
@@ -440,20 +444,21 @@ async function announceSettings(ctx, id, metaAtBefore) {
  * `refresh` rebuilds the turn's tool list after a change. The per-turn task
  * count lives here, so it is one turn's and not the conversation's.
  */
-export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {} }) {
+export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, provider = null }) {
   let added = 0;
 
   const call = (name, input, fn) => {
     const jobId = `h-${randomUUID()}`;
     const command = `${name} ${oneLine(JSON.stringify(input ?? {}), 300)}`;
     turn.emit({ type: 'tool_started', jobId, command });
-    const done = (payload, note) => {
+    // `extra` rides on the end event: a picture's record (D378).
+    const done = (payload, note, extra = {}) => {
       const ok = ['added', 'created', 'scheduled', 'listed', 'updated', 'removed'].includes(payload.status);
       const output = JSON.stringify(payload, null, 2);
       // The answer drawn in the card as a command's output is, and carried on
       // the end for the record, which has no job to read it from.
       turn.emit({ type: 'tool_output', jobId, stream: 'stdout', text: output });
-      turn.emit({ type: 'tool_finished', jobId, exitCode: ok ? 0 : 1, note, output });
+      turn.emit({ type: 'tool_finished', jobId, exitCode: ok ? 0 : 1, note, output, ...extra });
       log.info('house_tool', { tool: name, sessionId, status: payload.status });
       return { content: output, isError: !ok };
     };
@@ -817,9 +822,19 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {} }) {
     });
   }
 
+  /** A picture, made by the conversation's own subscription (D378). */
+  async function generateImage(input) {
+    return call(IMAGE_TOOL, input, async (done) => {
+      const { payload, image, note } = await makeImage({ provider, input, signal: turn.signal, home: ctx.config.home });
+      if (image) log.info('image_made', { sessionId, bytes: image.bytes, model: image.model, edited: Boolean(image.edited) });
+      return done(payload, note, image ? { image } : {});
+    });
+  }
+
   return {
     /** Run a house tool by name, or null when the name is not one. */
     run(name, input) {
+      if (name === IMAGE_TOOL) return generateImage(input);
       if (name === ADD_AGENT_TOOL) return addAgent(input);
       if (name === UPDATE_AGENT_TOOL) return updateAgent(input);
       if (name === REMOVE_AGENT_TOOL) return removeAgent(input);

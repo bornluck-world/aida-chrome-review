@@ -374,6 +374,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D375](#d375) | A scheduled task's chosen model has its effort and cache length beside it | 2026-11-04 |
 | [D376](#d376) | The Tabs picker gets a keyword search over title, URL and id | 2026-11-11 |
 | [D377](#d377) | An added endpoint's name can be changed, its id is made from the name at Add, and it can send custom headers | 2026-11-11 |
+| [D378](#d378) | Codex and Antigravity conversations can make and change pictures with `generate_image`, shown in the chat and shown to the model only when ticked | 2026-11-11 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -20565,3 +20566,119 @@ Checked:
   the title using the id.
 - **Full suite:** 2,157 total, 2,143 passing, 0 failing, 14 skipped.
 - **Live:** needs an agent restart and an extension reload.
+
+## D378
+
+**Codex and Antigravity conversations can make and change pictures with `generate_image`, shown in the chat and shown to the model only when ticked.** 2026-11-11.
+
+Asked: "antigravity and openai can read and generate image, correct?", then
+"now have 2 session for image generation; 1 in vscode codex -> using luna;
+another 1 in antigravity ide -> using gemini 3.8 flash high; u can observe them
+and implement in aida". Chosen in the questions: only Codex and Antigravity
+conversations get the tool; the picture goes back to the model only when the
+person ticks it, for the next message only; generate and edit both; live calls
+allowed to confirm the requests.
+
+**What the two clients do** (docs/image-generation-findings.md): neither chat
+model draws. Each client offers its model a tool and makes the picture itself
+with a second call, Codex to `…/backend-api/codex/images/generations` with
+`gpt-image-2`, Antigravity to `v1internal:generateContent` with the image model
+`fetchAvailableModels` names in `imageGenerationModelIds`. Read from the
+clients' own transcripts and logs on this machine, the Codex client's open
+source, and the `agy` binary's strings; then one live call on each (a red
+circle; Codex 12.8 s, a 992 KB PNG; Antigravity 85 s, a 71 KB JPEG, its first
+attempt unanswered after 75 s as the IDE's had been after 60 s).
+
+**The tool** (`agent/src/chat/images.js`, `chat/house-tools.js`):
+- `generate_image({ prompt, aspect_ratio?, reference_images?, transparent_background? })`,
+  a house tool offered when the conversation's provider has a
+  `generateImage` method; not to a conversation running as an agent.
+  `transparent_background` only on Codex.
+- `readReferences`: up to 5 paths, each resolved through links and required
+  to be inside `.aida/uploads/` and a PNG, JPEG, WebP or GIF by its bytes, at
+  most 20 MB. The tool sends what it reads to the vendor, so a path the model
+  writes must not reach any other file. Both a made picture and an attached one
+  are kept there.
+- `makeImage`: checks the call, asks the provider, types what came back by its
+  bytes, saves it with `saveUpload` under a name from the prompt, and returns
+  `{ payload, image, note }`. The model reads the payload: the path, type,
+  size, model and seconds, never the picture. Every failure is a payload
+  (`refused`, `failed`, `stopped`), never a throw.
+- The house call's `tool_finished` carries `image` (stored name, path, name,
+  type, bytes, model, and `edited` paths); `turns.js` keeps it on the run, and
+  the scribe writes it on the reply's run record (`imageRecord`, those keys
+  only).
+
+**The providers:**
+- `codex.js` `generateImage`: `images/generations`, or `images/edits` with
+  `images: [{ image_url: data URL }]`; body `prompt`, `model: gpt-image-2`,
+  `background` transparent or opaque, `quality: auto`, `size` from the shape
+  (`codexImageSize`: 1024x1024, 1536x1024, 1024x1536, else auto). Headers: the
+  turn's own (token, `ChatGPT-Account-Id`, User-Agent) and
+  `x-codex-image-turn-id`. 180 s; one more try on a dropped connection, a 5xx,
+  or a 401 after a refresh; an API key is refused.
+- `antigravity.js` `generateImage`: the image model from
+  `fetchAvailableModels`, asked at most hourly per account, else
+  `gemini-3.1-flash-image`; the usual envelope with `responseModalities:
+  ["IMAGE"]` and `imageConfig.aspectRatio` when a shape is asked; pictures to
+  change as `inlineData` parts ahead of the text. Three tries of 60 s each, as
+  the IDE's own pattern; a 401 refreshes once; a 429 or a quota message is said
+  at once; words instead of a picture are the reason given.
+- Both take Stop through the turn's signal.
+
+**Panel** (`extension/sidepanel/panel.js`, `panel.css`):
+- `addMadeImage`: a strip of pictures between the turn's box of commands and
+  its reply, once per picture; drawn live from `tool_finished`, on a reread
+  from the run (`drawRuns`), and on joining a running turn. Outside the box,
+  which folds when the turn ends.
+- `madeImageFigure`: the picture (read once through the uploads preview route,
+  a button that opens it whole), the tick **Show the model next message**, the
+  model and size, and Save. A picture no longer on the agent says so and
+  cannot be ticked.
+- `setImageForNext`: ticked, the picture joins the attachments as a pasted
+  one does (`madeFrom`), with its line in the draft; sending spends it, and
+  `syncMadeImageTicks`, called from `updateAttachmentUI`, unticks it. Unticked,
+  the attachment and the line go.
+- `condenseRun` carries `image`, so the panel's own saves keep it.
+
+**Not in this:** a made picture is not offered to other providers (a Claude
+conversation would need to borrow a subscription); GIF output; the Codex
+client's "last N pictures" form of reference.
+
+**README:** "Pictures", new, under Providers. **docs:**
+`image-generation-findings.md`, new.
+
+Checked:
+- **Tests:**
+  - `image-generation.test.js`, 19 new: the tool's shape and where it is
+    offered; typing by bytes and the file name; Codex sizes; references only
+    from uploads, links followed, pictures only, at most 5; a made picture
+    saved and the model told the path, not shown it; a change handing the
+    references on; refusals and failures as payloads; the house call's event;
+    the run record keeping no bytes; Codex's generations and edits requests,
+    headers, retry and refusal; Antigravity's named model, its cache, the
+    request's fields and part order, the retry after an unanswered try, the
+    fallback model, a spent quota and a declining model; Stop; and a whole
+    turn through `/chat`: offered, saved, on the event, read as a path, kept
+    on the reply.
+  - `made-image-ui.test.js`, 5 new: the strip's place and drawing once; the
+    tick attaching with its line, once, and clearing when sent; unticking; a
+    missing picture; and the live, reread and rejoin paths, the sync, and the
+    CSS.
+- **Mutation-checked:** 45 mutations, each caught: references from anywhere,
+  through a link, of any type, or more than 5; the type trusted; an empty
+  prompt or any shape let through; Stop said as a failure; transparency
+  dropped or offered everywhere; the tool offered to every provider or to
+  none; not dispatched, or the provider not passed; the picture missing from
+  the event, the turn, the record, or kept with its bytes; on Codex the edit
+  pictures, the edits route, the background, the turn header, the account
+  header, the 5xx retry, Stop retried, and the size; on Antigravity the named
+  model, its cache, the part order, the modality, a shape always sent, a quota
+  retried, no retry after an unanswered try, and the reason dropped; and in
+  the panel the live, reread and rejoin drawing, the picture dropped from a
+  save, the ticks not synced or synced wrong, a picture drawn twice, ticked
+  twice, kept when unticked, tickable when missing, and the strip after the
+  reply.
+- **Full suite:** 2,181 total, 2,167 passing, 0 failing, 14 skipped.
+- **Live:** the two confirming calls above. The tool through a real turn needs
+  an agent restart and an extension reload.

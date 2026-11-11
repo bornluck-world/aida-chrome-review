@@ -9,6 +9,7 @@ import { accessToken, forgetAccess } from '../subs/antigravity/auth.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { flatten } from './content.js';
 import { parseSSE } from './sse.js';
+import { log } from '../logger.js';
 
 /**
  * A conversation's id as the IDE's `request.sessionId`: a signed 64-bit
@@ -347,6 +348,22 @@ function toGeminiToolConfig(choice) {
   }
   return { functionCallingConfig: { mode: 'AUTO' } };
 }
+
+/**
+ * Pictures, as the IDE makes them (D378): `generateContent`, not the streaming
+ * call, with the model the server names in `imageGenerationModelIds`. This one
+ * when it names none or cannot be asked (docs/image-generation-findings.md).
+ */
+export const ANTIGRAVITY_IMAGE_MODEL = 'gemini-3.1-flash-image';
+/**
+ * Per attempt. The first attempt often never answers: the IDE's own call
+ * timed out waiting for headers at about 60 s and was answered 11 s into its
+ * retry, and the confirming call did the same. A short wait and another try
+ * gets the picture sooner than one long wait.
+ */
+export const ANTIGRAVITY_IMAGE_ATTEMPT_MS = 60_000;
+export const ANTIGRAVITY_IMAGE_ATTEMPTS = 3;
+const IMAGE_MODEL_TTL_MS = 60 * 60 * 1000;
 
 export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
   // The IDE, or the CLI on the same backend under its own header (D345).
@@ -757,10 +774,113 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     return { name, model: next, changed };
   }
 
+  const imageHeaders = (token) => ({
+    authorization: `Bearer ${token}`,
+    'content-type': 'application/json',
+    'user-agent': subUserAgent(type, { config, home, account }),
+    ...(c.apiClient ? { 'x-goog-api-client': c.apiClient } : {}),
+  });
+
+  /** The image model the server names for this account, asked at most hourly. */
+  let imageModelKnown = null;
+  async function imageModel(token, signal) {
+    if (imageModelKnown && Date.now() - imageModelKnown.at < IMAGE_MODEL_TTL_MS) return imageModelKnown.id;
+    try {
+      const limit = AbortSignal.timeout(20_000);
+      const res = await fetch(`${c.apiBase}/v1internal:fetchAvailableModels`, {
+        method: 'POST',
+        headers: imageHeaders(token),
+        body: '{}',
+        signal: signal ? AbortSignal.any([signal, limit]) : limit,
+      });
+      const named = res.ok ? (await res.json())?.imageGenerationModelIds?.[0] : null;
+      if (typeof named === 'string' && named) {
+        imageModelKnown = { id: named, at: Date.now() };
+        return named;
+      }
+    } catch { /* the fallback answers */ }
+    return ANTIGRAVITY_IMAGE_MODEL;
+  }
+
+  /**
+   * One picture (D378). Pictures to change go in the same message, ahead of
+   * the words, as the IDE sends an attachment. Up to three tries of a minute
+   * each, a 401 refreshing the token first; a spent quota is said at once.
+   */
+  async function generateImage({ prompt, aspectRatio = null, references = [], signal } = {}) {
+    if (!connected()) throw new ProviderError('not_connected', 'Not signed in to Antigravity — connect it on the Subs tab.');
+    let token = await accessToken({ home, account });
+    const model = await imageModel(token, signal);
+    const body = {
+      project: c.project,
+      model,
+      userAgent: 'antigravity',
+      requestType: 'agent',
+      request: {
+        contents: [{
+          role: 'user',
+          parts: [...references.map((r) => ({ inlineData: { mimeType: r.mediaType, data: r.data } })), { text: prompt }],
+        }],
+        generationConfig: {
+          responseModalities: ['IMAGE'],
+          ...(aspectRatio ? { imageConfig: { aspectRatio } } : {}),
+        },
+      },
+    };
+    let lastProblem = 'no answer';
+    for (let attempt = 0; attempt < ANTIGRAVITY_IMAGE_ATTEMPTS; attempt += 1) {
+      const limit = AbortSignal.timeout(ANTIGRAVITY_IMAGE_ATTEMPT_MS);
+      let res;
+      try {
+        res = await fetch(`${c.apiBase}/v1internal:generateContent`, {
+          method: 'POST',
+          headers: imageHeaders(token),
+          body: JSON.stringify(body),
+          signal: signal ? AbortSignal.any([signal, limit]) : limit,
+        });
+      } catch (err) {
+        if (signal?.aborted) throw new ProviderError('aborted', 'Stopped.');
+        lastProblem = limit.aborted ? `no answer within ${ANTIGRAVITY_IMAGE_ATTEMPT_MS / 1000} s` : err.message;
+        log.info('antigravity_image_retry', { attempt: attempt + 1, waited: limit.aborted });
+        continue;
+      }
+      if (res.status === 401 && attempt === 0) {
+        token = await accessToken({ home, account, forceRefresh: true });
+        continue;
+      }
+      const text = await res.text();
+      let data = null;
+      try { data = JSON.parse(text); } catch { /* said below */ }
+      if (!res.ok) {
+        const detail = data?.error?.message ?? text.slice(0, 300);
+        if (res.status === 429 || /quota/i.test(detail)) {
+          throw new ProviderError('quota_exhausted', `Antigravity's picture quota is spent: ${detail}`);
+        }
+        lastProblem = `HTTP ${res.status}: ${detail}`;
+        if (res.status >= 500) continue;
+        throw new ProviderError(res.status === 401 ? 'signin_expired' : 'image_failed', `Antigravity refused the picture (${lastProblem})`);
+      }
+      const parts = (data?.response ?? data)?.candidates?.[0]?.content?.parts ?? [];
+      const picture = parts.find((p) => typeof p?.inlineData?.data === 'string' && p.inlineData.data);
+      if (!picture) {
+        // A model that declines answers in words, which are the reason.
+        const said = parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join(' ').trim();
+        throw new ProviderError('image_failed', said ? `No picture: ${said.slice(0, 300)}` : 'Antigravity answered with no picture.');
+      }
+      return {
+        data: Buffer.from(picture.inlineData.data, 'base64'),
+        mediaType: picture.inlineData.mimeType || 'image/png',
+        model: (data?.response ?? data)?.modelVersion || model,
+      };
+    }
+    throw new ProviderError('image_failed', `Antigravity made no picture after ${ANTIGRAVITY_IMAGE_ATTEMPTS} tries (${lastProblem}).`);
+  }
+
   return {
     name,
     count(text) { return estimateTokens(text); },
     type,
+    generateImage,
     get model() {
       return currentModel();
     },

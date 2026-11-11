@@ -1052,6 +1052,32 @@ without the model that failed.
   sees everything so far, commands and their output included.
 - Not offered when the problem is the panel, the pairing or the agent itself.
 
+### Pictures
+
+A conversation on a **Codex** or **Antigravity** model can make pictures: its
+model is offered a `generate_image` tool, and the agent makes the picture with
+that conversation's own subscription, the way each vendor's own client does
+([D378](SUMMARIZE.md#d378), [findings](docs/image-generation-findings.md)).
+
+- **Codex** asks `gpt-image-2` (`…/codex/images/generations`, or `/edits` to
+  change a picture). About 15–30 s.
+- **Antigravity** asks the image model the server names for the account
+  (`gemini-3.1-flash-image` today) through `generateContent`. Its first try
+  often never answers, so each try gets a minute and there are three; about
+  1–1½ minutes in all.
+- **To change a picture**, ask for the change: the model passes the earlier
+  picture's path back as a reference. Only pictures in `.aida/uploads/` can be
+  used, which is where a made picture and one you attach are both kept, so a
+  path the model writes can't send another file on the machine to the vendor.
+- **What the model sees.** It is told where the picture was saved, not shown
+  it: a picture costs input tokens on every later request it stays in. Each
+  picture in the chat has a tick, **Show the model next message**: ticked, it
+  goes with your next message as an attached picture, once, and the tick
+  clears when you send.
+- Pictures appear between the turn's commands and its reply, and open whole
+  on a click. They are saved in `.aida/uploads/`, listed in Manage → Files,
+  and kept on the reply, so a reopened conversation shows them again.
+
 ### Agents
 
 Any conversation can be attached to another as a **subagent**. Open **Agents**

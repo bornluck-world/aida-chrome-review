@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { subUserAgent } from '../subs/user-agent.js';
 import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
 import { accessToken } from '../subs/codex/auth.js';
@@ -21,6 +23,22 @@ const CODEX_ALIASES = {
 
 function toWireModel(id) {
   return CODEX_ALIASES[id] || id;
+}
+
+/**
+ * The image endpoint the Codex client uses (D378), measured: one JSON body,
+ * `gpt-image-2`, and the picture back as base64 (docs/image-generation-findings.md).
+ */
+export const CODEX_IMAGE_MODEL = 'gpt-image-2';
+export const CODEX_IMAGE_TIMEOUT_MS = 180_000;
+const CODEX_IMAGES = 'https://chatgpt.com/backend-api/codex/images';
+
+/** A shape as one of the sizes the image model makes; `auto` lets it choose. */
+export function codexImageSize(aspectRatio) {
+  if (aspectRatio === '1:1') return '1024x1024';
+  if (aspectRatio === '3:2' || aspectRatio === '4:3' || aspectRatio === '16:9') return '1536x1024';
+  if (aspectRatio === '2:3' || aspectRatio === '3:4' || aspectRatio === '9:16') return '1024x1536';
+  return 'auto';
 }
 
 /** A platform API key rather than a ChatGPT session token, which is a JWT. */
@@ -765,9 +783,86 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     return { name, model: next, changed: true };
   }
 
+  /**
+   * One picture, from the endpoint the Codex client calls (D378): generations,
+   * or edits when there are pictures to change. Its own sign-in and headers,
+   * as a turn sends them, and the client's turn header. One more try on a
+   * dropped connection, a 5xx, or a 401 after refreshing the token.
+   */
+  async function generateImage({ prompt, aspectRatio = null, transparent = false, references = [], signal } = {}) {
+    if (!connected()) throw new ProviderError('not_connected', 'Not signed in to Codex — connect it on the Subs tab.');
+    let token;
+    try {
+      token = await accessToken({ home, account });
+    } catch (err) {
+      throw new ProviderError('signin_expired', `Codex sign-in expired: sign in again, or Refetch, on the Subs tab. (${err.message})`);
+    }
+    if (isApiKey(token)) {
+      throw new ProviderError('unsupported', 'Pictures are made through a Codex sign-in, not an API key.');
+    }
+    const accountId = readSub(account, storeOpts)?.accountId;
+    const edit = references.length > 0;
+    const body = {
+      ...(edit ? { images: references.map((r) => ({ image_url: `data:${r.mediaType};base64,${r.data}` })) } : {}),
+      prompt,
+      model: CODEX_IMAGE_MODEL,
+      background: transparent ? 'transparent' : 'opaque',
+      quality: 'auto',
+      size: codexImageSize(aspectRatio),
+    };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const headers = {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'user-agent': subUserAgent(SUB_ID, { config, home, account }),
+        'x-codex-image-turn-id': randomUUID(),
+        ...(accountId ? { 'ChatGPT-Account-Id': accountId } : {}),
+      };
+      const limit = AbortSignal.timeout(CODEX_IMAGE_TIMEOUT_MS);
+      let res;
+      try {
+        res = await fetch(`${CODEX_IMAGES}/${edit ? 'edits' : 'generations'}`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+          signal: signal ? AbortSignal.any([signal, limit]) : limit,
+        });
+      } catch (err) {
+        if (signal?.aborted) throw new ProviderError('aborted', 'Stopped.');
+        if (attempt === 0) continue;
+        throw new ProviderError('connection_failed', limit.aborted
+          ? `Codex made no picture within ${CODEX_IMAGE_TIMEOUT_MS / 1000} s.`
+          : `Could not reach Codex: ${err.message}`);
+      }
+      if (res.status === 401 && attempt === 0) {
+        try {
+          token = await accessToken({ home, forceRefresh: true, account });
+          continue;
+        } catch { /* said below, as the 401 it is */ }
+      }
+      const text = await res.text();
+      if (!res.ok) {
+        if (res.status >= 500 && attempt === 0) continue;
+        let detail = text.slice(0, 300);
+        try { detail = JSON.parse(text)?.error?.message ?? JSON.parse(text)?.detail ?? detail; } catch { /* as text */ }
+        throw new ProviderError(res.status === 401 ? 'signin_expired' : 'image_failed', res.status === 401
+          ? 'Codex sign-in expired: sign in again, or Refetch, on the Subs tab.'
+          : `Codex refused the picture (HTTP ${res.status}): ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`);
+      }
+      let data;
+      try { data = JSON.parse(text); } catch { throw new ProviderError('image_failed', 'Codex answered with something that is not JSON.'); }
+      const b64 = data?.data?.[0]?.b64_json;
+      if (typeof b64 !== 'string' || !b64) throw new ProviderError('image_failed', 'Codex answered with no picture.');
+      const format = data.output_format === 'jpg' ? 'jpeg' : (data.output_format || 'png');
+      return { data: Buffer.from(b64, 'base64'), mediaType: `image/${format}`, model: CODEX_IMAGE_MODEL, size: data.size ?? null };
+    }
+    throw new ProviderError('image_failed', 'Codex made no picture.');
+  }
+
   return {
     name,
     type: 'codex',
+    generateImage,
     supportsTools: true,
     count,
     get model() { return currentModel(); },

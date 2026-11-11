@@ -282,6 +282,8 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
             ...(event.agent ? { agent: event.agent } : {}),
             ...(typeof event.output === 'string' ? { output: event.output } : {}),
             ...(typeof event.status === 'string' ? { status: event.status } : {}),
+            // A picture `generate_image` made (D378), for the card to draw.
+            ...(event.image && typeof event.image === 'object' ? { image: event.image } : {}),
             state: event.type === 'tool_denied' ? 'denied' : 'finished',
           });
         }

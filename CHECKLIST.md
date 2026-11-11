@@ -37,6 +37,9 @@ Difficulty, on each point:
 - **easy** · A `userAgent` stated in `config.json` under `subs.<type>` is never sent while the account's record (`.aida/subs/<id>.json`) has its own, because `subUserAgent` reads the record first, then config, then what it can work out from the installed client (`agent/src/subs/user-agent.js`). Seen 2026-11-11: `subs.antigravity.userAgent` says `os_type=windows`, but the IDE sends the record's `os_type=darwin`. There's no `subs["antigravity-cli"]` entry at all; the CLI sends its records' `antigravity/cli/1.4.7 (…; cl=1006008713; auth_method=consumer)`, worked out from the 1.4.7 floor because no `agy` is installed. The order is deliberate (D188, "A subscription writes down which client it claims to be": config is a fallback, not a pin, so Refresh can pick up a client update), so the fix is to make it visible: show on the subscription card which value is being sent and where it came from, and say when a config value is shadowed by the record. Today the only way to use the config value is to delete `userAgent` from the record by hand
 - **hard** · The Claude billing line's suffix: derived from the first user message (2.1.289 sent `81d`, `f4d` and `69e` in one capture, the same for the same message whatever the model); a fixed `81d` is sent for now — D275 (needs reverse engineering of the CLI first)
 
+- **easy** · A refused Codex token refresh is reported as `Codex token request failed: [object Object]`: the error body's object is put in the message as it is (`agent/src/subs/codex/auth.js`, `tokenRequest`). Say its `error_description` or `error`. Seen 2026-11-11 on the first Codex account, whose saved refresh token no longer works (the D357 shared-login case); that account needs Refetch or a new sign-in — D378
+- **easy** · `agy` is installed at `~/.gemini/bin/agy` (1.5.5 on this machine), which `cliPaths` does not look in (`agent/src/subs/antigravity/cli.js`), so the CLI's User-Agent still says the 1.4.7 floor. Add the path, then check that 1.5.5's header is answered and capture its `cl=` build — D378
+
 ## test(windows)
 
 - **easy** · Run the whole suite on Windows to confirm D373's fix to "upload leaves a guard too" (`agent/test/browser-dialogs.test.js`), which now passes `fileURLToPath(import.meta.url)` instead of a URL's `pathname` (`/D:/…`). macOS cannot tell the two apart. D332 last had the suite passing on Windows — D373
@@ -52,6 +55,12 @@ Difficulty, on each point:
 - **hard** · Fork mode: run a call on a copy of the child, so its history is left alone and a busy child can still be asked — D265
 - **hard** · `ask_agent` for an MCP peer, outside → AIDA: Claude Code or Codex, connected to AIDA's `/mcp` server, gets a tool to ask one of AIDA's conversations and get its answer back. Today a peer gets only shell and browser tools (`agent/src/mcp/server.js`), set per peer in `config.mcp.peers`, so it needs its own per-peer switch, and a say in which conversations a peer may ask — D265
 - **hard** · `ask_agent` for an MCP peer, AIDA → outside: an outside MCP server or agent attached as one of a conversation's agents (`#aN`), asked the way a conversation is. AIDA has no MCP client yet, so this starts with one: connecting, listing what the server offers, and what an answer is when it is not a chat reply — D265
+
+## feat(images)
+
+- **medium** · Pictures for a conversation on another model (Claude, an endpoint): borrow a connected Codex or Antigravity subscription, chosen in a setting — D378
+- **easy** · The Codex client's other ways: GIF output (`output_format: "gif"`, `frame_count`, `frame_duration_ms`) and "the last N pictures in the conversation" as references (`num_last_images_to_include`) — D378
+- **easy** · `generate_image` for a conversation running as another's agent (today `houseTools` offers no house tool when delegated) — D378
 
 ## feat(subs)
 

@@ -1,0 +1,179 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+/**
+ * The panel's side of `generate_image` (D378): the picture beside the turn's
+ * box, and the tick that shows it to the model with the next message only.
+ * The panel's own functions, lifted and run (D139) over a small DOM.
+ */
+
+const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+const panelCss = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+const source = (name) => {
+  let at = panelJs.indexOf(`\nfunction ${name}(`);
+  if (at < 0) at = panelJs.indexOf(`\nasync function ${name}(`);
+  assert.ok(at >= 0, `${name} is in panel.js`);
+  return panelJs.slice(at + 1, panelJs.indexOf('\n}\n', at) + 2);
+};
+
+class Node {
+  constructor(tag) {
+    Object.assign(this, {
+      tag, className: '', title: '', type: '', checked: false, disabled: false, alt: '', src: '',
+      children: [], parent: null, own: '', attrs: {}, handlers: {}, dataset: {},
+    });
+  }
+  get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join('') : this.own; }
+  set textContent(v) { this.children = []; this.own = String(v); }
+  get classList() { return { add: (c) => { this.className = `${this.className} ${c}`.trim(); } }; }
+  append(...kids) { for (const k of kids) { k.parent = this; this.children.push(k); } }
+  before(node) {
+    const list = this.parent.children;
+    node.parent = this.parent;
+    list.splice(list.indexOf(this), 0, node);
+  }
+  replaceWith(node) {
+    const list = this.parent.children;
+    node.parent = this.parent;
+    list.splice(list.indexOf(this), 1, node);
+  }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  addEventListener(type, fn) { this.handlers[type] = fn; }
+  *walk() { for (const c of this.children) { yield c; yield* c.walk(); } }
+  is(sel) {
+    const classes = this.className.split(/\s+/);
+    if (sel === ':scope > .made-images') return classes.includes('made-images');
+    if (sel === ':scope > .bubble') return classes.includes('bubble');
+    if (sel === '.made-image') return classes.includes('made-image');
+    if (sel === '.made-image-tick input') return this.tag === 'input' && this.parent?.className === 'made-image-tick';
+    throw new Error(`no stand-in for ${sel}`);
+  }
+  querySelector(sel) {
+    if (sel.startsWith(':scope > ')) return this.children.find((c) => c.is(sel)) ?? null;
+    return [...this.walk()].find((n) => n.is(sel)) ?? null;
+  }
+  querySelectorAll(sel) { return [...this.walk()].filter((n) => n.is(sel)); }
+}
+
+const IMAGE = { stored: '20261111-a.png', path: '/home/.aida/uploads/20261111-a.png', name: 'a-robot.png', mediaType: 'image/png', bytes: 2048, model: 'gpt-image-2' };
+
+function lift({ preview = { ok: true, data: { data: 'iVBORw0KGgo=', mediaType: 'image/png' } } } = {}) {
+  const body = new Node('body');
+  const document = {
+    createElement: (tag) => new Node(tag),
+    createTextNode: (text) => Object.assign(new Node('#text'), { own: String(text) }),
+    querySelectorAll: (sel) => body.querySelectorAll(sel),
+  };
+  const input = { value: '', dispatchEvent() {} };
+  const sent = [];
+  const notices = [];
+  const scope = {
+    document,
+    input,
+    send: async (kind, payload) => { sent.push([kind, payload]); return preview; },
+    MSG: { UPLOAD_PREVIEW: 'preview' },
+    explainReply: (res) => res.error ?? 'failed',
+    blobFromBase64: (data, type) => ({ blob: true, data, type }),
+    URL: { createObjectURL: () => 'blob:made' },
+    openBlob: () => {},
+    downloadManageFile: () => {},
+    formatBytes: (n) => `${n} B`,
+    notice: (text) => notices.push(text),
+    prepareImage: async (blob, name) => ({ image: true, name, mediaType: 'image/png', data: 'AAAA', bytes: 4 }),
+    Event: class { constructor(type) { this.type = type; } },
+  };
+  const code = [
+    'let attachedTabsContext = [];',
+    'const updateAttachmentUI = () => { syncMadeImageTicks(); };',
+    ...['imageReference', 'madeImageBlob', 'madeImageStrip', 'addMadeImage', 'madeImageFigure', 'setImageForNext', 'syncMadeImageTicks'].map(source),
+    'const madeImageReads = new Map();',
+    `return {
+      addMadeImage, setImageForNext, syncMadeImageTicks,
+      get attached() { return attachedTabsContext; },
+      spend() { attachedTabsContext = attachedTabsContext.filter((i) => !i.image); updateAttachmentUI(); },
+    };`,
+  ].join('\n');
+  const api = new Function(...Object.keys(scope), code)(...Object.values(scope));
+  const wrap = new Node('div');
+  const group = Object.assign(new Node('details'), { className: 'tool-group' });
+  const bubble = Object.assign(new Node('div'), { className: 'bubble' });
+  wrap.append(group, bubble);
+  body.append(wrap);
+  // Assigned, not spread: a spread would read the `attached` getter once.
+  return Object.assign(api, { wrap, input, sent, notices });
+}
+
+const tickOf = (fig) => fig.querySelector('.made-image-tick input');
+const settle = () => new Promise((r) => setImmediate(r));
+
+test('a made picture sits between the turn\'s box and its reply, once however often it is drawn', async () => {
+  const h = lift();
+  h.addMadeImage(h.wrap, IMAGE);
+  h.addMadeImage(h.wrap, IMAGE);
+  const [group, strip, bubble] = h.wrap.children;
+  assert.equal(group.className, 'tool-group');
+  assert.equal(strip.className, 'made-images');
+  assert.equal(bubble.className, 'bubble');
+  assert.equal(strip.children.length, 1);
+  await settle();
+  const fig = strip.children[0];
+  assert.equal(fig.querySelector(':scope > .bubble'), null);
+  assert.equal(fig.children[0].children[0].src, 'blob:made', 'drawn from the agent, read once');
+  assert.deepEqual(h.sent, [['preview', { stored: IMAGE.stored }]]);
+  assert.match(fig.children[1].textContent, /Show the model next message/);
+  assert.match(fig.children[1].textContent, /gpt-image-2 · 2048 B/);
+  assert.equal(tickOf(fig).checked, false, 'not shown to the model unless ticked');
+});
+
+test('ticked, it joins the next message as a picture with its line; sending spends it and unticks', async () => {
+  const h = lift();
+  h.addMadeImage(h.wrap, IMAGE);
+  await settle();
+  const fig = h.wrap.children[1].children[0];
+  assert.equal(await h.setImageForNext(IMAGE, true), true);
+  assert.equal(h.attached.length, 1);
+  assert.equal(h.attached[0].madeFrom, IMAGE.stored);
+  assert.equal(h.attached[0].path, IMAGE.path);
+  assert.match(h.input.value, /^Image on this machine: \/home\/\.aida\/uploads\/20261111-a\.png \(a-robot\.png\)/);
+  assert.equal(tickOf(fig).checked, true);
+
+  await h.setImageForNext(IMAGE, true);
+  assert.equal(h.attached.length, 1, 'ticked twice is still one');
+
+  h.spend();
+  assert.equal(h.attached.length, 0);
+  assert.equal(tickOf(fig).checked, false, 'the next message only');
+});
+
+test('unticked before sending, the picture and its line both go', async () => {
+  const h = lift();
+  h.input.value = 'my question';
+  await h.setImageForNext(IMAGE, true);
+  await h.setImageForNext(IMAGE, false);
+  assert.equal(h.attached.length, 0);
+  assert.equal(h.input.value, 'my question');
+});
+
+test('a picture no longer on the agent says so, and cannot be ticked', async () => {
+  const h = lift({ preview: { ok: false, error: 'missing' } });
+  h.addMadeImage(h.wrap, IMAGE);
+  await settle();
+  const fig = h.wrap.children[1].children[0];
+  assert.match(fig.className, /is-missing/);
+  assert.equal(tickOf(fig).disabled, true);
+  assert.match(fig.textContent, /could not be shown: missing/);
+  assert.equal(await h.setImageForNext(IMAGE, true), false);
+  assert.match(h.notices[0], /Could not attach a-robot\.png: missing/);
+});
+
+test('a picture is kept with its run, and drawn live, on a reread, and on joining a running turn', () => {
+  const condenseRun = new Function('condense', 'KEPT_THINKING_CHARS', `${source('condenseRun')}\nreturn condenseRun;`)((t) => ({ text: t }), 100);
+  assert.deepEqual(condenseRun({ jobId: 'h-1', command: 'generate_image {}', image: IMAGE }).image, IMAGE);
+  const live = panelJs.slice(panelJs.indexOf("      case 'tool_finished': {"), panelJs.indexOf("      case 'tool_finished': {") + 4000);
+  assert.match(live, /if \(event\.image\?\.stored\) \{\s+run\.image = event\.image;\s+addMadeImage\(first\.wrap, event\.image\);/);
+  assert.match(source('drawRuns'), /for \(const run of runs\) if \(run\.image\?\.stored\) addMadeImage\(t\.wrap, run\.image\);/);
+  assert.match(panelJs, /const madeImage = run\.image \?\? kept\?\.image;\s+if \(madeImage\?\.stored\) \{\s+runFor\(run\.jobId\)\.image = madeImage;\s+addMadeImage\(first\.wrap, madeImage\);/);
+  assert.match(source('updateAttachmentUI'), /^function updateAttachmentUI\(\) \{\n  syncMadeImageTicks\(\);/);
+  assert.match(panelCss, /\.made-image-frame img \{[^}]*max-height: 360px/);
+});
