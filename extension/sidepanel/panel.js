@@ -477,12 +477,14 @@ function stampWho(t, { provider = null, model = null, effort = null } = {}) {
   // A note has a line where a turn has a row. Nothing to stamp.
   if (!t?.provider || !t?.model) return;
   const rung = effort && effort !== 'none' ? effort : '';
-  t.provider.textContent = provider ?? '';
+  // An endpoint by the name it has now (D377); the record keeps the id.
+  const shown = provider ? providerShown(provider) : '';
+  t.provider.textContent = shown;
   t.model.textContent = model ?? '';
   t.effort.textContent = rung;
   // The row is 345px wide and the model id is the long part, so the visible
   // line ellipsises. The full reading is on hover, where nothing is cut.
-  const full = [provider, model, rung ? `${rung} effort` : null].filter(Boolean).join(' · ');
+  const full = [shown, model, rung ? `${rung} effort` : null].filter(Boolean).join(' · ');
   if (t.who) t.who.title = full;
 }
 
@@ -6386,7 +6388,7 @@ function providerRow(listEl, item) {
       const row = document.createElement('label');
       row.className = 'popover-item';
       const text = document.createElement('span');
-      text.textContent = `${name} · ${id}`;
+      text.textContent = `${item.label || name} · ${id}`;
       row.append(modelTick(name, id, ticked), text, keyChip(item, name));
       block.append(row);
       if (typeof entry === 'object') block.append(apiMetaRow(entry));
@@ -6418,12 +6420,12 @@ function providerRow(listEl, item) {
     // agent prefixes the detail with the provider's own name, which would read
     // as "agnes — agnes: set …" once this adds the name too.
     const why = (item.detail ?? item.error ?? 'unavailable').replace(new RegExp(`^${name}:\\s*`), '');
-    span.textContent = `${name} — ${why}`;
+    span.textContent = `${item.label || name} — ${why}`;
     // The whole value of this row is an instruction, and an instruction cut
     // off at the panel edge is not one.
     label.classList.add('is-unavailable');
   } else {
-    span.textContent = `${name} (${item.model ?? item.type})`;
+    span.textContent = `${item.label || name} (${item.model ?? item.type})`;
     // Resident right now, and therefore answering without a load first. The
     // one state a glance down this list should never have to be worked out.
     if (item.state === 'ready') block.classList.add('is-active');
@@ -6437,9 +6439,17 @@ function providerRow(listEl, item) {
   if (item.ok !== false && item.model) label.append(modelTick(name, item.model, ticked));
   else if (item.ok === false) label.append(unavailableTick());
   label.append(span);
+  // A named endpoint shows its id beside the name: the key file, the
+  // environment variable and the logs go by the id (D377).
+  if (item.label && item.label !== name) {
+    const id = document.createElement('span');
+    id.className = 'provider-id';
+    id.textContent = name;
+    label.append(id);
+  }
   // Added from Models → API, so everything but its key can be changed from
   // here (D253). Left of the key chip: the key is the one thing it cannot edit.
-  if (item.endpoint) label.append(editChip(name));
+  if (item.endpoint) label.append(editChip(name, item.label || name));
   // Any keyed provider, working or broken — a broken one is the likeliest to
   // need a key typed into it, so the row it offers must be the same row.
   if (item.key) label.append(keyChip(item, name));
@@ -6478,13 +6488,15 @@ function endpointRow(name, item) {
   row.className = 'weights-row endpoint-row';
   const state = document.createElement('span');
   state.className = 'weights-state';
-  state.textContent = item.endpoint.host ? `Endpoint · ${item.endpoint.host}` : 'Endpoint';
+  // How many custom headers it sends, never which (D377).
+  const headers = item.endpoint.headers ? `${item.endpoint.headers} custom header${item.endpoint.headers === 1 ? '' : 's'}` : null;
+  state.textContent = ['Endpoint', item.endpoint.host, headers].filter(Boolean).join(' · ');
 
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'secondary danger';
   button.textContent = 'Remove';
-  button.title = `Remove ${name}, its key and its URL`;
+  button.title = `Remove ${item.label || name}, its key and its URL`;
   let armed = false;
   const disarm = () => {
     armed = false;
@@ -8284,7 +8296,7 @@ function compactedBlock(group) {
   // *or* the provider: the record has held both since it was first written,
   // and showing one of them made a summary the one thing in the transcript
   // that said less than it knew.
-  const wrote = [group.provider, group.model].filter(Boolean).join('/');
+  const wrote = [group.provider ? providerShown(group.provider) : null, group.model].filter(Boolean).join('/');
   by.textContent = [wrote, stamp(group.at)].filter(Boolean).join(' · ');
 
   details.append(head, body);
@@ -9966,14 +9978,49 @@ function endpointFields() {
     return raw === '' ? undefined : Number(raw);
   };
   return {
-    name: el('endpointName').value.trim(),
+    // What it is shown as (D377). The id is made from it by the agent at Add,
+    // and an edit names the id it changes separately.
+    label: el('endpointName').value.trim(),
     baseUrl: el('endpointUrl').value.trim(),
     key: el('endpointKey').value.trim(),
     model: el('endpointModel').value.trim(),
     maxTokens: number('endpointMaxTokens'),
     contextTokens: number('endpointContext'),
     tools: el('endpointTools').checked,
+    // As typed: the agent parses it and says what is wrong with it.
+    headers: el('endpointHeaders').value.trim(),
   };
+}
+
+/**
+ * The id an endpoint called `label` would get (D377): the agent's
+ * `endpointIdFrom`, for the preview under the name. The agent makes the real
+ * one at Add, against every name it knows; a test holds the two rules equal.
+ */
+function endpointIdPreview(label, taken = new Set()) {
+  const slug = String(label ?? '')
+    .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '')
+    .slice(0, 40).replace(/-+$/, '');
+  if (slug && !taken.has(slug)) return slug;
+  const base = slug || 'endpoint';
+  for (let n = slug ? 2 : 1; ; n += 1) {
+    const suffix = `-${n}`;
+    const id = `${base.slice(0, 40 - suffix.length).replace(/-+$/, '')}${suffix}`;
+    if (!taken.has(id)) return id;
+  }
+}
+
+/** The line under the name: the id it will get, or, when editing, the id it has. */
+function paintEndpointId() {
+  const line = el('endpointIdPreview');
+  if (!line) return;
+  if (endpointEditing) {
+    line.textContent = `id: ${endpointEditing} · fixed`;
+    return;
+  }
+  const label = el('endpointName').value.trim();
+  line.textContent = label ? `id: ${endpointIdPreview(label, new Set(providerCache.map((p) => p.name)))}` : '';
 }
 
 function endpointState(text, kind = '') {
@@ -9986,21 +10033,21 @@ function endpointState(text, kind = '') {
  * The endpoint being edited, or null while adding (D253).
  *
  * One form for both: the fields are the same, and two dialogs would be two
- * places for them to drift apart. Editing takes away the two things that are
- * not editable — the name, which is also the key file's name, and the key,
- * which is changed from its own chip like every other provider's.
+ * places for them to drift apart. Editing takes away the key, which is changed
+ * from its own chip like every other provider's. The name stays editable
+ * (D377): it is only what the endpoint is shown as, and the id under it, which
+ * the key file and everything bound to it go by, is fixed.
  */
 let endpointEditing = null;
 
 function endpointMode(editing) {
   endpointEditing = editing;
-  el('endpointTitle').textContent = editing ? `Edit ${editing}` : 'Add an endpoint';
+  el('endpointTitle').textContent = editing ? `Edit ${providerShown(editing)}` : 'Add an endpoint';
   const path = document.createElement('code');
   path.textContent = '/chat/completions';
   el('endpointCaption').replaceChildren(...(editing
     ? ['The key is not here — change it with the key chip. Test uses the stored one.']
     : ['Any OpenAI-compatible ', path, '. Test it, then Add.']));
-  el('endpointName').disabled = Boolean(editing);
   el('endpointKeyRow').hidden = Boolean(editing);
   el('endpointSave').textContent = editing ? 'Save' : 'Add';
 }
@@ -10008,6 +10055,7 @@ function endpointMode(editing) {
 function openEndpointDialog() {
   el('endpointForm').reset();
   endpointMode(null);
+  paintEndpointId();
   endpointState('');
   el('endpointModal').hidden = false;
   el('endpointName').focus();
@@ -10020,15 +10068,18 @@ async function openEndpointEditor(name) {
   const d = res.data;
   el('endpointForm').reset();
   endpointMode(name);
-  el('endpointName').value = d.name;
+  // One with no name yet is shown by its id, so the box starts with that.
+  el('endpointName').value = d.label ?? d.name;
   el('endpointUrl').value = d.baseUrl;
   el('endpointModel').value = d.model;
   el('endpointMaxTokens').value = d.maxTokens ?? '';
   el('endpointContext').value = d.contextTokens ?? '';
   el('endpointTools').checked = d.tools !== false;
+  el('endpointHeaders').value = d.headers ? JSON.stringify(d.headers, null, 2) : '';
+  paintEndpointId();
   endpointState('');
   el('endpointModal').hidden = false;
-  el('endpointUrl').focus();
+  el('endpointName').focus();
 }
 
 function closeEndpointDialog() {
@@ -10041,7 +10092,7 @@ function closeEndpointDialog() {
 /** Missing fields, said before a request is spent on them. An edit has no key field. */
 function endpointMissing(fields, editing = false) {
   const missing = [
-    ['name', 'a name'], ['baseUrl', 'the API URL'], ['key', 'the API key'], ['model', 'the model'],
+    ['label', 'a name'], ['baseUrl', 'the API URL'], ['key', 'the API key'], ['model', 'the model'],
   ].filter(([k]) => !fields[k] && !(editing && k === 'key')).map(([, said]) => said);
   return missing.length ? `Enter ${missing.join(', ')}.` : null;
 }
@@ -10052,10 +10103,10 @@ function endpointBusy(busy) {
 }
 
 async function testEndpointForm() {
-  const fields = endpointFields();
-  // A test needs no name, so its absence is not held against it here. An edit
-  // sends the name with no key, and the agent uses the one it has stored.
-  const missing = endpointMissing({ ...fields, name: fields.name || 'x' }, Boolean(endpointEditing));
+  // An edit sends the id with no key, and the agent uses the one it has stored.
+  const fields = endpointEditing ? { ...endpointFields(), name: endpointEditing } : endpointFields();
+  // A test needs no name, so its absence is not held against it here.
+  const missing = endpointMissing({ ...fields, label: fields.label || 'x' }, Boolean(endpointEditing));
   if (missing) return endpointState(missing, 'bad');
   endpointBusy(true);
   endpointState('Sending one short message…');
@@ -10072,6 +10123,7 @@ async function testEndpointForm() {
 }
 
 el('endpointAddBtn')?.addEventListener('click', openEndpointDialog);
+el('endpointName')?.addEventListener('input', paintEndpointId);
 el('endpointCancel')?.addEventListener('click', closeEndpointDialog);
 el('endpointTest')?.addEventListener('click', testEndpointForm);
 // Enter tests rather than adds: adding is the one that writes something.
@@ -10197,12 +10249,12 @@ function keyChip(item, name) {
  * chip beside it is the way to its key. A chip for the same reason the key is
  * one: the row is a `<label>`, and a click must not tick the model on its way.
  */
-function editChip(name) {
+function editChip(name, shown = name) {
   const chip = document.createElement('button');
   chip.type = 'button';
   chip.className = 'key-chip edit-chip';
   chip.textContent = 'edit';
-  chip.title = `Edit ${name}'s URL, model and limits`;
+  chip.title = `Edit ${shown}'s name, URL, model and limits`;
   chip.setAttribute('aria-label', chip.title);
   chip.addEventListener('click', (event) => {
     event.preventDefault();
@@ -10372,7 +10424,7 @@ function chatChoices(providers) {
     // anything leaves the machine. A subscription is its own kind: it is paid
     // for already, which is the distinction `api` fails to draw.
     const kind = SUB_TYPES.has(item.type) ? 'subs' : 'api';
-    const who = kind === 'subs' ? subProviderName(item, providers) : item.name;
+    const who = kind === 'subs' ? subProviderName(item, providers) : (item.label || item.name);
     for (const entry of models) {
       const id = entry.id ?? entry;
       if (ticked && !ticked.has(id)) continue;
@@ -10462,8 +10514,17 @@ function displayChoiceLabel(key) {
   const [provider, model] = String(key).split('::');
   // A removed account (D344) is named by its handle, as it was in the list.
   const type = subTypeOf(provider);
-  const who = type !== provider && SUB_TYPES.has(type) ? `${type} #m${provider.slice(type.length + 1)}` : provider;
+  const who = type !== provider && SUB_TYPES.has(type) ? `${type} #m${provider.slice(type.length + 1)}` : providerShown(provider);
   return `${who} · ${model}`;
+}
+
+/**
+ * The name a provider is shown by: an endpoint's label where it has one, and
+ * otherwise its id (D377). Read when drawn, so a rename reaches every place at
+ * the next draw. A removed endpoint is no longer listed, and is its id again.
+ */
+function providerShown(name) {
+  return providerCache.find((p) => p.name === name)?.label || name;
 }
 
 /**
@@ -14952,7 +15013,7 @@ function manageMatches(query, fields) {
 
 /** What a conversation is found by: its title, provider, model and id. */
 function manageChatFields(item) {
-  return [item.title || 'Untitled conversation', item.provider, item.model, item.id];
+  return [item.title || 'Untitled conversation', item.provider, item.provider ? providerShown(item.provider) : null, item.model, item.id];
 }
 
 /** What a task is found by: `#tN`, what it does, its conversation, its kind and schedule. */

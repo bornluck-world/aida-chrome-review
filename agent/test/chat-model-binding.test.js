@@ -59,6 +59,7 @@ function liftPicker({
       slice('boundChoiceKey'),
       slice('boundIsAvailable'),
       slice('displayChoiceLabel'),
+      slice('providerShown'),
       slice('sendRefusal'),
       slice('whyCannotSend'),
       slice('pinModelPrompt'),
@@ -263,8 +264,9 @@ test('autofocus goes to the picker while the picker is what is in the way', () =
 
 /** `stampWho`, over plain objects — it only ever sets `textContent`/`title`. */
 function liftStamp() {
-  return new Function(`${slice('stampWho')}
-return stampWho;`)();
+  return new Function('providerCache', `${slice('stampWho')}
+${slice('providerShown')}
+return stampWho;`)([]);
 }
 const cell = () => ({ textContent: 'stale' });
 const row = () => ({ who: cell(), provider: cell(), model: cell(), effort: cell() });

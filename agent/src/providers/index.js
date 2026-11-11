@@ -159,7 +159,18 @@ export function createRegistry(config) {
     if (!entry?.endpoint) return {};
     let host = null;
     try { host = new URL(entry.baseUrl).host; } catch { /* a stored URL was validated on the way in */ }
-    return { endpoint: { host, model: entry.model, maxTokens: entry.maxTokens, tools: entry.models?.[0]?.tools !== false } };
+    // The label it is shown by, and how many custom headers it sends — never
+    // the headers themselves, which can carry a token (D377).
+    return {
+      ...(entry.label ? { label: entry.label } : {}),
+      endpoint: {
+        host,
+        model: entry.model,
+        maxTokens: entry.maxTokens,
+        tools: entry.models?.[0]?.tools !== false,
+        headers: Object.keys(entry.headers ?? {}).length,
+      },
+    };
   }
 
   const defaultName =

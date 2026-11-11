@@ -2742,6 +2742,24 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 /* The name while editing: shown, not editable, and it should look it. */
 .endpoint-form input:disabled { color: var(--muted); cursor: not-allowed; }
 .endpoint-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+/* D377: the fixed id under the name, and the custom headers box. */
+.endpoint-id { font: 9.5px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.endpoint-id:empty { display: none; }
+.endpoint-form .endpoint-headers {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  font: 11px var(--mono);
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--field);
+  color: var(--fg);
+}
+.endpoint-form .endpoint-headers:focus { outline: none; border-color: var(--accent); }
+/* The id beside a named endpoint on Models → API: the name is the reading,
+   the id is what the files and the environment variable go by. */
+.provider-id { font: 9.5px var(--mono); color: var(--muted); margin-left: 6px; }
 .endpoint-row .weights-state { overflow-wrap: anywhere; }
 /* The tool-call switch (D253): a checkbox, not a full-width field. */
 .endpoint-form .endpoint-check { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--fg); }

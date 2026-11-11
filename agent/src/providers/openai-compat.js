@@ -161,8 +161,12 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
    * What is still raised is a request that never became a response at all.
    */
   async function call(body, signal) {
-    const headers = { 'content-type': 'application/json', ...(config.headers ?? {}) };
+    const headers = { 'content-type': 'application/json' };
     if (apiKey) headers.authorization = `Bearer ${apiKey}`;
+    // Stated headers last, by their lower-cased name, so one replaces ours
+    // rather than being sent beside it: `Authorization` and `authorization`
+    // in one object reach the wire as one header joined with a comma (D377).
+    for (const [name, value] of Object.entries(config.headers ?? {})) headers[name.toLowerCase()] = value;
 
     try {
       return await fetch(`${baseUrl}/chat/completions`, {

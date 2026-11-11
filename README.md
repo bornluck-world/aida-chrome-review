@@ -1286,6 +1286,27 @@ OpenRouter offers three models in the panel (`openai/gpt-5.6-luna`,
 the other 400-odd. Switching model in Models → API takes effect on the next
 message — no restart, because nothing is resident for a hosted provider.
 
+### Endpoints you add
+
+Models → API → **Add an endpoint** takes any OpenAI-compatible
+`/chat/completions`: a name, the URL, a key and the model id. The URL is kept
+in `.aida/endpoints.json` and the key in `.aida/keys/<id>`, never in
+`config.json` ([D251](SUMMARIZE.md#d251)).
+
+- **Name and id.** The name is what the endpoint is shown as, and can be
+  changed at any time from its edit chip. The id is made from the name once, at
+  Add (`Company GPT` becomes `company-gpt`, with `-2` on a clash), and never
+  changes: the key file, `AIDA_PROVIDER_<ID>_KEY`, the Chat ticks and every
+  conversation, agent and task bound to it go by the id. An endpoint added
+  before names had no name and is shown by its id
+  ([D377](SUMMARIZE.md#d377)).
+- **Custom headers.** Optional JSON, such as `{"X-Tenant": "acme"}`, added to
+  every request, Test included. A header named like one AIDA sets
+  (`Authorization`, `Content-Type`) replaces it. `Host`, `Content-Length` and
+  the other connection headers are refused. Values have to be printable ASCII
+  on one line; at most 20 headers and 8 KB. They are stored beside the URL and
+  shown in the edit form, but `/providers` and the logs only say how many.
+
 ### Where keys live
 
 Two places, checked in order:

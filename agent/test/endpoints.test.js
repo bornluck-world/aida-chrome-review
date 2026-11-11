@@ -349,24 +349,25 @@ function lift(name, scope) {
 
 test('the form sends empty numbers as absent, so the agent\'s defaults apply', () => {
   const values = {
-    endpointName: ' gw ', endpointUrl: ' https://gw.example/v1 ', endpointKey: ' k ', endpointModel: ' M ',
-    endpointMaxTokens: '', endpointContext: '128000',
+    endpointName: ' Company GPT ', endpointUrl: ' https://gw.example/v1 ', endpointKey: ' k ', endpointModel: ' M ',
+    endpointMaxTokens: '', endpointContext: '128000', endpointHeaders: ' {"X-Tenant": "acme"} ',
   };
   const el = (id) => (id === 'endpointTools' ? { checked: false } : { value: values[id] });
   const endpointFields = lift('endpointFields', { el });
   assert.deepEqual(endpointFields(), {
-    name: 'gw', baseUrl: 'https://gw.example/v1', key: 'k', model: 'M', maxTokens: undefined, contextTokens: 128000,
-    tools: false,
+    label: 'Company GPT', baseUrl: 'https://gw.example/v1', key: 'k', model: 'M', maxTokens: undefined, contextTokens: 128000,
+    tools: false, headers: '{"X-Tenant": "acme"}',
   });
 });
 
 test('the form names what is missing before it sends anything', () => {
   const endpointMissing = lift('endpointMissing', {});
-  assert.equal(endpointMissing({ name: 'gw', baseUrl: 'u', key: 'k', model: 'm' }), null);
-  assert.equal(endpointMissing({ name: 'gw', baseUrl: '', key: '', model: 'm' }), 'Enter the API URL, the API key.');
-  assert.equal(endpointMissing({ name: 'gw', baseUrl: 'u', key: '', model: 'm' }, true), null,
+  assert.equal(endpointMissing({ label: 'gw', baseUrl: 'u', key: 'k', model: 'm' }), null);
+  assert.equal(endpointMissing({ label: 'gw', baseUrl: '', key: '', model: 'm' }), 'Enter the API URL, the API key.');
+  assert.equal(endpointMissing({ label: '', baseUrl: 'u', key: 'k', model: 'm' }), 'Enter a name.');
+  assert.equal(endpointMissing({ label: 'gw', baseUrl: 'u', key: '', model: 'm' }, true), null,
     'an edit has no key field; the stored key is used');
-  assert.equal(endpointMissing({ name: 'gw', baseUrl: '', key: '', model: 'm' }, true), 'Enter the API URL.');
+  assert.equal(endpointMissing({ label: 'gw', baseUrl: '', key: '', model: 'm' }, true), 'Enter the API URL.');
 });
 
 /* ---------- Edit (D253) ---------- */
@@ -407,7 +408,8 @@ test('the edit form reads an endpoint back whole, without its key', async (t) =>
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.deepEqual(body, {
-    name: 'gw', baseUrl: gw.base, model: MODEL, maxTokens: 8192, contextTokens: 131_072, tools: true,
+    name: 'gw', label: null, baseUrl: gw.base, model: MODEL, maxTokens: 8192, contextTokens: 131_072, tools: true,
+    headers: null,
   });
   assert.ok(!JSON.stringify(body).includes(KEY));
 

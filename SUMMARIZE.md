@@ -373,6 +373,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D374](#d374) | An agent's reply reaches the parent before the agent compacts, and the parent waits for the summary before going on | 2026-11-04 |
 | [D375](#d375) | A scheduled task's chosen model has its effort and cache length beside it | 2026-11-04 |
 | [D376](#d376) | The Tabs picker gets a keyword search over title, URL and id | 2026-11-11 |
+| [D377](#d377) | An added endpoint's name can be changed, its id is made from the name at Add, and it can send custom headers | 2026-11-11 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -20464,3 +20465,103 @@ Checked:
   shown by the flex rule, and the box placed after the list.
 - **Full suite:** 2,137 total, 2,123 passing, 0 failing, 14 skipped.
 - **Live:** needs an extension reload.
+
+## D377
+
+**An added endpoint's name can be changed, its id is made from the name at Add, and it can send custom headers.** 2026-11-11.
+
+Asked: "now model -> api -> add aendpoint -> name; name is not editable now, i
+plan the name is editable; big impact?", then "option-a, how the id will look
+like and how those old record?", then "ok, proceed to option A; and add 1 more
+field, custom header which accept json, this json will append into header".
+Chosen in the questions: header values are shown in the edit form; a custom
+header named like AIDA's own replaces it; the key stays required.
+
+Why: the name was the endpoint's id, which is also its key file's name, its
+ticks' key, its environment variable's name, and what every conversation,
+agent row, scheduled task and browser's last choice holds. A true rename would
+have to move all of them at once. A label shown in place of the id changes
+nothing stored (option A, chosen over a true rename).
+
+**Name and id** (`agent/src/providers/endpoints.js`, `routes/providers.js`):
+- A record may have `label`: trimmed text up to 60 characters on one line
+  (`cleanLabel`). The record's key is still the id.
+- Add with a `label` and no `name`: the agent makes the id, so two devices
+  cannot be handed the same one. `endpointIdFrom`: accents folded, lower case,
+  each run of anything else one dash, at most 40; a taken id (a provider, a
+  catalogue entry, a subscription) gets `-2`, `-3`…, cut to fit 40; nothing
+  usable gives `endpoint-1`, `endpoint-2`…
+- A client that sends `name` adds as before, with no label.
+- A label another endpoint is shown by (its label, or its id when it has none)
+  is refused in any case (`label_taken`); `shownNames` lists them.
+- Edit (`PUT /endpoints/:name`) changes the label; the id never changes. An
+  empty label goes back to the id. A body with no `label` or `headers`, from a
+  client older than this, keeps the stored ones.
+- `GET /endpoints/:name` returns `label`; `/providers` returns `label` on the
+  item.
+
+**Custom headers:**
+- `parseHeaders`: JSON text or an object; empty is none. Names must be HTTP
+  tokens and appear once in any case. Values are text, or numbers kept as
+  text, printable ASCII with no line breaks, so a value cannot add a header
+  of its own. At most 20 and 8 KB. Host, Content-Length, Transfer-Encoding,
+  Connection, Keep-Alive, Upgrade, Expect, TE and Trailer are refused. Bad
+  JSON is said without the parser's message, which newer Node versions fill
+  with the typed text.
+- Stored as `headers` in `.aida/endpoints.json` (0600, gitignored), and
+  returned only by the edit form's route. `/providers` gives
+  `endpoint.headers` as a count; the add and edit logs give `headerCount`.
+- `openai-compat.js`: AIDA's `content-type` and `authorization` are set first,
+  then each stated header by its lower-cased name, so `Authorization` replaces
+  the Bearer key instead of reaching the wire beside it, joined with a comma.
+  This applies to a `headers` block in `config.json` as well, which used to
+  lose to the Bearer key.
+- Test sends them too, so a header can be tried before it is saved.
+
+**Panel** (`extension/sidepanel/index.html`, `panel.js`, `panel.css`):
+- The form: Name is free text, with the id under it, previewed as it is typed
+  (`endpointIdPreview`, the agent's rule, against the names listed) or "id: …
+  · fixed" when editing. A Custom headers box takes JSON. Editing no longer
+  disables the name; it opens with the label, or the id when there is none,
+  and the headers pretty-printed.
+- `providerShown(name)`: the label, or the id. Used by the Chat picker
+  (`chatChoices`, so the Agents and task selects and Continue follow), a saved
+  choice (`displayChoiceLabel`, so tooltips and Manage follow), a reply's line
+  (`stampWho`), a summary's line, the edit dialog's title, Manage search, and
+  Models → API, which shows the id small beside a name and "N custom headers"
+  on the endpoint line. A removed endpoint is its id again.
+
+**README:** "Endpoints you add", new, under Providers.
+
+Checked:
+- **Tests:**
+  - `endpoint-label.test.js`, 20 new: the id rule, clashes, the catalogue,
+    the fallback and the 40 limit; the panel's preview equal to the agent's
+    rule; label checks; header parsing and each refusal; bad JSON not echoed;
+    Add making the id and the key, tick and provider following it; an older
+    client's add; a taken label in any case; a rename moving nothing but the
+    label, its own name in another case, and clearing it; an older client's
+    edit keeping both; the edit form reading both back and `/providers` only
+    counting; bad headers saving nothing; headers reaching the endpoint on
+    Test and on a turn; `Authorization` and `Content-Type` replaced and sent
+    once; the shown name in the picker, a saved choice and a reply's line;
+    the form's preview and edit fill; the header count on the Models row.
+  - `endpoints.test.js`: the form's fields and its missing-name message, and
+    the edit form's readback.
+  - `agents-ui`, `chat-model-binding`, `manage-ui`, `subs-ui`: lift
+    `providerShown` with the functions that now call it.
+  - `chat-ui.test.js`: the summary's line names the provider as shown.
+- **Mutation-checked:** 34 mutations, each caught: in the id rule, a taken
+  id or a catalogue name used, accents not folded (agent and panel each), and
+  the preview ignoring listed names; a label with a control character, a
+  clash checked case-sensitively, an unlabelled endpoint's id not counted, a
+  clash checked on Add skipped, and an endpoint clashing with its own name;
+  each header refusal lifted (reserved, twice, non-ASCII, non-text, count,
+  size) and bad JSON echoed; the label or headers not stored, not sent, sent
+  case-sensitively beside AIDA's own, or dropped by an older client's edit;
+  `/providers` sending the headers or no label; the panel ignoring the label
+  in the shown name, the picker or a reply's line, the editor filling the id
+  or no headers, no fixed id, the form dropping headers, no header count, and
+  the title using the id.
+- **Full suite:** 2,157 total, 2,143 passing, 0 failing, 14 skipped.
+- **Live:** needs an agent restart and an extension reload.

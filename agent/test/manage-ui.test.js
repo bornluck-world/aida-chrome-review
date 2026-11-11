@@ -52,7 +52,7 @@ function makeDocument() {
 
 const LIFTED = [
   'firedLabel', 'taskOrderKey', 'readTaskOrder', 'orderedTasks', 'manageMatches', 'manageChatFields', 'manageTaskFields', 'manageShown', 'manageTaskNumbers', 'lastChatAt', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageGrouped', 'manageGroupHead', 'manageCount', 'manageChip', 'manageCompactTitle', 'manageChatRow', 'manageTaskRow',
-  'modelTitle', 'chosenText', 'hoverTitle', 'heldModelCell', 'holdWhileUsed',
+  'modelTitle', 'providerShown', 'chosenText', 'hoverTitle', 'heldModelCell', 'holdWhileUsed',
   'effortOptionsFor', 'cacheHourOffered', 'manageModelPick', 'saveManageModel', 'compactFromManage',
   'renderManage', 'loadManage', 'refreshManageSoon', 'setManageTaskView', 'openFromManage', 'setManageTaskOn', 'runManageTask',
   'askDeleteSession', 'closeDeleteConfirm', 'confirmDeleteSession',

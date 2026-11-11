@@ -304,8 +304,10 @@
         <button type="button" class="icon-button" id="endpointCancel" aria-label="Close without adding" data-balloon-pos="left">Close</button>
       </div>
       <form class="popover-body endpoint-form" id="endpointForm" autocomplete="off">
+        <!-- D377: the name is what it is shown as, and can change; the id under it is fixed at Add. -->
         <label>Name
-          <input type="text" id="endpointName" spellcheck="false" placeholder="e.g. work-gateway" required />
+          <input type="text" id="endpointName" spellcheck="false" maxlength="60" placeholder="e.g. Company GPT" required />
+          <span class="endpoint-id" id="endpointIdPreview" aria-live="polite"></span>
         </label>
         <label>API URL
           <input type="url" id="endpointUrl" spellcheck="false" placeholder="https://…/v1" required />
@@ -315,6 +317,10 @@
         </label>
         <label>Model
           <input type="text" id="endpointModel" spellcheck="false" placeholder="The model id the endpoint expects" required />
+        </label>
+        <label>Custom headers
+          <textarea id="endpointHeaders" class="endpoint-headers" rows="3" spellcheck="false" placeholder='Optional JSON, e.g. {"X-Tenant": "acme"}'></textarea>
+          <span class="endpoint-id">Added to every request. One named like AIDA's own (Authorization, Content-Type) replaces it.</span>
         </label>
         <div class="endpoint-pair">
           <label>Max tokens

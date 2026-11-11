@@ -109,6 +109,7 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     ${line(/^const instructionOpen = .*$/m)}
     ${source('subTypeOf')}
     ${source('displayChoiceLabel')}
+    ${source('providerShown')}
     ${source('modelTitle')}
     ${source('chosenText')}
     ${source('hoverTitle')}

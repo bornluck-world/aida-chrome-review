@@ -401,8 +401,8 @@ export async function saveProviderKey({ name, key }) {
  * An OpenAI-compatible endpoint, from the Models → API form (D251). Only the
  * fields the agent reads are sent: whatever else the page holds stays there.
  */
-const endpointFields = ({ name, baseUrl, key, model, maxTokens, contextTokens, tools } = {}) => (
-  { name, baseUrl, key, model, maxTokens, contextTokens, tools }
+const endpointFields = ({ name, label, baseUrl, key, model, maxTokens, contextTokens, tools, headers } = {}) => (
+  { name, label, baseUrl, key, model, maxTokens, contextTokens, tools, headers }
 );
 
 export async function testEndpoint(fields) {

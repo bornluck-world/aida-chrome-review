@@ -12,7 +12,7 @@ const FACTORIES_FOR_TEST = {
 };
 import { persistProviderDevice, persistProviderModel, persistProviderFields } from '../config.js';
 import {
-  validateEndpoint, saveEndpoint, removeEndpoint, endpointProvider, readEndpoint,
+  validateEndpoint, saveEndpoint, removeEndpoint, endpointProvider, readEndpoint, shownNames,
   MIN_MAX_TOKENS, DEFAULT_MAX_TOKENS,
 } from '../providers/endpoints.js';
 import { selectedModels, setSelectedModels } from '../providers/selection.js';
@@ -182,8 +182,11 @@ export function providerRoutes(ctx) {
     let name;
     let record;
     try {
+      // The id is made from the label here, never by the panel, so two
+      // devices adding at once cannot be handed the same one (D377).
       ({ name, record } = validateEndpoint(req.body, {
         taken: new Set([...Object.keys(ctx.config.providers ?? {}), ...SUB_NAMES]),
+        shown: shownNames(ctx.config.home),
       }));
     } catch (err) {
       return res.status(400).json({ error: err.code ?? 'invalid_request', detail: err.message });
@@ -201,16 +204,21 @@ export function providerRoutes(ctx) {
     // exists because a catalogue lists models nobody has a key for. This one
     // was added a moment ago, with its key, for this model.
     setSelectedModels(name, [record.model], homeOpts());
-    log.info('endpoint_added', { name, usable });
+    // How many headers, never which: a value can be a token.
+    log.info('endpoint_added', { name, usable, headerCount: Object.keys(record.headers ?? {}).length });
     res.json({ name, usable, model: record.model, ...ctx.providers.keyStatus(name) });
   });
 
   /**
-   * Change an endpoint's URL, model, limits or tool calls (D253).
+   * Change an endpoint's name, URL, model, limits, tool calls or custom
+   * headers (D253, D377).
    *
    * Never its key — that has its own dialog, the same one every keyed provider
-   * uses — and never its name, which is also its key file's name and its ticks'
-   * key. A key sent here is ignored rather than saved.
+   * uses — and never its id, which is also its key file's name, its ticks' key
+   * and what every conversation, agent row and task bound to it holds. The
+   * name shown is the label, which is free to change. A key sent here is
+   * ignored rather than saved. A client from before D377 sends no label or
+   * headers, and keeps the stored ones.
    */
   router.put('/endpoints/:name', (req, res) => {
     const { name } = req.params;
@@ -221,7 +229,11 @@ export function providerRoutes(ctx) {
     try {
       const taken = new Set([...Object.keys(ctx.config.providers ?? {}), ...SUB_NAMES]);
       taken.delete(name);
-      ({ record } = validateEndpoint({ ...req.body, name }, { taken }));
+      const stored = readEndpoint(ctx.config.home, name);
+      ({ record } = validateEndpoint(
+        { label: stored?.label ?? null, headers: stored?.headers ?? null, ...req.body, name },
+        { taken, shown: shownNames(ctx.config.home, name) },
+      ));
     } catch (err) {
       return res.status(400).json({ error: err.code ?? 'invalid_request', detail: err.message });
     }
@@ -238,7 +250,9 @@ export function providerRoutes(ctx) {
         setSelectedModels(name, ticked.map((id) => (id === before ? record.model : id)), homeOpts());
       }
     }
-    log.info('endpoint_updated', { name, usable, modelChanged: record.model !== before });
+    log.info('endpoint_updated', {
+      name, usable, modelChanged: record.model !== before, headerCount: Object.keys(record.headers ?? {}).length,
+    });
     res.json({ name, usable, model: record.model, ...ctx.providers.keyStatus(name) });
   });
 

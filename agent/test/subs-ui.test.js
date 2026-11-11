@@ -450,9 +450,10 @@ test('a card records only a fold somebody performed, not the one the paint queue
 function liftChoices() {
   const subTypes = panelJs.match(/^const SUB_TYPES = .*$/m)[0];
   return new Function(
-    `${subTypes}\n${slice('subTypeOf')}\n${slice('subProviderName')}\n${slice('vendorModel')}\n${slice('chatChoices')}\n${slice('displayChoiceLabel')}\n`
+    'providerCache',
+    `${subTypes}\n${slice('subTypeOf')}\n${slice('subProviderName')}\n${slice('vendorModel')}\n${slice('chatChoices')}\n${slice('displayChoiceLabel')}\n${slice('providerShown')}\n`
     + 'return { chatChoices, displayChoiceLabel, subTypeOf };',
-  )();
+  )([]);
 }
 
 test('the picker names an account by its handle once its type has two', () => {
