@@ -149,6 +149,11 @@
         </div>
         <button type="button" class="icon-button" id="closeTabModal" aria-label="Close tab picker" data-balloon-pos="left">Close</button>
       </div>
+      <!-- D376: narrows the list as you type; every word has to match the title, URL or id. -->
+      <div class="tab-search-row">
+        <input type="search" class="tab-search" id="tabSearch" placeholder="Search by title, URL or id" aria-label="Search tabs" spellcheck="false" autocomplete="off" disabled />
+        <span class="tab-search-count" id="tabSearchCount" aria-live="polite"></span>
+      </div>
       <div class="popover-body" id="tabList"></div>
       <div class="popover-foot">
         <button type="button" id="confirmTabSelection">Attach Selected Tabs</button>

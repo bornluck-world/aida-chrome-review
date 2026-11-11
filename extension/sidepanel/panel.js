@@ -5978,6 +5978,13 @@ el('multiTabBtn')?.addEventListener('click', async () => {
   const tabListEl = el('tabList');
   const opening = ++tabPickerOpening;
   modal.hidden = false;
+  // A search from the last opening would filter a list it never saw (D376).
+  const search = el('tabSearch');
+  if (search) {
+    search.value = '';
+    search.disabled = true;
+  }
+  if (el('tabSearchCount')) el('tabSearchCount').textContent = '';
 
   /*
    * Loading, and what loading is doing.
@@ -5999,6 +6006,7 @@ el('multiTabBtn')?.addEventListener('click', async () => {
   log.className = 'tab-log';
   log.setAttribute('aria-live', 'polite');
   tabListEl.replaceChildren(status, log);
+  updateTabConfirm();
 
   const started = Date.now();
   const tick = setInterval(() => {
@@ -6042,7 +6050,136 @@ el('multiTabBtn')?.addEventListener('click', async () => {
   for (const tab of res.data.tabs ?? []) tabListEl.append(tabPickRow(tab, res.data.port));
   if ((res.data.tabs ?? []).length === 0) tabListEl.textContent = 'No open tabs on the debug port.';
   tabListEl.append(details);
+  filterTabPicker();
+  if (search) {
+    search.disabled = false;
+    search.focus();
+  }
 });
+
+/**
+ * The Tabs picker's search (D376): show only the rows whose title, whole URL
+ * or id has every word typed, mark where each word is, and say how many are
+ * shown.
+ *
+ * In the panel, over the list it already has: asking the browser again would
+ * mean waiting on every tab's focus probe for each key. A ticked row the
+ * search hides stays ticked and is still attached; the confirm button's count
+ * is what says so.
+ */
+function filterTabPicker() {
+  const list = el('tabList');
+  if (!list) return;
+  const query = el('tabSearch')?.value ?? '';
+  const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = [...list.querySelectorAll('label.popover-item')];
+  let shown = 0;
+  for (const row of rows) {
+    const pick = row.tabPick;
+    if (!pick) continue;
+    const hit = manageMatches(query, [pick.tab.title, pick.tab.url, pick.tab.id]);
+    row.hidden = !hit;
+    if (hit) shown += 1;
+    markWords(pick.title, pick.tab.title || pick.tab.url || '', words);
+    if (pick.url) markWords(pick.url, tabUrlShown(pick.tab.url ?? ''), words);
+  }
+
+  let none = list.querySelector('.tab-no-match');
+  if (rows.length && !shown) {
+    if (!none) {
+      none = document.createElement('div');
+      none.className = 'tab-empty tab-no-match';
+      list.prepend(none);
+    }
+    none.textContent = `No tab matches ‘${query.trim()}’.`;
+  } else {
+    none?.remove();
+  }
+
+  const count = el('tabSearchCount');
+  if (count) {
+    count.textContent = words.length
+      ? `${shown} of ${rows.length}`
+      : `${rows.length} tab${rows.length === 1 ? '' : 's'}`;
+  }
+  updateTabConfirm();
+}
+
+/** The confirm button counts every ticked tab, the hidden ones too (D376). */
+function updateTabConfirm() {
+  const button = el('confirmTabSelection');
+  if (!button) return;
+  const ticked = el('tabList')?.querySelectorAll('input[type="checkbox"]:checked').length ?? 0;
+  button.textContent = ticked === 0 ? 'Attach Selected Tabs' : `Attach ${ticked} tab${ticked === 1 ? '' : 's'}`;
+}
+
+/**
+ * Put `text` in `target`, with each place a word is found wrapped in `<mark>`
+ * (D376). Overlapping finds are merged. A text whose lower case is not the
+ * same length as itself is left unmarked rather than marked in the wrong place.
+ */
+function markWords(target, text, words) {
+  const lower = text.toLowerCase();
+  const found = [];
+  if (lower.length === text.length) {
+    for (const word of words) {
+      for (let at = lower.indexOf(word); at >= 0; at = lower.indexOf(word, at + word.length)) {
+        found.push([at, at + word.length]);
+      }
+    }
+  }
+  if (!found.length) {
+    target.textContent = text;
+    return;
+  }
+  found.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const [start, end] of found) {
+    const last = merged[merged.length - 1];
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  }
+  const parts = [];
+  let from = 0;
+  for (const [start, end] of merged) {
+    if (start > from) parts.push(document.createTextNode(text.slice(from, start)));
+    const mark = document.createElement('mark');
+    mark.textContent = text.slice(start, end);
+    parts.push(mark);
+    from = end;
+  }
+  if (from < text.length) parts.push(document.createTextNode(text.slice(from)));
+  target.replaceChildren(...parts);
+}
+
+el('tabSearch')?.addEventListener('input', () => filterTabPicker());
+
+el('tabSearch')?.addEventListener('keydown', (event) => {
+  // Esc clears first, so a second Esc is what closes; preventDefault stops the
+  // browser's own clear from racing ours.
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    if (event.target.value) {
+      event.target.value = '';
+      filterTabPicker();
+    } else {
+      el('tabPickerModal').hidden = true;
+    }
+    return;
+  }
+  // Enter with exactly one tab left ticks it: the search found it.
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    const shown = [...el('tabList').querySelectorAll('label.popover-item')].filter((row) => !row.hidden);
+    if (shown.length !== 1) return;
+    const tick = shown[0].querySelector('input[type="checkbox"]');
+    if (tick) tick.checked = true;
+    updateTabConfirm();
+  }
+});
+
+// A tick by hand changes the count on the confirm button.
+el('tabList')?.addEventListener('change', () => updateTabConfirm());
 
 /** How much of a URL the Tabs picker shows before it hands the rest to a tooltip (D262). */
 const TAB_URL_SHOWN = 250;
@@ -6064,6 +6201,7 @@ function tabPickRow(tab, port) {
   const text = document.createElement('span');
   text.className = 'tab-pick';
   const name = document.createElement('span');
+  name.className = 'tab-pick-title';
   name.textContent = tab.title || tab.url;
   const where = document.createElement('span');
   where.className = 'tab-pick-id';
@@ -6072,10 +6210,18 @@ function tabPickRow(tab, port) {
   // to which one it was.
   where.textContent = [tab.focused ? 'in front' : tab.visible ? 'visible' : 'background', tab.id]
     .join(' · ');
-  text.append(name, tabUrlLine(tab.url ?? ''), where);
+  const urlLine = tabUrlLine(tab.url ?? '');
+  text.append(name, urlLine, where);
 
   label.append(chk, text, closeTabButton(tab, label, port));
+  // What the search finds it by and where its marks go (D376).
+  label.tabPick = { tab, title: name, url: urlLine.firstElementChild ?? null };
   return label;
+}
+
+/** The part of a URL the Tabs picker shows: whole up to 250, then cut with an ellipsis (D262). */
+function tabUrlShown(url) {
+  return url.length > TAB_URL_SHOWN ? `${url.slice(0, TAB_URL_SHOWN)}…` : url;
 }
 
 /**
@@ -6093,9 +6239,8 @@ function tabUrlLine(url) {
   line.className = 'tab-pick-url';
   const shown = document.createElement('span');
   shown.className = 'tab-pick-url-text';
-  const cut = url.length > TAB_URL_SHOWN;
-  shown.textContent = cut ? `${url.slice(0, TAB_URL_SHOWN)}…` : url;
-  if (cut) shown.title = url;
+  shown.textContent = tabUrlShown(url);
+  if (url.length > TAB_URL_SHOWN) shown.title = url;
 
   const copy = document.createElement('button');
   copy.type = 'button';
@@ -6144,6 +6289,7 @@ function closeTabButton(tab, row, port) {
     }
     const list = row.parentElement;
     row.remove();
+    filterTabPicker();
     if (res.data?.opened) notice('That was the last tab, so a new tab was opened to keep the browser open.');
     if (list && !list.querySelector('label.popover-item')) {
       const empty = document.createElement('div');

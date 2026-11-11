@@ -372,6 +372,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D373](#d373) | Three test fixes: the Windows upload path, the ask-agent stop race, and room for the macOS dialog-app tests | 2026-10-30 |
 | [D374](#d374) | An agent's reply reaches the parent before the agent compacts, and the parent waits for the summary before going on | 2026-11-04 |
 | [D375](#d375) | A scheduled task's chosen model has its effort and cache length beside it | 2026-11-04 |
+| [D376](#d376) | The Tabs picker gets a keyword search over title, URL and id | 2026-11-11 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -20398,3 +20399,68 @@ Checked:
   the Manage line.
 - **Full suite:** 2,127 total, 2,103 passing, 0 failing, 24 skipped.
 - **Live:** needs an agent restart and an extension reload.
+
+## D376
+
+**The Tabs picker gets a keyword search over title, URL and id.** 2026-11-11.
+
+Asked: "now listing browser tabs too much; need search by keyword; show plan",
+then "ok proceed".
+
+Why it changed: the composer's Tabs picker ("Attach open tabs") draws a row for
+every tab on the debug port, with its title, whole URL, state and ×. With many
+tabs open, the one wanted was a long scroll away.
+
+**Panel** (`extension/sidepanel/index.html`, `panel.js`, `panel.css`):
+- A search box, `#tabSearch`, and a count, `#tabSearchCount`, between the
+  picker's head and its list. Above the scrolling list, so it stays in place.
+- `filterTabPicker`: filters in the panel, over the list it already has.
+  Nothing is asked of the browser again, since a fresh list waits on every
+  tab's focus probe. It matches with Manage's own `manageMatches`: every word
+  typed has to be in the title, the whole URL (beyond the 250 characters
+  shown) or the tab id, in any case and any order. Rows that don't match are
+  `hidden`; `.popover-item[hidden]` is needed because the row is a flex
+  label, which beats the browser's own `[hidden]` rule.
+- `markWords`: each find in the title and the shown URL is wrapped in
+  `<mark>`, with overlapping and touching finds merged. A text whose lower
+  case changes length is left unmarked rather than marked in the wrong place.
+- The count reads "87 tabs", or "12 of 87" while searching. With nothing
+  matching, the list says "No tab matches ‘…’".
+- `updateTabConfirm`: a ticked row the search hides stays ticked and is still
+  attached, so the confirm button counts every tick ("Attach 3 tabs";
+  "Attach Selected Tabs" at none). It is updated on a tick by hand, a search
+  and an opening.
+- Keys: Esc clears the search, and a second Esc closes the picker. Enter with
+  exactly one row left ticks it.
+- Each opening clears the last search and keeps the box disabled until the
+  list is in, then focuses it. A list that fails to load leaves it disabled.
+- Closing a tab with its × runs the filter again, so the count follows.
+- `tabUrlShown` is the cut that `tabUrlLine` already made, now shared with
+  the marks.
+
+**Not changed:** the MCP server's `list_tabs` tool still lists every tab; a
+`query` parameter for it was offered and not taken up. The tab order is
+unchanged (the one in front first).
+
+**README:** not changed; it has no section on the composer's Tabs picker.
+
+Checked:
+- **Tests:**
+  - `tab-search.test.js`, 10 new, lifting the panel's functions and its
+    handlers over a small DOM stand-in: words in any case and order across
+    title, whole URL and id; marks added and cleared; merged marks; the
+    no-match line; a hidden tick kept and counted; Enter; Esc twice; an
+    opening clearing, disabling and focusing; a failed load; the markup's
+    position and the hidden-row rule.
+  - `browser-close-tab.test.js`: the × runs the filter again, and a failed
+    close does not.
+  - `tab-url.test.js`: lifts `tabUrlShown` with `tabUrlLine`.
+- **Mutation-checked:** 18 mutations, each caught: only the shown URL
+  searched, the id not searched, rows never hidden, the title not marked, no
+  merge, no no-match line, a no-match line that stays, a wrong count, the
+  confirm counting rows instead of ticks, a tick by hand not counted, Enter
+  ticking with more than one left, Esc closing at once, an old search kept, no
+  focus, the URL not marked, a close not filtering again, a hidden row still
+  shown by the flex rule, and the box placed after the list.
+- **Full suite:** 2,137 total, 2,123 passing, 0 failing, 14 skipped.
+- **Live:** needs an extension reload.

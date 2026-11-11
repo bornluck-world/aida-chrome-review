@@ -137,17 +137,19 @@ function liftClose({ reply }) {
       return node;
     },
   };
-  const closeTabButton = new Function('document', 'send', 'MSG', 'notice', 'explainReply', `${src}\nreturn closeTabButton;`)(
+  const refiltered = [];
+  const closeTabButton = new Function('document', 'send', 'MSG', 'notice', 'explainReply', 'filterTabPicker', `${src}\nreturn closeTabButton;`)(
     document,
     async (kind, body) => { sent.push([kind, body]); return reply; },
     { BROWSER_CLOSE_TAB: 'aida/browserCloseTab' },
     (text) => notices.push(text),
     (res) => res.error,
+    () => refiltered.push(true),
   );
   const prepended = [];
   const list = { querySelector: () => null, prepend: (n) => prepended.push(n) };
   const row = { removed: false, parentElement: list, remove() { this.removed = true; } };
-  return { closeTabButton, sent, notices, row, prepended, made };
+  return { closeTabButton, sent, notices, row, prepended, made, refiltered };
 }
 
 const click = () => {
@@ -164,6 +166,7 @@ test('the × closes that tab on the listed port, without ticking its row', async
   assert.ok(event.prevented, 'the row is a label; the click must not tick it');
   assert.deepEqual(h.sent, [['aida/browserCloseTab', { id: 't1', port: 19333 }]]);
   assert.equal(h.row.removed, true);
+  assert.equal(h.refiltered.length, 1, 'the search count follows the close (D376)');
   assert.deepEqual(h.notices, []);
 });
 
@@ -181,5 +184,6 @@ test('a close that fails keeps the row and says why', async () => {
   await button.handlers.click(click());
   assert.equal(h.row.removed, false);
   assert.equal(button.disabled, false, 'pressable again');
+  assert.equal(h.refiltered.length, 0);
   assert.match(h.notices[0], /Could not close that tab: browser_not_connected/);
 });

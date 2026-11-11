@@ -29,7 +29,7 @@ const document = { createElement: node };
 function lift({ copies = true } = {}) {
   const copied = [];
   const flashed = [];
-  const tabUrlLine = new Function('document', 'copyText', 'flash', `${SHOWN}\n${source('tabUrlLine')}\nreturn tabUrlLine;`)(
+  const tabUrlLine = new Function('document', 'copyText', 'flash', `${SHOWN}\n${source('tabUrlShown')}\n${source('tabUrlLine')}\nreturn tabUrlLine;`)(
     document,
     async (text) => { copied.push(text); return copies; },
     (button, text) => flashed.push(text),
